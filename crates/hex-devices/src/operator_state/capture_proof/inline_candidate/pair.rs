@@ -356,9 +356,9 @@ fn actual_inline_pair_capacity_and_complete_pool_accounting() {
         2054168
     );
     assert_eq!(pool_bytes(), 2817144);
-    assert_eq!(context_bytes(), 2644);
+    assert_eq!(context_bytes(), 2636);
     let charge = size_of::<CompactSlot>() + context_bytes();
-    assert_eq!(charge, 5100);
+    assert_eq!(charge, 5092);
     assert_eq!(2 * 1024 * 1024 / charge, 411);
     assert!(411 * charge <= 2 * 1024 * 1024);
     assert!(412 * charge > 2 * 1024 * 1024);

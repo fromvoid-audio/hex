@@ -10,7 +10,10 @@ impl PreparedOperatorConfiguration {
     ) -> Self {
         let mut result = self.clone();
         result.configuration.levels = *p.oscillator_levels();
-        result.configuration.routing.carriers = *p.carrier_weights();
+        result
+            .configuration
+            .routing
+            .set_carriers(*p.carrier_weights());
         result
     }
 
@@ -39,22 +42,20 @@ impl PreparedOperatorConfiguration {
         let mut raw = [0.0; 4];
         let mut signals = [0.0; 4];
         let caps = unpack_caps(note.harmonic_caps);
-        for &target in &config.routing.order {
+        for target_u8 in config.routing.order() {
+            let target = usize::from(target_u8);
             if config.levels[target] == 0.0 {
                 continue;
             }
-            let mut modulation: f64 = signals
-                .iter()
-                .enumerate()
-                .map(|(source, signal)| signal * config.routing.modulation[source][target])
-                .sum();
+            let mut modulation = config.routing.modulation_sum(target, &signals);
             let recurrence = previous[target] * feedback[target];
             if recurrence != 0.0 {
                 modulation += recurrence;
             }
-            let phase = phases[target]
-                .wrapping_add(config.phases[target])
-                .wrapping_add(crate::fm4::phase_from_turns(modulation));
+            let mut phase = phases[target].wrapping_add(config.phases[target]);
+            if modulation != 0.0 {
+                phase = phase.wrapping_add(crate::fm4::phase_from_turns(modulation));
+            }
             let oscillator = match self.waveforms[target] {
                 OperatorWaveform::Sine => table.sample_phase(phase),
                 waveform => self.waveform_bank.map_or(0.0, |bank| {

@@ -117,11 +117,12 @@ fn previous_full_evaluation(
         phases[index] = phase_from_turns(oscillator.phase_turns);
     }
     let mut signals = [0.0; 4];
-    for &target in &routing.order {
+    for target_u8 in routing.order() {
+        let target = usize::from(target_u8);
         let modulation: f64 = signals
             .iter()
             .enumerate()
-            .map(|(source, signal)| signal * routing.modulation[source][target])
+            .map(|(source, signal)| signal * routing.modulation_weight(source, target))
             .sum();
         let phase = steps[target]
             .wrapping_mul(age)

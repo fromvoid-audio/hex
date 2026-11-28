@@ -91,7 +91,7 @@ fn canonical_v12_reuses_the_actual_input_payload_owner_and_keeps_it_alive() {
     assert!(std::ptr::eq(authored.payload(), input.payload()));
     assert_eq!(
         prepared.declared_context_bytes(),
-        3056 + (tlv_codec::CANONICAL_BYTES - PAYLOAD_BYTES)
+        3048 + (tlv_codec::CANONICAL_BYTES - PAYLOAD_BYTES)
     ); // Includes host gains and asset-list metadata.
     drop(input);
     assert_eq!(

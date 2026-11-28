@@ -42,6 +42,7 @@ pub struct PreparedOperatorConfiguration {
     key_amounts: [f32; OPERATORS],
     oscillator_velocity: [f32; OPERATORS],
     oscillator_quantize: [bool; OPERATORS],
+    all_sine: bool,
 }
 
 /// Compact pitch/velocity data. Sample only against its preparing configuration.
@@ -133,10 +134,8 @@ impl PreparedOperatorConfiguration {
             mode.validate()?;
         }
         let envelopes = PreparedOperatorEnvelopes::new(sample_rate, envelopes)?;
-        let waveform_bank = if waveforms
-            .iter()
-            .any(|waveform| *waveform != OperatorWaveform::Sine)
-        {
+        let all_sine = waveforms == [OperatorWaveform::Sine; OPERATORS];
+        let waveform_bank = if !all_sine {
             Some(
                 prepared_bank()
                     .map_err(|_| Invalid("periodic waveform table allocation failed"))?,
@@ -160,6 +159,7 @@ impl PreparedOperatorConfiguration {
             key_amounts: [0.0; OPERATORS],
             oscillator_velocity: [0.0; OPERATORS],
             oscillator_quantize: [false; OPERATORS],
+            all_sine,
         })
     }
 
@@ -359,7 +359,7 @@ impl PreparedOperatorConfiguration {
         if note.amplitude_velocity_active {
             super::scale_operator_amplitudes(&mut amplitudes, note.amplitude_velocity_scales);
         }
-        let routed = if self.waveforms == [OperatorWaveform::Sine; OPERATORS] {
+        let routed = if self.all_sine {
             // Preserve the previous arithmetic and lookup path bit-for-bit.
             self.configuration
                 .routed_output::<true>(table, age_frames, &note.steps, amplitudes)
@@ -457,7 +457,7 @@ impl PreparedOperatorConfiguration {
             super::scale_operator_amplitudes(&mut amplitudes, note.amplitude_velocity_scales);
         }
         let feedback = std::array::from_fn(|i| feedback[i] * previous[i]);
-        let (routed, signals) = if self.waveforms == [OperatorWaveform::Sine; OPERATORS] {
+        let (routed, signals) = if self.all_sine {
             configuration
                 .routed_output_with_feedback::<true>(table, 1, phases, amplitudes, feedback)
         } else if let Some(bank) = self.waveform_bank {
@@ -488,12 +488,7 @@ impl PreparedOperatorConfiguration {
     }
 
     pub(crate) fn has_modulation(&self) -> bool {
-        self.configuration
-            .routing
-            .modulation
-            .iter()
-            .flatten()
-            .any(|amount| *amount != 0.0)
+        self.configuration.routing.has_modulation()
     }
 
     /// Borrow a provider-owned waveform law while preserving original routing,
@@ -523,32 +518,23 @@ impl PreparedOperatorConfiguration {
         }
         let mut signals = [0.0; 4];
         let mut raw = [0.0; 4];
-        for &target in &self.configuration.routing.order {
+        for target_u8 in self.configuration.routing.order() {
+            let target = usize::from(target_u8);
             if levels[target] == 0.0 {
                 continue;
             }
-            let mut modulation: f64 = if has_modulation {
-                signals
-                    .iter()
-                    .enumerate()
-                    .map(|(source, signal)| {
-                        signal * self.configuration.routing.modulation[source][target]
-                    })
-                    .sum()
+            let mut modulation = if has_modulation {
+                self.configuration.routing.modulation_sum(target, &signals)
             } else {
                 0.0
             };
             if feedback[target] != 0.0 {
                 modulation += feedback[target] * previous[target];
             }
-            let modulation_phase = if modulation == 0.0 {
-                0
-            } else {
-                crate::fm4::phase_from_turns(modulation)
-            };
-            let phase = phases[target]
-                .wrapping_add(self.configuration.phases[target])
-                .wrapping_add(modulation_phase);
+            let mut phase = phases[target].wrapping_add(self.configuration.phases[target]);
+            if modulation != 0.0 {
+                phase = phase.wrapping_add(crate::fm4::phase_from_turns(modulation));
+            }
             raw[target] = f64::from(sample(target, phase, note.steps[target])) * levels[target];
             signals[target] = raw[target] * amplitudes[target];
         }
@@ -580,7 +566,7 @@ impl PreparedOperatorConfiguration {
         {
             return false;
         }
-        if self.waveforms == [OperatorWaveform::Sine; OPERATORS] {
+        if self.all_sine {
             return note.harmonic_caps == 0;
         }
         let caps = unpack_caps(note.harmonic_caps);
@@ -603,7 +589,8 @@ impl PreparedOperatorConfiguration {
         (0..OPERATORS).all(|target| {
             feedback_turns[target] == 0.0
                 || (0..OPERATORS).all(|source| {
-                    source == target || self.configuration.routing.modulation[source][target] == 0.0
+                    source == target
+                        || self.configuration.routing.modulation_weight(source, target) == 0.0
                 })
         })
     }
@@ -681,8 +668,10 @@ impl PreparedOperatorConfiguration {
             && self.tuning == target.tuning
             && self.fine_offsets_hz == target.fine_offsets_hz
             && self.configuration.phases == target.configuration.phases
-            && self.configuration.routing.modulation == target.configuration.routing.modulation
-            && self.configuration.routing.order == target.configuration.routing.order
+            && self
+                .configuration
+                .routing
+                .same_modulation_and_order(&target.configuration.routing)
             && self.envelopes == target.envelopes
             && self.waveforms == target.waveforms
             && self.amplitude_velocity == target.amplitude_velocity
@@ -715,7 +704,7 @@ impl PreparedOperatorConfiguration {
         }
         let phase_modulation =
             std::array::from_fn(|index| previous_outputs[index] * feedback_turns[index]);
-        let (routed, signals) = if self.waveforms == [OperatorWaveform::Sine; OPERATORS] {
+        let (routed, signals) = if self.all_sine {
             self.configuration.routed_output_with_feedback::<true>(
                 table,
                 age_frames,
@@ -752,7 +741,9 @@ impl PreparedOperatorConfiguration {
     ) -> (f32, [f64; OPERATORS]) {
         let mut configuration = self.configuration;
         configuration.levels = parameters.oscillator_levels;
-        configuration.routing.carriers = parameters.carrier_weights;
+        configuration
+            .routing
+            .set_carriers(parameters.carrier_weights);
         let mut amplitudes = self.envelopes.levels(age_frames, gate_frames);
         if amplitudes.iter().all(|amplitude| *amplitude == 0.0) {
             return (0.0, [0.0; OPERATORS]);
@@ -762,7 +753,7 @@ impl PreparedOperatorConfiguration {
         }
         let phase_modulation =
             std::array::from_fn(|index| previous_outputs[index] * parameters.feedback_turns[index]);
-        let (routed, signals) = if self.waveforms == [OperatorWaveform::Sine; OPERATORS] {
+        let (routed, signals) = if self.all_sine {
             configuration.routed_output_with_feedback::<true>(
                 table,
                 age_frames,

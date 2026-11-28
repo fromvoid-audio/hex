@@ -171,7 +171,7 @@ impl Runtime {
         self.levels = levels;
         self.effective = self.config.full;
         self.effective.levels = levels;
-        self.effective.routing.carriers = carriers;
+        self.effective.routing.set_carriers(carriers);
         let audible = audible_operator_ancestors(&self.effective.levels, &self.effective.routing);
         for (index, audible) in audible.into_iter().enumerate() {
             if !audible {
@@ -270,7 +270,7 @@ impl Runtime {
         if let Some(values) = values {
             let active = values.parameter_ids().iter().filter_map(|&id| {
                 let (source, target) = modulation_edge(id)?;
-                (self.config.full.routing.modulation[source][target] != 0.0)
+                (self.config.full.routing.modulation_weight(source, target) != 0.0)
                     .then_some((id, source, target))
             });
             for (slot, lane) in edge_lanes.iter_mut().zip(active) {
@@ -279,7 +279,9 @@ impl Runtime {
             }
         }
         if self.edge_values_selected {
-            self.effective.routing.modulation = self.config.full.routing.modulation;
+            self.effective
+                .routing
+                .copy_modulation_from(&self.config.full.routing);
         }
         self.edge_values_selected = edge_lane_count != 0;
         let edge_values = values.filter(|_| self.edge_values_selected);
@@ -325,11 +327,13 @@ impl Runtime {
             }
             if let Some(values) = edge_values {
                 for &(id, source, target) in &edge_lanes[..edge_lane_count] {
-                    self.effective.routing.modulation[source][target] =
-                        match values.value_at(id, offset) {
-                            Some(ParameterValue::Float(value)) => f64::from(value),
-                            _ => self.config.full.routing.modulation[source][target],
-                        };
+                    let weight = match values.value_at(id, offset) {
+                        Some(ParameterValue::Float(value)) => f64::from(value),
+                        _ => self.config.full.routing.modulation_weight(source, target),
+                    };
+                    self.effective
+                        .routing
+                        .set_modulation_weight(source, target, weight);
                 }
             }
             self.cold = false;
@@ -410,7 +414,7 @@ impl Runtime {
                                     }
                                 }
                             }
-                            configuration.routing.carriers[pressure.index] = value;
+                            configuration.routing.set_carrier(pressure.index, value);
                         }
                         if timbre_amount != 0 {
                             let boost = 1.0 + 0.5 * (f64::from(timbre_amount) / 127.0);
