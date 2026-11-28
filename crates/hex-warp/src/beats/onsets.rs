@@ -7,8 +7,9 @@ fn fft_length(rate: u32) -> usize {
 }
 pub(super) fn scratch(rate: u32) -> usize {
     let n = fft_length(rate);
-    // One FFT/window and two generations of actual stereo complex bins.
-    n * (std::mem::size_of::<Complex>() + 8) + (n / 2 + 1) * std::mem::size_of::<[Complex; 2]>() * 2
+    // One FFT/window and two generations of actual stereo complex bins plus cached magnitudes.
+    n * (std::mem::size_of::<Complex>() + 8)
+        + (n / 2 + 1) * std::mem::size_of::<[(Complex, f64); 2]>() * 2
 }
 fn insert(starts: &mut Vec<u64>, at: u64, separation: u64) -> Result<(), Error> {
     let index = starts.partition_point(|x| *x < at);
@@ -102,12 +103,32 @@ pub(super) fn detect(
     let bins = half + 1;
     let hop = n / 4;
     let mut fft = buffer(n, Complex::default())?;
-    let mut previous = buffer(bins, [Complex::default(); 2])?;
-    let mut older = buffer(bins, [Complex::default(); 2])?;
+    let mut previous = buffer(bins, [(Complex::default(), 0.0_f64); 2])?;
+    let mut older = buffer(bins, [(Complex::default(), 0.0_f64); 2])?;
     let mut window = buffer(n, 0.0_f64)?;
     for (i, value) in window.iter_mut().enumerate() {
         *value = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / (n - 1) as f64).cos();
     }
+    let hz_per_bin = f64::from(input.sample_rate) / n as f64;
+    let mut band_end = [bins; 3];
+    for (slot, cutoff) in band_end.iter_mut().zip([200.0_f64, 2_000.0, 6_000.0]) {
+        *slot = (0..bins)
+            .find(|&bin| bin as f64 * hz_per_bin >= cutoff)
+            .unwrap_or(bins);
+    }
+    let band_ranges = [
+        (0, 0..band_end[0]),
+        (1, band_end[0]..band_end[1]),
+        (2, band_end[1]..band_end[2]),
+        (3, band_end[2]..bins),
+    ];
+    let fast_region = if input.envelope.is_empty() && !input.looping {
+        let start = input.region_start as usize;
+        let len = input.region_length as usize;
+        input.frames.get(start..start + len)
+    } else {
+        None
+    };
     let mut mean = [0.0_f64; 4];
     let mut deviation = [0.0_f64; 4];
     let mut last_score = 0.0;
@@ -121,45 +142,68 @@ pub(super) fn detect(
         let mut old_magnitude = [0.0; 4];
         let mut phase_error = [0.0; 4];
         for channel in 0..2 {
-            for (i, value) in fft.iter_mut().enumerate() {
-                let at = i128::from(center) + i as i128 - half as i128;
-                // Region edges are separate from transient evidence. Never
-                // inspect unrelated media, including through a loop wrap here.
-                let x = if at >= 0 && at < i128::from(input.region_length) {
-                    input.frame(at)[channel]
+            if let Some(region) = fast_region {
+                let first = i128::from(center) - half as i128;
+                let region_len = region.len() as i128;
+                if first >= 0 && first + n as i128 <= region_len {
+                    let base = first as usize;
+                    let src = &region[base..base + n];
+                    for ((value, &frame), &w) in fft.iter_mut().zip(src).zip(&window) {
+                        *value = Complex::new(f64::from(frame[channel]) * w, 0.0);
+                    }
                 } else {
-                    0.0
-                };
-                *value = Complex::new(x * window[i], 0.0);
+                    for (i, (value, &w)) in fft.iter_mut().zip(&window).enumerate() {
+                        let at = first + i as i128;
+                        let x = if at >= 0 && at < region_len {
+                            f64::from(region[at as usize][channel])
+                        } else {
+                            0.0
+                        };
+                        *value = Complex::new(x * w, 0.0);
+                    }
+                }
+            } else {
+                for (i, (value, &w)) in fft.iter_mut().zip(&window).enumerate() {
+                    let at = i128::from(center) + i as i128 - half as i128;
+                    // Region edges are separate from transient evidence. Never
+                    // inspect unrelated media, including through a loop wrap here.
+                    let x = if at >= 0 && at < i128::from(input.region_length) {
+                        input.frame(at)[channel]
+                    } else {
+                        0.0
+                    };
+                    *value = Complex::new(x * w, 0.0);
+                }
             }
             fft::transform_real_forward(&mut fft)?;
-            for bin in 0..bins {
-                let hz = bin as f64 * f64::from(input.sample_rate) / n as f64;
-                let band = if hz < 200.0 {
-                    0
-                } else if hz < 2000.0 {
-                    1
-                } else if hz < 6000.0 {
-                    2
-                } else {
-                    3
-                };
-                let now = fft[bin];
-                let old = previous[bin][channel];
-                let oldest = older[bin][channel];
-                let m = now.magnitude();
-                let p = old.magnitude();
-                increase[band] += (m - p).max(0.0);
-                magnitude[band] += m;
-                old_magnitude[band] += p;
-                let denominator = p * oldest.magnitude();
-                if denominator > 1e-20 {
-                    let predicted = old.mul(old).mul(Complex::new(oldest.re, -oldest.im));
-                    phase_error[band] += (now.re - predicted.re / denominator)
-                        .hypot(now.im - predicted.im / denominator);
+            for &(band, ref range) in &band_ranges {
+                let mut inc = 0.0_f64;
+                let mut mag = 0.0_f64;
+                let mut old_mag = 0.0_f64;
+                let mut err = 0.0_f64;
+                for bin in range.clone() {
+                    let now = fft[bin];
+                    let (old, p) = previous[bin][channel];
+                    let (oldest, oldest_mag) = older[bin][channel];
+                    let m = now.magnitude();
+                    inc += (m - p).max(0.0);
+                    mag += m;
+                    old_mag += p;
+                    let denominator = p * oldest_mag;
+                    if denominator > 1e-20 {
+                        let predicted = old.mul(old).mul(Complex::new(oldest.re, -oldest.im));
+                        err += fft::fast_hypot(
+                            now.re - predicted.re / denominator,
+                            now.im - predicted.im / denominator,
+                        );
+                    }
+                    older[bin][channel] = (old, p);
+                    previous[bin][channel] = (now, m);
                 }
-                older[bin][channel] = old;
-                previous[bin][channel] = now;
+                increase[band] += inc;
+                magnitude[band] += mag;
+                old_magnitude[band] += old_mag;
+                phase_error[band] += err;
             }
         }
         let mut score = 0.0_f64;

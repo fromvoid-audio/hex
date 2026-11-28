@@ -14,8 +14,34 @@ pub(crate) fn window_size(sample_rate: u32) -> usize {
     ((sample_rate as usize * 8 / 100).next_power_of_two()).clamp(512, 8_192)
 }
 
+#[inline(always)]
 fn wrap(phase: f64) -> f64 {
-    (phase + std::f64::consts::PI).rem_euclid(2.0 * std::f64::consts::PI) - std::f64::consts::PI
+    const PI: f64 = std::f64::consts::PI;
+    const TAU: f64 = std::f64::consts::TAU;
+    const INV_TAU: f64 = 1.0 / TAU;
+    let shifted = phase + PI;
+    if (0.0..TAU).contains(&shifted) {
+        return shifted - PI;
+    }
+    if shifted.is_finite() && shifted.abs() < 1.0e12 {
+        let mut q = (shifted * INV_TAU).floor();
+        let mut r = (-q).mul_add(TAU, shifted);
+        if r >= TAU {
+            let r_next = (-(q + 1.0)).mul_add(TAU, shifted);
+            if r_next >= 0.0 {
+                r = r_next;
+            }
+        } else if r < 0.0 {
+            q -= 1.0;
+            r = (-q).mul_add(TAU, shifted);
+        }
+        if r == 0.0 {
+            // `rem_euclid` returns `+0.0` (never `-0.0`) for exact multiples.
+            r = 0.0;
+        }
+        return r - PI;
+    }
+    shifted.rem_euclid(TAU) - PI
 }
 
 fn spectral_envelope(magnitudes: &[f64], resolution: u16, prefix: &mut [f64], output: &mut [f64]) {
@@ -165,9 +191,31 @@ impl SpectralVocoder {
         for bin in 0..self.bins {
             let left_c = self.analysis[0][bin];
             let right_c = self.analysis[1][bin];
-            let left = left_c.magnitude();
-            let right = right_c.magnitude();
-            self.magnitude[bin] = left.hypot(right);
+            let left_sq = left_c.re.mul_add(left_c.re, left_c.im * left_c.im);
+            let right_sq = right_c.re.mul_add(right_c.re, right_c.im * right_c.im);
+            let total_sq = left_sq + right_sq;
+            let (left, right, mag) = if total_sq > 1.0e-200 && total_sq < 1.0e200 {
+                let left = if left_sq > 1.0e-200 {
+                    left_sq.sqrt()
+                } else if left_c.re == 0.0 && left_c.im == 0.0 {
+                    0.0
+                } else {
+                    left_c.re.hypot(left_c.im)
+                };
+                let right = if right_sq > 1.0e-200 {
+                    right_sq.sqrt()
+                } else if right_c.re == 0.0 && right_c.im == 0.0 {
+                    0.0
+                } else {
+                    right_c.re.hypot(right_c.im)
+                };
+                (left, right, total_sq.sqrt())
+            } else {
+                let left = left_c.re.hypot(left_c.im);
+                let right = right_c.re.hypot(right_c.im);
+                (left, right, left.hypot(right))
+            };
+            self.magnitude[bin] = mag;
             let ref_ch = usize::from(right > left);
             self.reference_channel[bin] = ref_ch as u8;
             let ref_phase = if ref_ch == 0 {
@@ -180,9 +228,15 @@ impl SpectralVocoder {
             // per-channel magnitude and `.im` holds `wrap(phase - ref_phase)`.
             if ref_ch == 0 {
                 self.analysis[0][bin] = Complex::new(left, 0.0);
-                self.analysis[1][bin] = Complex::new(right, wrap(right_c.phase() - ref_phase));
+                let other_rel = if right == 0.0 && left == 0.0 {
+                    0.0
+                } else {
+                    wrap(right_c.phase() - ref_phase)
+                };
+                self.analysis[1][bin] = Complex::new(right, other_rel);
             } else {
-                self.analysis[0][bin] = Complex::new(left, wrap(left_c.phase() - ref_phase));
+                let other_rel = wrap(left_c.phase() - ref_phase);
+                self.analysis[0][bin] = Complex::new(left, other_rel);
                 self.analysis[1][bin] = Complex::new(right, 0.0);
             }
             increase += (self.magnitude[bin] - self.previous_magnitude[bin]).max(0.0);
@@ -233,9 +287,6 @@ impl SpectralVocoder {
                 &mut self.envelope_buf,
             );
         }
-        for channel in &mut self.synthesis {
-            channel.fill(Complex::default());
-        }
         let mut peak_index = 0;
         // Reuse the now-unneeded envelope prefix buffer for locked source phases.
         for bin in 0..self.bins {
@@ -250,33 +301,64 @@ impl SpectralVocoder {
         }
         // Gather at fractional source-bin positions. Scattering to integer bins
         // leaves spectral holes during upward transposition and biases off-bin tones.
+        // Only positive-frequency bins `0..self.bins` are read by `transform_real_inverse`;
+        // any tail beyond `written` is zeroed without clearing the full `n`-element buffer.
+        let pro_strength = self
+            .pro
+            .filter(|&(strength, _)| strength > 0.0 && self.pitch != 1.0)
+            .map(|(strength, _)| strength);
+        let half_f = self.half as f64;
+        let [analysis_l, analysis_r] = &self.analysis;
+        let [synth_l, synth_r] = &mut self.synthesis;
+        let mut written = 0_usize;
         for target in 0..self.bins {
             let source = target as f64 / self.pitch;
-            if source > self.half as f64 {
-                continue;
+            if source > half_f {
+                break;
             }
+            written = target + 1;
             let lower = source.floor() as usize;
             let upper = (lower + 1).min(self.half);
             let fraction = source - lower as f64;
             let locked =
                 self.prefix[lower] + wrap(self.prefix[upper] - self.prefix[lower]) * fraction;
-            let correction = if let Some((strength, _)) = self.pro
-                && strength > 0.0
-                && self.pitch != 1.0
-            {
+            let correction = if let Some(strength) = pro_strength {
                 (strength * (self.envelope_buf[target] - interpolated(&self.envelope_buf, source)))
                     .clamp(-2.079_441_541_679_835_7, 2.079_441_541_679_835_7)
                     .exp()
             } else {
                 1.0
             };
-            for channel in 0..2 {
-                let low = self.analysis[channel][lower];
-                let high = self.analysis[channel][upper];
-                let magnitude = (low.re + (high.re - low.re) * fraction) * correction;
-                let interchannel = low.im + wrap(high.im - low.im) * fraction;
-                self.synthesis[channel][target] = Complex::polar(magnitude, locked + interchannel);
+            let low_l = analysis_l[lower];
+            let high_l = analysis_l[upper];
+            let mag_l = (low_l.re + (high_l.re - low_l.re) * fraction) * correction;
+            let inter_l = if low_l.im == 0.0 && high_l.im == 0.0 {
+                0.0
+            } else {
+                low_l.im + wrap(high_l.im - low_l.im) * fraction
+            };
+            let low_r = analysis_r[lower];
+            let high_r = analysis_r[upper];
+            let mag_r = (low_r.re + (high_r.re - low_r.re) * fraction) * correction;
+            let inter_r = if low_r.im == 0.0 && high_r.im == 0.0 {
+                0.0
+            } else {
+                low_r.im + wrap(high_r.im - low_r.im) * fraction
+            };
+            let angle_l = locked + inter_l;
+            let angle_r = locked + inter_r;
+            if angle_l.to_bits() == angle_r.to_bits() {
+                let (sin, cos) = angle_l.sin_cos();
+                synth_l[target] = Complex::new(mag_l * cos, mag_l * sin);
+                synth_r[target] = Complex::new(mag_r * cos, mag_r * sin);
+            } else {
+                synth_l[target] = Complex::polar(mag_l, angle_l);
+                synth_r[target] = Complex::polar(mag_r, angle_r);
             }
+        }
+        if written < self.bins {
+            synth_l[written..self.bins].fill(Complex::default());
+            synth_r[written..self.bins].fill(Complex::default());
         }
         for channel in &mut self.synthesis {
             channel[0].im = 0.0;
@@ -325,25 +407,40 @@ pub(super) fn render(
     while center < (request.output_frames + half) as i128 {
         work.check((n * n.ilog2() as usize * 4 + n * 64) as u64)?;
         let source_center = request.map.position(center)?;
-        for (index, weight) in vocoder.window.iter().copied().enumerate() {
-            let position = source_center + index as f64 - half as f64;
-            let sample = bank.sample_float(request.input, position);
-            for (channel, value) in sample.iter().copied().enumerate() {
-                vocoder.analysis[channel][index] = Complex::new(value * weight, 0.0);
+        let half_f = half as f64;
+        let [analysis_l, analysis_r] = &mut vocoder.analysis;
+        let mut index = 0_usize;
+        while index + 4 <= n {
+            let positions = [
+                source_center + index as f64 - half_f,
+                source_center + (index + 1) as f64 - half_f,
+                source_center + (index + 2) as f64 - half_f,
+                source_center + (index + 3) as f64 - half_f,
+            ];
+            let samples = bank.sample_batch4_float(request.input, positions);
+            for k in 0..4 {
+                let weight = vocoder.window[index + k];
+                analysis_l[index + k] = Complex::new(samples[k][0] * weight, 0.0);
+                analysis_r[index + k] = Complex::new(samples[k][1] * weight, 0.0);
             }
+            index += 4;
+        }
+        while index < n {
+            let weight = vocoder.window[index];
+            let position = source_center + index as f64 - half_f;
+            let sample = bank.sample_float(request.input, position);
+            analysis_l[index] = Complex::new(sample[0] * weight, 0.0);
+            analysis_r[index] = Complex::new(sample[1] * weight, 0.0);
+            index += 1;
         }
         vocoder.synthesize_hop(source_center, previous_center, None)?;
         let first = center - half as i128;
-        for (index, weight) in vocoder.window.iter().copied().enumerate() {
-            accumulator.add(
-                first + index as i128,
-                [
-                    vocoder.synthesis[0][index].re / weight.max(1e-12),
-                    vocoder.synthesis[1][index].re / weight.max(1e-12),
-                ],
-                weight * weight,
-            )?;
-        }
+        accumulator.add_spectral_window(
+            first,
+            &vocoder.synthesis[0],
+            &vocoder.synthesis[1],
+            &vocoder.window,
+        )?;
         vocoder.commit_hop();
         previous_center = Some(source_center);
         center += hop as i128;
@@ -464,6 +561,53 @@ mod tests {
     #[test]
     fn complex_resident_and_sequential_outputs_are_bit_identical() {
         verify_bit_identical(Mode::Complex, 300);
+    }
+
+    #[test]
+    fn wrap_matches_rem_euclid_bit_for_bit() {
+        const PI: f64 = std::f64::consts::PI;
+        const TAU: f64 = std::f64::consts::TAU;
+        let oracle = |phase: f64| (phase + PI).rem_euclid(TAU) - PI;
+        let edge_cases = [
+            0.0,
+            -0.0,
+            PI,
+            -PI,
+            TAU,
+            -TAU,
+            2.0 * TAU,
+            -2.0 * TAU,
+            PI.next_up(),
+            PI.next_down(),
+            (-PI).next_up(),
+            (-PI).next_down(),
+            1e-15,
+            -1e-15,
+            1e-300,
+            -1e-300,
+            12_345.678_9,
+            -12_345.678_9,
+            1e13,
+            -1e13,
+        ];
+        for phase in edge_cases {
+            assert_eq!(
+                wrap(phase).to_bits(),
+                oracle(phase).to_bits(),
+                "edge phase={phase}"
+            );
+        }
+        assert!(wrap(f64::NAN).is_nan());
+        assert!(wrap(f64::INFINITY).is_nan());
+        assert!(wrap(f64::NEG_INFINITY).is_nan());
+        for i in -2_000..=2_000 {
+            let phase = i as f64 * 0.371_928_374_615;
+            assert_eq!(
+                wrap(phase).to_bits(),
+                oracle(phase).to_bits(),
+                "sweep i={i} phase={phase}"
+            );
+        }
     }
 
     #[test]

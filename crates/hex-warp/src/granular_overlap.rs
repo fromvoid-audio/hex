@@ -211,6 +211,158 @@ impl GranularOverlap {
         Ok(())
     }
 
+    /// Accumulate a contiguous STFT synthesis window without per-sample modulo.
+    pub(crate) fn add_spectral_window(
+        &mut self,
+        first: i128,
+        left: &[crate::fft::Complex],
+        right: &[crate::fft::Complex],
+        window: &[f64],
+    ) -> Result<(), Error> {
+        let n = window.len();
+        if n == 0 {
+            return Ok(());
+        }
+        let skip = if first < 0 {
+            match usize::try_from(-first) {
+                Ok(offset) if offset < n => offset,
+                _ => return Ok(()),
+            }
+        } else {
+            0
+        };
+        let Ok(start_frame) = u64::try_from(first + skip as i128) else {
+            return Ok(());
+        };
+        if start_frame >= self.total {
+            return Ok(());
+        }
+        let remaining_total = self.total - start_frame;
+        let count = (n - skip).min(usize::try_from(remaining_total).unwrap_or(usize::MAX));
+        let ring_len = self.samples.len();
+        if start_frame < self.cursor
+            || (start_frame + count as u64 - 1) - self.cursor >= ring_len as u64
+        {
+            return Err(Error::Invalid(
+                "audio overlap exceeds bounded normalization ring",
+            ));
+        }
+        let mut ring_idx = (start_frame % ring_len as u64) as usize;
+        for i in skip..skip + count {
+            let w = window[i];
+            let denom = w.max(1e-12);
+            let weight = w * w;
+            self.samples[ring_idx][0] += (left[i].re / denom) * weight;
+            self.samples[ring_idx][1] += (right[i].re / denom) * weight;
+            self.weights[ring_idx] += weight;
+            ring_idx += 1;
+            if ring_idx == ring_len {
+                ring_idx = 0;
+            }
+        }
+        Ok(())
+    }
+
+    /// Accumulate a contiguous grain span using an incremental ring cursor when the
+    /// entire span lies inside the valid ring window, falling back to [`Self::add`]
+    /// for edge grains that cross clip boundaries.
+    pub(crate) fn add_contiguous(
+        &mut self,
+        first: i128,
+        length: usize,
+        mut next_sample: impl FnMut(usize) -> Result<([f64; 2], f64), Error>,
+    ) -> Result<(), Error> {
+        let ring_len = self.samples.len();
+        if length > 0
+            && first >= 0
+            && let Ok(start) = u64::try_from(first)
+            && let Some(last) = start.checked_add(length as u64 - 1)
+            && last < self.total
+            && start >= self.cursor
+            && last - self.cursor < ring_len as u64
+        {
+            let mut ring_idx = (start % ring_len as u64) as usize;
+            for offset in 0..length {
+                let (sample, weight) = next_sample(offset)?;
+                self.samples[ring_idx][0] += sample[0] * weight;
+                self.samples[ring_idx][1] += sample[1] * weight;
+                self.weights[ring_idx] += weight;
+                ring_idx += 1;
+                if ring_idx == ring_len {
+                    ring_idx = 0;
+                }
+            }
+            return Ok(());
+        }
+        for offset in 0..length {
+            let (sample, weight) = next_sample(offset)?;
+            self.add(first + offset as i128, sample, weight)?;
+        }
+        Ok(())
+    }
+
+    /// Accumulate a contiguous grain span in 4-frame batches when fully inside
+    /// the ring window, eliminating per-sample modulo and saturating batched resamplers.
+    pub(crate) fn add_contiguous_batch4(
+        &mut self,
+        first: i128,
+        length: usize,
+        window: Option<&[f64]>,
+        mut batch4: impl FnMut(usize) -> [[f64; 2]; 4],
+        mut single: impl FnMut(usize) -> [f64; 2],
+    ) -> Result<(), Error> {
+        let denom = (length - 1) as f64;
+        let weight_at = |offset: usize| match window {
+            Some(buf) => buf[offset],
+            None => 0.5 - 0.5 * (2.0 * std::f64::consts::PI * offset as f64 / denom).cos(),
+        };
+        let ring_len = self.samples.len();
+        if length > 0
+            && first >= 0
+            && let Ok(start) = u64::try_from(first)
+            && let Some(last) = start.checked_add(length as u64 - 1)
+            && last < self.total
+            && start >= self.cursor
+            && last - self.cursor < ring_len as u64
+        {
+            let mut ring_idx = (start % ring_len as u64) as usize;
+            let mut offset = 0_usize;
+            while offset + 4 <= length {
+                let samples = batch4(offset);
+                for (k, sample) in samples.into_iter().enumerate() {
+                    let weight = weight_at(offset + k);
+                    self.samples[ring_idx][0] += sample[0] * weight;
+                    self.samples[ring_idx][1] += sample[1] * weight;
+                    self.weights[ring_idx] += weight;
+                    ring_idx += 1;
+                    if ring_idx == ring_len {
+                        ring_idx = 0;
+                    }
+                }
+                offset += 4;
+            }
+            while offset < length {
+                let sample = single(offset);
+                let weight = weight_at(offset);
+                self.samples[ring_idx][0] += sample[0] * weight;
+                self.samples[ring_idx][1] += sample[1] * weight;
+                self.weights[ring_idx] += weight;
+                ring_idx += 1;
+                if ring_idx == ring_len {
+                    ring_idx = 0;
+                }
+                offset += 1;
+            }
+            return Ok(());
+        }
+        for offset in 0..length {
+            let sample = single(offset);
+            let weight = weight_at(offset);
+            self.add(first + offset as i128, sample, weight)?;
+        }
+        Ok(())
+    }
+
     /// Drain consecutive normalized frames into caller-owned storage.
     ///
     /// The requested length must not exceed the remaining output or the ring

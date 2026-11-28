@@ -396,35 +396,61 @@ impl SequentialSpectral {
             if cancel() {
                 return Err(Error::Cancelled);
             }
-            for (index, weight) in self.vocoder.window.iter().copied().enumerate() {
-                if index > 0 && index % 1_024 == 0 && cancel() {
+            let half_f = half as f64;
+            let n = self.vocoder.n;
+            let [analysis_l, analysis_r] = &mut self.vocoder.analysis;
+            let mut index = 0_usize;
+            while index < n {
+                if index > 0 && index.is_multiple_of(1_024) && cancel() {
                     return Err(Error::Cancelled);
                 }
-                let position = source_center + index as f64 - half as f64;
-                let Some(sample) = self.bank.sample_slice_f64(
-                    (position * Q32 as f64).round() as i128,
-                    start,
-                    window_slice,
-                ) else {
-                    return Err(Error::Invalid("spectral source window missed a filter tap"));
-                };
-                for (channel, value) in sample.iter().copied().enumerate() {
-                    self.vocoder.analysis[channel][index] = Complex::new(value * weight, 0.0);
+                let next_check = ((index / 1_024) + 1) * 1_024;
+                if index + 4 <= n.min(next_check) {
+                    let positions_q32 = [
+                        ((source_center + index as f64 - half_f) * Q32 as f64).round() as i128,
+                        ((source_center + (index + 1) as f64 - half_f) * Q32 as f64).round()
+                            as i128,
+                        ((source_center + (index + 2) as f64 - half_f) * Q32 as f64).round()
+                            as i128,
+                        ((source_center + (index + 3) as f64 - half_f) * Q32 as f64).round()
+                            as i128,
+                    ];
+                    let Some(samples) =
+                        self.bank
+                            .sample_batch4_slice_f64(positions_q32, start, window_slice)
+                    else {
+                        return Err(Error::Invalid("spectral source window missed a filter tap"));
+                    };
+                    for k in 0..4 {
+                        let weight = self.vocoder.window[index + k];
+                        analysis_l[index + k] = Complex::new(samples[k][0] * weight, 0.0);
+                        analysis_r[index + k] = Complex::new(samples[k][1] * weight, 0.0);
+                    }
+                    index += 4;
+                } else {
+                    let weight = self.vocoder.window[index];
+                    let position = source_center + index as f64 - half_f;
+                    let Some(sample) = self.bank.sample_slice_f64(
+                        (position * Q32 as f64).round() as i128,
+                        start,
+                        window_slice,
+                    ) else {
+                        return Err(Error::Invalid("spectral source window missed a filter tap"));
+                    };
+                    analysis_l[index] = Complex::new(sample[0] * weight, 0.0);
+                    analysis_r[index] = Complex::new(sample[1] * weight, 0.0);
+                    index += 1;
                 }
             }
             self.vocoder
                 .synthesize_hop(source_center, self.previous_center, Some(cancel))?;
             let first = self.center - half as i128;
-            for (index, weight) in self.vocoder.window.iter().copied().enumerate() {
-                self.overlap.add(
-                    first + index as i128,
-                    [
-                        self.vocoder.synthesis[0][index].re / weight.max(1e-12),
-                        self.vocoder.synthesis[1][index].re / weight.max(1e-12),
-                    ],
-                    weight * weight,
-                )?;
-            }
+            self.overlap.add_spectral_window(
+                first,
+                &self.vocoder.synthesis[0],
+                &self.vocoder.synthesis[1],
+                &self.vocoder.window,
+            )?;
             self.vocoder.commit_hop();
             self.previous_center = Some(source_center);
             self.center += self.vocoder.hop as i128;
