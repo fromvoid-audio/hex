@@ -1823,10 +1823,27 @@ fn constant_block_values_and_large_fill_values_match_per_sample_oracle() {
     };
     let block_ramp = program.block(Some(&ramping), 192);
     assert_eq!(block_ramp.constant_block_values(192, &mut out), Ok(false));
+    let mut flags = [false; 2];
+    block_ramp
+        .classify_block_lanes(192, &mut out, &mut flags)
+        .unwrap();
+    assert_eq!(flags, [true, false]);
+    assert_eq!(out[0], block_ramp.value_at(d1.id, 0));
     let mut filled = vec![None; 192];
     block_ramp.fill_values(d2.id, &mut filled).unwrap();
     for (offset, &actual) in filled.iter().enumerate() {
         assert_eq!(actual, block_ramp.value_at(d2.id, offset));
+    }
+    // Single-segment ramp (beats 110..190): exercises single-segment fast path in fill_values.
+    let single_seg = RangedClock {
+        start: 110,
+        step: 1,
+    };
+    let block_single = program.block(Some(&single_seg), 80);
+    let mut seg_filled = vec![None; 80];
+    block_single.fill_values(d2.id, &mut seg_filled).unwrap();
+    for (offset, &actual) in seg_filled.iter().enumerate() {
+        assert_eq!(actual, block_single.value_at(d2.id, offset));
     }
 
     // Step plateau (beats 200..264) and past-end plateau (beats 350..414): constant.

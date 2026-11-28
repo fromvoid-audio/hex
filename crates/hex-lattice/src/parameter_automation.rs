@@ -161,6 +161,25 @@ pub trait NativeParameterAutomation {
         }
         Ok(false)
     }
+    /// Optional per-lane block constancy query: for each lane `i` in
+    /// `0..parameter_ids().len()`, if lane `i` evaluates to an identical
+    /// `Option<ParameterValue>` across all offsets `0..frames`, writes that
+    /// value to `output[i]` and sets `is_constant[i] = true`; otherwise sets
+    /// `is_constant[i] = false`. Default delegates to [`Self::constant_block_values`].
+    fn classify_block_lanes(
+        &self,
+        frames: usize,
+        output: &mut [Option<ParameterValue>],
+        is_constant: &mut [bool],
+    ) -> Result<(), Error> {
+        let len = self.parameter_ids().len();
+        if output.len() != len || is_constant.len() != len {
+            return Err(Error::InvalidParameterValue);
+        }
+        let all_constant = self.constant_block_values(frames, output)?;
+        is_constant.fill(all_constant);
+        Ok(())
+    }
     /// Query in parameter_ids order, overwriting every output slot. Exact length
     /// is required; a malformed buffer/offset is an error. Unavailable values
     /// are None; the current Arrangement block requires a content origin.

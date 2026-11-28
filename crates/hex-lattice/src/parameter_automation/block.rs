@@ -160,6 +160,87 @@ impl ParameterAutomationBlock<'_> {
             _ => Some(left.canonical),
         }
     }
+    fn clockless_lane_value(&self, index: usize) -> Option<ParameterValue> {
+        if self.program.input_target
+            == Some(DeviceAutomationTarget::Parameter(self.program.ids[index]))
+            && self.input.is_some()
+        {
+            self.input.and_then(CanonicalValue::provider)
+        } else {
+            None
+        }
+    }
+    /// Returns `Some(constant_value)` if lane `index` evaluates to an identical
+    /// `Option<ParameterValue>` across all beats in `min_beat..=max_beat`.
+    fn constant_lane_value_in_range(
+        &self,
+        index: usize,
+        min_beat: u64,
+        max_beat: u64,
+    ) -> Option<Option<ParameterValue>> {
+        if self.program.input_target
+            == Some(DeviceAutomationTarget::Parameter(self.program.ids[index]))
+            && self.input.is_some()
+        {
+            return Some(self.input.and_then(CanonicalValue::provider));
+        }
+        let lane = self.program.lanes.get(index)?;
+        if !lane.touch.is_empty() {
+            let spans = self.program.touch.get(lane.touch.clone())?;
+            if min_beat == max_beat {
+                return Some(
+                    self.value_at_beat(index, min_beat)
+                        .and_then(CanonicalValue::provider),
+                );
+            }
+            let pos = spans.partition_point(|span| span.end_beat <= min_beat);
+            if spans
+                .get(pos)
+                .is_some_and(|span| span.start_beat <= max_beat)
+            {
+                return None;
+            }
+        }
+        match &lane.source {
+            PreparedLaneSource::BaseFallback => Some(None),
+            PreparedLaneSource::Curve {
+                constant: Some(value),
+                ..
+            } => Some(value.provider()),
+            PreparedLaneSource::Curve {
+                points,
+                constant: None,
+            } => {
+                if min_beat == max_beat {
+                    return Some(
+                        self.value_at_beat(index, min_beat)
+                            .and_then(CanonicalValue::provider),
+                    );
+                }
+                let points = self.program.points.get(points.clone())?;
+                let next_min = points.partition_point(|p| p.point.beat_raw <= min_beat);
+                let next_max = points.partition_point(|p| p.point.beat_raw <= max_beat);
+                if next_min != next_max {
+                    return None;
+                }
+                if next_min == 0 {
+                    Some(points.first().and_then(|p| p.canonical.provider()))
+                } else {
+                    let left = &points[next_min - 1];
+                    match points.get(next_min) {
+                        Some(right)
+                            if !left.point.step
+                                && !lane.mapping.discrete()
+                                && left.point.normalized != right.point.normalized =>
+                        {
+                            None
+                        }
+                        _ => Some(left.canonical.provider()),
+                    }
+                }
+            }
+        }
+    }
 }
 impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
     fn parameter_ids(&self) -> &[ParameterId] {
@@ -382,6 +463,88 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
             }
             PreparedLaneSource::BaseFallback => None,
         };
+        // Single-segment fast path: when the clock provides a monotonic beat range
+        // across `0..valid_len` and the curve stays within one segment (no external
+        // or touch overrides), avoid per-sample cursor/branch overhead while keeping
+        // bit-exact parity with `value_at`.
+        if !has_external
+            && !has_touch
+            && valid_len > 0
+            && let Some(clock) = self.clock
+            && let Some((min_beat, max_beat)) = clock.arrangement_beat_range(0, valid_len)
+        {
+            match curve_points {
+                None => {
+                    output[..valid_len].fill(None);
+                    return Ok(());
+                }
+                Some((_, Some(value))) => {
+                    output[..valid_len].fill(value.provider());
+                    return Ok(());
+                }
+                Some((Some(points), None)) => {
+                    let next_min = points.partition_point(|p| p.point.beat_raw <= min_beat);
+                    let next_max = points.partition_point(|p| p.point.beat_raw <= max_beat);
+                    if next_min == next_max {
+                        if next_min == 0 {
+                            output[..valid_len]
+                                .fill(points.first().and_then(|p| p.canonical.provider()));
+                            return Ok(());
+                        }
+                        let left = &points[next_min - 1];
+                        let discrete = lane.mapping.discrete();
+                        match points.get(next_min) {
+                            Some(right)
+                                if !left.point.step
+                                    && !discrete
+                                    && left.point.normalized != right.point.normalized =>
+                            {
+                                let left_beat = left.point.beat_raw;
+                                let span = right.point.beat_raw.saturating_sub(left_beat);
+                                if span == 0 {
+                                    output[..valid_len].fill(left.canonical.provider());
+                                    return Ok(());
+                                }
+                                let span_f64 = span as f64;
+                                let left_norm = f64::from(left.point.normalized);
+                                let delta_norm = f64::from(right.point.normalized) - left_norm;
+                                let tension = left.point.curve_tension_millis;
+                                let mapping = lane.mapping;
+                                let left_val = left.canonical.provider();
+                                for (offset, slot) in output[..valid_len].iter_mut().enumerate() {
+                                    let Some(beat) = clock.arrangement_beat_at_offset(offset)
+                                    else {
+                                        *slot = None;
+                                        continue;
+                                    };
+                                    if beat == left_beat {
+                                        *slot = left_val;
+                                    } else {
+                                        let elapsed = beat.saturating_sub(left_beat);
+                                        let shaped =
+                                            curve_shape(elapsed as f64 / span_f64, tension);
+                                        let normalized = (left_norm + delta_norm * shaped) as f32;
+                                        *slot = mapping
+                                            .value(normalized)
+                                            .ok()
+                                            .and_then(CanonicalValue::provider);
+                                    }
+                                }
+                                return Ok(());
+                            }
+                            _ => {
+                                output[..valid_len].fill(left.canonical.provider());
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
+                Some((None, None)) => {
+                    output[..valid_len].fill(None);
+                    return Ok(());
+                }
+            }
+        }
         let mut cursor = 0usize;
         let mut last_beat: Option<u64> = None;
         let discrete = lane.mapping.discrete();
@@ -465,14 +628,7 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
         }
         let Some(clock) = self.clock else {
             for (index, slot) in output.iter_mut().enumerate() {
-                *slot = if self.program.input_target
-                    == Some(DeviceAutomationTarget::Parameter(self.program.ids[index]))
-                    && self.input.is_some()
-                {
-                    self.input.and_then(CanonicalValue::provider)
-                } else {
-                    None
-                };
+                *slot = self.clockless_lane_value(index);
             }
             return Ok(true);
         };
@@ -480,77 +636,48 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
             return Ok(false);
         };
         for (index, slot) in output.iter_mut().enumerate() {
-            if self.program.input_target
-                == Some(DeviceAutomationTarget::Parameter(self.program.ids[index]))
-                && self.input.is_some()
-            {
-                *slot = self.input.and_then(CanonicalValue::provider);
-                continue;
-            }
-            let Some(lane) = self.program.lanes.get(index) else {
+            let Some(constant) = self.constant_lane_value_in_range(index, min_beat, max_beat)
+            else {
                 return Ok(false);
             };
-            if !lane.touch.is_empty() {
-                let Some(spans) = self.program.touch.get(lane.touch.clone()) else {
-                    return Ok(false);
-                };
-                if min_beat == max_beat {
-                    *slot = self
-                        .value_at_beat(index, min_beat)
-                        .and_then(CanonicalValue::provider);
-                    continue;
-                }
-                let pos = spans.partition_point(|span| span.end_beat <= min_beat);
-                if spans
-                    .get(pos)
-                    .is_some_and(|span| span.start_beat <= max_beat)
-                {
-                    return Ok(false);
-                }
-            }
-            match &lane.source {
-                PreparedLaneSource::BaseFallback => *slot = None,
-                PreparedLaneSource::Curve {
-                    constant: Some(value),
-                    ..
-                } => *slot = value.provider(),
-                PreparedLaneSource::Curve {
-                    points,
-                    constant: None,
-                } => {
-                    if min_beat == max_beat {
-                        *slot = self
-                            .value_at_beat(index, min_beat)
-                            .and_then(CanonicalValue::provider);
-                        continue;
-                    }
-                    let Some(points) = self.program.points.get(points.clone()) else {
-                        return Ok(false);
-                    };
-                    let next_min = points.partition_point(|p| p.point.beat_raw <= min_beat);
-                    let next_max = points.partition_point(|p| p.point.beat_raw <= max_beat);
-                    if next_min != next_max {
-                        return Ok(false);
-                    }
-                    if next_min == 0 {
-                        *slot = points.first().and_then(|p| p.canonical.provider());
-                    } else {
-                        let left = &points[next_min - 1];
-                        match points.get(next_min) {
-                            Some(right)
-                                if !left.point.step
-                                    && !lane.mapping.discrete()
-                                    && left.point.normalized != right.point.normalized =>
-                            {
-                                return Ok(false);
-                            }
-                            _ => *slot = left.canonical.provider(),
-                        }
-                    }
-                }
-            }
+            *slot = constant;
         }
         Ok(true)
+    }
+    fn classify_block_lanes(
+        &self,
+        frames: usize,
+        output: &mut [Option<ParameterValue>],
+        is_constant: &mut [bool],
+    ) -> Result<(), Error> {
+        let len = self.program.ids.len();
+        if output.len() != len || is_constant.len() != len {
+            return Err(Error::InvalidParameterValue);
+        }
+        if frames == 0 || frames > self.frames || self.external.is_some() {
+            is_constant.fill(false);
+            return Ok(());
+        }
+        let Some(clock) = self.clock else {
+            for (index, (slot, flag)) in output.iter_mut().zip(is_constant.iter_mut()).enumerate() {
+                *slot = self.clockless_lane_value(index);
+                *flag = true;
+            }
+            return Ok(());
+        };
+        let Some((min_beat, max_beat)) = clock.arrangement_beat_range(0, frames) else {
+            is_constant.fill(false);
+            return Ok(());
+        };
+        for (index, (slot, flag)) in output.iter_mut().zip(is_constant.iter_mut()).enumerate() {
+            if let Some(constant) = self.constant_lane_value_in_range(index, min_beat, max_beat) {
+                *slot = constant;
+                *flag = true;
+            } else {
+                *flag = false;
+            }
+        }
+        Ok(())
     }
     fn values_at(&self, offset: usize, output: &mut [Option<ParameterValue>]) -> Result<(), Error> {
         if output.len() != self.program.ids.len() || offset >= self.frames {
