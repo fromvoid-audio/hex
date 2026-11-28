@@ -292,6 +292,7 @@ impl Eq8Runtime {
                 }
             }
 
+            let mut pending: Option<(usize, usize, Coefficients)> = None;
             for (band, (&used_l, &used_r)) in
                 stages_used[0].iter().zip(stages_used[1].iter()).enumerate()
             {
@@ -299,25 +300,70 @@ impl Eq8Runtime {
                 for stage in 0..paired {
                     let cl = self.coefficients[0][band][stage];
                     let cr = self.coefficients[1][band][stage];
-                    let mut h0_l = self.history[0][band][stage][0];
-                    let mut h1_l = self.history[0][band][stage][1];
-                    let mut h0_r = self.history[1][band][stage][0];
-                    let mut h1_r = self.history[1][band][stage][1];
                     if cl == cr {
-                        for frame in working.iter_mut() {
-                            let x_l = frame[0];
-                            let y_l = cl.b0 * x_l + h0_l;
-                            h0_l = quiet(cl.b1 * x_l - cl.a1 * y_l + h1_l);
-                            h1_l = quiet(cl.b2 * x_l - cl.a2 * y_l);
-                            frame[0] = quiet(y_l);
+                        if let Some((pb, ps, c0)) = pending.take() {
+                            let mut h0_l0 = self.history[0][pb][ps][0];
+                            let mut h1_l0 = self.history[0][pb][ps][1];
+                            let mut h0_r0 = self.history[1][pb][ps][0];
+                            let mut h1_r0 = self.history[1][pb][ps][1];
+                            let mut h0_l1 = self.history[0][band][stage][0];
+                            let mut h1_l1 = self.history[0][band][stage][1];
+                            let mut h0_r1 = self.history[1][band][stage][0];
+                            let mut h1_r1 = self.history[1][band][stage][1];
+                            for frame in working.iter_mut() {
+                                let x_l0 = frame[0];
+                                let y_l0 = c0.b0 * x_l0 + h0_l0;
+                                h0_l0 = quiet(c0.b1 * x_l0 - c0.a1 * y_l0 + h1_l0);
+                                h1_l0 = quiet(c0.b2 * x_l0 - c0.a2 * y_l0);
+                                let x_l1 = quiet(y_l0);
+                                let y_l1 = cl.b0 * x_l1 + h0_l1;
+                                h0_l1 = quiet(cl.b1 * x_l1 - cl.a1 * y_l1 + h1_l1);
+                                h1_l1 = quiet(cl.b2 * x_l1 - cl.a2 * y_l1);
+                                frame[0] = quiet(y_l1);
 
-                            let x_r = frame[1];
-                            let y_r = cl.b0 * x_r + h0_r;
-                            h0_r = quiet(cl.b1 * x_r - cl.a1 * y_r + h1_r);
-                            h1_r = quiet(cl.b2 * x_r - cl.a2 * y_r);
-                            frame[1] = quiet(y_r);
+                                let x_r0 = frame[1];
+                                let y_r0 = c0.b0 * x_r0 + h0_r0;
+                                h0_r0 = quiet(c0.b1 * x_r0 - c0.a1 * y_r0 + h1_r0);
+                                h1_r0 = quiet(c0.b2 * x_r0 - c0.a2 * y_r0);
+                                let x_r1 = quiet(y_r0);
+                                let y_r1 = cl.b0 * x_r1 + h0_r1;
+                                h0_r1 = quiet(cl.b1 * x_r1 - cl.a1 * y_r1 + h1_r1);
+                                h1_r1 = quiet(cl.b2 * x_r1 - cl.a2 * y_r1);
+                                frame[1] = quiet(y_r1);
+                            }
+                            self.history[0][pb][ps] = [h0_l0, h1_l0];
+                            self.history[1][pb][ps] = [h0_r0, h1_r0];
+                            self.history[0][band][stage] = [h0_l1, h1_l1];
+                            self.history[1][band][stage] = [h0_r1, h1_r1];
+                        } else {
+                            pending = Some((band, stage, cl));
                         }
                     } else {
+                        if let Some((pb, ps, c0)) = pending.take() {
+                            let mut h0_l = self.history[0][pb][ps][0];
+                            let mut h1_l = self.history[0][pb][ps][1];
+                            let mut h0_r = self.history[1][pb][ps][0];
+                            let mut h1_r = self.history[1][pb][ps][1];
+                            for frame in working.iter_mut() {
+                                let x_l = frame[0];
+                                let y_l = c0.b0 * x_l + h0_l;
+                                h0_l = quiet(c0.b1 * x_l - c0.a1 * y_l + h1_l);
+                                h1_l = quiet(c0.b2 * x_l - c0.a2 * y_l);
+                                frame[0] = quiet(y_l);
+
+                                let x_r = frame[1];
+                                let y_r = c0.b0 * x_r + h0_r;
+                                h0_r = quiet(c0.b1 * x_r - c0.a1 * y_r + h1_r);
+                                h1_r = quiet(c0.b2 * x_r - c0.a2 * y_r);
+                                frame[1] = quiet(y_r);
+                            }
+                            self.history[0][pb][ps] = [h0_l, h1_l];
+                            self.history[1][pb][ps] = [h0_r, h1_r];
+                        }
+                        let mut h0_l = self.history[0][band][stage][0];
+                        let mut h1_l = self.history[0][band][stage][1];
+                        let mut h0_r = self.history[1][band][stage][0];
+                        let mut h1_r = self.history[1][band][stage][1];
                         for frame in working.iter_mut() {
                             let x_l = frame[0];
                             let y_l = cl.b0 * x_l + h0_l;
@@ -331,9 +377,32 @@ impl Eq8Runtime {
                             h1_r = quiet(cr.b2 * x_r - cr.a2 * y_r);
                             frame[1] = quiet(y_r);
                         }
+                        self.history[0][band][stage] = [h0_l, h1_l];
+                        self.history[1][band][stage] = [h0_r, h1_r];
                     }
-                    self.history[0][band][stage] = [h0_l, h1_l];
-                    self.history[1][band][stage] = [h0_r, h1_r];
+                }
+                if (paired < used_l || paired < used_r)
+                    && let Some((pb, ps, c0)) = pending.take()
+                {
+                    let mut h0_l = self.history[0][pb][ps][0];
+                    let mut h1_l = self.history[0][pb][ps][1];
+                    let mut h0_r = self.history[1][pb][ps][0];
+                    let mut h1_r = self.history[1][pb][ps][1];
+                    for frame in working.iter_mut() {
+                        let x_l = frame[0];
+                        let y_l = c0.b0 * x_l + h0_l;
+                        h0_l = quiet(c0.b1 * x_l - c0.a1 * y_l + h1_l);
+                        h1_l = quiet(c0.b2 * x_l - c0.a2 * y_l);
+                        frame[0] = quiet(y_l);
+
+                        let x_r = frame[1];
+                        let y_r = c0.b0 * x_r + h0_r;
+                        h0_r = quiet(c0.b1 * x_r - c0.a1 * y_r + h1_r);
+                        h1_r = quiet(c0.b2 * x_r - c0.a2 * y_r);
+                        frame[1] = quiet(y_r);
+                    }
+                    self.history[0][pb][ps] = [h0_l, h1_l];
+                    self.history[1][pb][ps] = [h0_r, h1_r];
                 }
                 for stage in paired..used_l {
                     let c = self.coefficients[0][band][stage];
@@ -361,6 +430,27 @@ impl Eq8Runtime {
                     }
                     self.history[1][band][stage] = [h0, h1];
                 }
+            }
+            if let Some((pb, ps, c0)) = pending.take() {
+                let mut h0_l = self.history[0][pb][ps][0];
+                let mut h1_l = self.history[0][pb][ps][1];
+                let mut h0_r = self.history[1][pb][ps][0];
+                let mut h1_r = self.history[1][pb][ps][1];
+                for frame in working.iter_mut() {
+                    let x_l = frame[0];
+                    let y_l = c0.b0 * x_l + h0_l;
+                    h0_l = quiet(c0.b1 * x_l - c0.a1 * y_l + h1_l);
+                    h1_l = quiet(c0.b2 * x_l - c0.a2 * y_l);
+                    frame[0] = quiet(y_l);
+
+                    let x_r = frame[1];
+                    let y_r = c0.b0 * x_r + h0_r;
+                    h0_r = quiet(c0.b1 * x_r - c0.a1 * y_r + h1_r);
+                    h1_r = quiet(c0.b2 * x_r - c0.a2 * y_r);
+                    frame[1] = quiet(y_r);
+                }
+                self.history[0][pb][ps] = [h0_l, h1_l];
+                self.history[1][pb][ps] = [h0_r, h1_r];
             }
 
             if is_mid_side {

@@ -400,3 +400,109 @@ fn moving_automation_is_independent_of_block_partitioning() {
         assert_eq!(render(block), expected, "block size {block}");
     }
 }
+
+#[test]
+fn multi_band_automated_cadence_fast_path_matches_single_frame_bit_for_bit() {
+    struct Clock(u64);
+    impl NativeInstrumentClock for Clock {
+        fn beat_at_offset(&self, offset: usize) -> Option<u64> {
+            self.arrangement_beat_at_offset(offset)
+        }
+        fn arrangement_frame_at_offset(&self, offset: usize) -> Option<u64> {
+            Some(self.0 + offset as u64)
+        }
+        fn arrangement_beat_at_offset(&self, offset: usize) -> Option<u64> {
+            Some((self.0 + offset as u64) << 21)
+        }
+        fn transport_is_running(&self) -> Option<bool> {
+            Some(true)
+        }
+    }
+
+    fn build_state(mode: u8) -> EqState {
+        let mut state = EqState {
+            mode,
+            ..EqState::default()
+        };
+        let bank = if mode == 2 { 3 } else { 0 };
+        for i in 0..8_u64 {
+            let id = NodeId::new(i + 1).unwrap();
+            let hz = 120.0 * 1.6_f32.powi(i as i32);
+            let mut node = Node::new(id, hz, if i % 2 == 0 { 1.5 } else { -1.25 }, bank).unwrap();
+            if i == 5 {
+                node.kind = NodeKind::LowCut;
+                node.slope = 3;
+            }
+            if mode == 2 && i == 6 {
+                node.bank = 4;
+            }
+            state.add(node).unwrap();
+            if i < 6 {
+                state
+                    .set_lane(AutomationLane {
+                        node: id,
+                        parameter: NodeParameter::Frequency,
+                        points: vec![
+                            AutomationPoint {
+                                beat: 0,
+                                normalized: 0.1 + 0.05 * i as f32,
+                            },
+                            AutomationPoint {
+                                beat: 1 << 32,
+                                normalized: 0.85 - 0.04 * i as f32,
+                            },
+                        ],
+                    })
+                    .unwrap();
+            }
+        }
+        state
+    }
+
+    fn render(mode: u8, block: usize, exercise_rollback: bool) -> Vec<StereoFrame> {
+        let mut runtime = PreparedEq::new(build_state(mode), 48_000)
+            .unwrap()
+            .create_runtime()
+            .unwrap();
+        let mut frames: Vec<StereoFrame> = (0..512)
+            .map(|i| {
+                let t = i as f32;
+                [
+                    0.2 * (t * 0.031).sin() - 0.08 * (t * 0.11).cos(),
+                    0.18 * (t * 0.047).cos() + 0.06 * (t * 0.09).sin(),
+                ]
+            })
+            .collect();
+        for (index, chunk) in frames.chunks_mut(block).enumerate() {
+            let clock = Clock((index * block) as u64);
+            if exercise_rollback && index == 2 {
+                let mut scratch = chunk.to_vec();
+                runtime.begin_block();
+                runtime.process_block_with_clock(
+                    &mut scratch,
+                    Some(&clock),
+                    &EMPTY_DEVICE_RESOURCES,
+                );
+                runtime.rollback_block();
+            }
+            runtime.begin_block();
+            runtime.process_block_with_clock(chunk, Some(&clock), &EMPTY_DEVICE_RESOURCES);
+            runtime.commit_block();
+        }
+        frames
+    }
+
+    for mode in [0_u8, 2_u8] {
+        let expected = render(mode, 1, false);
+        for block in [37_usize, 128, 256] {
+            let actual = render(mode, block, true);
+            for (i, (a, b)) in actual.iter().zip(&expected).enumerate() {
+                assert_eq!(
+                    [a[0].to_bits(), a[1].to_bits()],
+                    [b[0].to_bits(), b[1].to_bits()],
+                    "mode={mode} block={block} frame={i}"
+                );
+            }
+        }
+    }
+}
