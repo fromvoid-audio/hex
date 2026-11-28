@@ -589,6 +589,15 @@ impl Work {
     pub(super) fn has_hold(&self) -> bool {
         self.hold.is_some()
     }
+
+    pub(super) fn has_result(&self) -> bool {
+        self.result.is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_flushed_for_test(&mut self) {
+        self.result = Some(Terminal::Flushed);
+    }
 }
 impl Slot {
     pub(super) fn pending(&self) -> bool {

@@ -85,6 +85,15 @@ impl<'a> NativeParameterContinuationCapture<'a> {
     }
 }
 
+fn allows_continuation_profile(
+    is_instrument: bool,
+    bypassed: bool,
+    guarded: bool,
+    stopped_idle_point: bool,
+) -> bool {
+    !is_instrument || (!bypassed && (guarded || stopped_idle_point))
+}
+
 fn stopped_program_frontier(
     quantum: hex_plugin_host::transport::QuantumObservation,
     worker: hex_engine::ForeignProgramFrontier,
@@ -195,8 +204,9 @@ impl PublicationControl {
     /// matching native references until returned on control. The callback still
     /// revalidates the source, endpoint and transport before preview and commit.
     /// An enabled instrument without authored input or modulation may keep its
-    /// worker for a guarded editor capture. Point captures continue to use the
-    /// separate instrument gesture protocol.
+    /// worker for a guarded editor capture or a stopped idle-flushed point
+    /// capture. Running instrument point captures continue to use the separate
+    /// live override protocol.
     #[allow(clippy::result_large_err)] // Refusal returns the actual unpublished graph to control.
     pub fn publish_native_parameter_continuation_on_control<E>(
         &mut self,
@@ -233,6 +243,13 @@ impl PublicationControl {
             request.capture,
             NativeParameterContinuationCapture::Guarded { .. }
         );
+        let stopped_idle_point = matches!(
+            request.capture,
+            NativeParameterContinuationCapture::Point { fact, .. }
+                if !request.playing
+                    && fact.application()
+                        == crate::plugin_worker::NativeWorkerParameterApplication::IdleFlushed
+        );
         let captured = request.capture.state();
         let matching = playback
             .foreign_nodes_on_control()
@@ -246,7 +263,12 @@ impl PublicationControl {
                         prepared.binding() == Some(request.binding)
                             && node.automation.is_empty()
                             && node.modulation.is_none()
-                            && (!prepared.is_instrument_profile() || (guarded && !node.bypassed))
+                            && allows_continuation_profile(
+                                prepared.is_instrument_profile(),
+                                node.bypassed,
+                                guarded,
+                                stopped_idle_point,
+                            )
                     })
             })
             .count();
@@ -2213,6 +2235,29 @@ impl Callback {
 
 #[cfg(test)]
 mod unit_tests;
+
+#[cfg(test)]
+mod continuation_profile_tests {
+    use super::allows_continuation_profile;
+
+    #[test]
+    fn continuation_profile_allows_effects_and_enabled_guarded_or_stopped_idle_instruments() {
+        // Effects allow both guarded and point continuations regardless of bypass.
+        assert!(allows_continuation_profile(false, false, false, false));
+        assert!(allows_continuation_profile(false, true, false, false));
+        assert!(allows_continuation_profile(false, false, true, false));
+        assert!(allows_continuation_profile(false, false, false, true));
+
+        // Instruments allow enabled guarded editor captures and enabled stopped idle-flushed points.
+        assert!(allows_continuation_profile(true, false, true, false));
+        assert!(allows_continuation_profile(true, false, false, true));
+
+        // Bypassed or playing/non-idle-flushed instrument point captures remain refused.
+        assert!(!allows_continuation_profile(true, false, false, false));
+        assert!(!allows_continuation_profile(true, true, true, false));
+        assert!(!allows_continuation_profile(true, true, false, true));
+    }
+}
 
 crate::include_vst3_sdk_tests! {
     #[cfg(test)]
