@@ -2021,41 +2021,35 @@ pub(crate) mod tests {
                 "hex-stream-cancel-{}-{stamp}-{sequence}.wav",
                 std::process::id()
             ));
+            let data_bytes = u32::from(frames) * u32::from(block_align);
+            let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+            wav.extend_from_slice(b"RIFF");
+            wav.extend_from_slice(&(36_u32 + data_bytes).to_le_bytes());
+            wav.extend_from_slice(b"WAVEfmt ");
+            wav.extend_from_slice(&16_u32.to_le_bytes());
+            wav.extend_from_slice(&1_u16.to_le_bytes());
+            wav.extend_from_slice(&2_u16.to_le_bytes());
+            wav.extend_from_slice(&48_000_u32.to_le_bytes());
+            wav.extend_from_slice(&(48_000 * u32::from(block_align)).to_le_bytes());
+            wav.extend_from_slice(&block_align.to_le_bytes());
+            wav.extend_from_slice(&bits.to_le_bytes());
+            wav.extend_from_slice(b"data");
+            wav.extend_from_slice(&data_bytes.to_le_bytes());
+            for index in 0..i16::try_from(frames).expect("bounded fixture frames") {
+                if bits == 16 {
+                    wav.extend_from_slice(&index.to_le_bytes());
+                    wav.extend_from_slice(&(-index).to_le_bytes());
+                } else {
+                    wav.extend_from_slice(&(i32::from(index) << 16).to_le_bytes());
+                    wav.extend_from_slice(&(-i32::from(index) << 16).to_le_bytes());
+                }
+            }
             let mut file = OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&path)
                 .expect("create fixture");
-            file.write_all(b"RIFF").expect("RIFF");
-            file.write_all(&(36_u32 + u32::from(frames) * u32::from(block_align)).to_le_bytes())
-                .expect("riff length");
-            file.write_all(b"WAVEfmt ").expect("WAVE format");
-            file.write_all(&16_u32.to_le_bytes())
-                .expect("format length");
-            file.write_all(&1_u16.to_le_bytes()).expect("PCM encoding");
-            file.write_all(&2_u16.to_le_bytes()).expect("channel count");
-            file.write_all(&48_000_u32.to_le_bytes())
-                .expect("sample rate");
-            file.write_all(&(48_000 * u32::from(block_align)).to_le_bytes())
-                .expect("byte rate");
-            file.write_all(&block_align.to_le_bytes())
-                .expect("block align");
-            file.write_all(&bits.to_le_bytes()).expect("bit depth");
-            file.write_all(b"data").expect("data header");
-            file.write_all(&(u32::from(frames) * u32::from(block_align)).to_le_bytes())
-                .expect("data length");
-            let mut pcm = Vec::with_capacity(usize::from(frames) * usize::from(block_align));
-            for index in 0..i16::try_from(frames).expect("bounded fixture frames") {
-                if bits == 16 {
-                    pcm.extend_from_slice(&index.to_le_bytes());
-                    pcm.extend_from_slice(&(-index).to_le_bytes());
-                } else {
-                    pcm.extend_from_slice(&(i32::from(index) << 16).to_le_bytes());
-                    pcm.extend_from_slice(&(-i32::from(index) << 16).to_le_bytes());
-                }
-            }
-            file.write_all(&pcm).expect("PCM samples");
-            file.sync_all().expect("flush fixture");
+            file.write_all(&wav).expect("WAV fixture");
             Self(path)
         }
     }
