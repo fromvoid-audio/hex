@@ -164,13 +164,11 @@ impl RepitchWindow {
                     .set_rate(TimeMap::segment_rate(segment), &mut work)?;
                 active_seg = seg_cursor;
             }
-            *target = finite(self.bank.sample_with(position, |at| {
-                if at < i128::from(range.start) || at >= i128::from(range.end) {
-                    return [0.0; 2];
-                }
-                let sample = source[(at - i128::from(range.start)) as usize];
-                [f64::from(sample[0]), f64::from(sample[1])]
-            }))?;
+            *target =
+                finite(
+                    self.bank
+                        .sample_window_f32(position, range.start, range.end, source),
+                )?;
         }
         Ok(())
     }
@@ -263,13 +261,11 @@ impl PitchWindow {
                 return Err(Error::Cancelled);
             }
             let position = i128::from(output_start + index as u64) * self.pitch_q32;
-            *target = finite(self.bank.sample_with(position, |at| {
-                if at < i128::from(range.start) || at >= i128::from(range.end) {
-                    return [0.0; 2];
-                }
-                let frame = source[(at - i128::from(range.start)) as usize];
-                [f64::from(frame[0]), f64::from(frame[1])]
-            }))?;
+            *target =
+                finite(
+                    self.bank
+                        .sample_window_f32(position, range.start, range.end, source),
+                )?;
         }
         Ok(())
     }
@@ -448,6 +444,117 @@ impl Bandlimited {
         self.taps = taps;
         Ok(())
     }
+    fn dot_f32_slice(&self, phase: usize, blend: f64, frames: &[Frame]) -> [f64; 2] {
+        let mut l = 0.0_f64;
+        let mut r = 0.0_f64;
+        match self.resampler {
+            Resampler::V1 => {
+                let coeffs = &self.coefficients[phase * TAPS..(phase + 1) * TAPS];
+                for (frame, &coefficient) in frames.iter().zip(coeffs) {
+                    l += f64::from(frame[0]) * coefficient;
+                    r += f64::from(frame[1]) * coefficient;
+                }
+            }
+            Resampler::V2 => {
+                let taps = self.taps;
+                let low = &self.coefficients[phase * taps..(phase + 1) * taps];
+                let high = &self.coefficients[(phase + 1) * taps..(phase + 2) * taps];
+                for (frame, (&a, &b)) in frames.iter().zip(low.iter().zip(high)) {
+                    let coefficient = a + (b - a) * blend;
+                    l += f64::from(frame[0]) * coefficient;
+                    r += f64::from(frame[1]) * coefficient;
+                }
+            }
+        }
+        [l, r]
+    }
+    fn dot_f64_slice(&self, phase: usize, blend: f64, frames: &[[f64; 2]]) -> [f64; 2] {
+        let mut l = 0.0_f64;
+        let mut r = 0.0_f64;
+        match self.resampler {
+            Resampler::V1 => {
+                let coeffs = &self.coefficients[phase * TAPS..(phase + 1) * TAPS];
+                for (frame, &coefficient) in frames.iter().zip(coeffs) {
+                    l += frame[0] * coefficient;
+                    r += frame[1] * coefficient;
+                }
+            }
+            Resampler::V2 => {
+                let taps = self.taps;
+                let low = &self.coefficients[phase * taps..(phase + 1) * taps];
+                let high = &self.coefficients[(phase + 1) * taps..(phase + 2) * taps];
+                for (frame, (&a, &b)) in frames.iter().zip(low.iter().zip(high)) {
+                    let coefficient = a + (b - a) * blend;
+                    l += frame[0] * coefficient;
+                    r += frame[1] * coefficient;
+                }
+            }
+        }
+        [l, r]
+    }
+    fn active_taps(&self) -> usize {
+        match self.resampler {
+            Resampler::V1 => TAPS,
+            Resampler::V2 => self.taps,
+        }
+    }
+    pub(super) fn sample_slice_f64(
+        &self,
+        position_q32: i128,
+        source_start: i128,
+        source: &[[f64; 2]],
+    ) -> Option<[f64; 2]> {
+        let integer = position_q32.div_euclid(Q32);
+        let fraction = position_q32.rem_euclid(Q32);
+        if fraction == 0 && self.rate <= 1.0 {
+            let offset = integer.checked_sub(source_start)?;
+            let index = usize::try_from(offset).ok()?;
+            return source.get(index).copied();
+        }
+        let taps = self.active_taps();
+        let first = integer - (taps / 2 - 1) as i128;
+        let start = usize::try_from(first.checked_sub(source_start)?).ok()?;
+        let slice = source.get(start..start.checked_add(taps)?)?;
+        let scaled = fraction * PHASES as i128;
+        let phase = (scaled / Q32) as usize;
+        let blend = (scaled % Q32) as f64 / Q32 as f64;
+        Some(self.dot_f64_slice(phase, blend, slice))
+    }
+    fn sample_window_f32(
+        &self,
+        position_q32: i128,
+        range_start: u64,
+        range_end: u64,
+        source: &[Frame],
+    ) -> [f64; 2] {
+        let integer = position_q32.div_euclid(Q32);
+        let fraction = position_q32.rem_euclid(Q32);
+        let start_i = i128::from(range_start);
+        let end_i = i128::from(range_end);
+        if fraction == 0 && self.rate <= 1.0 {
+            if integer < start_i || integer >= end_i {
+                return [0.0; 2];
+            }
+            let frame = source[(integer - start_i) as usize];
+            return [f64::from(frame[0]), f64::from(frame[1])];
+        }
+        let taps = self.active_taps();
+        let first = integer - (taps / 2 - 1) as i128;
+        if first >= start_i && first + taps as i128 <= end_i {
+            let offset = (first - start_i) as usize;
+            let scaled = fraction * PHASES as i128;
+            let phase = (scaled / Q32) as usize;
+            let blend = (scaled % Q32) as f64 / Q32 as f64;
+            return self.dot_f32_slice(phase, blend, &source[offset..offset + taps]);
+        }
+        self.sample_with(position_q32, |at| {
+            if at < start_i || at >= end_i {
+                return [0.0; 2];
+            }
+            let frame = source[(at - start_i) as usize];
+            [f64::from(frame[0]), f64::from(frame[1])]
+        })
+    }
     pub(super) fn sample(&self, input: Input<'_>, position_q32: i128) -> [f64; 2] {
         self.sample_interval(input, position_q32, None)
     }
@@ -459,6 +566,23 @@ impl Bandlimited {
     ) -> [f64; 2] {
         // A transient segment may not read the following attack through its
         // reconstruction filter, including during a tail wrap or reversal.
+        let integer = position_q32.div_euclid(Q32);
+        let fraction = position_q32.rem_euclid(Q32);
+        if fraction == 0 && self.rate <= 1.0 {
+            let at = interval.map_or(integer, |(start, end)| integer.clamp(start, end));
+            return input.frame(at);
+        }
+        let taps = self.active_taps();
+        let first = integer - (taps / 2 - 1) as i128;
+        if input.envelope.is_empty()
+            && interval.is_none_or(|(start, end)| first >= start && first + taps as i128 - 1 <= end)
+            && let Some(slice) = input.contiguous_frames(first, taps)
+        {
+            let scaled = fraction * PHASES as i128;
+            let phase = (scaled / Q32) as usize;
+            let blend = (scaled % Q32) as f64 / Q32 as f64;
+            return self.dot_f32_slice(phase, blend, slice);
+        }
         self.sample_with(position_q32, |at| {
             input.frame(interval.map_or(at, |(start, end)| at.clamp(start, end)))
         })
@@ -592,18 +716,22 @@ pub(super) fn render(
         request.map.rate_at(0)
     };
     let mut bank = Bandlimited::new(first_rate, work)?;
+    let mut seg_cursor = 0_usize;
+    let mut active_seg = 0_usize;
     for (index, frame) in output.iter_mut().enumerate() {
         if index % 1_024 == 0 {
             work.check(1_024 * bank.taps as u64)?;
         }
-        let mut position = request.map.position_q32(index as i128)?;
+        let segment = request.map.advance_segment(&mut seg_cursor, index as u64);
+        let mut position = TimeMap::segment_position_q32(segment, index as i128)?;
         if request.mode == Mode::Resample {
             position = position
                 .checked_mul(pitch_q32)
                 .ok_or(Error::Invalid("pitch position overflow"))?
                 / Q32;
-        } else {
-            bank.set_rate(request.map.rate_at(index as u64), work)?;
+        } else if seg_cursor != active_seg {
+            bank.set_rate(TimeMap::segment_rate(segment), work)?;
+            active_seg = seg_cursor;
         }
         *frame = finite(bank.sample(request.input, position))?;
     }
@@ -811,6 +939,66 @@ mod cache_tests {
                             .map(f64::to_bits),
                         expected
                     );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn contiguous_slice_fast_path_is_bit_exact_to_sample_with() {
+        let frames: Vec<_> = (0..1_200)
+            .map(|i| {
+                [
+                    (i as f32 * 0.037).sin() * 0.7,
+                    (i as f32 * 0.053).cos() * 0.6,
+                ]
+            })
+            .collect();
+        for resampler in [Resampler::V1, Resampler::V2] {
+            for rate in [0.75, 1.0, 1.5] {
+                let mut cancel = || false;
+                let mut work = Work {
+                    cancel: &mut cancel,
+                    used: 0,
+                    limit: MAX_WORK_UNITS,
+                    scratch: 0,
+                    base_scratch: 0,
+                    resampler,
+                };
+                let bank = Bandlimited::new(rate, &mut work).unwrap();
+                for (looping, phase) in [(false, 0), (true, 0), (true, 37)] {
+                    let input = Input {
+                        frames: &frames,
+                        sample_rate: 48_000,
+                        region_start: 17,
+                        region_length: 1_100,
+                        phase,
+                        looping,
+                        envelope: &[],
+                    };
+                    for position in [
+                        -10.25, 0.0, 31.5, 100.0, 400.375, 512.0, 700.125, 1060.75, 1099.5,
+                    ] {
+                        let q32 = (position * Q32 as f64).round() as i128;
+                        let fast = bank.sample(input, q32).map(f64::to_bits);
+                        let slow = bank
+                            .sample_with(q32, |at| input.frame(at))
+                            .map(f64::to_bits);
+                        assert_eq!(
+                            fast, slow,
+                            "law={resampler:?} rate={rate} loop={looping} pos={position}"
+                        );
+                        let clamped_fast = bank
+                            .sample_segment(input, position, 120, 820)
+                            .map(f64::to_bits);
+                        let clamped_slow = bank
+                            .sample_with(q32, |at| input.frame(at.clamp(120, 820)))
+                            .map(f64::to_bits);
+                        assert_eq!(
+                            clamped_fast, clamped_slow,
+                            "clamped law={resampler:?} rate={rate} loop={looping} pos={position}"
+                        );
+                    }
                 }
             }
         }

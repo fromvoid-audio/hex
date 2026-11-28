@@ -401,25 +401,13 @@ impl SequentialSpectral {
                     return Err(Error::Cancelled);
                 }
                 let position = source_center + index as f64 - half as f64;
-                let mut missing = false;
-                let sample = self
-                    .bank
-                    .sample_with((position * Q32 as f64).round() as i128, |at| {
-                        match at
-                            .checked_sub(start)
-                            .and_then(|offset| usize::try_from(offset).ok())
-                            .and_then(|i| window_slice.get(i))
-                        {
-                            Some(frame) => *frame,
-                            None => {
-                                missing = true;
-                                [0.0; 2]
-                            }
-                        }
-                    });
-                if missing {
+                let Some(sample) = self.bank.sample_slice_f64(
+                    (position * Q32 as f64).round() as i128,
+                    start,
+                    window_slice,
+                ) else {
                     return Err(Error::Invalid("spectral source window missed a filter tap"));
-                }
+                };
                 for (channel, value) in sample.iter().copied().enumerate() {
                     self.vocoder.analysis[channel][index] = Complex::new(value * weight, 0.0);
                 }
