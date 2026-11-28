@@ -6,9 +6,43 @@ use crate::{
     serial_effect_power::EffectPower,
 };
 use hex_project::{Asset, AssetId, DeviceId};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, OnceLock},
+};
 
 pub use crate::midi_compile::midi_events;
+
+static BUILTIN_DEVICE_REGISTRY: OnceLock<hex_lattice::NativeDeviceRegistry<'static>> =
+    OnceLock::new();
+static BUILTIN_INSTRUMENT_REGISTRY: OnceLock<hex_lattice::NativeInstrumentRegistry<'static>> =
+    OnceLock::new();
+
+fn builtin_native_registry() -> Result<&'static hex_lattice::NativeDeviceRegistry<'static>, Invalid>
+{
+    if let Some(registry) = BUILTIN_DEVICE_REGISTRY.get() {
+        return Ok(registry);
+    }
+    let created = hex_devices::native_registry()
+        .map_err(|_| Invalid("invalid built-in native device registry"))?;
+    let _ = BUILTIN_DEVICE_REGISTRY.set(created);
+    BUILTIN_DEVICE_REGISTRY
+        .get()
+        .ok_or(Invalid("invalid built-in native device registry"))
+}
+
+fn builtin_native_instrument_registry()
+-> Result<&'static hex_lattice::NativeInstrumentRegistry<'static>, Invalid> {
+    if let Some(registry) = BUILTIN_INSTRUMENT_REGISTRY.get() {
+        return Ok(registry);
+    }
+    let created = hex_devices::native_instrument_registry()
+        .map_err(|_| Invalid("invalid built-in native instrument registry"))?;
+    let _ = BUILTIN_INSTRUMENT_REGISTRY.set(created);
+    BUILTIN_INSTRUMENT_REGISTRY
+        .get()
+        .ok_or(Invalid("invalid built-in native instrument registry"))
+}
 
 /// Unit admission uses the caller's actual effect registry. Live revisions
 /// compile Arrangement and Session together before canonical publication.
@@ -256,9 +290,8 @@ pub fn project(
     snapshot: &hex_project::Project,
     media: &BTreeMap<AssetId, Audio>,
 ) -> Result<Project, Invalid> {
-    let registry = hex_devices::native_registry()
-        .map_err(|_| Invalid("invalid built-in native device registry"))?;
-    project_with_registry(snapshot, media, &registry)
+    let registry = builtin_native_registry()?;
+    project_with_registry(snapshot, media, registry)
 }
 
 pub fn project_with_registry(
@@ -266,15 +299,14 @@ pub fn project_with_registry(
     media: &BTreeMap<AssetId, Audio>,
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
 ) -> Result<Project, Invalid> {
-    let instruments = hex_devices::native_instrument_registry()
-        .map_err(|_| Invalid("invalid built-in native instrument registry"))?;
+    let instruments = builtin_native_instrument_registry()?;
     compile_project(
         snapshot,
         |asset, project_rate| resolve_resident(asset, project_rate, media),
         None,
         None,
         registry,
-        &instruments,
+        instruments,
         None,
         None,
     )
@@ -288,14 +320,13 @@ pub fn project_with_instrument_registry(
     media: &BTreeMap<AssetId, Audio>,
     instruments: &hex_lattice::NativeInstrumentRegistry<'_>,
 ) -> Result<Project, Invalid> {
-    let effects = hex_devices::native_registry()
-        .map_err(|_| Invalid("invalid built-in native device registry"))?;
+    let effects = builtin_native_registry()?;
     compile_project(
         snapshot,
         |asset, project_rate| resolve_resident(asset, project_rate, media),
         None,
         None,
-        &effects,
+        effects,
         instruments,
         None,
         None,
@@ -316,17 +347,15 @@ pub fn project_with_prepared_audio_sources(
     if generation == 0 {
         return Err(Invalid("stream source generation must be positive"));
     }
-    let registry = hex_devices::native_registry()
-        .map_err(|_| Invalid("invalid built-in native device registry"))?;
-    let instruments = hex_devices::native_instrument_registry()
-        .map_err(|_| Invalid("invalid built-in native instrument registry"))?;
+    let registry = builtin_native_registry()?;
+    let instruments = builtin_native_instrument_registry()?;
     compile_project(
         snapshot,
         |asset, project_rate| resolve_prepared(asset, project_rate, sources, generation),
         None,
         None,
-        &registry,
-        &instruments,
+        registry,
+        instruments,
         None,
         None,
     )
@@ -346,17 +375,15 @@ pub fn project_with_prepared_pitch_sources(
     if generation == 0 {
         return Err(Invalid("stream source generation must be positive"));
     }
-    let registry = hex_devices::native_registry()
-        .map_err(|_| Invalid("invalid built-in native device registry"))?;
-    let instruments = hex_devices::native_instrument_registry()
-        .map_err(|_| Invalid("invalid built-in native instrument registry"))?;
+    let registry = builtin_native_registry()?;
+    let instruments = builtin_native_instrument_registry()?;
     compile_project(
         snapshot,
         |asset, rate| SourceBank::MixedWithPitch(sources, pitched, generation).resolve(asset, rate),
         None,
         None,
-        &registry,
-        &instruments,
+        registry,
+        instruments,
         None,
         None,
     )
@@ -404,8 +431,7 @@ pub(crate) fn project_with_pitch_sources_and_midi_preview_and_contexts(
     shared_contexts: Option<Arc<crate::shared_analytic::SharedAnalyticContextTable>>,
     transforms: Option<&crate::audio_transform::AudioTransformPreparation>,
 ) -> Result<(Project, crate::MidiArrangementPreview), Invalid> {
-    let registry = hex_devices::native_registry()
-        .map_err(|_| Invalid("invalid built-in native device registry"))?;
+    let registry = builtin_native_registry()?;
     project_with_pitch_sources_and_effects(
         snapshot,
         sources,
@@ -414,7 +440,7 @@ pub(crate) fn project_with_pitch_sources_and_midi_preview_and_contexts(
         sine_table,
         shared_contexts,
         transforms,
-        &registry,
+        registry,
     )
 }
 
@@ -432,8 +458,7 @@ pub(crate) fn project_with_pitch_sources_and_effects(
     if generation == 0 {
         return Err(Invalid("stream source generation must be positive"));
     }
-    let instruments = hex_devices::native_instrument_registry()
-        .map_err(|_| Invalid("invalid built-in native instrument registry"))?;
+    let instruments = builtin_native_instrument_registry()?;
     compile_with_midi_preview(
         snapshot,
         |asset, project_rate| {
@@ -446,7 +471,7 @@ pub(crate) fn project_with_pitch_sources_and_effects(
         },
         sine_table,
         registry,
-        &instruments,
+        instruments,
         shared_contexts,
         transforms,
     )
@@ -470,16 +495,14 @@ pub fn project_with_midi_preview_and_table(
     media: &BTreeMap<AssetId, Audio>,
     sine_table: Option<Arc<hex_devices::SineTable>>,
 ) -> Result<(Project, crate::MidiArrangementPreview), Invalid> {
-    let registry = hex_devices::native_registry()
-        .map_err(|_| Invalid("invalid built-in native device registry"))?;
-    let instruments = hex_devices::native_instrument_registry()
-        .map_err(|_| Invalid("invalid built-in native instrument registry"))?;
+    let registry = builtin_native_registry()?;
+    let instruments = builtin_native_instrument_registry()?;
     project_with_midi_preview_and_table_and_instrument_registry(
         snapshot,
         media,
         sine_table,
-        &registry,
-        &instruments,
+        registry,
+        instruments,
     )
 }
 
@@ -725,13 +748,19 @@ fn compile_project_inner<'a>(
     let mut stateful_bytes = 0_usize;
     let mut midi_bank_bytes = 0_usize;
     let mut midi_bank_references = 0_usize;
+    let mut cached_asset: Option<(AssetId, &'a Asset, bool, Option<PreparedAudioSourceRef<'a>>)> =
+        None;
     for (track_index, track) in snapshot.tracks().iter().enumerate() {
         let source_id = snapshot.midi_source_track(track.id());
-        let source_index = snapshot
-            .tracks()
-            .iter()
-            .position(|track| track.id() == source_id)
-            .ok_or(Invalid("midi source root is missing"))?;
+        let source_index = if source_id == track.id() {
+            track_index
+        } else {
+            snapshot
+                .tracks()
+                .iter()
+                .position(|track| track.id() == source_id)
+                .ok_or(Invalid("midi source root is missing"))?
+        };
         let midi_source = &snapshot.tracks()[source_index];
         let source_config = track
             .instrument()
@@ -826,132 +855,154 @@ fn compile_project_inner<'a>(
                 vec![clip]
             }
         } else {
-            track
-                .clips()
-                .iter()
-                .map(|clip| {
-                    let asset = snapshot
-                        .asset(clip.asset())
-                        .ok_or(Invalid("project asset missing"))?;
-                    // Offline media (missing at open) compiles to no playback: the clip
-                    // stays in the project and renders silence with no callback work.
-                    if snapshot.asset_offline(asset.id())
-                        || clip
-                            .retained_audio_roots()
-                            .any(|root| snapshot.asset_offline(root.clip.asset()))
-                    {
-                        return Ok(None);
+            let mut compiled_clips = Vec::new();
+            compiled_clips
+                .try_reserve_exact(track.clips().len())
+                .map_err(|_| Invalid("could not reserve compiled clips"))?;
+            for clip in track.clips() {
+                let asset_id = clip.asset();
+                let (asset, asset_offline, cached_source) = match cached_asset {
+                    Some((id, asset, offline, source)) if id == asset_id => {
+                        (asset, offline, source)
                     }
-                    let bakes_musical_fade =
-                        clip.audio_edit().is_some_and(materializes_musical_outer_fade);
-                    let (mut compiled, materialized) = if let Some(events) = clip
-                        .audio_edit()
-                        .and_then(|edit| edit.domain.events.as_ref())
-                        .filter(|events| !events.sources.is_empty())
-                    {
-                        let mut sources = Vec::new();
+                    _ => {
+                        let asset = snapshot
+                            .asset(asset_id)
+                            .ok_or(Invalid("project asset missing"))?;
+                        let offline = snapshot.asset_offline(asset_id);
+                        cached_asset = Some((asset_id, asset, offline, None));
+                        (asset, offline, None)
+                    }
+                };
+                // Offline media (missing at open) compiles to no playback: the clip
+                // stays in the project and renders silence with no callback work.
+                if asset_offline
+                    || clip
+                        .retained_audio_roots()
+                        .any(|root| snapshot.asset_offline(root.clip.asset()))
+                {
+                    continue;
+                }
+                let bakes_musical_fade = clip
+                    .audio_edit()
+                    .is_some_and(materializes_musical_outer_fade);
+                let (mut compiled, materialized) = if let Some(events) = clip
+                    .audio_edit()
+                    .and_then(|edit| edit.domain.events.as_ref())
+                    .filter(|events| !events.sources.is_empty())
+                {
+                    let mut sources = Vec::new();
+                    sources
+                        .try_reserve_exact(events.sources.len())
+                        .map_err(|_| Invalid("grouped audio dependency allocation failed"))?;
+                    for root in clip.retained_audio_roots() {
                         sources
-                            .try_reserve_exact(events.sources.len())
+                            .try_reserve(1)
                             .map_err(|_| Invalid("grouped audio dependency allocation failed"))?;
-                        for root in clip.retained_audio_roots() {
-                            sources
-                                .try_reserve(1)
-                                .map_err(|_| Invalid("grouped audio dependency allocation failed"))?;
-                            let asset = snapshot
-                                .asset(root.clip.asset())
-                                .ok_or(Invalid("grouped audio source asset missing"))?;
-                            let PreparedAudioSourceRef::Resident(audio) =
-                                resolve_source(asset, snapshot.sample_rate())?
-                            else {
-                                return Err(Invalid(
-                                    "grouped audio preparation requires resident sources; source changes were not committed",
-                                ));
-                            };
-                            sources.push(crate::audio_transform::GroupSource { root, asset, audio });
-                        }
-                        (Some(transforms.compile_arrangement_group(clip, &sources)?), None)
-                    } else {
-                        let source = resolve_source(asset, snapshot.sample_rate())?;
-                        if bakes_musical_fade {
-                            let (compiled, peaks) = transforms
-                                .capture_musical_peaks(musical_peak_limit, || {
-                                    transforms.compile_clip(snapshot, clip, asset, source)
-                                })?;
-                            (compiled, Some(peaks))
-                        } else {
-                            (
-                                transforms.compile_clip(snapshot, clip, asset, source)?,
-                                None,
-                            )
+                        let asset = snapshot
+                            .asset(root.clip.asset())
+                            .ok_or(Invalid("grouped audio source asset missing"))?;
+                        let PreparedAudioSourceRef::Resident(audio) =
+                            resolve_source(asset, snapshot.sample_rate())?
+                        else {
+                            return Err(Invalid(
+                                "grouped audio preparation requires resident sources; source changes were not committed",
+                            ));
+                        };
+                        sources.push(crate::audio_transform::GroupSource { root, asset, audio });
+                    }
+                    (
+                        Some(transforms.compile_arrangement_group(clip, &sources)?),
+                        None,
+                    )
+                } else {
+                    let source = match cached_source {
+                        Some(source) => source,
+                        None => {
+                            let resolved = resolve_source(asset, snapshot.sample_rate())?;
+                            cached_asset = Some((asset_id, asset, false, Some(resolved)));
+                            resolved
                         }
                     };
-                    let mut materialized = materialized.unwrap_or_default();
-                    let mut neutral_musical_peaks = std::mem::take(&mut materialized.destination);
-                    if let Some(compiled) = compiled.as_mut() {
-                        if !bakes_musical_fade && musical_peak_candidate(clip) {
-                            neutral_musical_peaks = transforms.capture_unbaked_musical_peaks(
-                                compiled,
-                                musical_peak_limit,
-                                &mut neutral_peak_budget,
-                            );
-                        }
-                        compiled.active = clip.active();
+                    if bakes_musical_fade {
+                        let (compiled, peaks) = transforms
+                            .capture_musical_peaks(musical_peak_limit, || {
+                                transforms.compile_clip(snapshot, clip, asset, source)
+                            })?;
+                        (compiled, Some(peaks))
+                    } else {
+                        (
+                            transforms.compile_clip(snapshot, clip, asset, source)?,
+                            None,
+                        )
                     }
-                    if let Some(compiled) = &compiled
-                        && let Some(audio) = &compiled.audio
-                        && (audio.frames._derived.is_some() || !neutral_musical_peaks.is_empty())
-                    {
-                        let event_source_peaks = materialized.event_source.or_else(|| {
+                };
+                let mut materialized = materialized.unwrap_or_default();
+                let mut neutral_musical_peaks = std::mem::take(&mut materialized.destination);
+                if let Some(compiled) = compiled.as_mut() {
+                    if !bakes_musical_fade && musical_peak_candidate(clip) {
+                        neutral_musical_peaks = transforms.capture_unbaked_musical_peaks(
+                            compiled,
+                            musical_peak_limit,
+                            &mut neutral_peak_budget,
+                        );
+                    }
+                    compiled.active = clip.active();
+                }
+                if let Some(compiled) = &compiled
+                    && let Some(audio) = &compiled.audio
+                    && (audio.frames._derived.is_some() || !neutral_musical_peaks.is_empty())
+                {
+                    let event_source_peaks = materialized.event_source.or_else(|| {
+                        clip.audio_edit()
+                            .filter(|edit| previews_event_source_peaks(edit))
+                            .and_then(|_| transforms.event_source_peaks(audio))
+                    });
+                    let repeat = crate::PreparedAudioRepeat::from_clip(compiled);
+                    let event_source_repeat = event_source_peaks
+                        .as_ref()
+                        .filter(|source| source.musical_clock().is_some())
+                        .and(materialized.event_source_repeat.or(repeat));
+                    let event_source_occurrences =
+                        materialized.event_source_occurrences.or_else(|| {
                             clip.audio_edit()
-                                .filter(|edit| previews_event_source_peaks(edit))
-                                .and_then(|_| transforms.event_source_peaks(audio))
+                                .filter(|edit| {
+                                    (edit.placement.is_some() || edit.content_view.is_some())
+                                        && matches!(
+                                            edit.domain.clock,
+                                            hex_project::AudioDomainClock::Beats(_)
+                                        )
+                                })
+                                .and_then(|_| transforms.event_source_occurrences(audio))
                         });
-                        let repeat = crate::PreparedAudioRepeat::from_clip(compiled);
-                        let event_source_repeat = event_source_peaks
-                            .as_ref()
-                            .filter(|source| source.musical_clock().is_some())
-                            .and(materialized.event_source_repeat.or(repeat));
-                        let event_source_occurrences =
-                            materialized.event_source_occurrences.or_else(|| {
-                                clip.audio_edit()
-                                    .filter(|edit| {
-                                        (edit.placement.is_some() || edit.content_view.is_some())
-                                            && matches!(
-                                                edit.domain.clock,
-                                                hex_project::AudioDomainClock::Beats(_)
-                                            )
-                                    })
-                                    .and_then(|_| transforms.event_source_occurrences(audio))
-                            });
-                        audio_clip_views
-                            .try_reserve(1)
-                            .map_err(|_| Invalid("audio waveform sidecar allocation failed"))?;
-                        audio_clip_views.push(crate::PreparedAudioClipView {
-                            clip: clip.id(),
-                            audio: audio.clone(),
-                            offset: compiled.source_offset as u64,
-                            length: compiled.end - compiled.start,
-                            sparse: compiled.metadata.as_deref().and_then(|m| m.sparse.clone()),
-                            neutral_musical_peaks,
-                            event_source_peaks,
-                            event_source_repeat,
-                            event_source_occurrences,
-                            event_sources: (clip.has_retained_audio_roots()
-                                || clip
-                                    .audio_edit()
-                                    .and_then(|edit| edit.domain.events.as_ref())
-                                    .is_some_and(|events| !events.warp_sources.is_empty()))
-                            .then(|| transforms.event_sources(audio))
-                            .flatten(),
-                            repeat,
-                        });
-                    }
-                    Ok::<_, Invalid>(compiled)
-                })
-                .collect::<Result<Vec<_>, _>>()?
-                .into_iter()
-                .flatten()
-                .collect()
+                    audio_clip_views
+                        .try_reserve(1)
+                        .map_err(|_| Invalid("audio waveform sidecar allocation failed"))?;
+                    audio_clip_views.push(crate::PreparedAudioClipView {
+                        clip: clip.id(),
+                        audio: audio.clone(),
+                        offset: compiled.source_offset as u64,
+                        length: compiled.end - compiled.start,
+                        sparse: compiled.metadata.as_deref().and_then(|m| m.sparse.clone()),
+                        neutral_musical_peaks,
+                        event_source_peaks,
+                        event_source_repeat,
+                        event_source_occurrences,
+                        event_sources: (clip.has_retained_audio_roots()
+                            || clip
+                                .audio_edit()
+                                .and_then(|edit| edit.domain.events.as_ref())
+                                .is_some_and(|events| !events.warp_sources.is_empty()))
+                        .then(|| transforms.event_sources(audio))
+                        .flatten(),
+                        repeat,
+                    });
+                }
+                if let Some(compiled) = compiled {
+                    compiled_clips.push(compiled);
+                }
+            }
+            compiled_clips
         };
         let input_muted = solo.muted(track_index, track)?;
         let shared_source = track.source_id().filter(|source| {
@@ -1806,6 +1857,7 @@ pub(crate) fn compile_effect_devices(
     })
 }
 
+#[derive(Clone, Copy)]
 pub(crate) enum PreparedAudioSourceRef<'a> {
     Resident(&'a Audio),
     Streamed(&'a Arc<StreamedSourceMetadata>),
