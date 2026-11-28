@@ -381,11 +381,19 @@ impl UtilityAutomation {
     pub(crate) fn may_advance_bass(&self) -> bool {
         self.controls.base().settings.bass_mono || self.controls.admitted(11)
     }
+    #[cfg(test)]
     pub(crate) fn resolve(
         &self,
         values: &dyn hex_lattice::NativeParameterAutomation,
     ) -> Result<crate::parameter_binding::Resolved<14>, DeviceContractError> {
         self.controls.resolve(&BINDINGS, values)
+    }
+    pub(crate) fn resolve_block(
+        &self,
+        values: &dyn hex_lattice::NativeParameterAutomation,
+        frames: usize,
+    ) -> Result<crate::parameter_binding::Resolved<14>, DeviceContractError> {
+        self.controls.resolve_block(&BINDINGS, values, frames)
     }
     pub(crate) fn configuration(
         &mut self,

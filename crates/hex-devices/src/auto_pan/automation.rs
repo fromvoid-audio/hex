@@ -186,7 +186,62 @@ impl AutoPanRuntime {
         values: &dyn hex_lattice::NativeParameterAutomation,
         bypassed: bool,
     ) -> Result<(), DeviceContractError> {
-        let mut resolved = self.controls.resolve(&BINDINGS, values)?;
+        let mut resolved = self
+            .controls
+            .resolve_block(&BINDINGS, values, frames.len())?;
+        if frames.is_empty() {
+            return Ok(());
+        }
+        if resolved.is_constant_block() {
+            if let Some(next) = self.controls.sample(&BINDINGS, &mut resolved, values, 0)? {
+                let targets = AutoPanTargets::from(next.effective());
+                // No fallible DSP derivation follows validated typed values.
+                self.dsp.retarget(targets);
+                self.controls.install(next);
+            }
+            let sync = self.dsp.targets.rate_mode == RateMode::Sync;
+            for (offset, frame) in frames.iter_mut().enumerate() {
+                let original = *frame;
+                let (tempo_bpm, beat) = if sync {
+                    clock_timing(clock, offset)
+                } else {
+                    (FALLBACK_TEMPO_BPM, None)
+                };
+                self.dsp.process_frame(frame, tempo_bpm, beat);
+                if bypassed {
+                    *frame = original;
+                }
+            }
+            return Ok(());
+        }
+        if let Some(lane_id) = resolved.single_lane_id()
+            && frames.len() <= 256
+        {
+            let mut lane_values = [None; 256];
+            values.fill_values(lane_id, &mut lane_values[..frames.len()])?;
+            for (offset, frame) in frames.iter_mut().enumerate() {
+                if let Some(next) =
+                    self.controls
+                        .sample_single(&BINDINGS, &mut resolved, lane_values[offset])?
+                {
+                    let targets = AutoPanTargets::from(next.effective());
+                    // No fallible DSP derivation follows validated typed values.
+                    self.dsp.retarget(targets);
+                    self.controls.install(next);
+                }
+                let original = *frame;
+                let (tempo_bpm, beat) = if self.dsp.targets.rate_mode == RateMode::Sync {
+                    clock_timing(clock, offset)
+                } else {
+                    (FALLBACK_TEMPO_BPM, None)
+                };
+                self.dsp.process_frame(frame, tempo_bpm, beat);
+                if bypassed {
+                    *frame = original;
+                }
+            }
+            return Ok(());
+        }
         for (offset, frame) in frames.iter_mut().enumerate() {
             if let Some(next) = self
                 .controls

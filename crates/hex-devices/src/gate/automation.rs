@@ -283,7 +283,9 @@ impl GateRuntime {
         values: &dyn hex_lattice::NativeParameterAutomation,
         bypassed: bool,
     ) -> Result<(), DeviceContractError> {
-        let mut resolved = self.controls.resolve(&BINDINGS, values)?;
+        let mut resolved = self
+            .controls
+            .resolve_block(&BINDINGS, values, frames.len())?;
         let modulates_threshold = values.has_sample_rate_modulation(parameter::THRESHOLD);
         let modulates_return = values.has_sample_rate_modulation(parameter::RETURN);
         for (offset, frame) in frames.iter_mut().enumerate() {

@@ -691,7 +691,9 @@ impl FilterRuntime {
         values: &dyn NativeParameterAutomation,
         bypassed: bool,
     ) -> Result<(), DeviceContractError> {
-        let mut resolved = self.controls.resolve(&BINDINGS, values)?;
+        let mut resolved = self
+            .controls
+            .resolve_block(&BINDINGS, values, frames.len())?;
         let sr_cutoff = values.has_sample_rate_modulation(DESCRIPTORS[CUTOFF].id);
         let sr_resonance = values.has_sample_rate_modulation(DESCRIPTORS[RESONANCE].id);
         let sr_morph = values.has_sample_rate_modulation(DESCRIPTORS[MORPH].id);

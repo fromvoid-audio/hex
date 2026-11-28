@@ -1070,12 +1070,8 @@ impl AutoPanDspState {
         let (left_phase, left_cycle) = if offset_degrees == 0.0 {
             (self.phase_cycles, self.cycle_count)
         } else {
-            let shifted = self.phase_cycles + offset_degrees / 360.0;
-            (
-                shifted.rem_euclid(1.0),
-                self.cycle_count
-                    .wrapping_add(shifted.div_euclid(1.0) as i64 as u64),
-            )
+            let (wrapped, carry) = wrap_unit_phase(self.phase_cycles + offset_degrees / 360.0);
+            (wrapped, self.cycle_count.wrapping_add(carry as u64))
         };
 
         if amount != 0.0 && (frame[0].to_bits() | frame[1].to_bits()) != 0 {
@@ -1093,22 +1089,17 @@ impl AutoPanDspState {
             } else {
                 let (right_phase, right_cycle) = match self.targets.stereo_mode {
                     StereoMode::Phase => {
-                        let shifted = left_phase + right_phase_degrees / 360.0;
-                        (
-                            shifted.rem_euclid(1.0),
-                            left_cycle.wrapping_add(shifted.div_euclid(1.0) as i64 as u64),
-                        )
+                        let (wrapped, carry) =
+                            wrap_unit_phase(left_phase + right_phase_degrees / 360.0);
+                        (wrapped, left_cycle.wrapping_add(carry as u64))
                     }
                     StereoMode::Spin => {
                         if offset_degrees == 0.0 {
                             (self.right_phase_cycles, self.right_cycle_count)
                         } else {
-                            let shifted = self.right_phase_cycles + offset_degrees / 360.0;
-                            (
-                                shifted.rem_euclid(1.0),
-                                self.right_cycle_count
-                                    .wrapping_add(shifted.div_euclid(1.0) as i64 as u64),
-                            )
+                            let (wrapped, carry) =
+                                wrap_unit_phase(self.right_phase_cycles + offset_degrees / 360.0);
+                            (wrapped, self.right_cycle_count.wrapping_add(carry as u64))
                         }
                     }
                 };
@@ -1143,28 +1134,28 @@ impl AutoPanDspState {
             frame[1] = (right * gain_from_lfo(right_lfo)) as f32;
         }
 
-        let next_left = self.phase_cycles + effective_rate_hz / f64::from(self.sample_rate);
-        if next_left >= 1.0 {
-            self.cycle_count = self.cycle_count.wrapping_add(next_left.floor() as u64);
+        let (next_phase, left_carry) =
+            wrap_unit_phase(self.phase_cycles + effective_rate_hz / f64::from(self.sample_rate));
+        if left_carry > 0 {
+            self.cycle_count = self.cycle_count.wrapping_add(left_carry as u64);
         }
-        self.phase_cycles = next_left.rem_euclid(1.0);
+        self.phase_cycles = next_phase;
         match self.targets.stereo_mode {
             StereoMode::Spin => {
                 let rate_r = effective_rate_hz * (1.0 + spin * 0.5);
-                let next_right = self.right_phase_cycles + rate_r / f64::from(self.sample_rate);
-                if next_right >= 1.0 {
-                    self.right_cycle_count = self
-                        .right_cycle_count
-                        .wrapping_add(next_right.floor() as u64);
+                let (next_right_phase, right_carry) =
+                    wrap_unit_phase(self.right_phase_cycles + rate_r / f64::from(self.sample_rate));
+                if right_carry > 0 {
+                    self.right_cycle_count =
+                        self.right_cycle_count.wrapping_add(right_carry as u64);
                 }
-                self.right_phase_cycles = next_right.rem_euclid(1.0);
+                self.right_phase_cycles = next_right_phase;
             }
             StereoMode::Phase => {
-                let shifted = self.phase_cycles + right_phase_degrees / 360.0;
-                self.right_phase_cycles = shifted.rem_euclid(1.0);
-                self.right_cycle_count = self
-                    .cycle_count
-                    .wrapping_add(shifted.div_euclid(1.0) as i64 as u64);
+                let (wrapped, carry) =
+                    wrap_unit_phase(self.phase_cycles + right_phase_degrees / 360.0);
+                self.right_phase_cycles = wrapped;
+                self.right_cycle_count = self.cycle_count.wrapping_add(carry as u64);
             }
         }
     }
@@ -1264,8 +1255,24 @@ impl AutoPanDspState {
     }
 }
 
+#[inline]
+fn wrap_unit_phase(phase: f64) -> (f64, i64) {
+    if (0.0..1.0).contains(&phase) {
+        (phase, 0)
+    } else if (1.0..2.0).contains(&phase) {
+        (phase - 1.0, 1)
+    } else {
+        (phase.rem_euclid(1.0), phase.div_euclid(1.0) as i64)
+    }
+}
+
+#[inline]
 fn normalize_degrees(degrees: f64) -> f64 {
-    degrees.rem_euclid(360.0)
+    if (0.0..360.0).contains(&degrees) {
+        degrees
+    } else {
+        degrees.rem_euclid(360.0)
+    }
 }
 
 fn shortest_degrees(from: f64, to: f64) -> f64 {

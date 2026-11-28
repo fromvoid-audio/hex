@@ -1178,7 +1178,9 @@ impl NativeProcessorRuntime for SaturatorRuntime {
         values: &dyn hex_lattice::NativeParameterAutomation,
         _resources: &dyn hex_lattice::DeviceResources,
     ) -> Result<(), DeviceContractError> {
-        let mut resolved = self.controls.resolve(&BINDINGS, values)?;
+        let mut resolved = self
+            .controls
+            .resolve_block(&BINDINGS, values, frames.len())?;
         for (offset, frame) in frames.iter_mut().enumerate() {
             self.apply_automation(values, &mut resolved, offset)?;
             self.render_frame(frame, false);
@@ -1193,7 +1195,9 @@ impl NativeProcessorRuntime for SaturatorRuntime {
         _resources: &dyn hex_lattice::DeviceResources,
     ) -> Result<(), DeviceContractError> {
         self.finish_gain_ramp();
-        let mut resolved = self.controls.resolve(&BINDINGS, values)?;
+        let mut resolved = self
+            .controls
+            .resolve_block(&BINDINGS, values, frames.len())?;
         for (offset, frame) in frames.iter_mut().enumerate() {
             self.apply_automation(values, &mut resolved, offset)?;
             self.finish_gain_ramp();

@@ -268,7 +268,7 @@ impl UtilityFilterProcessor {
             .automation
             .as_ref()
             .ok_or(hex_lattice_contract::DeviceContractError::UnsupportedProcessingClass)?
-            .resolve(values)?;
+            .resolve_block(values, frames.len())?;
         for (offset, frame) in frames.iter_mut().enumerate() {
             let automation = self
                 .automation
