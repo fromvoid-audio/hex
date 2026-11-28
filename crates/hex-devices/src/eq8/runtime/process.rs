@@ -170,9 +170,213 @@ impl Eq8Runtime {
     }
 
     pub fn process(&mut self, frames: &mut [StereoFrame]) {
+        if self.try_process_steady_block(frames) {
+            return;
+        }
         for frame in frames {
             *frame = self.process_frame(*frame);
         }
+    }
+
+    /// Bit-identical steady-state block path: executes only active non-identity
+    /// stages per band over 256-frame stack chunks (zero heap allocation),
+    /// snapshots dirty rollback history once per block, and falls back to the
+    /// per-frame path for transitions, auditions, decaying-identity bands, or
+    /// non-finite/extreme inputs.
+    fn try_process_steady_block(&mut self, frames: &mut [StereoFrame]) -> bool {
+        if frames.is_empty()
+            || self.routing.pending().is_some()
+            || self.mode_fade.is_active()
+            || self.smooth_remaining > 0
+            || self.audition_selection.is_some()
+            || self.audition_request.is_some()
+            || !self.current_gain.is_finite()
+            || self.current_gain < 0.0
+        {
+            return false;
+        }
+
+        let mut stages_used = [[0_usize; BAND_COUNT]; 2];
+        let mut any_active = false;
+        for (channel, channel_stages) in stages_used.iter_mut().enumerate() {
+            for (band, band_stages) in channel_stages.iter_mut().enumerate() {
+                if !self.active_bands[channel][band] {
+                    continue;
+                }
+                let coeffs = &self.coefficients[channel][band];
+                if !coeffs.iter().any(|c| *c != Coefficients::IDENTITY) {
+                    // Decaying all-identity band can deactivate mid-block.
+                    return false;
+                }
+                let history = &self.history[channel][band];
+                let used = (0..4)
+                    .rev()
+                    .find(|&s| coeffs[s] != Coefficients::IDENTITY || history[s] != [0.0, 0.0])
+                    .map_or(0, |s| s + 1);
+                *band_stages = used;
+                any_active = true;
+            }
+        }
+
+        let mut all_zero = true;
+        for frame in frames.iter() {
+            if !frame[0].is_finite()
+                || !frame[1].is_finite()
+                || frame[0].abs() >= 1e10
+                || frame[1].abs() >= 1e10
+            {
+                return false;
+            }
+            if (frame[0].to_bits() | frame[1].to_bits()) != 0 {
+                all_zero = false;
+            }
+        }
+
+        if all_zero {
+            let history_quiet = (0..2).all(|channel| {
+                (0..BAND_COUNT).all(|band| {
+                    let used = stages_used[channel][band];
+                    self.history[channel][band][..used]
+                        .iter()
+                        .all(|h| h[0] == 0.0 && h[1] == 0.0)
+                })
+            });
+            if history_quiet {
+                return true;
+            }
+        }
+
+        let gain = self.current_gain;
+        if !any_active {
+            if self.mode == ChannelMode::MidSide {
+                for frame in frames.iter_mut() {
+                    let mid = (f64::from(frame[0]) + f64::from(frame[1])) * 0.5;
+                    let side = (f64::from(frame[0]) - f64::from(frame[1])) * 0.5;
+                    *frame = [
+                        finite_f32((mid + side) * gain),
+                        finite_f32((mid - side) * gain),
+                    ];
+                }
+            } else {
+                for frame in frames.iter_mut() {
+                    *frame = [
+                        finite_f32(f64::from(frame[0]) * gain),
+                        finite_f32(f64::from(frame[1]) * gain),
+                    ];
+                }
+            }
+            return true;
+        }
+
+        for (channel, channel_stages) in stages_used.iter().enumerate() {
+            for (band, &used) in channel_stages.iter().enumerate() {
+                if used > 0 {
+                    self.snapshot_band_history(channel, band);
+                }
+            }
+        }
+
+        let mut working = [[0.0_f64; 2]; 256];
+        let is_mid_side = self.mode == ChannelMode::MidSide;
+        for chunk in frames.chunks_mut(256) {
+            let working = &mut working[..chunk.len()];
+            if is_mid_side {
+                for (dst, src) in working.iter_mut().zip(chunk.iter()) {
+                    let l = f64::from(src[0]);
+                    let r = f64::from(src[1]);
+                    *dst = [(l + r) * 0.5, (l - r) * 0.5];
+                }
+            } else {
+                for (dst, src) in working.iter_mut().zip(chunk.iter()) {
+                    *dst = [f64::from(src[0]), f64::from(src[1])];
+                }
+            }
+
+            for (band, (&used_l, &used_r)) in
+                stages_used[0].iter().zip(stages_used[1].iter()).enumerate()
+            {
+                let paired = used_l.min(used_r);
+                for stage in 0..paired {
+                    let cl = self.coefficients[0][band][stage];
+                    let cr = self.coefficients[1][band][stage];
+                    let mut h0_l = self.history[0][band][stage][0];
+                    let mut h1_l = self.history[0][band][stage][1];
+                    let mut h0_r = self.history[1][band][stage][0];
+                    let mut h1_r = self.history[1][band][stage][1];
+                    if cl == cr {
+                        for frame in working.iter_mut() {
+                            let x_l = frame[0];
+                            let y_l = cl.b0 * x_l + h0_l;
+                            h0_l = quiet(cl.b1 * x_l - cl.a1 * y_l + h1_l);
+                            h1_l = quiet(cl.b2 * x_l - cl.a2 * y_l);
+                            frame[0] = quiet(y_l);
+
+                            let x_r = frame[1];
+                            let y_r = cl.b0 * x_r + h0_r;
+                            h0_r = quiet(cl.b1 * x_r - cl.a1 * y_r + h1_r);
+                            h1_r = quiet(cl.b2 * x_r - cl.a2 * y_r);
+                            frame[1] = quiet(y_r);
+                        }
+                    } else {
+                        for frame in working.iter_mut() {
+                            let x_l = frame[0];
+                            let y_l = cl.b0 * x_l + h0_l;
+                            h0_l = quiet(cl.b1 * x_l - cl.a1 * y_l + h1_l);
+                            h1_l = quiet(cl.b2 * x_l - cl.a2 * y_l);
+                            frame[0] = quiet(y_l);
+
+                            let x_r = frame[1];
+                            let y_r = cr.b0 * x_r + h0_r;
+                            h0_r = quiet(cr.b1 * x_r - cr.a1 * y_r + h1_r);
+                            h1_r = quiet(cr.b2 * x_r - cr.a2 * y_r);
+                            frame[1] = quiet(y_r);
+                        }
+                    }
+                    self.history[0][band][stage] = [h0_l, h1_l];
+                    self.history[1][band][stage] = [h0_r, h1_r];
+                }
+                for stage in paired..used_l {
+                    let c = self.coefficients[0][band][stage];
+                    let mut h0 = self.history[0][band][stage][0];
+                    let mut h1 = self.history[0][band][stage][1];
+                    for frame in working.iter_mut() {
+                        let x = frame[0];
+                        let y = c.b0 * x + h0;
+                        h0 = quiet(c.b1 * x - c.a1 * y + h1);
+                        h1 = quiet(c.b2 * x - c.a2 * y);
+                        frame[0] = quiet(y);
+                    }
+                    self.history[0][band][stage] = [h0, h1];
+                }
+                for stage in paired..used_r {
+                    let c = self.coefficients[1][band][stage];
+                    let mut h0 = self.history[1][band][stage][0];
+                    let mut h1 = self.history[1][band][stage][1];
+                    for frame in working.iter_mut() {
+                        let x = frame[1];
+                        let y = c.b0 * x + h0;
+                        h0 = quiet(c.b1 * x - c.a1 * y + h1);
+                        h1 = quiet(c.b2 * x - c.a2 * y);
+                        frame[1] = quiet(y);
+                    }
+                    self.history[1][band][stage] = [h0, h1];
+                }
+            }
+
+            if is_mid_side {
+                for (dst, src) in chunk.iter_mut().zip(working.iter()) {
+                    *dst = [
+                        finite_f32((src[0] + src[1]) * gain),
+                        finite_f32((src[0] - src[1]) * gain),
+                    ];
+                }
+            } else {
+                for (dst, src) in chunk.iter_mut().zip(working.iter()) {
+                    *dst = [finite_f32(src[0] * gain), finite_f32(src[1] * gain)];
+                }
+            }
+        }
+        true
     }
 
     pub fn reset(&mut self) {
