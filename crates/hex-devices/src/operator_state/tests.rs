@@ -1466,3 +1466,60 @@ fn legacy_stage_times_clamp_only_valid_old_values_and_current_state_is_strict() 
         );
     }
 }
+
+#[test]
+fn batch_patch_parameters_matches_sequential_patching_and_preserves_host_metadata() {
+    let base = OPERATOR_METADATA
+        .default_state()
+        .unwrap()
+        .with_input_gain_millidb(-3_500)
+        .unwrap()
+        .with_output_gain_millidb(2_250)
+        .unwrap();
+    let entries = [
+        (ParameterId::from_static(93), ParameterValue::Float(1.0)),
+        (ParameterId::from_static(94), ParameterValue::Float(0.75)),
+        (ParameterId::from_static(95), ParameterValue::Float(0.25)),
+        (parameter::LFO_SYNC, ParameterValue::Bool(true)),
+        (parameter::fixed(2), ParameterValue::Bool(true)),
+        (parameter::oscillator_level(1), ParameterValue::Float(0.8)),
+        (parameter::ALGORITHM, ParameterValue::Choice(3)),
+    ];
+    let snapshot = hex_lattice_contract::DeviceParameterSnapshot::new(&entries).unwrap();
+    let batched = OPERATOR_METADATA
+        .patch_parameters(&base, &snapshot)
+        .unwrap();
+
+    let mut sequential = base.clone();
+    for &(id, value) in &entries {
+        sequential = OPERATOR_METADATA
+            .patch_parameter(&sequential, id, value)
+            .unwrap()
+            .with_host_metadata_from(&base)
+            .unwrap();
+    }
+    assert_eq!(batched, sequential);
+    assert_eq!(batched.payload(), sequential.payload());
+    assert_eq!(batched.input_gain_millidb(), -3_500);
+    assert_eq!(batched.output_gain_millidb(), 2_250);
+
+    // Invalid and unknown entries refuse atomically without returning a state.
+    let invalid = hex_lattice_contract::DeviceParameterSnapshot::new(&[
+        (parameter::oscillator_level(1), ParameterValue::Float(0.5)),
+        (parameter::oscillator_level(2), ParameterValue::Float(-1.0)),
+    ])
+    .unwrap();
+    assert_eq!(
+        OPERATOR_METADATA.patch_parameters(&base, &invalid),
+        Err(DeviceContractError::InvalidParameterValue)
+    );
+    let unknown = hex_lattice_contract::DeviceParameterSnapshot::new(&[
+        (parameter::oscillator_level(1), ParameterValue::Float(0.5)),
+        (ParameterId::from_static(99_999), ParameterValue::Float(0.0)),
+    ])
+    .unwrap();
+    assert_eq!(
+        OPERATOR_METADATA.patch_parameters(&base, &unknown),
+        Err(DeviceContractError::UnknownParameter)
+    );
+}
