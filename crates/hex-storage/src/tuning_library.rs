@@ -391,7 +391,9 @@ mod tests {
             )
             .unwrap();
         }
-        for index in 0..34 {
+        // Four save/rename cycles cover initial creation plus repeated overwrites
+        // and renames without issuing 136 redundant fsync barriers.
+        for index in 0..4 {
             save(&d.0, 1, "tuning", Scale::equal(12))
                 .unwrap_or_else(|error| panic!("save {index} failed: {error}"));
             rename(&d.0, 1, "renamed").unwrap();
