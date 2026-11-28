@@ -262,6 +262,7 @@ impl Project {
             aliases,
             native_sources,
             arrangement_sections: _,
+            auto_first_section: _,
             arrangement_locators,
             tuning,
             routing,
@@ -397,7 +398,12 @@ fn preview_reorder_at(
 }
 
 pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, Invalid> {
-    match command {
+    let preserves_auto = matches!(
+        command,
+        Command::RenameArrangementSection { .. } | Command::SetArrangementSectionColor { .. }
+    );
+    let is_delete_time = matches!(command, Command::DeleteArrangementTime { .. });
+    let result = match command {
         Command::AddArrangementSection {
             name,
             color,
@@ -488,7 +494,24 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             boundary,
         } => splice::resize_isolated(project, section, edge, boundary),
         Command::DeleteArrangementSection(section) => splice::delete(project, section),
+        Command::DeleteArrangementTime { start, end } => splice::delete_time(project, start, end),
         Command::DuplicateArrangementSection(section) => splice::duplicate(project, section),
+        Command::DuplicateArrangementTime {
+            start,
+            end,
+            name,
+            color,
+            gap_name,
+            gap_color,
+        } => clipboard::duplicate_time(project, start, end, name, color, gap_name, gap_color),
+        Command::InsertArrangementTime {
+            start,
+            length,
+            name,
+            color,
+            gap_name,
+            gap_color,
+        } => clipboard::insert_time(project, start, length, name, color, gap_name, gap_color),
         Command::DuplicateArrangementSectionAt {
             section,
             target,
@@ -581,9 +604,21 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             validate(&project.arrangement_sections, project.tempo_map())?;
             Ok(Created::None)
         }
+    }?;
+    if is_delete_time {
+        if let AutoFirstSection::Active(id) = project.auto_first_section
+            && project.arrangement_sections.is_empty()
+            && project.arrangement_section(id).is_none()
+        {
+            project.auto_first_section = AutoFirstSection::Armed;
+        }
+    } else if !preserves_auto {
+        project.auto_first_section = AutoFirstSection::Manual;
     }
+    Ok(result)
 }
 mod append;
+pub(crate) mod auto_first;
 mod clipboard;
 mod color;
 #[cfg(test)]
@@ -594,6 +629,7 @@ mod reorder;
 mod replace;
 #[cfg(test)]
 mod test_support;
+pub use auto_first::{AutoFirstSection, AutoFirstSectionSnapshot};
 pub use clipboard::SectionClipboard;
 use reorder::{reorder, reorder_after};
 
@@ -634,9 +670,32 @@ impl Project {
                 boundary,
             } => splice::preview_isolated(self, *section, *edge, *boundary),
             Command::DeleteArrangementSection(section) => splice::preview_delete(self, *section),
+            Command::DeleteArrangementTime { start, end } => {
+                splice::preview_delete_time(self, *start, *end)
+            }
             Command::DuplicateArrangementSection(section) => {
                 splice::preview_duplicate(self, *section)
             }
+            Command::DuplicateArrangementTime {
+                start,
+                end,
+                name,
+                color,
+                gap_name,
+                gap_color,
+            } => clipboard::preview_duplicate_time(
+                self, *start, *end, name, *color, gap_name, *gap_color,
+            ),
+            Command::InsertArrangementTime {
+                start,
+                length,
+                name,
+                color,
+                gap_name,
+                gap_color,
+            } => clipboard::preview_insert_time(
+                self, *start, *length, name, *color, gap_name, *gap_color,
+            ),
             Command::DuplicateArrangementSectionAt {
                 section,
                 target,

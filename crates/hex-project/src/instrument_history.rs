@@ -68,6 +68,7 @@ impl Project {
             aliases,
             native_sources,
             arrangement_sections,
+            auto_first_section,
             arrangement_locators,
             tuning,
             routing,
@@ -94,6 +95,7 @@ impl Project {
             || offline_assets != &target.offline_assets
             || native_sources.len() != target.native_sources.len()
             || arrangement_sections != &target.arrangement_sections
+            || auto_first_section != &target.auto_first_section
             || arrangement_locators != &target.arrangement_locators
             || tuning != &target.tuning
             || routing != &target.routing

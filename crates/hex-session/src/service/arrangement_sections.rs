@@ -23,7 +23,10 @@ pub(super) fn is_command(command: &Command) -> bool {
             | Command::ResizeArrangementSectionEdge { .. }
             | Command::ResizeArrangementSectionBoundary { .. }
             | Command::DeleteArrangementSection(_)
+            | Command::DeleteArrangementTime { .. }
             | Command::DuplicateArrangementSection(_)
+            | Command::DuplicateArrangementTime { .. }
+            | Command::InsertArrangementTime { .. }
             | Command::DuplicateArrangementSectionAt { .. }
             | Command::AppendArrangementSectionCopy { .. }
             | Command::MoveArrangementSectionBeyondEnd { .. }
@@ -572,5 +575,111 @@ mod paste_tests {
         assert_eq!(restored, before);
         service.submit(Request::Redo).unwrap();
         assert_eq!(next(&service).state.project.snapshot(), after);
+    }
+
+    #[test]
+    fn new_session_auto_creates_first_section_and_supports_stamped_time_commands() {
+        let service = Service::new(48_000, 16, 0).unwrap();
+        let initial = next(&service);
+        assert!(initial.state.project.arrangement_sections().is_empty());
+        assert_eq!(
+            initial.state.project.auto_first_section(),
+            hex_project::AutoFirstSection::Armed
+        );
+
+        service
+            .submit(Request::Edit(Command::AddTrack {
+                name: "lead".into(),
+            }))
+            .unwrap();
+        let added_track = next(&service);
+        let track = added_track.state.project.tracks()[0].id();
+        assert!(added_track.state.project.arrangement_sections().is_empty());
+
+        service
+            .submit(Request::Edit(Command::PlaceMidiClip {
+                track,
+                start: hex_project::BeatTime::ZERO,
+                length: hex_project::BeatTime::from_quarters(5).unwrap(),
+            }))
+            .unwrap();
+        let placed = next(&service);
+        assert!(placed.error.is_none(), "{:?}", placed.error);
+        let [first] = placed.state.project.arrangement_sections() else {
+            panic!("auto section 1");
+        };
+        assert_eq!(first.name(), "section 1");
+        assert_eq!(first.start(), hex_project::BeatTime::ZERO);
+        assert_eq!(
+            first.end(),
+            hex_project::BeatTime::from_quarters(8).unwrap()
+        );
+
+        // Duplicate time [0, 4) inserts a new section at [4, 8) and splits section 1.
+        let dup_cmd = Command::DuplicateArrangementTime {
+            start: hex_project::BeatTime::ZERO,
+            end: hex_project::BeatTime::from_quarters(4).unwrap(),
+            name: "section 2".into(),
+            color: hex_project::ElementColor::Amber,
+            gap_name: "gap".into(),
+            gap_color: hex_project::ElementColor::Rose,
+        };
+        assert!(is_command(&dup_cmd));
+        assert!(dup_cmd.requires_section_publication());
+        service
+            .submit(Request::EditArrangementSection {
+                project_generation: 0,
+                revision: placed.state.revision,
+                command: dup_cmd,
+            })
+            .unwrap();
+        let duplicated = next(&service);
+        assert!(duplicated.error.is_none(), "{:?}", duplicated.error);
+        assert_eq!(duplicated.state.project.arrangement_sections().len(), 3);
+        assert_eq!(
+            duplicated.state.project.auto_first_section(),
+            hex_project::AutoFirstSection::Manual
+        );
+
+        // Delete time [4, 8) removes the duplicated chunk and closes the gap.
+        let del_cmd = Command::DeleteArrangementTime {
+            start: hex_project::BeatTime::from_quarters(4).unwrap(),
+            end: hex_project::BeatTime::from_quarters(8).unwrap(),
+        };
+        assert!(is_command(&del_cmd));
+        service
+            .submit(Request::EditArrangementSection {
+                project_generation: 0,
+                revision: duplicated.state.revision,
+                command: del_cmd,
+            })
+            .unwrap();
+        let deleted = next(&service);
+        assert!(deleted.error.is_none(), "{:?}", deleted.error);
+        assert_eq!(deleted.state.project.arrangement_sections().len(), 2);
+
+        // Insert silence [0, 4) shifts sections right and creates a new section at [0, 4).
+        let ins_cmd = Command::InsertArrangementTime {
+            start: hex_project::BeatTime::ZERO,
+            length: hex_project::BeatTime::from_quarters(4).unwrap(),
+            name: "intro".into(),
+            color: hex_project::ElementColor::Green,
+            gap_name: "gap".into(),
+            gap_color: hex_project::ElementColor::Rose,
+        };
+        assert!(is_command(&ins_cmd));
+        service
+            .submit(Request::EditArrangementSection {
+                project_generation: 0,
+                revision: deleted.state.revision,
+                command: ins_cmd,
+            })
+            .unwrap();
+        let inserted = next(&service);
+        assert!(inserted.error.is_none(), "{:?}", inserted.error);
+        assert_eq!(
+            inserted.state.project.arrangement_sections()[0].name(),
+            "intro"
+        );
     }
 }

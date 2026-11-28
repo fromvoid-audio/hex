@@ -139,11 +139,18 @@ impl EditorView {
                 });
             let copy_preview = copy_command.is_some_and(|command| {
                 copied_section_source(command).is_some()
-                    || matches!(command, Command::PasteArrangementSection { .. })
+                    || matches!(
+                        command,
+                        Command::PasteArrangementSection { .. }
+                            | Command::DuplicateArrangementTime { .. }
+                            | Command::InsertArrangementTime { .. }
+                    )
             });
             let new_copy = m.id.is_none()
                 && copy_command.is_some_and(|command| match command {
-                    Command::AppendArrangementSectionCopy { start, .. } => m.start == *start,
+                    Command::AppendArrangementSectionCopy { start, .. }
+                    | Command::InsertArrangementTime { start, .. } => m.start == *start,
+                    Command::DuplicateArrangementTime { end, .. } => m.start == *end,
                     Command::PasteArrangementSection { at, .. } => m.start == *at,
                     Command::DuplicateArrangementSectionAt { .. }
                     | Command::ReplaceArrangementSection { copy: true, .. } => true,

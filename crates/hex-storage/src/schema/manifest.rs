@@ -10,10 +10,11 @@
 //! per the saved-project compatibility policy this unified layout uses fresh
 //! schema identifier `126`.
 use crate::{
-    AUTOMATION_CURVES_AND_FREEZE_SCHEMA_VERSION, CAPABILITY_MANIFEST_SCHEMA_VERSION,
-    DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION, LINKED_SCENE_PLACEMENTS_SCHEMA_VERSION,
-    MAX_PROJECT_DOCUMENT_BYTES, MIDI_EXPRESSION_SCHEMA_VERSION, MIDI_PROCESSOR_SCHEMA_VERSION,
-    Project, SESSION_FOLLOW_ACTION_SCHEMA_VERSION, StorageError, TRACK_IO_ROUTING_SCHEMA_VERSION,
+    AUTO_FIRST_SECTION_SCHEMA_VERSION, AUTOMATION_CURVES_AND_FREEZE_SCHEMA_VERSION,
+    CAPABILITY_MANIFEST_SCHEMA_VERSION, DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION,
+    LINKED_SCENE_PLACEMENTS_SCHEMA_VERSION, MAX_PROJECT_DOCUMENT_BYTES,
+    MIDI_EXPRESSION_SCHEMA_VERSION, MIDI_PROCESSOR_SCHEMA_VERSION, Project,
+    SESSION_FOLLOW_ACTION_SCHEMA_VERSION, StorageError, TRACK_IO_ROUTING_SCHEMA_VERSION,
 };
 use hex_project::{
     MAX_ASSETS, MAX_METER_POINTS, MAX_NATIVE_SOURCES, MAX_RETURN_TRACKS, MAX_TEMPO_POINTS,
@@ -115,6 +116,13 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         post_112_wrapper: false,
         legacy_refusal: "older schema cannot save audio-rate modulation",
         present: super::device_modulation::contains_audio_rate,
+    },
+    SchemaFeature {
+        capability: "auto_first_section",
+        schema_version: crate::AUTO_FIRST_SECTION_SCHEMA_VERSION,
+        post_112_wrapper: false,
+        legacy_refusal: "older schema cannot save automatic first-section state",
+        present: contains_auto_first_section,
     },
     SchemaFeature {
         capability: "automation_curves_and_freeze",
@@ -524,6 +532,7 @@ pub(crate) const SUPPORTED_CAPABILITIES: &[&str] = &[
     "arrangement_locators",
     "arrangement_steps",
     "audio_rate_modulator",
+    "auto_first_section",
     "automation_curves_and_freeze",
     "bound_source_effects",
     "button_modulator",
@@ -694,12 +703,19 @@ pub(crate) fn contains_device_output_routes(project: &Project) -> bool {
     !project.device_output_routes().is_empty()
 }
 
-/// True when `project` should be saved directly as unified schema 126..=133
+/// True when `project` carries an armed or active automatic first section,
+/// requiring schema 134 (`auto_first_section`).
+pub(crate) fn contains_auto_first_section(project: &Project) -> bool {
+    project.auto_first_section() != hex_project::AutoFirstSection::Manual
+}
+
+/// True when `project` should be saved directly as unified schema 126..=134
 /// rather than stacking historical post-112 `RawValue` wrappers.
 /// Projects with zero post-112 features retain their oldest compatible format;
 /// historical schemas `1..=125` remain readable via explicit versioned decoders.
 pub(crate) fn requires_manifest_schema(project: &Project) -> bool {
-    contains_device_output_routes(project)
+    contains_auto_first_section(project)
+        || contains_device_output_routes(project)
         || contains_midi_processor(project)
         || contains_linked_scene_placements(project)
         || contains_session_follow_action(project)
@@ -832,6 +848,34 @@ struct ProjectSer<'a> {
     track_midi_processors: Vec<TrackMidiProcessorSer>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     device_output_routes: Vec<DeviceOutputRouteDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    auto_first_section: Option<AutoFirstSectionDto>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+enum AutoFirstSectionDto {
+    Armed,
+    Active { section: u64 },
+}
+
+impl AutoFirstSectionDto {
+    fn from_model(state: hex_project::AutoFirstSection) -> Option<Self> {
+        match state {
+            hex_project::AutoFirstSection::Manual => None,
+            hex_project::AutoFirstSection::Armed => Some(Self::Armed),
+            hex_project::AutoFirstSection::Active(id) => Some(Self::Active {
+                section: id.value(),
+            }),
+        }
+    }
+
+    fn into_snapshot(self) -> hex_project::AutoFirstSectionSnapshot {
+        match self {
+            Self::Armed => hex_project::AutoFirstSectionSnapshot::Armed,
+            Self::Active { section } => hex_project::AutoFirstSectionSnapshot::Active(section),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -948,6 +992,8 @@ struct ProjectDe<'a> {
     track_midi_processors: Vec<TrackMidiProcessorDe<'a>>,
     #[serde(default, deserialize_with = "read_device_output_routes")]
     device_output_routes: Vec<DeviceOutputRouteDto>,
+    #[serde(default)]
+    auto_first_section: Option<AutoFirstSectionDto>,
 }
 
 #[derive(Deserialize)]
@@ -1083,8 +1129,11 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             .iter()
             .map(DeviceOutputRouteDto::from)
             .collect(),
+        auto_first_section: AutoFirstSectionDto::from_model(project.auto_first_section()),
     };
-    let version = if contains_device_output_routes(project) {
+    let version = if contains_auto_first_section(project) {
+        AUTO_FIRST_SECTION_SCHEMA_VERSION
+    } else if contains_device_output_routes(project) {
         DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION
     } else if contains_midi_processor(project) {
         MIDI_PROCESSOR_SCHEMA_VERSION
@@ -1131,6 +1180,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
                 | LINKED_SCENE_PLACEMENTS_SCHEMA_VERSION
                 | MIDI_PROCESSOR_SCHEMA_VERSION
                 | DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION
+                | AUTO_FIRST_SECTION_SCHEMA_VERSION
         )
     {
         return Err(StorageError::Invalid(
@@ -1217,6 +1267,17 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
             "schemas before 133 cannot carry device_output_routes",
         ));
     }
+    if document.version < AUTO_FIRST_SECTION_SCHEMA_VERSION
+        && (document
+            .capabilities
+            .iter()
+            .any(|cap| cap == "auto_first_section")
+            || document.project.auto_first_section.is_some())
+    {
+        return Err(StorageError::Invalid(
+            "schemas before 134 cannot carry auto_first_section",
+        ));
+    }
 
     let body = document.project;
     let native_sources = body
@@ -1264,6 +1325,10 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
             .into_iter()
             .map(SectionDe::into_snapshot)
             .collect::<Result<Vec<_>, _>>()?,
+        auto_first_section: body
+            .auto_first_section
+            .map(AutoFirstSectionDto::into_snapshot)
+            .unwrap_or_default(),
         arrangement_locators: body
             .arrangement_locators
             .into_iter()

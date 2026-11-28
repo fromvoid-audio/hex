@@ -626,6 +626,7 @@ impl Editor {
                 arrangement_audio_clips_changed(&self.project, &candidate)
             }
             _ => {
+                candidate.sync_auto_first_section()?;
                 candidate.prune_deleted_sidechains();
                 candidate.prune_deleted_device_output_routes();
                 if alias_changed {
@@ -721,6 +722,7 @@ impl Editor {
                 arrangement_audio_clips_changed(&self.project, &candidate)
             }
             _ => {
+                candidate.sync_auto_first_section()?;
                 candidate.prune_deleted_sidechains();
                 candidate.prune_deleted_device_output_routes();
                 if alias_changed {
@@ -891,6 +893,7 @@ impl Editor {
                 candidate.validate_aliases()?;
             }
         }
+        candidate.sync_auto_first_section()?;
         candidate.validate_serial_units()?;
         candidate.validate_source_bindings()?;
         candidate.validate_track_hierarchy()?;

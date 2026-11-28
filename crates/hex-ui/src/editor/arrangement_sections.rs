@@ -284,6 +284,7 @@ mod geometry;
 mod gestures;
 mod render;
 mod scene_drop;
+mod time_commands;
 use geometry::{copied_section_source, same_command, section_preview_span};
 use scene_drop::ActiveSceneDrag;
 pub(in crate::editor) use scene_drop::{ConsoleSceneDrag, ConsoleSceneDragGhost};

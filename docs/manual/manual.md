@@ -300,6 +300,26 @@ right-click a section for **cut section**, **copy section** and **paste section
 at cursor**, or right-click empty space in the section lane to place the cursor
 and paste there.
 
+in a new project, adding the first arrangement audio or midi clip automatically
+creates **section 1** spanning bar 1 through the latest clip end, rounded up to
+full bars under the current meter map. while automatic, section 1 grows and
+shrinks as you add, move, trim or delete clips, and disappears if all
+arrangement clips are removed (all in the same undo step). renaming or
+recoloring section 1 keeps auto-sizing active; manually resizing, moving,
+splitting, adding, duplicating, pasting or deleting sections locks it to manual
+control so your explicit layout and deletions are respected.
+
+from any arrangement time selection (or selected section), song-wide time
+commands operate across all tracks, tempo, meter, gain, locators and device
+automation: **command+shift+c** copies time, **command+shift+x** cuts time and
+closes the gap, **command+shift+v** pastes time at the cursor or selection
+start, **command+shift+d** duplicates time immediately after the selection,
+**command+shift+delete** (or **command+shift+backspace**) deletes time and
+closes the gap, and **command+i** inserts empty time for the selected span.
+pasting, duplicating or inserting time ripples later music right and creates a
+new section for each inserted or duplicated chunk (splitting an enclosing
+section when needed).
+
 section edits apply while playing. when an edit changes the tempo, a sampler's held
 notes or a device's latency, audio briefly restarts at the playhead: effect tails
 cut and sounding notes start again, and playback keeps running.

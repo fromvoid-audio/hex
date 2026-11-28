@@ -188,9 +188,12 @@ fn worker_raw_import_and_midi_placement_carve_literal_pcm_and_saved_history() {
         assert_eq!(render(&opened, 89), literal);
         // Corrupt only a clip's placement in a separate current-format document.
         let mut document: serde_json::Value = serde_json::from_slice(&original_bytes).unwrap();
-        assert_eq!(document["version"], hex_storage::CURRENT_SCHEMA_VERSION);
+        assert_eq!(
+            document["version"],
+            hex_storage::AUTO_FIRST_SECTION_SCHEMA_VERSION
+        );
         let clips = document
-            .pointer_mut("/tracks/0/audio_clips")
+            .pointer_mut("/project/tracks/0/audio_clips")
             .unwrap()
             .as_array_mut()
             .unwrap();

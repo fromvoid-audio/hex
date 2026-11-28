@@ -1,15 +1,17 @@
 use super::device_automation::RangeEdit;
 use super::{
-    AddMidiClip, AddMidiTrack, AddTrack, AdditiveSolo, CancelDragOrStop, CopyTimeSelection,
-    CutTimeSelection, DeleteClip, DeleteSectionMarker, DuplicateClip, EditorView, ExportProject,
-    FitTimeline, GroupSelection, ImportAudio, InsertTimeSelection, KeepRollingAudioCapture,
-    LoopSelection, MidiOctaveDown, MidiOctaveUp, MoveLeft, MoveRight, NewProject,
-    NewStreamingProject, NextTrack, OpenAutomationRecovery, OpenProject, OpenRecentProject,
-    OpenRelinkedProject, OpenStreamingProject, PanTimelineLeft, PanTimelineRight,
-    PasteTimeSelection, PreviousTrack, Quit, RecoverKeptSession, RecoverPreviousSave,
-    RecoverSavedProject, RecoverUntitledProject, Redo, RemoveTrack, SaveAsProject, SaveProject,
-    SelectAllMidiNotes, SplitClip, Stop, ToggleLoop, ToggleMidiDrawMode, TogglePlay,
-    ToggleRollingRecorderIsolation, ToggleSolo, TrimLeft, TrimRight, Undo, ZoomIn, ZoomOut,
+    AddMidiClip, AddMidiTrack, AddTrack, AdditiveSolo, CancelDragOrStop, CopyArrangementTime,
+    CopyTimeSelection, CutArrangementTime, CutTimeSelection, DeleteArrangementTime, DeleteClip,
+    DeleteSectionMarker, DuplicateArrangementTime, DuplicateClip, EditorView, ExportProject,
+    FitTimeline, GroupSelection, ImportAudio, InsertArrangementTime, InsertTimeSelection,
+    KeepRollingAudioCapture, LoopSelection, MidiOctaveDown, MidiOctaveUp, MoveLeft, MoveRight,
+    NewProject, NewStreamingProject, NextTrack, OpenAutomationRecovery, OpenProject,
+    OpenRecentProject, OpenRelinkedProject, OpenStreamingProject, PanTimelineLeft,
+    PanTimelineRight, PasteTimeSelection, PreviousTrack, Quit, RecoverKeptSession,
+    RecoverPreviousSave, RecoverSavedProject, RecoverUntitledProject, Redo, RemoveTrack,
+    SaveAsProject, SaveProject, SelectAllMidiNotes, SplitClip, Stop, ToggleLoop,
+    ToggleMidiDrawMode, TogglePlay, ToggleRollingRecorderIsolation, ToggleSolo, TrimLeft,
+    TrimRight, Undo, ZoomIn, ZoomOut,
 };
 use crate::diagnostics::ActionTraceContext as _;
 use crate::theme;
@@ -1643,9 +1645,39 @@ impl Render for EditorView {
                 cx.notify();
             }))
             .on_action(cx.trace(|view, _: &InsertTimeSelection, window, cx| {
-                if !view.edit_automation_range(RangeEdit::Insert, window, cx) {
+                if !view.edit_automation_range(RangeEdit::Insert, window, cx)
+                    && !view.paste_arrangement_time(window)
+                {
                     view.insert_time_selection(window);
                 }
+                cx.notify();
+            }))
+            .on_action(cx.trace(|view, _: &CopyArrangementTime, window, cx| {
+                if !view.edit_automation_range(RangeEdit::Copy, window, cx) {
+                    view.copy_arrangement_time(window);
+                }
+                cx.notify();
+            }))
+            .on_action(cx.trace(|view, _: &CutArrangementTime, window, cx| {
+                if !view.edit_automation_range(RangeEdit::Cut, window, cx) {
+                    view.cut_arrangement_time(window);
+                }
+                cx.notify();
+            }))
+            .on_action(cx.trace(|view, _: &DuplicateArrangementTime, window, cx| {
+                if !view.edit_automation_range(RangeEdit::Duplicate, window, cx) {
+                    view.duplicate_arrangement_time(window);
+                }
+                cx.notify();
+            }))
+            .on_action(cx.trace(|view, _: &DeleteArrangementTime, window, cx| {
+                if !view.selection_delete_blocked() {
+                    view.delete_arrangement_time(window);
+                }
+                cx.notify();
+            }))
+            .on_action(cx.trace(|view, _: &InsertArrangementTime, window, cx| {
+                view.insert_arrangement_time(window);
                 cx.notify();
             }))
             .on_action(cx.trace(|view, _: &DeleteSectionMarker, window, cx| {

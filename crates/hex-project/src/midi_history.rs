@@ -1056,6 +1056,7 @@ fn same_shell(
         aliases,
         native_sources,
         arrangement_sections,
+        auto_first_section,
         arrangement_locators,
         tuning,
         routing,
@@ -1119,9 +1120,18 @@ fn same_shell(
     } else {
         aliases == &b.aliases
     };
+    let auto_sections_match = (arrangement_sections == &b.arrangement_sections
+        && auto_first_section == &b.auto_first_section)
+        || matches!(
+            (auto_first_section, b.auto_first_section),
+            (
+                crate::AutoFirstSection::Armed | crate::AutoFirstSection::Active(_),
+                crate::AutoFirstSection::Armed | crate::AutoFirstSection::Active(_),
+            )
+        );
     if !aliases_match
         || native_sources != &b.native_sources
-        || arrangement_sections != &b.arrangement_sections
+        || !auto_sections_match
         || arrangement_locators != &b.arrangement_locators
         || tuning != &b.tuning
         || routing != &b.routing

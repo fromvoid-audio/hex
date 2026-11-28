@@ -154,6 +154,41 @@ pub(super) fn delete(project: &mut Project, section: SectionId) -> Result<Create
     Ok(Created::None)
 }
 
+pub(super) fn delete_time(
+    project: &mut Project,
+    start: BeatTime,
+    end: BeatTime,
+) -> Result<Created, Invalid> {
+    if start >= end {
+        return Err(Invalid("arrangement time range must be positive"));
+    }
+    apply_transform(
+        project,
+        Transform::Delete { start, end },
+        TransformPurpose::DeleteRange { start, end },
+    )?;
+    crate::device_automation::arrangement::delete_section(project, start, end)?;
+    Ok(Created::None)
+}
+
+pub(super) fn preview_delete_time(
+    project: &Project,
+    start: BeatTime,
+    end: BeatTime,
+) -> Result<SectionSplicePreview, Invalid> {
+    if start >= end {
+        return Err(Invalid("arrangement time range must be positive"));
+    }
+    project.tempo_map.beat_to_frame(start)?;
+    project.tempo_map.beat_to_frame(end)?;
+    layout_preview(
+        &project.arrangement_sections,
+        &project.tempo_map,
+        Transform::Delete { start, end },
+        TransformPurpose::DeleteRange { start, end },
+    )
+}
+
 pub(super) fn duplicate(project: &mut Project, section: SectionId) -> Result<Created, Invalid> {
     copy_section(project, section, |_, _| Ok(()))
 }
@@ -261,6 +296,7 @@ pub(super) fn preview_duplicate_at(
 #[derive(Clone)]
 enum TransformPurpose {
     Delete(SectionId),
+    DeleteRange { start: BeatTime, end: BeatTime },
     Resize(SectionId, BeatTime, BeatTime),
     Duplicate(SectionId, ArrangementSection),
 }
@@ -417,6 +453,31 @@ fn layout_preview(
     for marker in source {
         match &purpose {
             TransformPurpose::Delete(id) if marker.id == *id => continue,
+            TransformPurpose::DeleteRange { start, end } => {
+                let len = end.raw() - start.raw();
+                if marker.end <= *start {
+                    sections.push(marker.clone());
+                } else if marker.start >= *end {
+                    let mut shifted = marker.clone();
+                    shifted.start = BeatTime::from_raw(marker.start.raw() - len);
+                    shifted.end = BeatTime::from_raw(marker.end.raw() - len);
+                    sections.push(shifted);
+                } else if marker.start < *start && marker.end > *end {
+                    let mut shrunk = marker.clone();
+                    shrunk.end = BeatTime::from_raw(marker.end.raw() - len);
+                    sections.push(shrunk);
+                } else if marker.start < *start {
+                    let mut trimmed = marker.clone();
+                    trimmed.end = *start;
+                    sections.push(trimmed);
+                } else if marker.end > *end {
+                    let mut trimmed = marker.clone();
+                    trimmed.start = *start;
+                    trimmed.end = BeatTime::from_raw(marker.end.raw() - len);
+                    sections.push(trimmed);
+                }
+                continue;
+            }
             TransformPurpose::Resize(id, start, end) if marker.id == *id => {
                 let mut adjusted = marker.clone();
                 adjusted.start = *start;

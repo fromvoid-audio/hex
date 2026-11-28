@@ -137,6 +137,10 @@ impl EditorView {
                 self.sections.selected = Some(kept.id());
                 self.sections.selection = vec![kept.id()];
             }
+            let cut_time_start = match self.sections.pending.as_ref().map(|p| &p.command) {
+                Some(Command::DeleteArrangementTime { start, .. }) => Some(*start),
+                _ => None,
+            };
             if event.error.is_none()
                 && !event.project_replaced
                 && let Some(pending) = self.sections.pending.as_mut()
@@ -149,31 +153,119 @@ impl EditorView {
                         generation: self.project_generation,
                         revision: event.state.revision,
                     });
+                    if cut_time_start.is_some()
+                        && let Ok(frame) = event.state.project.tempo_map().beat_to_frame(beat)
+                    {
+                        self.interaction.time_selection = None;
+                        self.interaction.time_selection_project_scope = false;
+                        self.interaction.edit_cursor =
+                            Some(crate::editor::edit_cursor::EditCursor {
+                                track: self.interaction.edit_cursor.and_then(|c| c.track).or_else(
+                                    || event.state.project.tracks().first().map(|t| t.id()),
+                                ),
+                                frame,
+                                generation: self.project_generation,
+                                pulse_color: theme::color(theme::PaletteRole::Text),
+                                pulse_started: std::time::Instant::now(),
+                            });
+                    }
                 }
-                self.status = "section cut".into();
+                self.status = if cut_time_start.is_some() {
+                    "time cut".into()
+                } else {
+                    "section cut".into()
+                };
+            } else if event.error.is_none()
+                && !event.project_replaced
+                && let Some(beat) = cut_time_start
+            {
+                self.sections.cursor = Some(SectionCursor {
+                    beat,
+                    generation: self.project_generation,
+                    revision: event.state.revision,
+                });
+                if let Ok(frame) = event.state.project.tempo_map().beat_to_frame(beat) {
+                    self.interaction.time_selection = None;
+                    self.interaction.time_selection_project_scope = false;
+                    self.interaction.edit_cursor = Some(crate::editor::edit_cursor::EditCursor {
+                        track: self
+                            .interaction
+                            .edit_cursor
+                            .and_then(|c| c.track)
+                            .or_else(|| event.state.project.tracks().first().map(|t| t.id())),
+                        frame,
+                        generation: self.project_generation,
+                        pulse_color: theme::color(theme::PaletteRole::Text),
+                        pulse_started: std::time::Instant::now(),
+                    });
+                }
+                self.status = "time deleted".into();
             }
-            let pasted_match = self.sections.pending.as_ref().is_some_and(|pending| {
-                matches!(pending.command, Command::PasteArrangementSection { .. })
-                    && pending
-                        .selection_intent_epoch
-                        .is_some_and(|epoch| Some(epoch) == self.interaction.selection_intent_epoch)
+            let time_chunk_kind = self.sections.pending.as_ref().and_then(|pending| {
+                let current_intent = pending
+                    .selection_intent_epoch
+                    .is_some_and(|epoch| Some(epoch) == self.interaction.selection_intent_epoch);
+                if !current_intent {
+                    return None;
+                }
+                match &pending.command {
+                    Command::PasteArrangementSection { .. } => Some("paste"),
+                    Command::DuplicateArrangementTime { .. } => Some("duplicate"),
+                    Command::InsertArrangementTime { .. } => Some("insert"),
+                    _ => None,
+                }
             });
             if event.error.is_none()
                 && !event.project_replaced
-                && pasted_match
-                && self.device_panel.main_selected == Some(self.project_generation)
+                && let Some(kind) = time_chunk_kind
                 && let Some(hex_project::Created::ArrangementSection(id)) = event.created.as_ref()
             {
-                self.sections.selected = Some(*id);
-                self.sections.selection = vec![*id];
-                if let Some(pasted) = event.state.project.arrangement_section(*id) {
+                if self.device_panel.main_selected == Some(self.project_generation) {
+                    self.sections.selected = Some(*id);
+                    self.sections.selection = vec![*id];
+                }
+                if let Some(created_section) = event.state.project.arrangement_section(*id) {
                     self.sections.cursor = Some(SectionCursor {
-                        beat: pasted.end(),
+                        beat: created_section.end(),
                         generation: self.project_generation,
                         revision: event.state.revision,
                     });
+                    let tempo = event.state.project.tempo_map();
+                    if kind == "duplicate"
+                        && let Some(selection) = self.interaction.time_selection.as_mut()
+                        && let (Ok(start_frame), Ok(end_frame)) = (
+                            tempo.beat_to_frame(created_section.start()),
+                            tempo.beat_to_frame(created_section.end()),
+                        )
+                    {
+                        selection.anchor_frame = start_frame;
+                        selection.end_frame = end_frame;
+                    } else if kind == "paste"
+                        && let Ok(end_frame) = tempo.beat_to_frame(created_section.end())
+                    {
+                        self.interaction.time_selection = None;
+                        self.interaction.time_selection_project_scope = false;
+                        self.interaction.edit_cursor =
+                            Some(crate::editor::edit_cursor::EditCursor {
+                                track: self.interaction.edit_cursor.and_then(|c| c.track).or_else(
+                                    || event.state.project.tracks().first().map(|t| t.id()),
+                                ),
+                                frame: end_frame,
+                                generation: self.project_generation,
+                                pulse_color: theme::color(theme::PaletteRole::Text),
+                                pulse_started: std::time::Instant::now(),
+                            });
+                    }
                 }
-                self.status = "section pasted".into();
+                self.status = match kind {
+                    "duplicate" => "time duplicated",
+                    "insert" => "time inserted",
+                    _ if self.device_panel.main_selected == Some(self.project_generation) => {
+                        "section pasted"
+                    }
+                    _ => "time pasted",
+                }
+                .into();
             }
             let copy_source = self.sections.pending.as_ref().and_then(|pending| {
                 if pending

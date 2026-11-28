@@ -25,6 +25,8 @@ pub(super) fn is_section_copy(command: &Command) -> bool {
     matches!(
         command,
         Command::DuplicateArrangementSection(_)
+            | Command::DuplicateArrangementTime { .. }
+            | Command::InsertArrangementTime { .. }
             | Command::DuplicateArrangementSectionAt { .. }
             | Command::AppendArrangementSectionCopy { .. }
             | Command::ReplaceArrangementSection { copy: true, .. }

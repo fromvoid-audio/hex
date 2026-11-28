@@ -53,8 +53,8 @@ pub use arrangement_locators::{
 };
 mod arrangement_sections;
 pub use arrangement_sections::{
-    ArrangementSection, ArrangementSectionSnapshot, MAX_ARRANGEMENT_SECTIONS, SectionClipboard,
-    SectionReorderPreview, SectionSplicePreview,
+    ArrangementSection, ArrangementSectionSnapshot, AutoFirstSection, AutoFirstSectionSnapshot,
+    MAX_ARRANGEMENT_SECTIONS, SectionClipboard, SectionReorderPreview, SectionSplicePreview,
 };
 mod audio_event_fade;
 mod audio_events;
@@ -886,6 +886,7 @@ pub struct Project {
     pub(crate) aliases: clip_alias::ClipAliases,
     pub(crate) native_sources: Vec<NativeSource>,
     pub(crate) arrangement_sections: Vec<ArrangementSection>,
+    pub(crate) auto_first_section: AutoFirstSection,
     pub(crate) arrangement_locators: std::sync::Arc<Vec<ArrangementLocator>>,
     pub(crate) tuning: hex_tuning::ProjectTuning,
     pub(crate) routing: Vec<ReturnFeed>,
@@ -921,6 +922,7 @@ impl Project {
             aliases: clip_alias::ClipAliases::default(),
             native_sources: Vec::new(),
             arrangement_sections: Vec::new(),
+            auto_first_section: AutoFirstSection::Manual,
             arrangement_locators: Default::default(),
             tuning: hex_tuning::ProjectTuning::default(),
             routing: Vec::new(),
@@ -956,6 +958,7 @@ impl Project {
             aliases,
             native_sources,
             arrangement_sections,
+            auto_first_section,
             arrangement_locators,
             tuning: _,
             routing,
@@ -981,6 +984,7 @@ impl Project {
         aliases == &other.aliases
             && native_sources == &other.native_sources
             && arrangement_sections == &other.arrangement_sections
+            && auto_first_section == &other.auto_first_section
             && arrangement_locators == &other.arrangement_locators
             && routing == &other.routing
             && audio_feeds == &other.audio_feeds

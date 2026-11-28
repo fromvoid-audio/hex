@@ -363,9 +363,12 @@ fn return_workflow_routes_pcm_edits_devices_history_and_current_schema_roundtrip
     assert!(!saved.state.unsaved);
     let bytes = fs::read(&path).expect("saved document bytes");
     let document: serde_json::Value = serde_json::from_slice(&bytes).expect("project json");
-    assert_eq!(document["version"], hex_storage::CURRENT_SCHEMA_VERSION);
-    assert_eq!(document["routing"], serde_json::json!([]));
-    assert!(document["import_provenance"].is_null());
+    assert_eq!(
+        document["version"],
+        hex_storage::AUTO_FIRST_SECTION_SCHEMA_VERSION
+    );
+    assert_eq!(document["project"]["return_feeds"], serde_json::json!([]));
+    assert!(document["project"]["import_provenance"].is_null());
     let persisted = hex_storage::load(&path).expect("load schema 25 project");
     assert_eq!(persisted, *saved.state.project);
     assert_eq!(persisted.return_tracks().len(), 1);

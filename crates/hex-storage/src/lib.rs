@@ -88,7 +88,12 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = AUTO_FIRST_SECTION_SCHEMA_VERSION;
+/// Schema134 persists automatic first-section lifecycle state
+/// (`auto_first_section` capability) on top of the unified capability
+/// manifest layout. Older schema133 readers refuse schema134 cleanly, and
+/// historical schemas `<= 133` migrate as `AutoFirstSection::Manual`.
+pub const AUTO_FIRST_SECTION_SCHEMA_VERSION: u32 = 134;
 /// Schema133 adds canonical multi-output device bus routes
 /// (`device_output_routes` capability) on top of the unified capability
 /// manifest layout. Older schema132 readers refuse schema133 cleanly.
@@ -903,6 +908,7 @@ fn decode_impl_within(
             | LINKED_SCENE_PLACEMENTS_SCHEMA_VERSION
             | MIDI_PROCESSOR_SCHEMA_VERSION
             | DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION
+            | AUTO_FIRST_SECTION_SCHEMA_VERSION
     ) && !inside_envelope
     {
         return schema::manifest::decode(bytes);

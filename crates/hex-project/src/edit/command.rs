@@ -222,9 +222,40 @@ pub enum Command {
     /// Remove the section's entire half-open time interval, including device
     /// automation, and close the gap while preserving both sides of the splice.
     DeleteArrangementSection(crate::SectionId),
+    /// Remove an arbitrary half-open beat interval `[start, end)` song-wide
+    /// (all tracks, tempo, meter, gain, locators and device automation), closing
+    /// the gap and trimming/shifting any overlapping sections.
+    DeleteArrangementTime {
+        start: crate::BeatTime,
+        end: crate::BeatTime,
+    },
     /// Insert a song-wide copy, including device envelopes and touch spans,
     /// immediately after the source, allocating new IDs.
     DuplicateArrangementSection(crate::SectionId),
+    /// Duplicate an arbitrary half-open beat interval `[start, end)` song-wide
+    /// immediately after `end`, rippling later music right and creating a new
+    /// section `(name, color)` for the duplicated chunk (and a gap section if
+    /// `end` lies past the final existing section).
+    DuplicateArrangementTime {
+        start: crate::BeatTime,
+        end: crate::BeatTime,
+        name: String,
+        color: crate::ElementColor,
+        gap_name: String,
+        gap_color: crate::ElementColor,
+    },
+    /// Insert `length` beats of empty time song-wide at `start`, rippling later
+    /// music, tempo, meter, gain, locators and device automation right, and
+    /// creating a new section `(name, color)` for the inserted chunk (and a gap
+    /// section if `start` lies past the final existing section).
+    InsertArrangementTime {
+        start: crate::BeatTime,
+        length: crate::BeatTime,
+        name: String,
+        color: crate::ElementColor,
+        gap_name: String,
+        gap_color: crate::ElementColor,
+    },
     /// Copy a section's complete song interval before/after a stable target.
     /// The source remains; one private candidate owns both copy and insertion,
     /// fresh identities, publication and Undo/Redo. The target may be the source.
@@ -1636,7 +1667,10 @@ impl Command {
                     ..
                 }
                 | Self::DeleteArrangementSection(_)
+                | Self::DeleteArrangementTime { .. }
                 | Self::DuplicateArrangementSection(_)
+                | Self::DuplicateArrangementTime { .. }
+                | Self::InsertArrangementTime { .. }
                 | Self::DuplicateArrangementSectionAt { .. }
                 | Self::AppendArrangementSectionCopy { .. }
                 | Self::MoveArrangementSectionBeyondEnd { .. }
