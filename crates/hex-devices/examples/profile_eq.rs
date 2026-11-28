@@ -5,10 +5,11 @@
 //! product parity test.
 use hex_devices::{eq, eq8};
 use hex_lattice::{
-    NativeDeviceDefinition, NativeInstrumentClock, PreparedNativeProcessor, StereoFrame,
+    NativeDeviceDefinition, NativeInstrumentClock, PreparedOwnedProcessorRuntime,
+    PreparedProcessorFactory, StereoFrame,
 };
 use hex_lattice_contract::{NativeDeviceMetadata, NativeDeviceState, ParameterValue};
-use std::{error::Error, hint::black_box, time::Instant};
+use std::{error::Error, hint::black_box, sync::Arc, time::Instant};
 
 const RATE: u32 = 48_000;
 const WARMUP_BLOCKS: u64 = 100;
@@ -47,11 +48,30 @@ impl NativeInstrumentClock for Clock {
 
 struct Scenario {
     label: &'static str,
-    prepared: Box<dyn PreparedNativeProcessor>,
+    prepared: Arc<dyn PreparedOwnedProcessorRuntime>,
     clocked: bool,
     active_bands: usize,
     automation_lanes: usize,
     automation_points: usize,
+}
+
+fn prepare_owned(
+    definition: &dyn NativeDeviceDefinition,
+    state: &NativeDeviceState,
+    missing_message: &'static str,
+) -> Result<Arc<dyn PreparedOwnedProcessorRuntime>> {
+    let Some(PreparedProcessorFactory::Owned(prepared)) = definition.prepare_runtime_factory(
+        state,
+        &hex_lattice::DevicePreparationContext {
+            sample_rate: RATE,
+            tuning: &hex_lattice::TuningTable::default(),
+            resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
+        },
+    )?
+    else {
+        return Err(missing_message.into());
+    };
+    Ok(prepared)
 }
 
 fn center_frequency(index: usize, count: usize) -> f32 {
@@ -122,49 +142,29 @@ fn new_eq(nodes: usize, automated: bool) -> Result<eq::EqState> {
 
 fn scenarios() -> Result<Vec<Scenario>> {
     let legacy_state = legacy_eight_bells()?;
-    let legacy = eq8::EQ8_DEFINITION
-        .prepare_processor(
-            &legacy_state,
-            &hex_lattice::DevicePreparationContext {
-                sample_rate: RATE,
-                tuning: &hex_lattice::TuningTable::default(),
-                resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
-            },
-        )?
-        .ok_or("legacy EQ8 did not prepare a processor")?;
+    let legacy = prepare_owned(
+        &eq8::EQ8_DEFINITION,
+        &legacy_state,
+        "legacy EQ8 did not prepare an owned processor",
+    )?;
     let static_eight_state = new_eq(8, false)?.encode()?;
-    let static_eight = eq::EQ_DEFINITION
-        .prepare_processor(
-            &static_eight_state,
-            &hex_lattice::DevicePreparationContext {
-                sample_rate: RATE,
-                tuning: &hex_lattice::TuningTable::default(),
-                resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
-            },
-        )?
-        .ok_or("8-band EQ did not prepare a processor")?;
+    let static_eight = prepare_owned(
+        &eq::EQ_DEFINITION,
+        &static_eight_state,
+        "8-band EQ did not prepare an owned processor",
+    )?;
     let static_max_state = new_eq(64, false)?.encode()?;
-    let static_max = eq::EQ_DEFINITION
-        .prepare_processor(
-            &static_max_state,
-            &hex_lattice::DevicePreparationContext {
-                sample_rate: RATE,
-                tuning: &hex_lattice::TuningTable::default(),
-                resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
-            },
-        )?
-        .ok_or("64-band static EQ did not prepare a processor")?;
+    let static_max = prepare_owned(
+        &eq::EQ_DEFINITION,
+        &static_max_state,
+        "64-band static EQ did not prepare an owned processor",
+    )?;
     let automated_state = new_eq(64, true)?.encode()?;
-    let automated_max = eq::EQ_DEFINITION
-        .prepare_processor(
-            &automated_state,
-            &hex_lattice::DevicePreparationContext {
-                sample_rate: RATE,
-                tuning: &hex_lattice::TuningTable::default(),
-                resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
-            },
-        )?
-        .ok_or("64-band automated EQ did not prepare a processor")?;
+    let automated_max = prepare_owned(
+        &eq::EQ_DEFINITION,
+        &automated_state,
+        "64-band automated EQ did not prepare an owned processor",
+    )?;
     Ok(vec![
         Scenario {
             label: "legacy_eq8_8_bells_static",
@@ -252,7 +252,7 @@ fn profile(scenario: &Scenario, block_frames: usize) -> Result<()> {
 
     for _trial in 0..TRIALS {
         // Runtime construction and all input preparation stay outside timing.
-        let mut runtime = scenario.prepared.create_runtime();
+        let mut runtime = scenario.prepared.create_runtime()?;
         let mut frames = template.clone();
         let mut workload = measured_input(block_frames)?;
         let mut clock = Clock { frame: 0 };
@@ -260,6 +260,7 @@ fn profile(scenario: &Scenario, block_frames: usize) -> Result<()> {
         for _ in 0..WARMUP_BLOCKS {
             frames.copy_from_slice(&template);
             clock.frame = frame_origin;
+            runtime.begin_block();
             if scenario.clocked {
                 runtime.process_block_with_clock(
                     &mut frames,
@@ -269,6 +270,7 @@ fn profile(scenario: &Scenario, block_frames: usize) -> Result<()> {
             } else {
                 runtime.process_block(&mut frames, &hex_lattice::EMPTY_DEVICE_RESOURCES);
             }
+            runtime.commit_block();
             frame_origin = frame_origin
                 .checked_add(block_frames as u64)
                 .ok_or("warmup frame counter overflow")?;
@@ -280,6 +282,7 @@ fn profile(scenario: &Scenario, block_frames: usize) -> Result<()> {
         let start = Instant::now();
         for block in black_box(&mut workload).chunks_exact_mut(block_frames) {
             clock.frame = frame_origin;
+            runtime.begin_block();
             if scenario.clocked {
                 runtime.process_block_with_clock(
                     block,
@@ -289,6 +292,7 @@ fn profile(scenario: &Scenario, block_frames: usize) -> Result<()> {
             } else {
                 runtime.process_block(block, &hex_lattice::EMPTY_DEVICE_RESOURCES);
             }
+            runtime.commit_block();
             black_box(block);
             frame_origin = frame_origin
                 .checked_add(block_frames as u64)
@@ -307,7 +311,7 @@ fn profile(scenario: &Scenario, block_frames: usize) -> Result<()> {
     let mean_ns = means.iter().sum::<f64>() / means.len() as f64;
     let realtime_ratio = mean_ns * 1e-9 / block_duration;
     println!(
-        "profile={} active_bands={} automation_lanes={} automation_points={} automation_end_beat={} sample_rate={RATE} block_frames={block_frames} warmup_blocks={WARMUP_BLOCKS} measured_blocks_per_trial={MEASURED_BLOCKS} trials={TRIALS} clocked={} declared_runtime_bytes={} mean_ns_per_block={mean_ns:.1} realtime_ratio={realtime_ratio:.6} peak={peak:.6} checksum={all_checksums:.9}",
+        "profile={} active_bands={} automation_lanes={} automation_points={} automation_end_beat={} sample_rate={RATE} block_frames={block_frames} warmup_blocks={WARMUP_BLOCKS} measured_blocks_per_trial={MEASURED_BLOCKS} trials={TRIALS} clocked={} declared_pair_bytes={} mean_ns_per_block={mean_ns:.1} realtime_ratio={realtime_ratio:.6} peak={peak:.6} checksum={all_checksums:.9}",
         scenario.label,
         scenario.active_bands,
         scenario.automation_lanes,
@@ -318,28 +322,30 @@ fn profile(scenario: &Scenario, block_frames: usize) -> Result<()> {
             0
         },
         scenario.clocked,
-        scenario.prepared.declared_runtime_bytes(),
+        scenario.prepared.declared_pair_bytes(),
     );
     Ok(())
 }
 
 fn legacy_pcm_difference(scenarios: &[Scenario]) -> Result<f32> {
-    let legacy = scenarios
+    let mut legacy = scenarios
         .first()
         .ok_or("missing legacy scenario")?
         .prepared
-        .create_runtime();
-    let eq = scenarios
+        .create_runtime()?;
+    let mut eq = scenarios
         .get(1)
         .ok_or("missing new EQ scenario")?
         .prepared
-        .create_runtime();
+        .create_runtime()?;
     let mut legacy_frames = input_template(8192, 0);
     let mut eq_frames = legacy_frames.clone();
-    let mut legacy = legacy;
-    let mut eq = eq;
+    legacy.begin_block();
     legacy.process_block(&mut legacy_frames, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+    legacy.commit_block();
+    eq.begin_block();
     eq.process_block(&mut eq_frames, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+    eq.commit_block();
     let _ = check_output(&legacy_frames)?;
     let _ = check_output(&eq_frames)?;
     Ok(legacy_frames
