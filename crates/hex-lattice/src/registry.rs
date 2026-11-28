@@ -11,6 +11,7 @@ use hex_lattice_contract::{
 
 /// Borrowed immutable device registry. Duplicate type IDs are rejected at
 /// construction so resolution remains a bounded linear scan over built-ins.
+#[derive(Clone, Copy)]
 pub struct NativeDeviceRegistry<'a> {
     definitions: &'a [&'a dyn NativeDeviceDefinition],
 }

@@ -335,6 +335,7 @@ pub trait NativeInstrumentDefinition: NativeDeviceMetadata {
 }
 
 /// Bounded immutable registry for native instruments.
+#[derive(Clone, Copy)]
 pub struct NativeInstrumentRegistry<'a> {
     definitions: &'a [&'a dyn NativeInstrumentDefinition],
 }

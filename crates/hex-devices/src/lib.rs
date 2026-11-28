@@ -115,12 +115,17 @@ static BUILTIN_LEAF_INSTRUMENTS: [&dyn NativeInstrumentDefinition; 7] = [
     &operator_state::OPERATOR_METADATA,
     &subtractive::SUBTRACTIVE_DEFINITION,
 ];
+static BUILTIN_NATIVE_DEVICE_REGISTRY: OnceLock<hex_lattice::NativeDeviceRegistry<'static>> =
+    OnceLock::new();
 static BUILTIN_LEAF_INSTRUMENT_REGISTRY: OnceLock<hex_lattice::NativeInstrumentRegistry<'static>> =
     OnceLock::new();
 static BUILTIN_DRUM_RACK_DEFINITION: OnceLock<hex_lattice::DrumRackDefinition<'static>> =
     OnceLock::new();
 static BUILTIN_NATIVE_INSTRUMENTS: OnceLock<[&'static dyn NativeInstrumentDefinition; 8]> =
     OnceLock::new();
+static BUILTIN_NATIVE_INSTRUMENT_REGISTRY: OnceLock<
+    hex_lattice::NativeInstrumentRegistry<'static>,
+> = OnceLock::new();
 static BUILTIN_LEAF_MIDI_PROCESSORS: [&dyn NativeMidiProcessorDefinition; 8] = [
     &midi_pitch::PITCH_DEFINITION,
     &midi_chord::CHORD_DEFINITION,
@@ -136,6 +141,9 @@ static BUILTIN_MIDI_RACK_DEFINITION: OnceLock<hex_lattice::MidiRackDefinition<'s
     OnceLock::new();
 static BUILTIN_NATIVE_MIDI_PROCESSORS: OnceLock<[&'static dyn NativeMidiProcessorDefinition; 9]> =
     OnceLock::new();
+static BUILTIN_NATIVE_MIDI_PROCESSOR_REGISTRY: OnceLock<
+    hex_lattice::NativeMidiProcessorRegistry<'static>,
+> = OnceLock::new();
 
 pub const SINE_INSTRUMENT_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.instrument.sine");
 
@@ -149,7 +157,12 @@ fn source_effect_arc_bytes<T>() -> usize {
 /// The immutable catalog of original built-in native effects.
 pub fn native_registry()
 -> Result<hex_lattice::NativeDeviceRegistry<'static>, hex_lattice_contract::DeviceContractError> {
-    hex_lattice::NativeDeviceRegistry::new(&BUILTIN_NATIVE_DEVICES)
+    if let Some(&existing) = BUILTIN_NATIVE_DEVICE_REGISTRY.get() {
+        return Ok(existing);
+    }
+    let created = hex_lattice::NativeDeviceRegistry::new(&BUILTIN_NATIVE_DEVICES)?;
+    let _ = BUILTIN_NATIVE_DEVICE_REGISTRY.set(created);
+    Ok(created)
 }
 
 /// The immutable catalog of leaf native instruments (excluding composite racks).
@@ -169,6 +182,9 @@ pub fn native_leaf_instrument_registry()
 /// the bounded Drum Rack (`hex.rack.drum`).
 pub fn native_instrument_registry()
 -> Result<hex_lattice::NativeInstrumentRegistry<'static>, DeviceContractError> {
+    if let Some(&existing) = BUILTIN_NATIVE_INSTRUMENT_REGISTRY.get() {
+        return Ok(existing);
+    }
     let drum_def = if let Some(existing) = BUILTIN_DRUM_RACK_DEFINITION.get() {
         existing
     } else {
@@ -191,13 +207,18 @@ pub fn native_instrument_registry()
             drum_def,
         ]
     });
-    hex_lattice::NativeInstrumentRegistry::new(all)
+    let created = hex_lattice::NativeInstrumentRegistry::new(all)?;
+    let _ = BUILTIN_NATIVE_INSTRUMENT_REGISTRY.set(created);
+    Ok(created)
 }
 
 /// The immutable catalog of original bounded native MIDI processors, including
 /// the bounded two-branch MIDI Rack (`hex.rack.midi`).
 pub fn native_midi_processor_registry()
 -> Result<hex_lattice::NativeMidiProcessorRegistry<'static>, DeviceContractError> {
+    if let Some(&existing) = BUILTIN_NATIVE_MIDI_PROCESSOR_REGISTRY.get() {
+        return Ok(existing);
+    }
     let rack_def = if let Some(existing) = BUILTIN_MIDI_RACK_DEFINITION.get() {
         existing
     } else {
@@ -221,7 +242,9 @@ pub fn native_midi_processor_registry()
             rack_def,
         ]
     });
-    hex_lattice::NativeMidiProcessorRegistry::new(all)
+    let created = hex_lattice::NativeMidiProcessorRegistry::new(all)?;
+    let _ = BUILTIN_NATIVE_MIDI_PROCESSOR_REGISTRY.set(created);
+    Ok(created)
 }
 
 /// The immutable catalog of all 16 built-in native modulators.
@@ -765,6 +788,27 @@ mod tests {
         assert_eq!(graph.topological_order, vec![1, 2, 3, 4, 5]);
         // Node 3 arrives at node 5 with 64 + 128 = 192 frames; node 4 arrives with 0 frames.
         assert_eq!(graph.connection_compensation_frames, vec![0, 0, 64, 0, 192]);
+    }
+
+    #[test]
+    fn cached_builtin_registries_are_copy_and_return_identical_slices() {
+        let fx_a = native_registry().unwrap();
+        let fx_copy = fx_a;
+        let fx_b = native_registry().unwrap();
+        assert!(std::ptr::eq(fx_a.definitions(), fx_copy.definitions()));
+        assert!(std::ptr::eq(fx_a.definitions(), fx_b.definitions()));
+
+        let inst_a = native_instrument_registry().unwrap();
+        let inst_copy = inst_a;
+        let inst_b = native_instrument_registry().unwrap();
+        assert!(std::ptr::eq(inst_a.definitions(), inst_copy.definitions()));
+        assert!(std::ptr::eq(inst_a.definitions(), inst_b.definitions()));
+
+        let midi_a = native_midi_processor_registry().unwrap();
+        let midi_copy = midi_a;
+        let midi_b = native_midi_processor_registry().unwrap();
+        assert!(std::ptr::eq(midi_a.definitions(), midi_copy.definitions()));
+        assert!(std::ptr::eq(midi_a.definitions(), midi_b.definitions()));
     }
 }
 
