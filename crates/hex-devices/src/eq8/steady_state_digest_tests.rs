@@ -139,3 +139,99 @@ const MAIN_DIGESTS: [u64; 5] = [
     0x6150_8d55_9a5f_052a,
     0xe24d_fd09_9f4b_1d0e,
 ];
+
+#[test]
+fn steady_block_fast_path_matches_frame_by_frame_and_rollback_bit_for_bit() {
+    for mode in [0_u32, 1, 2] {
+        let mut state = preset(mode, 1.5);
+        // Add a 4-stage 48 dB/oct high-pass on bank 0/1/3 and 48 dB/oct low-pass on bank 2/4
+        // so single-stage and multi-stage bands mix asymmetrically across L/R and M/S.
+        state = band(state, 0, 1, 4, 80.0, 0.0);
+        state = band(state, 1, 1, 4, 95.0, 0.0);
+        state = band(state, 2, 2, 6, 9_500.0, 0.0);
+        state = band(state, 3, 1, 4, 70.0, 0.0);
+        state = band(state, 4, 2, 6, 8_200.0, 0.0);
+        let prepared = PreparedEq8::new(decode(&state).unwrap(), 48_000).unwrap();
+        let mut block_rt = prepared.runtime();
+        let mut frame_rt = prepared.runtime();
+
+        // Exercise silent quiescence, normal noise across chunk boundaries (513 > 256),
+        // ringing silence, negative zero, non-finite/extreme fallback, and rollback.
+        let mut blocks: Vec<Vec<StereoFrame>> = vec![
+            vec![[0.0, 0.0]; 128],
+            noise(513),
+            vec![[0.0, 0.0]; 64],
+            vec![[-0.0, 1.0e-35], [f32::NAN, 0.25], [f32::INFINITY, 1.0e12]],
+            noise(127),
+        ];
+
+        for (index, input) in blocks.iter_mut().enumerate() {
+            let mut block_out = input.clone();
+            let mut frame_out = input.clone();
+
+            if index == 1 {
+                // Verify begin_block -> process -> rollback_block restores history cleanly.
+                let mut probe = input.clone();
+                block_rt.begin_block();
+                block_rt.process(&mut probe);
+                block_rt.rollback_block();
+            }
+
+            block_rt.begin_block();
+            block_rt.process(&mut block_out);
+            block_rt.commit_block();
+
+            for sample in &mut frame_out {
+                *sample = frame_rt.process_frame(*sample);
+            }
+
+            assert_eq!(
+                block_out.len(),
+                frame_out.len(),
+                "mode={mode} block={index}"
+            );
+            for (i, (a, b)) in block_out.iter().zip(frame_out.iter()).enumerate() {
+                assert_eq!(
+                    [a[0].to_bits(), a[1].to_bits()],
+                    [b[0].to_bits(), b[1].to_bits()],
+                    "bit mismatch mode={mode} block={index} frame={i}: {a:?} vs {b:?}"
+                );
+            }
+        }
+    }
+
+    // Also verify all-inactive (zero active bands) in Stereo and MidSide.
+    for mode in [0_u32, 2] {
+        let mut state = patch(
+            EQ8_DEFINITION.default_state().unwrap(),
+            parameter::MODE,
+            ParameterValue::Choice(mode),
+        );
+        state = patch(state, parameter::OUTPUT_GAIN, ParameterValue::Float(0.5));
+        for bank_idx in 0..5 {
+            for band_idx in 0..BAND_COUNT {
+                state = patch(
+                    state,
+                    parameter::enabled(bank_idx, band_idx),
+                    ParameterValue::Bool(false),
+                );
+            }
+        }
+        let prepared = PreparedEq8::new(decode(&state).unwrap(), 48_000).unwrap();
+        let mut block_rt = prepared.runtime();
+        let mut frame_rt = prepared.runtime();
+        let mut block_out = noise(300);
+        let mut frame_out = block_out.clone();
+        block_rt.process(&mut block_out);
+        for sample in &mut frame_out {
+            *sample = frame_rt.process_frame(*sample);
+        }
+        for (i, (a, b)) in block_out.iter().zip(frame_out.iter()).enumerate() {
+            assert_eq!(
+                [a[0].to_bits(), a[1].to_bits()],
+                [b[0].to_bits(), b[1].to_bits()],
+                "all-inactive mismatch mode={mode} frame={i}"
+            );
+        }
+    }
+}
