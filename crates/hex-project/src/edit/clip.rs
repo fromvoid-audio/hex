@@ -1246,21 +1246,17 @@ impl Project {
                 )
             }
             Command::MoveClip { clip, track, start } => {
-                let original = self.clip(clip).ok_or(Invalid("clip no longer exists"))?;
-                self.track(track)
-                    .ok_or(Invalid("destination track no longer exists"))?;
-                let source = self
+                let (source_track_id, original) = self
                     .tracks
                     .iter()
-                    .position(|t| t.clips().iter().any(|c| c.id == clip))
+                    .find_map(|t| t.clips().iter().find(|c| c.id == clip).map(|c| (t.id, c)))
                     .ok_or(Invalid("clip no longer exists"))?;
-                if self.tracks[source].id == track && original.start == start {
+                self.track(track)
+                    .ok_or(Invalid("destination track no longer exists"))?;
+                if source_track_id == track && original.start == start {
                     return Ok(Created::None);
                 }
-                let mut moved = self
-                    .clip(clip)
-                    .cloned()
-                    .ok_or(Invalid("audio clip is missing"))?;
+                let mut moved = original.clone();
                 crate::audio_edit::move_clip(&mut moved, start, self.tempo_map())?;
                 crate::clip_group::place_one(
                     self,

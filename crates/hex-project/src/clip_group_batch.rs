@@ -8,6 +8,7 @@ use std::{collections::BTreeSet, sync::Arc};
 type Interval = (u64, u64);
 #[derive(Default)]
 struct Row {
+    touched: bool,
     frames: Vec<Interval>,
     beats: Vec<Interval>,
     // Integer frame starts, bounded by the same incoming cuts. Distinguish
@@ -185,6 +186,7 @@ pub(super) fn apply_with_cuts(
             .position(|row| row.id() == track)
             .ok_or(Invalid("destination track no longer exists"))?;
         let (left, right) = crate::midi::midi_overwrite_frame_bounds(tempo, start, end)?;
+        rows[index].touched = true;
         push(&mut rows[index].frames, (start, end))?;
         if left < right {
             push(&mut rows[index].beats, (left.raw(), right.raw()))?;
@@ -199,6 +201,7 @@ pub(super) fn apply_with_cuts(
             .position(|row| row.id() == member.track)
             .ok_or(Invalid("destination track no longer exists"))?;
         let row = &mut rows[index];
+        row.touched = true;
         let (frames, beats) = match &member.content {
             ClipGroupContent::Audio(clip) => {
                 count.clip(0)?;
@@ -243,6 +246,33 @@ pub(super) fn apply_with_cuts(
         }
     }
     for (original_row, row) in project.tracks.iter().zip(&mut rows) {
+        if !row.touched
+            && !copy
+            && !selected.is_empty()
+            && (original_row
+                .clips()
+                .iter()
+                .any(|clip| selected.contains(&clip.id()))
+                || original_row
+                    .midi_clips()
+                    .iter()
+                    .any(|clip| selected.contains(&clip.id())))
+        {
+            row.touched = true;
+        }
+        if !row.touched {
+            // Preserve copy-on-write `Arc<Track>` sharing for untouched tracks
+            // while still accounting for their exact clip and note capacity.
+            count.clips = count
+                .clips
+                .checked_add(original_row.clips().len())
+                .filter(|n| *n <= MAX_CLIPS)
+                .ok_or(Invalid("clip limit reached"))?;
+            for original in original_row.midi_clips() {
+                count.existing(project, original.id(), original.notes().len())?;
+            }
+            continue;
+        }
         union(&mut row.frames);
         union(&mut row.beats);
         row.frame_cut_starts.sort_unstable();
@@ -367,6 +397,9 @@ pub(super) fn apply_with_cuts(
     }
     // Reserve each complete final row, not one future push repeatedly.
     for (original, row) in project.tracks.iter().zip(&mut rows) {
+        if !row.touched {
+            continue;
+        }
         let audio = incoming
             .iter()
             .filter(|member| {
@@ -463,18 +496,121 @@ pub(super) fn apply_with_cuts(
             "group identity reservation disagrees with final plan",
         ));
     }
-    // Remove old Arrangement ownership first; installing row replacements can
-    // never produce an over-capacity intermediate Project.
-    for row in &mut project.tracks {
-        row.content.audio_clips.clear();
-        row.content.midi_clips.clear();
+    // Remove old Arrangement ownership on touched tracks first; installing row
+    // replacements can never produce an over-capacity intermediate Project, and
+    // untouched tracks keep their shared `Arc<TrackData>` allocation intact.
+    for (row, replacement) in project.tracks.iter_mut().zip(&rows) {
+        if replacement.touched {
+            row.content.audio_clips.clear();
+            row.content.midi_clips.clear();
+        }
     }
     for (row, replacement) in project.tracks.iter_mut().zip(rows) {
-        row.content.audio_clips = replacement.audio;
-        row.content.midi_clips = replacement.midi;
+        if replacement.touched {
+            row.content.audio_clips = replacement.audio;
+            row.content.midi_clips = replacement.midi;
+        }
     }
     Ok(match (first_copy, last_copy) {
         (Some(first), Some(last)) => Created::Clips { first, last },
         _ => Created::None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Command, Created, Editor, Project};
+
+    #[test]
+    fn move_and_place_preserve_cow_track_sharing_on_untouched_tracks() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Asset(asset) = editor
+            .execute(Command::AddAsset {
+                path: "cow.wav".into(),
+                sample_rate: 48_000,
+                frames: 48_000,
+            })
+            .unwrap()
+        else {
+            panic!("asset");
+        };
+        let mut tracks = Vec::new();
+        for name in ["t0", "t1", "t2"] {
+            let Created::Track(track) = editor
+                .execute(Command::AddTrack { name: name.into() })
+                .unwrap()
+            else {
+                panic!("track");
+            };
+            tracks.push(track);
+        }
+        let Created::Clip(clip0) = editor
+            .execute(Command::PlaceClip {
+                track: tracks[0],
+                asset,
+                start: 0,
+                duration: 1000,
+                source_offset: 0,
+                source_length: 1000,
+                looping: false,
+            })
+            .unwrap()
+        else {
+            panic!("clip0");
+        };
+        editor
+            .execute(Command::PlaceClip {
+                track: tracks[1],
+                asset,
+                start: 0,
+                duration: 1000,
+                source_offset: 0,
+                source_length: 1000,
+                looping: false,
+            })
+            .unwrap();
+        editor
+            .execute(Command::PlaceClip {
+                track: tracks[2],
+                asset,
+                start: 0,
+                duration: 1000,
+                source_offset: 0,
+                source_length: 1000,
+                looping: false,
+            })
+            .unwrap();
+
+        let before = editor.project_arc();
+        // Same-track move on track 0 must share tracks 1 and 2 via Arc::ptr_eq.
+        editor
+            .execute(Command::MoveClip {
+                clip: clip0,
+                track: tracks[0],
+                start: 2000,
+            })
+            .unwrap();
+        let after_same = editor.project_arc();
+        assert!(!before.tracks()[0].ptr_eq(&after_same.tracks()[0]));
+        assert!(before.tracks()[1].ptr_eq(&after_same.tracks()[1]));
+        assert!(before.tracks()[2].ptr_eq(&after_same.tracks()[2]));
+
+        // Cross-track move from track 0 to track 1 must still share track 2.
+        editor
+            .execute(Command::MoveClip {
+                clip: clip0,
+                track: tracks[1],
+                start: 3000,
+            })
+            .unwrap();
+        let after_cross = editor.project_arc();
+        assert!(!after_same.tracks()[0].ptr_eq(&after_cross.tracks()[0]));
+        assert!(!after_same.tracks()[1].ptr_eq(&after_cross.tracks()[1]));
+        assert!(after_same.tracks()[2].ptr_eq(&after_cross.tracks()[2]));
+        assert!(before.tracks()[2].ptr_eq(&after_cross.tracks()[2]));
+
+        // Undo preserves untouched track 2's shared allocation too.
+        editor.undo();
+        assert!(before.tracks()[2].ptr_eq(&editor.project().tracks()[2]));
+    }
 }
