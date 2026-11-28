@@ -705,6 +705,53 @@ impl Accumulator {
         self.weights[index] += weight;
         Ok(())
     }
+    fn add_spectral_window(
+        &mut self,
+        first: i128,
+        left: &[fft::Complex],
+        right: &[fft::Complex],
+        window: &[f64],
+    ) -> Result<(), Error> {
+        let n = window.len();
+        if n == 0 {
+            return Ok(());
+        }
+        let skip = if first < 0 {
+            match usize::try_from(-first) {
+                Ok(offset) if offset < n => offset,
+                _ => return Ok(()),
+            }
+        } else {
+            0
+        };
+        let Ok(start_frame) = usize::try_from(first + skip as i128) else {
+            return Ok(());
+        };
+        if start_frame >= self.output.len() {
+            return Ok(());
+        }
+        let count = (n - skip).min(self.output.len() - start_frame);
+        let ring_len = self.samples.len();
+        if start_frame < self.cursor || (start_frame + count - 1) - self.cursor >= ring_len {
+            return Err(Error::Invalid(
+                "audio overlap exceeds bounded normalization ring",
+            ));
+        }
+        let mut ring_idx = start_frame % ring_len;
+        for i in skip..skip + count {
+            let w = window[i];
+            let denom = w.max(1e-12);
+            let weight = w * w;
+            self.samples[ring_idx][0] += (left[i].re / denom) * weight;
+            self.samples[ring_idx][1] += (right[i].re / denom) * weight;
+            self.weights[ring_idx] += weight;
+            ring_idx += 1;
+            if ring_idx == ring_len {
+                ring_idx = 0;
+            }
+        }
+        Ok(())
+    }
     fn finish_until(&mut self, end: usize) -> Result<(), Error> {
         while self.cursor < end.min(self.output.len()) {
             let index = self.cursor % self.samples.len();

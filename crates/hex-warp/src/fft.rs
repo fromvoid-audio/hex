@@ -20,9 +20,11 @@ impl Complex {
             im: magnitude * sin,
         }
     }
+    #[inline(always)]
     pub fn magnitude(self) -> f64 {
-        self.re.hypot(self.im)
+        fast_hypot(self.re, self.im)
     }
+    #[inline(always)]
     pub fn phase(self) -> f64 {
         self.im.atan2(self.re)
     }
@@ -42,10 +44,23 @@ impl Complex {
     }
 }
 
-/// Precomputed bit-reversal permutation, per-stage exact twiddles, and real-FFT
+#[inline(always)]
+pub(crate) fn fast_hypot(a: f64, b: f64) -> f64 {
+    let sq = a.mul_add(a, b * b);
+    if sq > 1.0e-200 && sq < 1.0e200 {
+        sq.sqrt()
+    } else if a == 0.0 && b == 0.0 {
+        0.0
+    } else {
+        a.hypot(b)
+    }
+}
+
+/// Precomputed bit-reversal swap pairs, per-stage exact twiddles, and real-FFT
 /// unpack/pack twiddles for a single power-of-two size `n in 2..=8192`.
 struct FftPlan {
-    bit_rev: Vec<u16>,
+    /// Only index pairs `(i, j)` with `i < j`, eliminating branches in bit-reversal.
+    swap_pairs: Vec<(u16, u16)>,
     /// Stage twiddles packed sequentially for stage lengths `2, 4, ..., n`.
     /// Stage of length `len` occupies offset `len / 2 - 1 .. len - 1` (`len / 2` entries).
     fwd_twiddles: Vec<Complex>,
@@ -59,10 +74,12 @@ struct FftPlan {
 impl FftPlan {
     fn build(n: usize) -> Self {
         let bits = n.trailing_zeros();
-        let mut bit_rev = Vec::with_capacity(n);
+        let mut swap_pairs = Vec::with_capacity(n / 2);
         for i in 0..n {
-            let rev = (i as u32).reverse_bits() >> (32 - bits);
-            bit_rev.push(rev as u16);
+            let rev = ((i as u32).reverse_bits() >> (32 - bits)) as usize;
+            if i < rev {
+                swap_pairs.push((i as u16, rev as u16));
+            }
         }
 
         let mut fwd_twiddles = Vec::with_capacity(n.saturating_sub(1));
@@ -92,7 +109,7 @@ impl FftPlan {
         }
 
         Self {
-            bit_rev,
+            swap_pairs,
             fwd_twiddles,
             inv_twiddles,
             real_fwd_twiddles,
@@ -103,19 +120,71 @@ impl FftPlan {
     #[inline]
     fn execute_complex(&self, values: &mut [Complex], inverse: bool) {
         let n = values.len();
-        for (i, &rev) in self.bit_rev.iter().enumerate() {
-            let j = usize::from(rev);
-            if i < j {
-                values.swap(i, j);
-            }
+        for &(i, j) in &self.swap_pairs {
+            values.swap(usize::from(i), usize::from(j));
         }
         let twiddles = if inverse {
             &self.inv_twiddles
         } else {
             &self.fwd_twiddles
         };
-        let mut length = 2;
-        let mut twiddle_offset = 0;
+        // Fuse stages `length = 2` and `length = 4` (radix-4, fits cleanly in
+        // registers with zero stack spills) and keep `length = 8` hoisted separately.
+        if n >= 4 {
+            let w4_1 = twiddles[2];
+            for block in values.chunks_exact_mut(4) {
+                let a0 = block[0];
+                let a1 = block[1];
+                let s0 = Complex::new(a0.re + a1.re, a0.im + a1.im);
+                let s1 = Complex::new(a0.re - a1.re, a0.im - a1.im);
+
+                let a2 = block[2];
+                let a3 = block[3];
+                let s2 = Complex::new(a2.re + a3.re, a2.im + a3.im);
+                let s3 = Complex::new(a2.re - a3.re, a2.im - a3.im);
+
+                block[0] = Complex::new(s0.re + s2.re, s0.im + s2.im);
+                block[2] = Complex::new(s0.re - s2.re, s0.im - s2.im);
+                let t3 = s3.mul(w4_1);
+                block[1] = Complex::new(s1.re + t3.re, s1.im + t3.im);
+                block[3] = Complex::new(s1.re - t3.re, s1.im - t3.im);
+            }
+        } else if n >= 2 {
+            for block in values.chunks_exact_mut(2) {
+                let a = block[0];
+                let b = block[1];
+                block[0] = Complex::new(a.re + b.re, a.im + b.im);
+                block[1] = Complex::new(a.re - b.re, a.im - b.im);
+            }
+        }
+        if n >= 8 {
+            let w1 = twiddles[4];
+            let w2 = twiddles[5];
+            let w3 = twiddles[6];
+            for block in values.chunks_exact_mut(8) {
+                let a0 = block[0];
+                let b0 = block[4];
+                block[0] = Complex::new(a0.re + b0.re, a0.im + b0.im);
+                block[4] = Complex::new(a0.re - b0.re, a0.im - b0.im);
+
+                let a1 = block[1];
+                let t1 = block[5].mul(w1);
+                block[1] = Complex::new(a1.re + t1.re, a1.im + t1.im);
+                block[5] = Complex::new(a1.re - t1.re, a1.im - t1.im);
+
+                let a2 = block[2];
+                let t2 = block[6].mul(w2);
+                block[2] = Complex::new(a2.re + t2.re, a2.im + t2.im);
+                block[6] = Complex::new(a2.re - t2.re, a2.im - t2.im);
+
+                let a3 = block[3];
+                let t3 = block[7].mul(w3);
+                block[3] = Complex::new(a3.re + t3.re, a3.im + t3.im);
+                block[7] = Complex::new(a3.re - t3.re, a3.im - t3.im);
+            }
+        }
+        let mut length = 16;
+        let mut twiddle_offset = 7;
         while length <= n {
             let half = length / 2;
             let stage = &twiddles[twiddle_offset..twiddle_offset + half];
@@ -287,6 +356,34 @@ mod tests {
             }
         }
         assert!(transform(&mut [Complex::default(); 3], false).is_err());
+    }
+
+    #[test]
+    fn fast_hypot_matches_std_hypot_across_normal_subnormal_and_extreme_ranges() {
+        for (a, b) in [
+            (0.0, 0.0),
+            (-0.0, 0.0),
+            (3.0, 4.0),
+            (-1.25, 0.75),
+            (1e-200, 2e-200),
+            (1e200, 2e200),
+            (f64::MIN_POSITIVE, f64::MIN_POSITIVE),
+            (f64::INFINITY, 1.0),
+            (1.0, f64::NEG_INFINITY),
+        ] {
+            let actual = fast_hypot(a, b);
+            let expected = a.hypot(b);
+            if expected.is_infinite() || expected == 0.0 {
+                assert_eq!(actual, expected, "a={a} b={b}");
+            } else {
+                let rel = (actual - expected).abs() / expected;
+                assert!(
+                    rel <= 1e-15,
+                    "a={a} b={b} actual={actual} expected={expected}"
+                );
+            }
+        }
+        assert!(fast_hypot(f64::NAN, 1.0).is_nan());
     }
 
     #[test]

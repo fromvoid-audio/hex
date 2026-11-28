@@ -38,20 +38,22 @@ fn period<E: From<Error>>(
         let at = center + (index as i128 - maximum as i128 - width as i128 / 2) * step;
         *sample = read(at)?[channel];
     }
+    let x_slice = &samples[maximum..maximum + width];
+    let mut xx = 0.0;
+    for &x in x_slice {
+        xx += x * x;
+    }
     for (lag, correlation) in correlations
         .iter_mut()
         .enumerate()
         .take(maximum + 1)
         .skip(minimum)
     {
+        let y_slice = &samples[maximum - lag..maximum - lag + width];
         let mut xy = 0.0;
-        let mut xx = 0.0;
         let mut yy = 0.0;
-        for index in 0..width {
-            let x = samples[index + maximum];
-            let y = samples[index + maximum - lag];
+        for (&x, &y) in x_slice.iter().zip(y_slice) {
             xy += x * y;
-            xx += x * x;
             yy += y * y;
         }
         *correlation = if xx * yy > 1e-20 {
@@ -433,23 +435,45 @@ impl GrainSynthesis {
     }
 }
 
+fn fill_hann_window(length: usize, values: &mut Vec<f64>) {
+    values.clear();
+    let denom = (length - 1) as f64;
+    for offset in 0..length {
+        values.push(0.5 - 0.5 * (2.0 * std::f64::consts::PI * offset as f64 / denom).cos());
+    }
+}
+
 fn synthesize(
     center: i128,
     anchor: f64,
     length: usize,
     pitch: f64,
     overlap: &mut GranularOverlap,
+    sample: impl FnMut(f64) -> Result<[f64; 2], Error>,
+) -> Result<(), Error> {
+    synthesize_with_window(center, anchor, length, pitch, None, overlap, sample)
+}
+
+fn synthesize_with_window(
+    center: i128,
+    anchor: f64,
+    length: usize,
+    pitch: f64,
+    window: Option<&[f64]>,
+    overlap: &mut GranularOverlap,
     mut sample: impl FnMut(f64) -> Result<[f64; 2], Error>,
 ) -> Result<(), Error> {
     let first = center - (length / 2) as i128;
-    for offset in 0..length {
+    let denom = (length - 1) as f64;
+    overlap.add_contiguous(first, length, |offset| {
         let frame = first + offset as i128;
-        let window =
-            0.5 - 0.5 * (2.0 * std::f64::consts::PI * offset as f64 / (length - 1) as f64).cos();
+        let w = match window {
+            Some(buf) => buf[offset],
+            None => 0.5 - 0.5 * (2.0 * std::f64::consts::PI * offset as f64 / denom).cos(),
+        };
         let position = anchor + (frame - center) as f64 * pitch;
-        overlap.add(frame, sample(position)?, window)?;
-    }
-    Ok(())
+        Ok((sample(position)?, w))
+    })
 }
 
 pub(super) fn grains(
@@ -487,11 +511,28 @@ pub(super) fn grains(
     } else {
         None
     };
-    let extra = baseline_extra
-        + frame_cache
-            .as_ref()
-            .and_then(FrameCache::allocated_bytes)
-            .unwrap_or(0);
+    let frame_cache_bytes = frame_cache
+        .as_ref()
+        .and_then(FrameCache::allocated_bytes)
+        .unwrap_or(0);
+    // Optional cached Hann window for repeated grain lengths (constant in Texture,
+    // frequently repeated in Tones). Bounded to `2 * nominal` f64 entries and skipped
+    // if it would exceed `MAX_SCRATCH_BYTES`.
+    let max_window_len = nominal.saturating_mul(2).max(2);
+    let mut window_cache: Option<Vec<f64>> = max_window_len
+        .checked_mul(std::mem::size_of::<f64>())
+        .and_then(|bytes| bytes.checked_add(frame_cache_bytes))
+        .filter(|&bytes| cache_fits(bytes))
+        .and_then(|_| {
+            let mut buf = Vec::new();
+            buf.try_reserve_exact(max_window_len).ok()?;
+            Some(buf)
+        });
+    let window_cache_bytes = window_cache
+        .as_ref()
+        .and_then(|buf| buf.capacity().checked_mul(std::mem::size_of::<f64>()))
+        .unwrap_or(0);
+    let extra = baseline_extra + frame_cache_bytes + window_cache_bytes;
     let scratch = ring
         .checked_mul(24)
         .and_then(|bytes| bytes.checked_add(extra))
@@ -522,21 +563,53 @@ pub(super) fn grains(
         )?;
         work.check(length as u64 * 64)?;
         previous = Some(anchor);
-        synthesize(
-            center,
-            anchor,
-            length,
-            pitch,
-            &mut accumulator,
-            |position| {
-                Ok(match frame_cache.as_mut() {
-                    Some(cache) if !request.input.envelope.is_empty() => {
-                        bank.sample_float_cached(position, cache)
-                    }
-                    _ => bank.sample_float(request.input, position),
-                })
-            },
-        )?;
+        let cached_window = if let Some(buf) = window_cache.as_mut()
+            && length <= buf.capacity()
+        {
+            if buf.len() != length {
+                fill_hann_window(length, buf);
+            }
+            Some(buf.as_slice())
+        } else {
+            None
+        };
+        let first = center - (length / 2) as i128;
+        if frame_cache.is_some() && !request.input.envelope.is_empty() {
+            synthesize_with_window(
+                center,
+                anchor,
+                length,
+                pitch,
+                cached_window,
+                &mut accumulator,
+                |position| {
+                    Ok(match frame_cache.as_mut() {
+                        Some(cache) => bank.sample_float_cached(position, cache),
+                        None => bank.sample_float(request.input, position),
+                    })
+                },
+            )?;
+        } else {
+            let rel_base = first - center;
+            accumulator.add_contiguous_batch4(
+                first,
+                length,
+                cached_window,
+                |offset| {
+                    let positions = [
+                        anchor + (rel_base + offset as i128) as f64 * pitch,
+                        anchor + (rel_base + (offset + 1) as i128) as f64 * pitch,
+                        anchor + (rel_base + (offset + 2) as i128) as f64 * pitch,
+                        anchor + (rel_base + (offset + 3) as i128) as f64 * pitch,
+                    ];
+                    bank.sample_batch4_float(request.input, positions)
+                },
+                |offset| {
+                    let position = anchor + (rel_base + offset as i128) as f64 * pitch;
+                    bank.sample_float(request.input, position)
+                },
+            )?;
+        }
         center += hop as i128;
         grain_index = grain_index.wrapping_add(1);
         let finished = (center - half_limit as i128).max(0) as usize;
