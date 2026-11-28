@@ -146,6 +146,21 @@ pub trait NativeParameterAutomation {
         }
         Ok(())
     }
+    /// Optional block-level fast query: when every parameter in `parameter_ids()`
+    /// evaluates to an identical `Option<ParameterValue>` across all offsets
+    /// `0..frames`, writes those values into `output` (exact length
+    /// `parameter_ids().len()`) and returns `Ok(true)`. Returns `Ok(false)` when
+    /// any lane may vary across `0..frames` or constancy cannot be proven cheaply.
+    fn constant_block_values(
+        &self,
+        _frames: usize,
+        output: &mut [Option<ParameterValue>],
+    ) -> Result<bool, Error> {
+        if output.len() != self.parameter_ids().len() {
+            return Err(Error::InvalidParameterValue);
+        }
+        Ok(false)
+    }
     /// Query in parameter_ids order, overwriting every output slot. Exact length
     /// is required; a malformed buffer/offset is an error. Unavailable values
     /// are None; the current Arrangement block requires a content origin.

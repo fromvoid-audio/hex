@@ -135,6 +135,22 @@ impl NativeParameterAutomation for OffsetParameterValues<'_> {
         }
         false
     }
+    fn constant_block_values(
+        &self,
+        frames: usize,
+        output: &mut [Option<hex_lattice_contract::ParameterValue>],
+    ) -> Result<bool, DeviceContractError> {
+        if self.offset == 0 {
+            return self.values.constant_block_values(frames, output);
+        }
+        if output.len() != self.values.parameter_ids().len() {
+            return Err(DeviceContractError::InvalidParameterValue);
+        }
+        match self.offset.checked_add(frames) {
+            Some(total) => self.values.constant_block_values(total, output),
+            None => Ok(false),
+        }
+    }
     fn values_at(
         &self,
         offset: usize,
@@ -317,6 +333,22 @@ impl NativeParameterAutomation for OffsetAutomation<'_> {
         }
         false
     }
+    fn constant_block_values(
+        &self,
+        frames: usize,
+        output: &mut [Option<hex_lattice_contract::ParameterValue>],
+    ) -> Result<bool, DeviceContractError> {
+        if self.offset == 0 {
+            return self.values.constant_block_values(frames, output);
+        }
+        if output.len() != self.values.parameter_ids().len() {
+            return Err(DeviceContractError::InvalidParameterValue);
+        }
+        match self.offset.checked_add(frames) {
+            Some(total) => self.values.constant_block_values(total, output),
+            None => Ok(false),
+        }
+    }
     fn values_at(
         &self,
         offset: usize,
@@ -396,6 +428,11 @@ impl NativeInstrumentClock for OffsetClock<'_> {
         self.clock
             .constant_tempo_micro_bpm(self.offset.checked_add(first_offset)?, len)
     }
+
+    fn arrangement_beat_range(&self, first_offset: usize, len: usize) -> Option<(u64, u64)> {
+        self.clock
+            .arrangement_beat_range(self.offset.checked_add(first_offset)?, len)
+    }
 }
 
 #[cfg(test)]
@@ -424,6 +461,9 @@ mod tests {
         fn constant_tempo_micro_bpm(&self, first_offset: usize, len: usize) -> Option<u32> {
             Some((first_offset + len) as u32)
         }
+        fn arrangement_beat_range(&self, first_offset: usize, len: usize) -> Option<(u64, u64)> {
+            (len > 0).then_some((first_offset as u64, (first_offset + len - 1) as u64))
+        }
     }
 
     #[test]
@@ -436,6 +476,11 @@ mod tests {
         let id = ParameterId::new(1).unwrap();
         assert_eq!(shifted.value_at(id, 5), Some(ParameterValue::Choice(17)));
         assert_eq!(shifted.value_at(id, usize::MAX), None);
+        assert_eq!(shifted.constant_block_values(4, &mut []), Ok(false));
+        assert_eq!(
+            shifted.constant_block_values(usize::MAX, &mut []),
+            Ok(false)
+        );
     }
 
     #[test]
@@ -449,5 +494,7 @@ mod tests {
         assert_eq!(shifted.arrangement_frame_at_offset(usize::MAX), None);
         assert_eq!(shifted.constant_tempo_micro_bpm(3, 8), Some(21));
         assert_eq!(shifted.constant_tempo_micro_bpm(usize::MAX, 8), None);
+        assert_eq!(shifted.arrangement_beat_range(3, 8), Some((13, 20)));
+        assert_eq!(shifted.arrangement_beat_range(usize::MAX, 8), None);
     }
 }

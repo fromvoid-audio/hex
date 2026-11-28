@@ -74,6 +74,14 @@ pub trait NativeInstrumentClock {
     fn constant_tempo_micro_bpm(&self, _first_offset: usize, _len: usize) -> Option<u32> {
         None
     }
+    /// Optional block-level fast query: returns `Some((first_beat, last_beat))`
+    /// only when `len > 0` and every offset `first_offset + i` for `i in 0..len`
+    /// reports `Some(beat_i)` in monotonically nondecreasing order
+    /// (`first_beat <= beat_i <= last_beat`). Returns `None` if any offset has
+    /// no arrangement beat (e.g. warmup) or if a loop wrap decreases the beat.
+    fn arrangement_beat_range(&self, _first_offset: usize, _len: usize) -> Option<(u64, u64)> {
+        None
+    }
 }
 
 /// A controller value on an instrument's logical MIDI channel. Notes retain

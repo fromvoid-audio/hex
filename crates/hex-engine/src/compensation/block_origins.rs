@@ -139,4 +139,102 @@ impl NativeInstrumentClock for OriginWindow<'_> {
         }
         Some(tempo)
     }
+    fn arrangement_beat_range(&self, first_offset: usize, len: usize) -> Option<(u64, u64)> {
+        if len == 0 {
+            return None;
+        }
+        let first = self.stamp_ref(first_offset)?.arrangement_beat_raw?;
+        let mut prev = first;
+        let delay = self.delay as usize;
+        let end = first_offset.checked_add(len)?;
+        let hist_end = end.min(delay);
+        for offset in (first_offset + 1)..hist_end {
+            let beat = self
+                .history
+                .stamp_at_delay_ref((delay - offset - 1) as u32)?
+                .arrangement_beat_raw?;
+            if beat < prev {
+                return None;
+            }
+            prev = beat;
+        }
+        if end > delay {
+            let inc_start = (first_offset + 1).max(delay);
+            let slice = self.incoming.get((inc_start - delay)..(end - delay))?;
+            for slot in slice {
+                let beat = slot.as_ref()?.arrangement_beat_raw?;
+                if beat < prev {
+                    return None;
+                }
+                prev = beat;
+            }
+        }
+        Some((first, prev))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::compensation::{CompensationLimits, LatencyNode, LatencyPlan};
+
+    #[test]
+    fn origin_window_beat_range_rejects_warmup_gaps_and_loop_wraps() {
+        let plan = LatencyPlan::build(
+            &[LatencyNode {
+                key: 1,
+                latency_frames: Some(0),
+            }],
+            &[],
+            CompensationLimits::default(),
+        )
+        .unwrap();
+        let history = CompensationRuntime::new(plan, CompensationLimits::default()).unwrap();
+        let stamp = |beat: Option<u64>, frame: u64| TransportStamp {
+            arrangement_frame: frame,
+            performance_frame: frame,
+            arrangement_beat_raw: beat,
+            performance_beat_raw: beat.unwrap_or(0),
+            tempo_micro_bpm: Some(120_000_000),
+            meter: None,
+            cycle_beats_raw: None,
+            authored_clock_epoch: None,
+            loop_pass: 0,
+            transport_is_running: true,
+        };
+
+        let monotonic = [
+            Some(stamp(Some(10), 0)),
+            Some(stamp(Some(20), 1)),
+            Some(stamp(Some(30), 2)),
+        ];
+        let win = OriginWindow {
+            history: &history,
+            incoming: &monotonic,
+            delay: 0,
+        };
+        assert_eq!(win.arrangement_beat_range(0, 3), Some((10, 30)));
+        assert_eq!(win.arrangement_beat_range(0, 0), None);
+
+        let wrapped = [
+            Some(stamp(Some(10), 0)),
+            Some(stamp(Some(20), 1)),
+            Some(stamp(Some(5), 2)),
+        ];
+        let win_wrap = OriginWindow {
+            history: &history,
+            incoming: &wrapped,
+            delay: 0,
+        };
+        assert_eq!(win_wrap.arrangement_beat_range(0, 3), None);
+
+        let warmup_gap = [None, Some(stamp(Some(20), 1)), Some(stamp(Some(30), 2))];
+        let win_gap = OriginWindow {
+            history: &history,
+            incoming: &warmup_gap,
+            delay: 0,
+        };
+        assert_eq!(win_gap.arrangement_beat_range(0, 3), None);
+        assert_eq!(win_gap.arrangement_beat_range(1, 2), Some((20, 30)));
+    }
 }

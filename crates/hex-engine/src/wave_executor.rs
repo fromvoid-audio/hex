@@ -360,6 +360,28 @@ impl NativeInstrumentClock for WaveStageClock<'_> {
         }
         Some(tempo)
     }
+    fn arrangement_beat_range(&self, first_offset: usize, len: usize) -> Option<(u64, u64)> {
+        if len == 0 {
+            return None;
+        }
+        let first = self
+            .window
+            .stamp_ref(self.delay, first_offset)?
+            .arrangement_beat_raw?;
+        let mut prev = first;
+        let end = first_offset.checked_add(len)?;
+        for offset in (first_offset + 1)..end {
+            let beat = self
+                .window
+                .stamp_ref(self.delay, offset)?
+                .arrangement_beat_raw?;
+            if beat < prev {
+                return None;
+            }
+            prev = beat;
+        }
+        Some((first, prev))
+    }
 }
 
 /// Per-stage arrival delays for compensated wave tasks.

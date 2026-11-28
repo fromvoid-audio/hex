@@ -101,4 +101,39 @@ impl NativeInstrumentClock for ArrangementEffectClock<'_> {
         perf0.checked_add((len - 1) as u64)?;
         Some((arr0, perf0))
     }
+    fn arrangement_beat_range(&self, first_offset: usize, len: usize) -> Option<(u64, u64)> {
+        if len == 0 {
+            return None;
+        }
+        let first = self.arrangement_beat_at_offset(first_offset)?;
+        if !self.running || len == 1 {
+            return Some((first, first));
+        }
+        let last_offset = first_offset.checked_add(len - 1)?;
+        let last = self.arrangement_beat_at_offset(last_offset)?;
+        (first <= last).then_some((first, last))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn arrangement_effect_clock_beat_range_covers_running_stopped_and_empty() {
+        let project = hex_project::Project::new(48_000).unwrap();
+        let tempo = PreparedTempoMap::prepare(project.tempo_map().clone(), 48_000).unwrap();
+
+        let running = ArrangementEffectClock::session(&tempo, 100, 100, 0, true);
+        assert_eq!(running.arrangement_beat_range(0, 0), None);
+        let (first, last) = running.arrangement_beat_range(4, 64).unwrap();
+        assert_eq!(Some(first), running.arrangement_beat_at_offset(4));
+        assert_eq!(Some(last), running.arrangement_beat_at_offset(67));
+        assert!(first < last);
+
+        let stopped = ArrangementEffectClock::session(&tempo, 100, 100, 0, false);
+        let (s_first, s_last) = stopped.arrangement_beat_range(4, 64).unwrap();
+        assert_eq!(s_first, s_last);
+        assert_eq!(Some(s_first), stopped.arrangement_beat_at_offset(4));
+    }
 }

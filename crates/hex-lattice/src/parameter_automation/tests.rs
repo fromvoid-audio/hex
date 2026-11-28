@@ -1715,3 +1715,138 @@ fn native_automation_ramps_to_the_incoming_point_and_jumps_at_the_shared_beat() 
         );
     }
 }
+
+#[test]
+fn constant_block_values_and_large_fill_values_match_per_sample_oracle() {
+    struct RangedClock {
+        start: u64,
+        step: u64,
+    }
+    impl NativeInstrumentClock for RangedClock {
+        fn beat_at_offset(&self, offset: usize) -> Option<u64> {
+            self.arrangement_beat_at_offset(offset)
+        }
+        fn arrangement_beat_at_offset(&self, offset: usize) -> Option<u64> {
+            Some(self.start + self.step * offset as u64)
+        }
+        fn arrangement_beat_range(&self, first_offset: usize, len: usize) -> Option<(u64, u64)> {
+            if len == 0 {
+                return None;
+            }
+            Some((
+                self.start + self.step * first_offset as u64,
+                self.start + self.step * (first_offset + len - 1) as u64,
+            ))
+        }
+    }
+
+    let d1 = descriptor();
+    let d2 = ParameterDescriptor {
+        id: ParameterId::from_static(2),
+        ..d1
+    };
+    let program = PreparedParameterAutomation::new(
+        vec![
+            ParameterAutomationLane {
+                descriptor: d1,
+                semantics: semantics(),
+                points: 0..1,
+            },
+            ParameterAutomationLane {
+                descriptor: d2,
+                semantics: semantics(),
+                points: 1..4,
+            },
+        ],
+        vec![
+            ParameterAutomationPoint {
+                beat_raw: 0,
+                normalized: 0.25,
+                step: true,
+                curve_tension_millis: 0,
+            },
+            ParameterAutomationPoint {
+                beat_raw: 100,
+                normalized: 0.0,
+                step: false,
+                curve_tension_millis: 0,
+            },
+            ParameterAutomationPoint {
+                beat_raw: 200,
+                normalized: 1.0,
+                step: true,
+                curve_tension_millis: 0,
+            },
+            ParameterAutomationPoint {
+                beat_raw: 300,
+                normalized: 0.5,
+                step: true,
+                curve_tension_millis: 0,
+            },
+        ],
+    )
+    .unwrap();
+
+    // Absent clock: uniform None for every lane.
+    let mut out = [Some(ParameterValue::Float(99.0)); 2];
+    assert_eq!(
+        program
+            .block(None, 128)
+            .constant_block_values(128, &mut out),
+        Ok(true)
+    );
+    assert_eq!(out, [None, None]);
+
+    // Wrong output slice length refuses.
+    let mut short = [None; 1];
+    assert!(
+        program
+            .block(None, 128)
+            .constant_block_values(128, &mut short)
+            .is_err()
+    );
+
+    // Before first point (beats 0..64): both lanes constant and match values_at.
+    let before = RangedClock { start: 0, step: 1 };
+    let block_before = program.block(Some(&before), 64);
+    assert_eq!(block_before.constant_block_values(64, &mut out), Ok(true));
+    let mut oracle = [None; 2];
+    for offset in 0..64 {
+        block_before.values_at(offset, &mut oracle).unwrap();
+        assert_eq!(out, oracle);
+    }
+
+    // Active ramp (beats 100..292): must return Ok(false) and fill_values (> 64 frames) matches value_at.
+    let ramping = RangedClock {
+        start: 100,
+        step: 1,
+    };
+    let block_ramp = program.block(Some(&ramping), 192);
+    assert_eq!(block_ramp.constant_block_values(192, &mut out), Ok(false));
+    let mut filled = vec![None; 192];
+    block_ramp.fill_values(d2.id, &mut filled).unwrap();
+    for (offset, &actual) in filled.iter().enumerate() {
+        assert_eq!(actual, block_ramp.value_at(d2.id, offset));
+    }
+
+    // Step plateau (beats 200..264) and past-end plateau (beats 350..414): constant.
+    for start in [200, 350] {
+        let plateau = RangedClock { start, step: 1 };
+        let block = program.block(Some(&plateau), 64);
+        assert_eq!(block.constant_block_values(64, &mut out), Ok(true));
+        for offset in 0..64 {
+            block.values_at(offset, &mut oracle).unwrap();
+            assert_eq!(out, oracle);
+        }
+    }
+
+    // Stopped clock (min_beat == max_beat) inside a ramp is still block-constant.
+    let stopped = RangedClock {
+        start: 150,
+        step: 0,
+    };
+    let block_stopped = program.block(Some(&stopped), 64);
+    assert_eq!(block_stopped.constant_block_values(64, &mut out), Ok(true));
+    block_stopped.values_at(0, &mut oracle).unwrap();
+    assert_eq!(out, oracle);
+}
