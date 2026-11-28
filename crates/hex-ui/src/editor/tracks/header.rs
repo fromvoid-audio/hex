@@ -972,6 +972,8 @@ impl EditorView {
                 );
             }
         }
+        clip_area =
+            clip_area.children(self.focal_lane_overlays(state, track, viewport, scale_factor));
         if self.selected_track == Some(track_id) && self.interaction.time_selection.is_some() {
             clip_area = clip_area.child(
                 div()

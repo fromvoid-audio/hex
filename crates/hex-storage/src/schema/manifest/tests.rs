@@ -1453,8 +1453,8 @@ fn schema_134_round_trips_auto_first_section_migrates_legacy_and_refuses_downgra
     downgraded["version"] = serde_json::json!(crate::DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION);
     assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
 
-    // Schema 135 is refused as newer.
-    json["version"] = serde_json::json!(crate::AUTO_FIRST_SECTION_SCHEMA_VERSION + 1);
+    // Newer schemas beyond NEWEST_SCHEMA_VERSION are refused.
+    json["version"] = serde_json::json!(crate::NEWEST_SCHEMA_VERSION + 1);
     assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
 
     // Historical projects without auto_first_section migrate as Manual.
@@ -1463,6 +1463,83 @@ fn schema_134_round_trips_auto_first_section_migrates_legacy_and_refuses_downgra
     assert_eq!(
         crate::decode(&legacy_bytes).unwrap().auto_first_section(),
         AutoFirstSection::Manual
+    );
+}
+
+#[test]
+fn schema_135_round_trips_track_focal_ranges_migrates_legacy_and_refuses_downgrade() {
+    use hex_project::{BeatTime, Command, Created, Editor, FocalRange, Project};
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::AddTrack {
+            name: "synth".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    editor
+        .execute(Command::ToggleTrackFocalRange {
+            tracks: vec![track],
+            start: BeatTime::from_quarters(4).unwrap(),
+            end: BeatTime::from_quarters(12).unwrap(),
+        })
+        .unwrap();
+    let project = editor.project().clone();
+    assert_eq!(
+        crate::schema_version_for(&project),
+        crate::TRACK_FOCAL_RANGES_SCHEMA_VERSION
+    );
+
+    let encoded = crate::encode(&project).unwrap();
+    let mut json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["version"], crate::TRACK_FOCAL_RANGES_SCHEMA_VERSION);
+    assert!(
+        json["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cap| cap == "track_focal_ranges")
+    );
+    let decoded = crate::decode(&encoded).unwrap();
+    assert_eq!(decoded, project);
+    assert_eq!(
+        decoded.track(track).unwrap().focal_ranges(),
+        &[FocalRange::new(
+            BeatTime::from_quarters(4).unwrap(),
+            BeatTime::from_quarters(12).unwrap()
+        )
+        .unwrap()]
+    );
+
+    // Schema 134 must refuse track_focal_ranges payloads cleanly.
+    let mut downgraded = json.clone();
+    downgraded["version"] = serde_json::json!(crate::AUTO_FIRST_SECTION_SCHEMA_VERSION);
+    assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
+
+    // Newer schemas beyond 135 are refused.
+    json["version"] = serde_json::json!(crate::TRACK_FOCAL_RANGES_SCHEMA_VERSION + 1);
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+
+    // Historical projects without focal ranges migrate cleanly with empty ranges.
+    let mut legacy_editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Track(legacy_track) = legacy_editor
+        .execute(Command::AddTrack {
+            name: "bass".into(),
+        })
+        .unwrap()
+    else {
+        panic!("legacy track");
+    };
+    let legacy_bytes = crate::encode(legacy_editor.project()).unwrap();
+    let reopened = crate::decode(&legacy_bytes).unwrap();
+    assert!(
+        reopened
+            .track(legacy_track)
+            .unwrap()
+            .focal_ranges()
+            .is_empty()
     );
 }
 

@@ -639,6 +639,18 @@ fn apply_transform(
         .map_err(|_| Invalid("could not reserve section splice track plan"))?;
     for source in &project.tracks {
         let mut track = source.clone();
+        track.focal_ranges = crate::focal_points::transform_for_splice(
+            source.focal_ranges(),
+            transform.start(),
+            transform.end(),
+            match transform {
+                Transform::Insert { length, .. } => {
+                    crate::focal_points::FocalSplice::Insert { length }
+                }
+                Transform::Delete { .. } => crate::focal_points::FocalSplice::Delete,
+                Transform::Duplicate { .. } => crate::focal_points::FocalSplice::Duplicate,
+            },
+        )?;
         track.gain_lane = transform_gain_lane(&source.gain_lane, source.gain, transform)?;
         gain_units = gain_units
             .checked_add(track.gain_lane.units()?)

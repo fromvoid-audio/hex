@@ -50,6 +50,7 @@ impl Project {
                 copy.content.audio_clips.clear();
                 copy.content.midi_clips.clear();
                 copy.group_output_mutes = Default::default();
+                copy.focal_ranges = Default::default();
             }
             tracks.push(copy);
         }

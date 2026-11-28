@@ -88,7 +88,12 @@ pub const RETAINED_RECEIVER_SCHEMA_VERSION: u32 = 68;
 /// Schema69 stores the Compressor's authored stereo sidechain source.
 pub const SIDECHAIN_SCHEMA_VERSION: u32 = 69;
 /// Newest schema this build opens; anything above it is refused as newer.
-pub const NEWEST_SCHEMA_VERSION: u32 = AUTO_FIRST_SECTION_SCHEMA_VERSION;
+pub const NEWEST_SCHEMA_VERSION: u32 = TRACK_FOCAL_RANGES_SCHEMA_VERSION;
+/// Schema135 persists per-track visual Arrangement focal ranges
+/// (`track_focal_ranges` capability) on top of the unified capability
+/// manifest layout. Older schema134 readers refuse schema135 cleanly, and
+/// historical schemas `<= 134` migrate with empty focal ranges.
+pub const TRACK_FOCAL_RANGES_SCHEMA_VERSION: u32 = 135;
 /// Schema134 persists automatic first-section lifecycle state
 /// (`auto_first_section` capability) on top of the unified capability
 /// manifest layout. Older schema133 readers refuse schema134 cleanly, and
@@ -909,6 +914,7 @@ fn decode_impl_within(
             | MIDI_PROCESSOR_SCHEMA_VERSION
             | DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION
             | AUTO_FIRST_SECTION_SCHEMA_VERSION
+            | TRACK_FOCAL_RANGES_SCHEMA_VERSION
     ) && !inside_envelope
     {
         return schema::manifest::decode(bytes);

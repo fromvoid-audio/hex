@@ -126,6 +126,7 @@ impl Project {
             }
             let crate::TrackData {
                 group_output_mutes,
+                focal_ranges,
                 tags,
                 kind,
                 parent_group,
@@ -165,6 +166,7 @@ impl Project {
                 || id != &next.id
                 || tags != &next.tags
                 || group_output_mutes != &next.group_output_mutes
+                || focal_ranges != &next.focal_ranges
                 || name != &next.name
                 || automatic_name != &next.automatic_name
                 || gain != &next.gain

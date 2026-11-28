@@ -49,6 +49,7 @@ mod cpu_meter;
 mod delete_ui_tests;
 mod device_automation;
 mod elapsed_time;
+mod focal_points;
 mod history_playback;
 mod leftover_recovery;
 #[cfg(test)]
@@ -481,6 +482,7 @@ actions!(
         DuplicateArrangementTime,
         DeleteArrangementTime,
         InsertArrangementTime,
+        ToggleFocalPoint,
         DuplicateClip,
         DuplicateAudioEvent,
         DuplicateAliasClip,
@@ -635,6 +637,13 @@ fn bind_editor_keys(cx: &mut App) {
             "cmd-i",
             InsertArrangementTime,
             Some("hex_editor && !hex_text_editing && !hex_text_input"),
+        ),
+        KeyBinding::new(
+            "8",
+            ToggleFocalPoint,
+            Some(
+                "hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection",
+            ),
         ),
         KeyBinding::new("cmd-d", DuplicateAliasClip, Some("hex_editor")),
         KeyBinding::new("cmd-d", DuplicateClip, Some("hex_audio_events")),

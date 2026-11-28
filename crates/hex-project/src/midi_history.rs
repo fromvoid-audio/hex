@@ -1159,6 +1159,7 @@ fn same_shell(
         }
         let crate::TrackData {
             group_output_mutes,
+            focal_ranges,
             tags,
             kind,
             parent_group,
@@ -1202,6 +1203,7 @@ fn same_shell(
             && id == &b.id
             && tags == &b.tags
             && group_output_mutes == &b.group_output_mutes
+            && focal_ranges == &b.focal_ranges
             && name == &b.name
             && automatic_name == &b.automatic_name
             && gain == &b.gain

@@ -9,7 +9,7 @@ use super::{
     OpenRecentProject, OpenRelinkedProject, OpenStreamingProject, PanTimelineLeft,
     PanTimelineRight, PasteTimeSelection, PreviousTrack, Quit, RecoverKeptSession,
     RecoverPreviousSave, RecoverSavedProject, RecoverUntitledProject, Redo, RemoveTrack,
-    SaveAsProject, SaveProject, SelectAllMidiNotes, SplitClip, Stop, ToggleLoop,
+    SaveAsProject, SaveProject, SelectAllMidiNotes, SplitClip, Stop, ToggleFocalPoint, ToggleLoop,
     ToggleMidiDrawMode, TogglePlay, ToggleRollingRecorderIsolation, ToggleSolo, TrimLeft,
     TrimRight, Undo, ZoomIn, ZoomOut,
 };
@@ -1678,6 +1678,10 @@ impl Render for EditorView {
             }))
             .on_action(cx.trace(|view, _: &InsertArrangementTime, window, cx| {
                 view.insert_arrangement_time(window);
+                cx.notify();
+            }))
+            .on_action(cx.trace(|view, _: &ToggleFocalPoint, window, cx| {
+                view.toggle_focal_point(window);
                 cx.notify();
             }))
             .on_action(cx.trace(|view, _: &DeleteSectionMarker, window, cx| {

@@ -222,8 +222,19 @@ impl EditorView {
                 .track_header_cache
                 .entries
                 .remove(&track_id);
-            return self
-                .build_track_header(state, track, track_index, cx)
+            let header_width = self.track_header_width();
+            let header_height = self.track_body_height(track_id);
+            let focal_overlay =
+                self.focal_header_slot_or_inline(track_id, header_width, header_height);
+            return div()
+                .relative()
+                .w(px(header_width))
+                .h(px(header_height))
+                .flex_shrink_0()
+                .children([
+                    self.build_track_header(state, track, track_index, cx),
+                    focal_overlay,
+                ])
                 .into_any_element();
         }
         let Some(snapshot) = snapshot else {
@@ -342,6 +353,7 @@ impl EditorView {
             .w(px(header_width))
             .h(px(header_height))
             .flex_shrink_0();
+        let focal_overlay = self.focal_header_slot_or_inline(track_id, header_width, header_height);
         let meter_overlay = div().absolute().top_0().right(px(4.0)).children([self
             .meter_slot_or_inline(super::playback_subviews::MeterTarget::ArrangementTrack {
                 id: track_id,
@@ -356,6 +368,7 @@ impl EditorView {
                 AnyView::from(entity)
                     .cached_with_epoch(layout.style().clone(), epoch)
                     .into_any_element(),
+                focal_overlay,
                 meter_overlay.into_any_element(),
             ])
             .into_any_element()

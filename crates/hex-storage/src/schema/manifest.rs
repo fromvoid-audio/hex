@@ -14,7 +14,8 @@ use crate::{
     CAPABILITY_MANIFEST_SCHEMA_VERSION, DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION,
     LINKED_SCENE_PLACEMENTS_SCHEMA_VERSION, MAX_PROJECT_DOCUMENT_BYTES,
     MIDI_EXPRESSION_SCHEMA_VERSION, MIDI_PROCESSOR_SCHEMA_VERSION, Project,
-    SESSION_FOLLOW_ACTION_SCHEMA_VERSION, StorageError, TRACK_IO_ROUTING_SCHEMA_VERSION,
+    SESSION_FOLLOW_ACTION_SCHEMA_VERSION, StorageError, TRACK_FOCAL_RANGES_SCHEMA_VERSION,
+    TRACK_IO_ROUTING_SCHEMA_VERSION,
 };
 use hex_project::{
     MAX_ASSETS, MAX_METER_POINTS, MAX_NATIVE_SOURCES, MAX_RETURN_TRACKS, MAX_TEMPO_POINTS,
@@ -482,6 +483,13 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         present: has_tempo_lfo_rate_route,
     },
     SchemaFeature {
+        capability: "track_focal_ranges",
+        schema_version: crate::TRACK_FOCAL_RANGES_SCHEMA_VERSION,
+        post_112_wrapper: false,
+        legacy_refusal: "older schema cannot save track focal ranges",
+        present: contains_track_focal_ranges,
+    },
+    SchemaFeature {
         capability: "track_io_routing",
         schema_version: crate::TRACK_IO_ROUTING_SCHEMA_VERSION,
         post_112_wrapper: false,
@@ -584,6 +592,7 @@ pub(crate) const SUPPORTED_CAPABILITIES: &[&str] = &[
     "sinc_v2",
     "steps_modulator",
     "tempo_lfo_rate_route",
+    "track_focal_ranges",
     "track_io_routing",
     "track_tags",
     "vst3_automation",
@@ -709,12 +718,22 @@ pub(crate) fn contains_auto_first_section(project: &Project) -> bool {
     project.auto_first_section() != hex_project::AutoFirstSection::Manual
 }
 
-/// True when `project` should be saved directly as unified schema 126..=134
+/// True when any track in `project` carries visual Arrangement focal ranges,
+/// requiring schema 135 (`track_focal_ranges`).
+pub(crate) fn contains_track_focal_ranges(project: &Project) -> bool {
+    project
+        .tracks()
+        .iter()
+        .any(|track| !track.focal_ranges().is_empty())
+}
+
+/// True when `project` should be saved directly as unified schema 126..=135
 /// rather than stacking historical post-112 `RawValue` wrappers.
 /// Projects with zero post-112 features retain their oldest compatible format;
 /// historical schemas `1..=125` remain readable via explicit versioned decoders.
 pub(crate) fn requires_manifest_schema(project: &Project) -> bool {
-    contains_auto_first_section(project)
+    contains_track_focal_ranges(project)
+        || contains_auto_first_section(project)
         || contains_device_output_routes(project)
         || contains_midi_processor(project)
         || contains_linked_scene_placements(project)
@@ -850,6 +869,40 @@ struct ProjectSer<'a> {
     device_output_routes: Vec<DeviceOutputRouteDto>,
     #[serde(skip_serializing_if = "Option::is_none")]
     auto_first_section: Option<AutoFirstSectionDto>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    track_focal_ranges: Vec<TrackFocalRangesDto>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FocalRangeDto {
+    start_raw: u64,
+    end_raw: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TrackFocalRangesDto {
+    track: u64,
+    ranges: Vec<FocalRangeDto>,
+}
+
+fn read_track_focal_ranges<'de, D>(deserializer: D) -> Result<Vec<TrackFocalRangesDto>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let items: Vec<TrackFocalRangesDto> = Vec::deserialize(deserializer)?;
+    if items.len() > MAX_TRACKS {
+        return Err(de::Error::custom(
+            "track focal ranges count exceeds track limit",
+        ));
+    }
+    for entry in &items {
+        if entry.ranges.len() > hex_project::MAX_FOCAL_RANGES_PER_TRACK {
+            return Err(de::Error::custom("track focal range limit exceeded"));
+        }
+    }
+    Ok(items)
 }
 
 #[derive(Serialize, Deserialize)]
@@ -994,6 +1047,8 @@ struct ProjectDe<'a> {
     device_output_routes: Vec<DeviceOutputRouteDto>,
     #[serde(default)]
     auto_first_section: Option<AutoFirstSectionDto>,
+    #[serde(default, deserialize_with = "read_track_focal_ranges")]
+    track_focal_ranges: Vec<TrackFocalRangesDto>,
 }
 
 #[derive(Deserialize)]
@@ -1130,8 +1185,30 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             .map(DeviceOutputRouteDto::from)
             .collect(),
         auto_first_section: AutoFirstSectionDto::from_model(project.auto_first_section()),
+        track_focal_ranges: {
+            let mut entries = Vec::new();
+            for track in project.tracks() {
+                if !track.focal_ranges().is_empty() {
+                    entries.push(TrackFocalRangesDto {
+                        track: track.id().value(),
+                        ranges: track
+                            .focal_ranges()
+                            .iter()
+                            .map(|range| FocalRangeDto {
+                                start_raw: range.start().raw(),
+                                end_raw: range.end().raw(),
+                            })
+                            .collect(),
+                    });
+                }
+            }
+            entries.sort_by_key(|entry| entry.track);
+            entries
+        },
     };
-    let version = if contains_auto_first_section(project) {
+    let version = if contains_track_focal_ranges(project) {
+        TRACK_FOCAL_RANGES_SCHEMA_VERSION
+    } else if contains_auto_first_section(project) {
         AUTO_FIRST_SECTION_SCHEMA_VERSION
     } else if contains_device_output_routes(project) {
         DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION
@@ -1181,6 +1258,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
                 | MIDI_PROCESSOR_SCHEMA_VERSION
                 | DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION
                 | AUTO_FIRST_SECTION_SCHEMA_VERSION
+                | TRACK_FOCAL_RANGES_SCHEMA_VERSION
         )
     {
         return Err(StorageError::Invalid(
@@ -1278,6 +1356,17 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
             "schemas before 134 cannot carry auto_first_section",
         ));
     }
+    if document.version < TRACK_FOCAL_RANGES_SCHEMA_VERSION
+        && (document
+            .capabilities
+            .iter()
+            .any(|cap| cap == "track_focal_ranges")
+            || !document.project.track_focal_ranges.is_empty())
+    {
+        return Err(StorageError::Invalid(
+            "schemas before 135 cannot carry track_focal_ranges",
+        ));
+    }
 
     let body = document.project;
     let native_sources = body
@@ -1360,6 +1449,27 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
                 Ok::<_, StorageError>(hex_project::TrackMidiProcessorSnapshot {
                     track: entry.track,
                     device: entry.device.into_snapshot()?,
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        track_focal_ranges: body
+            .track_focal_ranges
+            .into_iter()
+            .map(|entry| {
+                let ranges = entry
+                    .ranges
+                    .into_iter()
+                    .map(|range| {
+                        hex_project::FocalRange::new(
+                            hex_project::BeatTime::from_raw(range.start_raw),
+                            hex_project::BeatTime::from_raw(range.end_raw),
+                        )
+                        .map_err(|err| StorageError::Invalid(err.0))
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                Ok::<_, StorageError>(hex_project::TrackFocalRangesSnapshot {
+                    track: entry.track,
+                    ranges,
                 })
             })
             .collect::<Result<Vec<_>, _>>()?,
