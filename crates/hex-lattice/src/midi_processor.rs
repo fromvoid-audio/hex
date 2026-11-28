@@ -193,6 +193,7 @@ pub trait NativeMidiProcessorDefinition: NativeDeviceMetadata + Send + Sync {
 }
 
 /// Bounded immutable registry for native MIDI processors.
+#[derive(Clone, Copy)]
 pub struct NativeMidiProcessorRegistry<'a> {
     definitions: &'a [&'a dyn NativeMidiProcessorDefinition],
 }
