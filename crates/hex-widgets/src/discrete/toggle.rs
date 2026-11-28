@@ -34,6 +34,7 @@ pub struct ToggleConfig {
     checked: bool,
     style: ControlStyle,
     appearance: ToggleAppearance,
+    queue_busy_clicks: bool,
 }
 
 impl ToggleConfig {
@@ -49,11 +50,20 @@ impl ToggleConfig {
             checked,
             style: style.validate()?,
             appearance: ToggleAppearance::Standard,
+            queue_busy_clicks: false,
         })
     }
 
     pub fn with_appearance(mut self, appearance: ToggleAppearance) -> Self {
         self.appearance = appearance;
+        self
+    }
+
+    /// Coalesce click/key parity received during transient `ControlAvailability::Busy`
+    /// and promote it into a `ToggleChanged` event once `Available` returns.
+    /// Transitioning to `Disabled` discards any queued click without emitting.
+    pub fn with_queue_busy_clicks(mut self, enabled: bool) -> Self {
+        self.queue_busy_clicks = enabled;
         self
     }
 }
@@ -67,6 +77,8 @@ pub struct Toggle {
     label: SharedString,
     checked: bool,
     availability: crate::ControlAvailability,
+    queue_busy_clicks: bool,
+    pending_busy_toggle: bool,
     style: ControlStyle,
     appearance: ToggleAppearance,
     tab_navigation: bool,
@@ -115,6 +127,8 @@ impl Toggle {
             label: config.label,
             checked: config.checked,
             availability: crate::ControlAvailability::Available,
+            queue_busy_clicks: config.queue_busy_clicks,
+            pending_busy_toggle: false,
             style: config.style,
             appearance: config.appearance,
             tab_navigation: false,
@@ -189,6 +203,21 @@ impl Toggle {
         if self.focus.tab_stop != tab_stop {
             self.focus = self.focus.clone().tab_index(0).tab_stop(tab_stop);
         }
+        match availability {
+            crate::ControlAvailability::Available => {
+                if self.pending_busy_toggle {
+                    self.pending_busy_toggle = false;
+                    self.checked = !self.checked;
+                    cx.emit(ToggleChanged {
+                        checked: self.checked,
+                    });
+                }
+            }
+            crate::ControlAvailability::Unavailable => {
+                self.pending_busy_toggle = false;
+            }
+            crate::ControlAvailability::Busy => {}
+        }
         cx.notify();
     }
 
@@ -209,11 +238,16 @@ impl Toggle {
 
     fn toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.availability.interactive() {
+            self.pending_busy_toggle = false;
             self.checked = !self.checked;
             self.focus.focus(window);
             cx.emit(ToggleChanged {
                 checked: self.checked,
             });
+            cx.notify();
+        } else if self.queue_busy_clicks && self.availability == crate::ControlAvailability::Busy {
+            self.pending_busy_toggle = !self.pending_busy_toggle;
+            self.focus.focus(window);
             cx.notify();
         }
     }
@@ -309,11 +343,16 @@ impl gpui::Render for Toggle {
             })
             .on_mouse_down(MouseButton::Left, cx.listener(Self::mouse_down))
             .on_key_down(cx.listener(Self::key_down))
-            .cursor(if self.availability.interactive() {
-                gpui::CursorStyle::PointingHand
-            } else {
-                gpui::CursorStyle::Arrow
-            });
+            .cursor(
+                if self.availability.interactive()
+                    || (self.queue_busy_clicks
+                        && self.availability == crate::ControlAvailability::Busy)
+                {
+                    gpui::CursorStyle::PointingHand
+                } else {
+                    gpui::CursorStyle::Arrow
+                },
+            );
         let entity = cx.entity();
         let owner = entity.downgrade();
         root = root.accessibility(
@@ -543,5 +582,106 @@ mod tests {
             assert!(toggle.availability.painted_enabled());
             assert!(!toggle.availability.interactive());
         });
+    }
+
+    #[gpui::test]
+    fn queued_busy_clicks_promote_odd_parity_coalesce_even_and_clear_on_disable(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::Modifiers;
+        use std::{cell::RefCell, rc::Rc};
+
+        let style = ControlStyle {
+            background: 0x202020,
+            surface: 0x303030,
+            raised: 0x383838,
+            rail: 0x282828,
+            border: 0x505050,
+            text: 0xe0e0e0,
+            muted: 0xaaaaaa,
+            accent: 0x55ddee,
+            accent_text: 0x202020,
+            numeric_fill: 0x31515a,
+            hover_text: 0xe0e0e0,
+            focus_marker: 0xaaaaaa,
+            dial_rail: 0x000000,
+            hover: 0x404040,
+            selection: 0x3350a0,
+            invalid: 0xff554c,
+            font_size: 10.0,
+            text_case: crate::TextCase::Preserve,
+        };
+        let config = ToggleConfig::new("vst3-toggle-busy-test", "off", false, style)
+            .unwrap()
+            .with_appearance(ToggleAppearance::CompactButton)
+            .with_queue_busy_clicks(true);
+        let (toggle, visual) = cx.add_window_view(|_, cx| Toggle::from_config(cx, config));
+        visual.simulate_resize(gpui::size(px(120.0), px(40.0)));
+        visual.run_until_parked();
+
+        let emitted = Rc::new(RefCell::new(Vec::new()));
+        let sink = emitted.clone();
+        let _sub = visual.update(|_, cx| {
+            cx.subscribe(&toggle, move |_, event: &ToggleChanged, _| {
+                sink.borrow_mut().push(event.checked);
+            })
+        });
+
+        let center = visual
+            .debug_bounds("vst3-toggle-busy-test")
+            .unwrap()
+            .center();
+
+        // 1. Single click during Busy holds checked steady and promotes on Available.
+        toggle.update(visual, |t, cx| {
+            t.set_availability(crate::ControlAvailability::Busy, cx);
+        });
+        visual.run_until_parked();
+        visual.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        assert!(!toggle.read_with(visual, |t, _| t.checked()));
+        assert!(emitted.borrow().is_empty());
+
+        toggle.update(visual, |t, cx| {
+            t.set_availability(crate::ControlAvailability::Available, cx);
+        });
+        visual.run_until_parked();
+        assert!(toggle.read_with(visual, |t, _| t.checked()));
+        assert_eq!(*emitted.borrow(), vec![true]);
+
+        // 2. Even number of clicks (2) during Busy coalesce cleanly to no emission.
+        emitted.borrow_mut().clear();
+        toggle.update(visual, |t, cx| {
+            t.set_availability(crate::ControlAvailability::Busy, cx);
+        });
+        visual.run_until_parked();
+        for _ in 0..2 {
+            visual.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+            visual.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+        }
+        visual.run_until_parked();
+        toggle.update(visual, |t, cx| {
+            t.set_availability(crate::ControlAvailability::Available, cx);
+        });
+        visual.run_until_parked();
+        assert!(toggle.read_with(visual, |t, _| t.checked()));
+        assert!(emitted.borrow().is_empty());
+
+        // 3. Busy -> Unavailable clears any queued click without emitting on later Available.
+        toggle.update(visual, |t, cx| {
+            t.set_availability(crate::ControlAvailability::Busy, cx);
+        });
+        visual.run_until_parked();
+        visual.simulate_mouse_down(center, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(center, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+        toggle.update(visual, |t, cx| {
+            t.set_availability(crate::ControlAvailability::Unavailable, cx);
+            t.set_availability(crate::ControlAvailability::Available, cx);
+        });
+        visual.run_until_parked();
+        assert!(toggle.read_with(visual, |t, _| t.checked()));
+        assert!(emitted.borrow().is_empty());
     }
 }

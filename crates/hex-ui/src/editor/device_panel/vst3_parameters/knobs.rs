@@ -320,7 +320,8 @@ fn create_toggle(
     )));
     let config = ToggleConfig::new(control_id, label, checked, theme::control_style())
         .ok()?
-        .with_appearance(ToggleAppearance::CompactButton);
+        .with_appearance(ToggleAppearance::CompactButton)
+        .with_queue_busy_clicks(true);
     let availability =
         ControlAvailability::for_edit(enabled, view.device_panel.gesture.snapshot().is_some());
     let toggle = cx.new(|cx| {
