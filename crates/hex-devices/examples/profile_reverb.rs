@@ -1,7 +1,8 @@
 //! Optimized provider cost only; excludes host twins, graph work and native I/O.
 use hex_devices::reverb::{REVERB_DEFINITION, parameter};
 use hex_lattice::{
-    DevicePreparationContext, EMPTY_DEVICE_RESOURCES, NativeDeviceDefinition, TuningTable,
+    DevicePreparationContext, EMPTY_DEVICE_RESOURCES, NativeDeviceDefinition,
+    PreparedProcessorFactory, TuningTable,
 };
 use hex_lattice_contract::{NativeDeviceMetadata, ParameterValue};
 use std::time::Instant;
@@ -18,8 +19,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ParameterValue::Choice(density),
         )?;
         for rate in [48_000, 192_000] {
-            let p = REVERB_DEFINITION
-                .prepare_processor(
+            let Some(PreparedProcessorFactory::Owned(p)) = REVERB_DEFINITION
+                .prepare_runtime_factory(
                     &state,
                     &DevicePreparationContext {
                         sample_rate: rate,
@@ -27,9 +28,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                         resources: &EMPTY_DEVICE_RESOURCES,
                     },
                 )?
-                .ok_or("missing processor")?;
+            else {
+                return Err("missing owned reverb processor factory".into());
+            };
             for count in [1, 16] {
-                let mut runtimes: Vec<_> = (0..count).map(|_| p.create_runtime()).collect();
+                let mut runtimes = (0..count)
+                    .map(|_| p.create_runtime())
+                    .collect::<Result<Vec<_>, _>>()?;
                 let input: Vec<_> = (0..128)
                     .map(|i| {
                         [
@@ -44,7 +49,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     let start = Instant::now();
                     for runtime in &mut runtimes {
                         block.copy_from_slice(&input);
+                        runtime.begin_block();
                         runtime.process_block(&mut block, &EMPTY_DEVICE_RESOURCES);
+                        runtime.commit_block();
                         std::hint::black_box(&block);
                     }
                     if iteration >= 200 {
@@ -53,8 +60,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 times.sort_unstable();
                 println!(
-                    "rate={rate} instances={count} frames=128 decay=2.5s wet=55% density={density} warmups=200 samples=1000 input_copy=included construction=excluded runtime_bytes={} p50_us={:.2} p95_us={:.2} max_us={:.2}",
-                    p.declared_runtime_bytes(),
+                    "rate={rate} instances={count} frames=128 decay=2.5s wet=55% density={density} warmups=200 samples=1000 input_copy=included construction=excluded pair_bytes={} p50_us={:.2} p95_us={:.2} max_us={:.2}",
+                    p.declared_pair_bytes(),
                     times[500] as f64 / 1000.0,
                     times[950] as f64 / 1000.0,
                     times[999] as f64 / 1000.0
