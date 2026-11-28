@@ -107,9 +107,15 @@ pub(in crate::editor) fn render_body(
     if follow.is_none()
         && let (Some(knob), Some(row)) = (&panel.placeholder_knob, row)
     {
-        let value = row.normalized;
+        let value = panel.display_value(row);
+        let display = panel.display_for_value(row, value).map(str::to_owned);
         knob.update(cx, |control, cx| {
             let _ = control.set_external_value(value, cx);
+            if let Some(display) = display.as_deref()
+                && !display.is_empty()
+            {
+                let _ = control.set_external_display(value, display, cx);
+            }
         });
     }
     let name = row.map(|row| row.name.as_str());

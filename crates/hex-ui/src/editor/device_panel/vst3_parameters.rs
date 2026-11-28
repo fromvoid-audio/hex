@@ -498,6 +498,7 @@ pub(in crate::editor) fn query_pending(view: &EditorView) -> bool {
         || view.device_panel.vst3_parameters.deferred_result.is_some()
         || view.device_panel.vst3_parameters.conversion.is_some()
         || view.device_panel.vst3_parameters.live_format.is_some()
+        || view.device_panel.vst3_parameters.queued_format.is_some()
         || view
             .device_panel
             .vst3_parameters
@@ -515,33 +516,54 @@ impl Panel {
         touch: TouchObservation,
         sequence: u64,
         value: Option<PluginParameterValue>,
-    ) {
+    ) -> Option<(u32, f64)> {
         // Bound this map by the admitted row inventory. Unknown targets still
         // follow the ordinary controller lookup before displaying a value.
         if let Some(value) = value
             && self.source == Some(touch.binding)
             && self.query.context == touch.source.context
             && self.query.output_identity == touch.source.output_identity
-            && let Some(row) = self.result.as_ref().and_then(|rows| {
+            && let Some((steps, initial_display)) = self.result.as_ref().and_then(|rows| {
                 rows.iter()
                     .find(|row| row.id == touch.parameter && row.metadata_revision != 0)
+                    .filter(|row| sequence > row.editor_sequence)
+                    .map(|row| (row.steps, row.value.clone()))
             })
-            && sequence > row.editor_sequence
         {
-            let live = self
-                .live_values
-                .entry(touch.parameter)
-                .or_insert_with(|| LiveTouchValue {
-                    touch,
-                    value,
-                    sequence,
-                    formatted: row.value.clone(),
-                });
-            if sequence > live.sequence {
-                live.sequence = sequence;
-                live.value = value;
+            let normalized = value.normalized();
+            let cached = self
+                .cached_step_label(touch.parameter, steps, normalized)
+                .map(str::to_owned);
+            let updated = match self.live_values.entry(touch.parameter) {
+                std::collections::hash_map::Entry::Occupied(mut entry) => {
+                    let live = entry.get_mut();
+                    if sequence > live.sequence {
+                        live.touch = touch;
+                        live.sequence = sequence;
+                        live.value = value;
+                        if let Some(label) = cached.as_ref() {
+                            live.formatted = label.clone();
+                        }
+                        true
+                    } else {
+                        false
+                    }
+                }
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(LiveTouchValue {
+                        touch,
+                        value,
+                        sequence,
+                        formatted: cached.clone().unwrap_or(initial_display),
+                    });
+                    true
+                }
+            };
+            if updated && cached.is_none() && !self.format_unsupported.contains(&touch.parameter) {
+                return Some((steps, normalized));
             }
         }
+        None
     }
 
     fn live_value(&self, row: &PluginParameterRow) -> Option<&LiveTouchValue> {
@@ -626,6 +648,12 @@ impl Panel {
         }
         if let Some(cached) = self.cached_step_label(row.id, row.steps, normalized) {
             return Some(cached);
+        }
+        if let Some(live) = self
+            .live_value(row)
+            .filter(|live| live.value.normalized() == normalized && !live.formatted.is_empty())
+        {
+            return Some(live.formatted.as_str());
         }
         if normalized == row.normalized {
             let text = self.display_text(row);

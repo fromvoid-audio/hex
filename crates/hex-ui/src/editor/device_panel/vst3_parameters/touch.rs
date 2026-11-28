@@ -102,10 +102,39 @@ pub(in crate::editor) fn touched(
     if !touch_is_current(view, device, touch) {
         return;
     }
+    record_native_touch(view, device, touch, sequence, value);
+}
+
+pub(super) fn record_native_touch(
+    view: &mut EditorView,
+    device: DeviceId,
+    touch: TouchObservation,
+    sequence: u64,
+    value: Option<PluginParameterValue>,
+) {
     view.device_panel.vst3_parameters.last_touched_device = Some(device);
-    if let Some(panel) = view.device_panel.vst3_parameters.panels.get_mut(&device) {
-        panel.observe_value(touch, sequence, value);
-        queue_native_touch(panel, touch);
+    let format_request = view
+        .device_panel
+        .vst3_parameters
+        .panels
+        .get_mut(&device)
+        .and_then(|panel| {
+            let format_needed = panel.observe_value(touch, sequence, value);
+            queue_native_touch(panel, touch);
+            format_needed
+        });
+    if let Some((steps, normalized)) = format_request
+        && view.device_panel.gesture.snapshot().is_none()
+    {
+        view.device_panel.vst3_parameters.queued_format = Some(QueuedFormat {
+            device,
+            source: touch.binding,
+            output_identity: touch.source.output_identity,
+            context: touch.source.context,
+            parameter: touch.parameter,
+            steps,
+            normalized,
+        });
     }
 }
 

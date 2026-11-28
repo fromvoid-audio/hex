@@ -1214,15 +1214,106 @@ fn repeated_native_performs_keep_the_inflight_touch_and_established_target(
         panel.live_values.clear();
 
         let query = panel.query;
-        panel.observe_value(touch, 14, Some(PluginParameterValue::new(0.9).unwrap()));
+        assert_eq!(
+            panel.observe_value(touch, 14, Some(PluginParameterValue::new(0.9).unwrap())),
+            Some((0, 0.9))
+        );
+        // Cached step labels satisfy native touches without queuing a Format query.
+        let stepped = PluginParameterRow {
+            id: 77,
+            name: "Mode".into(),
+            value: "sine".into(),
+            normalized: 0.0,
+            default_normalized: 0.0,
+            steps: 2,
+            ..row.clone()
+        };
+        panel.cache_step_label(77, 2, 1.0, "saw");
+        panel.result = Some(Arc::new(vec![row.clone(), stepped.clone()]));
+        let stepped_touch = TouchObservation {
+            parameter: 77,
+            ..touch
+        };
+        assert_eq!(
+            panel.observe_value(
+                stepped_touch,
+                15,
+                Some(PluginParameterValue::new(1.0).unwrap()),
+            ),
+            None
+        );
+        assert_eq!(panel.display_for_value(&stepped, 1.0), Some("saw"));
+        panel.live_values.remove(&77);
+        panel.result = Some(Arc::new(vec![row.clone()]));
+
+        // Native UI Perform must preserve formatted display text (never raw 0.900)
+        // on both the row knob and follow knob before Format resolves.
         let control = knob(view, device, query, &row, cx).unwrap();
         assert_eq!(control.normalized_value(0, cx), 0.9);
+        assert_eq!(
+            control.as_numeric().unwrap().read(cx).presented_text(),
+            "current",
+            "native VST3 UI touch must not fall back to raw normalized float"
+        );
+        let follow = follow_knob(view, device, query, &row, cx).unwrap();
+        assert_eq!(follow.normalized_value(0, cx), 0.9);
+        assert_eq!(
+            follow.as_numeric().unwrap().read(cx).presented_text(),
+            "current"
+        );
+        // Deliver a native touch through `record_native_touch` -> verify Format is queued
+        // and installing the live Format result updates LiveTouchValue + row & follow dials.
+        record_native_touch(
+            view,
+            device,
+            touch,
+            16,
+            Some(PluginParameterValue::new(0.95).unwrap()),
+        );
+        let queued = view
+            .device_panel
+            .vst3_parameters
+            .queued_format
+            .take()
+            .expect("native VST3 UI touch must queue live Format query");
+        assert_eq!(queued.parameter, row.id);
+        assert_eq!(queued.normalized, 0.95);
+        assert_eq!(
+            knob(view, device, query, &row, cx)
+                .unwrap()
+                .as_numeric()
+                .unwrap()
+                .read(cx)
+                .presented_text(),
+            "current",
+            "updating live value must still hold formatted text while Format is in flight"
+        );
+        let format_query = PluginParameterConversionQuery {
+            context: query.context,
+            device,
+            output_identity: query.output_identity,
+            request_id: 99,
+            source: binding,
+            parameter: row.id,
+            operation: PluginParameterConversion::Format(0.95),
+        };
+        install_live_format_display(view, &format_query, row.steps, 0.95, "4200 Hz".into(), cx);
+        assert_eq!(
+            control.as_numeric().unwrap().read(cx).presented_text(),
+            "4200 Hz"
+        );
+        assert_eq!(
+            follow.as_numeric().unwrap().read(cx).presented_text(),
+            "4200 Hz"
+        );
         let panel = view
             .device_panel
             .vst3_parameters
             .panels
             .get_mut(&device)
             .unwrap();
+        assert_eq!(panel.display_text(&row), "4200 Hz");
+        assert_eq!(panel.display_for_value(&row, 0.95), Some("4200 Hz"));
         assert_eq!(panel.knobs[&row.id].origin.get().initial.normalized(), 0.4);
 
         // Different raw IDs and source identities must restart validation.

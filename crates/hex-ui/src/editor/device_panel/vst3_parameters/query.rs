@@ -519,55 +519,14 @@ fn apply_live_format_result(
             let Some(display) = converted.display.filter(|text| !text.is_empty()) else {
                 return;
             };
-            let (row_control, follow_control) = {
-                let Some(panel) = view
-                    .device_panel
-                    .vst3_parameters
-                    .panels
-                    .get_mut(&query.device)
-                    .filter(|panel| {
-                        panel.source == Some(query.source)
-                            && panel.query.context == query.context
-                            && panel.query.output_identity == query.output_identity
-                    })
-                else {
-                    return;
-                };
-                panel.cache_step_label(
-                    query.parameter,
-                    pending.steps,
-                    converted.normalized,
-                    &display,
-                );
-                let normalized = panel
-                    .active_drag_preview(query.parameter)
-                    .map_or(converted.normalized, |preview| preview.normalized);
-                if panel.active_drag_preview(query.parameter).is_some() {
-                    panel.drag_preview = Some(DragPreview {
-                        source: query.source,
-                        parameter: query.parameter,
-                        normalized,
-                        display: display.clone(),
-                    });
-                }
-                let row_control = panel
-                    .knobs
-                    .get(&query.parameter)
-                    .map(|knob| knob.control.clone());
-                let follow_control = panel
-                    .follow_knob
-                    .as_ref()
-                    .filter(|(id, _)| *id == query.parameter)
-                    .map(|(_, knob)| knob.control.clone());
-                (row_control, follow_control)
-            };
-            if let Some(control) = row_control {
-                control.set_external_display_for_current(&display, cx);
-            }
-            if let Some(control) = follow_control {
-                control.set_external_display_for_current(&display, cx);
-            }
-            cx.notify();
+            install_live_format_display(
+                view,
+                query,
+                pending.steps,
+                converted.normalized,
+                display,
+                cx,
+            );
         }
         Err(reason) if reason == "vst3 parameter formatting unsupported" => {
             if let Some(panel) = view
@@ -585,6 +544,67 @@ fn apply_live_format_result(
         }
         Err(_) => {}
     }
+}
+
+pub(super) fn install_live_format_display(
+    view: &mut EditorView,
+    query: &PluginParameterConversionQuery,
+    steps: u32,
+    normalized: f64,
+    display: String,
+    cx: &mut Context<EditorView>,
+) {
+    let (row_control, follow_control) = {
+        let Some(panel) = view
+            .device_panel
+            .vst3_parameters
+            .panels
+            .get_mut(&query.device)
+            .filter(|panel| {
+                panel.source == Some(query.source)
+                    && panel.query.context == query.context
+                    && panel.query.output_identity == query.output_identity
+            })
+        else {
+            return;
+        };
+        panel.cache_step_label(query.parameter, steps, normalized, &display);
+        let preview_normalized = panel
+            .active_drag_preview(query.parameter)
+            .map_or(normalized, |preview| preview.normalized);
+        if panel.active_drag_preview(query.parameter).is_some() {
+            panel.drag_preview = Some(DragPreview {
+                source: query.source,
+                parameter: query.parameter,
+                normalized: preview_normalized,
+                display: display.clone(),
+            });
+        }
+        if let Some(live) = panel
+            .live_values
+            .get_mut(&query.parameter)
+            .filter(|live| live.touch.binding == query.source)
+        {
+            live.formatted = display.clone();
+        }
+        let row_control = panel
+            .knobs
+            .get(&query.parameter)
+            .map(|knob| knob.control.clone());
+        let follow_control = panel
+            .follow_knob
+            .as_ref()
+            .filter(|(id, _)| *id == query.parameter)
+            .map(|(_, knob)| knob.control.clone());
+        (row_control, follow_control)
+    };
+    if let Some(control) = row_control {
+        control.set_external_display_for_current(&display, cx);
+    }
+    if let Some(control) = follow_control {
+        control.set_external_display_for_current(&display, cx);
+    }
+    cx.notify();
 }
 
 pub(in crate::editor) fn apply_result(
