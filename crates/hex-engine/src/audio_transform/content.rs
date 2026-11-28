@@ -508,15 +508,14 @@ impl AudioTransformPreparation {
                 / Q32;
             let first = usize::try_from(first)
                 .map_err(|_| Invalid("directed integer source precedes root"))?;
-            for (i, frame) in destination.iter_mut().enumerate() {
-                let index = first
-                    .checked_add(i)
-                    .ok_or(Invalid("directed integer sample overflow"))?;
-                *frame = *root
-                    .frames()
-                    .get(index)
-                    .ok_or(Invalid("directed integer sample exceeds root"))?;
-            }
+            let end = first
+                .checked_add(destination.len())
+                .ok_or(Invalid("directed integer sample overflow"))?;
+            let slice = root
+                .frames()
+                .get(first..end)
+                .ok_or(Invalid("directed integer sample exceeds root"))?;
+            destination.copy_from_slice(slice);
             return Ok(());
         }
         // RePitch's owning kernel admits at most MAX_SCRATCH_BYTES; retain

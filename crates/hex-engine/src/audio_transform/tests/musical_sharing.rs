@@ -27,26 +27,22 @@ const MODES: [WarpMode; 7] = [
     },
 ];
 
-/// One beat is 8000 frames at the fixture's 16 kHz and the default 120 bpm.
-const BEAT_FRAMES: u64 = 8_000;
-const ALIGNED: [u64; 4] = [
-    4 * BEAT_FRAMES,
-    8 * BEAT_FRAMES,
-    12 * BEAT_FRAMES,
-    16 * BEAT_FRAMES,
-];
+/// One beat is 4000 frames at the compact fixture's 8 kHz and the default 120 bpm.
+const BEAT_FRAMES: u64 = 4_000;
+const ALIGNED: [u64; 2] = [3 * BEAT_FRAMES, 6 * BEAT_FRAMES];
 /// Not on a Q32 frame boundary once converted to beats.
-const UNALIGNED: u64 = 20 * BEAT_FRAMES + 1;
+const UNALIGNED: u64 = 9 * BEAT_FRAMES + 1;
 
 #[test]
 fn musical_left_extension_renders_silence_then_retained_audio_through_history() {
     let (mut editor, clip, media) = fixture(false);
+    const FULL_BEAT_FRAMES: u64 = 8_000;
     let track = editor.project().tracks()[0].id();
     editor
         .execute(Command::MoveClip {
             clip,
             track,
-            start: 2 * BEAT_FRAMES,
+            start: 2 * FULL_BEAT_FRAMES,
         })
         .unwrap();
     editor
@@ -73,7 +69,7 @@ fn musical_left_extension_renders_silence_then_retained_audio_through_history() 
     let original_media = media.values().next().unwrap().frames().to_vec();
     let original = render(
         &prepare(&editor, &media, &context),
-        2 * BEAT_FRAMES,
+        2 * FULL_BEAT_FRAMES,
         8_000,
         127,
     );
@@ -87,19 +83,22 @@ fn musical_left_extension_renders_silence_then_retained_audio_through_history() 
         .execute(Command::TrimClipEdge {
             clip,
             edge: hex_project::TrimEdge::Left,
-            frame: BEAT_FRAMES,
+            frame: FULL_BEAT_FRAMES,
         })
         .unwrap();
     let extended_state = editor.project().snapshot();
     let edited = editor.project().clip(clip).unwrap();
-    assert_eq!((edited.start(), edited.duration()), (BEAT_FRAMES, 16_000));
+    assert_eq!(
+        (edited.start(), edited.duration()),
+        (FULL_BEAT_FRAMES, 16_000)
+    );
     assert!(matches!(
         edited.audio_edit().unwrap().placement.unwrap().mode,
         AudioViewMode::OnceWithLead(_)
     ));
     let prepared = prepare(&editor, &media, &context);
     for block in [1, 127, 512] {
-        let rendered = render(&prepared, BEAT_FRAMES, 16_000, block);
+        let rendered = render(&prepared, FULL_BEAT_FRAMES, 16_000, block);
         assert!(rendered[..8_000].iter().all(|frame| *frame == [0.0; 2]));
         assert_eq!(&rendered[8_000..], original);
     }
@@ -108,7 +107,7 @@ fn musical_left_extension_renders_silence_then_retained_audio_through_history() 
     assert_eq!(
         render(
             &prepare(&editor, &media, &context),
-            2 * BEAT_FRAMES,
+            2 * FULL_BEAT_FRAMES,
             8_000,
             127
         ),
@@ -118,7 +117,7 @@ fn musical_left_extension_renders_silence_then_retained_audio_through_history() 
     assert_eq!(editor.project().snapshot(), extended_state);
     let restored = render(
         &prepare(&editor, &media, &context),
-        BEAT_FRAMES,
+        FULL_BEAT_FRAMES,
         16_000,
         127,
     );
@@ -138,7 +137,7 @@ fn copies(
     Vec<hex_project::ClipId>,
     BTreeMap<hex_project::AssetId, Audio>,
 ) {
-    let (mut editor, clip, media) = fixture(false);
+    let (mut editor, clip, media) = fixture_at(8_000, 4_000, 499, 801, false);
     if neutral_fades {
         editor
             .execute(Command::SetClipFades {
@@ -157,7 +156,7 @@ fn copies(
                     gain_q16: 65_536,
                 },
                 SourceGainPoint {
-                    frame: 5_000,
+                    frame: 2_500,
                     gain_q16: 24_000,
                 },
             ],
@@ -312,7 +311,7 @@ fn tempo_musical_copies_stay_exact_and_unshared(mode: WarpMode) {
     let (mut editor, _, media) = copies(mode, true, Some(5));
     editor
         .execute(Command::SetTempoPoint {
-            beat: BeatTime::from_raw(BeatTime::ONE.raw() * 10),
+            beat: BeatTime::from_raw(BeatTime::ONE.raw() * 4),
             tempo: Tempo::new(97_000_000).unwrap(),
         })
         .unwrap();
