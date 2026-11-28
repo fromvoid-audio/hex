@@ -546,10 +546,10 @@ impl ReverbRuntime {
         if !self.open {
             self.begin_block();
         }
-        let mut resolved = self
-            .speculative
-            .automation_controls
-            .resolve(&BINDINGS, values)?;
+        let mut resolved =
+            self.speculative
+                .automation_controls
+                .resolve_block(&BINDINGS, values, frames.len())?;
         for (offset, frame) in frames.iter_mut().enumerate() {
             if let Some(next) = self.speculative.automation_controls.sample(
                 &BINDINGS,

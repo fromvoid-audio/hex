@@ -97,11 +97,33 @@ impl Runtime {
         if !self.open {
             self.begin_block();
         }
-        let mut map = self
-            .scratch
-            .controls
-            .resolve(&automation::BINDINGS, values)?;
+        let mut map =
+            self.scratch
+                .controls
+                .resolve_block(&automation::BINDINGS, values, frames.len())?;
         let mut stats = BlockStats::new();
+        if !frames.is_empty() && map.is_constant_block() {
+            if let Some(next) =
+                self.scratch
+                    .controls
+                    .sample(&automation::BINDINGS, &mut map, values, 0)?
+            {
+                if next.effective_ref() != self.scratch.controls.effective_ref() {
+                    self.scratch.parameters =
+                        Parameters::new(*next.effective_ref(), self.config.rate);
+                }
+                self.scratch.controls.install(next);
+            }
+            for frame in frames.iter_mut() {
+                let dry = *frame;
+                Self::process_frame(&self.config, &mut self.scratch, frame, &mut stats);
+                if bypassed {
+                    *frame = dry;
+                }
+            }
+            stats.finish(&mut self.scratch);
+            return Ok(());
+        }
         for (offset, frame) in frames.iter_mut().enumerate() {
             if let Some(next) =
                 self.scratch

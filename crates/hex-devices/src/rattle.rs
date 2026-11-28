@@ -248,7 +248,7 @@ impl RattleDefinition {
             automated,
             drive_smoother,
             coefficients: Coefficients {
-                halfband: hex_dsp::Halfband2xKernel::blackman(),
+                halfband: hex_dsp::Halfband2xKernel::<TAPS, HISTORY>::shared_blackman(),
                 dc_pole,
                 svf_g: g,
                 svf_damping: damping,
@@ -327,7 +327,7 @@ impl NativeDeviceDefinition for RattleDefinition {
 /// Control-prepared rate-dependent constants; fixed inline, no transcendental work per sample.
 #[derive(Clone, Copy, Debug)]
 struct Coefficients {
-    halfband: hex_dsp::Halfband2xKernel<TAPS, HISTORY>,
+    halfband: &'static hex_dsp::Halfband2xKernel<TAPS, HISTORY>,
     dc_pole: f64,
     svf_g: f64,
     svf_damping: f64,
@@ -560,10 +560,10 @@ impl Channel {
 
     /// Process one base-rate sample, returning `(delayed dry, wet)`.
     fn frame(&mut self, input: f64, shape: &Shape, c: &Coefficients) -> (f64, f64) {
-        let (dry, first_in, second_in) = self.halfband.upsample_sample(input, &c.halfband);
+        let (dry, first_in, second_in) = self.halfband.upsample_sample(input, c.halfband);
         let first = self.shape(first_in, shape, c);
         let second = self.shape(second_in, shape, c);
-        let wet = self.halfband.downsample_sample(first, second, &c.halfband);
+        let wet = self.halfband.downsample_sample(first, second, c.halfband);
         (dry, wet)
     }
 }
@@ -634,6 +634,22 @@ impl RattleRuntime {
         let mut resolved = self
             .controls
             .resolve_block(&BINDINGS, values, frames.len())?;
+        if frames.is_empty() {
+            return Ok(());
+        }
+        if resolved.is_constant_block() {
+            if let Some(next) = self.controls.sample(&BINDINGS, &mut resolved, values, 0)? {
+                // Validated typed value; smoothing is infallible DSP-only work.
+                self.drive.set_target(f64::from(next.effective().drive));
+                self.controls.install(next);
+            }
+            if bypassed {
+                self.process_bypassed_block(frames, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+            } else {
+                self.process_block(frames, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+            }
+            return Ok(());
+        }
         for (offset, frame) in frames.iter_mut().enumerate() {
             if let Some(next) = self
                 .controls
@@ -659,8 +675,63 @@ impl NativeProcessorRuntime for RattleRuntime {
     }
     crate::parameter_binding::delegate_automated_block_processing!(process_automated);
     fn process_block(&mut self, frames: &mut [StereoFrame], _: &dyn hex_lattice::DeviceResources) {
-        for frame in frames {
-            self.process_frame(frame);
+        if !self.drive.is_settled() {
+            for frame in frames {
+                self.process_frame(frame);
+            }
+            return;
+        }
+        let shape = self.shape;
+        let wet_mix = shape.wet;
+        let coeffs = self.base.coefficients;
+        for chunk in frames.chunks_mut(hex_dsp::HALFBAND_BLOCK_CHUNK) {
+            let n = chunk.len();
+            if !chunk
+                .iter()
+                .all(|f| f[0].is_finite() && f[1].is_finite() && *f != [0.0; 2])
+            {
+                for frame in chunk {
+                    self.process_frame(frame);
+                }
+                continue;
+            }
+            self.silent_frames = 0;
+            let mut in_buf = [0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK];
+            let mut dry = [0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK];
+            let mut up0 = [0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK];
+            let mut up1 = [0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK];
+            let mut wet = [0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK];
+            for (ch, channel) in self.channels.iter_mut().enumerate() {
+                for i in 0..n {
+                    in_buf[i] = f64::from(chunk[i][ch]);
+                }
+                channel.halfband.upsample_chunk_f64(
+                    &in_buf[..n],
+                    &mut dry[..n],
+                    &mut up0[..n],
+                    &mut up1[..n],
+                    coeffs.halfband,
+                );
+                for i in 0..n {
+                    up0[i] = channel.shape(up0[i], &shape, &coeffs);
+                    up1[i] = channel.shape(up1[i], &shape, &coeffs);
+                }
+                channel.halfband.downsample_chunk_f64(
+                    &up0[..n],
+                    &up1[..n],
+                    &mut wet[..n],
+                    coeffs.halfband,
+                );
+                if wet_mix == 0.0 {
+                    for i in 0..n {
+                        chunk[i][ch] = dry[i] as f32;
+                    }
+                } else {
+                    for i in 0..n {
+                        chunk[i][ch] = (dry[i] + (wet[i] - dry[i]) * wet_mix) as f32;
+                    }
+                }
+            }
         }
     }
     /// Bypass passes input through untouched while history keeps advancing,

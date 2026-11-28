@@ -149,6 +149,22 @@ impl OverdriveRuntime {
         let mut resolved = self
             .controls
             .resolve_block(&BINDINGS, values, frames.len())?;
+        if frames.is_empty() {
+            return Ok(());
+        }
+        if resolved.is_constant_block() {
+            self.apply_values(values, &mut resolved, 0)?;
+            if !bypassed {
+                self.process_block(frames, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+                return Ok(());
+            }
+            for frame in frames.iter_mut() {
+                let original = *frame;
+                self.frame(frame);
+                *frame = original;
+            }
+            return Ok(());
+        }
         for (offset, frame) in frames.iter_mut().enumerate() {
             self.apply_values(values, &mut resolved, offset)?;
             let original = *frame;
