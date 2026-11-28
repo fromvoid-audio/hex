@@ -1149,7 +1149,10 @@ fn quiescent_restore_binds_source_prefix_operation_and_envelope() {
     body.push(0);
     assert!(restored_facts(&body, &restored_config, 3, 2).is_err());
     config.restore = Some(state);
-    assert_eq!(control_limit(b"HXVIWR01"), 170 + hex_plugin_state::MAX_ENVELOPE_BYTES);
+    assert_eq!(
+        control_limit(b"HXVIWR01"),
+        170 + hex_plugin_state::MAX_ENVELOPE_BYTES
+    );
 }
 #[test]
 fn epoch_acknowledgements_bind_exact_source_prefix_facts_and_presentation() {

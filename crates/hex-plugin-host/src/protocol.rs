@@ -770,7 +770,9 @@ pub fn restored_facts(
     operation: u64,
 ) -> Result<Facts> {
     if config.restore.is_none() {
-        return Err(Error::Protocol("restore acknowledgement requires restored configuration"));
+        return Err(Error::Protocol(
+            "restore acknowledgement requires restored configuration",
+        ));
     }
     let (facts, mut rest) = epoch_facts(body, config, sequence)?;
     if operation == 0 || u64::from_le_bytes(rest.array()?) != operation {
