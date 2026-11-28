@@ -1092,11 +1092,15 @@ impl CompressorRuntime {
         };
         self.envelope =
             hex_dsp::flush_quiet(coefficient * self.envelope + (1.0 - coefficient) * detector);
-        let detector_db = hex_dsp::LinearAmplitude::new(detector)
-            .ok()
-            .and_then(hex_dsp::LinearAmplitude::decibels)
-            .map_or(SILENCE_FLOOR_DB, hex_dsp::Decibels::value)
-            .max(SILENCE_FLOOR_DB);
+        let detector_db = if detector == 0.0 {
+            SILENCE_FLOOR_DB
+        } else {
+            hex_dsp::LinearAmplitude::new(detector)
+                .ok()
+                .and_then(hex_dsp::LinearAmplitude::decibels)
+                .map_or(SILENCE_FLOOR_DB, hex_dsp::Decibels::value)
+                .max(SILENCE_FLOOR_DB)
+        };
         let log_coeff = if detector_db > self.log_envelope_db {
             self.attack_alpha
         } else {
@@ -1104,20 +1108,30 @@ impl CompressorRuntime {
         };
         self.log_envelope_db = (log_coeff * self.log_envelope_db + (1.0 - log_coeff) * detector_db)
             .clamp(SILENCE_FLOOR_DB, 60.0);
-        let level_db = match self.settings.envelope {
-            EnvelopeMode::Linear => hex_dsp::LinearAmplitude::new(self.envelope)
-                .ok()
-                .and_then(hex_dsp::LinearAmplitude::decibels)
-                .map_or(SILENCE_FLOOR_DB, hex_dsp::Decibels::value),
-            EnvelopeMode::Logarithmic => self.log_envelope_db,
+        // Any linear envelope below 1e-4 (-80 dB) sits strictly below the lowest
+        // possible Compress knee start (-60 - 24/2 = -72 dB), guaranteeing 0 dB
+        // reduction without calling `log10` on quiet release tails.
+        let reduction_db = if self.settings.envelope == EnvelopeMode::Linear
+            && self.settings.mode == CompressorMode::Compress
+            && self.envelope < 1.0e-4
+        {
+            0.0
+        } else {
+            let level_db = match self.settings.envelope {
+                EnvelopeMode::Linear => hex_dsp::LinearAmplitude::new(self.envelope)
+                    .ok()
+                    .and_then(hex_dsp::LinearAmplitude::decibels)
+                    .map_or(SILENCE_FLOOR_DB, hex_dsp::Decibels::value),
+                EnvelopeMode::Logarithmic => self.log_envelope_db,
+            };
+            gain_reduction_db_for_mode(
+                level_db,
+                f64::from(self.settings.threshold_db),
+                f64::from(self.settings.ratio),
+                f64::from(self.settings.knee_db),
+                self.settings.mode,
+            )
         };
-        let reduction_db = gain_reduction_db_for_mode(
-            level_db,
-            f64::from(self.settings.threshold_db),
-            f64::from(self.settings.ratio),
-            f64::from(self.settings.knee_db),
-            self.settings.mode,
-        );
         self.auto_release_env_db = hex_dsp::flush_quiet(
             self.auto_release_alpha * self.auto_release_env_db
                 + (1.0 - self.auto_release_alpha) * reduction_db.abs(),
@@ -1167,9 +1181,18 @@ impl CompressorRuntime {
             frame[1] = audio_right as f32;
             return;
         }
-        let gain = hex_dsp::Decibels::new(self.gain_db)
-            .and_then(hex_dsp::Decibels::linear_amplitude)
-            .map_or(0.0, hex_dsp::LinearAmplitude::value);
+        if audio_left.to_bits() == 0 && audio_right.to_bits() == 0 {
+            frame[0] = 0.0;
+            frame[1] = 0.0;
+            return;
+        }
+        let gain = if self.gain_db == 0.0 {
+            1.0
+        } else {
+            hex_dsp::Decibels::new(self.gain_db)
+                .and_then(hex_dsp::Decibels::linear_amplitude)
+                .map_or(0.0, hex_dsp::LinearAmplitude::value)
+        };
         if mix == 1.0 {
             // Preserve the original fully-wet operation order and rounding.
             frame[0] = (audio_left * gain) as f32;
@@ -1178,6 +1201,76 @@ impl CompressorRuntime {
             frame[0] = (audio_left * (1.0 - mix) + audio_left * gain * mix) as f32;
             frame[1] = (audio_right * (1.0 - mix) + audio_right * gain * mix) as f32;
         }
+    }
+
+    /// Bit-exact quiescent-silence fast path for `process_block` /
+    /// `process_bypassed_block` (where key == main). When all detector,
+    /// envelope, and gain-smoothing states sit at their exact IEEE-754 silent
+    /// fixed points and every input sample is exact `+0.0`, skip per-sample
+    /// `log10`/`powf` evaluation and apply the invariant meter update once.
+    fn try_process_quiescent_silence(&mut self, frames: &[StereoFrame], bypassed: bool) -> bool {
+        if frames.is_empty()
+            || self.lookahead_frames != 0
+            || self.settings.sidechain_eq_mode != SidechainEqMode::Off
+            || self.settings.auto_release
+            || self.energy != [0.0; 2]
+            || self.envelope != 0.0
+            || self.auto_release_env_db != 0.0
+            || self.reduction_db != 0.0
+            || !self.detector_ramp.is_settled()
+            || !self.mix_ramp.is_settled()
+        {
+            return false;
+        }
+        let log_coeff = if SILENCE_FLOOR_DB > self.log_envelope_db {
+            self.attack_alpha
+        } else {
+            self.release_alpha
+        };
+        let next_log = (log_coeff * self.log_envelope_db + (1.0 - log_coeff) * SILENCE_FLOOR_DB)
+            .clamp(SILENCE_FLOOR_DB, 60.0);
+        if next_log != self.log_envelope_db {
+            return false;
+        }
+        let level_db = match self.settings.envelope {
+            EnvelopeMode::Linear => SILENCE_FLOOR_DB,
+            EnvelopeMode::Logarithmic => self.log_envelope_db,
+        };
+        let reduction_db = gain_reduction_db_for_mode(
+            level_db,
+            f64::from(self.settings.threshold_db),
+            f64::from(self.settings.ratio),
+            f64::from(self.settings.knee_db),
+            self.settings.mode,
+        );
+        if reduction_db != 0.0 {
+            return false;
+        }
+        let target_gain_db = f64::from(self.settings.makeup_db) + auto_makeup_db(self.settings);
+        let next_gain_db = hex_dsp::flush_subnormal(
+            self.gain_alpha * self.gain_db + (1.0 - self.gain_alpha) * target_gain_db,
+        );
+        if next_gain_db != self.gain_db {
+            return false;
+        }
+        if !frames
+            .iter()
+            .all(|frame| (frame[0].to_bits() | frame[1].to_bits()) == 0)
+        {
+            return false;
+        }
+        if !bypassed {
+            let meter_detector = match self.settings.envelope {
+                EnvelopeMode::Linear => 0.0_f32,
+                EnvelopeMode::Logarithmic => hex_dsp::Decibels::new(self.log_envelope_db)
+                    .and_then(hex_dsp::Decibels::linear_amplitude)
+                    .map_or(0.0, |v| v.value() as f32),
+            };
+            let peak_reduction = self.meter.reduction_db[0].max(-self.reduction_db as f32);
+            self.meter.reduction_db = [peak_reduction; 2];
+            self.meter.post_input_peak = self.meter.post_input_peak.max(meter_detector);
+        }
+        true
     }
 }
 
@@ -1213,6 +1306,9 @@ impl NativeProcessorRuntime for CompressorRuntime {
         frames: &mut [StereoFrame],
         _resources: &dyn hex_lattice::DeviceResources,
     ) {
+        if self.try_process_quiescent_silence(frames, false) {
+            return;
+        }
         for frame in frames {
             self.process_frame(frame, *frame, false);
         }
@@ -1222,6 +1318,9 @@ impl NativeProcessorRuntime for CompressorRuntime {
         frames: &mut [StereoFrame],
         _resources: &dyn hex_lattice::DeviceResources,
     ) {
+        if self.try_process_quiescent_silence(frames, true) {
+            return;
+        }
         for frame in frames {
             self.process_frame(frame, *frame, true);
         }

@@ -572,6 +572,71 @@ impl ReverbRuntime {
             self.speculative.silence_limit =
                 silence_deadline_frames(self.rate, self.settings.get(p::DECAY));
         }
+        if !self.tail_controls_frozen && self.speculative.tank_ramp_remaining == 0 {
+            if !self.speculative.active
+                && self.speculative.previous == [0.0; 2]
+                && self.speculative.next == [0.0; 2]
+                && frames
+                    .iter()
+                    .all(|frame| (frame[0].to_bits() | frame[1].to_bits()) == 0)
+            {
+                return;
+            }
+            let freeze = self.speculative.v(p::FREEZE);
+            let cut = self.speculative.v(p::CUT);
+            let wet = self.speculative.v(p::DRY_WET) * 0.01;
+            let dry_gain = 1.0 - wet;
+            let factor_f32 = self.factor as f32;
+            let can_excite = freeze * cut < 1.0;
+            let can_retire = freeze == 0.0;
+            let default_output = AutomatedValues::default();
+            for frame in frames {
+                let dry = *frame;
+                let input = frame.map(|v| {
+                    if v.is_finite() {
+                        v.clamp(-16.0, 16.0)
+                    } else {
+                        0.0
+                    }
+                });
+                if input != [0.0; 2] && can_excite {
+                    self.speculative.active = true;
+                    self.speculative.silent_frames = 0;
+                } else if self.speculative.active && can_retire {
+                    self.speculative.silent_frames += 1;
+                    if self.speculative.silent_frames >= self.speculative.silence_limit {
+                        self.clear_speculative();
+                    }
+                }
+                if self.speculative.active {
+                    for (sum, v) in self.speculative.sum.iter_mut().zip(input) {
+                        *sum += v;
+                    }
+                    self.speculative.phase += 1;
+                    if self.speculative.phase == self.factor {
+                        self.speculative.phase = 0;
+                        let averaged = self.speculative.sum.map(|v| v / factor_f32);
+                        if self.inputs[0].filled {
+                            self.tank::<true>(averaged, default_output);
+                        } else {
+                            self.tank::<false>(averaged, default_output);
+                        }
+                        self.speculative.sum = [0.0; 2];
+                    }
+                }
+                if bypassed {
+                    *frame = dry;
+                } else {
+                    let fraction = (self.speculative.phase + 1) as f32 / factor_f32;
+                    for c in 0..2 {
+                        let room = self.speculative.previous[c]
+                            + fraction * (self.speculative.next[c] - self.speculative.previous[c]);
+                        frame[c] = (dry_gain * input[c] + wet * room).clamp(-16.0, 16.0);
+                    }
+                }
+            }
+            return;
+        }
         for frame in frames {
             let dry = *frame;
             if self.tail_controls_frozen {
