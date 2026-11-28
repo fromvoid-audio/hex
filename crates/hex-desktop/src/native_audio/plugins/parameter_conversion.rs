@@ -69,6 +69,7 @@ impl Plugins {
         control: &mut PublicationControl,
         query: PluginParameterConversionQuery,
     ) -> Result<(), String> {
+        self.release_accepted_commit(control, query.context);
         if self.parameter_conversion.is_some()
             || self.editor_holds(query.source)
             || self.restore.is_some()

@@ -118,7 +118,8 @@ impl Plugins {
                 .map_err(|error| error.to_string())?;
         }
         // The editor can see the exact callback ACK before the worker's next
-        // poll. Release the submitted fence before accepting a renewed query.
+        // poll. Release the submitted fence and any accepted playback commit
+        // override before accepting a renewed query.
         if self
             .restore
             .as_ref()
@@ -126,6 +127,7 @@ impl Plugins {
         {
             self.poll_restore(control, Some(query.context));
         }
+        self.release_accepted_commit(control, query.context);
         if self.parameters.is_some()
             || self.parameter_conversion.is_some()
             || self.restore.is_some()

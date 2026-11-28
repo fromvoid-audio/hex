@@ -577,6 +577,23 @@ mod tests {
         assert!(plugins.parameter_gesture.is_none());
         assert!(plugins.idle());
 
+        // Case 4: query_parameters polls and clears an accepted commit override
+        // before rejecting with "vst3 controller is busy · try again".
+        plugins.parameter_gesture = Some(make_gesture());
+        let query = hex_session::service::PluginParameterQuery {
+            context,
+            device: device_id,
+            output_identity: binding.root,
+            request_id: 9,
+            page_first: Some(0),
+        };
+        assert!(
+            plugins.query_parameters(control, query).is_ok(),
+            "query_parameters must release an accepted commit override before returning busy"
+        );
+        assert!(plugins.parameter_gesture.is_none());
+        assert!(plugins.parameters.is_some());
+
         drop(backend);
         output.publication.close();
     }
