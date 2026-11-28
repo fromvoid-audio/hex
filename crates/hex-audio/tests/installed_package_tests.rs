@@ -13,11 +13,27 @@ use hex_lattice_contract::{DeviceTypeId, NativeDeviceMetadata, ParameterId, Para
 use hex_storage::device_packages::{
     AdmissionPolicy, DevicePackageCatalog, InstallOutcome, sha256_hex,
 };
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 
 static SEQ: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Clone, Eq, Hash, PartialEq)]
+struct PackageBuildKey {
+    source: String,
+    type_id: String,
+    display: String,
+    kind: u32,
+    caps: u64,
+    token: String,
+}
+
+type CachedPackage = (Vec<u8>, Vec<u8>);
+
+static PACKAGE_CACHE: OnceLock<Mutex<HashMap<PackageBuildKey, CachedPackage>>> = OnceLock::new();
 
 struct TempDir(PathBuf);
 impl TempDir {
@@ -57,14 +73,28 @@ fn build_package(
     caps: u64,
     token: &str,
 ) -> PathBuf {
+    let archive = tmp.path().join(format!("{display}.hexdevice"));
+    let receipt = tmp.path().join(format!("{display}.receipt.json"));
+    let key = PackageBuildKey {
+        source: source.to_owned(),
+        type_id: type_id.to_owned(),
+        display: display.to_owned(),
+        kind,
+        caps,
+        token: token.to_owned(),
+    };
+    let cache = PACKAGE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Some((archive_bytes, receipt_bytes)) = cache.lock().unwrap().get(&key).cloned() {
+        std::fs::write(&archive, archive_bytes).unwrap();
+        std::fs::write(&receipt, receipt_bytes).unwrap();
+        return archive;
+    }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()
         .unwrap()
         .parent()
         .unwrap()
         .to_path_buf();
-    let archive = tmp.path().join(format!("{display}.hexdevice"));
-    let receipt = tmp.path().join(format!("{display}.receipt.json"));
     let out = Command::new("python3")
         .arg(root.join("scripts/build_device_package.py"))
         .arg("--source")
@@ -93,6 +123,13 @@ fn build_package(
         "builder failed: {}",
         String::from_utf8_lossy(&out.stderr)
     );
+    let archive_bytes = std::fs::read(&archive).unwrap();
+    let receipt_bytes = std::fs::read(&receipt).unwrap();
+    cache
+        .lock()
+        .unwrap()
+        .entry(key)
+        .or_insert((archive_bytes, receipt_bytes));
     archive
 }
 
