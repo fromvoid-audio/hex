@@ -253,7 +253,7 @@ impl InstrumentParameterRuntime for Runtime {
             let (source, target) =
                 modulation_edge(descriptor.id).ok_or(Error::InvalidParameterAutomation)?;
             *slot = Some(ParameterValue::Float(
-                self.effective.routing.modulation[source][target] as f32,
+                self.effective.routing.modulation_weight(source, target) as f32,
             ));
         }
         for (slot, control) in carriers.iter_mut().zip(self.controls) {
@@ -284,7 +284,7 @@ impl InstrumentParameterRuntime for Runtime {
         // value that would introduce an edge beyond the prepared topology.
         for &id in values.parameter_ids() {
             if let Some((source, target)) = modulation_edge(id)
-                && self.config.full.routing.modulation[source][target] == 0.0
+                && self.config.full.routing.modulation_weight(source, target) == 0.0
                 && (0..frames).any(|offset| {
                     values
                         .value_at(id, offset)

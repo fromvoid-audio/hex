@@ -153,9 +153,9 @@ impl Factory {
                         modulation_semantics(route.descriptor().id) == Some(route.semantics())
                     })
                     .ok_or(DeviceContractError::UnsupportedProcessingClass)?;
-                let mut routing = self.config.full.routing;
-                routing.carriers = [0.0; 4];
-                routing.carriers[index] = 1.0;
+                let mut carriers = [0.0; 4];
+                carriers[index] = 1.0;
+                let routing = self.config.full.routing.with_carriers(carriers);
                 let required = audible_operator_ancestors(&[1.0; 4], &routing);
                 Ok(PressureRoute {
                     index,
@@ -202,14 +202,8 @@ impl Factory {
         }
         let base = PreparedFmConfiguration::new(oscillators, routing);
         // Keep original levels for operators that a later carrier can reveal.
-        let mut full = PreparedFmConfiguration::new(
-            oscillators,
-            super::super::Routing {
-                carriers: [1.0; 4],
-                ..routing
-            },
-        );
-        full.routing.carriers = routing.carriers;
+        let mut full = PreparedFmConfiguration::new(oscillators, routing.with_carriers([1.0; 4]));
+        full.routing.set_carriers(routing.carriers);
         let frames = |seconds: f64| (seconds * f64::from(sample_rate)).round() as u64;
         let mut identity = [0; PAYLOAD_BYTES];
         identity.copy_from_slice(state.payload());
@@ -263,9 +257,9 @@ impl Config {
         &self,
         id: ParameterId,
     ) -> Option<hex_lattice_contract::ParameterSemantics> {
-        if modulation_edge(id)
-            .is_some_and(|(source, target)| self.full.routing.modulation[source][target] == 0.0)
-        {
+        if modulation_edge(id).is_some_and(|(source, target)| {
+            self.full.routing.modulation_weight(source, target) == 0.0
+        }) {
             return None;
         }
         modulation_semantics(id)

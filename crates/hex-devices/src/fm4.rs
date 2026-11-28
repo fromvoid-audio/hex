@@ -57,11 +57,17 @@ impl Oscillator {
 /// Validated directed graph: `modulation[source][target]`, plus output weights.
 /// Cross-modulation edges form a DAG and may use any oscillator order. The
 /// separate Operator feedback voice handles self-feedback outside this matrix.
+///
+/// Internally stores row-major incoming modulation weights (`incoming[target][source]`),
+/// compact topological indices (`order`), and active modulator/carrier bitmasks so
+/// per-sample evaluation visits only nonzero edges in ascending source order.
 #[derive(Debug, Clone, Copy)]
 pub struct Routing {
-    modulation: [[f64; OPERATORS]; OPERATORS],
+    incoming: [[f64; OPERATORS]; OPERATORS],
     carriers: [f64; OPERATORS],
-    order: [usize; OPERATORS],
+    order: [u8; OPERATORS],
+    mod_mask: [u8; OPERATORS],
+    carrier_mask: u8,
 }
 
 impl Routing {
@@ -81,7 +87,7 @@ impl Routing {
                 "fm routing coefficients are outside their finite domain",
             ));
         }
-        let mut order = [0; OPERATORS];
+        let mut order = [0u8; OPERATORS];
         let mut visited = [false; OPERATORS];
         for slot in &mut order {
             let Some(target) = (0..OPERATORS).find(|&target| {
@@ -94,13 +100,132 @@ impl Routing {
                 ));
             };
             visited[target] = true;
-            *slot = target;
+            *slot = target as u8;
         }
+        let mut incoming = [[0.0; OPERATORS]; OPERATORS];
+        let mut mod_mask = [0u8; OPERATORS];
+        for target in 0..OPERATORS {
+            let mut mask = 0u8;
+            for (source, row) in modulation.iter().enumerate() {
+                let weight = row[target];
+                incoming[target][source] = weight;
+                if weight != 0.0 {
+                    mask |= 1u8 << source;
+                }
+            }
+            mod_mask[target] = mask;
+        }
+        let carrier_mask = Self::compute_carrier_mask(carriers);
         Ok(Self {
-            modulation,
+            incoming,
             carriers,
             order,
+            mod_mask,
+            carrier_mask,
         })
+    }
+
+    #[inline]
+    fn compute_carrier_mask(carriers: [f64; OPERATORS]) -> u8 {
+        let mut mask = 0u8;
+        for (index, weight) in carriers.into_iter().enumerate() {
+            if weight != 0.0 {
+                mask |= 1u8 << index;
+            }
+        }
+        mask
+    }
+
+    #[inline(always)]
+    pub(super) fn order(&self) -> [u8; OPERATORS] {
+        self.order
+    }
+
+    #[inline(always)]
+    pub(super) fn modulation_weight(&self, source: usize, target: usize) -> f64 {
+        self.incoming[target][source]
+    }
+
+    #[inline]
+    pub(super) fn set_modulation_weight(&mut self, source: usize, target: usize, value: f64) {
+        self.incoming[target][source] = value;
+        if value != 0.0 {
+            self.mod_mask[target] |= 1u8 << source;
+        } else {
+            self.mod_mask[target] &= !(1u8 << source);
+        }
+    }
+
+    #[inline]
+    pub(super) fn copy_modulation_from(&mut self, other: &Self) {
+        self.incoming = other.incoming;
+        self.mod_mask = other.mod_mask;
+    }
+
+    #[inline]
+    pub(super) fn same_modulation_and_order(&self, other: &Self) -> bool {
+        self.incoming == other.incoming && self.order == other.order
+    }
+
+    #[inline]
+    pub(super) fn has_modulation(&self) -> bool {
+        self.mod_mask != [0; OPERATORS]
+    }
+
+    #[inline]
+    pub(super) fn set_carriers(&mut self, carriers: [f64; OPERATORS]) {
+        self.carriers = carriers;
+        self.carrier_mask = Self::compute_carrier_mask(carriers);
+    }
+
+    #[inline]
+    pub(super) fn set_carrier(&mut self, index: usize, value: f64) {
+        self.carriers[index] = value;
+        if value != 0.0 {
+            self.carrier_mask |= 1u8 << index;
+        } else {
+            self.carrier_mask &= !(1u8 << index);
+        }
+    }
+
+    #[inline]
+    pub(super) fn with_carriers(mut self, carriers: [f64; OPERATORS]) -> Self {
+        self.set_carriers(carriers);
+        self
+    }
+
+    /// Sum incoming modulation signals for `target` in exact ascending source order,
+    /// skipping zero weights via the precomputed bitmask.
+    #[inline(always)]
+    pub(super) fn modulation_sum(&self, target: usize, signals: &[f64; OPERATORS]) -> f64 {
+        let mut mask = self.mod_mask[target];
+        if mask == 0 {
+            return 0.0;
+        }
+        let weights = &self.incoming[target];
+        let mut sum = 0.0;
+        while mask != 0 {
+            let source = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            sum += signals[source] * weights[source];
+        }
+        sum
+    }
+
+    /// Sum active carrier signals in exact ascending operator order.
+    #[inline(always)]
+    pub(super) fn carrier_sum(&self, signals: &[f64; OPERATORS]) -> f64 {
+        let mut mask = self.carrier_mask;
+        if mask == 0 {
+            return 0.0;
+        }
+        let mut sum = 0.0;
+        while mask != 0 {
+            let index = mask.trailing_zeros() as usize;
+            mask &= mask - 1;
+            sum += signals[index] * self.carriers[index];
+        }
+        sum
     }
 }
 
@@ -322,22 +447,21 @@ impl PreparedFmConfiguration {
         feedback_turns: [f64; OPERATORS],
     ) -> (f64, [f64; OPERATORS]) {
         let mut signals = [0.0; OPERATORS];
-        for &target in &self.routing.order {
+        for target_u8 in self.routing.order {
+            let target = usize::from(target_u8);
             if self.levels[target] == 0.0 {
                 continue;
             }
-            let mut modulation: f64 = signals
-                .iter()
-                .enumerate()
-                .map(|(source, signal)| signal * self.routing.modulation[source][target])
-                .sum();
+            let mut modulation = self.routing.modulation_sum(target, &signals);
             if feedback_turns[target] != 0.0 {
                 modulation += feedback_turns[target];
             }
-            let phase = steps[target]
+            let mut phase = steps[target]
                 .wrapping_mul(age_frames)
-                .wrapping_add(self.phases[target])
-                .wrapping_add(phase_from_turns(modulation));
+                .wrapping_add(self.phases[target]);
+            if modulation != 0.0 {
+                phase = phase.wrapping_add(phase_from_turns(modulation));
+            }
             let signal = f64::from(table.sample_phase(phase)) * self.levels[target];
             signals[target] = if SHAPE_OPERATORS {
                 signal * operator_amplitudes[target]
@@ -345,11 +469,7 @@ impl PreparedFmConfiguration {
                 signal
             };
         }
-        let output = signals
-            .iter()
-            .zip(self.routing.carriers)
-            .map(|(signal, weight)| signal * weight)
-            .sum();
+        let output = self.routing.carrier_sum(&signals);
         (output, signals)
     }
 
@@ -387,22 +507,21 @@ impl PreparedFmConfiguration {
         let (age_frames, steps) = phase_data;
         let (waveforms, harmonic_caps) = waveform_data;
         let mut signals = [0.0; OPERATORS];
-        for &target in &self.routing.order {
+        for target_u8 in self.routing.order {
+            let target = usize::from(target_u8);
             if self.levels[target] == 0.0 {
                 continue;
             }
-            let mut modulation: f64 = signals
-                .iter()
-                .enumerate()
-                .map(|(source, signal)| signal * self.routing.modulation[source][target])
-                .sum();
+            let mut modulation = self.routing.modulation_sum(target, &signals);
             if feedback_turns[target] != 0.0 {
                 modulation += feedback_turns[target];
             }
-            let phase = steps[target]
+            let mut phase = steps[target]
                 .wrapping_mul(age_frames)
-                .wrapping_add(self.phases[target])
-                .wrapping_add(phase_from_turns(modulation));
+                .wrapping_add(self.phases[target]);
+            if modulation != 0.0 {
+                phase = phase.wrapping_add(phase_from_turns(modulation));
+            }
             let oscillator = match waveforms[target] {
                 OperatorWaveform::Sine => sine_table.sample_phase(phase),
                 waveform => waveform_bank.sample_frame(
@@ -416,11 +535,7 @@ impl PreparedFmConfiguration {
             let signal = f64::from(oscillator) * self.levels[target];
             signals[target] = signal * operator_amplitudes[target];
         }
-        let output = signals
-            .iter()
-            .zip(self.routing.carriers)
-            .map(|(signal, weight)| signal * weight)
-            .sum();
+        let output = self.routing.carrier_sum(&signals);
         (output, signals)
     }
 }
@@ -510,8 +625,12 @@ impl PreparedFm4 {
         }
         for source in 0..OPERATORS {
             for target in 0..OPERATORS {
-                payload[12 + source * OPERATORS + target] =
-                    self.core.configuration.routing.modulation[source][target].to_bits();
+                payload[12 + source * OPERATORS + target] = self
+                    .core
+                    .configuration
+                    .routing
+                    .modulation_weight(source, target)
+                    .to_bits();
             }
         }
         for (target, carrier) in payload[28..32]
@@ -528,7 +647,7 @@ impl PreparedFm4 {
             .into_iter()
             .enumerate()
         {
-            payload[32] |= (order as u64) << (slot * 8);
+            payload[32] |= u64::from(order) << (slot * 8);
         }
         // Words33..37 are per-occurrence phase offsets, initially zero.
         payload[37] = self.envelope.attack;
@@ -557,12 +676,13 @@ fn audible_operator_ancestors(levels: &[f64; OPERATORS], routing: &Routing) -> [
     let mut audible = std::array::from_fn(|operator| {
         routing.carriers[operator] != 0.0 && levels[operator] != 0.0
     });
-    for &target in routing.order.iter().rev() {
+    for &target_u8 in routing.order.iter().rev() {
+        let target = usize::from(target_u8);
         if !audible[target] {
             continue;
         }
         for source in 0..OPERATORS {
-            if levels[source] != 0.0 && routing.modulation[source][target] != 0.0 {
+            if levels[source] != 0.0 && routing.modulation_weight(source, target) != 0.0 {
                 audible[source] = true;
             }
         }
@@ -653,11 +773,13 @@ fn sample_fm4_note(
                 signal * f64::from_bits(payload[12 + source * OPERATORS + target])
             })
             .sum();
-        let phase = payload[target]
+        let mut phase = payload[target]
             .wrapping_mul(age_frames)
             .wrapping_add(payload[4 + target])
-            .wrapping_add(payload[33 + target])
-            .wrapping_add(phase_from_turns(modulation));
+            .wrapping_add(payload[33 + target]);
+        if modulation != 0.0 {
+            phase = phase.wrapping_add(phase_from_turns(modulation));
+        }
         signals[target] = f64::from(table.sample_phase(phase)) * level;
     }
     let output: f64 = signals

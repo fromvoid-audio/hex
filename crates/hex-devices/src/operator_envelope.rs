@@ -347,12 +347,13 @@ impl PreparedOperatorEnvelope {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PreparedOperatorEnvelopes {
     envelopes: [PreparedOperatorEnvelope; OPERATOR_ENVELOPES],
+    uniform: bool,
 }
 
 impl PreparedOperatorEnvelopes {
-    pub(crate) fn is_uniform(&self) -> bool {
-        let first = &self.envelopes[0];
-        self.envelopes[1..].iter().all(|e| {
+    fn compute_uniform(envelopes: &[PreparedOperatorEnvelope; OPERATOR_ENVELOPES]) -> bool {
+        let first = &envelopes[0];
+        envelopes[1..].iter().all(|e| {
             [
                 e.initial,
                 e.peak,
@@ -375,7 +376,13 @@ impl PreparedOperatorEnvelopes {
         })
     }
 
+    #[inline]
+    pub(crate) fn is_uniform(&self) -> bool {
+        self.uniform
+    }
+
     // Callers must establish is_uniform() for this immutable bank.
+    #[inline]
     pub(crate) fn uniform_levels(&self, age: u64, gate: u64) -> [f64; 4] {
         [self.envelopes[0].level(age, gate); 4]
     }
@@ -385,18 +392,21 @@ impl PreparedOperatorEnvelopes {
         envelopes: [OperatorEnvelope; OPERATOR_ENVELOPES],
     ) -> Result<Self, Invalid> {
         let [a, b, c, d] = envelopes;
-        Ok(Self {
-            envelopes: [
-                a.prepare(sample_rate)?,
-                b.prepare(sample_rate)?,
-                c.prepare(sample_rate)?,
-                d.prepare(sample_rate)?,
-            ],
-        })
+        let envelopes = [
+            a.prepare(sample_rate)?,
+            b.prepare(sample_rate)?,
+            c.prepare(sample_rate)?,
+            d.prepare(sample_rate)?,
+        ];
+        let uniform = Self::compute_uniform(&envelopes);
+        Ok(Self { envelopes, uniform })
     }
 
     #[inline]
     pub fn levels(&self, age_frames: u64, gate_frames: u64) -> [f64; OPERATOR_ENVELOPES] {
+        if self.uniform {
+            return [self.envelopes[0].level(age_frames, gate_frames); OPERATOR_ENVELOPES];
+        }
         let [a, b, c, d] = &self.envelopes;
         [
             a.level(age_frames, gate_frames),

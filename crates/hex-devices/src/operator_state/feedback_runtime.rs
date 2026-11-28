@@ -946,13 +946,13 @@ mod tests {
         let factory = factory(0.4);
         let declared = factory.declared_twin_bytes();
         assert_eq!(declared, size_of::<OperatorFeedbackRuntime>());
-        assert_eq!(declared, 4_072, "actual twin storage {declared}");
+        assert_eq!(declared, 4_064, "actual twin storage {declared}");
         assert!(
             2 * declared <= 8_192,
             "paired runtime storage {}",
             2 * declared
         );
-        assert_eq!(2 * declared, 8_144, "actual paired runtime storage");
+        assert_eq!(2 * declared, 8_128, "actual paired runtime storage");
         let pair = NativeInstrumentRuntimePair::new(
             &factory,
             NativeInstrumentRuntimeLimits {
@@ -963,7 +963,7 @@ mod tests {
             },
         )
         .expect("actual prepared pair remains within the fixed ceiling");
-        assert_eq!(pair.fixed_storage_pair_bytes(), Some(8_144));
+        assert_eq!(pair.fixed_storage_pair_bytes(), Some(8_128));
         let runtime = factory.create_runtime();
         let mut events = Vec::with_capacity(17);
         for occurrence_id in 1..=17 {
