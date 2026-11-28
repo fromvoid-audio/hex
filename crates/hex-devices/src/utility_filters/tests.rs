@@ -128,24 +128,34 @@ fn arbitrary_block_boundaries_and_reset_are_deterministic() {
             [left + 0.1, (frame as f32 * 0.09).cos() - 0.2]
         })
         .collect();
-    let config = prepared(true, true, false);
-    let mut scalar = UtilityFilterProcessor::new(config);
-    let expected: Vec<_> = original
-        .iter()
-        .map(|frame| scalar.process_frame(*frame))
-        .collect();
-    for chunk_size in [1, 7, 128, 257, 1_031] {
-        let mut actual = original.clone();
-        let mut processor = UtilityFilterProcessor::new(config);
-        processor.process_block(&mut []);
-        for chunk in actual.chunks_mut(chunk_size) {
-            processor.process_block(chunk);
+    for (dc, bass, audition, muted) in [
+        (false, false, false, false),
+        (true, false, false, false),
+        (false, true, false, false),
+        (false, true, true, false),
+        (true, true, false, false),
+        (true, true, true, false),
+        (true, true, false, true),
+    ] {
+        let config = prepared(dc, bass, audition).with_output_mute(muted);
+        let mut scalar = UtilityFilterProcessor::new(config);
+        let expected: Vec<_> = original
+            .iter()
+            .map(|frame| scalar.process_frame(*frame))
+            .collect();
+        for chunk_size in [1, 7, 128, 257, 1_031] {
+            let mut actual = original.clone();
+            let mut processor = UtilityFilterProcessor::new(config);
+            processor.process_block(&mut []);
+            for chunk in actual.chunks_mut(chunk_size) {
+                processor.process_block(chunk);
+            }
+            assert_eq!(actual, expected, "mode {dc}/{bass}/{audition}/{muted}");
+            processor.reset();
+            let mut reset = original.clone();
+            processor.process_block(&mut reset);
+            assert_eq!(reset, expected, "reset {dc}/{bass}/{audition}/{muted}");
         }
-        assert_eq!(actual, expected);
-        processor.reset();
-        let mut reset = original.clone();
-        processor.process_block(&mut reset);
-        assert_eq!(reset, expected);
     }
 }
 
