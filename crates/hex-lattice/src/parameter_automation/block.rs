@@ -354,6 +354,14 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
             } = lane.source
         {
             let value = constant.provider();
+            if self
+                .clock
+                .and_then(|c| c.arrangement_beat_range(0, valid_len))
+                .is_some()
+            {
+                output[..valid_len].fill(value);
+                return Ok(());
+            }
             for (offset, slot) in output[..valid_len].iter_mut().enumerate() {
                 *slot = if self
                     .clock
@@ -367,33 +375,182 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
             }
             return Ok(());
         }
-        let mut normalized = [None; 64];
-        let mut start = 0;
-        while start < valid_len {
-            let chunk_len = (valid_len - start).min(normalized.len());
-            if start == 0 && valid_len <= normalized.len() {
-                self.fill_normalized_slice(parameter, &mut normalized[..chunk_len]);
-                for (offset, slot) in output[..chunk_len].iter_mut().enumerate() {
-                    *slot = normalized[offset]
-                        .and_then(|n| lane.mapping.value(n).ok())
-                        .and_then(CanonicalValue::provider);
-                }
-            } else {
-                for (offset, slot) in output.iter_mut().enumerate().skip(start).take(chunk_len) {
-                    *slot = self
-                        .external_value(index, target, offset)
-                        .or_else(|| {
-                            self.value_at_beat(
-                                index,
-                                self.clock?.arrangement_beat_at_offset(offset)?,
-                            )
-                        })
-                        .and_then(CanonicalValue::provider);
-                }
+        let has_touch = !lane.touch.is_empty();
+        let curve_points = match &lane.source {
+            PreparedLaneSource::Curve { points, constant } => {
+                Some((self.program.points.get(points.clone()), *constant))
             }
-            start += chunk_len;
+            PreparedLaneSource::BaseFallback => None,
+        };
+        let mut cursor = 0usize;
+        let mut last_beat: Option<u64> = None;
+        let discrete = lane.mapping.discrete();
+        for (offset, slot) in output[..valid_len].iter_mut().enumerate() {
+            if has_external && let Some(val) = self.external_value(index, target, offset) {
+                *slot = val.provider();
+                continue;
+            }
+            let Some(beat) = self
+                .clock
+                .and_then(|c| c.arrangement_beat_at_offset(offset))
+            else {
+                *slot = None;
+                continue;
+            };
+            if has_touch {
+                *slot = self
+                    .value_at_beat(index, beat)
+                    .and_then(CanonicalValue::provider);
+                continue;
+            }
+            let Some((Some(points), constant)) = curve_points else {
+                *slot = None;
+                continue;
+            };
+            if let Some(value) = constant {
+                *slot = value.provider();
+                continue;
+            }
+            let next = if last_beat.is_some_and(|prev| beat >= prev) {
+                while cursor < points.len() && points[cursor].point.beat_raw <= beat {
+                    cursor += 1;
+                }
+                cursor
+            } else {
+                cursor = points.partition_point(|p| p.point.beat_raw <= beat);
+                cursor
+            };
+            last_beat = Some(beat);
+            if next == 0 {
+                *slot = points.first().and_then(|p| p.canonical.provider());
+                continue;
+            }
+            let left = &points[next - 1];
+            *slot = match points.get(next) {
+                Some(right) if !left.point.step && !discrete && beat != left.point.beat_raw => {
+                    let span = right.point.beat_raw.saturating_sub(left.point.beat_raw);
+                    if span == 0 {
+                        left.canonical.provider()
+                    } else {
+                        let elapsed = beat.saturating_sub(left.point.beat_raw);
+                        let shaped = curve_shape(
+                            elapsed as f64 / span as f64,
+                            left.point.curve_tension_millis,
+                        );
+                        let normalized = (f64::from(left.point.normalized)
+                            + (f64::from(right.point.normalized)
+                                - f64::from(left.point.normalized))
+                                * shaped) as f32;
+                        lane.mapping
+                            .value(normalized)
+                            .ok()
+                            .and_then(CanonicalValue::provider)
+                    }
+                }
+                _ => left.canonical.provider(),
+            };
         }
         Ok(())
+    }
+    fn constant_block_values(
+        &self,
+        frames: usize,
+        output: &mut [Option<ParameterValue>],
+    ) -> Result<bool, Error> {
+        if output.len() != self.program.ids.len() {
+            return Err(Error::InvalidParameterValue);
+        }
+        if frames == 0 || frames > self.frames || self.external.is_some() {
+            return Ok(false);
+        }
+        let Some(clock) = self.clock else {
+            for (index, slot) in output.iter_mut().enumerate() {
+                *slot = if self.program.input_target
+                    == Some(DeviceAutomationTarget::Parameter(self.program.ids[index]))
+                    && self.input.is_some()
+                {
+                    self.input.and_then(CanonicalValue::provider)
+                } else {
+                    None
+                };
+            }
+            return Ok(true);
+        };
+        let Some((min_beat, max_beat)) = clock.arrangement_beat_range(0, frames) else {
+            return Ok(false);
+        };
+        for (index, slot) in output.iter_mut().enumerate() {
+            if self.program.input_target
+                == Some(DeviceAutomationTarget::Parameter(self.program.ids[index]))
+                && self.input.is_some()
+            {
+                *slot = self.input.and_then(CanonicalValue::provider);
+                continue;
+            }
+            let Some(lane) = self.program.lanes.get(index) else {
+                return Ok(false);
+            };
+            if !lane.touch.is_empty() {
+                let Some(spans) = self.program.touch.get(lane.touch.clone()) else {
+                    return Ok(false);
+                };
+                if min_beat == max_beat {
+                    *slot = self
+                        .value_at_beat(index, min_beat)
+                        .and_then(CanonicalValue::provider);
+                    continue;
+                }
+                let pos = spans.partition_point(|span| span.end_beat <= min_beat);
+                if spans
+                    .get(pos)
+                    .is_some_and(|span| span.start_beat <= max_beat)
+                {
+                    return Ok(false);
+                }
+            }
+            match &lane.source {
+                PreparedLaneSource::BaseFallback => *slot = None,
+                PreparedLaneSource::Curve {
+                    constant: Some(value),
+                    ..
+                } => *slot = value.provider(),
+                PreparedLaneSource::Curve {
+                    points,
+                    constant: None,
+                } => {
+                    if min_beat == max_beat {
+                        *slot = self
+                            .value_at_beat(index, min_beat)
+                            .and_then(CanonicalValue::provider);
+                        continue;
+                    }
+                    let Some(points) = self.program.points.get(points.clone()) else {
+                        return Ok(false);
+                    };
+                    let next_min = points.partition_point(|p| p.point.beat_raw <= min_beat);
+                    let next_max = points.partition_point(|p| p.point.beat_raw <= max_beat);
+                    if next_min != next_max {
+                        return Ok(false);
+                    }
+                    if next_min == 0 {
+                        *slot = points.first().and_then(|p| p.canonical.provider());
+                    } else {
+                        let left = &points[next_min - 1];
+                        match points.get(next_min) {
+                            Some(right)
+                                if !left.point.step
+                                    && !lane.mapping.discrete()
+                                    && left.point.normalized != right.point.normalized =>
+                            {
+                                return Ok(false);
+                            }
+                            _ => *slot = left.canonical.provider(),
+                        }
+                    }
+                }
+            }
+        }
+        Ok(true)
     }
     fn values_at(&self, offset: usize, output: &mut [Option<ParameterValue>]) -> Result<(), Error> {
         if output.len() != self.program.ids.len() || offset >= self.frames {
@@ -402,20 +559,39 @@ impl NativeParameterAutomation for ParameterAutomationBlock<'_> {
         let beat = self
             .clock
             .and_then(|clock| clock.arrangement_beat_at_offset(offset));
+        let has_input = self.input.is_some();
+        let has_external = self.external.is_some();
+        if !has_input && !has_external {
+            let Some(beat) = beat else {
+                output.fill(None);
+                return Ok(());
+            };
+            for (index, slot) in output.iter_mut().enumerate() {
+                *slot = self
+                    .value_at_beat(index, beat)
+                    .and_then(CanonicalValue::provider);
+            }
+            return Ok(());
+        }
         for (index, slot) in output.iter_mut().enumerate() {
-            *slot = if self.program.input_target
-                == Some(DeviceAutomationTarget::Parameter(self.program.ids[index]))
-                && self.input.is_some()
+            *slot = if has_input
+                && self.program.input_target
+                    == Some(DeviceAutomationTarget::Parameter(self.program.ids[index]))
             {
                 self.input.and_then(CanonicalValue::provider)
             } else {
-                self.external_value(
-                    index,
-                    DeviceAutomationTarget::Parameter(self.program.ids[index]),
-                    offset,
-                )
-                .or_else(|| beat.and_then(|beat| self.value_at_beat(index, beat)))
-                .and_then(CanonicalValue::provider)
+                let external = if has_external {
+                    self.external_value(
+                        index,
+                        DeviceAutomationTarget::Parameter(self.program.ids[index]),
+                        offset,
+                    )
+                } else {
+                    None
+                };
+                external
+                    .or_else(|| beat.and_then(|beat| self.value_at_beat(index, beat)))
+                    .and_then(CanonicalValue::provider)
             };
         }
         Ok(())
