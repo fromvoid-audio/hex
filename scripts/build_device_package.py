@@ -14,6 +14,7 @@ packages use an explicitly isolated `reviewed_development_test` provenance tier.
 from __future__ import annotations
 
 import argparse
+import functools
 import hashlib
 import json
 import platform
@@ -45,6 +46,7 @@ def host_target() -> tuple[str, str]:
     return os_name, arch_map.get(machine, machine)
 
 
+@functools.lru_cache(maxsize=16)
 def compiler_identity(cc: str) -> str:
     out = subprocess.check_output([cc, "--version"], text=True, stderr=subprocess.STDOUT)
     return out.splitlines()[0].strip() if out else cc

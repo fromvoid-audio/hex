@@ -10,7 +10,9 @@ as any third-party package, emitting deterministic `.hexdevice` archives, receip
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -160,12 +162,15 @@ def build_factory_library(
     auth_token: str,
     publisher_id: str = "hex.factory",
     cc: str = "clang",
+    max_workers: int | None = None,
 ) -> dict[str, Any]:
     out_dir.mkdir(parents=True, exist_ok=True)
     receipts_dir = out_dir / "receipts"
     receipts_dir.mkdir(parents=True, exist_ok=True)
-    entries: list[dict[str, Any]] = []
-    for spec in FACTORY_DEVICES:
+    # Prime compiler_identity once on the main thread before parallel workers invoke clang.
+    pkg_builder.compiler_identity(cc)
+
+    def build_one(spec: dict[str, Any]) -> dict[str, Any]:
         archive_path = out_dir / spec["filename"]
         receipt_path = receipts_dir / f"{spec['type_id']}.receipt.json"
         receipt = pkg_builder.build_package(
@@ -186,16 +191,25 @@ def build_factory_library(
             out_receipt=receipt_path,
             cc=cc,
         )
-        entries.append(
-            {
-                "type_id": spec["type_id"],
-                "display_name": spec["display_name"],
-                "device_kind": spec["device_kind"],
-                "filename": spec["filename"],
-                "version": f"{version[0]}.{version[1]}.{version[2]}",
-                "package_sha256": receipt["archive_sha256"],
-            }
-        )
+        return {
+            "type_id": spec["type_id"],
+            "display_name": spec["display_name"],
+            "device_kind": spec["device_kind"],
+            "filename": spec["filename"],
+            "version": f"{version[0]}.{version[1]}.{version[2]}",
+            "package_sha256": receipt["archive_sha256"],
+        }
+
+    worker_count = (
+        max(1, max_workers)
+        if max_workers is not None
+        else min(len(FACTORY_DEVICES), os.cpu_count() or 4)
+    )
+    if worker_count == 1:
+        entries = [build_one(spec) for spec in FACTORY_DEVICES]
+    else:
+        with ThreadPoolExecutor(max_workers=worker_count) as pool:
+            entries = list(pool.map(build_one, FACTORY_DEVICES))
     index = {
         "schema_version": 1,
         "publisher_id": publisher_id,
