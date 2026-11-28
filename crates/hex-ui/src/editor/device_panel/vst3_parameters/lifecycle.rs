@@ -27,11 +27,16 @@ pub(in crate::editor) fn record_refresh_failure(panel: &mut Panel, error: String
         panel.cache_error = None;
         panel.retry_count = 0;
         panel.next_query_at = Instant::now();
-    } else if error != "vst3 controller is busy · try again" {
+    } else if error == "vst3 controller is busy · try again" {
+        // When the panel is stale (`source == None`, e.g. right after a
+        // playback commit whose audio-quantum hold is still clearing), retry
+        // promptly instead of leaving controls locked for `PAGE_REFRESH_INTERVAL`.
+        if panel.source.is_none() {
+            panel.next_query_at = Instant::now() + Duration::from_millis(10);
+        }
+    } else {
         record_error(panel, error);
     }
-    // A controller operation owns the mailbox briefly. Keep the last
-    // presentation and retry at the normal page cadence.
 }
 
 pub(in crate::editor) fn record_error(panel: &mut Panel, error: String) {
