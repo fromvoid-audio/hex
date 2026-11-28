@@ -6,6 +6,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import build_device_package as builder  # noqa: E402
+import build_factory_library as factory_builder  # noqa: E402
 
 
 class DevicePackageBuilderTests(unittest.TestCase):
@@ -80,6 +81,28 @@ class DevicePackageBuilderTests(unittest.TestCase):
                     out_receipt=out_dir / "bad.receipt.json",
                     expected_sdk_header_sha256="0" * 64,
                 )
+
+    def test_factory_library_parallel_build_preserves_order_and_caches_compiler_identity(self) -> None:
+        builder.compiler_identity.cache_clear()
+        with tempfile.TemporaryDirectory() as td:
+            out_dir = Path(td) / "factory"
+            index = factory_builder.build_factory_library(
+                out_dir=out_dir,
+                version=(1, 0, 0),
+                auth_token="reviewed-test-fixture-token-v1",
+            )
+            self.assertEqual(index["factory_count"], len(factory_builder.FACTORY_DEVICES))
+            self.assertEqual(
+                [entry["type_id"] for entry in index["packages"]],
+                [spec["type_id"] for spec in factory_builder.FACTORY_DEVICES],
+            )
+            for entry in index["packages"]:
+                archive = out_dir / entry["filename"]
+                self.assertTrue(archive.is_file(), f"missing archive {archive}")
+                self.assertTrue(archive.read_bytes().startswith(builder.ARCHIVE_MAGIC))
+            info = builder.compiler_identity.cache_info()
+            self.assertEqual(info.misses, 1)
+            self.assertGreaterEqual(info.hits, len(factory_builder.FACTORY_DEVICES))
 
 
 if __name__ == "__main__":
