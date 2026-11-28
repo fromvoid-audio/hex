@@ -200,6 +200,29 @@ impl Project {
         }
         Ok(())
     }
+
+    /// Incremental validation against a previously validated `before` project.
+    /// When sample rate, assets, track count, and identity monotonicity hold
+    /// and every modified CoW track carries zero retained audio roots, all
+    /// remaining retained roots live on `Arc::ptr_eq`-identical tracks that
+    /// were already validated in `before`.
+    pub(crate) fn validate_changed_retained_audio_roots(
+        &self,
+        before: &Self,
+    ) -> Result<(), Invalid> {
+        let unchanged_context = self.sample_rate() == before.sample_rate()
+            && self.next_identity() >= before.next_identity()
+            && self.tracks.len() == before.tracks.len()
+            && self.assets == before.assets;
+        if unchanged_context
+            && self.tracks.iter().zip(&before.tracks).all(|(after, old)| {
+                after.ptr_eq(old) || after.clips().iter().all(|c| !c.has_retained_audio_roots())
+            })
+        {
+            return Ok(());
+        }
+        self.validate_retained_audio_roots()
+    }
 }
 
 #[cfg(test)]

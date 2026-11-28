@@ -457,6 +457,22 @@ impl crate::Project {
         }
         Ok(())
     }
+
+    /// Skip full MIDI clip-volume traversal when Console cells and all tracks'
+    /// MIDI clips are identical to a previously validated `before` project.
+    pub(crate) fn validate_changed_midi_volumes(&self, before: &Self) -> Result<(), Invalid> {
+        if self.session == before.session
+            && self.tracks.len() == before.tracks.len()
+            && self
+                .tracks
+                .iter()
+                .zip(&before.tracks)
+                .all(|(after, old)| after.ptr_eq(old) || after.midi_clips() == old.midi_clips())
+        {
+            return Ok(());
+        }
+        self.validate_midi_volumes()
+    }
     pub(crate) fn replace_midi_clip_volume(
         &mut self,
         clip: crate::ClipId,
