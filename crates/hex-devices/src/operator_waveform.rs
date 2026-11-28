@@ -284,107 +284,255 @@ fn noise(counter: u64, stream: u64) -> f32 {
     word ^= word >> 31;
     ((word >> 40) as f32 / 16_777_215.0) * 2.0 - 1.0
 }
+struct Fft2048 {
+    cos: Box<[f64]>,
+    sin: Box<[f64]>,
+    re: Box<[f64]>,
+    im: Box<[f64]>,
+}
+impl Fft2048 {
+    fn try_new() -> Result<Self, ()> {
+        let half = TABLE_SIZE / 2;
+        let mut cos = Vec::new();
+        cos.try_reserve_exact(half).map_err(|_| ())?;
+        let mut sin = Vec::new();
+        sin.try_reserve_exact(half).map_err(|_| ())?;
+        for k in 0..half {
+            let (s, c) = (std::f64::consts::TAU * k as f64 / TABLE_SIZE as f64).sin_cos();
+            sin.push(s);
+            cos.push(c);
+        }
+        let mut re = Vec::new();
+        re.try_reserve_exact(TABLE_SIZE).map_err(|_| ())?;
+        re.resize(TABLE_SIZE, 0.0);
+        let mut im = Vec::new();
+        im.try_reserve_exact(TABLE_SIZE).map_err(|_| ())?;
+        im.resize(TABLE_SIZE, 0.0);
+        Ok(Self {
+            cos: cos.into_boxed_slice(),
+            sin: sin.into_boxed_slice(),
+            re: re.into_boxed_slice(),
+            im: im.into_boxed_slice(),
+        })
+    }
+
+    fn transform(&mut self, inverse: bool) {
+        for i in 0..TABLE_SIZE {
+            let j = i.reverse_bits() >> (usize::BITS - TABLE_BITS);
+            if i < j {
+                self.re.swap(i, j);
+                self.im.swap(i, j);
+            }
+        }
+        let sign = if inverse { 1.0 } else { -1.0 };
+        let mut half = 1_usize;
+        while half < TABLE_SIZE {
+            let len = half << 1;
+            let step = (TABLE_SIZE / 2) / half;
+            let mut start = 0_usize;
+            while start < TABLE_SIZE {
+                for j in 0..half {
+                    let twiddle = j * step;
+                    let wr = self.cos[twiddle];
+                    let wi = sign * self.sin[twiddle];
+                    let u = start + j;
+                    let v = u + half;
+                    let vr = self.re[v];
+                    let vi = self.im[v];
+                    let tr = wr * vr - wi * vi;
+                    let ti = wr * vi + wi * vr;
+                    let ur = self.re[u];
+                    let ui = self.im[u];
+                    self.re[u] = ur + tr;
+                    self.im[u] = ui + ti;
+                    self.re[v] = ur - tr;
+                    self.im[v] = ui - ti;
+                }
+                start += len;
+            }
+            half = len;
+        }
+    }
+
+    fn synthesize_table(
+        &mut self,
+        cap: u16,
+        fill_bins: impl FnOnce(&mut [f64], &mut [f64], usize),
+        normalize_peak: bool,
+        out: &mut Vec<f32>,
+    ) {
+        self.re.fill(0.0);
+        self.im.fill(0.0);
+        fill_bins(&mut self.re, &mut self.im, usize::from(cap));
+        self.transform(true);
+        let start = out.len();
+        out.extend(self.re.iter().map(|&value| value as f32));
+        if normalize_peak {
+            let peak = out[start..]
+                .iter()
+                .fold(1.0_f32, |peak, value| peak.max(value.abs()));
+            for value in &mut out[start..] {
+                *value /= peak;
+            }
+        }
+        out.push(out[start]);
+    }
+}
+
 struct Fourier {
     sine: [f64; 512],
     cosine: [f64; 512],
 }
 impl Fourier {
-    fn for_waveform(waveform: OperatorWaveform) -> Self {
-        let raw: [f64; TABLE_SIZE] = std::array::from_fn(|index| {
-            if waveform == OperatorWaveform::NoiseLooped {
-                return f64::from(noise(index as u64, 7));
-            }
-            let levels = if waveform == OperatorWaveform::Sine4Bit {
-                16.0
+    fn for_waveform(waveform: OperatorWaveform, fft: &mut Fft2048) -> Self {
+        for (index, slot) in fft.re.iter_mut().enumerate() {
+            *slot = if waveform == OperatorWaveform::NoiseLooped {
+                f64::from(noise(index as u64, 7))
             } else {
-                256.0
+                let levels = if waveform == OperatorWaveform::Sine4Bit {
+                    16.0
+                } else {
+                    256.0
+                };
+                let sine = (std::f64::consts::TAU * index as f64 / TABLE_SIZE as f64).sin();
+                ((sine * 0.5 + 0.5) * (levels - 1.0)).round() / (levels - 1.0) * 2.0 - 1.0
             };
-            let sine = (std::f64::consts::TAU * index as f64 / TABLE_SIZE as f64).sin();
-            ((sine * 0.5 + 0.5) * (levels - 1.0)).round() / (levels - 1.0) * 2.0 - 1.0
-        });
+        }
+        fft.im.fill(0.0);
+        fft.transform(false);
+        let scale = 2.0 / TABLE_SIZE as f64;
         let mut out = Self {
             sine: [0.0; 512],
             cosine: [0.0; 512],
         };
-        for harmonic in 1..=512 {
-            for (index, value) in raw.iter().enumerate() {
-                let phase =
-                    std::f64::consts::TAU * index as f64 * harmonic as f64 / TABLE_SIZE as f64;
-                let (sine, cosine) = phase.sin_cos();
-                out.sine[harmonic - 1] += value * sine * (2.0 / TABLE_SIZE as f64);
-                out.cosine[harmonic - 1] += value * cosine * (2.0 / TABLE_SIZE as f64);
-            }
+        for (offset, (sine, cosine)) in out.sine.iter_mut().zip(&mut out.cosine).enumerate() {
+            let harmonic = offset + 1;
+            *cosine = fft.re[harmonic] * scale;
+            *sine = -fft.im[harmonic] * scale;
         }
         out
     }
-    fn sample(&self, phase: f64, cap: u16) -> f64 {
-        self.sine[..usize::from(cap)]
-            .iter()
-            .zip(&self.cosine)
-            .enumerate()
-            .map(|(index, (sine, cosine))| {
-                let (s, c) = (phase * (index + 1) as f64).sin_cos();
-                sine * s + cosine * c
-            })
-            .sum()
+}
+
+fn fill_saw_bins(_re: &mut [f64], im: &mut [f64], cap: usize) {
+    let scale = 2.0 / std::f64::consts::PI;
+    for (offset, slot) in im[1..=cap].iter_mut().enumerate() {
+        let harmonic = offset + 1;
+        let sign = if harmonic % 2 == 1 { 1.0 } else { -1.0 };
+        *slot = -(scale * sign / harmonic as f64);
     }
 }
+
+fn fill_square_bins(_re: &mut [f64], im: &mut [f64], cap: usize) {
+    let scale = 4.0 / std::f64::consts::PI;
+    for harmonic in (1..=cap).step_by(2) {
+        im[harmonic] = -(scale / harmonic as f64);
+    }
+}
+
+fn fill_triangle_bins(_re: &mut [f64], im: &mut [f64], cap: usize) {
+    let scale = 8.0 / std::f64::consts::PI.powi(2);
+    for harmonic in (1..=cap).step_by(2) {
+        let sign = if (harmonic / 2) % 2 == 0 { 1.0 } else { -1.0 };
+        im[harmonic] = -(scale * sign / (harmonic as f64).powi(2));
+    }
+}
+
+fn fill_fourier_bins(series: &Fourier, re: &mut [f64], im: &mut [f64], cap: usize) {
+    for ((re_slot, im_slot), (&cosine, &sine)) in re[1..=cap]
+        .iter_mut()
+        .zip(&mut im[1..=cap])
+        .zip(series.cosine.iter().zip(&series.sine))
+    {
+        *re_slot = cosine;
+        *im_slot = -sine;
+    }
+}
+
 fn build_bank() -> Result<OperatorWaveformBank, ()> {
+    let mut fft = Fft2048::try_new()?;
     let mut samples = Vec::new();
     samples.try_reserve_exact(BANK_SAMPLES).map_err(|_| ())?;
     let mut magnitudes = [[0.0; 64]; PERIODIC_SHAPES];
     for (shape_index, shape) in PERIODIC.into_iter().enumerate() {
-        let fourier = matches!(
-            shape,
-            OperatorWaveform::Sine4Bit | OperatorWaveform::Sine8Bit | OperatorWaveform::NoiseLooped
-        )
-        .then(|| Fourier::for_waveform(shape));
-        for cap in HARMONIC_CAPS {
-            let start = samples.len();
-            for index in 0..TABLE_SIZE {
-                let phase = std::f64::consts::TAU * index as f64 / TABLE_SIZE as f64;
-                let value = match shape {
-                    OperatorWaveform::Saw => saw(phase, cap),
-                    OperatorWaveform::Square => square(phase, cap),
-                    OperatorWaveform::Triangle => triangle(phase, cap),
-                    _ => {
-                        if let Some(series) = fourier.as_ref() {
-                            series.sample(phase, cap)
-                        } else if let Some((is_square, named)) = shape.named_cap() {
-                            if is_square {
-                                square(phase, cap.min(named))
-                            } else {
-                                saw(phase, cap.min(named))
-                            }
-                        } else {
-                            return Err(());
-                        }
-                    }
-                };
-                samples.push(value as f32);
+        match shape {
+            OperatorWaveform::Saw => {
+                for cap in HARMONIC_CAPS {
+                    fft.synthesize_table(cap, fill_saw_bins, false, &mut samples);
+                }
             }
-            // New quantized/noise families have a bounded periodic output at
-            // every cap. Preserve legacy tables and their PCM exactly.
-            if fourier.is_some() {
-                let peak = samples[start..]
+            OperatorWaveform::Square => {
+                for (cap_index, cap) in HARMONIC_CAPS.into_iter().enumerate() {
+                    if cap_index == 1 && cap == 2 {
+                        let prev = samples.len() - TABLE_LEN;
+                        samples.extend_from_within(prev..prev + TABLE_LEN);
+                    } else {
+                        fft.synthesize_table(cap, fill_square_bins, false, &mut samples);
+                    }
+                }
+            }
+            OperatorWaveform::Triangle => {
+                for (cap_index, cap) in HARMONIC_CAPS.into_iter().enumerate() {
+                    if cap_index == 1 && cap == 2 {
+                        let prev = samples.len() - TABLE_LEN;
+                        samples.extend_from_within(prev..prev + TABLE_LEN);
+                    } else {
+                        fft.synthesize_table(cap, fill_triangle_bins, false, &mut samples);
+                    }
+                }
+            }
+            OperatorWaveform::Sine4Bit
+            | OperatorWaveform::Sine8Bit
+            | OperatorWaveform::NoiseLooped => {
+                let series = Fourier::for_waveform(shape, &mut fft);
+                // New quantized/noise families have a bounded periodic output at
+                // every cap. Preserve legacy tables and their PCM exactly.
+                for cap in HARMONIC_CAPS {
+                    fft.synthesize_table(
+                        cap,
+                        |re, im, limit| fill_fourier_bins(&series, re, im, limit),
+                        true,
+                        &mut samples,
+                    );
+                }
+                for (index, value) in magnitudes[shape_index].iter_mut().enumerate() {
+                    *value = series.sine[index].hypot(series.cosine[index]) as f32;
+                }
+                let peak = magnitudes[shape_index]
                     .iter()
-                    .fold(1.0_f32, |peak, value| peak.max(value.abs()));
-                for value in &mut samples[start..] {
+                    .copied()
+                    .fold(1.0_f32, f32::max);
+                for value in &mut magnitudes[shape_index] {
                     *value /= peak;
                 }
             }
-            samples.push(samples[start]);
-        }
-        if let Some(series) = fourier {
-            for (index, value) in magnitudes[shape_index].iter_mut().enumerate() {
-                *value = series.sine[index].hypot(series.cosine[index]) as f32;
-            }
-            let peak = magnitudes[shape_index]
-                .iter()
-                .copied()
-                .fold(1.0_f32, f32::max);
-            for value in &mut magnitudes[shape_index] {
-                *value /= peak;
+            _ => {
+                let Some((is_square, named)) = shape.named_cap() else {
+                    return Err(());
+                };
+                let base_shape_index = if is_square { 1 } else { 0 };
+                let mut named_table_start: Option<usize> = None;
+                for cap in HARMONIC_CAPS {
+                    let effective = cap.min(named);
+                    let base_cap_index = HARMONIC_CAPS.iter().position(|&c| {
+                        c == effective || (is_square && effective % 2 == 1 && c == effective + 1)
+                    });
+                    if let Some(base_cap_index) = base_cap_index {
+                        let src_start =
+                            (base_shape_index * HARMONIC_CAPS.len() + base_cap_index) * TABLE_LEN;
+                        samples.extend_from_within(src_start..src_start + TABLE_LEN);
+                    } else if let Some(cached_start) = named_table_start {
+                        samples.extend_from_within(cached_start..cached_start + TABLE_LEN);
+                    } else {
+                        let start = samples.len();
+                        if is_square {
+                            fft.synthesize_table(effective, fill_square_bins, false, &mut samples);
+                        } else {
+                            fft.synthesize_table(effective, fill_saw_bins, false, &mut samples);
+                        }
+                        named_table_start = Some(start);
+                    }
+                }
             }
         }
     }
@@ -395,35 +543,6 @@ fn build_bank() -> Result<OperatorWaveformBank, ()> {
         samples: samples.into_boxed_slice(),
         magnitudes,
     })
-}
-
-fn saw(phase: f64, cap: u16) -> f64 {
-    let sum: f64 = (1..=u32::from(cap))
-        .map(|harmonic| {
-            let sign = if harmonic % 2 == 1 { 1.0 } else { -1.0 };
-            sign * (phase * f64::from(harmonic)).sin() / f64::from(harmonic)
-        })
-        .sum();
-    2.0 * sum / std::f64::consts::PI
-}
-
-fn square(phase: f64, cap: u16) -> f64 {
-    let sum: f64 = (1..=u32::from(cap))
-        .filter(|harmonic| harmonic % 2 == 1)
-        .map(|harmonic| (phase * f64::from(harmonic)).sin() / f64::from(harmonic))
-        .sum();
-    4.0 * sum / std::f64::consts::PI
-}
-
-fn triangle(phase: f64, cap: u16) -> f64 {
-    let sum: f64 = (1..=u32::from(cap))
-        .filter(|harmonic| harmonic % 2 == 1)
-        .map(|harmonic| {
-            let sign = if (harmonic / 2) % 2 == 0 { 1.0 } else { -1.0 };
-            sign * (phase * f64::from(harmonic)).sin() / f64::from(harmonic).powi(2)
-        })
-        .sum();
-    8.0 * sum / std::f64::consts::PI.powi(2)
 }
 
 #[cfg(test)]
@@ -547,6 +666,177 @@ mod tests {
                 );
                 assert!(cosine.abs() < 3e-7, "{shape:?} h{harmonic} cosine={cosine}");
             }
+        }
+    }
+
+    fn saw_reference(phase: f64, cap: u16) -> f64 {
+        let sum: f64 = (1..=u32::from(cap))
+            .map(|harmonic| {
+                let sign = if harmonic % 2 == 1 { 1.0 } else { -1.0 };
+                sign * (phase * f64::from(harmonic)).sin() / f64::from(harmonic)
+            })
+            .sum();
+        2.0 * sum / std::f64::consts::PI
+    }
+
+    fn square_reference(phase: f64, cap: u16) -> f64 {
+        let sum: f64 = (1..=u32::from(cap))
+            .filter(|harmonic| harmonic % 2 == 1)
+            .map(|harmonic| (phase * f64::from(harmonic)).sin() / f64::from(harmonic))
+            .sum();
+        4.0 * sum / std::f64::consts::PI
+    }
+
+    fn triangle_reference(phase: f64, cap: u16) -> f64 {
+        let sum: f64 = (1..=u32::from(cap))
+            .filter(|harmonic| harmonic % 2 == 1)
+            .map(|harmonic| {
+                let sign = if (harmonic / 2) % 2 == 0 { 1.0 } else { -1.0 };
+                sign * (phase * f64::from(harmonic)).sin() / f64::from(harmonic).powi(2)
+            })
+            .sum();
+        8.0 * sum / std::f64::consts::PI.powi(2)
+    }
+
+    #[test]
+    fn fft_bank_matches_direct_trigonometric_reference_across_all_shapes() {
+        let bank = build_bank().expect("bounded bank");
+        let probe_indices = [
+            0, 1, 7, 31, 127, 256, 511, 512, 769, 1023, 1024, 1280, 1535, 1791, 2046, 2047,
+        ];
+        for shape in PERIODIC {
+            let shape_index = shape.bank_index().expect("periodic shape");
+            match shape {
+                OperatorWaveform::Saw | OperatorWaveform::Square | OperatorWaveform::Triangle => {
+                    for (cap_index, cap) in HARMONIC_CAPS.into_iter().enumerate() {
+                        let base = (shape_index * HARMONIC_CAPS.len() + cap_index) * TABLE_LEN;
+                        for index in probe_indices {
+                            let phase = std::f64::consts::TAU * index as f64 / TABLE_SIZE as f64;
+                            let expected = match shape {
+                                OperatorWaveform::Saw => saw_reference(phase, cap),
+                                OperatorWaveform::Square => square_reference(phase, cap),
+                                OperatorWaveform::Triangle => triangle_reference(phase, cap),
+                                _ => 0.0,
+                            } as f32;
+                            let actual = bank.samples[base + index];
+                            assert!(
+                                (actual - expected).abs() <= 1e-6,
+                                "{shape:?} cap={cap} idx={index}: actual={actual} expected={expected}"
+                            );
+                        }
+                    }
+                }
+                OperatorWaveform::Sine4Bit
+                | OperatorWaveform::Sine8Bit
+                | OperatorWaveform::NoiseLooped => {
+                    let raw: [f64; TABLE_SIZE] = std::array::from_fn(|index| {
+                        if shape == OperatorWaveform::NoiseLooped {
+                            return f64::from(noise(index as u64, 7));
+                        }
+                        let levels = if shape == OperatorWaveform::Sine4Bit {
+                            16.0
+                        } else {
+                            256.0
+                        };
+                        let sine = (std::f64::consts::TAU * index as f64 / TABLE_SIZE as f64).sin();
+                        ((sine * 0.5 + 0.5) * (levels - 1.0)).round() / (levels - 1.0) * 2.0 - 1.0
+                    });
+                    let mut ref_sin = [0.0_f64; 64];
+                    let mut ref_cos = [0.0_f64; 64];
+                    for harmonic in 1..=64 {
+                        for (index, value) in raw.iter().enumerate() {
+                            let phase = std::f64::consts::TAU * index as f64 * harmonic as f64
+                                / TABLE_SIZE as f64;
+                            let (s, c) = phase.sin_cos();
+                            ref_sin[harmonic - 1] += value * s * (2.0 / TABLE_SIZE as f64);
+                            ref_cos[harmonic - 1] += value * c * (2.0 / TABLE_SIZE as f64);
+                        }
+                    }
+                    let mut ref_mag = [0.0_f32; 64];
+                    for i in 0..64 {
+                        ref_mag[i] = ref_sin[i].hypot(ref_cos[i]) as f32;
+                    }
+                    let mag_peak = ref_mag.iter().copied().fold(1.0_f32, f32::max);
+                    for (i, expected) in ref_mag.into_iter().enumerate() {
+                        let actual = bank.authoring_amplitude(shape, i + 1);
+                        assert!(
+                            (actual - expected / mag_peak).abs() <= 1e-6,
+                            "{shape:?} mag h{}: actual={actual} expected={}",
+                            i + 1,
+                            expected / mag_peak
+                        );
+                    }
+                    for cap_index in [0_usize, 3, 6] {
+                        let cap = usize::from(HARMONIC_CAPS[cap_index]);
+                        let mut expected = vec![0.0_f32; TABLE_SIZE];
+                        for (index, slot) in expected.iter_mut().enumerate() {
+                            let phase = std::f64::consts::TAU * index as f64 / TABLE_SIZE as f64;
+                            let sum: f64 = (0..cap)
+                                .map(|h| {
+                                    let (s, c) = (phase * (h + 1) as f64).sin_cos();
+                                    ref_sin[h] * s + ref_cos[h] * c
+                                })
+                                .sum();
+                            *slot = sum as f32;
+                        }
+                        let peak = expected
+                            .iter()
+                            .fold(1.0_f32, |peak, value| peak.max(value.abs()));
+                        let base = (shape_index * HARMONIC_CAPS.len() + cap_index) * TABLE_LEN;
+                        for index in probe_indices {
+                            let actual = bank.samples[base + index];
+                            let target = expected[index] / peak;
+                            assert!(
+                                (actual - target).abs() <= 2e-6,
+                                "{shape:?} cap={cap} idx={index}: actual={actual} expected={target}"
+                            );
+                        }
+                    }
+                }
+                _ => {
+                    let (is_square, named) = shape.named_cap().expect("named cap shape");
+                    for (cap_index, cap) in HARMONIC_CAPS.into_iter().enumerate() {
+                        let effective = cap.min(named);
+                        let base = (shape_index * HARMONIC_CAPS.len() + cap_index) * TABLE_LEN;
+                        for index in probe_indices {
+                            let phase = std::f64::consts::TAU * index as f64 / TABLE_SIZE as f64;
+                            let expected = if is_square {
+                                square_reference(phase, effective)
+                            } else {
+                                saw_reference(phase, effective)
+                            } as f32;
+                            let actual = bank.samples[base + index];
+                            assert!(
+                                (actual - expected).abs() <= 1e-6,
+                                "{shape:?} cap={cap} idx={index}: actual={actual} expected={expected}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fft_roundtrip_recovers_arbitrary_signal() {
+        let mut fft = Fft2048::try_new().expect("fft scratch");
+        let original: [f64; TABLE_SIZE] =
+            std::array::from_fn(|index| f64::from(noise(index as u64, 19)));
+        fft.re.copy_from_slice(&original);
+        fft.im.fill(0.0);
+        fft.transform(false);
+        fft.transform(true);
+        for (index, (&expected, (&re, &im))) in original
+            .iter()
+            .zip(fft.re.iter().zip(fft.im.iter()))
+            .enumerate()
+        {
+            let recovered = re / TABLE_SIZE as f64;
+            assert!(
+                (recovered - expected).abs() < 1e-12,
+                "idx={index}: recovered={recovered} expected={expected}"
+            );
+            assert!(im.abs() < 1e-9, "idx={index}: im={im}");
         }
     }
 }
