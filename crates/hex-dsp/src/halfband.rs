@@ -5,9 +5,12 @@
 //! upsampling and decimation structured for LLVM auto-vectorization with
 //! `unsafe_code = "forbid"` and zero callback allocations.
 use crate::window::{blackman_window, sinc};
+use std::sync::OnceLock;
 
 /// Stack chunk size for zero-allocation block-oriented halfband resampling.
 pub const HALFBAND_BLOCK_CHUNK: usize = 64;
+
+static SHARED_BLACKMAN_23: OnceLock<Halfband2xKernel<23, 12>> = OnceLock::new();
 
 /// Odd-length Blackman-windowed sinc halfband FIR kernel at a quarter of the
 /// 2x oversampled rate, normalized to unity DC gain.
@@ -74,6 +77,14 @@ impl<const TAPS: usize, const HISTORY: usize> Halfband2xKernel<TAPS, HISTORY> {
     #[inline]
     pub fn taps_f32(&self) -> &[f32; TAPS] {
         &self.taps_f32
+    }
+}
+
+impl Halfband2xKernel<23, 12> {
+    /// Warm and borrow the process-global 23-tap Blackman halfband kernel
+    /// (computed once on control, borrowed without allocation on audio callbacks).
+    pub fn shared_blackman() -> &'static Self {
+        SHARED_BLACKMAN_23.get_or_init(Self::blackman)
     }
 }
 
@@ -157,24 +168,160 @@ impl<const TAPS: usize, const HISTORY: usize> Halfband2x<TAPS, HISTORY> {
         second_shaped: f64,
         kernel: &Halfband2xKernel<TAPS, HISTORY>,
     ) -> f64 {
-        self.shaped.copy_within(0..TAPS - 1, 1);
-        self.shaped[0] = first_shaped;
         let taps = &kernel.taps;
         let centre = (TAPS - 1) / 2;
-        let wet = if centre % 2 == 1 {
-            let mut sum = taps[centre] * self.shaped[centre];
+        if centre % 2 == 1 {
+            // Compute the decimated output directly from `first_shaped` and the
+            // unshifted history (exact same IEEE-754 sum order as shifting by 1),
+            // then shift history by 2 once instead of twice per sample.
+            let mut sum = taps[centre] * self.shaped[centre - 1];
             let pairs = HISTORY / 2;
-            for k in 0..pairs {
-                let idx = 2 * k;
-                sum += taps[idx] * (self.shaped[idx] + self.shaped[TAPS - 1 - idx]);
+            if pairs > 0 {
+                sum += taps[0] * (first_shaped + self.shaped[TAPS - 2]);
             }
+            for k in 1..pairs {
+                let idx = 2 * k;
+                sum += taps[idx] * (self.shaped[idx - 1] + self.shaped[TAPS - 2 - idx]);
+            }
+            self.shaped.copy_within(0..TAPS - 2, 2);
+            self.shaped[1] = first_shaped;
+            self.shaped[0] = second_shaped;
             sum
         } else {
-            dot_f64(&self.shaped, taps)
-        };
-        self.shaped.copy_within(0..TAPS - 1, 1);
-        self.shaped[0] = second_shaped;
-        wet
+            self.shaped.copy_within(0..TAPS - 1, 1);
+            self.shaped[0] = first_shaped;
+            let wet = dot_f64(&self.shaped, taps);
+            self.shaped.copy_within(0..TAPS - 1, 1);
+            self.shaped[0] = second_shaped;
+            wet
+        }
+    }
+
+    /// Upsample up to [`HALFBAND_BLOCK_CHUNK`] base-rate `f64` samples without
+    /// per-sample history shifts, matching [`Self::upsample_sample`] bit-for-bit
+    /// in both output values and retained filter history.
+    pub fn upsample_chunk_f64(
+        &mut self,
+        input: &[f64],
+        dry: &mut [f64],
+        first_up: &mut [f64],
+        second_up: &mut [f64],
+        kernel: &Halfband2xKernel<TAPS, HISTORY>,
+    ) {
+        const {
+            assert!(TAPS >= 3 && TAPS % 2 == 1, "halfband TAPS must be odd >= 3");
+            assert!(
+                HISTORY == TAPS.div_ceil(2),
+                "halfband HISTORY must equal TAPS.div_ceil(2)"
+            );
+            assert!(
+                HISTORY <= 64,
+                "halfband HISTORY exceeds stack scratch bound"
+            );
+        }
+        let n = input
+            .len()
+            .min(dry.len())
+            .min(first_up.len())
+            .min(second_up.len())
+            .min(HALFBAND_BLOCK_CHUNK);
+        if n == 0 {
+            return;
+        }
+        let pad = HISTORY - 1;
+        let mut src = [0.0_f64; HALFBAND_BLOCK_CHUNK + 64];
+        for (dst, &sample) in src[..pad].iter_mut().zip(self.input[..pad].iter().rev()) {
+            *dst = sample;
+        }
+        src[pad..pad + n].copy_from_slice(&input[..n]);
+        dry[..n].copy_from_slice(&src[..n]);
+
+        let taps = &kernel.taps;
+        let pairs = HISTORY / 2;
+        let centre = (TAPS - 1) / 2;
+        for i in 0..n {
+            let mut even = 0.0;
+            for k in 0..pairs {
+                even += taps[2 * k] * (src[pad + i - k] + src[i + k]);
+            }
+            if HISTORY % 2 == 1 {
+                even += taps[2 * pairs] * src[pad + i - pairs];
+            }
+            let odd = if centre % 2 == 1 {
+                taps[centre] * src[pad + i - centre / 2]
+            } else {
+                let mut sum = 0.0;
+                for k in 0..HISTORY {
+                    if let Some(&tap) = taps.get(2 * k + 1) {
+                        sum += tap * src[pad + i - k];
+                    }
+                }
+                sum
+            };
+            first_up[i] = 2.0 * even;
+            second_up[i] = 2.0 * odd;
+        }
+        for k in 0..HISTORY {
+            self.input[k] = src[pad + n - 1 - k];
+        }
+    }
+
+    /// Decimate up to [`HALFBAND_BLOCK_CHUNK`] pairs of 2x-rate shaped `f64`
+    /// samples without per-sample history shifts, matching
+    /// [`Self::downsample_sample`] bit-for-bit in both output and retained history.
+    pub fn downsample_chunk_f64(
+        &mut self,
+        first_shaped: &[f64],
+        second_shaped: &[f64],
+        out: &mut [f64],
+        kernel: &Halfband2xKernel<TAPS, HISTORY>,
+    ) {
+        const {
+            assert!(TAPS >= 3 && TAPS % 2 == 1, "halfband TAPS must be odd >= 3");
+            assert!(
+                HISTORY == TAPS.div_ceil(2),
+                "halfband HISTORY must equal TAPS.div_ceil(2)"
+            );
+            assert!(TAPS <= 64, "halfband TAPS exceeds stack scratch bound");
+        }
+        let n = first_shaped
+            .len()
+            .min(second_shaped.len())
+            .min(out.len())
+            .min(HALFBAND_BLOCK_CHUNK);
+        if n == 0 {
+            return;
+        }
+        let centre = (TAPS - 1) / 2;
+        if centre.is_multiple_of(2) {
+            for i in 0..n {
+                out[i] = self.downsample_sample(first_shaped[i], second_shaped[i], kernel);
+            }
+            return;
+        }
+        let pad = TAPS - 1;
+        let mut buf = [0.0_f64; 2 * HALFBAND_BLOCK_CHUNK + 64];
+        for (dst, &sample) in buf[..pad].iter_mut().zip(self.shaped[..pad].iter().rev()) {
+            *dst = sample;
+        }
+        for i in 0..n {
+            buf[pad + 2 * i] = first_shaped[i];
+            buf[pad + 2 * i + 1] = second_shaped[i];
+        }
+        let taps = &kernel.taps;
+        let pairs = HISTORY / 2;
+        for (i, dst) in out[..n].iter_mut().enumerate() {
+            let base = 2 * i;
+            let mut sum = taps[centre] * buf[pad + base - centre];
+            for k in 0..pairs {
+                let idx = 2 * k;
+                sum += taps[idx] * (buf[pad + base - idx] + buf[base + idx]);
+            }
+            *dst = sum;
+        }
+        for j in 0..TAPS {
+            self.shaped[j] = buf[pad + 2 * n - 1 - j];
+        }
     }
 
     /// Process one base-rate frame with an arbitrary 2x-rate closure, returning
@@ -511,5 +658,98 @@ mod tests {
             assert!((wet_l[i] - ref_wet_l[i]).abs() < 2e-6, "wet_l[{i}]");
             assert!((wet_r[i] - ref_wet_r[i]).abs() < 2e-6, "wet_r[{i}]");
         }
+    }
+
+    #[test]
+    fn halfband_f64_chunk_matches_scalar_bit_for_bit_across_partitions() {
+        let k = Halfband2xKernel::<23, 12>::shared_blackman();
+        assert_eq!(*k, Halfband2xKernel::<23, 12>::blackman());
+        let input: [f64; 145] = std::array::from_fn(|i| ((i as f64) * 0.27).sin() * 0.85);
+        let mut scalar = Halfband2x::<23, 12>::new();
+        let mut ref_dry = [0.0_f64; 145];
+        let mut ref_wet = [0.0_f64; 145];
+        for i in 0..input.len() {
+            let (d, w) = scalar.process_sample(input[i], k, |x| (2.5 * x).tanh());
+            ref_dry[i] = d;
+            ref_wet[i] = w;
+        }
+
+        let mut chunked = Halfband2x::<23, 12>::new();
+        let mut dry = [0.0_f64; 145];
+        let mut wet = [0.0_f64; 145];
+        let mut up0 = [0.0_f64; HALFBAND_BLOCK_CHUNK];
+        let mut up1 = [0.0_f64; HALFBAND_BLOCK_CHUNK];
+        let mut pos = 0;
+        for &len in &[1, 7, 13, 64, 3, 29, 28] {
+            chunked.upsample_chunk_f64(
+                &input[pos..pos + len],
+                &mut dry[pos..pos + len],
+                &mut up0[..len],
+                &mut up1[..len],
+                k,
+            );
+            for i in 0..len {
+                up0[i] = (2.5 * up0[i]).tanh();
+                up1[i] = (2.5 * up1[i]).tanh();
+            }
+            chunked.downsample_chunk_f64(&up0[..len], &up1[..len], &mut wet[pos..pos + len], k);
+            pos += len;
+        }
+        assert_eq!(pos, input.len());
+        for i in 0..input.len() {
+            assert_eq!(dry[i].to_bits(), ref_dry[i].to_bits(), "dry[{i}]");
+            assert_eq!(wet[i].to_bits(), ref_wet[i].to_bits(), "wet[{i}]");
+        }
+        assert_eq!(
+            chunked, scalar,
+            "retained filter history must match exactly"
+        );
+    }
+
+    #[test]
+    fn halfband_f64_chunk_handles_even_centre_and_empty_chunks() {
+        let k = Halfband2xKernel::<5, 3>::blackman();
+        let input: [f64; 19] = std::array::from_fn(|i| ((i as f64) * 0.43).cos());
+        let mut scalar = Halfband2x::<5, 3>::new();
+        let mut ref_dry = [0.0_f64; 19];
+        let mut ref_wet = [0.0_f64; 19];
+        for i in 0..input.len() {
+            let (d, w) = scalar.process_sample(input[i], &k, |x| x * 0.5);
+            ref_dry[i] = d;
+            ref_wet[i] = w;
+        }
+        let mut chunked = Halfband2x::<5, 3>::new();
+        let mut dry = [0.0_f64; 19];
+        let mut wet = [0.0_f64; 19];
+        let mut up0 = [0.0_f64; 16];
+        let mut up1 = [0.0_f64; 16];
+        // Empty chunk is a no-op.
+        chunked.upsample_chunk_f64(&[], &mut [], &mut [], &mut [], &k);
+        chunked.downsample_chunk_f64(&[], &[], &mut [], &k);
+        assert!(chunked.is_clear());
+        for (start, len) in [(0, 4), (4, 15)] {
+            chunked.upsample_chunk_f64(
+                &input[start..start + len],
+                &mut dry[start..start + len],
+                &mut up0[..len],
+                &mut up1[..len],
+                &k,
+            );
+            for i in 0..len {
+                up0[i] *= 0.5;
+                up1[i] *= 0.5;
+            }
+            chunked.downsample_chunk_f64(
+                &up0[..len],
+                &up1[..len],
+                &mut wet[start..start + len],
+                &k,
+            );
+        }
+        for i in 0..input.len() {
+            assert_eq!(dry[i].to_bits(), ref_dry[i].to_bits(), "dry[{i}]");
+            assert_eq!(wet[i].to_bits(), ref_wet[i].to_bits(), "wet[{i}]");
+        }
+        assert_eq!(chunked, scalar);
     }
 }
