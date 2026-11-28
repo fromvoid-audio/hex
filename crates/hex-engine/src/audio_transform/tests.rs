@@ -24,6 +24,10 @@ mod streamed_granular;
 #[path = "tests/view_placement.rs"]
 mod view_placement;
 
+pub(super) fn shared_sine_table() -> Arc<crate::SineTable> {
+    static SINE_TABLE: std::sync::OnceLock<Arc<crate::SineTable>> = std::sync::OnceLock::new();
+    Arc::clone(SINE_TABLE.get_or_init(|| Arc::new(crate::SineTable::new())))
+}
 pub(super) fn fixture(
     looping: bool,
 ) -> (
@@ -31,13 +35,26 @@ pub(super) fn fixture(
     hex_project::ClipId,
     BTreeMap<hex_project::AssetId, Audio>,
 ) {
-    let mut editor = Editor::new(Project::new(16_000).unwrap(), 32).unwrap();
+    fixture_at(16_000, 8_000, 997, 1_601, looping)
+}
+pub(super) fn fixture_at(
+    sample_rate: u32,
+    frames: u64,
+    fade_in: u64,
+    fade_out: u64,
+    looping: bool,
+) -> (
+    Editor,
+    hex_project::ClipId,
+    BTreeMap<hex_project::AssetId, Audio>,
+) {
+    let mut editor = Editor::new(Project::new(sample_rate).unwrap(), 32).unwrap();
     let Created::Imported { clip, asset, .. } = editor
         .execute(Command::ImportAudioTrack {
             name: "audio".into(),
             path: "original.wav".into(),
-            sample_rate: 16_000,
-            frames: 8_000,
+            sample_rate,
+            frames,
         })
         .unwrap()
     else {
@@ -54,13 +71,13 @@ pub(super) fn fixture(
     editor
         .execute(Command::SetClipFades {
             clip,
-            fade_in: 997,
-            fade_out: 1_601,
+            fade_in,
+            fade_out,
         })
         .unwrap();
     let audio = Audio::new(
-        16_000,
-        (0..8_000)
+        sample_rate,
+        (0..frames as usize)
             .map(|i| {
                 let x = (i as f32 * 0.173).sin() * 0.3;
                 let y = (i as f32 * 0.251).cos() * 0.2;
@@ -79,7 +96,7 @@ pub(super) fn prepare(
     crate::PreparedRevision::prepare_with_audio_transforms(
         editor.project(),
         media,
-        Arc::new(crate::SineTable::new()),
+        shared_sine_table(),
         None,
         context,
     )
@@ -2210,7 +2227,7 @@ fn preview_matches_preparation(
     let actual = crate::PreparedRevision::prepare_with_audio_transforms(
         editor.project(),
         media,
-        Arc::new(crate::SineTable::new()),
+        shared_sine_table(),
         None,
         &AudioTransformPreparation::default(),
     );
@@ -2225,60 +2242,93 @@ fn preview_matches_preparation(
     }
     metadata.is_ok()
 }
-#[test]
-fn warp_preview_admission_matches_actual_preparation_pitch_modes_tempo_and_rounding() {
-    for pitch in [-1_200, 0, 1_200] {
-        for mode in [
-            None,
-            Some(WarpMode::RePitch),
-            Some(WarpMode::Beats {
-                preserve: hex_project::BeatsPreserve::Transients,
-                tail: BeatsTail::Forward,
-                decay: 100,
-            }),
-        ] {
-            for end in [499, 500, 1_000, 8_000, 64_000, 64_001] {
-                let (mut editor, clip, media) = fixture(false);
-                let settings = default_audio_warp(
-                    editor.project().clip(clip).unwrap(),
-                    editor.project().tempo_map(),
-                    mode.unwrap_or(WarpMode::RePitch),
-                )
+fn check_warp_preview_admission_for_case(mode: Option<WarpMode>, pitch: i16) {
+    for end in [499, 500, 1_000, 8_000, 64_000, 64_001] {
+        let (mut editor, clip, media) = fixture(false);
+        let settings = default_audio_warp(
+            editor.project().clip(clip).unwrap(),
+            editor.project().tempo_map(),
+            mode.unwrap_or(WarpMode::RePitch),
+        )
+        .unwrap();
+        editor
+            .execute(Command::SetAudioClipWarp {
+                clip,
+                settings: Some(settings),
+            })
+            .unwrap();
+        editor
+            .execute(Command::SetAudioClipPitch { clip, cents: pitch })
+            .unwrap();
+        editor
+            .execute(Command::SetTempoPoint {
+                beat: BeatTime::from_raw(BeatTime::ONE.raw() / 2),
+                tempo: Tempo::new(90_000_000).unwrap(),
+            })
+            .unwrap();
+        editor
+            .execute(Command::StretchAudioClipEdge {
+                clip,
+                edge: hex_project::TrimEdge::Right,
+                frame: end,
+            })
+            .unwrap();
+        if mode.is_none() {
+            editor
+                .execute(Command::SetAudioClipWarp {
+                    clip,
+                    settings: None,
+                })
                 .unwrap();
-                editor
-                    .execute(Command::SetAudioClipWarp {
-                        clip,
-                        settings: Some(settings),
-                    })
-                    .unwrap();
-                editor
-                    .execute(Command::SetAudioClipPitch { clip, cents: pitch })
-                    .unwrap();
-                editor
-                    .execute(Command::SetTempoPoint {
-                        beat: BeatTime::from_raw(BeatTime::ONE.raw() / 2),
-                        tempo: Tempo::new(90_000_000).unwrap(),
-                    })
-                    .unwrap();
-                editor
-                    .execute(Command::StretchAudioClipEdge {
-                        clip,
-                        edge: hex_project::TrimEdge::Right,
-                        frame: end,
-                    })
-                    .unwrap();
-                if mode.is_none() {
-                    editor
-                        .execute(Command::SetAudioClipWarp {
-                            clip,
-                            settings: None,
-                        })
-                        .unwrap();
-                }
-                preview_matches_preparation(&editor, clip, &media);
-            }
         }
+        preview_matches_preparation(&editor, clip, &media);
     }
+}
+fn check_warp_preview_admission_for_mode(mode: Option<WarpMode>) {
+    for pitch in [-1_200, 0, 1_200] {
+        check_warp_preview_admission_for_case(mode, pitch);
+    }
+}
+#[test]
+fn warp_preview_admission_matches_actual_preparation_pitch_unwarped_tempo_and_rounding() {
+    check_warp_preview_admission_for_mode(None);
+}
+#[test]
+fn warp_preview_admission_matches_actual_preparation_pitch_repitch_tempo_and_rounding() {
+    check_warp_preview_admission_for_mode(Some(WarpMode::RePitch));
+}
+#[test]
+fn warp_preview_admission_matches_actual_preparation_pitch_down_beats_tempo_and_rounding() {
+    check_warp_preview_admission_for_case(
+        Some(WarpMode::Beats {
+            preserve: hex_project::BeatsPreserve::Transients,
+            tail: BeatsTail::Forward,
+            decay: 100,
+        }),
+        -1_200,
+    );
+}
+#[test]
+fn warp_preview_admission_matches_actual_preparation_pitch_zero_beats_tempo_and_rounding() {
+    check_warp_preview_admission_for_case(
+        Some(WarpMode::Beats {
+            preserve: hex_project::BeatsPreserve::Transients,
+            tail: BeatsTail::Forward,
+            decay: 100,
+        }),
+        0,
+    );
+}
+#[test]
+fn warp_preview_admission_matches_actual_preparation_pitch_up_beats_tempo_and_rounding() {
+    check_warp_preview_admission_for_case(
+        Some(WarpMode::Beats {
+            preserve: hex_project::BeatsPreserve::Transients,
+            tail: BeatsTail::Forward,
+            decay: 100,
+        }),
+        1_200,
+    );
 }
 #[test]
 fn duplicated_warped_audio_keeps_preparable_timing() {
@@ -2306,7 +2356,7 @@ fn duplicated_warped_audio_keeps_preparable_timing() {
         crate::PreparedRevision::prepare_with_audio_transforms(
             project,
             &media,
-            Arc::new(crate::SineTable::new()),
+            shared_sine_table(),
             None,
             &context,
         )

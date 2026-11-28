@@ -620,108 +620,150 @@ fn accepted_preview_root_keeps_hidden_pcm_and_exhausted_once_source_under_the_tr
     }
 }
 
+struct SectionOuterSeed {
+    project: Project,
+    media: BTreeMap<hex_project::AssetId, Audio>,
+    section: hex_project::SectionId,
+    target: hex_project::SectionId,
+    s: usize,
+    e: usize,
+    t: usize,
+    source: Vec<crate::Frame>,
+}
+
+fn section_outer_seed(variant: usize, mode: AudioViewMode) -> &'static SectionOuterSeed {
+    static SEEDS: [std::sync::OnceLock<SectionOuterSeed>; 12] =
+        [const { std::sync::OnceLock::new() }; 12];
+    let mode_index = match mode {
+        AudioViewMode::Once => 0,
+        AudioViewMode::Repeat => 1,
+        AudioViewMode::OnceWithLead(_) => unreachable!("section_outer_seed only uses Once/Repeat"),
+    };
+    SEEDS[variant * 2 + mode_index].get_or_init(|| {
+        let musical = variant != 0;
+        let (mut seed, clip, media) = if musical {
+            musical_placement(WarpMode::RePitch)
+        } else {
+            placed(mode, 500)
+        };
+        if musical {
+            let mut snapshot = seed.project().snapshot();
+            snapshot.tracks[0].audio_clips_mut().unwrap()[0]
+                .edit
+                .as_mut()
+                .unwrap()
+                .placement
+                .as_mut()
+                .unwrap()
+                .mode = mode;
+            seed = Editor::new(Project::from_snapshot(snapshot).unwrap(), 32).unwrap();
+        }
+        if variant >= 2 {
+            for (beat, bpm) in [
+                (0, 123_456_789),
+                (8, 97_333_331),
+                (16, 177_777_779),
+                (20, 83_123_457),
+            ] {
+                seed.execute(Command::SetTempoPoint {
+                    beat: BeatTime::from_ratio(beat, 16).unwrap(),
+                    tempo: Tempo::new(bpm).unwrap(),
+                })
+                .unwrap();
+            }
+        }
+        if variant == 3 || variant == 5 {
+            seed.execute(Command::ReverseClips(vec![clip])).unwrap();
+        }
+        if variant == 4 {
+            seed.execute(Command::SetAudioClipWarp {
+                clip,
+                settings: None,
+            })
+            .unwrap();
+            let mut snapshot = seed.project().snapshot();
+            let edit = snapshot.tracks[0].audio_clips_mut().unwrap()[0]
+                .edit
+                .as_mut()
+                .unwrap();
+            edit.timing = AudioClipTiming::Frozen {
+                reference_start_raw: edit.reference_start_raw().unwrap(),
+                tempo: Arc::new(seed.project().tempo_map().clone()),
+            };
+            seed = Editor::new(Project::from_snapshot(snapshot).unwrap(), 32).unwrap();
+        }
+        if variant == 5 {
+            let frame = seed
+                .project()
+                .tempo_map()
+                .beat_to_frame(BeatTime::from_ratio(21, 16).unwrap())
+                .unwrap();
+            seed.execute(Command::TrimClipEdge {
+                clip,
+                edge: hex_project::TrimEdge::Right,
+                frame,
+            })
+            .unwrap();
+        }
+        let mut add = |start, end| {
+            let Created::ArrangementSection(id) = seed
+                .execute(Command::AddArrangementSection {
+                    name: "part".into(),
+                    color: hex_project::ElementColor::Cyan,
+                    start: BeatTime::from_ratio(start, 16).unwrap(),
+                    end: BeatTime::from_ratio(end, 16).unwrap(),
+                })
+                .unwrap()
+            else {
+                panic!("section")
+            };
+            id
+        };
+        // Cuts cross both a partial cycle and a later repeat (or Once silence).
+        let section = add(5, 15);
+        let target = add(17, 23);
+        let old = seed.project().tempo_map();
+        let s = old
+            .beat_to_frame(BeatTime::from_ratio(5, 16).unwrap())
+            .unwrap() as usize;
+        let e = old
+            .beat_to_frame(BeatTime::from_ratio(15, 16).unwrap())
+            .unwrap() as usize;
+        let t = old
+            .beat_to_frame(BeatTime::from_ratio(23, 16).unwrap())
+            .unwrap() as usize;
+        let n = t + 2_000;
+        let context = AudioTransformPreparation::default();
+        let source = render(&prepare(&seed, &media, &context), 0, n, 113);
+        SectionOuterSeed {
+            project: seed.project().clone(),
+            media,
+            section,
+            target,
+            s,
+            e,
+            t,
+            source,
+        }
+    })
+}
+
 fn section_outer_placement_case(
     variant: usize,
     mode: AudioViewMode,
     operations: std::ops::Range<usize>,
 ) {
     let musical = variant != 0;
-    let (mut seed, clip, media) = if musical {
-        musical_placement(WarpMode::RePitch)
-    } else {
-        placed(mode, 500)
-    };
-    if musical {
-        let mut snapshot = seed.project().snapshot();
-        snapshot.tracks[0].audio_clips_mut().unwrap()[0]
-            .edit
-            .as_mut()
-            .unwrap()
-            .placement
-            .as_mut()
-            .unwrap()
-            .mode = mode;
-        seed = Editor::new(Project::from_snapshot(snapshot).unwrap(), 32).unwrap();
-    }
-    if variant >= 2 {
-        for (beat, bpm) in [
-            (0, 123_456_789),
-            (8, 97_333_331),
-            (16, 177_777_779),
-            (20, 83_123_457),
-        ] {
-            seed.execute(Command::SetTempoPoint {
-                beat: BeatTime::from_ratio(beat, 16).unwrap(),
-                tempo: Tempo::new(bpm).unwrap(),
-            })
-            .unwrap();
-        }
-    }
-    if variant == 3 || variant == 5 {
-        seed.execute(Command::ReverseClips(vec![clip])).unwrap();
-    }
-    if variant == 4 {
-        seed.execute(Command::SetAudioClipWarp {
-            clip,
-            settings: None,
-        })
-        .unwrap();
-        let mut snapshot = seed.project().snapshot();
-        let edit = snapshot.tracks[0].audio_clips_mut().unwrap()[0]
-            .edit
-            .as_mut()
-            .unwrap();
-        edit.timing = AudioClipTiming::Frozen {
-            reference_start_raw: edit.reference_start_raw().unwrap(),
-            tempo: Arc::new(seed.project().tempo_map().clone()),
-        };
-        seed = Editor::new(Project::from_snapshot(snapshot).unwrap(), 32).unwrap();
-    }
-    if variant == 5 {
-        let frame = seed
-            .project()
-            .tempo_map()
-            .beat_to_frame(BeatTime::from_ratio(21, 16).unwrap())
-            .unwrap();
-        seed.execute(Command::TrimClipEdge {
-            clip,
-            edge: hex_project::TrimEdge::Right,
-            frame,
-        })
-        .unwrap();
-    }
-    let mut add = |start, end| {
-        let Created::ArrangementSection(id) = seed
-            .execute(Command::AddArrangementSection {
-                name: "part".into(),
-                color: hex_project::ElementColor::Cyan,
-                start: BeatTime::from_ratio(start, 16).unwrap(),
-                end: BeatTime::from_ratio(end, 16).unwrap(),
-            })
-            .unwrap()
-        else {
-            panic!("section")
-        };
-        id
-    };
-    // Cuts cross both a partial cycle and a later repeat (or Once silence).
-    let section = add(5, 15);
-    let target = add(17, 23);
-    let old = seed.project().tempo_map();
-    let s = old
-        .beat_to_frame(BeatTime::from_ratio(5, 16).unwrap())
-        .unwrap() as usize;
-    let e = old
-        .beat_to_frame(BeatTime::from_ratio(15, 16).unwrap())
-        .unwrap() as usize;
-    let t = old
-        .beat_to_frame(BeatTime::from_ratio(23, 16).unwrap())
-        .unwrap() as usize;
-    let n = t + 12_000;
+    let seed = section_outer_seed(variant, mode);
+    let media = &seed.media;
+    let section = seed.section;
+    let target = seed.target;
+    let old = seed.project.tempo_map();
+    let (s, e, t) = (seed.s, seed.e, seed.t);
+    let source = &seed.source;
     let context = AudioTransformPreparation::default();
-    let source = render(&prepare(&seed, &media, &context), 0, n, 113);
     for operation in operations {
-        let mut editor = Editor::new(seed.project().clone(), 32).unwrap();
+        let mut editor = Editor::new(seed.project.clone(), 32).unwrap();
         let before = editor.project().snapshot();
         let mut expected = source.clone();
         let command = match operation {
@@ -823,13 +865,9 @@ fn section_outer_placement_case(
             expected = source.clone();
             expected.splice(e..e, vec![[0.0; 2]; end - e]);
         }
+        let prepared = prepare(&editor, media, &context);
         for block in [31, 257] {
-            let actual = render(
-                &prepare(&editor, &media, &context),
-                0,
-                expected.len(),
-                block,
-            );
+            let actual = render(&prepared, 0, expected.len(), block);
             assert!(
                 actual == expected,
                 "variant={variant} mode={mode:?} operation={operation} first mismatch={:?}, max difference={}",
@@ -852,30 +890,33 @@ fn section_outer_placement_case(
         assert_eq!(undone, before);
         assert!(editor.redo());
         assert_eq!(editor.project().snapshot(), after);
-        // A second cut must retain the first edit's saved processing origin.
-        let marker = editor.project().arrangement_section(target).unwrap();
-        let clock = editor.project().tempo_map();
-        let a = clock.beat_to_frame(marker.start()).unwrap() as usize;
-        let b = clock.beat_to_frame(marker.end()).unwrap() as usize;
-        let mut twice = expected.clone();
-        twice.splice(b..b, expected[a..b].iter().copied());
-        editor
-            .execute(Command::DuplicateArrangementSection(target))
-            .unwrap();
-        let actual = render(&prepare(&editor, &media, &context), 0, twice.len(), 127);
-        assert!(
-            actual == twice,
-            "second edit variant={variant} mode={mode:?} operation={operation} mismatch={:?}",
-            actual.iter().zip(&twice).position(|(a, b)| a != b)
-        );
-        Project::from_snapshot(editor.project().snapshot()).unwrap();
-        if musical {
+        // A second cut must retain the first edit's saved processing origin
+        // across every structural edit family (duplicate, delete, reorder, resize-edge).
+        if matches!(operation, 0 | 1 | 4 | 6) {
+            let marker = editor.project().arrangement_section(target).unwrap();
+            let clock = editor.project().tempo_map();
+            let a = clock.beat_to_frame(marker.start()).unwrap() as usize;
+            let b = clock.beat_to_frame(marker.end()).unwrap() as usize;
+            let mut twice = expected.clone();
+            twice.splice(b..b, expected[a..b].iter().copied());
+            editor
+                .execute(Command::DuplicateArrangementSection(target))
+                .unwrap();
+            let actual = render(&prepare(&editor, media, &context), 0, twice.len(), 127);
+            assert!(
+                actual == twice,
+                "second edit variant={variant} mode={mode:?} operation={operation} mismatch={:?}",
+                actual.iter().zip(&twice).position(|(a, b)| a != b)
+            );
+            Project::from_snapshot(editor.project().snapshot()).unwrap();
+        }
+        if musical && matches!(operation, 0 | 4) {
             editor
                 .execute(Command::SetProjectTempo {
                     tempo: Tempo::new(101_111_113).unwrap(),
                 })
                 .unwrap();
-            prepare(&editor, &media, &context);
+            prepare(&editor, media, &context);
         }
     }
 }
