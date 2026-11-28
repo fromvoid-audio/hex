@@ -41,16 +41,25 @@ pub(crate) fn fill<T>(
     if index.capacity() < items.len() {
         return Err(ClipIndexCapacity);
     }
-    // Seed with each clip's own range, then order by onset (stable by index).
-    index.extend(items.iter().enumerate().map(|(clip, item)| {
+    // Seed with each clip's own range, tracking whether input is already
+    // sorted by onset so non-overlapping Arrangement tracks stay O(n).
+    let mut prev_start = 0_u64;
+    let mut sorted = true;
+    for (clip, item) in items.iter().enumerate() {
         let (start, end) = bounds(item);
-        ClipIndexEntry {
+        if clip > 0 && start < prev_start {
+            sorted = false;
+        }
+        prev_start = start;
+        index.push(ClipIndexEntry {
             clip,
             cluster_start: start,
             cluster_end: end,
-        }
-    }));
-    index.sort_unstable_by_key(|entry| (entry.cluster_start, entry.clip));
+        });
+    }
+    if !sorted {
+        index.sort_unstable_by_key(|entry| (entry.cluster_start, entry.clip));
+    }
     let mut first = 0;
     while first < index.len() {
         let start = index[first].cluster_start;
@@ -60,12 +69,14 @@ pub(crate) fn fill<T>(
             end = end.max(index[last].cluster_end);
             last += 1;
         }
-        let cluster = &mut index[first..last];
-        for entry in cluster.iter_mut() {
-            entry.cluster_start = start;
-            entry.cluster_end = end;
+        if last - first > 1 {
+            let cluster = &mut index[first..last];
+            for entry in cluster.iter_mut() {
+                entry.cluster_start = start;
+                entry.cluster_end = end;
+            }
+            cluster.sort_unstable_by_key(|entry| entry.clip);
         }
-        cluster.sort_unstable_by_key(|entry| entry.clip);
         first = last;
     }
     Ok(())
@@ -275,5 +286,46 @@ mod tests {
             };
             assert_eq!(bits(&indexed), bits(&scanned), "block={block}");
         }
+    }
+
+    #[test]
+    fn sorted_non_overlapping_and_overlapping_fast_paths_match_expected_clusters() {
+        let sorted_disjoint = [(0, 10), (10, 25), (100, 140), (140, 200)];
+        let index = build(&sorted_disjoint, |item| *item);
+        assert_eq!(
+            index,
+            vec![
+                ClipIndexEntry {
+                    clip: 0,
+                    cluster_start: 0,
+                    cluster_end: 10,
+                },
+                ClipIndexEntry {
+                    clip: 1,
+                    cluster_start: 10,
+                    cluster_end: 25,
+                },
+                ClipIndexEntry {
+                    clip: 2,
+                    cluster_start: 100,
+                    cluster_end: 140,
+                },
+                ClipIndexEntry {
+                    clip: 3,
+                    cluster_start: 140,
+                    cluster_end: 200,
+                },
+            ]
+        );
+        assert_eq!(
+            visited(&index, &sorted_disjoint, 25, 100),
+            Vec::<usize>::new()
+        );
+        assert_eq!(visited(&index, &sorted_disjoint, 9, 11), vec![0, 1]);
+
+        let sorted_overlapping = [(0, 30), (10, 20), (25, 50), (80, 90)];
+        let index = build(&sorted_overlapping, |item| *item);
+        assert_eq!(visited(&index, &sorted_overlapping, 45, 55), vec![0, 1, 2]);
+        assert_eq!(visited(&index, &sorted_overlapping, 75, 85), vec![3]);
     }
 }
