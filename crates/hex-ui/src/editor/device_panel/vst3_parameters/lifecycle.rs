@@ -334,6 +334,15 @@ pub(in crate::editor) fn retire_panel(view: &mut EditorView, device: DeviceId) {
     if view
         .device_panel
         .vst3_parameters
+        .pending_toggle_commit
+        .as_ref()
+        .is_some_and(|pending| pending.device == device)
+    {
+        view.device_panel.vst3_parameters.pending_toggle_commit = None;
+    }
+    if view
+        .device_panel
+        .vst3_parameters
         .queued_format
         .as_ref()
         .is_some_and(|queued| queued.device == device)

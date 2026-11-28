@@ -758,6 +758,7 @@ fn vst3_toggle_stepped_live_format_and_commit_without_updating_flash(
         output_identity: root,
     };
     let context = editor.update(&mut visual, |view, cx| {
+        view.poll_cadence = Default::default();
         view.audio = Some(crate::EditorAudio {
             control: client,
             sample_rate: 48_000,
@@ -807,6 +808,8 @@ fn vst3_toggle_stepped_live_format_and_commit_without_updating_flash(
     let toggle_center = visual.debug_bounds(toggle_selector).unwrap().center();
     visual.simulate_mouse_down(toggle_center, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(toggle_center, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    visual.executor().advance_clock(TOGGLE_BURST_SETTLE_DELAY);
     visual.run_until_parked();
 
     editor.update(&mut visual, |view, cx| {
@@ -1261,6 +1264,7 @@ fn toggle_admits_click_after_playback_metadata_revision_advance_before_repaint(
         editor_sequence: 0,
     };
     editor.update(&mut visual, |view, cx| {
+        view.poll_cadence = Default::default();
         view.audio = Some(crate::EditorAudio {
             control: client,
             sample_rate: 48_000,
@@ -1312,6 +1316,8 @@ fn toggle_admits_click_after_playback_metadata_revision_advance_before_repaint(
     // Clicking the toggle must still admit the gesture and advance its origin revision to 25.
     visual.simulate_mouse_down(toggle_center, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(toggle_center, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    visual.executor().advance_clock(TOGGLE_BURST_SETTLE_DELAY);
     visual.run_until_parked();
 
     editor.update(&mut visual, |view, cx| {
@@ -1370,6 +1376,7 @@ fn vst3_toggle_rapid_click_during_busy_promotes_on_refresh_and_stale_busy_retrie
         ..layout_row(0.0, true, 1)
     };
     editor.update(&mut visual, |view, cx| {
+        view.poll_cadence = Default::default();
         view.audio = Some(crate::EditorAudio {
             control: client,
             sample_rate: 48_000,
@@ -1402,9 +1409,11 @@ fn vst3_toggle_rapid_click_during_busy_promotes_on_refresh_and_stale_busy_retrie
     let toggle_selector = Box::leak(format!("vst3-toggle-{}-12", device.value()).into_boxed_str());
     let toggle_center = visual.debug_bounds(toggle_selector).unwrap().center();
 
-    // Click 1: flips OFF -> ON (1.0) and enters Busy while commit is in flight.
+    // Click 1: flips OFF -> ON (1.0), settles into Commit, and enters Busy while commit is in flight.
     visual.simulate_mouse_down(toggle_center, MouseButton::Left, Modifiers::default());
     visual.simulate_mouse_up(toggle_center, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    visual.executor().advance_clock(TOGGLE_BURST_SETTLE_DELAY);
     visual.run_until_parked();
 
     let first_key = editor.update(&mut visual, |view, cx| {
@@ -1509,7 +1518,8 @@ fn vst3_toggle_rapid_click_during_busy_promotes_on_refresh_and_stale_busy_retrie
     });
     visual.run_until_parked();
 
-    // Queued Click 2 must have promoted automatically into gesture 2 (ON -> OFF)!
+    // Queued Click 2 must have promoted automatically into gesture 2 (ON -> OFF),
+    // staying live for further rapid clicks until the settle delay elapses.
     editor.update(&mut visual, |view, cx| {
         let panel = &view.device_panel.vst3_parameters.panels[&device];
         let toggle = panel.knobs[&12].control.as_toggle().unwrap().read(cx);
@@ -1521,10 +1531,219 @@ fn vst3_toggle_rapid_click_during_busy_promotes_on_refresh_and_stale_busy_retrie
             .device_panel
             .gesture
             .snapshot()
-            .expect("promoted toggle click must start and commit gesture 2");
+            .expect("promoted toggle click must open gesture 2");
         assert_ne!(snapshot.key, first_key);
         assert_eq!(snapshot.plugin_value.unwrap().normalized(), 0.0);
+        assert!(!view.device_panel.gesture.has_pending_terminal());
+    });
+    visual.executor().advance_clock(TOGGLE_BURST_SETTLE_DELAY);
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, _| {
         assert!(view.device_panel.gesture.has_pending_terminal());
     });
+    output.publication.close();
+}
+
+#[gpui::test]
+fn vst3_toggle_burst_30hz_clicks_stay_live_and_commit_once_after_settle(
+    cx: &mut gpui::TestAppContext,
+) {
+    let _serial = hex_audio::worker_fixture::serial_output();
+    let (mut output, _backend) =
+        hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
+    let client = output.take_client().unwrap();
+    let root = client.output_identity().unwrap();
+    let (project, track, device) = parameter_project();
+    let (handle, editor) =
+        crate::editor::clip_drag_ui_test::editor_window(cx, project, Arc::default());
+    cx.update_window(handle, |_, window, cx| {
+        window.replace_root(cx, |_, cx| Card {
+            editor: editor.clone(),
+            device,
+            _observe: cx.observe(&editor, |_, _, cx| cx.notify()),
+        });
+    })
+    .unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    let binding = hex_lattice_contract::ForeignProcessorBinding {
+        root,
+        instance: device.value(),
+        graph: 1,
+        epoch: 1,
+    };
+    let toggle_a = PluginParameterRow {
+        id: 17,
+        name: "Osc 1".into(),
+        value: "off".into(),
+        normalized: 0.0,
+        default_normalized: 0.0,
+        steps: 1,
+        ..layout_row(0.0, true, 1)
+    };
+    let toggle_b = PluginParameterRow {
+        id: 18,
+        name: "Osc 2".into(),
+        value: "off".into(),
+        normalized: 0.0,
+        default_normalized: 0.0,
+        steps: 1,
+        ..layout_row(0.0, true, 1)
+    };
+    editor.update(&mut visual, |view, cx| {
+        view.poll_cadence = Default::default();
+        view.audio = Some(crate::EditorAudio {
+            control: client,
+            sample_rate: 48_000,
+            label: "headless".into(),
+            spectrum_error: None,
+            mode: hex_session::DocumentAudioMode::Resident,
+        });
+        view.selected_track = Some(track);
+        view.device_panel.owner = Some(DevicePanelOwner::Track(track));
+        view.device_panel.selected_device = Some(device);
+        view.device_panel.active = true;
+        view.audio_detail.clip_view_open = true;
+        ensure_panel(view, device, cx);
+        let panel = view
+            .device_panel
+            .vst3_parameters
+            .panels
+            .get_mut(&device)
+            .unwrap();
+        panel.cache_loading = false;
+        panel.source = Some(binding);
+        panel.result = Some(Arc::new(vec![toggle_a.clone(), toggle_b.clone()]));
+        panel.record_row_displays(&[toggle_a.clone(), toggle_b.clone()]);
+        panel.refilter(false);
+        cx.notify();
+    });
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+
+    let sel_a = Box::leak(format!("vst3-toggle-{}-17", device.value()).into_boxed_str());
+    let sel_b = Box::leak(format!("vst3-toggle-{}-18", device.value()).into_boxed_str());
+    let center_a = visual.debug_bounds(sel_a).unwrap().center();
+    let center_b = visual.debug_bounds(sel_b).unwrap().center();
+
+    // 1. Fire 11 rapid clicks at ~33 Hz (every 30 ms, spanning 300 ms > 250 ms
+    //    settle delay): every click must flip live on the exact same open
+    //    gesture without premature getState() commits mid-burst.
+    let mut burst_key = None;
+    for click in 1..=11_u64 {
+        visual.simulate_mouse_down(center_a, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(center_a, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+
+        let expected_on = click % 2 == 1;
+        let expected_norm = if expected_on { 1.0 } else { 0.0 };
+        editor.update(&mut visual, |view, cx| {
+            let panel = &view.device_panel.vst3_parameters.panels[&device];
+            let toggle = panel.knobs[&17].control.as_toggle().unwrap().read(cx);
+            assert_eq!(
+                toggle.checked(),
+                expected_on,
+                "burst click {click} must flip checked immediately"
+            );
+            let snapshot = view
+                .device_panel
+                .gesture
+                .snapshot()
+                .expect("burst click must keep live gesture open");
+            if let Some(key) = burst_key {
+                assert_eq!(
+                    snapshot.key, key,
+                    "burst click {click} must reuse the same open gesture"
+                );
+            } else {
+                burst_key = Some(snapshot.key);
+            }
+            assert_eq!(snapshot.plugin_value.unwrap().normalized(), expected_norm);
+            assert!(
+                !view.device_panel.gesture.has_pending_terminal(),
+                "burst click {click} must not trigger getState commit mid-burst"
+            );
+        });
+        if click < 11 {
+            visual.executor().advance_clock(Duration::from_millis(30));
+        }
+    }
+
+    // 2. After stopping, advancing past TOGGLE_BURST_SETTLE_DELAY commits once.
+    visual.executor().advance_clock(TOGGLE_BURST_SETTLE_DELAY);
+    visual.run_until_parked();
+    let committed_key = burst_key.unwrap();
+    editor.update(&mut visual, |view, cx| {
+        let snapshot = view.device_panel.gesture.snapshot().unwrap();
+        assert_eq!(snapshot.key, committed_key);
+        assert_eq!(snapshot.plugin_value.unwrap().normalized(), 1.0);
+        assert!(
+            view.device_panel.gesture.has_pending_terminal(),
+            "burst toggle must commit once settle delay elapses"
+        );
+        // Complete the commit and refresh the panel.
+        assert!(view.device_panel.gesture.acknowledge(&GestureAck {
+            key: committed_key,
+            phase: GesturePhase::Begin,
+            sequence: 0,
+            accepted: true,
+            preview_retained: false,
+            source_lost: false,
+            reason: None,
+        }));
+        let terminal = view.device_panel.gesture.next_request().unwrap();
+        view.device_panel.gesture.mark_submitted();
+        assert!(view.acknowledge_device_gesture(&GestureAck {
+            key: committed_key,
+            phase: GesturePhase::Commit,
+            sequence: terminal.sequence(),
+            accepted: true,
+            preview_retained: false,
+            source_lost: false,
+            reason: None,
+        }));
+        let panel = view
+            .device_panel
+            .vst3_parameters
+            .panels
+            .get_mut(&device)
+            .unwrap();
+        panel.source = Some(binding);
+        let refreshed = vec![
+            PluginParameterRow {
+                normalized: 1.0,
+                value: "on".into(),
+                metadata_revision: 2,
+                ..toggle_a.clone()
+            },
+            PluginParameterRow {
+                metadata_revision: 2,
+                ..toggle_b.clone()
+            },
+        ];
+        panel.record_row_displays(&refreshed);
+        panel.result = Some(Arc::new(refreshed));
+        panel.refilter(false);
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    // 3. Clicking toggle A and immediately clicking a DIFFERENT row (toggle B)
+    //    flushes toggle A's commit immediately without waiting 250 ms.
+    visual.simulate_mouse_down(center_a, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(center_a, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, _| {
+        assert!(!view.device_panel.gesture.has_pending_terminal());
+    });
+    visual.simulate_mouse_down(center_b, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(center_b, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, _| {
+        assert!(
+            view.device_panel.gesture.has_pending_terminal(),
+            "clicking another row must flush the open toggle commit immediately"
+        );
+    });
+
     output.publication.close();
 }
