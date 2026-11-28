@@ -1,12 +1,12 @@
 # engineering health
 
-Snapshot: 28 November 2026 (`main` `7f72f9b4a`, macOS arm64). The runtime goal
+Snapshot: 28 November 2026 (`main` `4135b8036`, macOS arm64). The runtime goal
 remains active; no scheduled task was created. Reconcile [state](state.json),
 Git and live Pulse on recovery.
 
 ## verified continuous-improvement merges (28 november 2026)
 
-Twenty-five boundary-scoped PRs merged sequentially on `fromvoid-audio/hex` `main`
+Thirty-four boundary-scoped PRs merged sequentially on `fromvoid-audio/hex` `main`
 with strictly no new features, preserving bit-exact DSP/PCM contracts, callback
 allocation probes, architecture policy (34 crates), and clean workspace-wide
 `cargo fmt --all -- --check`:
@@ -38,10 +38,19 @@ allocation probes, architecture policy (34 crates), and clean workspace-wide
 | 23 | `hex-lattice` + `hex-engine` | [#13730](https://pulse.iocore.dev/#/issues/13730) | [#5175](https://github.com/fromvoid-audio/hex/pull/5175) | `edeb72caf` | added `arrangement_beat_range` and `constant_block_values` automation fast paths; 0 callback allocs |
 | 24 | `hex-devices` | [#13731](https://pulse.iocore.dev/#/issues/13731) | [#5176](https://github.com/fromvoid-audio/hex/pull/5176) | `6059c00c7` | `Controls::resolve_block` across 17 devices + `auto_pan`: `held_equivalent` 3.49× (-71.4%), `amount_curve` 1.17× |
 | 25 | `hex-devices` | [#13732](https://pulse.iocore.dev/#/issues/13732) | [#5177](https://github.com/fromvoid-audio/hex/pull/5177) | `7f72f9b4a` | shrunk Operator `SubBlockSample` (~204 KiB stack/call) + hoisted invariants: filter -6.7%, harmonic runtime -4.5% to -8.6% (bit-exact) |
+| 26 | `.engineering/` | [#13733](https://pulse.iocore.dev/#/issues/13733) | [#5178](https://github.com/fromvoid-audio/hex/pull/5178) | `c80022592` | refreshed `.engineering/` checkpoint with verified Cycles 17–25 evidence |
+| 27 | `hex-engine` | [#13734](https://pulse.iocore.dev/#/issues/13734) | [#5179](https://github.com/fromvoid-audio/hex/pull/5179) | `c7ebfd9d1` | `audio_transform` unit suite `1.44s` -> `0.97s` median (1.48×, `< 1s` budget) + integral `copy_from_slice` fast path |
+| 28 | `hex-stream` | [#13735](https://pulse.iocore.dev/#/issues/13735) | [#5180](https://github.com/fromvoid-audio/hex/pull/5180) | `996b0b2e9` | decomposed `worker.rs` (3,243 -> 701 lines) into `signal`, `reader_pool`, `catalog`, `render`, `tests`; alloc probes pass |
+| 29 | `hex-dsp` | [#13736](https://pulse.iocore.dev/#/issues/13736) | [#5181](https://github.com/fromvoid-audio/hex/pull/5181) | `19f91f054` | bit-exact `Halfband2x` single-shift downsample, chunked `upsample`/`downsample_chunk_f64`, shared `OnceLock` kernel (`profile_rattle` -2.4% scalar) |
+| 30 | `hex-devices` | [#13737](https://pulse.iocore.dev/#/issues/13737) | [#5182](https://github.com/fromvoid-audio/hex/pull/5182) | `12bd509cf` | `rattle` shared kernel + chunked halfband (`RattleRuntime` `1,504 -> 1,136 B` -24.5%, `profile_rattle` 1.20–1.23×, `rattle_2x` -15.2%) + 100% `Controls::resolve_block` rollout |
+| 31 | `hex-dsp` | [#13738](https://pulse.iocore.dev/#/issues/13738) | [#5183](https://github.com/fromvoid-audio/hex/pull/5183) | `c772b0e95` | `BlackmanSincBank<32, 32>` fused `dot3`/`dot4`, `u32` deduplication bitmask, fine local-max pruning: `limiter_true_peak` `127.88 -> 87.74 ms` (-31.4% / 1.46×) |
+| 32 | `hex-devices` | [#13739](https://pulse.iocore.dev/#/issues/13739) | [#5184](https://github.com/fromvoid-audio/hex/pull/5184) | `e8e2803b8` | `limiter` stage below-ceiling skip + O(1) lazy-rescan argmax + 4-acc `bs1770_window_peak`: `limiter_true_peak` `87.74 -> 76.90 ms` (-12.4%; -39.9% / 1.66× combined) |
+| 33 | `hex-engine` | [#13740](https://pulse.iocore.dev/#/issues/13740) | [#5185](https://github.com/fromvoid-audio/hex/pull/5185) | `f91c6a25b` | decomposed `signal_graph.rs` (3,157 -> 228 lines, -92.8%) into `prepare`, `compatibility`, `runtime`; `signal_graph::` 87 passed (`0.16s`) + alloc probes |
+| 34 | `hex-devices` | [#13741](https://pulse.iocore.dev/#/issues/13741) | [#5186](https://github.com/fromvoid-audio/hex/pull/5186) | `4135b8036` | FM4/Operator row-major sparse `Routing` + uniform envelope cache (`PreparedFm4` `328->312 B`, `PreparedOperatorConfiguration` `784->776 B`): `profile_fm4` p50 `217.5->143.3 µs` (1.52×), `profile_operator_waveforms` `sine` 1.54× / `mixed` 1.19× (exact) |
 
 ## current measured unit-suite health (macOS arm64)
 
-- Under `< 1s` budget: `hex-lattice-contract` (`0.00s`), `hex-lattice` (`0.01s`), `hex-dsp` (`0.03s`), `hex-plugin-host` (`0.04s`), `hex-warp` (`0.05s`), `hex-media` (`0.08s`), `hex-project` (`0.13s`), `hex-widgets` (`0.28s`), `hex-stream` (`0.32s`), `hex-audio` (`0.80s`), `hex-devices` all 14 module subtrees (`<= 0.64s`, `operator_state` `0.12s`), `hex-engine` `session_playback::{handoff, compensation_tests, harmonic_accounting, tests}` (`0.09s`, `0.36s`, `0.69s`, `0.89s`), `hex-session` `service::{device_defaults, preset, device_comparison}` (`0.18s`, `0.27s`, `0.25s`).
-- Remaining over-budget targets: `hex-storage --lib` (`2.47s`: `tuning_library` `0.774s`, `automation_draft` `0.743s`), `hex-engine --lib -- audio_transform` (`1.44s`: `view_placement` & `musical_sharing` fixtures), full `hex-devices --lib` (`1.33s`, all individual module subtrees `< 1s`).
+- Under `< 1s` budget: `hex-lattice-contract` (`0.00s`), `hex-lattice` (`0.01s`), `hex-dsp` (`0.03s`, 50 tests), `hex-plugin-host` (`0.04s`), `hex-warp` (`0.05s`), `hex-media` (`0.08s`), `hex-project` (`0.13s`), `hex-widgets` (`0.28s`), `hex-stream` (`0.34s`, 77 tests), `hex-audio` (`0.80s`), `hex-devices` all module subtrees (`fm4::` `0.01s`, `rattle::` `0.04s`, `operator_state::` `0.12s`, `delay::` `0.21s`, `limiter::` `0.27s`, `overdrive::` `0.33s`, `saturator::` `0.41s`, `compressor::` `0.57s`, `reverb::` `0.64s`), `hex-engine` `signal_graph::` (`0.16s`), `audio_transform` (`0.97s` median, 215 tests), `session_playback::{handoff, compensation_tests, harmonic_accounting, tests}` (`0.09s`, `0.36s`, `0.69s`, `0.89s`), `hex-session` `service::{device_defaults, preset, device_comparison}` (`0.18s`, `0.27s`, `0.25s`), `hex-storage` individual module subtrees (`files` `0.16s`, `replacement` `0.23s`, `schema` `0.29s`, `journal` `0.34s`, `tuning_library` `0.57s`, `automation_draft` `0.60s`).
+- Remaining over-budget / hot targets: full `hex-storage --lib` (`2.43s`: APFS `F_FULLFSYNC` serialization across 330 durability tests; `tuning_library::tests::repeated_slot_saves_keep_working` alone takes `0.44s` across 34 redundant save/rename loops), full `hex-devices --lib` (`~1.1s`, all individual module subtrees `< 1s`).
 
 Historical November 5 Linux verification records remain preserved in [measurements](measurements.jsonl).
