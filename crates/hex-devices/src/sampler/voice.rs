@@ -104,6 +104,15 @@ impl VoiceCoefficients {
     }
 
     #[inline]
+    fn matches_pcm(&self, pcm: DeviceResourcePcm<'_>) -> bool {
+        let channels = match pcm {
+            DeviceResourcePcm::Mono(_) => SampleChannels::Mono,
+            DeviceResourcePcm::Stereo(_) => SampleChannels::Stereo,
+        };
+        pcm.frames() == self.expected_frames && channels == self.channels
+    }
+
+    #[inline]
     fn sample_position_inner<const CHECK_FINITE: bool>(
         &self,
         pcm: DeviceResourcePcm<'_>,
@@ -111,11 +120,7 @@ impl VoiceCoefficients {
         gate_frames: u64,
         position: u128,
     ) -> StereoFrame {
-        let channels = match pcm {
-            DeviceResourcePcm::Mono(_) => SampleChannels::Mono,
-            DeviceResourcePcm::Stereo(_) => SampleChannels::Stereo,
-        };
-        if pcm.frames() != self.expected_frames || channels != self.channels {
+        if !self.matches_pcm(pcm) {
             return [0.0; 2];
         }
         let envelope = match self.gate {
@@ -125,10 +130,47 @@ impl VoiceCoefficients {
         if envelope == 0.0 {
             return [0.0; 2];
         }
-        let Some(value) = self.source_value::<CHECK_FINITE>(pcm, position) else {
+        let Some((wrapped_pos, wrapped)) = self.wrap_position(position) else {
             return [0.0; 2];
         };
-        let Some(value) = self.loop_crossfade_value::<CHECK_FINITE>(pcm, position, value) else {
+        self.sample_wrapped_inner::<CHECK_FINITE>(pcm, wrapped_pos, wrapped, envelope)
+    }
+
+    #[inline(always)]
+    fn wrap_position(&self, position: u128) -> Option<(u128, bool)> {
+        if let Some((start, end)) = self.loop_offsets {
+            let end = end as u128 * ONE;
+            let start = start as u128 * ONE;
+            if position >= end {
+                Some((
+                    wrap_loop_position(position, start, end),
+                    // With a seam crossfade, playback reached the loop start
+                    // through the faded-in pre-roll, so band-limited taps before
+                    // the loop start read that pre-roll, not the loop end.
+                    self.loop_crossfade == 0,
+                ))
+            } else {
+                Some((position, false))
+            }
+        } else {
+            let length = self.region.end - self.region.start;
+            (position < length as u128 * ONE).then_some((position, false))
+        }
+    }
+
+    #[inline]
+    fn sample_wrapped_inner<const CHECK_FINITE: bool>(
+        &self,
+        pcm: DeviceResourcePcm<'_>,
+        wrapped_pos: u128,
+        wrapped: bool,
+        envelope: f64,
+    ) -> StereoFrame {
+        let Some(value) = self.source_at_wrapped::<CHECK_FINITE>(pcm, wrapped_pos, wrapped) else {
+            return [0.0; 2];
+        };
+        let Some(value) = self.loop_crossfade_wrapped::<CHECK_FINITE>(pcm, wrapped_pos, value)
+        else {
             return [0.0; 2];
         };
         // Gain in f64 so finite f32 sources do not overflow. Saturation at
@@ -147,27 +189,20 @@ impl VoiceCoefficients {
     pub(super) fn source_value<const CHECK_FINITE: bool>(
         &self,
         pcm: DeviceResourcePcm<'_>,
-        mut position: u128,
+        position: u128,
+    ) -> Option<[f64; 2]> {
+        let (wrapped_pos, wrapped) = self.wrap_position(position)?;
+        self.source_at_wrapped::<CHECK_FINITE>(pcm, wrapped_pos, wrapped)
+    }
+
+    #[inline]
+    fn source_at_wrapped<const CHECK_FINITE: bool>(
+        &self,
+        pcm: DeviceResourcePcm<'_>,
+        position: u128,
+        wrapped: bool,
     ) -> Option<[f64; 2]> {
         let length = self.region.end - self.region.start;
-        // Whether playback has wrapped at least once: the loop end then
-        // precedes the loop start in playback history.
-        let mut wrapped = false;
-        // Integer modulo preserves loop phase without converting the carried
-        // source cursor (or a stateless age-derived position) to f64.
-        if let Some((start, end)) = self.loop_offsets {
-            let end = end as u128 * ONE;
-            let start = start as u128 * ONE;
-            if position >= end {
-                position = start + (position - end) % (end - start);
-                // With a seam crossfade, playback reached the loop start
-                // through the faded-in pre-roll, so band-limited taps before
-                // the loop start read that pre-roll, not the loop end.
-                wrapped = self.loop_crossfade == 0;
-            }
-        } else if position >= length as u128 * ONE {
-            return None;
-        }
         let index = (position >> FRACTION_BITS) as usize;
         let fraction = (position % ONE) as f64 / ONE as f64;
         let source_index = |offset: usize| {
@@ -210,25 +245,20 @@ impl VoiceCoefficients {
     /// the blend reaches the post-wrap source exactly at the seam. Preparation
     /// bounds the length by the pre-roll, so the earlier position never
     /// precedes the region. Off, or outside the fade, returns `direct` as is.
-    #[inline]
-    fn loop_crossfade_value<const CHECK_FINITE: bool>(
+    #[inline(always)]
+    fn loop_crossfade_wrapped<const CHECK_FINITE: bool>(
         &self,
         pcm: DeviceResourcePcm<'_>,
-        position: u128,
+        phase: u128,
         direct: [f64; 2],
     ) -> Option<[f64; 2]> {
-        let Some((start, end)) = self.loop_offsets else {
-            return Some(direct);
-        };
         if self.loop_crossfade == 0 {
             return Some(direct);
         }
-        let (start, end) = (start as u128 * ONE, end as u128 * ONE);
-        let phase = if position >= end {
-            start + (position - end) % (end - start)
-        } else {
-            position
+        let Some((start, end)) = self.loop_offsets else {
+            return Some(direct);
         };
+        let (start, end) = (start as u128 * ONE, end as u128 * ONE);
         let fade_start = end - self.loop_crossfade as u128 * ONE;
         if phase < fade_start {
             return Some(direct);
@@ -369,14 +399,199 @@ impl VoiceCoefficients {
         gate_frames: u64,
         output: &mut [StereoFrame],
     ) {
-        for (offset, frame) in output.iter_mut().enumerate() {
-            *frame = u64::try_from(offset)
-                .ok()
-                .and_then(|offset| start_age.checked_add(offset))
-                .map_or([0.0; 2], |age| {
-                    self.sample_inner::<CHECK_FINITE>(pcm, age, gate_frames)
-                });
+        if output.is_empty() {
+            return;
         }
+        if !self.matches_pcm(pcm) {
+            output.fill([0.0; 2]);
+            return;
+        }
+        let valid_count = match u64::MAX.checked_sub(start_age) {
+            Some(rem) => output.len().min((rem as usize).saturating_add(1)),
+            None => 0,
+        };
+        let (valid, overflowed) = output.split_at_mut(valid_count);
+        overflowed.fill([0.0; 2]);
+        if valid.is_empty() {
+            return;
+        }
+        let start_pos = u128::from(start_age) * u128::from(self.step);
+        let step_u128 = u128::from(self.step);
+        let steady_sustain = self.envelope.is_steady_sustain(
+            start_age,
+            valid.len(),
+            gate_frames,
+            self.gate == GateMode::Trigger,
+        );
+        let sustain = self.envelope.sustain_level();
+        if steady_sustain && sustain == 0.0 {
+            valid.fill([0.0; 2]);
+            return;
+        }
+        if let Some((start, end)) = self.loop_offsets {
+            let start_q = start as u128 * ONE;
+            let end_q = end as u128 * ONE;
+            let span_q = end_q - start_q;
+            if step_u128 < span_q {
+                let (mut pos, mut wrapped) = if start_pos >= end_q {
+                    (
+                        wrap_loop_position(start_pos, start_q, end_q),
+                        self.loop_crossfade == 0,
+                    )
+                } else {
+                    (start_pos, false)
+                };
+                let wrap_flag = self.loop_crossfade == 0;
+                for (offset, frame) in valid.iter_mut().enumerate() {
+                    let env = if steady_sustain {
+                        sustain
+                    } else {
+                        let age = start_age + offset as u64;
+                        match self.gate {
+                            GateMode::Gate => self.envelope.sample(age, gate_frames),
+                            GateMode::Trigger => self.envelope.held(age),
+                        }
+                    };
+                    *frame = if env == 0.0 {
+                        [0.0; 2]
+                    } else {
+                        self.sample_wrapped_inner::<CHECK_FINITE>(pcm, pos, wrapped, env)
+                    };
+                    pos += step_u128;
+                    if pos >= end_q {
+                        pos -= span_q;
+                        wrapped = wrap_flag;
+                    }
+                }
+                return;
+            }
+        }
+        let mut pos = start_pos;
+        for (offset, frame) in valid.iter_mut().enumerate() {
+            let env = if steady_sustain {
+                sustain
+            } else {
+                let age = start_age + offset as u64;
+                match self.gate {
+                    GateMode::Gate => self.envelope.sample(age, gate_frames),
+                    GateMode::Trigger => self.envelope.held(age),
+                }
+            };
+            *frame = if env == 0.0 {
+                [0.0; 2]
+            } else if let Some((wrapped_pos, wrapped)) = self.wrap_position(pos) {
+                self.sample_wrapped_inner::<CHECK_FINITE>(pcm, wrapped_pos, wrapped, env)
+            } else {
+                [0.0; 2]
+            };
+            pos = pos.wrapping_add(step_u128);
+        }
+    }
+
+    /// Mix an event-free, constant-gain voice span into `frames`, bit-exact with
+    /// per-frame `sample_at_position` + `mix_prepared` while hoisting PCM validation,
+    /// steady-sustain envelopes, and incremental loop wrapping.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn mix_span_constant_gain(
+        &self,
+        pcm: DeviceResourcePcm<'_>,
+        start_age: u64,
+        gate_frames: u64,
+        start_position: u128,
+        step: u64,
+        gain: f64,
+        frames: &mut [StereoFrame],
+    ) {
+        if frames.is_empty() || !self.matches_pcm(pcm) {
+            return;
+        }
+        let step_u128 = u128::from(step);
+        let steady_sustain = self.envelope.is_steady_sustain(
+            start_age,
+            frames.len(),
+            gate_frames,
+            self.gate == GateMode::Trigger,
+        );
+        let sustain = self.envelope.sustain_level();
+        if steady_sustain && sustain == 0.0 {
+            return;
+        }
+        let max_f32 = f64::from(f32::MAX);
+        if let Some((start, end)) = self.loop_offsets {
+            let start_q = start as u128 * ONE;
+            let end_q = end as u128 * ONE;
+            let span_q = end_q - start_q;
+            if step_u128 < span_q {
+                let (mut pos, mut wrapped) = if start_position >= end_q {
+                    (
+                        wrap_loop_position(start_position, start_q, end_q),
+                        self.loop_crossfade == 0,
+                    )
+                } else {
+                    (start_position, false)
+                };
+                let wrap_flag = self.loop_crossfade == 0;
+                for (offset, frame) in frames.iter_mut().enumerate() {
+                    let env = if steady_sustain {
+                        sustain
+                    } else {
+                        let age = start_age.wrapping_add(offset as u64);
+                        match self.gate {
+                            GateMode::Gate => self.envelope.sample(age, gate_frames),
+                            GateMode::Trigger => self.envelope.held(age),
+                        }
+                    };
+                    if env != 0.0 {
+                        let sample = self.sample_wrapped_inner::<true>(pcm, pos, wrapped, env);
+                        frame[0] = (f64::from(frame[0]) + f64::from(sample[0]) * gain)
+                            .clamp(-max_f32, max_f32) as f32;
+                        frame[1] = (f64::from(frame[1]) + f64::from(sample[1]) * gain)
+                            .clamp(-max_f32, max_f32) as f32;
+                    }
+                    pos += step_u128;
+                    if pos >= end_q {
+                        pos -= span_q;
+                        wrapped = wrap_flag;
+                    }
+                }
+                return;
+            }
+        }
+        let mut pos = start_position;
+        for (offset, frame) in frames.iter_mut().enumerate() {
+            let env = if steady_sustain {
+                sustain
+            } else {
+                let age = start_age.wrapping_add(offset as u64);
+                match self.gate {
+                    GateMode::Gate => self.envelope.sample(age, gate_frames),
+                    GateMode::Trigger => self.envelope.held(age),
+                }
+            };
+            if env != 0.0
+                && let Some((wrapped_pos, wrapped)) = self.wrap_position(pos)
+            {
+                let sample = self.sample_wrapped_inner::<true>(pcm, wrapped_pos, wrapped, env);
+                frame[0] = (f64::from(frame[0]) + f64::from(sample[0]) * gain)
+                    .clamp(-max_f32, max_f32) as f32;
+                frame[1] = (f64::from(frame[1]) + f64::from(sample[1]) * gain)
+                    .clamp(-max_f32, max_f32) as f32;
+            }
+            pos = pos.wrapping_add(step_u128);
+        }
+    }
+}
+
+#[inline(always)]
+fn wrap_loop_position(position: u128, start: u128, end: u128) -> u128 {
+    let delta = position - end;
+    let span = end - start;
+    if delta < span {
+        start + delta
+    } else if delta <= u128::from(u64::MAX) && span <= u128::from(u64::MAX) {
+        start + u128::from((delta as u64) % (span as u64))
+    } else {
+        start + delta % span
     }
 }
 

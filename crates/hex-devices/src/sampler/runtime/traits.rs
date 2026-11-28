@@ -50,6 +50,37 @@ impl SamplerRuntime {
         Ok(count as usize)
     }
 
+    /// Validate that advancing `voice` by `frames` cannot overflow, without mutating.
+    fn can_advance_voice(
+        &self,
+        voice: &ActiveVoice,
+        midi: &MidiState,
+        frames: u64,
+    ) -> Result<(), Error> {
+        let Some(note) = self.prepared.notes[usize::from(voice.pitch)] else {
+            return Ok(());
+        };
+        let next_age = voice
+            .age
+            .checked_add(frames)
+            .ok_or(Error::InvalidEventBatch)?;
+        let effective_step = midi.effective_step(note.step, voice.pitch_offset_cents);
+        let distance = u128::from(effective_step)
+            .checked_mul(u128::from(frames))
+            .ok_or(Error::InvalidEventBatch)?;
+        voice
+            .position
+            .checked_add(distance)
+            .ok_or(Error::InvalidEventBatch)?;
+        if let (GateMode::Gate, Some(gate)) = (note.gate, voice.gate) {
+            if note.loop_offsets.is_some() && gate.checked_add(note.release_frames()).is_none() {
+                return Err(Error::InvalidEventBatch);
+            }
+            next_age.checked_sub(gate).ok_or(Error::InvalidEventBatch)?;
+        }
+        Ok(())
+    }
+
     /// Advance one voice by `frames`; `Ok(false)` means it has retired.
     pub(super) fn advance_voice(
         &self,
@@ -426,7 +457,17 @@ impl MutableInstrumentRuntime for SamplerRuntime {
         {
             return Err(Error::ResourceUnavailable);
         }
-        if events.is_empty() && self.is_quiescent() {
+        if events.is_empty() {
+            if self.is_quiescent() {
+                return Ok(());
+            }
+            let frames_u64 = frames as u64;
+            for voice in self.active.iter().flatten() {
+                self.can_advance_voice(voice, &self.midi, frames_u64)?;
+            }
+            for fading in self.fading.iter().flatten() {
+                self.can_advance_voice(&fading.voice, &self.midi, frames_u64)?;
+            }
             return Ok(());
         }
         let mut active = self.active;

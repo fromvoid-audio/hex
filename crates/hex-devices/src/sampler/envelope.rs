@@ -66,6 +66,35 @@ impl PreparedEnvelope {
         self.release
     }
 
+    #[inline]
+    pub(super) const fn sustain_level(self) -> f64 {
+        self.sustain
+    }
+
+    /// True when the envelope stays at constant `self.sustain` across every frame
+    /// in `start_age..start_age + count`.
+    #[inline]
+    pub(super) fn is_steady_sustain(
+        self,
+        start_age: u64,
+        count: usize,
+        gate: u64,
+        is_trigger: bool,
+    ) -> bool {
+        let Some(sustain_start) = self.attack.checked_add(self.decay) else {
+            return false;
+        };
+        if start_age < sustain_start {
+            return false;
+        }
+        if is_trigger || count == 0 {
+            return true;
+        }
+        start_age
+            .checked_add((count - 1) as u64)
+            .is_some_and(|last_age| last_age < gate)
+    }
+
     pub(super) fn clamp_release_frames(mut self, max_frames: u64) -> Self {
         self.release = self.release.min(max_frames.max(1));
         self
