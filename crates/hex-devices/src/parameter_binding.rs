@@ -233,6 +233,18 @@ pub(crate) struct Resolved<const N: usize> {
     sampled: [Option<ParameterValue>; N],
     present: [u64; PRESENCE_WORDS],
     len: usize,
+    constant_block: bool,
+    single_lane_id: Option<ParameterId>,
+}
+impl<const N: usize> Resolved<N> {
+    #[inline]
+    pub fn is_constant_block(&self) -> bool {
+        self.constant_block
+    }
+    #[inline]
+    pub fn single_lane_id(&self) -> Option<ParameterId> {
+        self.single_lane_id
+    }
 }
 /// A derived configuration may refuse before this staged value/cache is
 /// installed. Borrowing the block scratch keeps its sampled values stable until
@@ -327,6 +339,8 @@ impl<C: Copy + PartialEq, const N: usize> Controls<C, N> {
             sampled: [None; N],
             present: [0; PRESENCE_WORDS],
             len: ids.len(),
+            constant_block: false,
+            single_lane_id: (ids.len() == 1).then(|| ids[0]),
         };
         for (slot, &id) in resolved.slots.iter_mut().zip(ids) {
             let index = bindings
@@ -350,6 +364,23 @@ impl<C: Copy + PartialEq, const N: usize> Controls<C, N> {
         }
         Ok(resolved)
     }
+    /// Resolve admitted lanes for a `frames`-length block and probe once whether
+    /// every lane is provably constant across `0..frames`.
+    pub fn resolve_block(
+        &self,
+        bindings: &[Binding<C>; N],
+        values: &dyn NativeParameterAutomation,
+        frames: usize,
+    ) -> Result<Resolved<N>, Error> {
+        let mut resolved = self.resolve(bindings, values)?;
+        if frames > 0
+            && values.constant_block_values(frames, &mut resolved.sampled[..resolved.len])?
+        {
+            resolved.constant_block = true;
+        }
+        Ok(resolved)
+    }
+    #[inline]
     pub fn sample<'a>(
         &self,
         bindings: &[Binding<C>; N],
@@ -357,7 +388,34 @@ impl<C: Copy + PartialEq, const N: usize> Controls<C, N> {
         values: &dyn NativeParameterAutomation,
         offset: usize,
     ) -> Result<Option<Pending<'a, C, N>>, Error> {
-        values.values_at(offset, &mut resolved.sampled[..resolved.len])?;
+        if resolved.constant_block {
+            if offset > 0 && self.initialized {
+                return Ok(None);
+            }
+        } else {
+            values.values_at(offset, &mut resolved.sampled[..resolved.len])?;
+        }
+        self.sample_evaluated(bindings, resolved)
+    }
+    /// Evaluate a single prefilled lane value (`resolved.single_lane_id().is_some()`),
+    /// matching [`Self::sample`] identically without per-sample virtual calls.
+    #[inline]
+    pub fn sample_single<'a>(
+        &self,
+        bindings: &[Binding<C>; N],
+        resolved: &'a mut Resolved<N>,
+        value: Option<ParameterValue>,
+    ) -> Result<Option<Pending<'a, C, N>>, Error> {
+        debug_assert_eq!(resolved.len, 1);
+        resolved.sampled[0] = value;
+        self.sample_evaluated(bindings, resolved)
+    }
+    #[inline]
+    fn sample_evaluated<'a>(
+        &self,
+        bindings: &[Binding<C>; N],
+        resolved: &'a mut Resolved<N>,
+    ) -> Result<Option<Pending<'a, C, N>>, Error> {
         let words = N.div_ceil(u64::BITS as usize);
         resolved.present[..words].fill(0);
         let mut changed = false;
@@ -407,6 +465,7 @@ impl<C: Copy + PartialEq, const N: usize> Controls<C, N> {
             resolved,
         }))
     }
+    #[inline]
     pub fn install(&mut self, pending: Pending<'_, C, N>) {
         let words = N.div_ceil(u64::BITS as usize);
         for word in 0..words {
@@ -756,5 +815,106 @@ mod tests {
             assert!(!c.has_value(70));
             assert!(!c.has_value(usize::MAX));
         }
+    }
+
+    #[test]
+    fn resolve_block_constant_and_single_lane_match_scalar_sampling() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct CountingConstant {
+            ids: [ParameterId; 2],
+            values: [Option<ParameterValue>; 2],
+            values_at_calls: AtomicUsize,
+        }
+        impl NativeParameterAutomation for CountingConstant {
+            fn parameter_ids(&self) -> &[ParameterId] {
+                &self.ids
+            }
+            fn value_at(&self, id: ParameterId, _: usize) -> Option<ParameterValue> {
+                self.ids
+                    .iter()
+                    .position(|x| *x == id)
+                    .and_then(|i| self.values[i])
+            }
+            fn constant_block_values(
+                &self,
+                _frames: usize,
+                output: &mut [Option<ParameterValue>],
+            ) -> Result<bool, Error> {
+                output.copy_from_slice(&self.values);
+                Ok(true)
+            }
+            fn values_at(
+                &self,
+                _offset: usize,
+                output: &mut [Option<ParameterValue>],
+            ) -> Result<(), Error> {
+                self.values_at_calls.fetch_add(1, Ordering::Relaxed);
+                output.copy_from_slice(&self.values);
+                Ok(())
+            }
+        }
+
+        let input = CountingConstant {
+            ids: [ParameterId::from_static(1), ParameterId::from_static(2)],
+            values: [
+                Some(ParameterValue::Float(3.5)),
+                Some(ParameterValue::Float(7.25)),
+            ],
+            values_at_calls: AtomicUsize::new(0),
+        };
+        let mut fast = Controls::new(Pair { a: 1.0, b: 2.0 }, [true, true]);
+        let mut scalar = Controls::new(Pair { a: 1.0, b: 2.0 }, [true, true]);
+        let mut fast_map = fast.resolve_block(&TABLE, &input, 64).unwrap();
+        assert!(fast_map.is_constant_block());
+        let mut scalar_map = scalar.resolve(&TABLE, &input).unwrap();
+        for offset in 0..64 {
+            let f = fast.sample(&TABLE, &mut fast_map, &input, offset).unwrap();
+            let s = scalar
+                .sample(&TABLE, &mut scalar_map, &input, offset)
+                .unwrap();
+            assert_eq!(
+                f.as_ref().map(Pending::effective),
+                s.as_ref().map(Pending::effective)
+            );
+            if let Some(next) = f {
+                fast.install(next);
+            }
+            if let Some(next) = s {
+                scalar.install(next);
+            }
+            assert_eq!(fast.effective(), scalar.effective());
+        }
+        // Only the scalar oracle called `values_at`; fast path made zero `values_at` calls.
+        assert_eq!(input.values_at_calls.load(Ordering::Relaxed), 64);
+
+        // Single-lane prefilled sampling matches scalar sampling across changing values.
+        let single_input = Values {
+            ids: vec![ParameterId::from_static(1)],
+            values: vec![Some(ParameterValue::Float(4.0))],
+        };
+        let mut single_fast = Controls::new(Pair { a: 1.0, b: 2.0 }, [true, true]);
+        let mut single_map = single_fast.resolve_block(&TABLE, &single_input, 4).unwrap();
+        assert_eq!(
+            single_map.single_lane_id(),
+            Some(ParameterId::from_static(1))
+        );
+        let pending = single_fast
+            .sample_single(&TABLE, &mut single_map, Some(ParameterValue::Float(4.0)))
+            .unwrap()
+            .unwrap();
+        single_fast.install(pending);
+        assert_eq!(single_fast.effective(), Pair { a: 4.0, b: 2.0 });
+        assert!(
+            single_fast
+                .sample_single(&TABLE, &mut single_map, Some(ParameterValue::Float(4.0)))
+                .unwrap()
+                .is_none()
+        );
+        let removed = single_fast
+            .sample_single(&TABLE, &mut single_map, None)
+            .unwrap()
+            .unwrap();
+        single_fast.install(removed);
+        assert_eq!(single_fast.effective(), Pair { a: 1.0, b: 2.0 });
     }
 }

@@ -1287,10 +1287,10 @@ impl NativeProcessorRuntime for CompressorRuntime {
         bypassed: bool,
         _resources: &dyn hex_lattice::DeviceResources,
     ) -> Result<(), DeviceContractError> {
-        let mut resolved = automation
-            .map(|values| self.controls.resolve(&BINDINGS, values))
-            .transpose()?;
         let (main, key) = block.into_parts();
+        let mut resolved = automation
+            .map(|values| self.controls.resolve_block(&BINDINGS, values, main.len()))
+            .transpose()?;
         for (offset, (frame, key)) in main.iter_mut().zip(key).enumerate() {
             if let (Some(values), Some(resolved)) = (automation, resolved.as_mut()) {
                 self.apply_values(values, resolved, offset)?;

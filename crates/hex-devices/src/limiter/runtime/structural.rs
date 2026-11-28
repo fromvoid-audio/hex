@@ -815,7 +815,10 @@ impl Runtime {
         if !self.open {
             self.begin_block();
         }
-        let mut map = self.scratch.controls.resolve(&BINDINGS, values)?;
+        let mut map = self
+            .scratch
+            .controls
+            .resolve_block(&BINDINGS, values, frames.len())?;
         let mut stats = BlockStats::new();
         for (offset, frame) in frames.iter_mut().enumerate() {
             if let Some(next) = self

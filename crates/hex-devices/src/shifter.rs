@@ -1918,7 +1918,10 @@ impl ShifterRuntime {
             self.begin_block();
         }
         let ramp_frames = self.ramp_frames();
-        let mut resolved = self.speculative.controls.resolve(&BINDINGS, values)?;
+        let mut resolved =
+            self.speculative
+                .controls
+                .resolve_block(&BINDINGS, values, frames.len())?;
         for (offset, frame) in frames.iter_mut().enumerate() {
             if let Some(next) =
                 self.speculative

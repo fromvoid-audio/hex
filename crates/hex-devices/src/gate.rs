@@ -946,14 +946,14 @@ impl NativeProcessorRuntime for GateRuntime {
         bypassed: bool,
         _resources: &dyn hex_lattice::DeviceResources,
     ) -> Result<(), DeviceContractError> {
+        let (main, key) = block.into_parts();
         let mut resolved = automation
-            .map(|values| self.controls.resolve(&BINDINGS, values))
+            .map(|values| self.controls.resolve_block(&BINDINGS, values, main.len()))
             .transpose()?;
         let modulates_threshold =
             automation.is_some_and(|v| v.has_sample_rate_modulation(parameter::THRESHOLD));
         let modulates_return =
             automation.is_some_and(|v| v.has_sample_rate_modulation(parameter::RETURN));
-        let (main, key) = block.into_parts();
         for (offset, (frame, key)) in main.iter_mut().zip(key).enumerate() {
             if let (Some(values), Some(resolved)) = (automation, resolved.as_mut()) {
                 self.apply_values(

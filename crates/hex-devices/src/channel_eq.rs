@@ -714,7 +714,9 @@ impl ChannelEqRuntime {
         values: &dyn hex_lattice::NativeParameterAutomation,
         bypassed: bool,
     ) -> Result<(), DeviceContractError> {
-        let mut resolved = self.controls.resolve(&BINDINGS, values)?;
+        let mut resolved = self
+            .controls
+            .resolve_block(&BINDINGS, values, frames.len())?;
         for (offset, frame) in frames.iter_mut().enumerate() {
             if let Some(next) = self
                 .controls

@@ -209,3 +209,27 @@ fn inheritance_rebuilds_changed_base_and_removed_targets_but_preserves_effective
     assert_eq!(actual, expected);
     assert_eq!(AUTO_PAN_DEFINITION.default_state().unwrap(), base);
 }
+
+#[test]
+fn wrap_unit_phase_and_normalize_degrees_match_rem_euclid_bit_for_bit() {
+    for &phase in &[
+        -2.3, -1.0, -0.5, -0.0_f64, 0.0, 1e-12, 0.25, 0.999_999, 1.0, 1.25, 1.999_999, 2.0, 3.7,
+    ] {
+        let (wrapped, carry) = wrap_unit_phase(phase);
+        assert_eq!(
+            wrapped.to_bits(),
+            phase.rem_euclid(1.0).to_bits(),
+            "phase={phase}"
+        );
+        assert_eq!(carry, phase.div_euclid(1.0) as i64, "phase={phase}");
+    }
+    for &deg in &[
+        -720.0, -180.0, -0.0_f64, 0.0, 0.5, 180.0, 359.999, 360.0, 540.0,
+    ] {
+        assert_eq!(
+            normalize_degrees(deg).to_bits(),
+            deg.rem_euclid(360.0).to_bits(),
+            "deg={deg}"
+        );
+    }
+}
