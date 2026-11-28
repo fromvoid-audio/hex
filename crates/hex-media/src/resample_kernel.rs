@@ -180,6 +180,26 @@ fn support_radius(base: u64, source_rate: u32, target_rate: u32) -> Result<usize
         .map_err(|_| ImportError::Invalid("resampling support radius exceeds addressable range"))
 }
 
+fn normalize_row(row: &mut [f64]) -> Result<(), ImportError> {
+    let sum: f64 = row.iter().copied().sum();
+    if !sum.is_finite() || sum.abs() < f64::EPSILON {
+        return Err(ImportError::Invalid(
+            "resampling kernel cannot be normalized",
+        ));
+    }
+    for weight in row {
+        *weight /= sum;
+    }
+    Ok(())
+}
+
+fn mirror_row(weights: &mut [f64], source_start: usize, mirror_start: usize, taps: usize) {
+    weights[mirror_start] = 0.0;
+    for tap_index in 1..taps {
+        weights[mirror_start + tap_index] = weights[source_start + (taps - tap_index)];
+    }
+}
+
 fn build_kernel_table(
     radius: usize,
     taps: usize,
@@ -192,10 +212,15 @@ fn build_kernel_table(
     weights
         .try_reserve_exact(weight_count)
         .map_err(|_| ImportError::AllocationFailed)?;
-    for phase_index in 0..PHASE_COUNT {
+    weights.resize(weight_count, 0.0);
+    // `PHASE_COUNT` is a power of two, so `1 - k / PHASE_COUNT == (PHASE_COUNT - k) / PHASE_COUNT`
+    // is exact in IEEE-754 and `distance(mirror, tap) == -distance(phase, taps - tap)`.
+    // Because both Hann window and sinc are even, compute only `0..=PHASE_COUNT / 2`,
+    // mirror-fill the upper half, and normalize every row in ascending tap order.
+    let half_phases = PHASE_COUNT / 2;
+    for phase_index in 0..=half_phases {
         let phase = phase_index as f64 / PHASE_COUNT as f64;
-        let row_start = weights.len();
-        let mut sum = 0.0_f64;
+        let row_start = phase_index * taps;
         for tap_index in 0..taps {
             let offset = tap_index as i64 - radius as i64;
             let distance = offset as f64 - phase;
@@ -208,17 +233,14 @@ fn build_kernel_table(
             if !weight.is_finite() {
                 return Err(ImportError::Invalid("resampling kernel is non-finite"));
             }
-            sum += weight;
-            weights.push(weight);
+            weights[row_start + tap_index] = weight;
         }
-        if !sum.is_finite() || sum.abs() < f64::EPSILON {
-            return Err(ImportError::Invalid(
-                "resampling kernel cannot be normalized",
-            ));
+        if phase_index > 0 && phase_index < half_phases {
+            let mirror_start = (PHASE_COUNT - phase_index) * taps;
+            mirror_row(&mut weights, row_start, mirror_start, taps);
+            normalize_row(&mut weights[mirror_start..mirror_start + taps])?;
         }
-        for weight in &mut weights[row_start..row_start + taps] {
-            *weight /= sum;
-        }
+        normalize_row(&mut weights[row_start..row_start + taps])?;
     }
     Ok(weights)
 }
@@ -244,10 +266,11 @@ fn build_v2_kernel_table(
     weights
         .try_reserve_exact(weight_count)
         .map_err(|_| ImportError::AllocationFailed)?;
-    for phase_index in 0..=V2_PHASE_COUNT {
+    weights.resize(weight_count, 0.0);
+    let half_phases = V2_PHASE_COUNT / 2;
+    for phase_index in 0..=half_phases {
         let phase = phase_index as f64 / V2_PHASE_COUNT as f64;
-        let row_start = weights.len();
-        let mut sum = 0.0_f64;
+        let row_start = phase_index * taps;
         for tap_index in 0..taps {
             let offset = tap_index as i64 - radius as i64;
             let distance = offset as f64 - phase;
@@ -261,17 +284,23 @@ fn build_v2_kernel_table(
             if !weight.is_finite() {
                 return Err(ImportError::Invalid("resampling kernel is non-finite"));
             }
-            sum += weight;
-            weights.push(weight);
+            weights[row_start + tap_index] = weight;
         }
-        if !sum.is_finite() || sum.abs() < f64::EPSILON {
-            return Err(ImportError::Invalid(
-                "resampling kernel cannot be normalized",
-            ));
+        if phase_index == 0 {
+            // Closing row (`phase = 1.0`) is row `0` shifted right by one tap
+            // (with tap 0 outside support and tap `taps - 1` of row 0 equal to 0).
+            let closing_start = V2_PHASE_COUNT * taps;
+            weights[closing_start] = 0.0;
+            for tap_index in 1..taps {
+                weights[closing_start + tap_index] = weights[row_start + tap_index - 1];
+            }
+            normalize_row(&mut weights[closing_start..closing_start + taps])?;
+        } else if phase_index < half_phases {
+            let mirror_start = (V2_PHASE_COUNT - phase_index) * taps;
+            mirror_row(&mut weights, row_start, mirror_start, taps);
+            normalize_row(&mut weights[mirror_start..mirror_start + taps])?;
         }
-        for weight in &mut weights[row_start..row_start + taps] {
-            *weight /= sum;
-        }
+        normalize_row(&mut weights[row_start..row_start + taps])?;
     }
     Ok(weights)
 }
@@ -336,5 +365,86 @@ impl ResampleKernel {
     }
     pub fn shares_allocation_with(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.inner, &other.inner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn symmetric_v1_and_v2_tables_are_bit_identical_to_direct_row_generation() {
+        for (source_rate, target_rate) in [(44_100, 48_000), (48_000, 44_100), (48_000, 16_000)] {
+            let ratio = if target_rate < source_rate {
+                f64::from(target_rate) / f64::from(source_rate)
+            } else {
+                1.0
+            };
+
+            let v1 = ResampleKernel::with_version(source_rate, target_rate, ResampleVersion::V1)
+                .unwrap();
+            let r1 = v1.inner.radius;
+            let t1 = v1.inner.taps;
+            let cutoff1 = 0.94 * ratio;
+            for phase_index in 0..PHASE_COUNT {
+                let phase = phase_index as f64 / PHASE_COUNT as f64;
+                let mut row = Vec::with_capacity(t1);
+                let mut sum = 0.0_f64;
+                for tap_index in 0..t1 {
+                    let distance = (tap_index as i64 - r1 as i64) as f64 - phase;
+                    let w = if distance.abs() < r1 as f64 {
+                        let win = 0.5 * (1.0 + (std::f64::consts::PI * distance / r1 as f64).cos());
+                        cutoff1 * sinc(cutoff1 * distance) * win
+                    } else {
+                        0.0
+                    };
+                    sum += w;
+                    row.push(w);
+                }
+                for (tap_index, expected) in row.into_iter().enumerate() {
+                    let actual = v1.inner.weights[phase_index * t1 + tap_index];
+                    assert_eq!(
+                        actual.to_bits(),
+                        (expected / sum).to_bits(),
+                        "V1 {source_rate}->{target_rate} phase={phase_index} tap={tap_index}"
+                    );
+                }
+            }
+
+            let v2 = ResampleKernel::with_version(source_rate, target_rate, ResampleVersion::V2)
+                .unwrap();
+            let r2 = v2.inner.radius;
+            let t2 = v2.inner.taps;
+            let beta = 0.1102 * (V2_STOPBAND_DB - 8.7);
+            let transition =
+                (V2_STOPBAND_DB - 7.95) / (2.285 * 2.0 * r2 as f64 * std::f64::consts::PI);
+            let cutoff2 = ratio - transition / 2.0;
+            let normalizer = bessel_i0(beta);
+            for phase_index in 0..=V2_PHASE_COUNT {
+                let phase = phase_index as f64 / V2_PHASE_COUNT as f64;
+                let mut row = Vec::with_capacity(t2);
+                let mut sum = 0.0_f64;
+                for tap_index in 0..t2 {
+                    let distance = (tap_index as i64 - r2 as i64) as f64 - phase;
+                    let relative = distance / r2 as f64;
+                    let w = if relative.abs() < 1.0 {
+                        let win = bessel_i0(beta * (1.0 - relative * relative).sqrt()) / normalizer;
+                        cutoff2 * sinc(cutoff2 * distance) * win
+                    } else {
+                        0.0
+                    };
+                    sum += w;
+                    row.push(w);
+                }
+                for (tap_index, expected) in row.into_iter().enumerate() {
+                    let actual = v2.inner.weights[phase_index * t2 + tap_index];
+                    assert_eq!(
+                        actual.to_bits(),
+                        (expected / sum).to_bits(),
+                        "V2 {source_rate}->{target_rate} phase={phase_index} tap={tap_index}"
+                    );
+                }
+            }
+        }
     }
 }
