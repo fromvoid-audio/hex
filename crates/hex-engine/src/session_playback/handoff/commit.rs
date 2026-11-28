@@ -1,10 +1,14 @@
 //! Planned handoff admission and runtime state commit.
 use super::*;
 
+mod analytic_import;
 mod chain_and_tail_plan;
 mod commit_transfer;
 mod compensation_plan;
+mod fast_reset;
 mod preflight;
+mod tail_alignment;
+mod tail_group_activation;
 
 use chain_and_tail_plan::ChainPlanInput;
 use compensation_plan::CompensationInput;

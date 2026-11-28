@@ -1,7 +1,10 @@
 //! Per-track/return/Main chain compatibility, detached tail budgeting, storage accounting, and fast-reset planning.
 use super::super::*;
+use super::analytic_import::AnalyticImportPlan;
 use super::compensation_plan::CompensationPlan;
 use super::preflight::PreflightPlan;
+use super::tail_alignment::{TailAlignmentInput, TailAlignmentOutcome};
+use super::tail_group_activation::ActiveTailGroups;
 
 pub(super) struct ChainPlanInput<'a, 'g, 'd, 'c> {
     pub(super) groups: Option<crate::audio_candidate::groups::Transfer<'g>>,
@@ -75,9 +78,12 @@ impl SessionPlayback {
             source_transfer,
             continuation,
         } = input;
+        if self.can_fast_reset_handoff(previous, &preflight, &comp) {
+            let has_groups = groups.is_some();
+            return self.execute_fast_reset_handoff(previous, preflight, &comp, has_groups, demand);
+        }
         let PreflightPlan {
             confirmed_insert,
-            force_restart,
             continuous_insert,
             main_pass_cut,
             tail_policy,
@@ -90,259 +96,14 @@ impl SessionPlayback {
             ..
         } = preflight;
         let CompensationPlan {
-            donor_epoch_matches,
             first_compensation,
             planned_transfer,
             relocate,
-            restart_return_prefixes,
             compatible_instrument_loop_edit,
-            running_restart,
-            preserve_restart_clock,
-            keep_foreign_gates,
             carried_cut,
-            paused_cursor,
-            running_relocate,
             ..
         } = comp;
         let ends_verified_group_history = |index| comp.ends_verified_group_history(index);
-        if (self.compensation.is_some() || previous.compensation.is_some() || force_restart)
-            && (!previous.playing || running_restart || running_relocate)
-            && !previous.stopped_input_has_history()
-            && (paused_cursor.is_some()
-                || preserve_restart_clock
-                || running_relocate
-                || (!previous.monitor_source_releases
-                    && previous.performance_frame == 0
-                    && previous.arrangement_frame == 0))
-            && self.main_chain.can_inherit_from(&previous.main_chain)
-        {
-            // Stop/explicit reset removed every in-flight sample; a donor with
-            // admitted stopped monitoring must use the full source planner.
-            // Adopt fresh
-            // processor/delay owners instead of copying incompatible histories.
-            // A changed foreign binding needs the full tail/source planner
-            // below; the fast reset cannot inherit that original endpoint.
-            let recipient_epoch = self
-                .capture_epoch
-                .checked_add(1)
-                .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
-            let donor_epoch = previous
-                .capture_epoch
-                .checked_add(1)
-                .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
-            for route in &mut self.route_scratch {
-                if let Some(old) = previous.routes.iter().find(|old| old.id == route.id) {
-                    route.owner = match old.owner {
-                        RouteOwner::Session { clip, origin, .. }
-                            if crate::session_inventory::EffectiveSessionMidi::new(
-                                self.revision.session(),
-                                self.midi_admission.as_ref(),
-                            )
-                            .midi_clip(clip)
-                            .is_some_and(|clip| clip.track == route.id) =>
-                        {
-                            RouteOwner::Session {
-                                clip,
-                                origin,
-                                note_chase: old.owner.note_chase(),
-                            }
-                        }
-                        RouteOwner::SessionAudio { clip, launch_frame }
-                            if self
-                                .revision
-                                .session()
-                                .audio_clip(clip)
-                                .is_some_and(|clip| clip.track == route.id) =>
-                        {
-                            RouteOwner::SessionAudio {
-                                clip,
-                                launch_frame: if preserve_restart_clock {
-                                    launch_frame
-                                } else {
-                                    0
-                                },
-                            }
-                        }
-                        RouteOwner::Silence => RouteOwner::Silence,
-                        _ => RouteOwner::Arrangement,
-                    };
-                    if confirmed_insert && route.owner != old.owner {
-                        return Err(SessionPlaybackError::InvalidCommand);
-                    }
-                }
-            }
-            // Queued launches cannot be proven against the restarted graph;
-            // report them as cancelled rather than dropping them silently.
-            let mut cancelled_pending = [None; MAX_TRACKS];
-            let mut cancelled_pending_len = 0;
-            if running_restart {
-                for (slot, old) in cancelled_pending
-                    .iter_mut()
-                    .zip(previous.routes.iter().filter(|old| old.pending.is_some()))
-                {
-                    *slot = Some(old.id);
-                    cancelled_pending_len += 1;
-                }
-            }
-            let relocated = if running_relocate {
-                use crate::MidiTiming as _;
-                let beat = base_timing_for(previous.revision.session(), previous.periodic_tempo())
-                    .frame_to_beat(previous.arrangement_frame)
-                    .map_err(|_| SessionPlaybackError::TempoConversion)?;
-                Some(
-                    base_timing_for(
-                        self.revision.session(),
-                        self.periodic_tempo_at(previous.arrangement_frame),
-                    )
-                    .beat_to_frame(beat)
-                    .map_err(|_| SessionPlaybackError::TempoConversion)?,
-                )
-            } else {
-                None
-            };
-            let cursor = match paused_cursor.or(relocated) {
-                Some(frame) => {
-                    let beat =
-                        base_timing_for(self.revision.session(), self.periodic_tempo_at(frame))
-                            .frame_to_beat(frame)
-                            .map_err(|_| SessionPlaybackError::TempoConversion)?;
-                    // The same route relaunch `install_seek` commits below.
-                    for route in &mut self.route_scratch {
-                        route.pending = None;
-                        if let RouteOwner::Session { clip, .. } = route.owner {
-                            route.owner = RouteOwner::Session {
-                                clip,
-                                origin: SessionMidiOrigin::launch(beat),
-                                note_chase: crate::NoteChase::On,
-                            };
-                        }
-                        if let RouteOwner::SessionAudio { clip, .. } = route.owner {
-                            route.owner = RouteOwner::SessionAudio {
-                                clip,
-                                launch_frame: frame,
-                            };
-                        }
-                    }
-                    Some((frame, beat))
-                }
-                None => None,
-            };
-            if let Some(demand) = demand {
-                // This stopped reset is also a publication planning boundary.
-                // Enumerate its candidate routes before either runtime's capture
-                // epoch, DSP history or one-shot admission is changed.
-                let (frame, arrangement_frame, loop_pass) = match cursor {
-                    Some((frame, _)) => (frame, frame, 0),
-                    None if preserve_restart_clock => (
-                        previous.performance_frame,
-                        previous.arrangement_frame,
-                        previous.arrangement_loop_pass,
-                    ),
-                    None => (
-                        self.performance_frame,
-                        self.arrangement_frame,
-                        self.arrangement_loop_pass,
-                    ),
-                };
-                demand.window = Some(
-                    self.visit_stream_chunk_with_history(
-                        demand.ordinary,
-                        &self.route_scratch,
-                        frame,
-                        arrangement_frame,
-                        self.route_state_generation,
-                        loop_pass,
-                        demand.playing.unwrap_or(previous.playing),
-                        demand.maximum_frames,
-                        &mut demand.visit,
-                        super::super::super::stream_demand::ScalarOriginHistory::Empty,
-                    )
-                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?,
-                );
-                return Ok(SessionHandoffReport {
-                    cancelled_pending,
-                    cancelled_pending_len,
-                    running_audio_restart: running_restart || running_relocate,
-                });
-            }
-            let restart_floor = if let Some((frame, _)) = cursor {
-                self.interactive_floor_for(frame, crate::NoteChase::On)?
-            } else if preserve_restart_clock {
-                if confirmed_insert {
-                    previous.interactive_onset_floor
-                } else {
-                    self.interactive_floor_for(previous.arrangement_frame, crate::NoteChase::On)?
-                }
-            } else {
-                None
-            };
-            let (restart_track_prefixes, retained_instruments) = if confirmed_insert
-                && cursor.is_none()
-                && groups.is_none()
-                && donor_epoch_matches
-                && !self.revision.contains_streamed_sources()
-                && !previous.revision.contains_streamed_sources()
-            {
-                let retained = self.stage_instrument_history_at_latency_cut(previous)?;
-                (
-                    self.plan_track_history_at_latency_cut(previous, &retained),
-                    retained,
-                )
-            } else {
-                ([None; MAX_TRACKS], [false; MAX_TRACKS])
-            };
-            self.routes.copy_from_slice(&self.route_scratch);
-            self.capture_epoch = recipient_epoch;
-            self.authored_clock_epoch = authored_clock_epoch;
-            previous.capture_epoch = donor_epoch;
-            self.candidate_admission_open = false;
-            self.main_chain
-                .transfer_history_from(&mut previous.main_chain);
-            if let Some((frame, beat)) = cursor {
-                // Admitted paused monitoring keeps rendering at the cursor.
-                let monitoring = self.monitor_source_releases || previous.monitor_source_releases;
-                self.install_seek(frame, beat);
-                self.monitor_source_releases = monitoring;
-                // Notes sounding at the cursor are chased when play resumes
-                // (or on the next block when relocating while playing).
-                self.interactive_start_frame = Some(frame);
-                self.interactive_onset_floor = restart_floor;
-                self.playing = running_relocate;
-            } else if preserve_restart_clock {
-                self.performance_frame = previous.performance_frame;
-                self.arrangement_frame = previous.arrangement_frame;
-                self.arrangement_loop_pass = previous.arrangement_loop_pass;
-                self.anchor = previous.anchor;
-                self.historical_floor = previous.historical_floor;
-                self.route_historical_floors = previous.route_historical_floors;
-                self.monitor_source_releases |= previous.monitor_source_releases;
-                self.interactive_onset_floor = restart_floor;
-                self.restart_audio_history(&retained_instruments);
-                self.interactive_start_frame = Some(self.performance_frame);
-                self.playing = previous.playing;
-                self.route_state_generation = previous.route_state_generation.wrapping_add(1);
-            }
-            for (new, old) in self.device_chains.iter_mut().zip(restart_track_prefixes) {
-                if let Some(old) = old.and_then(|index| previous.device_chains.get_mut(index)) {
-                    new.transfer_history_from(old);
-                }
-            }
-            for (new, old) in self.return_chains.iter_mut().zip(restart_return_prefixes) {
-                if let Some(old) = old.and_then(|index| previous.return_chains.get_mut(index)) {
-                    new.transfer_history_from(old);
-                }
-            }
-            self.foreign_arrangement.inherit_handoff(
-                &mut previous.foreign_arrangement,
-                foreign_handoff,
-                keep_foreign_gates,
-            );
-            return Ok(SessionHandoffReport {
-                cancelled_pending,
-                cancelled_pending_len,
-                running_audio_restart: running_restart || running_relocate,
-            });
-        }
         let mut clock_transfer =
             planned_transfer.ok_or(SessionPlaybackError::LatencyLayoutChanged)?;
         let capture_epoch = self
@@ -764,187 +525,27 @@ impl SessionPlayback {
         } else {
             previous.historical_floor
         };
+        let AnalyticImportPlan {
+            harmonic_import_old,
+            analytic_imported_old,
+            analytic_import_new_for_old,
+        } = self.plan_analytic_and_harmonic_imports(
+            previous,
+            timing_changed,
+            old_loop,
+            new_loop,
+            &old_clock,
+        )?;
+        let candidate_base_view = base_timing_for(self.revision.session(), candidate_periodic);
         let candidate_timing = candidate_anchor.map_or_else(
-            || SessionTimingView::from_base(new_base_view),
+            || SessionTimingView::from_base(candidate_base_view),
             |anchor| {
-                SessionTimingView::Anchored(AnchoredSessionTempoView::new(new_base_view, anchor))
+                SessionTimingView::Anchored(AnchoredSessionTempoView::new(
+                    candidate_base_view,
+                    anchor,
+                ))
             },
         );
-
-        // Opt-in analytic-to-mutable adoption copies the actual committed
-        // source law and phases into an inactive, fully charged candidate.
-        // The graph identity/source checks remain independent of provider checks.
-        let mut harmonic_import_old = [false; MAX_TRACKS];
-        let mut analytic_imported_old = [false; MAX_TRACKS];
-        let mut analytic_import_new_for_old = [usize::MAX; MAX_TRACKS];
-        if !timing_changed && old_loop == new_loop {
-            for (new_index, new_route) in self.routes.iter().enumerate() {
-                let Some(target) = self
-                    .mutable_instruments
-                    .get(new_index)
-                    .and_then(Option::as_ref)
-                else {
-                    continue;
-                };
-                let source = self.revision.source_routing().source(new_index);
-                let old_index = source
-                    .and_then(|source| {
-                        previous.routes.iter().enumerate().find_map(|(index, _)| {
-                            (previous.revision.source_routing().source(index) == Some(source)
-                                && previous.revision.source_routing().receiver_index(index)
-                                    == Some(index))
-                            .then_some(index)
-                        })
-                    })
-                    .or_else(|| {
-                        previous
-                            .routes
-                            .iter()
-                            .position(|old| old.id == new_route.id)
-                    });
-                let Some(old_index) = old_index else {
-                    continue;
-                };
-                let old_route =
-                    effective_midi_route(&previous.revision, &previous.routes, old_index)?;
-                if previous
-                    .mutable_instruments
-                    .get(old_index)
-                    .is_some_and(Option::is_some)
-                    || old_route.pending.is_some()
-                    || previous
-                        .revision
-                        .analytic_context_for_track(old_route.id)
-                        .is_none()
-                {
-                    continue;
-                }
-                let shared = previous.revision.source_routing().is_shared(old_index)
-                    || self.revision.source_routing().is_shared(new_index);
-                let same_source = if shared {
-                    shared_sources::analytic_import_sources_match(
-                        self, previous, old_index, new_index,
-                    )?
-                } else {
-                    match old_route.owner {
-                        RouteOwner::Arrangement => previous
-                            .revision
-                            .mutable_arrangement_retarget_matches(&self.revision, new_route.id),
-                        RouteOwner::Session { clip, .. } => {
-                            previous.revision.mutable_track_retarget_topology_matches(
-                                &self.revision,
-                                new_route.id,
-                            ) && crate::session_inventory::EffectiveSessionMidi::new(
-                                previous.revision.session(),
-                                previous.midi_admission.as_ref(),
-                            )
-                            .midi_clip_for_track(clip, new_route.id)
-                            .zip(
-                                crate::session_inventory::EffectiveSessionMidi::new(
-                                    self.revision.session(),
-                                    self.midi_admission.as_ref(),
-                                )
-                                .midi_clip_for_track(clip, new_route.id),
-                            )
-                            .is_some_and(|(old, new)| {
-                                old.track == new_route.id
-                                    && new.track == new_route.id
-                                    && old.scene == new.scene
-                                    && old.source_content_matches(&new)
-                                    && old.instrument_identity_matches(&new)
-                                    && old.instrument_enabled()
-                                    && new.instrument_enabled()
-                            })
-                        }
-                        RouteOwner::Silence => previous
-                            .revision
-                            .mutable_track_retarget_topology_matches(&self.revision, new_route.id),
-                        RouteOwner::SessionAudio { .. } => false,
-                    }
-                };
-                if !same_source {
-                    if shared
-                        && super::super::harmonic_import::has_active_history(
-                            previous,
-                            old_index,
-                            &mut self.spans,
-                        )?
-                    {
-                        return Err(SessionPlaybackError::MutableInstrumentDiagnostic(
-                            "shared source history adoption requires unchanged contributor content",
-                        ));
-                    }
-                    continue;
-                }
-                if super::super::harmonic_import::preflight(
-                    previous,
-                    old_index,
-                    &mut self.spans,
-                    target,
-                )? {
-                    let new_chain = self
-                        .device_chains
-                        .get(new_index)
-                        .ok_or(SessionPlaybackError::DeviceRuntime)?;
-                    let old_chain = previous
-                        .device_chains
-                        .get(old_index)
-                        .ok_or(SessionPlaybackError::DeviceRuntime)?;
-                    if !shared && !new_chain.can_inherit_from(old_chain) {
-                        return Err(SessionPlaybackError::DeviceRuntime);
-                    }
-                    analytic_import_new_for_old[old_index] = new_index;
-                    harmonic_import_old[old_index] = true;
-                    analytic_imported_old[old_index] = true;
-                    if shared {
-                        for &contributor in
-                            previous.revision.source_routing().contributors(old_index)
-                        {
-                            analytic_imported_old[usize::from(contributor)] = true;
-                        }
-                    }
-                }
-            }
-        }
-
-        if !timing_changed {
-            for (old_index, _) in previous.routes.iter().enumerate() {
-                if analytic_import_new_for_old[old_index] != usize::MAX {
-                    continue;
-                }
-                let old_route =
-                    effective_midi_route(&previous.revision, &previous.routes, old_index)?;
-                let Some(new_index) = self
-                    .routes
-                    .iter()
-                    .position(|route| route.id == old_route.id && route.pending.is_none())
-                else {
-                    continue;
-                };
-                let Some(runtime) = self
-                    .mutable_instruments
-                    .get(new_index)
-                    .and_then(Option::as_ref)
-                else {
-                    continue;
-                };
-                if Self::analytic_import_plan(
-                    previous,
-                    old_index,
-                    &self.revision,
-                    new_index,
-                    &old_clock,
-                    &mut self.spans,
-                    &mut self.analytic_import,
-                )? {
-                    let plan = &self.analytic_import;
-                    if runtime.can_import_analytic(&plan.seeds[..plan.len]) {
-                        analytic_import_new_for_old[old_index] = new_index;
-                        analytic_imported_old[old_index] = true;
-                    }
-                }
-            }
-        }
 
         // A retained Session source may already be sounding through a mutable
         // instrument. If the same instrument identity changes to the analytic
@@ -2294,120 +1895,11 @@ impl SessionPlayback {
             )
         });
 
-        // Only groups with live release voices or a nonquiescent mutable
-        // instrument cross a publication boundary. Completed owners stay on
-        // `previous` for control-side graph retirement.
-        let mut active_tail_groups = [false; SESSION_TAIL_GROUP_CAPACITY];
-        let mut receiver_power_off_slots = [None; MAX_TRACKS];
-        for release in &self.release_scratch {
-            let Some(group) = release.location.tail_group() else {
-                continue;
-            };
-            let group_index = usize::from(group);
-            let Some(active) = active_tail_groups.get_mut(group_index) else {
-                return Err(SessionPlaybackError::DeviceRuntime);
-            };
-            if previous
-                .tail_groups
-                .get(group_index)
-                .is_none_or(Option::is_none)
-            {
-                return Err(SessionPlaybackError::DeviceRuntime);
-            }
-            *active = true;
-        }
-        let mut reserved_tail_voices = self.release_scratch.len();
-        for (slot, tail) in previous.tail_mutable_instruments.iter().enumerate() {
-            if reenabled_release_receivers[slot].is_some() {
-                continue;
-            }
-            let Some(tail) = tail.as_ref().filter(|tail| !tail.committed_is_quiescent()) else {
-                continue;
-            };
-            if tail.powers_off_through_receiver() {
-                let old_receiver = previous
-                    .routes
-                    .iter()
-                    .position(|route| route.id == tail.track_id)
-                    .ok_or(SessionPlaybackError::DeviceRuntime)?;
-                let receiver = track_map[old_receiver];
-                let old = &previous.revision.arrangement().tracks()[old_receiver];
-                let Some(next) =
-                    self.revision
-                        .arrangement()
-                        .tracks()
-                        .get(receiver)
-                        .filter(|track| {
-                            track.instrument_bypassed
-                                && track.instrument_id == tail.runtime.expression_identity
-                                && track.source_id() == old.source_id()
-                                && track.receives_source_audio()
-                        })
-                else {
-                    // The receiver or the instrument was replaced during the
-                    // fade. Its source stays on the donor for retirement.
-                    continue;
-                };
-                if self.compensation.is_some()
-                    || next.instrument_position() != old.instrument_position()
-                    || previous.source_effects.has_chain(old_receiver)
-                        != self.source_effects.has_chain(receiver)
-                {
-                    return Err(SessionPlaybackError::DeviceTransitionBusy);
-                }
-                let slot =
-                    u16::try_from(slot).map_err(|_| SessionPlaybackError::ReleaseBankFull)?;
-                receiver_power_off_slots[receiver] = Some(slot);
-            }
-            if !tail.sends.is_empty()
-                && (self.compensation.is_some()
-                    || tail.sends.iter().any(|(id, _)| {
-                        !self
-                            .revision
-                            .arrangement()
-                            .return_buses()
-                            .iter()
-                            .any(|bus| bus.id == id)
-                    }))
-            {
-                return Err(SessionPlaybackError::DetachedReceiverHistoryUnavailable);
-            }
-            let Some(active) = active_tail_groups.get_mut(slot) else {
-                return Err(SessionPlaybackError::DeviceRuntime);
-            };
-            if previous.tail_groups.get(slot).is_none_or(Option::is_none) {
-                return Err(SessionPlaybackError::DeviceRuntime);
-            }
-            *active = true;
-            reserved_tail_voices = reserved_tail_voices
-                .checked_add(tail.runtime.max_active_occurrences())
-                .ok_or(SessionPlaybackError::ReleaseBankFull)?;
-        }
-        for (slot, output_active) in previous.tail_output_active.iter().copied().enumerate() {
-            if !output_active {
-                continue;
-            }
-            let Some(active) = active_tail_groups.get_mut(slot) else {
-                return Err(SessionPlaybackError::DeviceRuntime);
-            };
-            if previous.tail_groups.get(slot).is_none_or(Option::is_none) {
-                return Err(SessionPlaybackError::DeviceRuntime);
-            }
-            *active = true;
-        }
-        if active_tail_groups.iter().enumerate().any(|(slot, active)| {
-            *active
-                && (self.tail_groups.get(slot).is_none_or(Option::is_some)
-                    || self
-                        .tail_mutable_instruments
-                        .get(slot)
-                        .is_none_or(Option::is_some))
-        }) {
-            return Err(SessionPlaybackError::DeviceRuntime);
-        }
-        if reserved_tail_voices > self.release_capacity {
-            return Err(SessionPlaybackError::ReleaseBankFull);
-        }
+        let ActiveTailGroups {
+            active_tail_groups,
+            mut receiver_power_off_slots,
+            mut reserved_tail_voices,
+        } = self.plan_active_tail_groups(previous, &reenabled_release_receivers, &track_map)?;
 
         let mut old_track_tail_slots = [None; MAX_TRACKS];
         let mut track_insert_transitions = [None; MAX_TRACKS];
@@ -3262,253 +2754,29 @@ impl SessionPlayback {
         let visible_state_changed = self.route_scratch != previous.routes
             || previous.performance_frame != self.performance_frame
             || timing_changed;
-        // Detached tails already contain their old track processing and fader.
-        // Group routing can safely adopt them only when their complete default
-        // path remains present. Refuse before transferring owners otherwise;
-        // the predecessor can drain and retry without losing its tail.
-        let old_graph = previous.revision.arrangement().signal_graph.as_deref();
-        let new_graph = self.revision.arrangement().signal_graph.as_deref();
-        let has_detached = self.release_scratch.iter().any(|release| {
-            release.location.track_index() >= self.routes.len()
-                || release.location.tail_group().is_some()
-        }) || old_track_tail_slots.iter().any(Option::is_some)
-            || active_tail_groups.iter().any(|active| *active);
-        if has_detached
-            && (old_graph.is_some_and(|graph| graph.has_group_outputs())
-                || new_graph.is_some_and(|graph| graph.has_group_outputs()))
-        {
-            let (Some(old), Some(new)) = (old_graph, new_graph) else {
-                return Err(SessionPlaybackError::GroupTailRoutingBusy);
-            };
-            // Release banks may contain many voices on one track. Validate
-            // the bounded ancestor/device path once per source owner.
-            let mut checked = [None; MAX_TRACKS];
-            let mut compatible = |id| {
-                let Some(index) = old.track_index(id) else {
-                    return false;
-                };
-                if previous
-                    .routes
-                    .get(index)
-                    .is_none_or(|route| route.id != id)
-                {
-                    return false;
-                }
-                let Some(slot) = checked.get_mut(index) else {
-                    return false;
-                };
-                if let Some(result) = *slot {
-                    return result;
-                }
-                let result = old.same_tail_path(
-                    new,
-                    previous.revision.arrangement(),
-                    self.revision.arrangement(),
-                    id,
-                );
-                *slot = Some(result);
-                result
-            };
-            if self.release_scratch.iter().any(|release| {
-                (release.location.track_index() >= self.routes.len()
-                    || release.location.tail_group().is_some())
-                    && !compatible(release.track_id)
-            }) || old_track_tail_slots
-                .iter()
-                .enumerate()
-                .any(|(index, slot)| {
-                    slot.is_some()
-                        && previous
-                            .routes
-                            .get(index)
-                            .is_none_or(|route| !compatible(route.id))
-                })
-                || active_tail_groups.iter().enumerate().any(|(slot, active)| {
-                    *active && previous.tail_track_ids[slot].is_none_or(|id| !compatible(id))
-                })
-            {
-                return Err(SessionPlaybackError::GroupTailRoutingBusy);
-            }
-        }
-        if let Some(groups) = groups.as_mut() {
-            // Closed chain owners and compensation swaps use the same actual
-            // origin journal. Analytic/instrument fanout remains unsupported.
-            if !self.context_lease_plan.is_empty()
-                || previous.mutable_instruments.iter().any(Option::is_some)
-                || previous
-                    .tail_mutable_instruments
-                    .iter()
-                    .any(Option::is_some)
-                || previous.retained_contexts.iter().any(Option::is_some)
-            {
-                return Err(SessionPlaybackError::DeviceRuntime);
-            }
-            use crate::audio_candidate::groups::Location as L;
-            return_tail_plan.plan_candidate_origins(
-                groups,
-                &previous.return_effect_tails,
-                &previous.return_chains,
-                &previous.main_chain,
-            )?;
-            if clock_transfer == 2 {
-                let old = previous
-                    .compensation
-                    .as_ref()
-                    .ok_or(SessionPlaybackError::DeviceRuntime)?;
-                let graph = self
-                    .revision
-                    .arrangement()
-                    .signal_graph
-                    .as_ref()
-                    .ok_or(SessionPlaybackError::DeviceRuntime)?;
-                groups.plan_compensation_swap(old, self.compensation.as_ref(), graph)?;
-            }
-            for slot in 0..previous.tail_groups.len() {
-                if active_tail_groups.get(slot).copied().unwrap_or(false)
-                    && previous.tail_groups[slot].is_some()
-                {
-                    let chain = previous.tail_groups[slot]
-                        .as_ref()
-                        .ok_or(SessionPlaybackError::DeviceRuntime)?;
-                    groups.plan(L::TailChain(slot), L::TailChain(slot), chain)?;
-                }
-            }
-            for (index, slot) in old_track_tail_slots.iter().copied().enumerate() {
-                if let Some(slot) = slot {
-                    let chain = previous
-                        .device_chains
-                        .get(index)
-                        .ok_or(SessionPlaybackError::DeviceRuntime)?;
-                    groups.plan(L::TrackChain(index), L::TailChain(slot), chain)?;
-                }
-            }
-        }
-        // Pure inputs only: refuse before any commit, so the live path can
-        // restart instead of leaving the old graph applied.
-        // Flat tails enter Main directly, so their old suffix must already be
-        // aligned there. Grouped tails enter the old track's fader output and
-        // traverse its group path. They can use that path only when its whole
-        // signal graph and the copied compensation history are unchanged.
-        // Group-path and ancestor custody were checked above.
-        let has_new_track_tail = old_track_tail_slots.iter().any(Option::is_some);
-        let needs_prior_tail_proof = previous.tail_output_active.iter().any(|&active| active)
-            || active_tail_groups.iter().enumerate().any(|(slot, active)| {
-                *active
-                    && previous
-                        .tail_route_sends
-                        .get(slot)
-                        .copied()
-                        .unwrap_or(false)
-            });
-        let unchanged_grouped = needs_prior_tail_proof
-            && !timing_changed
-            && old_loop == new_loop
-            && old_graph.zip(new_graph).is_some_and(|(old, new)| {
-                new.has_group_outputs()
-                    && old == new
-                    && clock_transfer == 1
-                    && self.compensation.is_some()
-                    && previous.compensation.is_some()
-            });
-        let proven_prior_tails = unchanged_grouped
-            && active_tail_groups.iter().enumerate().all(|(slot, active)| {
-                !*active
-                    || previous
-                        .tail_proven_grouped
-                        .get(slot)
-                        .copied()
-                        .unwrap_or(false)
-            });
-        let detached_tails_aligned = !has_new_track_tail
-            || match (
-                previous.revision.arrangement().signal_graph.as_deref(),
-                self.revision.arrangement().signal_graph.as_deref(),
-            ) {
-                (Some(old), Some(new)) => {
-                    !timing_changed
-                        && old_loop == new_loop
-                        && old.main_input_arrival() == new.main_input_arrival()
-                        && if new.has_group_outputs() {
-                            old == new
-                                && clock_transfer == 1
-                                && self.compensation.is_some()
-                                && previous.compensation.is_some()
-                        } else {
-                            old_track_tail_slots
-                                .iter()
-                                .enumerate()
-                                .all(|(index, slot)| {
-                                    slot.is_none()
-                                        || old.detached_suffix_reaches_main_aligned(index)
-                                })
-                        }
-                }
-                _ => false,
-            };
-        // A flat, zero-arrival pre-Main graph gives a retained Return tail
-        // the same clock as the Main input. The old tail is mixed directly
-        // into Main, so it must not have any downstream Return or track feeds.
-        let return_tails_aligned = || {
-            !timing_changed
-                && old_loop == new_loop
-                && previous
-                    .compensation
-                    .as_ref()
-                    .is_some_and(|runtime| runtime.delays.history_ready())
-                && self.revision.arrangement().main_latency_frames()
-                    == previous.revision.arrangement().main_latency_frames()
-                && old_graph.zip(new_graph).is_some_and(|(old, new)| {
-                    direct_return_tail_graph(old) && direct_return_tail_graph(new)
-                })
+        let route_new_tail_sends = match self.validate_detached_tails_and_demand(
+            previous,
+            TailAlignmentInput {
+                clock_transfer,
+                timing_changed,
+                old_loop,
+                new_loop,
+                arrangement_cut,
+                arrangement_cut_pass,
+                visible_state_changed,
+                active_tail_groups: &active_tail_groups,
+                old_track_tail_slots: &old_track_tail_slots,
+                old_track_mutable_tail_slots: &old_track_mutable_tail_slots,
+                return_tail_plan: &return_tail_plan,
+            },
+            &mut groups,
+            demand,
+        )? {
+            TailAlignmentOutcome::DemandOnly => return Ok(report),
+            TailAlignmentOutcome::Commit {
+                route_new_tail_sends,
+            } => route_new_tail_sends,
         };
-        if (self.revision.arrangement().main_latency_frames() > 0
-            || previous.revision.arrangement().main_latency_frames() > 0)
-            && (old_track_mutable_tail_slots.iter().any(Option::is_some)
-                || !detached_tails_aligned
-                || (needs_prior_tail_proof && !proven_prior_tails)
-                || ((return_tail_plan.captures_bus()
-                    || previous
-                        .return_effect_tails
-                        .slots()
-                        .iter()
-                        .flatten()
-                        .any(|tail| tail.output_active && tail.return_id().is_some()))
-                    && !return_tails_aligned()))
-        {
-            return Err(SessionPlaybackError::Arrangement(COMPENSATED_TAILS_CHANGED));
-        }
-        let route_new_tail_sends = has_new_track_tail
-            && detached_tails_aligned
-            && new_graph.is_some_and(|graph| graph.has_group_outputs())
-            && (self.revision.arrangement().main_latency_frames() > 0
-                || previous.revision.arrangement().main_latency_frames() > 0);
-        if let Some(demand) = demand {
-            let generation = if visible_state_changed {
-                previous.route_state_generation.wrapping_add(1)
-            } else {
-                previous.route_state_generation
-            };
-            demand.window = Some(
-                self.visit_stream_chunk_with_history(
-                    demand.ordinary,
-                    &self.route_scratch,
-                    previous.performance_frame,
-                    arrangement_cut,
-                    generation,
-                    arrangement_cut_pass,
-                    demand.playing.unwrap_or(previous.playing),
-                    demand.maximum_frames,
-                    &mut demand.visit,
-                    if clock_transfer == 0 {
-                        super::super::super::stream_demand::ScalarOriginHistory::Empty
-                    } else {
-                        super::super::super::stream_demand::ScalarOriginHistory::Current(previous)
-                    },
-                )
-                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?,
-            );
-            return Ok(report);
-        }
 
         let plan = CommitTransferPlan {
             clock_transfer,
