@@ -422,6 +422,7 @@ impl State {
             || (signal.controller_requested.load(Acquire) && !self.controller.between_polls())
             || signal.edits_requested.load(Acquire)
             || signal.idle_parameter_change_requested.load(Acquire)
+            || self.parameter_change.has_result()
     }
 
     #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
@@ -1083,6 +1084,12 @@ fn transport_runner_with_setup(
                     fault = Some(Fault::Protocol);
                 }
                 state.native_error = Some(error);
+                break;
+            }
+            #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+            if let Err(error) = state.publish_parameter_change(&published) {
+                state.worker.revoke();
+                fault = Some(error);
                 break;
             }
         }
@@ -2104,6 +2111,39 @@ mod tests {
             "the exact guard returned the endpoint Box despite unwind"
         );
         assert_eq!(reaper.join_on_control(), Err(Fault::Protocol));
+    }
+
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    #[test]
+    fn ready_worker_control_stays_awake_with_unpublished_parameter_change_result() {
+        let binding = Binding {
+            root: 1,
+            instance: 2,
+            graph: 3,
+            epoch: 4,
+        };
+        let (_control, _callback, worker) = channel(binding, 8).unwrap();
+        let signal = Signal::new(false);
+        let mut state = State {
+            worker,
+            processor: None,
+            native_error: None,
+            capture: capture::Work::default(),
+            parameters: parameters::Work::default(),
+            edits: edits::Work::default(),
+            controller: controller::Work::default(),
+            control_turn: 0,
+            pcm_since_routine_control: 0,
+            parameter_change: parameter_change::Work::default(),
+            editor_started: None,
+            editor_lost: None,
+        };
+        assert!(!state.has_ready_worker_control(&signal));
+        state.parameter_change.set_flushed_for_test();
+        assert!(
+            state.has_ready_worker_control(&signal),
+            "unpublished idle parameter flush result must prevent 50ms worker idle park"
+        );
     }
 }
 
