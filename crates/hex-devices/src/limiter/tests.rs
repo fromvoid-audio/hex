@@ -1328,3 +1328,78 @@ fn reduction_meter_matches_original_factor_oracle_across_routing_and_rollback() 
         }
     }
 }
+
+#[test]
+fn true_peak_lazy_argmax_matches_across_transitions_rollbacks_and_block_splits() {
+    // Exercises below-ceiling -> transient -> tied sustained peaks -> decay
+    // below ceiling -> silence -> fresh transient in both L/R and M/S true-peak
+    // modes across single-frame and irregular block partitions with rollbacks.
+    for routing in [0u32, 1] {
+        let f = factory(
+            48_000,
+            &[
+                (MODE, ParameterValue::Choice(2)),
+                (ROUTING, ParameterValue::Choice(routing)),
+                (LOOKAHEAD, ParameterValue::Choice(0)),
+                (CEILING, ParameterValue::Float(-1.0)),
+                (RELEASE, ParameterValue::Float(10.0)),
+            ],
+        );
+        let mut input = Vec::with_capacity(640);
+        // 1. Quiet below-ceiling signal (exercises `worst <= ceiling` skip path)
+        for i in 0..128usize {
+            let t = i as f32 / 48_000.0;
+            input.push([
+                0.25 * (std::f32::consts::TAU * 440.0 * t).sin(),
+                0.20 * (std::f32::consts::TAU * 554.37 * t).sin(),
+            ]);
+        }
+        // 2. Sudden spikes + tied peaks + heavy limiting (exercises rescan + O(1) ties)
+        for i in 0..160usize {
+            let v = if i.is_multiple_of(17) || i % 17 == 5 {
+                2.5
+            } else if i.is_multiple_of(2) {
+                1.4
+            } else {
+                -1.4
+            };
+            input.push([v, -0.9 * v]);
+        }
+        // 3. Decay below ceiling + full silence (exercises rescan expiry + idle advance)
+        input.extend(std::iter::repeat_n([0.05, -0.05], 160));
+        input.extend(std::iter::repeat_n([0.0, 0.0], 128));
+        // 4. Fresh transient after silence
+        for i in 0..64usize {
+            let s = if i.is_multiple_of(3) { 3.0 } else { -1.8 };
+            input.push([s, 0.5 * s]);
+        }
+
+        let mut single_block = f.create_runtime().unwrap();
+        let reference = render(single_block.as_mut(), &input, &[input.len()]);
+
+        // Irregular splits interleaved with speculative rollbacks that mutate
+        // `imm_max`/`imm_remaining` and `OutputGuard::worst_max`/`worst_remaining`.
+        let mut chunked = f.create_runtime().unwrap();
+        let mut out = Vec::with_capacity(input.len());
+        let splits = [1usize, 7, 13, 31, 32, 33, 64];
+        let mut offset = 0usize;
+        let mut step = 0usize;
+        while offset < input.len() {
+            let len = splits[step % splits.len()].min(input.len() - offset);
+            if step.is_multiple_of(3) {
+                let mut bogus = vec![[12.0, -9.0]; len];
+                chunked.begin_block();
+                chunked.process_block(&mut bogus, &EMPTY_DEVICE_RESOURCES);
+                chunked.rollback_block();
+            }
+            let mut block = input[offset..offset + len].to_vec();
+            chunked.begin_block();
+            chunked.process_block(&mut block, &EMPTY_DEVICE_RESOURCES);
+            chunked.commit_block();
+            out.extend_from_slice(&block);
+            offset += len;
+            step += 1;
+        }
+        assert_eq!(out, reference, "routing={routing} split/rollback mismatch");
+    }
+}

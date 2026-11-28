@@ -29,6 +29,11 @@ pub(super) struct Scalar {
     // contiguous 32-tap slice per lane with zero modulo indexing.
     pub(super) input: [[f64; TAPS * 2]; 2],
     pub(super) input_next: usize,
+    // Lazy-rescan argmax cache for the 32-slot immediate true-peak window.
+    // `imm_remaining[lane]` is the number of future frames the cached peak
+    // stays inside `[next..next + TAPS]`; `0` forces a rescan on next use.
+    pub(super) imm_max: [f64; 2],
+    pub(super) imm_remaining: [u8; 2],
 }
 impl Default for Scalar {
     fn default() -> Self {
@@ -43,6 +48,8 @@ impl Default for Scalar {
             program: [0.0; 2],
             input: [[0.0; TAPS * 2]; 2],
             input_next: 0,
+            imm_max: [0.0; 2],
+            imm_remaining: [0; 2],
         }
     }
 }
@@ -219,6 +226,8 @@ impl Stage {
         s.input_next = (s.input_next + count) % TAPS;
         s.stamp = s.stamp.wrapping_add(count as u64);
         s.len = [0, 0];
+        s.imm_max = [0.0; 2];
+        s.imm_remaining = [0; 2];
     }
     pub(super) fn reset(&mut self) {
         self.signal.fill(Sample::default());
@@ -331,17 +340,68 @@ impl Stage {
         let mut delayed = self.signal[s.next];
         // Current-output constraints are separate from the long anticipation
         // maximum, allowing a smooth attack before the transient reaches output.
-        let mut immediate = delayed.signal.map(f64::abs);
-        if config.true_peak {
-            let first = TAPS.min(window - s.next);
-            for slot in &self.signal[s.next..s.next + first] {
-                immediate[0] = immediate[0].max(slot.detector[0]);
-                immediate[1] = immediate[1].max(slot.detector[1]);
+        // Every non-zero slot in `self.signal[..window]` was pushed into
+        // `self.peaks` within the last `window` frames, so `immediate_peak <= worst`.
+        // When `worst <= parameters.ceiling`, no immediate ceiling trim can trigger.
+        let check_immediate = worst > parameters.ceiling;
+        let mut immediate = [0.0; 2];
+        if check_immediate {
+            immediate = delayed.signal.map(f64::abs);
+            if config.true_peak {
+                let enter_idx = {
+                    let idx = s.next + TAPS - 1;
+                    if idx >= window { idx - window } else { idx }
+                };
+                let entering = self.signal[enter_idx].detector;
+                let mut need_rescan = [false; 2];
+                for lane in 0..2 {
+                    if s.imm_remaining[lane] > 0 {
+                        s.imm_remaining[lane] -= 1;
+                        if entering[lane] >= s.imm_max[lane] {
+                            s.imm_max[lane] = entering[lane];
+                            s.imm_remaining[lane] = (TAPS - 1) as u8;
+                        }
+                    } else {
+                        need_rescan[lane] = true;
+                    }
+                }
+                if need_rescan[0] || need_rescan[1] {
+                    let first = TAPS.min(window - s.next);
+                    if need_rescan[0] {
+                        s.imm_max[0] = 0.0;
+                        s.imm_remaining[0] = 0;
+                    }
+                    if need_rescan[1] {
+                        s.imm_max[1] = 0.0;
+                        s.imm_remaining[1] = 0;
+                    }
+                    for (offset, slot) in self.signal[s.next..s.next + first].iter().enumerate() {
+                        if need_rescan[0] && slot.detector[0] >= s.imm_max[0] {
+                            s.imm_max[0] = slot.detector[0];
+                            s.imm_remaining[0] = offset as u8;
+                        }
+                        if need_rescan[1] && slot.detector[1] >= s.imm_max[1] {
+                            s.imm_max[1] = slot.detector[1];
+                            s.imm_remaining[1] = offset as u8;
+                        }
+                    }
+                    for (offset, slot) in self.signal[..TAPS - first].iter().enumerate() {
+                        let age = (first + offset) as u8;
+                        if need_rescan[0] && slot.detector[0] >= s.imm_max[0] {
+                            s.imm_max[0] = slot.detector[0];
+                            s.imm_remaining[0] = age;
+                        }
+                        if need_rescan[1] && slot.detector[1] >= s.imm_max[1] {
+                            s.imm_max[1] = slot.detector[1];
+                            s.imm_remaining[1] = age;
+                        }
+                    }
+                }
+                immediate[0] = immediate[0].max(s.imm_max[0]);
+                immediate[1] = immediate[1].max(s.imm_max[1]);
             }
-            for slot in &self.signal[..TAPS - first] {
-                immediate[0] = immediate[0].max(slot.detector[0]);
-                immediate[1] = immediate[1].max(slot.detector[1]);
-            }
+        } else if config.true_peak {
+            s.imm_remaining = [0; 2];
         }
         self.signal[s.next] = Sample::default();
         if delayed.signal != [0.0; 2] {
@@ -395,9 +455,11 @@ impl Stage {
                     target.min(s.gain[lane] + coefficient * (target - s.gain[lane]))
                 }
             };
-            let immediate_peak = immediate[lane] + link * (immediate_worst - immediate[lane]);
-            if immediate_peak > parameters.ceiling {
-                gain = gain.min(parameters.ceiling / immediate_peak);
+            if check_immediate {
+                let immediate_peak = immediate[lane] + link * (immediate_worst - immediate[lane]);
+                if immediate_peak > parameters.ceiling {
+                    gain = gain.min(parameters.ceiling / immediate_peak);
+                }
             }
             if gain <= target {
                 s.attack_step[lane] = 0.0;

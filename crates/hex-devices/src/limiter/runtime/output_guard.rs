@@ -79,13 +79,27 @@ const BS1770_PHASES: [[f64; GUARD_TAPS]; 4] = [
 
 #[inline(always)]
 fn bs1770_window_peak(window: &[f64]) -> f64 {
+    let Some(x) = window
+        .get(..GUARD_TAPS)
+        .and_then(|s| <&[f64; GUARD_TAPS]>::try_from(s).ok())
+    else {
+        return 0.0;
+    };
     let mut peak = 0.0_f64;
-    for phase in &BS1770_PHASES {
-        let mut acc = 0.0_f64;
-        for (&sample, &coeff) in window.iter().zip(phase.iter()) {
-            acc += sample * coeff;
-        }
-        peak = peak.max(acc.abs());
+    for h in &BS1770_PHASES {
+        let mut a0 = x[0] * h[0];
+        let mut a1 = x[1] * h[1];
+        let mut a2 = x[2] * h[2];
+        let mut a3 = x[3] * h[3];
+        a0 += x[4] * h[4];
+        a1 += x[5] * h[5];
+        a2 += x[6] * h[6];
+        a3 += x[7] * h[7];
+        a0 += x[8] * h[8];
+        a1 += x[9] * h[9];
+        a2 += x[10] * h[10];
+        a3 += x[11] * h[11];
+        peak = peak.max(((a0 + a1) + (a2 + a3)).abs());
     }
     peak
 }
@@ -108,6 +122,9 @@ pub(super) struct OutputGuard {
     input_next: usize,
     nonzero: usize,
     gain: [f64; 2],
+    // Lazy-rescan argmax cache over `self.ring` (12 slots).
+    worst_max: [f64; 2],
+    worst_remaining: [u8; 2],
 }
 
 impl Default for OutputGuard {
@@ -119,6 +136,8 @@ impl Default for OutputGuard {
             input_next: 0,
             nonzero: 0,
             gain: [1.0; 2],
+            worst_max: [0.0; 2],
+            worst_remaining: [0; 2],
         }
     }
 }
@@ -143,6 +162,8 @@ impl OutputGuard {
     pub(super) fn advance_silent(&mut self, count: usize) {
         self.next = (self.next + count) % GUARD_TAPS;
         self.input_next = (self.input_next + count) % GUARD_TAPS;
+        self.worst_max = [0.0; 2];
+        self.worst_remaining = [0; 2];
     }
 
     #[inline(always)]
@@ -190,12 +211,53 @@ impl OutputGuard {
         };
 
         // Every 12-tap BS.1770-4 window covering `self.ring[self.next]` is
-        // currently stored across the 12 slots of `self.ring`.
-        let mut worst = [0.0_f64; 2];
-        for slot in &self.ring {
-            worst[0] = worst[0].max(slot.peak[0]);
-            worst[1] = worst[1].max(slot.peak[1]);
+        // currently stored across the 12 slots of `self.ring`. Maintain the
+        // exact maximum via O(1) lazy-rescan argmax (`old_next` is offset 11).
+        let mut need_rescan = [false; 2];
+        for lane in 0..2 {
+            if self.worst_remaining[lane] > 0 {
+                self.worst_remaining[lane] -= 1;
+                if peak[lane] >= self.worst_max[lane] {
+                    self.worst_max[lane] = peak[lane];
+                    self.worst_remaining[lane] = (GUARD_TAPS - 1) as u8;
+                }
+            } else {
+                need_rescan[lane] = true;
+            }
         }
+        if need_rescan[0] || need_rescan[1] {
+            let tail_len = GUARD_TAPS - self.next;
+            if need_rescan[0] {
+                self.worst_max[0] = 0.0;
+                self.worst_remaining[0] = 0;
+            }
+            if need_rescan[1] {
+                self.worst_max[1] = 0.0;
+                self.worst_remaining[1] = 0;
+            }
+            for (offset, slot) in self.ring[self.next..].iter().enumerate() {
+                if need_rescan[0] && slot.peak[0] >= self.worst_max[0] {
+                    self.worst_max[0] = slot.peak[0];
+                    self.worst_remaining[0] = offset as u8;
+                }
+                if need_rescan[1] && slot.peak[1] >= self.worst_max[1] {
+                    self.worst_max[1] = slot.peak[1];
+                    self.worst_remaining[1] = offset as u8;
+                }
+            }
+            for (offset, slot) in self.ring[..self.next].iter().enumerate() {
+                let age = (tail_len + offset) as u8;
+                if need_rescan[0] && slot.peak[0] >= self.worst_max[0] {
+                    self.worst_max[0] = slot.peak[0];
+                    self.worst_remaining[0] = age;
+                }
+                if need_rescan[1] && slot.peak[1] >= self.worst_max[1] {
+                    self.worst_max[1] = slot.peak[1];
+                    self.worst_remaining[1] = age;
+                }
+            }
+        }
+        let worst = self.worst_max;
 
         let mut delayed = self.ring[self.next];
         self.ring[self.next] = GuardSlot::default();
