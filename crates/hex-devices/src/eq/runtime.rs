@@ -46,21 +46,38 @@ impl Configuration {
             let (start, end) = self.node_lane_ranges[index];
             for lane in &self.lanes[usize::from(start)..usize::from(end)] {
                 let points = &self.points[lane.start..lane.end];
-                let split = points.partition_point(|point| point.beat <= beat);
-                let normalized = if split == 0 {
-                    points[0].normalized
-                } else if split >= points.len() {
-                    points[points.len() - 1].normalized
-                } else {
-                    let prior = points[split - 1];
-                    let next = points[split];
-                    if lane.parameter.continuous() && beat > prior.beat {
+                let normalized = if points.len() == 2 {
+                    let prior = points[0];
+                    let next = points[1];
+                    if beat < prior.beat {
+                        prior.normalized
+                    } else if beat >= next.beat {
+                        next.normalized
+                    } else if lane.parameter.continuous() && beat > prior.beat {
                         prior.normalized
                             + (next.normalized - prior.normalized)
                                 * ((beat - prior.beat) as f64 / (next.beat - prior.beat) as f64)
                                     as f32
                     } else {
                         prior.normalized
+                    }
+                } else {
+                    let split = points.partition_point(|point| point.beat <= beat);
+                    if split == 0 {
+                        points[0].normalized
+                    } else if split >= points.len() {
+                        points[points.len() - 1].normalized
+                    } else {
+                        let prior = points[split - 1];
+                        let next = points[split];
+                        if lane.parameter.continuous() && beat > prior.beat {
+                            prior.normalized
+                                + (next.normalized - prior.normalized)
+                                    * ((beat - prior.beat) as f64 / (next.beat - prior.beat) as f64)
+                                        as f32
+                        } else {
+                            prior.normalized
+                        }
                     }
                 };
                 // All field/value pairs were validated on control. This match has
