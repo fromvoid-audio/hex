@@ -458,3 +458,17 @@ fn dynamics_and_filter_matrix_across_sample_rates_and_irregular_blocks() {
         assert_eq!(chunked, single, "block invariance failed at {rate} Hz");
     }
 }
+
+#[test]
+fn precomputed_asymmetric_pedal_matches_direct_tanh_bits() {
+    let shaper = *AsymmetricPedal::shared();
+    let tb = ASYMMETRY_BIAS.tanh();
+    let inv_sech2 = 1.0 / (1.0 - tb * tb);
+    for x in [-4.5, -1.0, -0.18, 0.0, 0.25, 1.0, 3.75] {
+        let expected_value = ((x + ASYMMETRY_BIAS).tanh() - tb) * inv_sech2;
+        let expected_ad = (hex_dsp::fast_ln_cosh_f64(x + ASYMMETRY_BIAS) - x * tb) * inv_sech2;
+        assert_eq!(shaper.value(x).to_bits(), expected_value.to_bits());
+        assert_eq!(shaper.antiderivative(x).to_bits(), expected_ad.to_bits());
+    }
+    assert_eq!(std::mem::size_of::<OverdriveRuntime>(), 1776);
+}

@@ -1147,6 +1147,13 @@ impl PreparedShifter {
     }
 }
 
+static SHIFTER_DRIVE_NORM: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+
+#[inline]
+fn shifter_drive_norm() -> f64 {
+    *SHIFTER_DRIVE_NORM.get_or_init(|| 2.0_f64.tanh())
+}
+
 impl PreparedOwnedProcessorRuntime for PreparedShifter {
     fn supports_parameter_automation(&self, id: ParameterId) -> bool {
         parameter_slot(id).is_some_and(|i| self.admitted[i])
@@ -1188,6 +1195,7 @@ impl PreparedOwnedProcessorRuntime for PreparedShifter {
                 * std::mem::size_of::<StereoFrame>()
     }
     fn create_runtime(&self) -> Result<Box<dyn OwnedProcessorRuntime>, DeviceContractError> {
+        let _ = shifter_drive_norm();
         let alloc_ring = |len: usize| -> Result<Vec<StereoFrame>, DeviceContractError> {
             let mut ring = Vec::new();
             ring.try_reserve_exact(len)
@@ -1862,9 +1870,13 @@ impl ShifterRuntime {
         }
 
         // Optional soft-saturation Drive stage + Output Gain.
-        let output_linear = 10.0_f64.powf(output_gain_db / 20.0);
-        let drive_norm = 2.0_f64.tanh();
+        let output_linear = if output_gain_db == 0.0 {
+            1.0
+        } else {
+            10.0_f64.powf(output_gain_db / 20.0)
+        };
         let wet_out = if targets.drive_enabled {
+            let drive_norm = shifter_drive_norm();
             [
                 ((toned[0] * 2.0).tanh() / drive_norm) * output_linear,
                 ((toned[1] * 2.0).tanh() / drive_norm) * output_linear,
