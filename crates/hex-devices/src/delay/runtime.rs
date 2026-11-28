@@ -353,18 +353,65 @@ fn time_alpha(rate: u32, hq: bool) -> f64 {
 fn finite(v: f64) -> f32 {
     v.clamp(-f64::from(f32::MAX), f64::from(f32::MAX)) as f32
 }
+#[inline(always)]
 fn sample(ring: &[StereoFrame], s: &Scalar, age: usize, lane: usize) -> f64 {
     if age == 0 || age > s.valid {
         return 0.0;
     }
-    f64::from(ring[(s.next + ring.len() - age) % ring.len()][lane])
+    let len = ring.len();
+    let idx = if s.next >= age {
+        s.next - age
+    } else {
+        s.next + len - age
+    };
+    f64::from(ring[idx][lane])
 }
+
+#[inline(always)]
+fn cubic_interp(previous: f64, a: f64, b: f64, next: f64, f: f64) -> f64 {
+    a + 0.5
+        * f
+        * (b - previous
+            + f * (2.0 * previous - 5.0 * a + 4.0 * b - next
+                + f * (3.0 * (a - b) + next - previous)))
+}
+
+#[inline(always)]
 fn tap(ring: &[StereoFrame], s: &Scalar, time: f64, lane: usize, hq: bool, freeze: bool) -> f64 {
     if freeze {
         return sample(ring, s, time.round() as usize, lane);
     }
     let whole = time.floor() as usize;
     let f = time - whole as f64;
+    if hq && f != 0.0 && whole >= 2 && whole + 2 <= s.valid {
+        let len = ring.len();
+        let lag0 = whole - 1;
+        let i0 = if s.next >= lag0 {
+            s.next - lag0
+        } else {
+            s.next + len - lag0
+        };
+        if i0 >= 3 {
+            let slice = &ring[i0 - 3..=i0];
+            return cubic_interp(
+                f64::from(slice[3][lane]),
+                f64::from(slice[2][lane]),
+                f64::from(slice[1][lane]),
+                f64::from(slice[0][lane]),
+                f,
+            );
+        }
+        let i1 = if i0 == 0 { len - 1 } else { i0 - 1 };
+        let i2 = if i1 == 0 { len - 1 } else { i1 - 1 };
+        let i3 = if i2 == 0 { len - 1 } else { i2 - 1 };
+        return cubic_interp(
+            f64::from(ring[i0][lane]),
+            f64::from(ring[i1][lane]),
+            f64::from(ring[i2][lane]),
+            f64::from(ring[i3][lane]),
+            f,
+        );
+    }
     let a = sample(ring, s, whole, lane);
     let b = sample(ring, s, whole + 1, lane);
     if !hq || f == 0.0 {
@@ -372,11 +419,86 @@ fn tap(ring: &[StereoFrame], s: &Scalar, time: f64, lane: usize, hq: bool, freez
     }
     let previous = sample(ring, s, whole - 1, lane);
     let next = sample(ring, s, whole + 2, lane);
-    a + 0.5
-        * f
-        * (b - previous
-            + f * (2.0 * previous - 5.0 * a + 4.0 * b - next
-                + f * (3.0 * (a - b) + next - previous)))
+    cubic_interp(previous, a, b, next, f)
+}
+
+#[inline(always)]
+fn tap_stereo(
+    ring: &[StereoFrame],
+    s: &Scalar,
+    times: [f64; 2],
+    hq: bool,
+    freeze: bool,
+) -> [f64; 2] {
+    if !freeze && times[0] == times[1] {
+        let whole = times[0].floor() as usize;
+        let f = times[0] - whole as f64;
+        if hq && f != 0.0 && whole >= 2 && whole + 2 <= s.valid {
+            let len = ring.len();
+            let lag0 = whole - 1;
+            let i0 = if s.next >= lag0 {
+                s.next - lag0
+            } else {
+                s.next + len - lag0
+            };
+            if i0 >= 3 {
+                let slice = &ring[i0 - 3..=i0];
+                return [
+                    cubic_interp(
+                        f64::from(slice[3][0]),
+                        f64::from(slice[2][0]),
+                        f64::from(slice[1][0]),
+                        f64::from(slice[0][0]),
+                        f,
+                    ),
+                    cubic_interp(
+                        f64::from(slice[3][1]),
+                        f64::from(slice[2][1]),
+                        f64::from(slice[1][1]),
+                        f64::from(slice[0][1]),
+                        f,
+                    ),
+                ];
+            }
+            let i1 = if i0 == 0 { len - 1 } else { i0 - 1 };
+            let i2 = if i1 == 0 { len - 1 } else { i1 - 1 };
+            let i3 = if i2 == 0 { len - 1 } else { i2 - 1 };
+            return [
+                cubic_interp(
+                    f64::from(ring[i0][0]),
+                    f64::from(ring[i1][0]),
+                    f64::from(ring[i2][0]),
+                    f64::from(ring[i3][0]),
+                    f,
+                ),
+                cubic_interp(
+                    f64::from(ring[i0][1]),
+                    f64::from(ring[i1][1]),
+                    f64::from(ring[i2][1]),
+                    f64::from(ring[i3][1]),
+                    f,
+                ),
+            ];
+        }
+        if (!hq || f == 0.0) && whole >= 1 && whole < s.valid {
+            let len = ring.len();
+            let i1 = if s.next >= whole {
+                s.next - whole
+            } else {
+                s.next + len - whole
+            };
+            let i2 = if i1 == 0 { len - 1 } else { i1 - 1 };
+            let a0 = f64::from(ring[i1][0]);
+            let b0 = f64::from(ring[i2][0]);
+            let a1 = f64::from(ring[i1][1]);
+            let b1 = f64::from(ring[i2][1]);
+            return [a0 + (b0 - a0) * f, a1 + (b1 - a1) * f];
+        }
+    }
+    [
+        tap(ring, s, times[0], 0, hq, freeze),
+        tap(ring, s, times[1], 1, hq, freeze),
+    ]
 }
 impl Runtime {
     #[cfg(test)]
@@ -572,10 +694,18 @@ impl Runtime {
         let timing_admitted = [0, 3, 4, 5, 6, 7, 8, 9, 10]
             .iter()
             .any(|&i| self.speculative.controls.admitted(i));
+        let lfo_rate_admitted = [19, 20, 21, 22]
+            .iter()
+            .any(|&i| self.speculative.controls.admitted(i));
         // An incoming factory without timing lanes may still inherit a donor's
         // targets. Refresh once after its first installed fallback; thereafter
         // no borrowed value can change timing when it was not admitted.
         let mut refresh_timing = true;
+        let constant_tempo = if let Some(clock) = clock {
+            clock.constant_tempo_micro_bpm(0, frames.len())
+        } else {
+            Some(self.speculative.tempo)
+        };
         if resolved.is_constant_block() {
             if let Some(next) =
                 self.speculative
@@ -601,11 +731,6 @@ impl Runtime {
                     block.alpha = time_alpha(self.rate, block.hq);
                 }
             }
-            let constant_tempo = if let Some(clock) = clock {
-                clock.constant_tempo_micro_bpm(0, frames.len())
-            } else {
-                Some(self.speculative.tempo)
-            };
             if let Some(tempo) = constant_tempo {
                 if tempo > 0 {
                     self.speculative.tempo = tempo;
@@ -635,6 +760,209 @@ impl Runtime {
             }
             return Ok(());
         }
+        let ramp_frames = self.rate.div_ceil(100);
+        if let Some((varying_slot, varying_id)) = resolved.single_varying_lane()
+            && frames.len() <= 256
+        {
+            let mut lane_values = [None; 256];
+            values.fill_values(varying_id, &mut lane_values[..frames.len()])?;
+            if let Some(next) = self.speculative.controls.sample_single_varying(
+                &automation::BINDINGS,
+                &mut resolved,
+                varying_slot,
+                lane_values[0],
+            )? {
+                let old = *self.speculative.controls.effective_ref();
+                let new = *next.effective_ref();
+                self.speculative.controls.install(next);
+                self.speculative
+                    .retime_changed(&old, &new, block.immediate, ramp_frames);
+                let timing = automation::timing(&self.speculative.controls);
+                self.speculative.timing = timing;
+                let flags = self.speculative.controls.effective_ref().flags;
+                if old.flags.equal_loudness != flags.equal_loudness {
+                    (self.speculative.dry_gain, self.speculative.wet_gain) =
+                        mix_gains(self.speculative.mix, flags.equal_loudness);
+                }
+                block.freeze = flags.freeze && !self.releasing;
+                if block.hq != flags.high_quality {
+                    block.hq = flags.high_quality;
+                    block.alpha = time_alpha(self.rate, block.hq);
+                }
+            }
+            let varying_binding = resolved.slot_binding_index(varying_slot);
+            let varying_is_timing = matches!(varying_binding, 0 | 3..=10);
+            let varying_is_flags = matches!(varying_binding, 11..=14 | 25 | 26);
+            let varying_is_lfo_rate = matches!(varying_binding, 19..=22);
+            if let Some(tempo) = constant_tempo {
+                if tempo > 0 {
+                    self.speculative.tempo = tempo;
+                }
+                let rate = self.rate;
+                let max_time = self.max_delay_frames();
+                let mut lfo_inc = lfo_increment(
+                    self.speculative.controls.effective_ref().lfo,
+                    rate,
+                    self.speculative.tempo,
+                );
+                let mut base_times = timing_times(
+                    self.speculative.timing,
+                    rate,
+                    self.speculative.tempo,
+                    max_time,
+                );
+                self.process_frame_cached(&mut frames[0], bypassed, block, lfo_inc, base_times);
+                for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
+                    let old = *self.speculative.controls.effective_ref();
+                    if self
+                        .speculative
+                        .controls
+                        .update_initialized_single_varying(
+                            &automation::BINDINGS,
+                            &mut resolved,
+                            varying_slot,
+                            lane_values[offset],
+                        )?
+                        .is_some()
+                    {
+                        let new = *self.speculative.controls.effective_ref();
+                        self.speculative
+                            .retime_changed(&old, &new, block.immediate, ramp_frames);
+                        if varying_is_timing {
+                            self.speculative.timing =
+                                automation::timing(&self.speculative.controls);
+                            base_times = timing_times(
+                                self.speculative.timing,
+                                rate,
+                                self.speculative.tempo,
+                                max_time,
+                            );
+                        }
+                        if varying_is_flags {
+                            let flags = new.flags;
+                            if old.flags.equal_loudness != flags.equal_loudness {
+                                (self.speculative.dry_gain, self.speculative.wet_gain) =
+                                    mix_gains(self.speculative.mix, flags.equal_loudness);
+                            }
+                            block.freeze = flags.freeze && !self.releasing;
+                            if block.hq != flags.high_quality {
+                                block.hq = flags.high_quality;
+                                block.alpha = time_alpha(self.rate, block.hq);
+                            }
+                        }
+                        if varying_is_lfo_rate {
+                            lfo_inc = lfo_increment(new.lfo, rate, self.speculative.tempo);
+                        }
+                    }
+                    self.process_frame_cached(frame, bypassed, block, lfo_inc, base_times);
+                }
+                return Ok(());
+            }
+            self.process_frame(
+                &mut frames[0],
+                clock.and_then(|c| c.tempo_micro_bpm_at_offset(0)),
+                bypassed,
+                block,
+            );
+            for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
+                let old = *self.speculative.controls.effective_ref();
+                if self
+                    .speculative
+                    .controls
+                    .update_initialized_single_varying(
+                        &automation::BINDINGS,
+                        &mut resolved,
+                        varying_slot,
+                        lane_values[offset],
+                    )?
+                    .is_some()
+                {
+                    let new = *self.speculative.controls.effective_ref();
+                    self.speculative
+                        .retime_changed(&old, &new, block.immediate, ramp_frames);
+                    if varying_is_timing {
+                        self.speculative.timing = automation::timing(&self.speculative.controls);
+                    }
+                    if varying_is_flags {
+                        let flags = new.flags;
+                        if old.flags.equal_loudness != flags.equal_loudness {
+                            (self.speculative.dry_gain, self.speculative.wet_gain) =
+                                mix_gains(self.speculative.mix, flags.equal_loudness);
+                        }
+                        block.freeze = flags.freeze && !self.releasing;
+                        if block.hq != flags.high_quality {
+                            block.hq = flags.high_quality;
+                            block.alpha = time_alpha(self.rate, block.hq);
+                        }
+                    }
+                }
+                self.process_frame(
+                    frame,
+                    clock.and_then(|c| c.tempo_micro_bpm_at_offset(offset)),
+                    bypassed,
+                    block,
+                );
+            }
+            return Ok(());
+        }
+        if let Some(tempo) = constant_tempo {
+            if tempo > 0 {
+                self.speculative.tempo = tempo;
+            }
+            let rate = self.rate;
+            let max_time = self.max_delay_frames();
+            let mut lfo_inc = lfo_increment(
+                self.speculative.controls.effective_ref().lfo,
+                rate,
+                self.speculative.tempo,
+            );
+            let mut base_times = timing_times(
+                self.speculative.timing,
+                rate,
+                self.speculative.tempo,
+                max_time,
+            );
+            let mut refresh_lfo = true;
+            for (offset, frame) in frames.iter_mut().enumerate() {
+                if let Some(next) = self.speculative.controls.sample(
+                    &automation::BINDINGS,
+                    &mut resolved,
+                    values,
+                    offset,
+                )? {
+                    let old = *self.speculative.controls.effective_ref();
+                    let new = *next.effective_ref();
+                    self.speculative.controls.install(next);
+                    self.speculative
+                        .retime_changed(&old, &new, block.immediate, ramp_frames);
+                    if refresh_timing {
+                        let timing = automation::timing(&self.speculative.controls);
+                        self.speculative.timing = timing;
+                        base_times = timing_times(timing, rate, self.speculative.tempo, max_time);
+                        refresh_timing = timing_admitted;
+                    }
+                    if refresh_flags {
+                        let flags = self.speculative.controls.effective_ref().flags;
+                        if old.flags.equal_loudness != flags.equal_loudness {
+                            (self.speculative.dry_gain, self.speculative.wet_gain) =
+                                mix_gains(self.speculative.mix, flags.equal_loudness);
+                        }
+                        block.freeze = flags.freeze && !self.releasing;
+                        if block.hq != flags.high_quality {
+                            block.hq = flags.high_quality;
+                            block.alpha = time_alpha(self.rate, block.hq);
+                        }
+                        refresh_flags = flags_admitted;
+                    }
+                    if refresh_lfo {
+                        lfo_inc = lfo_increment(new.lfo, rate, self.speculative.tempo);
+                        refresh_lfo = lfo_rate_admitted;
+                    }
+                }
+                self.process_frame_cached(frame, bypassed, block, lfo_inc, base_times);
+            }
+            return Ok(());
+        }
         for (offset, frame) in frames.iter_mut().enumerate() {
             if let Some(next) = self.speculative.controls.sample(
                 &automation::BINDINGS,
@@ -645,7 +973,6 @@ impl Runtime {
                 let old = *self.speculative.controls.effective_ref();
                 let new = *next.effective_ref();
                 self.speculative.controls.install(next);
-                let ramp_frames = self.rate.div_ceil(100);
                 self.speculative
                     .retime_changed(&old, &new, block.immediate, ramp_frames);
                 if refresh_timing {
@@ -772,47 +1099,49 @@ impl Runtime {
             }
         }
         let mut update_mix = false;
-        if s.ramps_left[0] > 0 {
-            if !feedback_routed {
-                s.feedback +=
-                    (f64::from(targets.feedback) - s.feedback) / f64::from(s.ramps_left[0]);
+        if s.ramps_left != [0; 5] {
+            if s.ramps_left[0] > 0 {
+                if !feedback_routed {
+                    s.feedback +=
+                        (f64::from(targets.feedback) - s.feedback) / f64::from(s.ramps_left[0]);
+                }
+                s.ramps_left[0] -= 1;
+                if s.ramps_left[0] == 0 {
+                    s.feedback = f64::from(targets.feedback);
+                }
             }
-            s.ramps_left[0] -= 1;
-            if s.ramps_left[0] == 0 {
-                s.feedback = f64::from(targets.feedback);
+            if s.ramps_left[1] > 0 {
+                update_mix = true;
+                if !mix_routed {
+                    s.mix += (f64::from(targets.mix) - s.mix) / f64::from(s.ramps_left[1]);
+                }
+                s.ramps_left[1] -= 1;
+                if s.ramps_left[1] == 0 {
+                    s.mix = f64::from(targets.mix);
+                }
             }
-        }
-        if s.ramps_left[1] > 0 {
-            update_mix = true;
-            if !mix_routed {
-                s.mix += (f64::from(targets.mix) - s.mix) / f64::from(s.ramps_left[1]);
+            if s.ramps_left[2] > 0 {
+                s.filter_mix +=
+                    (f64::from(targets.flags.filter) - s.filter_mix) / f64::from(s.ramps_left[2]);
+                s.ramps_left[2] -= 1;
+                if s.ramps_left[2] == 0 {
+                    s.filter_mix = f64::from(targets.flags.filter);
+                }
             }
-            s.ramps_left[1] -= 1;
-            if s.ramps_left[1] == 0 {
-                s.mix = f64::from(targets.mix);
+            if s.ramps_left[3] > 0 {
+                s.frequency +=
+                    (f64::from(targets.frequency) - s.frequency) / f64::from(s.ramps_left[3]);
+                s.ramps_left[3] -= 1;
+                if s.ramps_left[3] == 0 {
+                    s.frequency = f64::from(targets.frequency);
+                }
             }
-        }
-        if s.ramps_left[2] > 0 {
-            s.filter_mix +=
-                (f64::from(targets.flags.filter) - s.filter_mix) / f64::from(s.ramps_left[2]);
-            s.ramps_left[2] -= 1;
-            if s.ramps_left[2] == 0 {
-                s.filter_mix = f64::from(targets.flags.filter);
-            }
-        }
-        if s.ramps_left[3] > 0 {
-            s.frequency +=
-                (f64::from(targets.frequency) - s.frequency) / f64::from(s.ramps_left[3]);
-            s.ramps_left[3] -= 1;
-            if s.ramps_left[3] == 0 {
-                s.frequency = f64::from(targets.frequency);
-            }
-        }
-        if s.ramps_left[4] > 0 {
-            s.width += (f64::from(targets.width) - s.width) / f64::from(s.ramps_left[4]);
-            s.ramps_left[4] -= 1;
-            if s.ramps_left[4] == 0 {
-                s.width = f64::from(targets.width);
+            if s.ramps_left[4] > 0 {
+                s.width += (f64::from(targets.width) - s.width) / f64::from(s.ramps_left[4]);
+                s.ramps_left[4] -= 1;
+                if s.ramps_left[4] == 0 {
+                    s.width = f64::from(targets.width);
+                }
             }
         }
         if feedback_routed {
@@ -829,19 +1158,15 @@ impl Runtime {
         let mut wet = if scalar.nonzero == 0 {
             [0.0; 2]
         } else {
-            [
-                tap(&self.scratch, scalar, s.times[0], 0, hq, freeze),
-                tap(&self.scratch, scalar, s.times[1], 1, hq, freeze),
-            ]
+            tap_stereo(&self.scratch, scalar, s.times, hq, freeze)
         };
         if s.fade_left > 0 && !freeze {
             if s.nonzero != 0 {
                 let weight = 1.0 - f64::from(s.fade_left) / f64::from(fade_frames);
                 let scalar = &*s;
-                for (lane, value) in wet.iter_mut().enumerate() {
-                    let old = tap(&self.scratch, scalar, s.old_times[lane], lane, hq, false);
-                    *value = old * (1.0 - weight) + *value * weight;
-                }
+                let old = tap_stereo(&self.scratch, scalar, s.old_times, hq, false);
+                wet[0] = old[0] * (1.0 - weight) + wet[0] * weight;
+                wet[1] = old[1] * (1.0 - weight) + wet[1] * weight;
             }
             s.fade_left -= 1;
         }
@@ -853,14 +1178,14 @@ impl Runtime {
                     .clamp(20.0, 20000.0)
             };
             if frequency != s.tuned_frequency || s.width != s.tuned_width {
-                for filter in &mut s.filters {
-                    filter.tune(frequency, s.width, rate);
-                }
+                let coeffs = BandPass::design(frequency, s.width, rate);
+                s.filters[0].set_coefficients(coeffs);
+                s.filters[1].set_coefficients(coeffs);
                 s.tuned_frequency = frequency;
                 s.tuned_width = s.width;
             }
         }
-        s.filter_tick = (s.filter_tick + 1) % 16;
+        s.filter_tick = (s.filter_tick + 1) & 15;
         let dry = [
             if frame[0].is_finite() {
                 f64::from(frame[0])
