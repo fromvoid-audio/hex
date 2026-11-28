@@ -10,7 +10,7 @@ pub(crate) fn validate_states(
     comparison: Option<&DeviceComparison>,
 ) -> Result<(), Invalid> {
     for authored in std::iter::once(state).chain(comparison.map(DeviceComparison::inactive)) {
-        hex_engine::native_device_view_for_class(class, authored)?;
+        hex_engine::validate_native_device_state_for_class(class, authored)?;
         if authored.type_id() != state.type_id() {
             return Err(Invalid(
                 "device comparison provider does not match active state",

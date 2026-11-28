@@ -405,6 +405,50 @@ fn catalog_entries<D: NativeDeviceMetadata + ?Sized>(
         .collect()
 }
 
+/// Validate class membership, provider migration/payload decoding, host
+/// metadata, and state-owned descriptors without constructing a full parameter
+/// view. Use this for control-side validation paths that discard parameter rows.
+pub fn validate_native_device_state_for_class(
+    class: NativeDeviceClass,
+    state: &NativeDeviceState,
+) -> Result<(), Invalid> {
+    match class {
+        NativeDeviceClass::MidiProcessor => {
+            let registry = hex_devices::native_midi_processor_registry()
+                .map_err(|_| Invalid("invalid built-in native midi processor registry"))?;
+            registry
+                .definition(state.type_id())
+                .ok_or(Invalid("native midi processor type is unavailable"))?;
+            registry
+                .migrate_state(state)
+                .map_err(|_| Invalid("native midi processor state is unsupported or malformed"))?;
+            Ok(())
+        }
+        NativeDeviceClass::Effect => {
+            let registry = hex_devices::native_registry()
+                .map_err(|_| Invalid("invalid built-in native device registry"))?;
+            registry
+                .definition(state.type_id())
+                .ok_or(Invalid("native device type is unavailable"))?;
+            registry
+                .migrate_state(state)
+                .map_err(|_| Invalid("native device state is unsupported or malformed"))?;
+            Ok(())
+        }
+        NativeDeviceClass::Instrument => {
+            let registry = hex_devices::native_instrument_registry()
+                .map_err(|_| Invalid("invalid built-in native instrument registry"))?;
+            registry
+                .definition(state.type_id())
+                .ok_or(Invalid("native instrument type is unavailable"))?;
+            registry
+                .migrate_state(state)
+                .map_err(|_| Invalid("native device state is unsupported or malformed"))?;
+            Ok(())
+        }
+    }
+}
+
 /// Resolve and migrate once, then read all parameters from the selected class.
 pub fn native_device_view_for_class(
     class: NativeDeviceClass,
@@ -1242,6 +1286,51 @@ mod tests {
         }
         assert!(
             native_effect_admitted_for_nested_parent(editor.project(), current, delay).is_err()
+        );
+    }
+
+    #[test]
+    fn validate_native_device_state_matches_view_for_all_classes_and_rejects_bad_states() {
+        let fx = hex_devices::utility::UTILITY_DEFINITION
+            .default_state()
+            .unwrap();
+        let inst = hex_devices::operator_state::OPERATOR_METADATA
+            .default_state()
+            .unwrap();
+        let midi = hex_devices::midi_pitch::PITCH_DEFINITION
+            .default_state()
+            .unwrap();
+
+        assert!(validate_native_device_state_for_class(NativeDeviceClass::Effect, &fx).is_ok());
+        assert!(
+            validate_native_device_state_for_class(NativeDeviceClass::Instrument, &inst).is_ok()
+        );
+        assert!(
+            validate_native_device_state_for_class(NativeDeviceClass::MidiProcessor, &midi).is_ok()
+        );
+
+        // Wrong class must be rejected identically to native_device_view_for_class.
+        assert!(
+            validate_native_device_state_for_class(NativeDeviceClass::Instrument, &fx).is_err()
+        );
+        assert!(validate_native_device_state_for_class(NativeDeviceClass::Effect, &inst).is_err());
+        assert!(validate_native_device_state_for_class(NativeDeviceClass::Effect, &midi).is_err());
+
+        // Malformed payload and unknown type must be rejected.
+        let malformed =
+            NativeDeviceState::new(inst.type_id(), inst.state_version(), vec![0xff; 3]).unwrap();
+        assert!(
+            validate_native_device_state_for_class(NativeDeviceClass::Instrument, &malformed)
+                .is_err()
+        );
+        let unknown = NativeDeviceState::new(
+            DeviceTypeId::from_static("hex.unknown.device"),
+            1,
+            Vec::new(),
+        )
+        .unwrap();
+        assert!(
+            validate_native_device_state_for_class(NativeDeviceClass::Effect, &unknown).is_err()
         );
     }
 }

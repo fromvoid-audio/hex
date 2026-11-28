@@ -2020,21 +2020,21 @@ fn prepare_transition_with_waveforms(
     transforms: &hex_engine::audio_transform::AudioTransformPreparation,
     retained: &std::cell::RefCell<BTreeMap<hex_project::ClipId, service::AudioClipWaveform>>,
 ) -> Result<hex_engine::PreparedRevision, hex_engine::Invalid> {
-    if let Some(prev) = previous {
-        device_comparison::validate_project(candidate)?;
-        if let Some(incremental) =
+    device_comparison::validate_project(candidate)?;
+    if let Some(prev) = previous
+        && let Some(incremental) =
             hex_engine::PreparedRevision::try_prepare_incremental(source, candidate, prev)?
-        {
-            return Ok(incremental);
-        }
+    {
+        return Ok(incremental);
     }
-    prepare_with_waveforms(
+    prepare_with_waveforms_inner(
         candidate,
         media,
         table,
         previous.map(|artifact| artifact.session().as_ref()),
         transforms,
         retained,
+        false,
     )
 }
 
@@ -2048,19 +2048,38 @@ fn prepare_with_waveforms(
     transforms: &hex_engine::audio_transform::AudioTransformPreparation,
     retained: &std::cell::RefCell<BTreeMap<hex_project::ClipId, service::AudioClipWaveform>>,
 ) -> Result<hex_engine::PreparedRevision, hex_engine::Invalid> {
-    prepare_with_waveforms_using(project, media, transforms, retained, || {
-        if media.verified.is_empty() {
-            hex_engine::PreparedRevision::prepare_with_audio_transforms(
-                project,
-                &media.resident,
-                table,
-                previous,
-                transforms,
-            )
-        } else {
-            media.prepare(project, table, previous)
-        }
-    })
+    prepare_with_waveforms_inner(project, media, table, previous, transforms, retained, true)
+}
+
+fn prepare_with_waveforms_inner(
+    project: &Project,
+    media: &MediaBank,
+    table: Arc<hex_engine::SineTable>,
+    previous: Option<&hex_engine::PreparedSessionInventory>,
+    transforms: &hex_engine::audio_transform::AudioTransformPreparation,
+    retained: &std::cell::RefCell<BTreeMap<hex_project::ClipId, service::AudioClipWaveform>>,
+    validate_comparisons: bool,
+) -> Result<hex_engine::PreparedRevision, hex_engine::Invalid> {
+    prepare_with_waveforms_using_options(
+        project,
+        media,
+        transforms,
+        retained,
+        validate_comparisons,
+        || {
+            if media.verified.is_empty() {
+                hex_engine::PreparedRevision::prepare_with_audio_transforms(
+                    project,
+                    &media.resident,
+                    table,
+                    previous,
+                    transforms,
+                )
+            } else {
+                media.prepare(project, table, previous)
+            }
+        },
+    )
 }
 
 fn prepare_with_waveforms_using(
@@ -2070,8 +2089,21 @@ fn prepare_with_waveforms_using(
     retained: &std::cell::RefCell<BTreeMap<hex_project::ClipId, service::AudioClipWaveform>>,
     prepare: impl FnOnce() -> Result<hex_engine::PreparedRevision, hex_engine::Invalid>,
 ) -> Result<hex_engine::PreparedRevision, hex_engine::Invalid> {
+    prepare_with_waveforms_using_options(project, media, transforms, retained, true, prepare)
+}
+
+fn prepare_with_waveforms_using_options(
+    project: &Project,
+    media: &MediaBank,
+    transforms: &hex_engine::audio_transform::AudioTransformPreparation,
+    retained: &std::cell::RefCell<BTreeMap<hex_project::ClipId, service::AudioClipWaveform>>,
+    validate_comparisons: bool,
+    prepare: impl FnOnce() -> Result<hex_engine::PreparedRevision, hex_engine::Invalid>,
+) -> Result<hex_engine::PreparedRevision, hex_engine::Invalid> {
     media.validate_clip_sources(project)?;
-    device_comparison::validate_project(project)?;
+    if validate_comparisons {
+        device_comparison::validate_project(project)?;
+    }
     let mut old = retained
         .try_borrow_mut()
         .map_err(|_| hex_engine::Invalid("audio waveform state is already borrowed"))?;
