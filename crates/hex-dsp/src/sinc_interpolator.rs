@@ -417,6 +417,246 @@ impl BlackmanSincBank<32, 32> {
         BANK_32X32.get_or_init(Self::build)
     }
 
+    /// Single-phase 4-accumulator `f64` dot product over a validated 32-tap array.
+    #[inline(always)]
+    fn dot1_f64(x: &[f64; 32], h: &[f64; 32]) -> f64 {
+        let mut a0 = 0.0;
+        let mut a1 = 0.0;
+        let mut a2 = 0.0;
+        let mut a3 = 0.0;
+        let mut i = 0;
+        while i < 32 {
+            a0 += x[i] * h[i];
+            a1 += x[i + 1] * h[i + 1];
+            a2 += x[i + 2] * h[i + 2];
+            a3 += x[i + 3] * h[i + 3];
+            i += 4;
+        }
+        (a0 + a1) + (a2 + a3)
+    }
+
+    /// Fused two-phase `f64` dot product loading `x` once; bit-exact with two `dot_f64` calls.
+    #[inline(always)]
+    fn dot2_f64(x: &[f64; 32], h0: &[f64; 32], h1: &[f64; 32]) -> (f64, f64) {
+        let (mut a0, mut a1, mut a2, mut a3) = (0.0, 0.0, 0.0, 0.0);
+        let (mut b0, mut b1, mut b2, mut b3) = (0.0, 0.0, 0.0, 0.0);
+        let mut i = 0;
+        while i < 32 {
+            let x0 = x[i];
+            let x1 = x[i + 1];
+            let x2 = x[i + 2];
+            let x3 = x[i + 3];
+            a0 += x0 * h0[i];
+            a1 += x1 * h0[i + 1];
+            a2 += x2 * h0[i + 2];
+            a3 += x3 * h0[i + 3];
+            b0 += x0 * h1[i];
+            b1 += x1 * h1[i + 1];
+            b2 += x2 * h1[i + 2];
+            b3 += x3 * h1[i + 3];
+            i += 4;
+        }
+        ((a0 + a1) + (a2 + a3), (b0 + b1) + (b2 + b3))
+    }
+
+    /// Fused three-phase `f64` dot product loading `x` once; bit-exact with three `dot_f64` calls.
+    #[inline(always)]
+    fn dot3_f64(x: &[f64; 32], h0: &[f64; 32], h1: &[f64; 32], h2: &[f64; 32]) -> (f64, f64, f64) {
+        let (mut a0, mut a1, mut a2, mut a3) = (0.0, 0.0, 0.0, 0.0);
+        let (mut b0, mut b1, mut b2, mut b3) = (0.0, 0.0, 0.0, 0.0);
+        let (mut c0, mut c1, mut c2, mut c3) = (0.0, 0.0, 0.0, 0.0);
+        let mut i = 0;
+        while i < 32 {
+            let x0 = x[i];
+            let x1 = x[i + 1];
+            let x2 = x[i + 2];
+            let x3 = x[i + 3];
+            a0 += x0 * h0[i];
+            a1 += x1 * h0[i + 1];
+            a2 += x2 * h0[i + 2];
+            a3 += x3 * h0[i + 3];
+            b0 += x0 * h1[i];
+            b1 += x1 * h1[i + 1];
+            b2 += x2 * h1[i + 2];
+            b3 += x3 * h1[i + 3];
+            c0 += x0 * h2[i];
+            c1 += x1 * h2[i + 1];
+            c2 += x2 * h2[i + 2];
+            c3 += x3 * h2[i + 3];
+            i += 4;
+        }
+        (
+            (a0 + a1) + (a2 + a3),
+            (b0 + b1) + (b2 + b3),
+            (c0 + c1) + (c2 + c3),
+        )
+    }
+
+    /// Fused four-phase `f64` dot product loading `x` once; bit-exact with four `dot_f64` calls.
+    #[inline(always)]
+    fn dot4_f64(
+        x: &[f64; 32],
+        h0: &[f64; 32],
+        h1: &[f64; 32],
+        h2: &[f64; 32],
+        h3: &[f64; 32],
+    ) -> (f64, f64, f64, f64) {
+        let (mut a0, mut a1, mut a2, mut a3) = (0.0, 0.0, 0.0, 0.0);
+        let (mut b0, mut b1, mut b2, mut b3) = (0.0, 0.0, 0.0, 0.0);
+        let (mut c0, mut c1, mut c2, mut c3) = (0.0, 0.0, 0.0, 0.0);
+        let (mut d0, mut d1, mut d2, mut d3) = (0.0, 0.0, 0.0, 0.0);
+        let mut i = 0;
+        while i < 32 {
+            let x0 = x[i];
+            let x1 = x[i + 1];
+            let x2 = x[i + 2];
+            let x3 = x[i + 3];
+            a0 += x0 * h0[i];
+            a1 += x1 * h0[i + 1];
+            a2 += x2 * h0[i + 2];
+            a3 += x3 * h0[i + 3];
+            b0 += x0 * h1[i];
+            b1 += x1 * h1[i + 1];
+            b2 += x2 * h1[i + 2];
+            b3 += x3 * h1[i + 3];
+            c0 += x0 * h2[i];
+            c1 += x1 * h2[i + 1];
+            c2 += x2 * h2[i + 2];
+            c3 += x3 * h2[i + 3];
+            d0 += x0 * h3[i];
+            d1 += x1 * h3[i + 1];
+            d2 += x2 * h3[i + 2];
+            d3 += x3 * h3[i + 3];
+            i += 4;
+        }
+        (
+            (a0 + a1) + (a2 + a3),
+            (b0 + b1) + (b2 + b3),
+            (c0 + c1) + (c2 + c3),
+            (d0 + d1) + (d2 + d3),
+        )
+    }
+
+    /// Single-phase 4-accumulator `f32` dot product over a validated 32-tap array.
+    #[inline(always)]
+    fn dot1_f32(x: &[f32; 32], h: &[f32; 32]) -> f32 {
+        let mut a0 = 0.0_f32;
+        let mut a1 = 0.0_f32;
+        let mut a2 = 0.0_f32;
+        let mut a3 = 0.0_f32;
+        let mut i = 0;
+        while i < 32 {
+            a0 += x[i] * h[i];
+            a1 += x[i + 1] * h[i + 1];
+            a2 += x[i + 2] * h[i + 2];
+            a3 += x[i + 3] * h[i + 3];
+            i += 4;
+        }
+        (a0 + a1) + (a2 + a3)
+    }
+
+    /// Fused two-phase `f32` dot product loading `x` once; bit-exact with two `dot_f32` calls.
+    #[inline(always)]
+    fn dot2_f32(x: &[f32; 32], h0: &[f32; 32], h1: &[f32; 32]) -> (f32, f32) {
+        let (mut a0, mut a1, mut a2, mut a3) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+        let (mut b0, mut b1, mut b2, mut b3) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+        let mut i = 0;
+        while i < 32 {
+            let x0 = x[i];
+            let x1 = x[i + 1];
+            let x2 = x[i + 2];
+            let x3 = x[i + 3];
+            a0 += x0 * h0[i];
+            a1 += x1 * h0[i + 1];
+            a2 += x2 * h0[i + 2];
+            a3 += x3 * h0[i + 3];
+            b0 += x0 * h1[i];
+            b1 += x1 * h1[i + 1];
+            b2 += x2 * h1[i + 2];
+            b3 += x3 * h1[i + 3];
+            i += 4;
+        }
+        ((a0 + a1) + (a2 + a3), (b0 + b1) + (b2 + b3))
+    }
+
+    /// Fused three-phase `f32` dot product loading `x` once; bit-exact with three `dot_f32` calls.
+    #[inline(always)]
+    fn dot3_f32(x: &[f32; 32], h0: &[f32; 32], h1: &[f32; 32], h2: &[f32; 32]) -> (f32, f32, f32) {
+        let (mut a0, mut a1, mut a2, mut a3) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+        let (mut b0, mut b1, mut b2, mut b3) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+        let (mut c0, mut c1, mut c2, mut c3) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+        let mut i = 0;
+        while i < 32 {
+            let x0 = x[i];
+            let x1 = x[i + 1];
+            let x2 = x[i + 2];
+            let x3 = x[i + 3];
+            a0 += x0 * h0[i];
+            a1 += x1 * h0[i + 1];
+            a2 += x2 * h0[i + 2];
+            a3 += x3 * h0[i + 3];
+            b0 += x0 * h1[i];
+            b1 += x1 * h1[i + 1];
+            b2 += x2 * h1[i + 2];
+            b3 += x3 * h1[i + 3];
+            c0 += x0 * h2[i];
+            c1 += x1 * h2[i + 1];
+            c2 += x2 * h2[i + 2];
+            c3 += x3 * h2[i + 3];
+            i += 4;
+        }
+        (
+            (a0 + a1) + (a2 + a3),
+            (b0 + b1) + (b2 + b3),
+            (c0 + c1) + (c2 + c3),
+        )
+    }
+
+    /// Fused four-phase `f32` dot product loading `x` once; bit-exact with four `dot_f32` calls.
+    #[inline(always)]
+    fn dot4_f32(
+        x: &[f32; 32],
+        h0: &[f32; 32],
+        h1: &[f32; 32],
+        h2: &[f32; 32],
+        h3: &[f32; 32],
+    ) -> (f32, f32, f32, f32) {
+        let (mut a0, mut a1, mut a2, mut a3) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+        let (mut b0, mut b1, mut b2, mut b3) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+        let (mut c0, mut c1, mut c2, mut c3) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+        let (mut d0, mut d1, mut d2, mut d3) = (0.0_f32, 0.0_f32, 0.0_f32, 0.0_f32);
+        let mut i = 0;
+        while i < 32 {
+            let x0 = x[i];
+            let x1 = x[i + 1];
+            let x2 = x[i + 2];
+            let x3 = x[i + 3];
+            a0 += x0 * h0[i];
+            a1 += x1 * h0[i + 1];
+            a2 += x2 * h0[i + 2];
+            a3 += x3 * h0[i + 3];
+            b0 += x0 * h1[i];
+            b1 += x1 * h1[i + 1];
+            b2 += x2 * h1[i + 2];
+            b3 += x3 * h1[i + 3];
+            c0 += x0 * h2[i];
+            c1 += x1 * h2[i + 1];
+            c2 += x2 * h2[i + 2];
+            c3 += x3 * h2[i + 3];
+            d0 += x0 * h3[i];
+            d1 += x1 * h3[i + 1];
+            d2 += x2 * h3[i + 2];
+            d3 += x3 * h3[i + 3];
+            i += 4;
+        }
+        (
+            (a0 + a1) + (a2 + a3),
+            (b0 + b1) + (b2 + b3),
+            (c0 + c1) + (c2 + c3),
+            (d0 + d1) + (d2 + d3),
+        )
+    }
+
     /// Coarse-to-fine peak search over the exact 32-phase, 32-tap Blackman-windowed
     /// sinc reconstruction for one `f64` lane (`x.len() >= 32`). Returns `0.0` if `x.len() < 32`.
     #[inline(always)]
@@ -426,50 +666,92 @@ impl BlackmanSincBank<32, 32> {
         };
         let phases = &self.phases_f64;
         let v0 = x[15].abs();
-        let v8 = Self::dot_f64(x, &phases[8]).abs();
-        let v16 = Self::dot_f64(x, &phases[16]).abs();
-        let v24 = Self::dot_f64(x, &phases[24]).abs();
+        let (r8, r16, r24) = Self::dot3_f64(x, &phases[8], &phases[16], &phases[24]);
+        let v8 = r8.abs();
+        let v16 = r16.abs();
+        let v24 = r24.abs();
         let v32 = x[16].abs();
         let mut best = v0.max(v8).max(v16).max(v24).max(v32);
         if best == 0.0 {
             return 0.0;
         }
         let mut grid = [v0, 0.0, v8, 0.0, v16, 0.0, v24, 0.0, v32];
+        let mut seen: u32 = (1 << 0) | (1 << 8) | (1 << 16) | (1 << 24);
         let coarse_threshold = best * 0.85;
-        for (idx, phase) in [(1usize, 4usize), (3, 12), (5, 20), (7, 28)] {
-            if grid[idx - 1].max(grid[idx + 1]) >= coarse_threshold {
-                let v = Self::dot_f64(x, &phases[phase]).abs();
-                grid[idx] = v;
-                if v > best {
-                    best = v;
+        let need4 = v0.max(v8) >= coarse_threshold;
+        let need12 = v8.max(v16) >= coarse_threshold;
+        let need20 = v16.max(v24) >= coarse_threshold;
+        let need28 = v24.max(v32) >= coarse_threshold;
+        if need4 && need12 && need20 && need28 {
+            let (r4, r12, r20, r28) =
+                Self::dot4_f64(x, &phases[4], &phases[12], &phases[20], &phases[28]);
+            let v4 = r4.abs();
+            let v12 = r12.abs();
+            let v20 = r20.abs();
+            let v28 = r28.abs();
+            grid[1] = v4;
+            grid[3] = v12;
+            grid[5] = v20;
+            grid[7] = v28;
+            seen |= (1 << 4) | (1 << 12) | (1 << 20) | (1 << 28);
+            best = best.max(v4).max(v12).max(v20).max(v28);
+        } else {
+            for (need, idx, phase) in [
+                (need4, 1usize, 4usize),
+                (need12, 3, 12),
+                (need20, 5, 20),
+                (need28, 7, 28),
+            ] {
+                if need {
+                    let v = Self::dot1_f64(x, &phases[phase]).abs();
+                    grid[idx] = v;
+                    seen |= 1 << phase;
+                    if v > best {
+                        best = v;
+                    }
                 }
             }
         }
         let fine_threshold = best * 0.95;
         for (idx, &val) in grid.iter().enumerate() {
-            if val < fine_threshold {
+            if val < fine_threshold
+                || (idx > 0 && val < grid[idx - 1])
+                || (idx < 8 && val < grid[idx + 1])
+            {
                 continue;
             }
             let mut center = idx * 4;
             for stride in [2usize, 1] {
                 let mut next_center = center;
-                if center >= stride {
-                    let p = center - stride;
-                    if p > 0 && p < 32 {
-                        let v = Self::dot_f64(x, &phases[p]).abs();
+                let lo = center
+                    .checked_sub(stride)
+                    .filter(|&p| p > 0 && p < 32 && (seen & (1 << p)) == 0);
+                let hi =
+                    Some(center + stride).filter(|&p| p > 0 && p < 32 && (seen & (1 << p)) == 0);
+                match (lo, hi) {
+                    (Some(p_lo), Some(p_hi)) => {
+                        seen |= (1 << p_lo) | (1 << p_hi);
+                        let (rl, rh) = Self::dot2_f64(x, &phases[p_lo], &phases[p_hi]);
+                        let vl = rl.abs();
+                        if vl > best {
+                            best = vl;
+                            next_center = p_lo;
+                        }
+                        let vh = rh.abs();
+                        if vh > best {
+                            best = vh;
+                            next_center = p_hi;
+                        }
+                    }
+                    (Some(p), None) | (None, Some(p)) => {
+                        seen |= 1 << p;
+                        let v = Self::dot1_f64(x, &phases[p]).abs();
                         if v > best {
                             best = v;
                             next_center = p;
                         }
                     }
-                }
-                let p = center + stride;
-                if p > 0 && p < 32 {
-                    let v = Self::dot_f64(x, &phases[p]).abs();
-                    if v > best {
-                        best = v;
-                        next_center = p;
-                    }
+                    (None, None) => {}
                 }
                 center = next_center;
             }
@@ -486,50 +768,92 @@ impl BlackmanSincBank<32, 32> {
         };
         let phases = &self.phases_f32;
         let v0 = x[15].abs();
-        let v8 = Self::dot_f32(x, &phases[8]).abs();
-        let v16 = Self::dot_f32(x, &phases[16]).abs();
-        let v24 = Self::dot_f32(x, &phases[24]).abs();
+        let (r8, r16, r24) = Self::dot3_f32(x, &phases[8], &phases[16], &phases[24]);
+        let v8 = r8.abs();
+        let v16 = r16.abs();
+        let v24 = r24.abs();
         let v32 = x[16].abs();
         let mut best = v0.max(v8).max(v16).max(v24).max(v32);
         if best == 0.0 {
             return 0.0;
         }
         let mut grid = [v0, 0.0, v8, 0.0, v16, 0.0, v24, 0.0, v32];
+        let mut seen: u32 = (1 << 0) | (1 << 8) | (1 << 16) | (1 << 24);
         let coarse_threshold = best * 0.85;
-        for (idx, phase) in [(1usize, 4usize), (3, 12), (5, 20), (7, 28)] {
-            if grid[idx - 1].max(grid[idx + 1]) >= coarse_threshold {
-                let v = Self::dot_f32(x, &phases[phase]).abs();
-                grid[idx] = v;
-                if v > best {
-                    best = v;
+        let need4 = v0.max(v8) >= coarse_threshold;
+        let need12 = v8.max(v16) >= coarse_threshold;
+        let need20 = v16.max(v24) >= coarse_threshold;
+        let need28 = v24.max(v32) >= coarse_threshold;
+        if need4 && need12 && need20 && need28 {
+            let (r4, r12, r20, r28) =
+                Self::dot4_f32(x, &phases[4], &phases[12], &phases[20], &phases[28]);
+            let v4 = r4.abs();
+            let v12 = r12.abs();
+            let v20 = r20.abs();
+            let v28 = r28.abs();
+            grid[1] = v4;
+            grid[3] = v12;
+            grid[5] = v20;
+            grid[7] = v28;
+            seen |= (1 << 4) | (1 << 12) | (1 << 20) | (1 << 28);
+            best = best.max(v4).max(v12).max(v20).max(v28);
+        } else {
+            for (need, idx, phase) in [
+                (need4, 1usize, 4usize),
+                (need12, 3, 12),
+                (need20, 5, 20),
+                (need28, 7, 28),
+            ] {
+                if need {
+                    let v = Self::dot1_f32(x, &phases[phase]).abs();
+                    grid[idx] = v;
+                    seen |= 1 << phase;
+                    if v > best {
+                        best = v;
+                    }
                 }
             }
         }
         let fine_threshold = best * 0.95;
         for (idx, &val) in grid.iter().enumerate() {
-            if val < fine_threshold {
+            if val < fine_threshold
+                || (idx > 0 && val < grid[idx - 1])
+                || (idx < 8 && val < grid[idx + 1])
+            {
                 continue;
             }
             let mut center = idx * 4;
             for stride in [2usize, 1] {
                 let mut next_center = center;
-                if center >= stride {
-                    let p = center - stride;
-                    if p > 0 && p < 32 {
-                        let v = Self::dot_f32(x, &phases[p]).abs();
+                let lo = center
+                    .checked_sub(stride)
+                    .filter(|&p| p > 0 && p < 32 && (seen & (1 << p)) == 0);
+                let hi =
+                    Some(center + stride).filter(|&p| p > 0 && p < 32 && (seen & (1 << p)) == 0);
+                match (lo, hi) {
+                    (Some(p_lo), Some(p_hi)) => {
+                        seen |= (1 << p_lo) | (1 << p_hi);
+                        let (rl, rh) = Self::dot2_f32(x, &phases[p_lo], &phases[p_hi]);
+                        let vl = rl.abs();
+                        if vl > best {
+                            best = vl;
+                            next_center = p_lo;
+                        }
+                        let vh = rh.abs();
+                        if vh > best {
+                            best = vh;
+                            next_center = p_hi;
+                        }
+                    }
+                    (Some(p), None) | (None, Some(p)) => {
+                        seen |= 1 << p;
+                        let v = Self::dot1_f32(x, &phases[p]).abs();
                         if v > best {
                             best = v;
                             next_center = p;
                         }
                     }
-                }
-                let p = center + stride;
-                if p > 0 && p < 32 {
-                    let v = Self::dot_f32(x, &phases[p]).abs();
-                    if v > best {
-                        best = v;
-                        next_center = p;
-                    }
+                    (None, None) => {}
                 }
                 center = next_center;
             }
@@ -627,5 +951,70 @@ mod tests {
         kaiser.interpolate_stereo_block(&src, &src, i64::MAX as f64, 1.0, &mut out_l, &mut out_r);
         assert_eq!(out_l, [0.0; 8]);
         assert_eq!(out_r, [0.0; 8]);
+    }
+
+    #[test]
+    fn blackman_sinc_32x32_true_peak_matches_exhaustive_32_phase_search() {
+        let bank = BlackmanSincBank::shared_32x32();
+        let phases_f64 = bank.phases_f64();
+        let phases_f32 = bank.phases_f32();
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut next_unit = || {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            let bits = (seed >> 11) as f64 / ((1u64 << 53) as f64);
+            bits * 2.0 - 1.0
+        };
+
+        for case in 0..512usize {
+            let x64: [f64; 32] = match case % 4 {
+                // Broadband uniform noise
+                0 => std::array::from_fn(|_| next_unit()),
+                // Alternating / binary +/- 1 steps (worst-case intersample peaks)
+                1 => std::array::from_fn(|_| if next_unit() >= 0.0 { 1.0 } else { -1.0 }),
+                // Smooth multi-tone signal
+                2 => {
+                    let phase = (case as f64) * 0.13;
+                    std::array::from_fn(|k| {
+                        let t = (k as f64) / 48_000.0;
+                        0.6 * (std::f64::consts::TAU * 440.0 * t + phase).sin()
+                            + 0.3 * (std::f64::consts::TAU * 1_760.0 * t + 2.0 * phase).sin()
+                    })
+                }
+                // Near-Nyquist sweeps + sparse spikes
+                _ => {
+                    let freq = 10_000.0 + (case as f64) * 27.0;
+                    let phase = (case as f64) * 0.37;
+                    std::array::from_fn(|k| {
+                        let t = (k as f64) / 48_000.0;
+                        (std::f64::consts::TAU * freq * t + phase).sin()
+                    })
+                }
+            };
+            let x32: [f32; 32] = std::array::from_fn(|i| x64[i] as f32);
+
+            let mut exact_f64 = x64[15].abs().max(x64[16].abs());
+            let mut exact_f32 = x32[15].abs().max(x32[16].abs());
+            for phase in 1..32 {
+                exact_f64 = exact_f64
+                    .max(BlackmanSincBank::<32, 32>::dot_f64(&x64, &phases_f64[phase]).abs());
+                exact_f32 = exact_f32
+                    .max(BlackmanSincBank::<32, 32>::dot_f32(&x32, &phases_f32[phase]).abs());
+            }
+
+            let fast_f64 = bank.true_peak_lane_f64(&x64);
+            let fast_f32 = bank.true_peak_lane_f32(&x32);
+            assert_eq!(
+                fast_f64.to_bits(),
+                exact_f64.to_bits(),
+                "f64 mismatch on case {case}: fast={fast_f64} exact={exact_f64}"
+            );
+            assert_eq!(
+                fast_f32.to_bits(),
+                exact_f32.to_bits(),
+                "f32 mismatch on case {case}: fast={fast_f32} exact={exact_f32}"
+            );
+        }
     }
 }
