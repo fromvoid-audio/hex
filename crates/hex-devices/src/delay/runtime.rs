@@ -553,15 +553,18 @@ impl Runtime {
         if !self.open {
             self.begin_block();
         }
-        let mut resolved = self
-            .speculative
-            .controls
-            .resolve(&automation::BINDINGS, values)?;
+        let mut resolved =
+            self.speculative
+                .controls
+                .resolve_block(&automation::BINDINGS, values, frames.len())?;
         let mut block = self.block_settings();
         block.immediate = automation::ImmediateControls {
             feedback: values.has_sample_rate_modulation(FEEDBACK),
             mix: values.has_sample_rate_modulation(DRY_WET),
         };
+        if frames.is_empty() {
+            return Ok(());
+        }
         let flags_admitted = [11, 12, 13, 14, 25, 26]
             .iter()
             .any(|&i| self.speculative.controls.admitted(i));
@@ -573,6 +576,65 @@ impl Runtime {
         // targets. Refresh once after its first installed fallback; thereafter
         // no borrowed value can change timing when it was not admitted.
         let mut refresh_timing = true;
+        if resolved.is_constant_block() {
+            if let Some(next) =
+                self.speculative
+                    .controls
+                    .sample(&automation::BINDINGS, &mut resolved, values, 0)?
+            {
+                let old = *self.speculative.controls.effective_ref();
+                let new = *next.effective_ref();
+                self.speculative.controls.install(next);
+                let ramp_frames = self.rate.div_ceil(100);
+                self.speculative
+                    .retime_changed(&old, &new, block.immediate, ramp_frames);
+                let timing = automation::timing(&self.speculative.controls);
+                self.speculative.timing = timing;
+                let flags = self.speculative.controls.effective_ref().flags;
+                if old.flags.equal_loudness != flags.equal_loudness {
+                    (self.speculative.dry_gain, self.speculative.wet_gain) =
+                        mix_gains(self.speculative.mix, flags.equal_loudness);
+                }
+                block.freeze = flags.freeze && !self.releasing;
+                if block.hq != flags.high_quality {
+                    block.hq = flags.high_quality;
+                    block.alpha = time_alpha(self.rate, block.hq);
+                }
+            }
+            let constant_tempo = if let Some(clock) = clock {
+                clock.constant_tempo_micro_bpm(0, frames.len())
+            } else {
+                Some(self.speculative.tempo)
+            };
+            if let Some(tempo) = constant_tempo {
+                if tempo > 0 {
+                    self.speculative.tempo = tempo;
+                }
+                let rate = self.rate;
+                let max_time = self.max_delay_frames();
+                let targets = *self.speculative.controls.effective_ref();
+                let lfo_inc = lfo_increment(targets.lfo, rate, self.speculative.tempo);
+                let base_times = timing_times(
+                    self.speculative.timing,
+                    rate,
+                    self.speculative.tempo,
+                    max_time,
+                );
+                for frame in frames.iter_mut() {
+                    self.process_frame_cached(frame, bypassed, block, lfo_inc, base_times);
+                }
+                return Ok(());
+            }
+            for (offset, frame) in frames.iter_mut().enumerate() {
+                self.process_frame(
+                    frame,
+                    clock.and_then(|c| c.tempo_micro_bpm_at_offset(offset)),
+                    bypassed,
+                    block,
+                );
+            }
+            return Ok(());
+        }
         for (offset, frame) in frames.iter_mut().enumerate() {
             if let Some(next) = self.speculative.controls.sample(
                 &automation::BINDINGS,

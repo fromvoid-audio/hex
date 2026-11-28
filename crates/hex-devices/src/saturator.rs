@@ -1176,11 +1176,19 @@ impl NativeProcessorRuntime for SaturatorRuntime {
         frames: &mut [StereoFrame],
         _clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
         values: &dyn hex_lattice::NativeParameterAutomation,
-        _resources: &dyn hex_lattice::DeviceResources,
+        resources: &dyn hex_lattice::DeviceResources,
     ) -> Result<(), DeviceContractError> {
         let mut resolved = self
             .controls
             .resolve_block(&BINDINGS, values, frames.len())?;
+        if frames.is_empty() {
+            return Ok(());
+        }
+        if resolved.is_constant_block() {
+            self.apply_automation(values, &mut resolved, 0)?;
+            self.process_block(frames, resources);
+            return Ok(());
+        }
         for (offset, frame) in frames.iter_mut().enumerate() {
             self.apply_automation(values, &mut resolved, offset)?;
             self.render_frame(frame, false);
@@ -1198,6 +1206,17 @@ impl NativeProcessorRuntime for SaturatorRuntime {
         let mut resolved = self
             .controls
             .resolve_block(&BINDINGS, values, frames.len())?;
+        if frames.is_empty() {
+            return Ok(());
+        }
+        if resolved.is_constant_block() {
+            self.apply_automation(values, &mut resolved, 0)?;
+            self.finish_gain_ramp();
+            for frame in frames.iter_mut() {
+                self.render_frame(frame, true);
+            }
+            return Ok(());
+        }
         for (offset, frame) in frames.iter_mut().enumerate() {
             self.apply_automation(values, &mut resolved, offset)?;
             self.finish_gain_ramp();
