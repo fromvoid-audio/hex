@@ -69,8 +69,12 @@ fn rattle_drive_edit_automation_history_and_save_reopen() {
     let container: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(
         container["version"].as_u64(),
-        Some(u64::from(hex_storage::CURRENT_SCHEMA_VERSION)),
-        "rattle uses the current container without adding saved container fields"
+        Some(u64::from(hex_storage::AUTO_FIRST_SECTION_SCHEMA_VERSION)),
+        "rattle uses the current container without adding device-specific saved fields"
+    );
+    assert_eq!(
+        container["capabilities"],
+        serde_json::json!(["auto_first_section"])
     );
     let reopened = hex_storage::decode(&bytes).unwrap();
     assert_eq!(&reopened, session.project());

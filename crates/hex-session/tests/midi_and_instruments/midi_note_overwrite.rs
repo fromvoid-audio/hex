@@ -325,11 +325,14 @@ fn invalid_current_saved_source_refuses_without_rewrite_or_working_history_loss(
         success(&f.service);
         let original = fs::read(&path).unwrap();
         let mut document: serde_json::Value = serde_json::from_slice(&original).unwrap();
-        assert_eq!(document["version"], hex_storage::CURRENT_SCHEMA_VERSION);
+        assert_eq!(
+            document["version"],
+            hex_storage::AUTO_FIRST_SECTION_SCHEMA_VERSION
+        );
         let pointer = if console {
-            "/session/cells/0/content/clip/source/notes"
+            "/project/session/cells/0/content/source/notes"
         } else {
-            "/tracks/0/midi_clips/0/notes"
+            "/project/tracks/0/midi_clips/0/notes"
         };
         let notes = document
             .pointer_mut(pointer)

@@ -54,16 +54,8 @@ pub(in crate::editor) fn fixture(
             name: "track".into(),
         }))
         .unwrap();
-    let state = next(&service).state;
-    let track = state.project.tracks()[0].id();
-    service
-        .submit(Request::Edit(Command::PlaceMidiClip {
-            track,
-            start: BeatTime::ZERO,
-            length: BeatTime::from_quarters(16).unwrap(),
-        }))
-        .unwrap();
     let mut state = next(&service).state;
+    let track = state.project.tracks()[0].id();
     let mut ids = Vec::new();
     for (start, end, name, color) in [
         (0, 4, "Intro", ElementColor::Blue),
@@ -89,6 +81,14 @@ pub(in crate::editor) fn fixture(
         ids.push(id);
         state = event.state;
     }
+    service
+        .submit(Request::Edit(Command::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(16).unwrap(),
+        }))
+        .unwrap();
+    let state = next(&service).state;
     let (handle, editor) = section_test_window(cx, service, state);
     (handle, editor, [ids[0], ids[1]])
 }

@@ -282,3 +282,145 @@ fn paste_at_zero_in_empty_section_lane_adds_no_gap_and_validates_errors() {
             .is_err()
     );
 }
+
+#[test]
+fn time_range_capture_delete_duplicate_and_insert_create_sections_and_undo() {
+    let (mut editor, _) = fixture();
+    let before = editor.project().snapshot();
+
+    // Copy arbitrary time interval [2, 6) spanning across two sections and paste at beat 8.
+    let chunk = Arc::new(
+        editor
+            .project()
+            .capture_arrangement_time(beat(2), beat(6), "section 3".into(), ElementColor::Amber)
+            .unwrap(),
+    );
+    assert_eq!(chunk.length(), beat(4));
+    assert_eq!(chunk.name(), "section 3");
+    let Created::ArrangementSection(pasted) = editor
+        .execute(Command::PasteArrangementSection {
+            clipboard: Arc::clone(&chunk),
+            at: beat(8),
+            gap_name: "gap".into(),
+            gap_color: ElementColor::Rose,
+        })
+        .unwrap()
+    else {
+        panic!("pasted section");
+    };
+    let marker = editor.project().arrangement_section(pasted).unwrap();
+    assert_eq!((marker.start(), marker.end()), (beat(8), beat(12)));
+    assert_eq!(marker.name(), "section 3");
+    assert!(editor.undo());
+    let mut undone = editor.project().snapshot();
+    undone.next_id = before.next_id;
+    assert_eq!(undone, before);
+
+    // Delete arbitrary time [2, 6) trims left section to [0, 2) and right to [2, 4).
+    let delete_cmd = Command::DeleteArrangementTime {
+        start: beat(2),
+        end: beat(6),
+    };
+    assert!(delete_cmd.requires_section_publication());
+    let delete_preview = editor
+        .project()
+        .preview_arrangement_section_edit(&delete_cmd)
+        .unwrap();
+    editor.execute(delete_cmd).unwrap();
+    assert_eq!(
+        geometry(editor.project().arrangement_sections()),
+        geometry(delete_preview.sections())
+    );
+    assert_eq!(editor.project().arrangement_sections().len(), 2);
+    assert_eq!(
+        (
+            editor.project().arrangement_sections()[0].start(),
+            editor.project().arrangement_sections()[0].end(),
+        ),
+        (beat(0), beat(2))
+    );
+    assert_eq!(
+        (
+            editor.project().arrangement_sections()[1].start(),
+            editor.project().arrangement_sections()[1].end(),
+        ),
+        (beat(2), beat(4))
+    );
+    assert!(editor.undo());
+
+    // Duplicate arbitrary time [2, 6) inserts a new section at [6, 10) and splits the second section.
+    let dup_cmd = Command::DuplicateArrangementTime {
+        start: beat(2),
+        end: beat(6),
+        name: "section 3".into(),
+        color: ElementColor::Amber,
+        gap_name: "gap".into(),
+        gap_color: ElementColor::Rose,
+    };
+    assert!(dup_cmd.requires_section_publication());
+    let dup_preview = editor
+        .project()
+        .preview_arrangement_section_edit(&dup_cmd)
+        .unwrap();
+    let Created::ArrangementSection(dup_id) = editor.execute(dup_cmd).unwrap() else {
+        panic!("duplicated time section");
+    };
+    assert_eq!(
+        geometry(editor.project().arrangement_sections()),
+        geometry(dup_preview.sections())
+    );
+    let dup_marker = editor.project().arrangement_section(dup_id).unwrap();
+    assert_eq!((dup_marker.start(), dup_marker.end()), (beat(6), beat(10)));
+    assert_eq!(dup_marker.name(), "section 3");
+    assert_eq!(editor.project().arrangement_sections().len(), 4);
+    assert!(editor.undo());
+
+    // Insert empty time [2, 6) splits first section at 2 and creates a new section [2, 6).
+    let insert_cmd = Command::InsertArrangementTime {
+        start: beat(2),
+        length: beat(4),
+        name: "break".into(),
+        color: ElementColor::Green,
+        gap_name: "gap".into(),
+        gap_color: ElementColor::Rose,
+    };
+    assert!(insert_cmd.requires_section_publication());
+    let insert_preview = editor
+        .project()
+        .preview_arrangement_section_edit(&insert_cmd)
+        .unwrap();
+    let Created::ArrangementSection(ins_id) = editor.execute(insert_cmd).unwrap() else {
+        panic!("inserted time section");
+    };
+    assert_eq!(
+        geometry(editor.project().arrangement_sections()),
+        geometry(insert_preview.sections())
+    );
+    let ins_marker = editor.project().arrangement_section(ins_id).unwrap();
+    assert_eq!((ins_marker.start(), ins_marker.end()), (beat(2), beat(6)));
+    assert_eq!(ins_marker.name(), "break");
+    assert_eq!(editor.project().arrangement_sections().len(), 4);
+    assert!(editor.undo());
+
+    // Invalid empty ranges refuse cleanly.
+    assert!(
+        editor
+            .execute(Command::DeleteArrangementTime {
+                start: beat(4),
+                end: beat(4),
+            })
+            .is_err()
+    );
+    assert!(
+        editor
+            .execute(Command::InsertArrangementTime {
+                start: beat(0),
+                length: BeatTime::ZERO,
+                name: "bad".into(),
+                color: ElementColor::Cyan,
+                gap_name: "gap".into(),
+                gap_color: ElementColor::Rose,
+            })
+            .is_err()
+    );
+}

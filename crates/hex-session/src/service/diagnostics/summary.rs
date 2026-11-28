@@ -372,8 +372,29 @@ pub(super) fn command(value: &Command) -> Description {
         Command::DeleteArrangementSection(value0) => {
             describe!("delete_arrangement_section"; ["value0" => value0.value()]; omitted="")
         }
+        Command::DeleteArrangementTime { start, end } => {
+            describe!("delete_arrangement_time"; ["start_beats_q32" => start.raw(), "end_beats_q32" => end.raw()]; omitted="")
+        }
         Command::DuplicateArrangementSection(value0) => {
             describe!("duplicate_arrangement_section"; ["value0" => value0.value()]; omitted="")
+        }
+        Command::DuplicateArrangementTime {
+            start,
+            end,
+            name,
+            gap_name,
+            ..
+        } => {
+            describe!("duplicate_arrangement_time"; ["start_beats_q32" => start.raw(), "end_beats_q32" => end.raw(), "name_redacted_bytes" => name.len(), "gap_name_redacted_bytes" => gap_name.len()]; omitted="color,gap_color")
+        }
+        Command::InsertArrangementTime {
+            start,
+            length,
+            name,
+            gap_name,
+            ..
+        } => {
+            describe!("insert_arrangement_time"; ["start_beats_q32" => start.raw(), "length_beats_q32" => length.raw(), "name_redacted_bytes" => name.len(), "gap_name_redacted_bytes" => gap_name.len()]; omitted="color,gap_color")
         }
         Command::DuplicateArrangementSectionAt {
             section,

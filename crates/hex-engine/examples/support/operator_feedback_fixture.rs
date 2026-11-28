@@ -127,6 +127,7 @@ pub fn project(
         aliases: Default::default(),
         native_sources: Vec::new(),
         arrangement_sections: Vec::new(),
+        auto_first_section: Default::default(),
         arrangement_locators: Vec::new(),
         main_devices: Vec::new(),
         tuning: Default::default(),

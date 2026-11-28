@@ -2077,7 +2077,7 @@ fn ripple_shortcuts_route_to_insert_and_respect_editor_focus(cx: &mut TestAppCon
             });
         })
     });
-    visual.simulate_keystrokes("cmd-shift-c");
+    visual.simulate_keystrokes("cmd-c");
     editor.read_with(cx, |view, _| {
         assert_eq!(view.test_probes.last_time_request, Some(("copy", None)))
     });

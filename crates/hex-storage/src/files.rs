@@ -86,6 +86,9 @@ impl FileToken {
                 | crate::TRACK_IO_ROUTING_SCHEMA_VERSION
                 | crate::SESSION_FOLLOW_ACTION_SCHEMA_VERSION
                 | crate::LINKED_SCENE_PLACEMENTS_SCHEMA_VERSION
+                | crate::MIDI_PROCESSOR_SCHEMA_VERSION
+                | crate::DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION
+                | crate::AUTO_FIRST_SECTION_SCHEMA_VERSION
         ) {
             let Some(existing) = self.2.as_deref() else {
                 return true;

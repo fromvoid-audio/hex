@@ -369,3 +369,201 @@ fn section_and_empty_lane_menus_cut_copy_paste_and_project_replacement_clears_cl
         assert!(view.sections.pending.is_none());
     });
 }
+
+#[gpui::test]
+fn auto_first_section_and_ableton_time_shortcuts_create_and_edit_sections(cx: &mut TestAppContext) {
+    use crate::editor::time_selection::TimeSelection;
+
+    cx.update(crate::editor::bind_editor_keys);
+    let service = hex_session::service::Service::new(48_000, 32, 8_000_000).unwrap();
+    let initial = next(&service);
+    assert!(initial.state.project.arrangement_sections().is_empty());
+
+    let handle = *cx.add_window(|_, _| gpui::Empty);
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            let editor = window.replace_root(cx, |window, cx| {
+                EditorView::new(window, cx, service, Err("offline time ui test".into()))
+            });
+            editor.update(cx, |view, cx| {
+                view.state = Some(initial.state);
+                view.focus.focus(window);
+                view.section_autoplay = false;
+                cx.notify();
+            });
+            editor
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+
+    // Adding a track and placing a 5-beat MIDI clip auto-creates section 1 sized to 2 bars (8 beats).
+    editor.update(&mut visual, |view, _| {
+        view.enqueue(Request::Edit(Command::AddTrack {
+            name: "synth".into(),
+        }));
+    });
+    acknowledge(&editor, &mut visual);
+    let track = editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert!(project.arrangement_sections().is_empty());
+        project.tracks()[0].id()
+    });
+    editor.update(&mut visual, |view, _| {
+        view.enqueue(Request::Edit(Command::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(5).unwrap(),
+        }));
+    });
+    acknowledge(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let [section] = view.state.as_ref().unwrap().project.arrangement_sections() else {
+            panic!("expected automatic section 1");
+        };
+        assert_eq!(section.name(), "section 1");
+        assert_eq!(section.start(), BeatTime::ZERO);
+        assert_eq!(section.end(), BeatTime::from_quarters(8).unwrap());
+    });
+
+    // Select [0, 4) beats (96_000 frames at 120 BPM / 48 kHz) on the track lane and press Cmd+Shift+C.
+    editor.update(&mut visual, |view, cx| {
+        view.interaction.time_selection = Some(TimeSelection {
+            anchor_track: Some(track),
+            end_track: Some(track),
+            anchor_frame: 0,
+            end_frame: 96_000,
+        });
+        view.interaction.time_selection_project_scope = false;
+        view.device_panel.main_selected = None;
+        cx.notify();
+    });
+    visual.simulate_keystrokes("cmd-shift-c");
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let captured = view.sections.clipboard.as_ref().expect("time chunk copied");
+        assert_eq!(
+            captured.clipboard.length(),
+            BeatTime::from_quarters(4).unwrap()
+        );
+    });
+
+    // Place edit cursor at bar 3 (beat 8 = 192_000 frames) and press Cmd+Shift+V (Paste Time).
+    editor.update(&mut visual, |view, cx| {
+        view.interaction.time_selection = None;
+        view.interaction.edit_cursor = Some(crate::editor::edit_cursor::EditCursor {
+            track: Some(track),
+            frame: 192_000,
+            generation: view.project_generation,
+            pulse_color: theme::color(theme::PaletteRole::Text),
+            pulse_started: std::time::Instant::now(),
+        });
+        cx.notify();
+    });
+    visual.simulate_keystrokes("cmd-shift-v");
+    acknowledge(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let sections = view.state.as_ref().unwrap().project.arrangement_sections();
+        assert_eq!(sections.len(), 2);
+        assert_eq!(
+            (sections[0].start(), sections[0].end()),
+            (BeatTime::ZERO, BeatTime::from_quarters(8).unwrap())
+        );
+        assert_eq!(
+            (sections[1].start(), sections[1].end()),
+            (
+                BeatTime::from_quarters(8).unwrap(),
+                BeatTime::from_quarters(12).unwrap()
+            )
+        );
+        // Edit cursor advances to the end of the pasted time chunk (beat 12 = 288_000 frames).
+        assert_eq!(view.interaction.edit_cursor.map(|c| c.frame), Some(288_000));
+    });
+
+    // Select [8, 12) and press Cmd+Shift+D (Duplicate Time) -> creates a new section [12, 16).
+    editor.update(&mut visual, |view, cx| {
+        view.interaction.time_selection = Some(TimeSelection {
+            anchor_track: Some(track),
+            end_track: Some(track),
+            anchor_frame: 192_000,
+            end_frame: 288_000,
+        });
+        cx.notify();
+    });
+    visual.simulate_keystrokes("cmd-shift-d");
+    acknowledge(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let sections = view.state.as_ref().unwrap().project.arrangement_sections();
+        assert_eq!(sections.len(), 3);
+        assert_eq!(
+            (sections[2].start(), sections[2].end()),
+            (
+                BeatTime::from_quarters(12).unwrap(),
+                BeatTime::from_quarters(16).unwrap()
+            )
+        );
+        // Selection advances to the duplicated chunk [12, 16) for repeated Cmd+Shift+D.
+        let sel = view.interaction.time_selection.unwrap();
+        assert_eq!((sel.anchor_frame, sel.end_frame), (288_000, 384_000));
+    });
+
+    // Press Cmd+Shift+X (Cut Time) on [12, 16) -> closes gap back to 2 sections and updates clipboard.
+    visual.simulate_keystrokes("cmd-shift-x");
+    acknowledge(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.state
+                .as_ref()
+                .unwrap()
+                .project
+                .arrangement_sections()
+                .len(),
+            2
+        );
+        assert!(view.sections.clipboard.is_some());
+        assert!(view.interaction.time_selection.is_none());
+    });
+
+    // Select [0, 4) and press Cmd+I (Insert Time) -> inserts a new 4-beat silence section at [0, 4).
+    editor.update(&mut visual, |view, cx| {
+        view.interaction.time_selection = Some(TimeSelection {
+            anchor_track: Some(track),
+            end_track: Some(track),
+            anchor_frame: 0,
+            end_frame: 96_000,
+        });
+        cx.notify();
+    });
+    visual.simulate_keystrokes("cmd-i");
+    acknowledge(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let sections = view.state.as_ref().unwrap().project.arrangement_sections();
+        assert_eq!(sections.len(), 3);
+        assert_eq!(
+            (sections[0].start(), sections[0].end()),
+            (BeatTime::ZERO, BeatTime::from_quarters(4).unwrap())
+        );
+    });
+
+    // Select [0, 4) and press Cmd+Shift+Backspace (Delete Time) -> removes [0, 4) and shifts back.
+    editor.update(&mut visual, |view, cx| {
+        view.interaction.time_selection = Some(TimeSelection {
+            anchor_track: Some(track),
+            end_track: Some(track),
+            anchor_frame: 0,
+            end_frame: 96_000,
+        });
+        cx.notify();
+    });
+    visual.simulate_keystrokes("cmd-shift-backspace");
+    acknowledge(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let sections = view.state.as_ref().unwrap().project.arrangement_sections();
+        assert_eq!(sections.len(), 2);
+        assert_eq!(
+            (sections[0].start(), sections[0].end()),
+            (BeatTime::ZERO, BeatTime::from_quarters(8).unwrap())
+        );
+    });
+}

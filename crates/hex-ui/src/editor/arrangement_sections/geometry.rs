@@ -526,6 +526,49 @@ pub(super) fn same_command(a: &Command, b: &Command) -> bool {
             a == b
         }
         (
+            Command::DeleteArrangementTime {
+                start: as_,
+                end: ae,
+            },
+            Command::DeleteArrangementTime { start: bs, end: be },
+        ) => (as_, ae) == (bs, be),
+        (
+            Command::DuplicateArrangementTime {
+                start: as_,
+                end: ae,
+                name: an,
+                color: ac,
+                gap_name: agn,
+                gap_color: agc,
+            },
+            Command::DuplicateArrangementTime {
+                start: bs,
+                end: be,
+                name: bn,
+                color: bc,
+                gap_name: bgn,
+                gap_color: bgc,
+            },
+        ) => (as_, ae, an, ac, agn, agc) == (bs, be, bn, bc, bgn, bgc),
+        (
+            Command::InsertArrangementTime {
+                start: as_,
+                length: al,
+                name: an,
+                color: ac,
+                gap_name: agn,
+                gap_color: agc,
+            },
+            Command::InsertArrangementTime {
+                start: bs,
+                length: bl,
+                name: bn,
+                color: bc,
+                gap_name: bgn,
+                gap_color: bgc,
+            },
+        ) => (as_, al, an, ac, agn, agc) == (bs, bl, bn, bc, bgn, bgc),
+        (
             Command::SplitArrangementSection { section: a, at: aa },
             Command::SplitArrangementSection { section: b, at: ba },
         ) => (a, aa) == (b, ba),

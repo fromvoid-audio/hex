@@ -343,7 +343,10 @@ impl EditorView {
             | Command::ResizeArrangementSectionEdge { .. }
             | Command::ResizeArrangementSectionBoundary { .. }
             | Command::DeleteArrangementSection(_)
+            | Command::DeleteArrangementTime { .. }
             | Command::DuplicateArrangementSection(_)
+            | Command::DuplicateArrangementTime { .. }
+            | Command::InsertArrangementTime { .. }
             | Command::DuplicateArrangementSectionAt { .. }
             | Command::AppendArrangementSectionCopy { .. }
             | Command::MoveArrangementSectionBeyondEnd { .. }

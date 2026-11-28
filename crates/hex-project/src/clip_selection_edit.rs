@@ -591,7 +591,10 @@ impl Command {
             | Self::ResizeArrangementSectionEdge { .. }
             | Self::ResizeArrangementSectionBoundary { .. }
             | Self::DeleteArrangementSection(_)
+            | Self::DeleteArrangementTime { .. }
             | Self::DuplicateArrangementSection(_)
+            | Self::DuplicateArrangementTime { .. }
+            | Self::InsertArrangementTime { .. }
             | Self::DuplicateArrangementSectionAt { .. }
             | Self::AppendArrangementSectionCopy { .. }
             | Self::MoveArrangementSectionBeyondEnd { .. }

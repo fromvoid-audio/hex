@@ -17,6 +17,7 @@ pub struct Snapshot {
     pub aliases: crate::ClipAliasesSnapshot,
     pub native_sources: Vec<crate::NativeSourceSnapshot>,
     pub arrangement_sections: Vec<crate::ArrangementSectionSnapshot>,
+    pub auto_first_section: crate::AutoFirstSectionSnapshot,
     pub arrangement_locators: Vec<crate::ArrangementLocatorSnapshot>,
     pub tuning: hex_tuning::ProjectTuning,
     pub return_feeds: Vec<crate::ReturnFeedSnapshot>,
@@ -285,6 +286,7 @@ impl Project {
                 .iter()
                 .map(crate::ArrangementSectionSnapshot::from)
                 .collect(),
+            auto_first_section: self.auto_first_section.into(),
             arrangement_locators: self.arrangement_locators().iter().map(Into::into).collect(),
             tuning: self.tuning,
             audio_feeds: self
@@ -999,6 +1001,10 @@ impl Project {
                 .push(crate::arrangement_sections::from_snapshot(section)?);
         }
         crate::arrangement_sections::validate(&project.arrangement_sections, project.tempo_map())?;
+        project.auto_first_section = crate::arrangement_sections::auto_first::from_snapshot(
+            snapshot.auto_first_section,
+            &project.arrangement_sections,
+        )?;
         if snapshot.arrangement_locators.len() > crate::MAX_ARRANGEMENT_LOCATORS {
             return Err(Invalid("arrangement locator limit reached"));
         }

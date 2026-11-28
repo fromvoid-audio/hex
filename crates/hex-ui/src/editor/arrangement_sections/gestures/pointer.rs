@@ -273,7 +273,10 @@ impl EditorView {
             || base.revision != pending.revision
             || !(matches!(
                 &pending.command,
-                Command::DuplicateArrangementSection(_) | Command::PasteArrangementSection { .. }
+                Command::DuplicateArrangementSection(_)
+                    | Command::DuplicateArrangementTime { .. }
+                    | Command::InsertArrangementTime { .. }
+                    | Command::PasteArrangementSection { .. }
             ) || copied_section_source(&pending.command).is_some())
         {
             return false;
@@ -440,7 +443,10 @@ impl EditorView {
                         ..
                     }
                     | Command::DeleteArrangementSection(_)
+                    | Command::DeleteArrangementTime { .. }
                     | Command::DuplicateArrangementSection(_)
+                    | Command::DuplicateArrangementTime { .. }
+                    | Command::InsertArrangementTime { .. }
                     | Command::DuplicateArrangementSectionAt { .. }
                     | Command::AppendArrangementSectionCopy { .. }
                     | Command::MoveArrangementSectionBeyondEnd { .. }
@@ -533,7 +539,10 @@ impl EditorView {
         self.sections.pending.as_ref().is_some_and(|pending| {
             matches!(
                 &pending.command,
-                Command::DuplicateArrangementSection(_) | Command::PasteArrangementSection { .. }
+                Command::DuplicateArrangementSection(_)
+                    | Command::DuplicateArrangementTime { .. }
+                    | Command::InsertArrangementTime { .. }
+                    | Command::PasteArrangementSection { .. }
             ) || copied_section_source(&pending.command).is_some()
         })
     }

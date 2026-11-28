@@ -95,14 +95,42 @@ impl Project {
     ) -> Result<SectionClipboard, Invalid> {
         capture(self, section)
     }
+
+    /// Capture an arbitrary song-wide half-open beat interval `[start, end)`
+    /// (all tracks, tempo, meter, gain lanes, locators and device automation)
+    /// for Ableton-style Copy/Cut/Paste Time.
+    pub fn capture_arrangement_time(
+        &self,
+        start: BeatTime,
+        end: BeatTime,
+        name: String,
+        color: ElementColor,
+    ) -> Result<SectionClipboard, Invalid> {
+        capture_interval(self, start, end, name, color)
+    }
 }
 
 fn capture(project: &Project, section: SectionId) -> Result<SectionClipboard, Invalid> {
     let marker = project
         .arrangement_section(section)
         .ok_or(Invalid("arrangement section no longer exists"))?;
-    let start = marker.start;
-    let end = marker.end;
+    capture_interval(
+        project,
+        marker.start,
+        marker.end,
+        marker.name.clone(),
+        marker.color,
+    )
+}
+
+pub(super) fn capture_interval(
+    project: &Project,
+    start: BeatTime,
+    end: BeatTime,
+    name: String,
+    color: ElementColor,
+) -> Result<SectionClipboard, Invalid> {
+    crate::edit::name_valid(&name)?;
     let length_raw = end
         .raw()
         .checked_sub(start.raw())
@@ -331,8 +359,8 @@ fn capture(project: &Project, section: SectionId) -> Result<SectionClipboard, In
 
     Ok(SectionClipboard {
         sample_rate: project.sample_rate(),
-        name: marker.name.clone(),
-        color: marker.color,
+        name,
+        color,
         length,
         frame_length,
         tempo_start,
@@ -344,6 +372,128 @@ fn capture(project: &Project, section: SectionId) -> Result<SectionClipboard, In
         locators,
         device_automation,
     })
+}
+
+fn silence_clipboard(
+    project: &Project,
+    start: BeatTime,
+    length: BeatTime,
+    name: String,
+    color: ElementColor,
+) -> Result<SectionClipboard, Invalid> {
+    crate::edit::name_valid(&name)?;
+    if length == BeatTime::ZERO {
+        return Err(Invalid("inserted time length must be positive"));
+    }
+    let end = BeatTime::from_raw(
+        start
+            .raw()
+            .checked_add(length.raw())
+            .ok_or(Invalid("inserted time end overflow"))?,
+    );
+    let tempo_start = project.tempo_map.tempo_at(start);
+    let meter_start = project.meter_map.meter_at(start);
+    let start_frame = project.tempo_map.beat_to_frame(start)?;
+    let mut dummy = SectionClipboard {
+        sample_rate: project.sample_rate(),
+        name,
+        color,
+        length,
+        frame_length: 1,
+        tempo_start,
+        tempo_points: Vec::new(),
+        meter_start,
+        meter_points: Vec::new(),
+        assets: Vec::new(),
+        tracks: Vec::new(),
+        locators: Vec::new(),
+        device_automation: crate::device_automation::arrangement::CapturedDeviceAutomation::default(
+        ),
+    };
+    let new_tempo = pasted_tempo(&project.tempo_map, &dummy, start, end)?;
+    let frame_length = new_tempo
+        .beat_to_frame(end)?
+        .checked_sub(start_frame)
+        .filter(|&len| len > 0)
+        .ok_or(Invalid(
+            "inserted time must contain at least one audio frame",
+        ))?;
+    dummy.frame_length = frame_length;
+    Ok(dummy)
+}
+
+pub(super) fn duplicate_time(
+    project: &mut Project,
+    start: BeatTime,
+    end: BeatTime,
+    name: String,
+    color: ElementColor,
+    gap_name: String,
+    gap_color: ElementColor,
+) -> Result<Created, Invalid> {
+    let captured = capture_interval(project, start, end, name, color)?;
+    paste(project, &captured, end, gap_name, gap_color)
+}
+
+pub(super) fn preview_duplicate_time(
+    project: &Project,
+    start: BeatTime,
+    end: BeatTime,
+    name: &str,
+    color: ElementColor,
+    gap_name: &str,
+    gap_color: ElementColor,
+) -> Result<SectionSplicePreview, Invalid> {
+    crate::edit::name_valid(name)?;
+    let length = BeatTime::from_raw(
+        end.raw()
+            .checked_sub(start.raw())
+            .filter(|&len| len > 0)
+            .ok_or(Invalid("arrangement section range must be positive"))?,
+    );
+    let captured = silence_clipboard(project, start, length, name.into(), color)?;
+    // Preserve interior tempo points of [start, end) in the metadata preview.
+    let mut preview_clip = captured;
+    preview_clip.tempo_start = project.tempo_map.tempo_at(start);
+    for point in project.tempo_map.points() {
+        if start < point.beat() && point.beat() < end {
+            preview_clip
+                .tempo_points
+                .try_reserve(1)
+                .map_err(|_| Invalid("could not reserve duplicate time tempo preview"))?;
+            preview_clip.tempo_points.push(TempoPoint::new(
+                BeatTime::from_raw(point.beat().raw() - start.raw()),
+                point.tempo(),
+            ));
+        }
+    }
+    preview(project, &preview_clip, end, gap_name, gap_color)
+}
+
+pub(super) fn insert_time(
+    project: &mut Project,
+    start: BeatTime,
+    length: BeatTime,
+    name: String,
+    color: ElementColor,
+    gap_name: String,
+    gap_color: ElementColor,
+) -> Result<Created, Invalid> {
+    let empty = silence_clipboard(project, start, length, name, color)?;
+    paste(project, &empty, start, gap_name, gap_color)
+}
+
+pub(super) fn preview_insert_time(
+    project: &Project,
+    start: BeatTime,
+    length: BeatTime,
+    name: &str,
+    color: ElementColor,
+    gap_name: &str,
+    gap_color: ElementColor,
+) -> Result<SectionSplicePreview, Invalid> {
+    let empty = silence_clipboard(project, start, length, name.into(), color)?;
+    preview(project, &empty, start, gap_name, gap_color)
 }
 
 struct LayoutPlan {

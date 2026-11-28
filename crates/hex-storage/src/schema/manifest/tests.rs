@@ -1376,9 +1376,94 @@ fn schema_133_round_trips_device_output_routes_preserves_schema_132_and_refuses_
         serde_json::json!(hex_project::MAX_DEVICE_OUTPUT_BUSES);
     assert!(crate::decode(&serde_json::to_vec(&malformed).unwrap()).is_err());
 
-    // Schema 134 is refused as newer.
-    json["version"] = serde_json::json!(crate::DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION + 1);
+    // Schema newer than NEWEST_SCHEMA_VERSION is refused as newer.
+    json["version"] = serde_json::json!(crate::NEWEST_SCHEMA_VERSION + 1);
     assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+}
+
+#[test]
+fn schema_134_round_trips_auto_first_section_migrates_legacy_and_refuses_downgrade() {
+    use hex_project::{AutoFirstSection, BeatTime, Command, Created, Editor, Project};
+
+    // Armed empty project promotes to schema 134 and round-trips faithfully.
+    let armed = Project::new(48_000)
+        .unwrap()
+        .with_auto_first_section()
+        .unwrap();
+    assert_eq!(
+        crate::schema_version_for(&armed),
+        crate::AUTO_FIRST_SECTION_SCHEMA_VERSION
+    );
+    let armed_bytes = crate::encode(&armed).unwrap();
+    assert_eq!(crate::decode(&armed_bytes).unwrap(), armed);
+
+    // Adding a clip creates active section 1, which also round-trips on schema 134.
+    let mut editor = Editor::new(armed, 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::AddTrack {
+            name: "lead".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    editor
+        .execute(Command::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(5).unwrap(),
+        })
+        .unwrap();
+    let active = editor.project().clone();
+    let auto_id = active.arrangement_sections()[0].id();
+    assert_eq!(
+        active.auto_first_section(),
+        AutoFirstSection::Active(auto_id)
+    );
+
+    let encoded = crate::encode(&active).unwrap();
+    let mut json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["version"], crate::AUTO_FIRST_SECTION_SCHEMA_VERSION);
+    assert!(
+        json["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cap| cap == "auto_first_section")
+    );
+    let decoded = crate::decode(&encoded).unwrap();
+    assert_eq!(decoded, active);
+
+    // Reopened project continues auto-sizing when clips grow.
+    let mut reopened = Editor::new(decoded, 8).unwrap();
+    reopened
+        .execute(Command::PlaceMidiClip {
+            track,
+            start: BeatTime::from_quarters(8).unwrap(),
+            length: BeatTime::from_quarters(4).unwrap(),
+        })
+        .unwrap();
+    assert_eq!(
+        reopened.project().arrangement_sections()[0].end(),
+        BeatTime::from_quarters(12).unwrap()
+    );
+
+    // Schema 133 must refuse auto_first_section payloads cleanly.
+    let mut downgraded = json.clone();
+    downgraded["version"] = serde_json::json!(crate::DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION);
+    assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
+
+    // Schema 135 is refused as newer.
+    json["version"] = serde_json::json!(crate::AUTO_FIRST_SECTION_SCHEMA_VERSION + 1);
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+
+    // Historical projects without auto_first_section migrate as Manual.
+    let legacy = Project::new(48_000).unwrap();
+    let legacy_bytes = crate::encode(&legacy).unwrap();
+    assert_eq!(
+        crate::decode(&legacy_bytes).unwrap().auto_first_section(),
+        AutoFirstSection::Manual
+    );
 }
 
 #[test]

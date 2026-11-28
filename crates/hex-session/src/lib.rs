@@ -333,7 +333,10 @@ impl Session {
             ),
             audio_clip_waveforms: std::cell::RefCell::new(BTreeMap::new()),
             shutdown,
-            editor: Editor::new(Project::new(sample_rate)?, history_capacity)?,
+            editor: Editor::new(
+                Project::new(sample_rate)?.with_auto_first_section()?,
+                history_capacity,
+            )?,
             sine_table: Arc::new(hex_engine::SineTable::new()),
             media: HashMap::new(),
             native_assets: hex_engine::native_device_resources::ResidentDeviceAssets::default(),
