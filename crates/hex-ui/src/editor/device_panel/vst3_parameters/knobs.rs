@@ -15,8 +15,12 @@ pub(in crate::editor) fn placeholder_knob(
         theme::control_style(),
     )
     .ok()?;
-    let control = cx.new(|cx| NumericControl::from_config(cx, config));
-    control.update(cx, |control, cx| control.set_enabled(false, cx));
+    let control = cx.new(|cx| {
+        let mut control = NumericControl::from_config(cx, config);
+        control.set_deferred_text(true, cx);
+        control.set_enabled(false, cx);
+        control
+    });
     Some(control)
 }
 
