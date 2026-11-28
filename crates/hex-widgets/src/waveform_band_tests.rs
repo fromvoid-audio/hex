@@ -62,35 +62,59 @@ fn area(polygon: &[[f64; 2]]) -> f64 {
 // Clip to each cell before integrating: equal total area alone would miss
 // displaced regions, gaps and overlapping triangles that compensate elsewhere.
 fn clipped_area<const N: usize>(triangles: &[[[f64; 2]; N]], rect: [f64; 4]) -> f64 {
+    const { assert!(N <= 4, "clipped_area stack buffer supports up to quads") };
     triangles
         .iter()
         .map(|triangle| {
-            let mut polygon = triangle.to_vec();
+            let mut min_x = f64::INFINITY;
+            let mut max_x = f64::NEG_INFINITY;
+            let mut min_y = f64::INFINITY;
+            let mut max_y = f64::NEG_INFINITY;
+            for &[px, py] in triangle {
+                min_x = min_x.min(px);
+                max_x = max_x.max(px);
+                min_y = min_y.min(py);
+                max_y = max_y.max(py);
+            }
+            if max_x <= rect[0] || min_x >= rect[2] || max_y <= rect[1] || min_y >= rect[3] {
+                return 0.0;
+            }
+            if min_x >= rect[0] && max_x <= rect[2] && min_y >= rect[1] && max_y <= rect[3] {
+                return area(triangle);
+            }
+            let mut polygon = [[0.0_f64; 2]; 8];
+            polygon[..N].copy_from_slice(triangle);
+            let mut len = N;
             for (axis, boundary, sign) in [
                 (0, rect[0], 1.0),
                 (1, rect[1], 1.0),
                 (0, rect[2], -1.0),
                 (1, rect[3], -1.0),
             ] {
-                let mut clipped = Vec::new();
-                for (a, b) in polygon
-                    .iter()
-                    .zip(polygon.iter().cycle().skip(1))
-                    .take(polygon.len())
-                {
+                let mut clipped = [[0.0_f64; 2]; 8];
+                let mut next_len = 0;
+                for idx in 0..len {
+                    let a = polygon[idx];
+                    let b = polygon[(idx + 1) % len];
                     let inside_a = (a[axis] - boundary) * sign >= 0.0;
                     let inside_b = (b[axis] - boundary) * sign >= 0.0;
                     if inside_a {
-                        clipped.push(*a);
+                        clipped[next_len] = a;
+                        next_len += 1;
                     }
                     if inside_a != inside_b {
                         let t = (boundary - a[axis]) / (b[axis] - a[axis]);
-                        clipped.push([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])]);
+                        clipped[next_len] = [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])];
+                        next_len += 1;
                     }
                 }
+                if next_len < 3 {
+                    return 0.0;
+                }
                 polygon = clipped;
+                len = next_len;
             }
-            area(&polygon)
+            area(&polygon[..len])
         })
         .sum()
 }
