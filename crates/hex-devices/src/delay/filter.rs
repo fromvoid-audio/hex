@@ -11,6 +11,12 @@ fn butterworth(frequency: f64, rate: u32, high: bool) -> BiquadCoefficients {
     result.unwrap_or(BiquadCoefficients::IDENTITY)
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct BandPassCoefficients {
+    high: BiquadCoefficients,
+    low: BiquadCoefficients,
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct BandPass {
     high: Biquad,
@@ -26,12 +32,21 @@ impl BandPass {
         }
     }
 
-    pub(super) fn tune(&mut self, frequency: f64, width: f64, rate: u32) {
+    pub(super) fn design(frequency: f64, width: f64, rate: u32) -> BandPassCoefficients {
         let span = 2.0_f64.powf(width * 0.5);
-        self.high
-            .set_coefficients(butterworth(frequency / span, rate, true));
-        self.low
-            .set_coefficients(butterworth(frequency * span, rate, false));
+        BandPassCoefficients {
+            high: butterworth(frequency / span, rate, true),
+            low: butterworth(frequency * span, rate, false),
+        }
+    }
+
+    pub(super) fn set_coefficients(&mut self, coeffs: BandPassCoefficients) {
+        self.high.set_coefficients(coeffs.high);
+        self.low.set_coefficients(coeffs.low);
+    }
+
+    pub(super) fn tune(&mut self, frequency: f64, width: f64, rate: u32) {
+        self.set_coefficients(Self::design(frequency, width, rate));
     }
 
     pub(super) fn process(&mut self, x: f64) -> f64 {
