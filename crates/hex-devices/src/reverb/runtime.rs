@@ -155,28 +155,127 @@ fn silence_deadline_frames(rate: u32, decay: f32) -> u64 {
 struct TankDesign {
     filters: [InputFilter; 2],
     feedback: [FeedbackGains; 8],
+    fb_mid: [f32; 8],
+    fb_low_minus_mid: [f32; 8],
+    fb_high_ratio: [f32; 8],
+    fb_norm: [f32; 8],
     rotations: Rotations,
+    excitation: f32,
+    lo_cut: f32,
+    hi_cut: f32,
+    lo_alpha: f32,
+    one_minus_lo_alpha: f32,
+    hi_alpha: f32,
+    one_minus_hi_alpha: f32,
+    predelay: f32,
+    late_delay_whole: usize,
+    late_delay_frac: f32,
+    spin_scale: f32,
+    spin_step: f32,
+    early_base: [f32; 8],
+    early_weight_signed: [f32; 8],
+    chorus_depth: f32,
+    chorus_step: f32,
+    line_base: [f32; 8],
+    allpass_a: f32,
+    allpass_whole: [usize; 2],
+    allpass_frac: [f32; 2],
+    reflect: f32,
+    diffuse: f32,
+    stereo: f32,
 }
 
 impl TankDesign {
-    fn new(settings: Settings, coefficients: [f32; COEFFICIENTS]) -> Self {
+    fn new(
+        settings: Settings,
+        coefficients: [f32; COEFFICIENTS],
+        tank_rate: f32,
+        input_capacity: usize,
+        allpass_capacities: [usize; 2],
+    ) -> Self {
+        let feedback: [FeedbackGains; 8] = std::array::from_fn(|index| {
+            let start = index * 3;
+            shaping_gains(
+                coefficients[start],
+                coefficients[start + 1],
+                coefficients[start + 2],
+            )
+        });
+        let fb_mid = std::array::from_fn(|i| feedback[i].0);
+        let fb_low_minus_mid = std::array::from_fn(|i| feedback[i].1 - feedback[i].0);
+        let fb_high_ratio = std::array::from_fn(|i| feedback[i].2);
+        let fb_norm = std::array::from_fn(|i| feedback[i].3);
+        let freeze = settings.get(p::FREEZE);
+        let cut = settings.get(p::CUT);
+        let shape = settings.get(p::SHAPE);
+        let scale = settings.get(p::SCALE);
+        let size = (settings.get(p::SIZE) / 100.0).sqrt();
+        let predelay = settings.get(p::PREDELAY) * 0.001 * tank_rate;
+        let late_delay = (predelay + 1.0).clamp(1.0, (input_capacity - 2) as f32);
+        let late_delay_whole = late_delay.floor() as usize;
+        let late_delay_frac = late_delay - late_delay_whole as f32;
+        let tap_scale = size * (0.75 + 0.5 * shape) * tank_rate;
+        let early_base = TAPS.map(|seconds| seconds * tap_scale);
+        let early_weight_signed = std::array::from_fn(|i| {
+            let weight = (1.0 - shape + shape * (i as f32 / 7.0)) * 0.125;
+            if i % 3 == 2 { -weight } else { weight }
+        });
+        let line_base = TIMES.map(|seconds| {
+            let base = seconds * size * tank_rate;
+            base + freeze * (base.round() - base)
+        });
+        let mut allpass_whole = [0usize; 2];
+        let mut allpass_frac = [0.0f32; 2];
+        for (i, seconds) in [0.005_f32, 0.0017].into_iter().enumerate() {
+            let delay = (seconds * (0.5 + 1.5 * scale * 0.01) * tank_rate)
+                .clamp(1.0, (allpass_capacities[i] - 2) as f32);
+            let whole = delay.floor() as usize;
+            allpass_whole[i] = whole;
+            allpass_frac[i] = delay - whole as f32;
+        }
+        let lo_alpha = coefficients[26];
+        let hi_alpha = coefficients[27];
         Self {
             filters: [
                 InputFilter::new(coefficients[24], coefficients[30]),
                 InputFilter::new(coefficients[25], coefficients[31]),
             ],
-            feedback: std::array::from_fn(|index| {
-                let start = index * 3;
-                shaping_gains(
-                    coefficients[start],
-                    coefficients[start + 1],
-                    coefficients[start + 2],
-                )
-            }),
+            feedback,
+            fb_mid,
+            fb_low_minus_mid,
+            fb_high_ratio,
+            fb_norm,
             rotations: scatter_rotations(
                 settings.get(p::DIFFUSION) * 0.01,
                 settings.get(p::DENSITY) + 1.0,
             ),
+            excitation: 1.0 - freeze * cut,
+            lo_cut: settings.get(p::LO_CUT),
+            hi_cut: settings.get(p::HI_CUT),
+            lo_alpha,
+            one_minus_lo_alpha: 1.0 - lo_alpha,
+            hi_alpha,
+            one_minus_hi_alpha: 1.0 - hi_alpha,
+            predelay,
+            late_delay_whole,
+            late_delay_frac,
+            spin_scale: settings.get(p::SPIN) * settings.get(p::SPIN_AMOUNT) * 0.000025 * tank_rate,
+            spin_step: settings.get(p::SPIN_RATE) / tank_rate,
+            early_base,
+            early_weight_signed,
+            chorus_depth: settings.get(p::CHORUS)
+                * settings.get(p::CHORUS_AMOUNT)
+                * 0.001
+                * tank_rate
+                * (1.0 - freeze),
+            chorus_step: settings.get(p::CHORUS_RATE) / tank_rate,
+            line_base,
+            allpass_a: settings.get(p::DIFFUSION) * 0.006,
+            allpass_whole,
+            allpass_frac,
+            reflect: coefficients[28],
+            diffuse: coefficients[29],
+            stereo: settings.get(p::STEREO),
         }
     }
 }
@@ -281,7 +380,13 @@ impl PreparedReverb {
             tank_rate,
             settings,
             coefficients,
-            settled_tank: TankDesign::new(settings, coefficients),
+            settled_tank: TankDesign::new(
+                settings,
+                coefficients,
+                tank_rate,
+                input_capacity,
+                allpass_capacities,
+            ),
             input_capacity,
             capacities,
             allpass_capacities,
@@ -313,6 +418,7 @@ impl PreparedReverb {
             parameters: self.settings.0.map(Ramp::settled),
             coefficients: self.coefficients.map(Ramp::settled),
             tank_ramp_remaining: 0,
+            automation_dirty: false,
             silence_limit: self.silence_limit,
             silent_frames: 0,
             active: false,
@@ -360,6 +466,7 @@ impl PreparedReverb {
             primary: initial,
             speculative: initial,
             tail_controls_frozen: false,
+            block_touched_controls: false,
             open: false,
             inputs,
             lines,

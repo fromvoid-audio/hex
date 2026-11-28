@@ -63,10 +63,17 @@ impl RingPair {
         self.post_clear_writes = 0;
         self.post_clear_max = 0;
     }
+    #[inline(always)]
     pub(super) fn read<const MATURE: bool>(&self, delay: f32) -> f32 {
-        let delay = delay.clamp(1.0, (self.scratch.len() - 2) as f32);
-        let whole = delay.floor() as usize;
-        let fraction = delay - whole as f32;
+        let length = self.scratch.len();
+        let delay = delay.clamp(1.0, (length - 2) as f32);
+        let whole_f = delay.floor();
+        let whole = whole_f as usize;
+        let fraction = delay - whole_f;
+        self.read_precomputed::<MATURE>(whole, fraction)
+    }
+    #[inline(always)]
+    pub(super) fn read_precomputed<const MATURE: bool>(&self, whole: usize, fraction: f32) -> f32 {
         let length = self.scratch.len();
         let unwrapped = self.cursor + length - whole;
         // The delay clamp and the ring cursor bound permit a single wrap.
@@ -85,6 +92,7 @@ impl RingPair {
         };
         newer + fraction * (older - newer)
     }
+    #[inline(always)]
     pub(super) fn push(&mut self, value: f32) {
         let length = self.scratch.len();
         self.scratch[self.cursor] = clean(value);
@@ -98,6 +106,26 @@ impl RingPair {
             self.post_clear_max = self.post_clear_max.max(self.post_clear_writes);
         } else {
             self.dirty_len = self.dirty_len.saturating_add(1).min(length);
+        }
+    }
+    /// Push into an already-filled ring whose block has not cleared; caller
+    /// accounts for total writes once at the end of the span via
+    /// [`Self::record_uncleared_writes`].
+    #[inline(always)]
+    pub(super) fn push_mature_uncleared(&mut self, value: f32) {
+        let length = self.scratch.len();
+        self.scratch[self.cursor] = clean(value);
+        let next = self.cursor + 1;
+        self.cursor = if next == length { 0 } else { next };
+    }
+    #[inline]
+    pub(super) fn record_uncleared_writes(&mut self, count: usize) {
+        let length = self.scratch.len();
+        if self.cleared_in_block {
+            self.post_clear_writes = self.post_clear_writes.saturating_add(count).min(length);
+            self.post_clear_max = self.post_clear_max.max(self.post_clear_writes);
+        } else {
+            self.dirty_len = self.dirty_len.saturating_add(count).min(length);
         }
     }
     pub(super) fn clear(&mut self) {

@@ -315,3 +315,44 @@ fn modulation_angle_addition_tables_match_direct_sin_for_all_taps_and_channels()
         }
     }
 }
+
+#[test]
+fn settled_block_matches_per_frame_tank_bit_for_bit() {
+    for rate in [48_000, 192_000] {
+        for (density, spin_on, chorus_on) in [(0.0, 0.0, 0.0), (2.0, 1.0, 1.0)] {
+            let mut settings = Settings::default_values();
+            settings.0[super::super::index(p::DENSITY).unwrap()] = density;
+            settings.0[super::super::index(p::SPIN).unwrap()] = spin_on;
+            settings.0[super::super::index(p::CHORUS).unwrap()] = chorus_on;
+            let prepared = PreparedReverb::new(rate, settings).unwrap();
+            let mut fast = prepared.runtime().unwrap();
+            let mut oracle = prepared.runtime().unwrap();
+            for block_idx in 0..4 {
+                let mut fast_buf: Vec<StereoFrame> = (0..128)
+                    .map(|i| {
+                        let n = (block_idx * 128 + i) as f32;
+                        [(n * 0.041).sin() * 0.25, (n * 0.073).cos() * 0.25]
+                    })
+                    .collect();
+                let mut oracle_buf = fast_buf.clone();
+                fast.begin_block();
+                fast.process_block(&mut fast_buf, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+                fast.commit_block();
+
+                oracle.begin_block();
+                for frame in &mut oracle_buf {
+                    oracle.frame(frame, None);
+                }
+                oracle.commit_block();
+
+                for (i, (a, b)) in fast_buf.iter().zip(&oracle_buf).enumerate() {
+                    assert_eq!(
+                        a.map(f32::to_bits),
+                        b.map(f32::to_bits),
+                        "rate={rate} density={density} spin={spin_on} block={block_idx} frame={i}: {a:?} != {b:?}"
+                    );
+                }
+            }
+        }
+    }
+}
