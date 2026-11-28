@@ -780,3 +780,331 @@ fn shared_lfo_drives_two_utility_controls_on_each_sample() {
 
     assert_eq!(UTILITY_DEFINITION.default_state().unwrap(), base);
 }
+
+#[test]
+fn single_varying_gain_with_constant_siblings_and_filters_matches_per_sample_bit_for_bit() {
+    let base = UTILITY_DEFINITION.default_state().unwrap();
+    let gain_desc = *DESCRIPTORS
+        .iter()
+        .find(|d| d.id == parameter::GAIN)
+        .unwrap();
+    let gain_sem = UTILITY_DEFINITION
+        .parameter_semantics_for_state(&base, parameter::GAIN)
+        .unwrap()
+        .unwrap();
+    let dc_desc = *DESCRIPTORS
+        .iter()
+        .find(|d| d.id == parameter::DC_REMOVE)
+        .unwrap();
+    let dc_sem = UTILITY_DEFINITION
+        .parameter_semantics_for_state(&base, parameter::DC_REMOVE)
+        .unwrap()
+        .unwrap();
+    let bass_desc = *DESCRIPTORS
+        .iter()
+        .find(|d| d.id == parameter::BASS_MONO)
+        .unwrap();
+    let bass_sem = UTILITY_DEFINITION
+        .parameter_semantics_for_state(&base, parameter::BASS_MONO)
+        .unwrap()
+        .unwrap();
+    let bal_desc = *DESCRIPTORS
+        .iter()
+        .find(|d| d.id == parameter::BALANCE)
+        .unwrap();
+    let bal_sem = UTILITY_DEFINITION
+        .parameter_semantics_for_state(&base, parameter::BALANCE)
+        .unwrap()
+        .unwrap();
+
+    // Test 3 configurations:
+    // 1. Gain-only scoped (no filters admitted/enabled)
+    // 2. All-lanes admitted with dormant filters (matches all_curves)
+    // 3. Active DC + bass mono + non-identity balance + varying gain
+    for (name, dc_on, bass_on, balance_norm, scoped_gain_only) in [
+        ("gain_only", false, false, 0.5, true),
+        ("dormant_filters", false, false, 0.5, false),
+        ("active_filters_and_balance", true, true, 0.75, false),
+    ] {
+        let program = if scoped_gain_only {
+            hex_lattice::PreparedParameterAutomation::new(
+                vec![hex_lattice::ParameterAutomationLane {
+                    descriptor: gain_desc,
+                    semantics: gain_sem,
+                    points: 0..2,
+                }],
+                vec![
+                    hex_lattice::ParameterAutomationPoint {
+                        beat_raw: 0,
+                        normalized: 0.1,
+                        step: false,
+                        curve_tension_millis: 0,
+                    },
+                    hex_lattice::ParameterAutomationPoint {
+                        beat_raw: 64,
+                        normalized: 0.9,
+                        step: true,
+                        curve_tension_millis: 0,
+                    },
+                ],
+            )
+            .unwrap()
+        } else {
+            hex_lattice::PreparedParameterAutomation::new(
+                vec![
+                    hex_lattice::ParameterAutomationLane {
+                        descriptor: gain_desc,
+                        semantics: gain_sem,
+                        points: 0..2,
+                    },
+                    hex_lattice::ParameterAutomationLane {
+                        descriptor: bal_desc,
+                        semantics: bal_sem,
+                        points: 2..3,
+                    },
+                    hex_lattice::ParameterAutomationLane {
+                        descriptor: dc_desc,
+                        semantics: dc_sem,
+                        points: 3..4,
+                    },
+                    hex_lattice::ParameterAutomationLane {
+                        descriptor: bass_desc,
+                        semantics: bass_sem,
+                        points: 4..5,
+                    },
+                ],
+                vec![
+                    hex_lattice::ParameterAutomationPoint {
+                        beat_raw: 0,
+                        normalized: 0.1,
+                        step: false,
+                        curve_tension_millis: 0,
+                    },
+                    hex_lattice::ParameterAutomationPoint {
+                        beat_raw: 64,
+                        normalized: 0.9,
+                        step: true,
+                        curve_tension_millis: 0,
+                    },
+                    hex_lattice::ParameterAutomationPoint {
+                        beat_raw: 0,
+                        normalized: balance_norm,
+                        step: true,
+                        curve_tension_millis: 0,
+                    },
+                    hex_lattice::ParameterAutomationPoint {
+                        beat_raw: 0,
+                        normalized: if dc_on { 1.0 } else { 0.0 },
+                        step: true,
+                        curve_tension_millis: 0,
+                    },
+                    hex_lattice::ParameterAutomationPoint {
+                        beat_raw: 0,
+                        normalized: if bass_on { 1.0 } else { 0.0 },
+                        step: true,
+                        curve_tension_millis: 0,
+                    },
+                ],
+            )
+            .unwrap()
+        };
+
+        let factory = if scoped_gain_only {
+            UtilityDefinition::prepare_owned_automated_filter_for_parameters(
+                &base,
+                48_000,
+                &[parameter::GAIN],
+            )
+            .unwrap()
+        } else {
+            UtilityDefinition::prepare_owned_automated_filter(&base, 48_000).unwrap()
+        };
+
+        struct LinearClock;
+        impl NativeInstrumentClock for LinearClock {
+            fn beat_at_offset(&self, _: usize) -> Option<u64> {
+                None
+            }
+            fn arrangement_beat_at_offset(&self, offset: usize) -> Option<u64> {
+                Some(offset as u64)
+            }
+            fn arrangement_beat_range(&self, start: usize, len: usize) -> Option<(u64, u64)> {
+                len.checked_sub(1)
+                    .map(|last| (start as u64, (start + last) as u64))
+            }
+        }
+        struct OffsetClock(usize);
+        impl NativeInstrumentClock for OffsetClock {
+            fn beat_at_offset(&self, _: usize) -> Option<u64> {
+                None
+            }
+            fn arrangement_beat_at_offset(&self, offset: usize) -> Option<u64> {
+                Some((self.0 + offset) as u64)
+            }
+        }
+
+        let input: Vec<_> = signal().into_iter().take(64).collect();
+        let mut batched = input.clone();
+        let mut batched_rt = factory.create_runtime();
+        let block = program.block(Some(&LinearClock), input.len());
+        batched_rt
+            .process_block_with_automation(
+                &mut batched,
+                Some(&LinearClock),
+                &block,
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+
+        // Oracle: one frame at a time with no beat range (forces per-sample scalar path).
+        let mut scalar = input.clone();
+        let mut scalar_rt = factory.create_runtime();
+        for (idx, frame) in scalar.iter_mut().enumerate() {
+            let clk = OffsetClock(idx);
+            let single = program.block(Some(&clk), 1);
+            scalar_rt
+                .process_block_with_automation(
+                    std::slice::from_mut(frame),
+                    Some(&clk),
+                    &single,
+                    &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                )
+                .unwrap();
+        }
+
+        for (i, (a, b)) in batched.iter().zip(&scalar).enumerate() {
+            assert_eq!(
+                [a[0].to_bits(), a[1].to_bits()],
+                [b[0].to_bits(), b[1].to_bits()],
+                "mode {name} frame {i} differed"
+            );
+        }
+
+        // Verify internal state (including dormant filter histories and last gain)
+        // matches bit-for-bit on a subsequent block with DC + bass enabled.
+        let followup = if scoped_gain_only {
+            Values::new(vec![(parameter::GAIN, ParameterValue::Float(1.25))])
+        } else {
+            Values::new(vec![
+                (parameter::GAIN, ParameterValue::Float(1.25)),
+                (parameter::DC_REMOVE, ParameterValue::Bool(true)),
+                (parameter::BASS_MONO, ParameterValue::Bool(true)),
+            ])
+        };
+        let mut follow_batched = input.clone();
+        let mut follow_scalar = input.clone();
+        batched_rt
+            .process_block_with_automation(
+                &mut follow_batched,
+                None,
+                &followup,
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+        scalar_rt
+            .process_block_with_automation(
+                &mut follow_scalar,
+                None,
+                &followup,
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+        assert_eq!(
+            follow_batched, follow_scalar,
+            "mode {name} follow-up history diverged"
+        );
+    }
+}
+
+#[test]
+fn single_varying_gain_mid_block_invalid_and_absent_origin_match_scalar() {
+    struct Sequence {
+        ids: [ParameterId; 1],
+        values: Vec<Option<ParameterValue>>,
+    }
+    impl NativeParameterAutomation for Sequence {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &self.ids
+        }
+        fn value_at(&self, id: ParameterId, offset: usize) -> Option<ParameterValue> {
+            (id == self.ids[0])
+                .then(|| self.values.get(offset).copied().flatten())
+                .flatten()
+        }
+        fn classify_block_lanes(
+            &self,
+            _frames: usize,
+            _output: &mut [Option<ParameterValue>],
+            is_constant: &mut [bool],
+        ) -> Result<(), DeviceContractError> {
+            is_constant.fill(false);
+            Ok(())
+        }
+    }
+
+    let base = UTILITY_DEFINITION.default_state().unwrap();
+    let factory = UtilityDefinition::prepare_owned_automated_filter_for_parameters(
+        &base,
+        48_000,
+        &[parameter::GAIN],
+    )
+    .unwrap();
+
+    // Absent origin transition (Some -> None -> Some)
+    let seq = Sequence {
+        ids: [parameter::GAIN],
+        values: vec![
+            Some(ParameterValue::Float(0.5)),
+            Some(ParameterValue::Float(2.0)),
+            None,
+            None,
+            Some(ParameterValue::Float(0.25)),
+        ],
+    };
+    let input = [[0.4, -0.2]; 5];
+    let mut actual = input;
+    let mut rt = factory.create_runtime();
+    rt.process_block_with_automation(
+        &mut actual,
+        None,
+        &seq,
+        &hex_lattice::EMPTY_DEVICE_RESOURCES,
+    )
+    .unwrap();
+    for (idx, expected_gain) in [0.5_f32, 2.0, 1.0, 1.0, 0.25].into_iter().enumerate() {
+        let state = UTILITY_DEFINITION
+            .patch_parameter(&base, parameter::GAIN, ParameterValue::Float(expected_gain))
+            .unwrap();
+        assert_eq!(actual[idx], static_render(&state, &[input[idx]])[0]);
+    }
+
+    // Mid-block invalid value leaves earlier frames committed and fails atomically.
+    let bad = Sequence {
+        ids: [parameter::GAIN],
+        values: vec![
+            Some(ParameterValue::Float(0.5)),
+            Some(ParameterValue::Float(2.0)),
+            Some(ParameterValue::Float(f32::NAN)),
+            Some(ParameterValue::Float(0.25)),
+        ],
+    };
+    let mut bad_buf = [[0.4, -0.2]; 4];
+    let mut bad_rt = factory.create_runtime();
+    assert!(
+        bad_rt
+            .process_block_with_automation(
+                &mut bad_buf,
+                None,
+                &bad,
+                &hex_lattice::EMPTY_DEVICE_RESOURCES
+            )
+            .is_err()
+    );
+    // Subsequent process_block retains last valid gain (2.0), not initial (0.5).
+    let mut after = [[0.4, -0.2]; 1];
+    bad_rt.process_block(&mut after, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+    let expected_state = UTILITY_DEFINITION
+        .patch_parameter(&base, parameter::GAIN, ParameterValue::Float(2.0))
+        .unwrap();
+    assert_eq!(after[0], static_render(&expected_state, &[[0.4, -0.2]])[0]);
+}

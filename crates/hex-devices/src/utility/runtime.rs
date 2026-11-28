@@ -388,12 +388,67 @@ impl UtilityAutomation {
     ) -> Result<crate::parameter_binding::Resolved<14>, DeviceContractError> {
         self.controls.resolve(&BINDINGS, values)
     }
+    pub(crate) fn has_width_ramp(&self) -> bool {
+        self.width_ramp.is_some()
+    }
+    pub(crate) fn pre_post_identity(&self) -> bool {
+        self.pre_gain.is_identity() && self.post_gain.is_identity()
+    }
+    pub(crate) fn gain_is_present(&self) -> bool {
+        self.controls.has_value(0)
+    }
+    #[inline]
+    pub(crate) fn compose_gain_matrix(
+        &self,
+        gain: f32,
+    ) -> Result<StereoMatrix, DeviceContractError> {
+        self.pre_gain
+            .then(scalar_matrix(gain).map_err(|_| DeviceContractError::InvalidParameterValue)?)
+            .and_then(|m| m.then(self.post_gain))
+            .map_err(|_| DeviceContractError::InvalidParameterValue)
+    }
+    pub(crate) fn commit_gain_fast(
+        &mut self,
+        resolved: &mut crate::parameter_binding::Resolved<14>,
+        varying_slot: usize,
+        gain: f32,
+        matrix: StereoMatrix,
+    ) -> Result<(), DeviceContractError> {
+        self.controls.update_initialized_single_varying(
+            &BINDINGS,
+            resolved,
+            varying_slot,
+            Some(ParameterValue::Float(gain)),
+        )?;
+        self.effective.gain = gain;
+        self.matrix = matrix;
+        Ok(())
+    }
     pub(crate) fn resolve_block(
         &self,
         values: &dyn hex_lattice::NativeParameterAutomation,
         frames: usize,
     ) -> Result<crate::parameter_binding::Resolved<14>, DeviceContractError> {
         self.controls.resolve_block(&BINDINGS, values, frames)
+    }
+    pub(crate) fn configuration_single_varying(
+        &mut self,
+        resolved: &mut crate::parameter_binding::Resolved<14>,
+        varying_slot: usize,
+        value: Option<ParameterValue>,
+        rate: u32,
+        previous: Option<&crate::utility_filters::PreparedUtilityFilters>,
+    ) -> Result<
+        (
+            StereoMatrix,
+            Option<crate::utility_filters::PreparedUtilityFilters>,
+        ),
+        DeviceContractError,
+    > {
+        let pending =
+            self.controls
+                .sample_single_varying(&BINDINGS, resolved, varying_slot, value)?;
+        self.finish_configuration(false, pending, rate, previous)
     }
     pub(crate) fn configuration(
         &mut self,
@@ -417,6 +472,21 @@ impl UtilityAutomation {
         } else {
             None
         };
+        self.finish_configuration(reset, pending, rate, previous)
+    }
+    fn finish_configuration(
+        &mut self,
+        reset: bool,
+        pending: Option<crate::parameter_binding::Pending<'_, UtilityControls, 14>>,
+        rate: u32,
+        previous: Option<&crate::utility_filters::PreparedUtilityFilters>,
+    ) -> Result<
+        (
+            StereoMatrix,
+            Option<crate::utility_filters::PreparedUtilityFilters>,
+        ),
+        DeviceContractError,
+    > {
         if !reset && pending.is_none() && previous.is_some() && self.width_ramp.is_none() {
             return Ok((self.matrix, None));
         }
