@@ -530,6 +530,32 @@ impl PreparedOwnedProcessorRuntime for PreparedChorus {
     }
 }
 
+#[inline]
+fn compute_hpf_pole(hpf_hz: f64, sr: f64) -> f64 {
+    hex_dsp::frequency_pole(hpf_hz.clamp(20.0, sr * 0.45), sr).unwrap_or(0.0)
+}
+
+#[inline]
+fn compute_lpf_pole(warmth: f64, sr: f64) -> f64 {
+    if warmth <= 0.0 {
+        0.0
+    } else {
+        let cutoff = (20_000.0 * (3_500.0_f64 / 20_000.0).powf(warmth)).min(sr * 0.45);
+        hex_dsp::frequency_pole(cutoff, sr).unwrap_or(0.0)
+    }
+}
+
+#[inline]
+fn compute_width_rotation(stereo_width: f64) -> (f64, f64) {
+    if stereo_width == 0.0 {
+        (0.0, 1.0)
+    } else if stereo_width == 1.0 {
+        (1.0, 0.0)
+    } else {
+        (TAU * 0.25 * stereo_width).sin_cos()
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct ChorusScalar {
     controls: crate::parameter_binding::Controls<ChorusSettings, PARAM_COUNT>,
@@ -542,15 +568,27 @@ struct ChorusScalar {
     hpf_state: [f64; 2],
     warmth_state: [f64; 2],
     silent_frames: u32,
+    cached_hpf_hz: f64,
+    hpf_pole: f64,
+    cached_warmth: f64,
+    lpf_pole: f64,
+    cached_stereo_width: f64,
+    width_sin: f64,
+    width_cos: f64,
 }
 
 impl ChorusScalar {
     fn new(
         settings: ChorusSettings,
-        _rate: u32,
+        rate: u32,
         admitted: [bool; PARAM_COUNT],
         tail_limit: u32,
     ) -> Self {
+        let sr = f64::from(rate);
+        let hpf_hz = f64::from(settings.hpf_hz);
+        let warmth = f64::from(settings.warmth);
+        let stereo_width = f64::from(settings.stereo_width);
+        let (width_sin, width_cos) = compute_width_rotation(stereo_width);
         Self {
             controls: crate::parameter_binding::Controls::new(settings, admitted),
             next: 0,
@@ -562,16 +600,57 @@ impl ChorusScalar {
                 hex_dsp::LinearRamp::settled(f64::from(settings.amount)),
                 hex_dsp::LinearRamp::settled(f64::from(settings.delay_ms)),
                 hex_dsp::LinearRamp::settled(f64::from(settings.feedback)),
-                hex_dsp::LinearRamp::settled(f64::from(settings.stereo_width)),
-                hex_dsp::LinearRamp::settled(f64::from(settings.hpf_hz)),
-                hex_dsp::LinearRamp::settled(f64::from(settings.warmth)),
+                hex_dsp::LinearRamp::settled(stereo_width),
+                hex_dsp::LinearRamp::settled(hpf_hz),
+                hex_dsp::LinearRamp::settled(warmth),
                 hex_dsp::LinearRamp::settled(f64::from(settings.dry_wet)),
             ],
             targets: settings,
             hpf_state: [0.0; 2],
             warmth_state: [0.0; 2],
             silent_frames: tail_limit,
+            cached_hpf_hz: hpf_hz,
+            hpf_pole: compute_hpf_pole(hpf_hz, sr),
+            cached_warmth: warmth,
+            lpf_pole: compute_lpf_pole(warmth, sr),
+            cached_stereo_width: stereo_width,
+            width_sin,
+            width_cos,
         }
+    }
+
+    #[inline]
+    fn all_ramps_settled(&self) -> bool {
+        self.ramps.iter().all(|ramp| ramp.is_settled())
+    }
+
+    #[inline]
+    fn hpf_pole_for(&mut self, hpf_hz: f64, sr: f64) -> f64 {
+        if hpf_hz != self.cached_hpf_hz {
+            self.cached_hpf_hz = hpf_hz;
+            self.hpf_pole = compute_hpf_pole(hpf_hz, sr);
+        }
+        self.hpf_pole
+    }
+
+    #[inline]
+    fn lpf_pole_for(&mut self, warmth: f64, sr: f64) -> f64 {
+        if warmth != self.cached_warmth {
+            self.cached_warmth = warmth;
+            self.lpf_pole = compute_lpf_pole(warmth, sr);
+        }
+        self.lpf_pole
+    }
+
+    #[inline]
+    fn width_rotation_for(&mut self, stereo_width: f64) -> (f64, f64) {
+        if stereo_width != self.cached_stereo_width {
+            self.cached_stereo_width = stereo_width;
+            let (sin_v, cos_v) = compute_width_rotation(stereo_width);
+            self.width_sin = sin_v;
+            self.width_cos = cos_v;
+        }
+        (self.width_sin, self.width_cos)
     }
 
     fn is_quiescent(&self, tail_limit: u32) -> bool {
@@ -633,7 +712,7 @@ fn catmull_rom(y0: f64, y1: f64, y2: f64, y3: f64, t: f64) -> f64 {
     ((a * t + b) * t + c) * t + y1
 }
 
-#[inline]
+#[inline(always)]
 fn read_ring_cubic(
     ring: &[StereoFrame],
     write_pos: usize,
@@ -644,13 +723,45 @@ fn read_ring_cubic(
     let len = ring.len();
     let max_d = (len.saturating_sub(4)) as f64;
     let d = delay_frames.clamp(1.0, max_d);
-    let base = d.floor() as usize;
+    let base = d as usize;
     let frac = d - base as f64;
+    if base >= 2 && base + 2 <= valid {
+        let lag0 = base - 1;
+        let i0 = if write_pos >= lag0 {
+            write_pos - lag0
+        } else {
+            write_pos + len - lag0
+        };
+        if i0 >= 3 {
+            let slice = &ring[i0 - 3..=i0];
+            return catmull_rom(
+                f64::from(slice[3][channel]),
+                f64::from(slice[2][channel]),
+                f64::from(slice[1][channel]),
+                f64::from(slice[0][channel]),
+                frac,
+            );
+        }
+        let i1 = if i0 == 0 { len - 1 } else { i0 - 1 };
+        let i2 = if i1 == 0 { len - 1 } else { i1 - 1 };
+        let i3 = if i2 == 0 { len - 1 } else { i2 - 1 };
+        return catmull_rom(
+            f64::from(ring[i0][channel]),
+            f64::from(ring[i1][channel]),
+            f64::from(ring[i2][channel]),
+            f64::from(ring[i3][channel]),
+            frac,
+        );
+    }
     let sample_at = |lag: usize| -> f64 {
         if lag == 0 || lag > valid {
             return 0.0;
         }
-        let idx = (write_pos + len - (lag % len)) % len;
+        let idx = if write_pos >= lag {
+            write_pos - lag
+        } else {
+            write_pos + len - lag
+        };
         f64::from(ring[idx][channel])
     };
     let y0 = sample_at(base.saturating_sub(1));
@@ -658,6 +769,20 @@ fn read_ring_cubic(
     let y2 = sample_at(base + 1);
     let y3 = sample_at(base + 2);
     catmull_rom(y0, y1, y2, y3, frac)
+}
+
+#[derive(Clone, Copy)]
+struct FrameParams {
+    phase_inc: f64,
+    delay_ms: f64,
+    mod_depth_ms: f64,
+    feedback: f64,
+    width_sin: f64,
+    width_cos: f64,
+    hpf_active: bool,
+    hpf_pole: f64,
+    lpf_pole: f64,
+    dry_wet: f64,
 }
 
 impl ChorusRuntime {
@@ -689,20 +814,25 @@ impl ChorusRuntime {
         hex_dsp::ramp_frames_for_ms(self.rate, RAMP_MS).unwrap_or(1)
     }
 
-    fn process_frame(&mut self, frame: &mut StereoFrame, bypassed: bool) {
+    #[inline(always)]
+    fn process_frame_with_params(
+        &mut self,
+        frame: &mut StereoFrame,
+        bypassed: bool,
+        params: FrameParams,
+        samples_per_ms: f64,
+        max_delay_frames: f64,
+    ) {
         let s = &mut self.speculative;
-        let rate_hz = s.ramps[0].advance();
-        let amount = s.ramps[1].advance();
-        let delay_ms = s.ramps[2].advance();
-        let feedback = s.ramps[3].advance().clamp(-0.75, 0.75);
-        let stereo_width = s.ramps[4].advance();
-        let hpf_hz = s.ramps[5].advance();
-        let warmth = s.ramps[6].advance();
-        let dry_wet = s.ramps[7].advance();
-
-        let sr = f64::from(self.rate);
         let phase = s.phase;
-        s.phase = (s.phase + rate_hz / sr).rem_euclid(1.0);
+        let mut next_phase = phase + params.phase_inc;
+        if next_phase >= 1.0 {
+            next_phase -= 1.0;
+            if next_phase >= 1.0 {
+                next_phase = next_phase.rem_euclid(1.0);
+            }
+        }
+        s.phase = next_phase;
 
         let in_l = f64::from(frame[0]);
         let in_r = f64::from(frame[1]);
@@ -722,58 +852,57 @@ impl ChorusRuntime {
         }
 
         let len = self.scratch.len();
-        let max_delay_frames = (len.saturating_sub(4)) as f64;
-        let mod_depth_ms = amount * MAX_MOD_EXCURSION_MS * 0.5;
-        let hpf_pole = hex_dsp::frequency_pole(hpf_hz.clamp(20.0, sr * 0.45), sr).unwrap_or(0.0);
-        // Warmth 0 -> open (pole 0.0); warmth 1 -> gentle ~3.5 kHz low-pass damping.
-        let lpf_pole = if warmth <= 0.0 {
-            0.0
+        let (sin_l, cos_l) = (TAU * phase).sin_cos();
+        let (sin_r, cos_r) = if params.width_sin == 0.0 && params.width_cos == 1.0 {
+            (sin_l, cos_l)
+        } else if params.width_sin == 1.0 && params.width_cos == 0.0 {
+            (cos_l, -sin_l)
         } else {
-            let cutoff = (20_000.0 * (3_500.0_f64 / 20_000.0).powf(warmth)).min(sr * 0.45);
-            hex_dsp::frequency_pole(cutoff, sr).unwrap_or(0.0)
+            (
+                sin_l * params.width_cos + cos_l * params.width_sin,
+                cos_l * params.width_cos - sin_l * params.width_sin,
+            )
         };
+        let trig = [(sin_l, cos_l), (sin_r, cos_r)];
 
         let mut wet_out = [0.0_f64; 2];
         let mut to_write = [0.0_f32; 2];
         let inputs = [in_l, in_r];
+        let write_pos = s.next;
+        let valid = s.valid;
         for ch in 0..2 {
-            let ch_phase = if ch == 0 {
-                phase
-            } else {
-                (phase + 0.25 * stereo_width).rem_euclid(1.0)
-            };
-            let (sin_v, cos_v) = (TAU * ch_phase).sin_cos();
-            let d1_ms = (delay_ms + mod_depth_ms * sin_v).max(0.5);
-            let d2_ms = (delay_ms + mod_depth_ms * cos_v).max(0.5);
-            let d1 = (d1_ms * sr / 1_000.0).clamp(1.0, max_delay_frames);
-            let d2 = (d2_ms * sr / 1_000.0).clamp(1.0, max_delay_frames);
-            let v1 = read_ring_cubic(&self.scratch, s.next, s.valid, d1, ch);
-            let v2 = read_ring_cubic(&self.scratch, s.next, s.valid, d2, ch);
+            let (sin_v, cos_v) = trig[ch];
+            let d1_ms = (params.delay_ms + params.mod_depth_ms * sin_v).max(0.5);
+            let d2_ms = (params.delay_ms + params.mod_depth_ms * cos_v).max(0.5);
+            let d1 = (d1_ms * samples_per_ms).clamp(1.0, max_delay_frames);
+            let d2 = (d2_ms * samples_per_ms).clamp(1.0, max_delay_frames);
+            let v1 = read_ring_cubic(&self.scratch, write_pos, valid, d1, ch);
+            let v2 = read_ring_cubic(&self.scratch, write_pos, valid, d2, ch);
             let raw = 0.5 * (v1 + v2);
 
             // 1-pole high-pass on wet path (state stores low-pass component).
-            let lp_hpf = hex_dsp::flush_quiet(raw + hpf_pole * (s.hpf_state[ch] - raw));
+            let lp_hpf = hex_dsp::flush_quiet(raw + params.hpf_pole * (s.hpf_state[ch] - raw));
             s.hpf_state[ch] = lp_hpf;
-            let hp = if hpf_hz <= 20.001 { raw } else { raw - lp_hpf };
+            let hp = if params.hpf_active { raw - lp_hpf } else { raw };
 
             // 1-pole analog warmth low-pass.
-            let toned = if lpf_pole == 0.0 {
+            let toned = if params.lpf_pole == 0.0 {
                 s.warmth_state[ch] = 0.0;
                 hp
             } else {
-                let w = hex_dsp::flush_quiet(hp + lpf_pole * (s.warmth_state[ch] - hp));
+                let w = hex_dsp::flush_quiet(hp + params.lpf_pole * (s.warmth_state[ch] - hp));
                 s.warmth_state[ch] = w;
                 w
             };
 
             wet_out[ch] = toned;
-            // Softly bound feedback sum to guarantee stability even at extreme inputs.
-            let fb_in = hex_dsp::flush_quiet(inputs[ch] + feedback * toned);
+            let fb_in = hex_dsp::flush_quiet(inputs[ch] + params.feedback * toned);
             to_write[ch] = fb_in as f32;
         }
 
-        self.scratch[s.next] = to_write;
-        s.next = (s.next + 1) % len;
+        self.scratch[write_pos] = to_write;
+        let next = write_pos + 1;
+        s.next = if next == len { 0 } else { next };
         if s.valid < len {
             s.valid += 1;
         }
@@ -786,19 +915,85 @@ impl ChorusRuntime {
             s.stale_slots = true;
         }
 
-        if bypassed {
+        if bypassed || params.dry_wet == 0.0 {
             return;
         }
-        if dry_wet == 0.0 {
-            return;
-        }
-        if dry_wet == 1.0 {
+        if params.dry_wet == 1.0 {
             frame[0] = wet_out[0] as f32;
             frame[1] = wet_out[1] as f32;
         } else {
-            let dry = 1.0 - dry_wet;
-            frame[0] = (in_l * dry + wet_out[0] * dry_wet) as f32;
-            frame[1] = (in_r * dry + wet_out[1] * dry_wet) as f32;
+            let dry = 1.0 - params.dry_wet;
+            frame[0] = (in_l * dry + wet_out[0] * params.dry_wet) as f32;
+            frame[1] = (in_r * dry + wet_out[1] * params.dry_wet) as f32;
+        }
+    }
+
+    #[inline(always)]
+    fn next_frame_params(&mut self, sr: f64) -> FrameParams {
+        let s = &mut self.speculative;
+        let rate_hz = s.ramps[0].advance();
+        let amount = s.ramps[1].advance();
+        let delay_ms = s.ramps[2].advance();
+        let feedback = s.ramps[3].advance().clamp(-0.75, 0.75);
+        let stereo_width = s.ramps[4].advance();
+        let hpf_hz = s.ramps[5].advance();
+        let warmth = s.ramps[6].advance();
+        let dry_wet = s.ramps[7].advance();
+        let hpf_pole = s.hpf_pole_for(hpf_hz, sr);
+        let lpf_pole = s.lpf_pole_for(warmth, sr);
+        let (width_sin, width_cos) = s.width_rotation_for(stereo_width);
+        FrameParams {
+            phase_inc: rate_hz / sr,
+            delay_ms,
+            mod_depth_ms: amount * MAX_MOD_EXCURSION_MS * 0.5,
+            feedback,
+            width_sin,
+            width_cos,
+            hpf_active: hpf_hz > 20.001,
+            hpf_pole,
+            lpf_pole,
+            dry_wet,
+        }
+    }
+
+    #[inline(always)]
+    fn process_frame(&mut self, frame: &mut StereoFrame, bypassed: bool) {
+        let sr = f64::from(self.rate);
+        let samples_per_ms = sr * 1e-3;
+        let max_delay_frames = (self.scratch.len().saturating_sub(4)) as f64;
+        let params = self.next_frame_params(sr);
+        self.process_frame_with_params(frame, bypassed, params, samples_per_ms, max_delay_frames);
+    }
+
+    fn process_frames(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
+        if frames.is_empty() {
+            return;
+        }
+        let sr = f64::from(self.rate);
+        let samples_per_ms = sr * 1e-3;
+        let max_delay_frames = (self.scratch.len().saturating_sub(4)) as f64;
+        if self.speculative.all_ramps_settled() {
+            let params = self.next_frame_params(sr);
+            for frame in frames {
+                self.process_frame_with_params(
+                    frame,
+                    bypassed,
+                    params,
+                    samples_per_ms,
+                    max_delay_frames,
+                );
+            }
+            return;
+        }
+        for frame in frames {
+            let params = self.next_frame_params(sr);
+            self.process_frame_with_params(
+                frame,
+                bypassed,
+                params,
+                samples_per_ms,
+                max_delay_frames,
+            );
         }
     }
 
@@ -812,11 +1007,89 @@ impl ChorusRuntime {
         if !self.open {
             self.begin_block();
         }
+        if frames.is_empty() {
+            return Ok(());
+        }
         let ramp_frames = self.ramp_frames();
         let mut resolved =
             self.speculative
                 .controls
                 .resolve_block(&BINDINGS, values, frames.len())?;
+        if resolved.is_constant_block() {
+            if let Some(next) =
+                self.speculative
+                    .controls
+                    .sample(&BINDINGS, &mut resolved, values, 0)?
+            {
+                let effective = next.effective();
+                self.speculative.retarget(effective, ramp_frames);
+                self.speculative.controls.install(next);
+            }
+            self.process_frames(frames, bypassed);
+            return Ok(());
+        }
+        if let Some((varying_slot, varying_id)) = resolved.single_varying_lane()
+            && frames.len() <= 256
+        {
+            let mut lane_values = [None; 256];
+            values.fill_values(varying_id, &mut lane_values[..frames.len()])?;
+            let sr = f64::from(self.rate);
+            let samples_per_ms = sr * 1e-3;
+            let max_delay_frames = (self.scratch.len().saturating_sub(4)) as f64;
+            if let Some(next) = self.speculative.controls.sample_single_varying(
+                &BINDINGS,
+                &mut resolved,
+                varying_slot,
+                lane_values[0],
+            )? {
+                let effective = next.effective();
+                self.speculative.retarget(effective, ramp_frames);
+                self.speculative.controls.install(next);
+            }
+            let params0 = self.next_frame_params(sr);
+            self.process_frame_with_params(
+                &mut frames[0],
+                bypassed,
+                params0,
+                samples_per_ms,
+                max_delay_frames,
+            );
+            for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
+                if let Some(slot_idx) = self
+                    .speculative
+                    .controls
+                    .update_initialized_single_varying(
+                        &BINDINGS,
+                        &mut resolved,
+                        varying_slot,
+                        lane_values[offset],
+                    )?
+                {
+                    let effective = *self.speculative.controls.effective_ref();
+                    let next_val = match slot_idx {
+                        0 => effective.rate_hz,
+                        1 => effective.amount,
+                        2 => effective.delay_ms,
+                        3 => effective.feedback,
+                        4 => effective.stereo_width,
+                        5 => effective.hpf_hz,
+                        6 => effective.warmth,
+                        _ => effective.dry_wet,
+                    };
+                    self.speculative.ramps[slot_idx].retarget(f64::from(next_val), ramp_frames);
+                    self.speculative.targets = effective;
+                }
+                let params = self.next_frame_params(sr);
+                self.process_frame_with_params(
+                    frame,
+                    bypassed,
+                    params,
+                    samples_per_ms,
+                    max_delay_frames,
+                );
+            }
+            return Ok(());
+        }
         for (offset, frame) in frames.iter_mut().enumerate() {
             if let Some(next) =
                 self.speculative
@@ -872,9 +1145,7 @@ impl OwnedProcessorRuntime for ChorusRuntime {
         if !self.open {
             self.begin_block();
         }
-        for frame in frames {
-            self.process_frame(frame, false);
-        }
+        self.process_frames(frames, false);
     }
     fn process_block_with_clock(
         &mut self,
@@ -893,9 +1164,7 @@ impl OwnedProcessorRuntime for ChorusRuntime {
         if !self.open {
             self.begin_block();
         }
-        for frame in frames {
-            self.process_frame(frame, true);
-        }
+        self.process_frames(frames, true);
     }
     fn commit_block(&mut self) {
         if !self.open {

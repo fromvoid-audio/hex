@@ -280,3 +280,171 @@ fn automation_and_history_transfer_preserve_state_and_storage_accounting() {
     assert!(rt.committed_is_quiescent());
     assert!(!next_rt.committed_is_quiescent());
 }
+
+#[test]
+fn cached_poles_ring_wrap_and_automation_fast_paths_match_reference() {
+    // 1. Verify division-free read_ring_cubic matches modulo formula across wrap boundaries.
+    let len = 64_usize;
+    let ring: Vec<StereoFrame> = (0..len)
+        .map(|i| [(i as f32 + 1.0) * 0.01, -(i as f32 + 1.0) * 0.02])
+        .collect();
+    let reference = |write_pos: usize, valid: usize, delay: f64, ch: usize| {
+        let max_d = (len - 4) as f64;
+        let d = delay.clamp(1.0, max_d);
+        let base = d.floor() as usize;
+        let frac = d - base as f64;
+        let at = |lag: usize| {
+            if lag == 0 || lag > valid {
+                return 0.0;
+            }
+            let idx = (write_pos + len - (lag % len)) % len;
+            f64::from(ring[idx][ch])
+        };
+        catmull_rom(
+            at(base.saturating_sub(1)),
+            at(base),
+            at(base + 1),
+            at(base + 2),
+            frac,
+        )
+    };
+    for write_pos in [0, 1, 2, 3, 4, 31, 63] {
+        for valid in [0, 1, 2, 5, 16, 64] {
+            for delay in [1.0, 1.35, 2.0, 2.75, 5.25, 59.9] {
+                for ch in 0..2 {
+                    assert_eq!(
+                        read_ring_cubic(&ring, write_pos, valid, delay, ch).to_bits(),
+                        reference(write_pos, valid, delay, ch).to_bits(),
+                        "mismatch at write_pos={write_pos} valid={valid} delay={delay} ch={ch}"
+                    );
+                }
+            }
+        }
+    }
+
+    // 2. Verify constant_block_values and single_varying_lane fast paths match
+    //    the general per-sample automation path bit-for-bit (including HPF/warmth/width ramps).
+    struct VaryingSingle {
+        ids: [ParameterId; 2],
+        allow_constant_hint: bool,
+        varying_second: bool,
+    }
+    impl NativeParameterAutomation for VaryingSingle {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            if self.varying_second {
+                &self.ids
+            } else {
+                &self.ids[..1]
+            }
+        }
+        fn value_at(&self, id: ParameterId, offset: usize) -> Option<ParameterValue> {
+            if id == self.ids[0] {
+                Some(ParameterValue::Float(0.2 + 0.6 * (offset as f32 / 128.0)))
+            } else if self.varying_second && id == self.ids[1] {
+                Some(ParameterValue::Float(0.35))
+            } else {
+                None
+            }
+        }
+        fn constant_block_values(
+            &self,
+            _: usize,
+            output: &mut [Option<ParameterValue>],
+        ) -> Result<bool, DeviceContractError> {
+            if self.allow_constant_hint {
+                for slot in output {
+                    *slot = Some(ParameterValue::Float(0.45));
+                }
+                Ok(true)
+            } else {
+                Ok(false)
+            }
+        }
+    }
+
+    let base = CHORUS_DEFINITION.default_state().unwrap();
+    let state = patch(
+        &patch(
+            &patch(&base, parameter::WARMTH, 0.45),
+            parameter::HPF_HZ,
+            180.0,
+        ),
+        parameter::STEREO_WIDTH,
+        0.37,
+    );
+    let source: Vec<StereoFrame> = (0..128)
+        .map(|i| {
+            [
+                (TAU * 330.0 * i as f64 / 48_000.0).sin() as f32 * 0.4,
+                (TAU * 510.0 * i as f64 / 48_000.0).cos() as f32 * 0.35,
+            ]
+        })
+        .collect();
+
+    // Single varying lane (len=128 <= 256 fast path) vs 2-lane general path.
+    let factory = ChorusDefinition::prepare_owned(
+        &state,
+        48_000,
+        &[parameter::STEREO_WIDTH, parameter::WARMTH],
+    )
+    .unwrap();
+    let mut rt_fast = factory.create_runtime().unwrap();
+    let mut rt_ref = factory.create_runtime().unwrap();
+    let mut out_fast = source.clone();
+    let mut out_ref = source.clone();
+    let auto_single = VaryingSingle {
+        ids: [parameter::WARMTH, parameter::STEREO_WIDTH],
+        allow_constant_hint: false,
+        varying_second: false,
+    };
+    rt_fast.begin_block();
+    rt_fast
+        .process_block_with_automation(&mut out_fast, None, &auto_single, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    rt_fast.commit_block();
+
+    struct RefTwoLane;
+    impl NativeParameterAutomation for RefTwoLane {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &[parameter::STEREO_WIDTH, parameter::WARMTH]
+        }
+        fn value_at(&self, id: ParameterId, offset: usize) -> Option<ParameterValue> {
+            if id == parameter::WARMTH {
+                Some(ParameterValue::Float(0.2 + 0.6 * (offset as f32 / 128.0)))
+            } else if id == parameter::STEREO_WIDTH {
+                Some(ParameterValue::Float(0.37))
+            } else {
+                None
+            }
+        }
+    }
+    rt_ref.begin_block();
+    rt_ref
+        .process_block_with_automation(&mut out_ref, None, &RefTwoLane, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    rt_ref.commit_block();
+    assert_eq!(out_fast, out_ref);
+
+    // Constant block hint path matches steady-state process_block when value equals base.
+    let const_state = patch(&state, parameter::WARMTH, 0.45);
+    let const_factory =
+        ChorusDefinition::prepare_owned(&const_state, 48_000, &[parameter::WARMTH]).unwrap();
+    let mut rt_const = const_factory.create_runtime().unwrap();
+    let mut rt_plain = const_factory.create_runtime().unwrap();
+    let mut out_const = source.clone();
+    let mut out_plain = source;
+    let const_auto = VaryingSingle {
+        ids: [parameter::WARMTH, parameter::STEREO_WIDTH],
+        allow_constant_hint: true,
+        varying_second: false,
+    };
+    rt_const.begin_block();
+    rt_const
+        .process_block_with_automation(&mut out_const, None, &const_auto, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    rt_const.commit_block();
+    rt_plain.begin_block();
+    rt_plain.process_block(&mut out_plain, &EMPTY_DEVICE_RESOURCES);
+    rt_plain.commit_block();
+    assert_eq!(out_const, out_plain);
+}
