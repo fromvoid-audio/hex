@@ -1,31 +1,18 @@
 # ranked engineering index
 
-Snapshot: 5 November 2026, upstream `26578f70b`. Live linked Pulse issues own
+Snapshot: 28 November 2026, upstream `969a13832`. Live linked Pulse issues own
 requirements, status, priority and acceptance. Refresh them before choosing work.
 
 | rank | opportunity | evidence and benefit | effort / risk | next action |
 | --- | --- | --- | --- | --- |
-| 1 | [realtime headroom](https://pulse.iocore.dev/#/issues/5054) | matched Mac profiles drove merged callback improvements; lower-overhead worker experiment is active in another executor | native measurement / callback and timing risk | inspect its published PR and live owner before acting; keep the existing Mac workload and acceptance with that owner |
-| 2 | [test budgets](https://pulse.iocore.dev/#/issues/3850) and [native owner selection](https://pulse.iocore.dev/#/issues/4001) | the subframe matrix and document-output slices are merged; broader per-case/reference-machine acceptance remains open | small only for a measured boundary / coverage risk | measure one current material cost before changing fixtures; preserve #4001's blocker and avoid repeating retired Sampler work |
-| 3 | [UI test tiers](https://pulse.iocore.dev/#/issues/3828) | pure and real-Service/GPUI tests still share a large binary | large / moderate | defer broad restructuring; refresh the inventory before selecting a bounded owner slice |
+| 1 | `hex-devices` / `hex-media` / `hex-session` hot-path profiling | benchmark examples (`profile_resample`, `profile_saturator`, `profile_delay`, `profile_device_gestures`, `profile_compensated_routing`) expose real DSP & control hot paths | small–medium / low with exact PCM hashes & alloc probes | inspect `--release` profiles and ship bit-exact speedups one crate boundary at a time |
+| 2 | `hex-lattice-contract` + `hex-lattice` descriptor re-validation | `validated_state_descriptors` clones static `descriptors()` and re-validates 200+ descriptors up to 3× per `patch_parameter` call | small / low | eliminate redundant static descriptor clone & re-validation on registered definitions while keeping dynamic overrides 100% checked |
+| 3 | `hex-engine` monolithic module decomposition | `render/compensated.rs` (3,455 lines) and remaining `chain_and_tail_plan.rs` (2,829 lines) remain very large | medium / low (zero behavior change) | extract cohesive sub-phases verified by `session_playback` suites and `hex-audio --features allocation-probe` |
+| 4 | `hex-storage --lib` (`2.45s`) and `hex-engine audio_transform` (`1.44s`) `< 1s` unit budgets | `hex-storage` hits APFS `sync_all()` contention across 330 tests (`repeated_slot_saves_keep_working` alone is `0.535s`) | small / low | audit slow fixtures & IO paths without weakening durability/contract coverage |
+| 5 | `hex-ui` test tiers ([#3828](https://pulse.iocore.dev/#/issues/3828)) and broader test budgets ([#3850](https://pulse.iocore.dev/#/issues/3850)) | pure and real-Service/GPUI tests share a large binary | large / moderate | defer broad restructuring; take bounded owner slices only after profiling |
 
-Retired recovery instructions: [PR #2090](https://github.com/PORTALSURFER/hex/pull/2090)
-merged in `af0d9bd15`; do not replay the nine-case subframe split. The old
-[CPU-profile availability blocker](https://pulse.iocore.dev/#/issues/4965) no longer
-describes source progress: Mac-owned routing, batching, EQ and Reverb fixes are
-merged, with canonical matched measurements. Independent Linux verification is
-indexed in [health](health.md) and [measurements](measurements.jsonl); it does not
-establish native listening, device deadlines or new application performance gains.
+## preserved holds & external drafts
 
-The [Sampler readiness experiment](https://pulse.iocore.dev/#/issues/3851) remains
-retired after inconclusive paired timings and restoration of the original fixture.
-Do not infer that another fixture refactor will help without a stable profile.
-
-Already delivered: [empty-shard refusal](https://pulse.iocore.dev/#/issues/4990),
-[scrollbar inventory](https://pulse.iocore.dev/#/issues/4993),
-[document-output selection](https://pulse.iocore.dev/#/issues/4997), and
-[post-refusal Stop coverage](https://pulse.iocore.dev/#/issues/5009). Preserve later
-user status decisions and unchecked acceptance. The cancelled #4100 investigation
-and explicitly paused arranger/streaming programs retain their holds. The earlier
-routed-source refusal was superseded by upstream send ownership; #5009 retains
-its history.
+- Do not touch open draft PRs owned by other tracks: `#5067`, `#5041`, `#5006`, `#5001`, `#4994`, `#4555`.
+- Preserve user status decisions, unchecked native hardware/listening acceptance, and existing holds (`#4001`, `#4100`, retired `#3851`).
+- Completed in Cycles 1–16 (28 November 2026): `#13708`–`#13723` (`#5153`–`#5168`, through `969a13832`); see [health](health.md) and [measurements](measurements.jsonl).
