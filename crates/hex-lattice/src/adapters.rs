@@ -135,6 +135,19 @@ impl NativeParameterAutomation for OffsetParameterValues<'_> {
         }
         false
     }
+    fn fill_values(
+        &self,
+        id: hex_lattice_contract::ParameterId,
+        output: &mut [Option<hex_lattice_contract::ParameterValue>],
+    ) -> Result<(), DeviceContractError> {
+        if self.offset == 0 {
+            return self.values.fill_values(id, output);
+        }
+        for (offset, slot) in output.iter_mut().enumerate() {
+            *slot = self.value_at(id, offset);
+        }
+        Ok(())
+    }
     fn constant_block_values(
         &self,
         frames: usize,
@@ -149,6 +162,29 @@ impl NativeParameterAutomation for OffsetParameterValues<'_> {
         match self.offset.checked_add(frames) {
             Some(total) => self.values.constant_block_values(total, output),
             None => Ok(false),
+        }
+    }
+    fn classify_block_lanes(
+        &self,
+        frames: usize,
+        output: &mut [Option<hex_lattice_contract::ParameterValue>],
+        is_constant: &mut [bool],
+    ) -> Result<(), DeviceContractError> {
+        if self.offset == 0 {
+            return self
+                .values
+                .classify_block_lanes(frames, output, is_constant);
+        }
+        let len = self.values.parameter_ids().len();
+        if output.len() != len || is_constant.len() != len {
+            return Err(DeviceContractError::InvalidParameterValue);
+        }
+        match self.offset.checked_add(frames) {
+            Some(total) => self.values.classify_block_lanes(total, output, is_constant),
+            None => {
+                is_constant.fill(false);
+                Ok(())
+            }
         }
     }
     fn values_at(
@@ -333,6 +369,19 @@ impl NativeParameterAutomation for OffsetAutomation<'_> {
         }
         false
     }
+    fn fill_values(
+        &self,
+        id: hex_lattice_contract::ParameterId,
+        output: &mut [Option<hex_lattice_contract::ParameterValue>],
+    ) -> Result<(), DeviceContractError> {
+        if self.offset == 0 {
+            return self.values.fill_values(id, output);
+        }
+        for (offset, slot) in output.iter_mut().enumerate() {
+            *slot = self.value_at(id, offset);
+        }
+        Ok(())
+    }
     fn constant_block_values(
         &self,
         frames: usize,
@@ -347,6 +396,29 @@ impl NativeParameterAutomation for OffsetAutomation<'_> {
         match self.offset.checked_add(frames) {
             Some(total) => self.values.constant_block_values(total, output),
             None => Ok(false),
+        }
+    }
+    fn classify_block_lanes(
+        &self,
+        frames: usize,
+        output: &mut [Option<hex_lattice_contract::ParameterValue>],
+        is_constant: &mut [bool],
+    ) -> Result<(), DeviceContractError> {
+        if self.offset == 0 {
+            return self
+                .values
+                .classify_block_lanes(frames, output, is_constant);
+        }
+        let len = self.values.parameter_ids().len();
+        if output.len() != len || is_constant.len() != len {
+            return Err(DeviceContractError::InvalidParameterValue);
+        }
+        match self.offset.checked_add(frames) {
+            Some(total) => self.values.classify_block_lanes(total, output, is_constant),
+            None => {
+                is_constant.fill(false);
+                Ok(())
+            }
         }
     }
     fn values_at(

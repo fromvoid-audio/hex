@@ -233,3 +233,130 @@ fn wrap_unit_phase_and_normalize_degrees_match_rem_euclid_bit_for_bit() {
         );
     }
 }
+
+#[test]
+fn single_varying_lane_with_constant_siblings_matches_per_sample_bit_for_bit() {
+    struct MultiLane {
+        ids: [ParameterId; 4],
+        amount_curve: Vec<Option<f32>>,
+        offset: usize,
+        expose_constancy: bool,
+    }
+    impl NativeParameterAutomation for MultiLane {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &self.ids
+        }
+        fn value_at(&self, parameter: ParameterId, offset: usize) -> Option<ParameterValue> {
+            let idx = self.offset + offset;
+            match parameter {
+                p if p == parameter::AMOUNT => self
+                    .amount_curve
+                    .get(idx)
+                    .copied()
+                    .flatten()
+                    .map(ParameterValue::Float),
+                p if p == parameter::RATE => Some(ParameterValue::Float(1.5)),
+                p if p == parameter::RIGHT_PHASE => Some(ParameterValue::Float(180.0)),
+                p if p == parameter::WAVEFORM => Some(ParameterValue::Choice(0)),
+                _ => None,
+            }
+        }
+        fn classify_block_lanes(
+            &self,
+            _frames: usize,
+            output: &mut [Option<ParameterValue>],
+            is_constant: &mut [bool],
+        ) -> Result<(), DeviceContractError> {
+            if !self.expose_constancy {
+                is_constant.fill(false);
+                return Ok(());
+            }
+            output[0] = None;
+            is_constant[0] = false;
+            output[1] = Some(ParameterValue::Float(1.5));
+            is_constant[1] = true;
+            output[2] = Some(ParameterValue::Float(180.0));
+            is_constant[2] = true;
+            output[3] = Some(ParameterValue::Choice(0));
+            is_constant[3] = true;
+            Ok(())
+        }
+    }
+
+    let base = AUTO_PAN_DEFINITION.default_state().unwrap();
+    let ids = [
+        parameter::AMOUNT,
+        parameter::RATE,
+        parameter::RIGHT_PHASE,
+        parameter::WAVEFORM,
+    ];
+    let prepared = factory(&base, &ids);
+    let mut curve = Vec::with_capacity(96);
+    for i in 0..96 {
+        if (40..50).contains(&i) {
+            curve.push(None);
+        } else {
+            curve.push(Some((i as f32 / 95.0).clamp(0.0, 1.0)));
+        }
+    }
+
+    let mut fast = prepared.create_runtime();
+    let mut oracle = prepared.create_runtime();
+    let mut fast_frames = [[0.75_f32, -0.5_f32]; 96];
+    let mut oracle_frames = fast_frames;
+
+    let fast_vals = MultiLane {
+        ids,
+        amount_curve: curve.clone(),
+        offset: 0,
+        expose_constancy: true,
+    };
+    fast.process_block_with_automation(&mut fast_frames, None, &fast_vals, &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+
+    for i in 0..96 {
+        let step_vals = MultiLane {
+            ids,
+            amount_curve: curve.clone(),
+            offset: i,
+            expose_constancy: false,
+        };
+        oracle
+            .process_block_with_automation(
+                &mut oracle_frames[i..=i],
+                None,
+                &step_vals,
+                &EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+    }
+
+    for i in 0..96 {
+        assert_eq!(
+            fast_frames[i][0].to_bits(),
+            oracle_frames[i][0].to_bits(),
+            "frame {i} left mismatch"
+        );
+        assert_eq!(
+            fast_frames[i][1].to_bits(),
+            oracle_frames[i][1].to_bits(),
+            "frame {i} right mismatch"
+        );
+    }
+
+    // Mid-block invalid value rejects atomically after processing valid prefix.
+    let mut bad_curve = curve;
+    bad_curve[17] = Some(f32::NAN);
+    let bad_vals = MultiLane {
+        ids,
+        amount_curve: bad_curve,
+        offset: 0,
+        expose_constancy: true,
+    };
+    let mut bad_rt = prepared.create_runtime();
+    let mut buf = [[0.75_f32, -0.5_f32]; 32];
+    assert_eq!(
+        bad_rt.process_block_with_automation(&mut buf, None, &bad_vals, &EMPTY_DEVICE_RESOURCES),
+        Err(DeviceContractError::InvalidParameterValue)
+    );
+}

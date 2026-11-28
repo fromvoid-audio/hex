@@ -234,16 +234,23 @@ pub(crate) struct Resolved<const N: usize> {
     present: [u64; PRESENCE_WORDS],
     len: usize,
     constant_block: bool,
-    single_lane_id: Option<ParameterId>,
+    single_varying_lane: Option<(usize, ParameterId)>,
 }
 impl<const N: usize> Resolved<N> {
     #[inline]
     pub fn is_constant_block(&self) -> bool {
         self.constant_block
     }
+    /// Returns `Some((slot_index, parameter_id))` when every lane other than
+    /// `slot_index` is provably constant across the block (with its constant
+    /// value already staged in `sampled`) and only `slot_index` may vary.
     #[inline]
-    pub fn single_lane_id(&self) -> Option<ParameterId> {
-        self.single_lane_id
+    pub fn single_varying_lane(&self) -> Option<(usize, ParameterId)> {
+        self.single_varying_lane
+    }
+    #[inline]
+    pub fn slot_binding_index(&self, slot_index: usize) -> usize {
+        self.slots[slot_index].index
     }
 }
 /// A derived configuration may refuse before this staged value/cache is
@@ -340,7 +347,7 @@ impl<C: Copy + PartialEq, const N: usize> Controls<C, N> {
             present: [0; PRESENCE_WORDS],
             len: ids.len(),
             constant_block: false,
-            single_lane_id: (ids.len() == 1).then(|| ids[0]),
+            single_varying_lane: None,
         };
         for (slot, &id) in resolved.slots.iter_mut().zip(ids) {
             let index = bindings
@@ -364,8 +371,8 @@ impl<C: Copy + PartialEq, const N: usize> Controls<C, N> {
         }
         Ok(resolved)
     }
-    /// Resolve admitted lanes for a `frames`-length block and probe once whether
-    /// every lane is provably constant across `0..frames`.
+    /// Resolve admitted lanes for a `frames`-length block and classify per-lane
+    /// constancy once across `0..frames`.
     pub fn resolve_block(
         &self,
         bindings: &[Binding<C>; N],
@@ -373,10 +380,27 @@ impl<C: Copy + PartialEq, const N: usize> Controls<C, N> {
         frames: usize,
     ) -> Result<Resolved<N>, Error> {
         let mut resolved = self.resolve(bindings, values)?;
-        if frames > 0
-            && values.constant_block_values(frames, &mut resolved.sampled[..resolved.len])?
-        {
-            resolved.constant_block = true;
+        if frames > 0 {
+            let mut is_constant = [false; N];
+            values.classify_block_lanes(
+                frames,
+                &mut resolved.sampled[..resolved.len],
+                &mut is_constant[..resolved.len],
+            )?;
+            let mut varying_count = 0usize;
+            let mut varying_slot = 0usize;
+            for (slot_idx, &constant) in is_constant[..resolved.len].iter().enumerate() {
+                if !constant {
+                    varying_count += 1;
+                    varying_slot = slot_idx;
+                }
+            }
+            if varying_count == 0 {
+                resolved.constant_block = true;
+            } else if varying_count == 1 {
+                resolved.single_varying_lane =
+                    Some((varying_slot, values.parameter_ids()[varying_slot]));
+            }
         }
         Ok(resolved)
     }
@@ -397,18 +421,72 @@ impl<C: Copy + PartialEq, const N: usize> Controls<C, N> {
         }
         self.sample_evaluated(bindings, resolved)
     }
-    /// Evaluate a single prefilled lane value (`resolved.single_lane_id().is_some()`),
-    /// matching [`Self::sample`] identically without per-sample virtual calls.
+    /// Evaluate a block where only `varying_slot` varies and all other slots
+    /// already hold their block-constant values in `resolved.sampled`.
     #[inline]
-    pub fn sample_single<'a>(
+    pub fn sample_single_varying<'a>(
         &self,
         bindings: &[Binding<C>; N],
         resolved: &'a mut Resolved<N>,
+        varying_slot: usize,
         value: Option<ParameterValue>,
     ) -> Result<Option<Pending<'a, C, N>>, Error> {
-        debug_assert_eq!(resolved.len, 1);
-        resolved.sampled[0] = value;
+        debug_assert!(varying_slot < resolved.len);
+        resolved.sampled[varying_slot] = value;
         self.sample_evaluated(bindings, resolved)
+    }
+    /// Fast in-place update for subsequent samples (`offset > 0`) of a block
+    /// where `self.initialized` is true (offset 0 has already installed all
+    /// constant lanes and removed any absent lanes) and only `varying_slot` may
+    /// change. Returns `Ok(Some(binding_index))` when the single parameter
+    /// changed, `Ok(None)` when unchanged, or `Err` without mutating state.
+    #[inline]
+    pub fn update_initialized_single_varying(
+        &mut self,
+        bindings: &[Binding<C>; N],
+        resolved: &mut Resolved<N>,
+        varying_slot: usize,
+        value: Option<ParameterValue>,
+    ) -> Result<Option<usize>, Error> {
+        debug_assert!(self.initialized);
+        debug_assert!(varying_slot < resolved.len);
+        let slot = resolved.slots[varying_slot];
+        let prev = self.last[slot.index];
+        if value == prev {
+            return Ok(None);
+        }
+        resolved.sampled[varying_slot] = value;
+        if let (Some(v), Some(_)) = (value, prev) {
+            let binding = &bindings[slot.index];
+            match (&binding.access, v) {
+                (Access::Float { write, .. }, ParameterValue::Float(f)) => {
+                    if binding.semantics.access == ParameterAccess::ReadOnly {
+                        return Err(Error::InvalidParameterValue);
+                    }
+                    binding.descriptor.validate(v)?;
+                    write(&mut self.effective, f);
+                }
+                (Access::Bool { write, .. }, ParameterValue::Bool(b)) => {
+                    if binding.semantics.access == ParameterAccess::ReadOnly {
+                        return Err(Error::InvalidParameterValue);
+                    }
+                    binding.descriptor.validate(v)?;
+                    write(&mut self.effective, b);
+                }
+                _ => {
+                    let mut effective = self.effective;
+                    binding.write(&mut effective, v)?;
+                    self.effective = effective;
+                }
+            }
+            self.last[slot.index] = Some(v);
+            return Ok(Some(slot.index));
+        }
+        if let Some(next) = self.sample_evaluated(bindings, resolved)? {
+            self.install(next);
+            return Ok(Some(slot.index));
+        }
+        Ok(None)
     }
     #[inline]
     fn sample_evaluated<'a>(
@@ -887,7 +965,7 @@ mod tests {
         // Only the scalar oracle called `values_at`; fast path made zero `values_at` calls.
         assert_eq!(input.values_at_calls.load(Ordering::Relaxed), 64);
 
-        // Single-lane prefilled sampling matches scalar sampling across changing values.
+        // Single-varying-lane prefilled sampling matches scalar sampling across changing values.
         let single_input = Values {
             ids: vec![ParameterId::from_static(1)],
             values: vec![Some(ParameterValue::Float(4.0))],
@@ -895,26 +973,55 @@ mod tests {
         let mut single_fast = Controls::new(Pair { a: 1.0, b: 2.0 }, [true, true]);
         let mut single_map = single_fast.resolve_block(&TABLE, &single_input, 4).unwrap();
         assert_eq!(
-            single_map.single_lane_id(),
-            Some(ParameterId::from_static(1))
+            single_map.single_varying_lane(),
+            Some((0, ParameterId::from_static(1)))
         );
         let pending = single_fast
-            .sample_single(&TABLE, &mut single_map, Some(ParameterValue::Float(4.0)))
+            .sample_single_varying(&TABLE, &mut single_map, 0, Some(ParameterValue::Float(4.0)))
             .unwrap()
             .unwrap();
         single_fast.install(pending);
         assert_eq!(single_fast.effective(), Pair { a: 4.0, b: 2.0 });
+        assert_eq!(
+            single_fast
+                .update_initialized_single_varying(
+                    &TABLE,
+                    &mut single_map,
+                    0,
+                    Some(ParameterValue::Float(4.0)),
+                )
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            single_fast
+                .update_initialized_single_varying(
+                    &TABLE,
+                    &mut single_map,
+                    0,
+                    Some(ParameterValue::Float(6.5)),
+                )
+                .unwrap(),
+            Some(0)
+        );
+        assert_eq!(single_fast.effective(), Pair { a: 6.5, b: 2.0 });
         assert!(
             single_fast
-                .sample_single(&TABLE, &mut single_map, Some(ParameterValue::Float(4.0)))
-                .unwrap()
-                .is_none()
+                .update_initialized_single_varying(
+                    &TABLE,
+                    &mut single_map,
+                    0,
+                    Some(ParameterValue::Float(f32::NAN)),
+                )
+                .is_err()
         );
-        let removed = single_fast
-            .sample_single(&TABLE, &mut single_map, None)
-            .unwrap()
-            .unwrap();
-        single_fast.install(removed);
+        assert_eq!(single_fast.effective(), Pair { a: 6.5, b: 2.0 });
+        assert_eq!(
+            single_fast
+                .update_initialized_single_varying(&TABLE, &mut single_map, 0, None)
+                .unwrap(),
+            Some(0)
+        );
         assert_eq!(single_fast.effective(), Pair { a: 1.0, b: 2.0 });
     }
 }

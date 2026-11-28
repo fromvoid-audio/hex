@@ -145,6 +145,7 @@ impl AutoPanDspState {
             invert_mix,
             mod_mix,
             waveform_weights,
+            active_ramps,
             targets,
         } = self;
         let _: (&u32, &u32, &f64, &u64) = (sample_rate, ramp_frames, phase_cycles, cycle_count);
@@ -164,7 +165,8 @@ impl AutoPanDspState {
         let _: (
             &hex_dsp::LinearRamp,
             &[hex_dsp::LinearRamp; Waveform::COUNT],
-        ) = (mod_mix, waveform_weights);
+            &u32,
+        ) = (mod_mix, waveform_weights, active_ramps);
         targets.check_inline();
     }
 }
@@ -199,6 +201,10 @@ impl AutoPanRuntime {
                 self.dsp.retarget(targets);
                 self.controls.install(next);
             }
+            if self.dsp.can_use_hz_phase_fast_path() {
+                self.dsp.process_hz_phase_block(frames, bypassed);
+                return Ok(());
+            }
             let sync = self.dsp.targets.rate_mode == RateMode::Sync;
             for (offset, frame) in frames.iter_mut().enumerate() {
                 let original = *frame;
@@ -214,20 +220,118 @@ impl AutoPanRuntime {
             }
             return Ok(());
         }
-        if let Some(lane_id) = resolved.single_lane_id()
+        if let Some((varying_slot, varying_id)) = resolved.single_varying_lane()
             && frames.len() <= 256
         {
             let mut lane_values = [None; 256];
-            values.fill_values(lane_id, &mut lane_values[..frames.len()])?;
-            for (offset, frame) in frames.iter_mut().enumerate() {
-                if let Some(next) =
-                    self.controls
-                        .sample_single(&BINDINGS, &mut resolved, lane_values[offset])?
-                {
-                    let targets = AutoPanTargets::from(next.effective());
-                    // No fallible DSP derivation follows validated typed values.
-                    self.dsp.retarget(targets);
-                    self.controls.install(next);
+            values.fill_values(varying_id, &mut lane_values[..frames.len()])?;
+            // Sample offset 0 through the full multi-lane path so all constant lanes,
+            // removed lanes, and initial control installation happen atomically.
+            if let Some(next) = self.controls.sample_single_varying(
+                &BINDINGS,
+                &mut resolved,
+                varying_slot,
+                lane_values[0],
+            )? {
+                let targets = AutoPanTargets::from(next.effective());
+                self.dsp.retarget(targets);
+                self.controls.install(next);
+            }
+            {
+                let frame = &mut frames[0];
+                let original = *frame;
+                let (tempo_bpm, beat) = if self.dsp.targets.rate_mode == RateMode::Sync {
+                    clock_timing(clock, 0)
+                } else {
+                    (FALLBACK_TEMPO_BPM, None)
+                };
+                self.dsp.process_frame(frame, tempo_bpm, beat);
+                if bypassed {
+                    *frame = original;
+                }
+            }
+            if frames.len() == 1 {
+                return Ok(());
+            }
+            let varying_binding = resolved.slot_binding_index(varying_slot);
+            if varying_binding == 0 && self.dsp.can_use_hz_phase_fast_path() {
+                let rate_hz = self.dsp.rate_hz.value();
+                let phase_step = rate_hz / f64::from(self.dsp.sample_rate);
+                let right_phase_offset = self.dsp.right_phase_degrees.value() / 360.0;
+                let waveform = self.dsp.targets.waveform;
+                let edge = rate_hz * EDGE_SECONDS;
+                let mut phase = self.dsp.phase_cycles;
+                let mut cycle = self.dsp.cycle_count;
+                let mut processed_any = false;
+                for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
+                    let update = self.controls.update_initialized_single_varying(
+                        &BINDINGS,
+                        &mut resolved,
+                        varying_slot,
+                        lane_values[offset],
+                    );
+                    match update {
+                        Ok(Some(_)) => {
+                            self.dsp
+                                .retarget_amount(f64::from(self.controls.effective_ref().amount));
+                        }
+                        Ok(None) => {}
+                        Err(err) => {
+                            self.dsp.phase_cycles = phase;
+                            self.dsp.cycle_count = cycle;
+                            if processed_any {
+                                self.dsp.sync_right_phase_from_left(right_phase_offset);
+                            }
+                            return Err(err);
+                        }
+                    }
+                    let left = f64::from(frame[0]);
+                    let right = f64::from(frame[1]);
+                    if !left.is_finite() || !right.is_finite() {
+                        continue;
+                    }
+                    processed_any = true;
+                    let amount = advance_masked_ramp(
+                        &mut self.dsp.amount,
+                        &mut self.dsp.active_ramps,
+                        RAMP_AMOUNT,
+                    );
+                    if !bypassed && amount != 0.0 && (frame[0].to_bits() | frame[1].to_bits()) != 0
+                    {
+                        let left_lfo = waveform.lfo_with_edge(phase, cycle, edge);
+                        let (right_phase, right_carry) =
+                            wrap_unit_phase(phase + right_phase_offset);
+                        let right_lfo = waveform.lfo_with_edge(
+                            right_phase,
+                            cycle.wrapping_add(right_carry as u64),
+                            edge,
+                        );
+                        let base_gain = 1.0 - amount;
+                        frame[0] = (left * (base_gain + amount * left_lfo)) as f32;
+                        frame[1] = (right * (base_gain + amount * right_lfo)) as f32;
+                    }
+                    let (next_phase, left_carry) = wrap_unit_phase(phase + phase_step);
+                    if left_carry > 0 {
+                        cycle = cycle.wrapping_add(left_carry as u64);
+                    }
+                    phase = next_phase;
+                }
+                self.dsp.phase_cycles = phase;
+                self.dsp.cycle_count = cycle;
+                if processed_any {
+                    self.dsp.sync_right_phase_from_left(right_phase_offset);
+                }
+                return Ok(());
+            }
+            for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
+                if let Some(binding_index) = self.controls.update_initialized_single_varying(
+                    &BINDINGS,
+                    &mut resolved,
+                    varying_slot,
+                    lane_values[offset],
+                )? {
+                    self.dsp
+                        .retarget_single_binding(binding_index, self.controls.effective_ref());
                 }
                 let original = *frame;
                 let (tempo_bpm, beat) = if self.dsp.targets.rate_mode == RateMode::Sync {
