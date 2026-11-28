@@ -588,8 +588,17 @@ impl Plugins {
                 }
                 continue;
             }
+            let playing = control
+                .status
+                .playing
+                .load(std::sync::atomic::Ordering::Acquire);
             if changed_state
-                && !destination.is_instrument()
+                && allows_sequenced_candidate_reuse(
+                    destination.is_instrument(),
+                    playing,
+                    input.plugin_device_bypassed(device),
+                    authored.is_some(),
+                )
                 && input.preparing_edit()
                 && let Some(gesture) = self.parameter_gesture.as_ref()
                 && gesture.sequenced_candidate_source(
@@ -1079,6 +1088,12 @@ pub(super) fn poll_control(control: &mut PublicationControl) {
     // native ACK, timeout-based acceptance or an audio callback wait.
     std::thread::sleep(std::time::Duration::from_millis(5));
 }
+pub(super) fn poll_control_fast(control: &mut PublicationControl) {
+    poll_control_nonblocking(control);
+    // Finer control-worker polling cadence for interactive VST3 parameter gestures.
+    // This is not a paint delay, native ACK, timeout-based acceptance or an audio callback wait.
+    std::thread::sleep(std::time::Duration::from_millis(1));
+}
 pub(super) fn source_metadata(
     control: &mut PublicationControl,
     binding: Binding,
@@ -1266,9 +1281,65 @@ pub(super) const fn allows_approved_captured_state_reuse(
         || (unchanged_in_predecessor && source_accepted)
 }
 
+/// Sequenced parameter continuations reuse the existing worker for effects and
+/// for stopped, enabled, unlaned instruments whose idle-flushed capture already
+/// matches the live worker state.
+pub(super) const fn allows_sequenced_candidate_reuse(
+    is_instrument: bool,
+    playing: bool,
+    bypassed: Option<bool>,
+    has_authored: bool,
+) -> bool {
+    !is_instrument || (!playing && matches!(bypassed, Some(false)) && !has_authored)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sequenced_candidate_reuse_allows_effects_and_stopped_enabled_unlaned_instruments() {
+        // Effects retain existing sequenced continuation eligibility regardless of transport/lanes.
+        assert!(allows_sequenced_candidate_reuse(
+            false,
+            false,
+            Some(false),
+            false
+        ));
+        assert!(allows_sequenced_candidate_reuse(
+            false,
+            true,
+            Some(false),
+            true
+        ));
+        // Stopped, enabled, unlaned instruments reuse their existing worker instead of cold spawning.
+        assert!(allows_sequenced_candidate_reuse(
+            true,
+            false,
+            Some(false),
+            false
+        ));
+        // Playing, bypassed, missing, or authored-lane instruments remain excluded.
+        assert!(!allows_sequenced_candidate_reuse(
+            true,
+            true,
+            Some(false),
+            false
+        ));
+        assert!(!allows_sequenced_candidate_reuse(
+            true,
+            false,
+            Some(true),
+            false
+        ));
+        assert!(!allows_sequenced_candidate_reuse(true, false, None, false));
+        assert!(!allows_sequenced_candidate_reuse(
+            true,
+            false,
+            Some(false),
+            true
+        ));
+    }
 
     #[test]
     fn approved_captured_state_reuse_keeps_unchanged_effects_and_blocks_changed_or_unaccepted() {

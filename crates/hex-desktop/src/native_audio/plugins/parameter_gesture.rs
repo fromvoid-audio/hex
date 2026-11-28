@@ -110,7 +110,7 @@ fn admit<T>(
                 | "native controller mailbox is busy"
                 | "native controller query is already pending"
                 | "native source is busy",
-            ) if Instant::now() < deadline => edits::poll_control(control),
+            ) if Instant::now() < deadline => edits::poll_control_fast(control),
             Err(reason) if source_gone(reason) => return Err(lost()),
             result => return result.map_err(refused),
         }
@@ -442,6 +442,11 @@ impl Plugins {
                 // moving authored envelope changed it beneath that list.
                 origin.initial = current_value;
             }
+            // Begin has already verified that the live worker matches
+            // `input.canonical_state()` (either original prepared state or an
+            // approved sequenced capture), so non-live gestures can seed
+            // `before` directly without a redundant live `getState()` round-trip.
+            let before = live.is_none().then(|| input.canonical_state().clone());
             let mut gesture = Gesture {
                 key: snapshot.key,
                 origin,
@@ -457,7 +462,7 @@ impl Plugins {
                 last_input: None,
                 last_input_idle: false,
                 sequenced_capture: None,
-                before: None,
+                before,
                 commit: None,
                 next_program: None,
                 commit_accepted: false,
@@ -678,7 +683,7 @@ impl Gesture {
                     "native preparation is busy"
                     | "native source is busy"
                     | "native capture mailbox is busy",
-                ) if Instant::now() < deadline => edits::poll_control(control),
+                ) if Instant::now() < deadline => edits::poll_control_fast(control),
                 Err(reason) => return Err(reason.to_owned()),
             }
         }
@@ -782,7 +787,21 @@ impl Gesture {
                 .before
                 .clone()
                 .ok_or_else(|| refused("vst3 has no original capture"))?;
-            let after = self.capture_after_input(control)?;
+            let capture_started = Instant::now();
+            let after_result = self.capture_after_input(control);
+            if let Some(log) = diagnostics {
+                let _ = log.record_typed(
+                    hex_diagnostics::Level::Debug,
+                    hex_diagnostics::Category::Audio,
+                    &format!(
+                        "vst3_gesture v=1 kind=capture_after_input idle={} ok={} elapsed_us={}",
+                        self.last_input_idle,
+                        after_result.is_ok(),
+                        capture_started.elapsed().as_micros(),
+                    ),
+                );
+            }
+            let after = after_result?;
             self.commit = Some((context, snapshot.sequence));
             return Ok(Prepared::Captured(Box::new(PluginParameterCapture {
                 before,
@@ -791,7 +810,7 @@ impl Gesture {
         }
         if value != self.last {
             if self.live.is_none() && self.before.is_none() {
-                self.before = Some(self.capture(control)?);
+                self.before = Some(input.canonical_state().clone());
             }
             let actual = self.sdk_value(value);
             let source = if input.requires_delivery_confirmation() {
@@ -989,7 +1008,7 @@ impl Gesture {
                 }
                 return Err(refused("vst3 parameter input is still pending"));
             }
-            edits::poll_control(control);
+            edits::poll_control_fast(control);
         }
     }
 
@@ -1111,7 +1130,7 @@ impl Gesture {
             if Instant::now() >= deadline {
                 return Err(refused("vst3 state capture is still settling"));
             }
-            edits::poll_control(control);
+            edits::poll_control_fast(control);
         }
     }
 }
@@ -1163,7 +1182,7 @@ fn validate_current_parameter(
     let page = loop {
         match control.poll_native_source_controller_query_on_control(binding, &token) {
             Ok(NativeWorkerControllerProgress::Pending) | Err("native preparation is busy") => {
-                edits::poll_control(control)
+                edits::poll_control_fast(control)
             }
             Ok(NativeWorkerControllerProgress::Page(page)) => break page,
             _ => {
