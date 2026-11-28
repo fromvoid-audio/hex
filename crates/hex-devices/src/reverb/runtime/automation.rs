@@ -546,6 +546,7 @@ impl ReverbRuntime {
         if !self.open {
             self.begin_block();
         }
+        self.block_touched_controls = true;
         let mut resolved =
             self.speculative
                 .automation_controls
@@ -665,6 +666,7 @@ impl ReverbRuntime {
                     output.decay.unwrap_or(self.settings.get(p::DECAY)),
                 );
                 self.speculative.automated_values = output;
+                self.speculative.automation_dirty = true;
             }
             let dry = *frame;
             self.frame_outputs(frame, self.speculative.automated_values);

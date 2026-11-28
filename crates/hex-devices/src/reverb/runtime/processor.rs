@@ -20,6 +20,7 @@ pub(super) struct ReverbState {
     pub(super) parameters: [Ramp; PARAMETER_COUNT],
     pub(super) coefficients: [Ramp; COEFFICIENTS],
     pub(super) tank_ramp_remaining: u32,
+    pub(super) automation_dirty: bool,
     pub(super) silence_limit: u64,
     pub(super) silent_frames: u64,
     pub(super) active: bool,
@@ -44,6 +45,7 @@ impl ReverbState {
             parameters,
             coefficients,
             tank_ramp_remaining,
+            automation_dirty,
             silence_limit,
             silent_frames,
             active,
@@ -66,6 +68,7 @@ impl ReverbState {
         inline(parameters);
         inline(coefficients);
         inline(tank_ramp_remaining);
+        inline(automation_dirty);
         inline(silence_limit);
         inline(silent_frames);
         inline(active);
@@ -115,11 +118,27 @@ impl ReverbState {
         self.silent_frames = 0;
         self.active = false;
     }
+    #[inline]
+    pub(super) fn copy_scalars_from(&mut self, other: &Self) {
+        self.silent_frames = other.silent_frames;
+        self.active = other.active;
+        self.input_low = other.input_low;
+        self.input_high = other.input_high;
+        self.feedback_low = other.feedback_low;
+        self.feedback_high = other.feedback_high;
+        self.phase = other.phase;
+        self.sum = other.sum;
+        self.previous = other.previous;
+        self.next = other.next;
+        self.spin_phase = other.spin_phase;
+        self.chorus_phase = other.chorus_phase;
+    }
     pub(super) fn reset(&mut self, rate: u32, settings: Settings) {
         self.automation_controls.reset();
         self.automated_values = AutomatedValues::default();
         self.scatter_cache = ScatterCache::default();
         self.feedback_cache = FeedbackCache::default();
+        self.automation_dirty = false;
         self.silence_limit = silence_deadline_frames(rate, settings.get(p::DECAY));
         self.clear_scalars();
         for v in &mut self.parameters {
@@ -141,6 +160,7 @@ pub struct ReverbRuntime {
     pub(super) primary: ReverbState,
     pub(super) speculative: ReverbState,
     pub(super) tail_controls_frozen: bool,
+    pub(super) block_touched_controls: bool,
     pub(super) open: bool,
     pub(super) inputs: [RingPair; 2],
     pub(super) lines: [RingPair; 8],
@@ -161,6 +181,7 @@ impl ReverbRuntime {
             primary,
             speculative,
             tail_controls_frozen,
+            block_touched_controls,
             open,
             inputs,
             lines,
@@ -175,6 +196,7 @@ impl ReverbRuntime {
         primary.check_inline();
         speculative.check_inline();
         inline(tail_controls_frozen);
+        inline(block_touched_controls);
         inline(open);
         let mut committed_heap_bytes = [0; RUNTIME_HEAP_ALLOCATIONS];
         let mut scratch_heap_bytes = [0; RUNTIME_HEAP_ALLOCATIONS];
@@ -247,6 +269,7 @@ impl ReverbRuntime {
         self.primary.automated_values = old.automated_values;
         self.primary.scatter_cache = old.scatter_cache;
         self.primary.feedback_cache = old.feedback_cache;
+        self.primary.automation_dirty = old.automation_dirty;
         if self.primary.automation_controls.admitted(0) {
             self.primary.silence_limit = silence_deadline_frames(
                 self.rate,
@@ -296,6 +319,7 @@ impl ReverbRuntime {
             old.silent_frames
         };
         self.speculative = self.primary;
+        self.block_touched_controls = false;
         self.open = false;
     }
     pub(super) fn clear_speculative(&mut self) {
@@ -303,6 +327,142 @@ impl ReverbRuntime {
             ring.clear();
         }
         self.speculative.clear_scalars();
+    }
+    /// Specialized tank tick for settled canonical parameters without automation
+    /// overrides. Uses precomputed `TankDesign` geometry, pre-clamped static
+    /// delays, and an 8-wide feedback shelf pass; bit-identical to `tank`.
+    /// When `DEFER_DIRTY` is true (requires `MATURE = true`), skips per-sample
+    /// ring dirty-length accounting so the block loop updates it once per block.
+    #[inline]
+    pub(super) fn tank_settled<const MATURE: bool, const DEFER_DIRTY: bool>(
+        &mut self,
+        input: StereoFrame,
+    ) {
+        let tank = self.settled_tank;
+        let s = &mut self.speculative;
+        let [high_filter, low_filter] = tank.filters;
+        let mut late_input = [0.0_f32; 2];
+        let mut early = [0.0_f32; 2];
+        let spin_scale = tank.spin_scale;
+        let spin_sc = (spin_scale != 0.0).then(|| (std::f32::consts::TAU * s.spin_phase).sin_cos());
+        let predelay = tank.predelay;
+        for c in 0..2 {
+            let mut x = input[c] * tank.excitation;
+            let high = high_filter.apply(&mut s.input_low[c], x, true);
+            x += (high - x) * tank.lo_cut;
+            let low = low_filter.apply(&mut s.input_high[c], x, false);
+            x += (low - x) * tank.hi_cut;
+            if DEFER_DIRTY {
+                self.inputs[c].push_mature_uncleared(x);
+            } else {
+                self.inputs[c].push(x);
+            }
+            late_input[c] = self.inputs[c]
+                .read_precomputed::<MATURE>(tank.late_delay_whole, tank.late_delay_frac);
+            let mut early_sum = 0.0_f32;
+            if let Some((si_raw, co_raw)) = spin_sc {
+                let (si, co) = if c == 0 {
+                    (si_raw, co_raw)
+                } else {
+                    (co_raw, -si_raw)
+                };
+                for (i, &(tap_sin, tap_cos)) in SPIN_TAP_SIN_COS.iter().enumerate() {
+                    let spin = (si * tap_cos + co * tap_sin) * spin_scale;
+                    let delay = predelay + (tank.early_base[i] + spin).max(0.0) + 1.0;
+                    early_sum += self.inputs[c].read::<MATURE>(delay) * tank.early_weight_signed[i];
+                }
+            } else {
+                for i in 0..8 {
+                    let delay = predelay + tank.early_base[i].max(0.0) + 1.0;
+                    early_sum += self.inputs[c].read::<MATURE>(delay) * tank.early_weight_signed[i];
+                }
+            }
+            early[c] = early_sum;
+            late_input[c] += early_sum * 0.25;
+        }
+        let depth = tank.chorus_depth;
+        let delayed: [f32; 8] = if depth != 0.0 {
+            let (si, co) = (std::f32::consts::TAU * s.chorus_phase).sin_cos();
+            std::array::from_fn(|i| {
+                let (tap_sin, tap_cos) = CHORUS_TAP_SIN_COS[i];
+                let modulation = (si * tap_cos + co * tap_sin) * depth;
+                self.lines[i].read::<MATURE>(tank.line_base[i] + modulation)
+            })
+        } else {
+            std::array::from_fn(|i| self.lines[i].read::<MATURE>(tank.line_base[i]))
+        };
+        let feedback = scatter(delayed, tank.rotations);
+        let exc = [
+            (late_input[0] + late_input[1]) * 0.25,
+            (-late_input[0] + late_input[1]) * 0.25,
+            (late_input[0] - late_input[1]) * 0.25,
+            (-late_input[0] - late_input[1]) * 0.25,
+        ];
+        let mut line_inputs = [0.0_f32; 8];
+        for i in 0..8 {
+            let sample = feedback[i];
+            let low_state =
+                clean(tank.lo_alpha * s.feedback_low[i] + tank.one_minus_lo_alpha * sample);
+            s.feedback_low[i] = low_state;
+            let low_shaped = sample * tank.fb_mid[i] + low_state * tank.fb_low_minus_mid[i];
+            let high_state =
+                clean(tank.hi_alpha * s.feedback_high[i] + tank.one_minus_hi_alpha * low_shaped);
+            s.feedback_high[i] = high_state;
+            let shaped =
+                (high_state + (low_shaped - high_state) * tank.fb_high_ratio[i]) * tank.fb_norm[i];
+            line_inputs[i] = shaped + exc[i & 3];
+        }
+        for (line, sample) in self.lines.iter_mut().zip(line_inputs) {
+            if DEFER_DIRTY {
+                line.push_mature_uncleared(sample);
+            } else {
+                line.push(sample);
+            }
+        }
+        s.previous = s.next;
+        let a = tank.allpass_a;
+        let diffuse_l =
+            (delayed[0] + delayed[1] - delayed[2] - delayed[3] + delayed[4] + delayed[5]
+                - delayed[6]
+                - delayed[7])
+                * 0.25;
+        let diffuse_r = (delayed[0] + delayed[1] + delayed[2] + delayed[3]
+            - delayed[4]
+            - delayed[5]
+            - delayed[6]
+            - delayed[7])
+            * 0.25;
+        let mut diffuse_ch = [diffuse_l, diffuse_r];
+        for c in 0..2 {
+            let mut diffuse = diffuse_ch[c];
+            for i in 0..2 {
+                let old = self.allpasses[c][i]
+                    .read_precomputed::<MATURE>(tank.allpass_whole[i], tank.allpass_frac[i]);
+                let out = old - a * diffuse;
+                if DEFER_DIRTY {
+                    self.allpasses[c][i].push_mature_uncleared(diffuse + a * out);
+                } else {
+                    self.allpasses[c][i].push(diffuse + a * out);
+                }
+                diffuse = out;
+            }
+            diffuse_ch[c] = early[c] * tank.reflect + diffuse * tank.diffuse;
+        }
+        let mid = (diffuse_ch[0] + diffuse_ch[1]) * 0.5;
+        let side = (diffuse_ch[0] - diffuse_ch[1]) * 0.5 * tank.stereo * 0.01;
+        s.next = [mid + side, mid - side];
+        let next_spin = s.spin_phase + tank.spin_step;
+        s.spin_phase = if next_spin >= 1.0 {
+            next_spin - 1.0
+        } else {
+            next_spin
+        };
+        let next_chorus = s.chorus_phase + tank.chorus_step;
+        s.chorus_phase = if next_chorus >= 1.0 {
+            next_chorus - 1.0
+        } else {
+            next_chorus
+        };
     }
     pub(super) fn tank<const MATURE: bool>(&mut self, input: StereoFrame, output: AutomatedValues) {
         let s = &mut self.speculative;
@@ -493,6 +653,7 @@ impl ReverbRuntime {
     }
     pub(super) fn frame_outputs(&mut self, frame: &mut StereoFrame, output: AutomatedValues) {
         if self.speculative.tank_ramp_remaining != 0 {
+            self.block_touched_controls = true;
             for ramp in &mut self.speculative.parameters {
                 ramp.advance();
             }
@@ -552,11 +713,12 @@ impl ReverbRuntime {
         if !self.open {
             self.begin_block();
         }
-        if !frames.is_empty() && !self.tail_controls_frozen {
+        if !frames.is_empty() && !self.tail_controls_frozen && self.speculative.automation_dirty {
             // This active render has no provider automation view. Discard
             // inherited delivery state without resetting the room; a later
             // tail must freeze canonical controls, and resumed identical
             // authored values must be sampled into a fresh cache.
+            self.block_touched_controls = true;
             let canonical_mode = self.settings.get(p::SMOOTH) as u32;
             if self
                 .speculative
@@ -569,6 +731,7 @@ impl ReverbRuntime {
             }
             self.speculative.automation_controls.reset();
             self.speculative.automated_values = AutomatedValues::default();
+            self.speculative.automation_dirty = false;
             self.speculative.silence_limit =
                 silence_deadline_frames(self.rate, self.settings.get(p::DECAY));
         }
@@ -586,10 +749,118 @@ impl ReverbRuntime {
             let cut = self.speculative.v(p::CUT);
             let wet = self.speculative.v(p::DRY_WET) * 0.01;
             let dry_gain = 1.0 - wet;
-            let factor_f32 = self.factor as f32;
             let can_excite = freeze * cut < 1.0;
             let can_retire = freeze == 0.0;
-            let default_output = AutomatedValues::default();
+            if self.factor == 1 {
+                if !bypassed
+                    && self.speculative.active
+                    && self.inputs[0].filled
+                    && can_excite
+                    && frames
+                        .iter()
+                        .all(|f| f[0].is_finite() && f[1].is_finite() && *f != [0.0; 2])
+                {
+                    self.speculative.silent_frames = 0;
+                    for frame in frames.iter_mut() {
+                        let input = [frame[0].clamp(-16.0, 16.0), frame[1].clamp(-16.0, 16.0)];
+                        self.tank_settled::<true, true>(input);
+                        for c in 0..2 {
+                            let room = self.speculative.previous[c]
+                                + (self.speculative.next[c] - self.speculative.previous[c]);
+                            frame[c] = (dry_gain * input[c] + wet * room).clamp(-16.0, 16.0);
+                        }
+                    }
+                    let count = frames.len();
+                    for ring in self.rings_mut() {
+                        ring.record_uncleared_writes(count);
+                    }
+                    return;
+                }
+                for frame in frames {
+                    let dry = *frame;
+                    let input = frame.map(|v| {
+                        if v.is_finite() {
+                            v.clamp(-16.0, 16.0)
+                        } else {
+                            0.0
+                        }
+                    });
+                    if input != [0.0; 2] && can_excite {
+                        self.speculative.active = true;
+                        self.speculative.silent_frames = 0;
+                    } else if self.speculative.active && can_retire {
+                        self.speculative.silent_frames += 1;
+                        if self.speculative.silent_frames >= self.speculative.silence_limit {
+                            self.clear_speculative();
+                        }
+                    }
+                    if self.speculative.active {
+                        if self.inputs[0].filled {
+                            self.tank_settled::<true, false>(input);
+                        } else {
+                            self.tank_settled::<false, false>(input);
+                        }
+                    }
+                    if bypassed {
+                        *frame = dry;
+                    } else {
+                        for c in 0..2 {
+                            let room = self.speculative.previous[c]
+                                + (self.speculative.next[c] - self.speculative.previous[c]);
+                            frame[c] = (dry_gain * input[c] + wet * room).clamp(-16.0, 16.0);
+                        }
+                    }
+                }
+                return;
+            }
+            let factor_f32 = self.factor as f32;
+            let inv_factor = if self.factor.is_power_of_two() {
+                Some(1.0 / factor_f32)
+            } else {
+                None
+            };
+            if !bypassed
+                && self.speculative.active
+                && self.inputs[0].filled
+                && can_excite
+                && frames
+                    .iter()
+                    .all(|f| f[0].is_finite() && f[1].is_finite() && *f != [0.0; 2])
+            {
+                self.speculative.silent_frames = 0;
+                let mut ticks = 0usize;
+                for frame in frames.iter_mut() {
+                    let input = [frame[0].clamp(-16.0, 16.0), frame[1].clamp(-16.0, 16.0)];
+                    self.speculative.sum[0] += input[0];
+                    self.speculative.sum[1] += input[1];
+                    self.speculative.phase += 1;
+                    if self.speculative.phase == self.factor {
+                        self.speculative.phase = 0;
+                        let averaged = match inv_factor {
+                            Some(inv) => self.speculative.sum.map(|v| v * inv),
+                            None => self.speculative.sum.map(|v| v / factor_f32),
+                        };
+                        self.tank_settled::<true, true>(averaged);
+                        self.speculative.sum = [0.0; 2];
+                        ticks += 1;
+                    }
+                    let fraction = match inv_factor {
+                        Some(inv) => (self.speculative.phase + 1) as f32 * inv,
+                        None => (self.speculative.phase + 1) as f32 / factor_f32,
+                    };
+                    for c in 0..2 {
+                        let room = self.speculative.previous[c]
+                            + fraction * (self.speculative.next[c] - self.speculative.previous[c]);
+                        frame[c] = (dry_gain * input[c] + wet * room).clamp(-16.0, 16.0);
+                    }
+                }
+                if ticks > 0 {
+                    for ring in self.rings_mut() {
+                        ring.record_uncleared_writes(ticks);
+                    }
+                }
+                return;
+            }
             for frame in frames {
                 let dry = *frame;
                 let input = frame.map(|v| {
@@ -615,11 +886,14 @@ impl ReverbRuntime {
                     self.speculative.phase += 1;
                     if self.speculative.phase == self.factor {
                         self.speculative.phase = 0;
-                        let averaged = self.speculative.sum.map(|v| v / factor_f32);
+                        let averaged = match inv_factor {
+                            Some(inv) => self.speculative.sum.map(|v| v * inv),
+                            None => self.speculative.sum.map(|v| v / factor_f32),
+                        };
                         if self.inputs[0].filled {
-                            self.tank::<true>(averaged, default_output);
+                            self.tank_settled::<true, false>(averaged);
                         } else {
-                            self.tank::<false>(averaged, default_output);
+                            self.tank_settled::<false, false>(averaged);
                         }
                         self.speculative.sum = [0.0; 2];
                     }
@@ -627,7 +901,10 @@ impl ReverbRuntime {
                 if bypassed {
                     *frame = dry;
                 } else {
-                    let fraction = (self.speculative.phase + 1) as f32 / factor_f32;
+                    let fraction = match inv_factor {
+                        Some(inv) => (self.speculative.phase + 1) as f32 * inv,
+                        None => (self.speculative.phase + 1) as f32 / factor_f32,
+                    };
                     for c in 0..2 {
                         let room = self.speculative.previous[c]
                             + fraction * (self.speculative.next[c] - self.speculative.previous[c]);
@@ -666,22 +943,33 @@ pub(super) fn scatter_rotations(amount: f32, stages: f32) -> Rotations {
         (weight != 0.0).then(|| (amount * weight * std::f32::consts::FRAC_PI_4).sin_cos())
     })
 }
-pub(super) fn scatter(mut output: [f32; 8], rotations: Rotations) -> [f32; 8] {
-    for (stage, rotation) in rotations.into_iter().enumerate() {
-        let Some((sin, cos)) = rotation else {
-            continue;
-        };
-        let stride = 1 << stage;
-        for base in (0..8).step_by(stride * 2) {
-            for offset in 0..stride {
-                let a = output[base + offset];
-                let b = output[base + offset + stride];
-                output[base + offset] = a * cos + b * sin;
-                output[base + offset + stride] = b * cos - a * sin;
-            }
+#[inline]
+pub(super) fn scatter(mut x: [f32; 8], rotations: Rotations) -> [f32; 8] {
+    if let Some((sin, cos)) = rotations[0] {
+        for base in [0, 2, 4, 6] {
+            let a = x[base];
+            let b = x[base + 1];
+            x[base] = a * cos + b * sin;
+            x[base + 1] = b * cos - a * sin;
         }
     }
-    output
+    if let Some((sin, cos)) = rotations[1] {
+        for (i, j) in [(0, 2), (1, 3), (4, 6), (5, 7)] {
+            let a = x[i];
+            let b = x[j];
+            x[i] = a * cos + b * sin;
+            x[j] = b * cos - a * sin;
+        }
+    }
+    if let Some((sin, cos)) = rotations[2] {
+        for i in 0..4 {
+            let a = x[i];
+            let b = x[i + 4];
+            x[i] = a * cos + b * sin;
+            x[i + 4] = b * cos - a * sin;
+        }
+    }
+    x
 }
 impl OwnedProcessorRuntime for ReverbRuntime {
     fn fixed_storage_pair_bytes(&self) -> Option<usize> {
@@ -691,7 +979,13 @@ impl OwnedProcessorRuntime for ReverbRuntime {
         if self.open {
             self.rollback_block();
         }
-        self.speculative = self.primary;
+        if self.primary.tank_ramp_remaining != 0 || self.primary.automation_dirty {
+            self.speculative = self.primary;
+            self.block_touched_controls = true;
+        } else {
+            self.speculative.copy_scalars_from(&self.primary);
+            self.block_touched_controls = false;
+        }
         for ring in self.rings_mut() {
             ring.begin_block();
         }
@@ -715,7 +1009,12 @@ impl OwnedProcessorRuntime for ReverbRuntime {
         for ring in self.rings_mut() {
             ring.commit();
         }
-        self.primary = self.speculative;
+        if self.block_touched_controls {
+            self.primary = self.speculative;
+            self.block_touched_controls = false;
+        } else {
+            self.primary.copy_scalars_from(&self.speculative);
+        }
         self.open = false;
     }
     fn rollback_block(&mut self) {
@@ -725,7 +1024,12 @@ impl OwnedProcessorRuntime for ReverbRuntime {
         for ring in self.rings_mut() {
             ring.rollback();
         }
-        self.speculative = self.primary;
+        if self.block_touched_controls {
+            self.speculative = self.primary;
+            self.block_touched_controls = false;
+        } else {
+            self.speculative.copy_scalars_from(&self.primary);
+        }
         self.open = false;
     }
     fn begin_output_tail(&mut self) {
@@ -773,6 +1077,7 @@ impl OwnedProcessorRuntime for ReverbRuntime {
         }
         self.primary.reset(self.rate, self.settings);
         self.speculative = self.primary;
+        self.block_touched_controls = false;
         self.open = false;
     }
     fn committed_is_quiescent(&self) -> bool {
