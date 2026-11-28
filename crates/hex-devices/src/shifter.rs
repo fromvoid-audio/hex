@@ -1244,6 +1244,30 @@ impl PreparedOwnedProcessorRuntime for PreparedShifter {
     }
 }
 
+#[inline]
+fn compute_delay_alpha(sr: f64) -> f64 {
+    1.0 - (-1.0 / (sr * 0.010)).exp()
+}
+
+#[inline]
+fn compute_env_pole(rate: u32, ms: f32) -> f64 {
+    hex_dsp::one_pole_pole(rate, f64::from(ms) * 0.001).unwrap_or(0.0)
+}
+
+#[inline]
+fn compute_tone_pole(tone_hz: f64, sr: f64) -> f64 {
+    hex_dsp::frequency_pole(tone_hz.clamp(100.0, sr * 0.45), sr).unwrap_or(0.0)
+}
+
+#[inline]
+fn compute_output_linear(output_gain_db: f64) -> f64 {
+    if output_gain_db == 0.0 {
+        1.0
+    } else {
+        10.0_f64.powf(output_gain_db / 20.0)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 struct ShifterScalar {
     controls: crate::parameter_binding::Controls<ShifterSettings, PARAM_COUNT>,
@@ -1276,6 +1300,17 @@ struct ShifterScalar {
     env_amount: LinearRamp,
     output_gain_db: LinearRamp,
     dry_wet: LinearRamp,
+    delay_alpha: f64,
+    cached_env_attack_ms: f32,
+    env_attack_pole: f64,
+    cached_env_release_ms: f32,
+    env_release_pole: f64,
+    cached_tone_hz: f64,
+    tone_pole: f64,
+    cached_output_gain_db: f64,
+    output_linear: f64,
+    cached_pitch_semi: [f64; 2],
+    cached_pitch_ratio: [f64; 2],
 }
 
 impl ShifterScalar {
@@ -1307,6 +1342,22 @@ impl ShifterScalar {
             FALLBACK_TEMPO_MICRO_BPM,
             delay_len.saturating_sub(4) as f64,
         );
+        let sr = f64::from(rate);
+        let tone_hz = f64::from(settings.tone_hz);
+        let output_gain_db = f64::from(settings.output_gain_db);
+        let fine_st = f64::from(settings.fine_ct) * 0.01;
+        let semi_l = (f64::from(settings.coarse_st) + fine_st).clamp(-36.0, 36.0);
+        let semi_r = if settings.wide {
+            (f64::from(settings.coarse_st) - fine_st).clamp(-36.0, 36.0)
+        } else {
+            semi_l
+        };
+        let ratio_l = 2.0_f64.powf(semi_l / 12.0);
+        let ratio_r = if semi_r == semi_l {
+            ratio_l
+        } else {
+            2.0_f64.powf(semi_r / 12.0)
+        };
         Ok(Self {
             controls: crate::parameter_binding::Controls::new(settings, admitted),
             targets: settings,
@@ -1329,16 +1380,72 @@ impl ShifterScalar {
             coarse_hz: LinearRamp::settled(f64::from(settings.coarse_hz)),
             fine_hz: LinearRamp::settled(f64::from(settings.fine_hz)),
             window_ms: LinearRamp::settled(f64::from(settings.window_ms)),
-            tone_hz: LinearRamp::settled(f64::from(settings.tone_hz)),
+            tone_hz: LinearRamp::settled(tone_hz),
             feedback: LinearRamp::settled(f64::from(settings.feedback)),
             lfo_rate_hz: LinearRamp::settled(f64::from(settings.lfo_rate_hz)),
             lfo_duty: LinearRamp::settled(f64::from(settings.lfo_duty)),
             lfo_stereo_amount: LinearRamp::settled(f64::from(settings.lfo_stereo_amount)),
             lfo_amount: LinearRamp::settled(f64::from(settings.lfo_amount)),
             env_amount: LinearRamp::settled(f64::from(settings.env_amount)),
-            output_gain_db: LinearRamp::settled(f64::from(settings.output_gain_db)),
+            output_gain_db: LinearRamp::settled(output_gain_db),
             dry_wet: LinearRamp::settled(f64::from(settings.dry_wet)),
+            delay_alpha: compute_delay_alpha(sr),
+            cached_env_attack_ms: settings.env_attack_ms,
+            env_attack_pole: compute_env_pole(rate, settings.env_attack_ms),
+            cached_env_release_ms: settings.env_release_ms,
+            env_release_pole: compute_env_pole(rate, settings.env_release_ms),
+            cached_tone_hz: tone_hz,
+            tone_pole: compute_tone_pole(tone_hz, sr),
+            cached_output_gain_db: output_gain_db,
+            output_linear: compute_output_linear(output_gain_db),
+            cached_pitch_semi: [semi_l, semi_r],
+            cached_pitch_ratio: [ratio_l, ratio_r],
         })
+    }
+
+    #[inline(always)]
+    fn env_attack_pole_for(&mut self, rate: u32, ms: f32) -> f64 {
+        if ms != self.cached_env_attack_ms {
+            self.cached_env_attack_ms = ms;
+            self.env_attack_pole = compute_env_pole(rate, ms);
+        }
+        self.env_attack_pole
+    }
+
+    #[inline(always)]
+    fn env_release_pole_for(&mut self, rate: u32, ms: f32) -> f64 {
+        if ms != self.cached_env_release_ms {
+            self.cached_env_release_ms = ms;
+            self.env_release_pole = compute_env_pole(rate, ms);
+        }
+        self.env_release_pole
+    }
+
+    #[inline(always)]
+    fn tone_pole_for(&mut self, tone_hz: f64, sr: f64) -> f64 {
+        if tone_hz != self.cached_tone_hz {
+            self.cached_tone_hz = tone_hz;
+            self.tone_pole = compute_tone_pole(tone_hz, sr);
+        }
+        self.tone_pole
+    }
+
+    #[inline(always)]
+    fn output_linear_for(&mut self, output_gain_db: f64) -> f64 {
+        if output_gain_db != self.cached_output_gain_db {
+            self.cached_output_gain_db = output_gain_db;
+            self.output_linear = compute_output_linear(output_gain_db);
+        }
+        self.output_linear
+    }
+
+    #[inline(always)]
+    fn pitch_ratio_for(&mut self, ch: usize, semi: f64) -> f64 {
+        if semi != self.cached_pitch_semi[ch] {
+            self.cached_pitch_semi[ch] = semi;
+            self.cached_pitch_ratio[ch] = 2.0_f64.powf(semi / 12.0);
+        }
+        self.cached_pitch_ratio[ch]
     }
 
     fn is_quiescent(&self, tail_limit: u32) -> bool {
@@ -1442,7 +1549,7 @@ fn catmull_rom(y0: f64, y1: f64, y2: f64, y3: f64, t: f64) -> f64 {
     ((a * t + b) * t + c) * t + y1
 }
 
-#[inline]
+#[inline(always)]
 fn read_ring_cubic(
     ring: &[StereoFrame],
     write_pos: usize,
@@ -1453,13 +1560,45 @@ fn read_ring_cubic(
     let len = ring.len();
     let max_d = (len.saturating_sub(4)).max(1) as f64;
     let d = delay_frames.clamp(1.0, max_d);
-    let base = d.floor() as usize;
+    let base = d as usize;
     let frac = d - base as f64;
+    if base >= 2 && base + 2 <= valid {
+        let lag0 = base - 1;
+        let i0 = if write_pos >= lag0 {
+            write_pos - lag0
+        } else {
+            write_pos + len - lag0
+        };
+        if i0 >= 3 {
+            let slice = &ring[i0 - 3..=i0];
+            return catmull_rom(
+                f64::from(slice[3][channel]),
+                f64::from(slice[2][channel]),
+                f64::from(slice[1][channel]),
+                f64::from(slice[0][channel]),
+                frac,
+            );
+        }
+        let i1 = if i0 == 0 { len - 1 } else { i0 - 1 };
+        let i2 = if i1 == 0 { len - 1 } else { i1 - 1 };
+        let i3 = if i2 == 0 { len - 1 } else { i2 - 1 };
+        return catmull_rom(
+            f64::from(ring[i0][channel]),
+            f64::from(ring[i1][channel]),
+            f64::from(ring[i2][channel]),
+            f64::from(ring[i3][channel]),
+            frac,
+        );
+    }
     let sample_at = |lag: usize| -> f64 {
         if lag == 0 || lag > valid {
             return 0.0;
         }
-        let idx = (write_pos + len - (lag % len)) % len;
+        let idx = if write_pos >= lag {
+            write_pos - lag
+        } else {
+            write_pos + len - lag
+        };
         f64::from(ring[idx][channel])
     };
     let y0 = sample_at(base.saturating_sub(1));
@@ -1467,6 +1606,70 @@ fn read_ring_cubic(
     let y2 = sample_at(base + 1);
     let y3 = sample_at(base + 2);
     catmull_rom(y0, y1, y2, y3, frac)
+}
+
+#[inline(always)]
+fn read_ring_cubic_stereo(
+    ring: &[StereoFrame],
+    write_pos: usize,
+    valid: usize,
+    delay_frames: f64,
+) -> [f64; 2] {
+    let len = ring.len();
+    let max_d = (len.saturating_sub(4)).max(1) as f64;
+    let d = delay_frames.clamp(1.0, max_d);
+    let base = d as usize;
+    let frac = d - base as f64;
+    if base >= 2 && base + 2 <= valid {
+        let lag0 = base - 1;
+        let i0 = if write_pos >= lag0 {
+            write_pos - lag0
+        } else {
+            write_pos + len - lag0
+        };
+        if i0 >= 3 {
+            let slice = &ring[i0 - 3..=i0];
+            return [
+                catmull_rom(
+                    f64::from(slice[3][0]),
+                    f64::from(slice[2][0]),
+                    f64::from(slice[1][0]),
+                    f64::from(slice[0][0]),
+                    frac,
+                ),
+                catmull_rom(
+                    f64::from(slice[3][1]),
+                    f64::from(slice[2][1]),
+                    f64::from(slice[1][1]),
+                    f64::from(slice[0][1]),
+                    frac,
+                ),
+            ];
+        }
+        let i1 = if i0 == 0 { len - 1 } else { i0 - 1 };
+        let i2 = if i1 == 0 { len - 1 } else { i1 - 1 };
+        let i3 = if i2 == 0 { len - 1 } else { i2 - 1 };
+        return [
+            catmull_rom(
+                f64::from(ring[i0][0]),
+                f64::from(ring[i1][0]),
+                f64::from(ring[i2][0]),
+                f64::from(ring[i3][0]),
+                frac,
+            ),
+            catmull_rom(
+                f64::from(ring[i0][1]),
+                f64::from(ring[i1][1]),
+                f64::from(ring[i2][1]),
+                f64::from(ring[i3][1]),
+                frac,
+            ),
+        ];
+    }
+    [
+        read_ring_cubic(ring, write_pos, valid, delay_frames, 0),
+        read_ring_cubic(ring, write_pos, valid, delay_frames, 1),
+    ]
 }
 
 #[derive(Clone, Copy)]
@@ -1503,7 +1706,11 @@ fn find_phase_aligned_offset(ring: &[StereoFrame], query: PhaseAlignQuery) -> f6
         if lag == 0 || lag > valid || lag > max_d {
             return 0.0;
         }
-        let idx = (write_pos + len - (lag % len)) % len;
+        let idx = if write_pos >= lag {
+            write_pos - lag
+        } else {
+            write_pos + len - lag
+        };
         f64::from(ring[idx][channel])
     };
 
@@ -1688,11 +1895,9 @@ impl ShifterRuntime {
         // Envelope follower (peak detector with independent attack/release).
         let peak = in_l.abs().max(in_r.abs());
         let env_coeff = if peak > s.env_level {
-            hex_dsp::one_pole_pole(self.rate, f64::from(targets.env_attack_ms) * 0.001)
-                .unwrap_or(0.0)
+            s.env_attack_pole_for(self.rate, targets.env_attack_ms)
         } else {
-            hex_dsp::one_pole_pole(self.rate, f64::from(targets.env_release_ms) * 0.001)
-                .unwrap_or(0.0)
+            s.env_release_pole_for(self.rate, targets.env_release_ms)
         };
         s.env_level = hex_dsp::flush_quiet(peak + env_coeff * (s.env_level - peak));
         let env_mod = if targets.env_enabled {
@@ -1701,8 +1906,14 @@ impl ShifterRuntime {
             0.0
         };
 
-        let lfo_val_l = targets.lfo_waveform.eval(phase_l, cycle_l, lfo_duty) * lfo_amount;
-        let lfo_val_r = targets.lfo_waveform.eval(phase_r, cycle_r, lfo_duty) * lfo_amount;
+        let (lfo_val_l, lfo_val_r) = if lfo_amount == 0.0 {
+            (0.0, 0.0)
+        } else {
+            (
+                targets.lfo_waveform.eval(phase_l, cycle_l, lfo_duty) * lfo_amount,
+                targets.lfo_waveform.eval(phase_r, cycle_r, lfo_duty) * lfo_amount,
+            )
+        };
 
         // Feedback delay read before shifting so feedback re-enters the shifter
         // (producing classic ascending/descending harmonic pitch/freq echoes).
@@ -1712,21 +1923,12 @@ impl ShifterRuntime {
             let max_delay = (delay_len.saturating_sub(4)) as f64;
             let target_delay =
                 delay_target_frames(targets, self.rate, s.tempo_micro_bpm, max_delay);
-            let delay_alpha = 1.0 - (-1.0 / (sr * 0.010)).exp();
-            s.delay_frames_smooth += (target_delay - s.delay_frames_smooth) * delay_alpha;
-            let dl = read_ring_cubic(
+            s.delay_frames_smooth += (target_delay - s.delay_frames_smooth) * s.delay_alpha;
+            let [dl, dr] = read_ring_cubic_stereo(
                 &self.delay_scratch,
                 s.delay_next,
                 s.delay_valid,
                 s.delay_frames_smooth,
-                0,
-            );
-            let dr = read_ring_cubic(
-                &self.delay_scratch,
-                s.delay_next,
-                s.delay_valid,
-                s.delay_frames_smooth,
-                1,
             );
             [
                 4.0 * ((feedback * dl) / 4.0).tanh(),
@@ -1743,7 +1945,12 @@ impl ShifterRuntime {
             ShifterMode::Pitch => {
                 let pitch_len = self.pitch_scratch.len();
                 self.pitch_scratch[s.pitch_next] = [shifter_in[0] as f32, shifter_in[1] as f32];
-                s.pitch_next = (s.pitch_next + 1) % pitch_len;
+                let next_pitch = s.pitch_next + 1;
+                s.pitch_next = if next_pitch == pitch_len {
+                    0
+                } else {
+                    next_pitch
+                };
                 if s.pitch_valid < pitch_len {
                     s.pitch_valid += 1;
                 }
@@ -1766,9 +1973,22 @@ impl ShifterRuntime {
                 let max_ring_delay = (pitch_len.saturating_sub(6)) as f64;
 
                 let mut out = [0.0_f64; 2];
+                let mut ch0_weights = [0.0_f64; 2];
+                let mut ch0_phases = [-1.0_f64; 2];
+                let mut ch0_semi = f64::NAN;
+                let mut ch0_ratio = 1.0_f64;
                 for ch in 0..2 {
                     let semi = (base_st[ch] + lfo_st[ch] + env_st).clamp(-36.0, 36.0);
-                    let ratio = 2.0_f64.powf(semi / 12.0);
+                    let ratio = if ch == 1 && semi == ch0_semi {
+                        ch0_ratio
+                    } else {
+                        let r = s.pitch_ratio_for(ch, semi);
+                        if ch == 0 {
+                            ch0_semi = semi;
+                            ch0_ratio = r;
+                        }
+                        r
+                    };
                     let rate_delta = 1.0 - ratio;
                     if rate_delta.abs() < 1e-6 {
                         out[ch] = read_ring_cubic(
@@ -1786,18 +2006,31 @@ impl ShifterRuntime {
                     let travel = rate_delta.abs() * lifetime;
                     let base_start = if rate_delta < 0.0 { 4.0 + travel } else { 4.0 };
 
+                    let phases = s.pitch_grain_phase[ch];
+                    let weights = if ch == 1 && phases == ch0_phases {
+                        ch0_weights
+                    } else {
+                        let w = [
+                            0.5 * (1.0 - (TAU * phases[0]).cos()),
+                            0.5 * (1.0 - (TAU * phases[1]).cos()),
+                        ];
+                        if ch == 0 {
+                            ch0_phases = phases;
+                            ch0_weights = w;
+                        }
+                        w
+                    };
                     let mut sample_sum = 0.0;
-                    for g in 0..2 {
-                        let p = s.pitch_grain_phase[ch][g];
-                        let w = 0.5 * (1.0 - (TAU * p).cos());
+                    for (g, &weight) in weights.iter().enumerate() {
                         let d = s.pitch_grain_delay[ch][g].clamp(1.0, max_ring_delay);
-                        sample_sum += w * read_ring_cubic(
-                            &self.pitch_scratch,
-                            s.pitch_next,
-                            s.pitch_valid,
-                            d,
-                            ch,
-                        );
+                        sample_sum += weight
+                            * read_ring_cubic(
+                                &self.pitch_scratch,
+                                s.pitch_next,
+                                s.pitch_valid,
+                                d,
+                                ch,
+                            );
                     }
                     out[ch] = sample_sum;
 
@@ -1849,7 +2082,7 @@ impl ShifterRuntime {
             s.tone_state = [0.0; 2];
             shifted
         } else {
-            let pole = hex_dsp::frequency_pole(tone_hz.clamp(100.0, sr * 0.45), sr).unwrap_or(0.0);
+            let pole = s.tone_pole_for(tone_hz, sr);
             let mut out = [0.0_f64; 2];
             for ch in 0..2 {
                 let y = hex_dsp::flush_quiet(shifted[ch] + pole * (s.tone_state[ch] - shifted[ch]));
@@ -1862,7 +2095,12 @@ impl ShifterRuntime {
         // Write shifted + toned wet sample into delay ring when delay is active.
         if delay_active {
             self.delay_scratch[s.delay_next] = [toned[0] as f32, toned[1] as f32];
-            s.delay_next = (s.delay_next + 1) % delay_len;
+            let next_delay = s.delay_next + 1;
+            s.delay_next = if next_delay == delay_len {
+                0
+            } else {
+                next_delay
+            };
             if s.delay_valid < delay_len {
                 s.delay_valid += 1;
             }
@@ -1870,11 +2108,7 @@ impl ShifterRuntime {
         }
 
         // Optional soft-saturation Drive stage + Output Gain.
-        let output_linear = if output_gain_db == 0.0 {
-            1.0
-        } else {
-            10.0_f64.powf(output_gain_db / 20.0)
-        };
+        let output_linear = s.output_linear_for(output_gain_db);
         let wet_out = if targets.drive_enabled {
             let drive_norm = shifter_drive_norm();
             [
@@ -1917,11 +2151,123 @@ impl ShifterRuntime {
         if !self.open {
             self.begin_block();
         }
+        if frames.is_empty() {
+            return Ok(());
+        }
         let ramp_frames = self.ramp_frames();
         let mut resolved =
             self.speculative
                 .controls
                 .resolve_block(&BINDINGS, values, frames.len())?;
+        let constant_tempo = if let Some(clock) = clock {
+            clock.constant_tempo_micro_bpm(0, frames.len())
+        } else {
+            Some(self.speculative.tempo_micro_bpm)
+        };
+        if resolved.is_constant_block() {
+            if let Some(next) =
+                self.speculative
+                    .controls
+                    .sample(&BINDINGS, &mut resolved, values, 0)?
+            {
+                let effective = next.effective();
+                self.speculative.retarget(effective, ramp_frames);
+                self.speculative.controls.install(next);
+            }
+            if let Some(tempo) = constant_tempo {
+                if tempo > 0 {
+                    self.speculative.tempo_micro_bpm = tempo;
+                }
+                for frame in frames.iter_mut() {
+                    self.process_frame(frame, None, bypassed);
+                }
+            } else {
+                for (offset, frame) in frames.iter_mut().enumerate() {
+                    let tempo = clock.and_then(|c| c.tempo_micro_bpm_at_offset(offset));
+                    self.process_frame(frame, tempo, bypassed);
+                }
+            }
+            return Ok(());
+        }
+        if let Some((varying_slot, varying_id)) = resolved.single_varying_lane()
+            && frames.len() <= 256
+        {
+            let mut lane_values = [None; 256];
+            values.fill_values(varying_id, &mut lane_values[..frames.len()])?;
+            if let Some(next) = self.speculative.controls.sample_single_varying(
+                &BINDINGS,
+                &mut resolved,
+                varying_slot,
+                lane_values[0],
+            )? {
+                let effective = next.effective();
+                self.speculative.retarget(effective, ramp_frames);
+                self.speculative.controls.install(next);
+            }
+            if let Some(tempo) = constant_tempo {
+                if tempo > 0 {
+                    self.speculative.tempo_micro_bpm = tempo;
+                }
+                self.process_frame(&mut frames[0], None, bypassed);
+                for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
+                    if self
+                        .speculative
+                        .controls
+                        .update_initialized_single_varying(
+                            &BINDINGS,
+                            &mut resolved,
+                            varying_slot,
+                            lane_values[offset],
+                        )?
+                        .is_some()
+                    {
+                        let effective = *self.speculative.controls.effective_ref();
+                        self.speculative.retarget(effective, ramp_frames);
+                    }
+                    self.process_frame(frame, None, bypassed);
+                }
+            } else {
+                let tempo0 = clock.and_then(|c| c.tempo_micro_bpm_at_offset(0));
+                self.process_frame(&mut frames[0], tempo0, bypassed);
+                for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
+                    if self
+                        .speculative
+                        .controls
+                        .update_initialized_single_varying(
+                            &BINDINGS,
+                            &mut resolved,
+                            varying_slot,
+                            lane_values[offset],
+                        )?
+                        .is_some()
+                    {
+                        let effective = *self.speculative.controls.effective_ref();
+                        self.speculative.retarget(effective, ramp_frames);
+                    }
+                    let tempo = clock.and_then(|c| c.tempo_micro_bpm_at_offset(offset));
+                    self.process_frame(frame, tempo, bypassed);
+                }
+            }
+            return Ok(());
+        }
+        if let Some(tempo) = constant_tempo {
+            if tempo > 0 {
+                self.speculative.tempo_micro_bpm = tempo;
+            }
+            for (offset, frame) in frames.iter_mut().enumerate() {
+                if let Some(next) =
+                    self.speculative
+                        .controls
+                        .sample(&BINDINGS, &mut resolved, values, offset)?
+                {
+                    let effective = next.effective();
+                    self.speculative.retarget(effective, ramp_frames);
+                    self.speculative.controls.install(next);
+                }
+                self.process_frame(frame, None, bypassed);
+            }
+            return Ok(());
+        }
         for (offset, frame) in frames.iter_mut().enumerate() {
             if let Some(next) =
                 self.speculative
