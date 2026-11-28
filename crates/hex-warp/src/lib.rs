@@ -136,7 +136,7 @@ pub struct Input<'a> {
     pub looping: bool,
     pub envelope: &'a [GainPoint],
 }
-impl Input<'_> {
+impl<'a> Input<'a> {
     fn validate(self) -> Result<(), Error> {
         if !(8_000..=192_000).contains(&self.sample_rate)
             || self.region_length == 0
@@ -180,6 +180,27 @@ impl Input<'_> {
         };
         let gain = self.gain(index);
         [f64::from(frame[0]) * gain, f64::from(frame[1]) * gain]
+    }
+    fn contiguous_frames(self, first: i128, len: usize) -> Option<&'a [Frame]> {
+        if !self.envelope.is_empty() {
+            return None;
+        }
+        let position = first + i128::from(self.phase);
+        let region = i128::from(self.region_length);
+        let local = if self.looping {
+            let wrapped = position.rem_euclid(region);
+            if wrapped + len as i128 > region {
+                return None;
+            }
+            wrapped
+        } else {
+            if position < 0 || position + len as i128 > region {
+                return None;
+            }
+            position
+        };
+        let start = usize::try_from(self.region_start.checked_add(local as u64)?).ok()?;
+        self.frames.get(start..start.checked_add(len)?)
     }
     fn gain(self, frame: u64) -> f64 {
         source_gain(self.envelope, frame)

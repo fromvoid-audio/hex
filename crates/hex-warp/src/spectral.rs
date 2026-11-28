@@ -163,12 +163,28 @@ impl SpectralVocoder {
         let mut increase = 0.0;
         let mut previous_total = 0.0;
         for bin in 0..self.bins {
-            let left = self.analysis[0][bin].magnitude();
-            let right = self.analysis[1][bin].magnitude();
+            let left_c = self.analysis[0][bin];
+            let right_c = self.analysis[1][bin];
+            let left = left_c.magnitude();
+            let right = right_c.magnitude();
             self.magnitude[bin] = left.hypot(right);
             let ref_ch = usize::from(right > left);
             self.reference_channel[bin] = ref_ch as u8;
-            self.reference_phase[bin] = self.analysis[ref_ch][bin].phase();
+            let ref_phase = if ref_ch == 0 {
+                left_c.phase()
+            } else {
+                right_c.phase()
+            };
+            self.reference_phase[bin] = ref_phase;
+            // Reuse `analysis` in place for the gather pass: `.re` holds
+            // per-channel magnitude and `.im` holds `wrap(phase - ref_phase)`.
+            if ref_ch == 0 {
+                self.analysis[0][bin] = Complex::new(left, 0.0);
+                self.analysis[1][bin] = Complex::new(right, wrap(right_c.phase() - ref_phase));
+            } else {
+                self.analysis[0][bin] = Complex::new(left, wrap(left_c.phase() - ref_phase));
+                self.analysis[1][bin] = Complex::new(right, 0.0);
+            }
             increase += (self.magnitude[bin] - self.previous_magnitude[bin]).max(0.0);
             previous_total += self.previous_magnitude[bin];
         }
@@ -255,15 +271,10 @@ impl SpectralVocoder {
                 1.0
             };
             for channel in 0..2 {
-                let low_magnitude = self.analysis[channel][lower].magnitude();
-                let high_magnitude = self.analysis[channel][upper].magnitude();
-                let magnitude =
-                    (low_magnitude + (high_magnitude - low_magnitude) * fraction) * correction;
-                let low_delta =
-                    wrap(self.analysis[channel][lower].phase() - self.reference_phase[lower]);
-                let high_delta =
-                    wrap(self.analysis[channel][upper].phase() - self.reference_phase[upper]);
-                let interchannel = low_delta + wrap(high_delta - low_delta) * fraction;
+                let low = self.analysis[channel][lower];
+                let high = self.analysis[channel][upper];
+                let magnitude = (low.re + (high.re - low.re) * fraction) * correction;
+                let interchannel = low.im + wrap(high.im - low.im) * fraction;
                 self.synthesis[channel][target] = Complex::polar(magnitude, locked + interchannel);
             }
         }

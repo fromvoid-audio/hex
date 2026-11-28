@@ -14,9 +14,10 @@ impl Complex {
         Self { re, im }
     }
     pub fn polar(magnitude: f64, phase: f64) -> Self {
+        let (sin, cos) = phase.sin_cos();
         Self {
-            re: magnitude * phase.cos(),
-            im: magnitude * phase.sin(),
+            re: magnitude * cos,
+            im: magnitude * sin,
         }
     }
     pub fn magnitude(self) -> f64 {

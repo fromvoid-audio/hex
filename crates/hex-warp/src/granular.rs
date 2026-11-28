@@ -92,18 +92,65 @@ fn similarity_anchor<E: From<Error>>(
     let mut score = f64::NEG_INFINITY;
     work.check((range as u64 * 2 / step as u64 + 1) * 64)
         .map_err(E::from)?;
+    // Every offset correlates against the same 64 expected samples.
+    let expected_center = expected.round() as i128;
+    let mut expected_samples = [0.0_f64; 64];
+    let mut yy = 0.0;
+    for (i, slot) in expected_samples.iter_mut().enumerate() {
+        let delta = (i as i128 - 32) * i128::from(step);
+        let y = read(expected_center + delta)?[channel];
+        *slot = y;
+        yy += y * y;
+    }
+    let steps = (range * 2 / step + 1) as usize;
+    // When `desired + offset` does not cross zero across `[-range, +range]`,
+    // `(desired + offset).round() == desired.round() + offset` is exact
+    // (for bounded `|desired| <= 2^42` and integer `offset`), so all candidate
+    // windows share one contiguous strided slice.
+    let uniform_rounding = (desired - range as f64) >= 0.0 || (desired + range as f64) <= 0.0;
+    if uniform_rounding && steps <= 513 {
+        let base = desired.round() as i128 - i128::from(range);
+        let total = steps + 63;
+        let mut x_samples = [0.0_f64; 513 + 63];
+        for (idx, slot) in x_samples.iter_mut().take(total).enumerate() {
+            let at = base + (idx as i128 - 32) * i128::from(step);
+            *slot = read(at)?[channel];
+        }
+        for step_idx in 0..steps {
+            let offset = -range + step_idx as i64 * step;
+            let candidate = desired + offset as f64;
+            let mut xy = 0.0;
+            let mut xx = 0.0;
+            for (&x, &y) in x_samples[step_idx..step_idx + 64]
+                .iter()
+                .zip(&expected_samples)
+            {
+                xy += x * y;
+                xx += x * x;
+            }
+            let correlation = if xx * yy > 1e-20 {
+                xy / (xx * yy).sqrt()
+            } else {
+                -1.0
+            };
+            let penalty = offset.unsigned_abs() as f64 * 1e-7;
+            if correlation - penalty > score {
+                score = correlation - penalty;
+                best = candidate;
+            }
+        }
+        return Ok(best);
+    }
     for offset in (-range..=range).step_by(step as usize) {
         let candidate = desired + offset as f64;
+        let candidate_center = candidate.round() as i128;
         let mut xy = 0.0;
         let mut xx = 0.0;
-        let mut yy = 0.0;
-        for i in 0..64 {
+        for (i, &y) in expected_samples.iter().enumerate() {
             let delta = (i as i128 - 32) * i128::from(step);
-            let x = read(candidate.round() as i128 + delta)?[channel];
-            let y = read(expected.round() as i128 + delta)?[channel];
+            let x = read(candidate_center + delta)?[channel];
             xy += x * y;
             xx += x * x;
-            yy += y * y;
         }
         let correlation = if xx * yy > 1e-20 {
             xy / (xx * yy).sqrt()
@@ -374,27 +421,14 @@ impl GrainSynthesis {
                 return Err(Error::Cancelled);
             }
             produced += 1;
-            let mut missing = false;
-            let sample = self
-                .bank
-                .sample_with((position * Q32 as f64).round() as i128, |at| {
-                    let value = at
-                        .checked_sub(source_start)
-                        .and_then(|offset| usize::try_from(offset).ok())
-                        .and_then(|index| source.get(index));
-                    match value {
-                        Some(frame) => *frame,
-                        None => {
-                            missing = true;
-                            [0.0; 2]
-                        }
-                    }
-                });
-            if missing {
-                Err(Error::Invalid("granular source window missed a filter tap"))
-            } else {
-                Ok(sample)
-            }
+            let Some(sample) = self.bank.sample_slice_f64(
+                (position * Q32 as f64).round() as i128,
+                source_start,
+                source,
+            ) else {
+                return Err(Error::Invalid("granular source window missed a filter tap"));
+            };
+            Ok(sample)
         })
     }
 }
@@ -496,8 +530,10 @@ pub(super) fn grains(
             &mut accumulator,
             |position| {
                 Ok(match frame_cache.as_mut() {
-                    Some(cache) => bank.sample_float_cached(position, cache),
-                    None => bank.sample_float(request.input, position),
+                    Some(cache) if !request.input.envelope.is_empty() => {
+                        bank.sample_float_cached(position, cache)
+                    }
+                    _ => bank.sample_float(request.input, position),
                 })
             },
         )?;
@@ -809,6 +845,102 @@ mod tests {
                 reads <= 456,
                 "period analysis reread source samples: {reads}"
             );
+        }
+    }
+
+    #[test]
+    fn similarity_anchor_fast_path_matches_direct_oracle_and_bounds_reads() {
+        let frames: Vec<_> = (0..4_000)
+            .map(|i| {
+                let l = (i as f64 * 0.043).sin() * 0.6 + (i as f64 * 0.131).cos() * 0.3;
+                let r = (i as f64 * 0.029).cos() * 0.5;
+                [l as f32, r as f32]
+            })
+            .collect();
+        let input = Input {
+            frames: &frames,
+            sample_rate: 48_000,
+            region_start: 0,
+            region_length: 4_000,
+            phase: 0,
+            looping: false,
+            envelope: &[],
+        };
+        let oracle = |desired: f64, expected: f64, window: usize, sample_rate: u32| -> f64 {
+            let range = (window / 4).min(256) as i64;
+            let step = (sample_rate / 8_000).max(1) as i64;
+            let mut best = desired;
+            let mut score = f64::NEG_INFINITY;
+            for offset in (-range..=range).step_by(step as usize) {
+                let candidate = desired + offset as f64;
+                let mut xy = 0.0;
+                let mut xx = 0.0;
+                let mut yy = 0.0;
+                for i in 0..64 {
+                    let delta = (i as i128 - 32) * i128::from(step);
+                    let x = input.frame(candidate.round() as i128 + delta)[0];
+                    let y = input.frame(expected.round() as i128 + delta)[0];
+                    xy += x * y;
+                    xx += x * x;
+                    yy += y * y;
+                }
+                let correlation = if xx * yy > 1e-20 {
+                    xy / (xx * yy).sqrt()
+                } else {
+                    -1.0
+                };
+                let penalty = offset.unsigned_abs() as f64 * 1e-7;
+                if correlation - penalty > score {
+                    score = correlation - penalty;
+                    best = candidate;
+                }
+            }
+            best
+        };
+        // Cover positive fast path, sign-crossing half-integer fallback, and negative fast path.
+        for (sample_rate, desired, expected, window, expect_bounded) in [
+            (48_000, 1_500.5, 1_480.25, 1_920, true),
+            (16_000, 1_200.25, 1_195.75, 640, true),
+            (8_000, 900.5, 892.5, 1_024, true),
+            (48_000, -0.5, 40.0, 1_920, false),
+            (48_000, 100.5, 120.5, 1_920, false),
+            (48_000, -400.5, 100.0, 1_920, true),
+        ] {
+            let mut cancel = || false;
+            let mut work = Work {
+                cancel: &mut cancel,
+                used: 0,
+                limit: MAX_WORK_UNITS,
+                scratch: 0,
+                base_scratch: 0,
+                resampler: Resampler::V1,
+            };
+            let mut reads = 0usize;
+            let actual = similarity_anchor(
+                sample_rate,
+                &mut |pos| {
+                    reads += 1;
+                    Ok::<_, Error>(input.frame(pos))
+                },
+                desired,
+                expected,
+                0,
+                window,
+                &mut work,
+            )
+            .unwrap();
+            let expected_anchor = oracle(desired, expected, window, sample_rate);
+            assert_eq!(
+                actual.to_bits(),
+                expected_anchor.to_bits(),
+                "rate={sample_rate} desired={desired} expected={expected}"
+            );
+            if expect_bounded {
+                let range = (window / 4).min(256) as i64;
+                let step = (sample_rate / 8_000).max(1) as i64;
+                let steps = (range * 2 / step + 1) as usize;
+                assert_eq!(reads, 64 + steps + 63);
+            }
         }
     }
 }
