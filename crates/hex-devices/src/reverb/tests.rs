@@ -188,26 +188,30 @@ fn early_impulse_fractional_onset_and_predelay_have_hand_computed_oracles() {
 fn energy(frames: &[[f32; 2]]) -> f64 {
     frames.iter().flatten().map(|v| f64::from(*v).powi(2)).sum()
 }
+fn assert_partition_and_tail_deadline(rate: u32) {
+    let s = state(2.5, 100.0);
+    let p = prepare(rate, &s);
+    let mut a = vec![[0.0; 2]; rate as usize];
+    a[0] = [1.0, 0.3];
+    let mut b = a.clone();
+    let mut whole = p.create_runtime().unwrap();
+    let mut chunks = p.create_runtime().unwrap();
+    run(whole.as_mut(), &mut a, &[usize::MAX]);
+    run(chunks.as_mut(), &mut b, &[1, 7, 131, 3, 257]);
+    assert_eq!(a, b);
+    assert!(a.iter().flatten().all(|v| v.is_finite()));
+    assert!(a.iter().any(|v| v[0] != v[1]));
+    assert!(energy(&a) > 0.0);
+    let mut tail = vec![[0.0; 2]; rate as usize * 9];
+    run(chunks.as_mut(), &mut tail, &[127, 1, 513]);
+    assert!(chunks.committed_is_quiescent());
+    assert!(tail[tail.len() - 512..].iter().flatten().all(|v| *v == 0.0));
+}
+
 #[test]
 fn mono_stereo_uneven_partitions_decay_and_short_tail_deadline() {
-    for rate in [8000, 44100, 48000, 96000, 192000] {
-        let s = state(2.5, 100.0);
-        let p = prepare(rate, &s);
-        let mut a = vec![[0.0; 2]; rate as usize];
-        a[0] = [1.0, 0.3];
-        let mut b = a.clone();
-        let mut whole = p.create_runtime().unwrap();
-        let mut chunks = p.create_runtime().unwrap();
-        run(whole.as_mut(), &mut a, &[usize::MAX]);
-        run(chunks.as_mut(), &mut b, &[1, 7, 131, 3, 257]);
-        assert_eq!(a, b);
-        assert!(a.iter().flatten().all(|v| v.is_finite()));
-        assert!(a.iter().any(|v| v[0] != v[1]));
-        assert!(energy(&a) > 0.0);
-        let mut tail = vec![[0.0; 2]; rate as usize * 9];
-        run(chunks.as_mut(), &mut tail, &[127, 1, 513]);
-        assert!(chunks.committed_is_quiescent());
-        assert!(tail[tail.len() - 512..].iter().flatten().all(|v| *v == 0.0));
+    for rate in [8000, 44100, 48000] {
+        assert_partition_and_tail_deadline(rate);
     }
     let mut short = vec![[0.0; 2]; 48000];
     short[0] = [1.0; 2];
@@ -229,6 +233,41 @@ fn mono_stereo_uneven_partitions_decay_and_short_tail_deadline() {
         &[127],
     );
     assert!(energy(&long[24000..]) > energy(&short[24000..]) * 100.0);
+}
+
+#[test]
+fn mono_stereo_uneven_partitions_decay_and_short_tail_deadline_96k() {
+    assert_partition_and_tail_deadline(96_000);
+}
+
+#[test]
+fn mono_stereo_uneven_partitions_decay_and_short_tail_deadline_192k() {
+    assert_partition_and_tail_deadline(192_000);
+}
+
+#[test]
+fn quiescent_silence_fast_path_matches_frame_by_frame_and_preserves_edges() {
+    let p = prepare(48_000, &state(1.2, 55.0));
+    let mut block_rt = p.create_runtime().unwrap();
+    let mut scalar_rt = p.create_runtime().unwrap();
+    let blocks: Vec<Vec<[f32; 2]>> = vec![
+        vec![[0.0, 0.0]; 128],
+        vec![[-0.0, 0.0], [f32::NAN, 0.5], [0.0, 0.0]],
+        vec![[0.0, 0.0]; 64],
+    ];
+    for input in blocks {
+        let mut a = input.clone();
+        let mut b = input.clone();
+        process_one(block_rt.as_mut(), &mut a);
+        run(scalar_rt.as_mut(), &mut b, &[1]);
+        for (i, (lhs, rhs)) in a.iter().zip(b.iter()).enumerate() {
+            assert_eq!(
+                [lhs[0].to_bits(), lhs[1].to_bits()],
+                [rhs[0].to_bits(), rhs[1].to_bits()],
+                "reverb mismatch at frame {i}: {lhs:?} vs {rhs:?}"
+            );
+        }
+    }
 }
 #[test]
 fn freeze_flat_cut_holds_energy_and_stop_reset_clears_it_without_unbounded_state() {

@@ -1137,11 +1137,10 @@ fn rms_quadrature_channels_have_independently_averaged_energy_and_choice_preserv
     }
 }
 
-#[test]
-fn rms_digital_silence_retires_warm_energy_in_all_runtime_paths() {
+fn assert_rms_digital_silence_retires_warm_energy_for_rates(rates: &[u32]) {
     let mut failures = Vec::new();
     let mut cases = 0;
-    for rate in [8000_u32, 22050, 44100, 48000, 96000, 192000] {
+    for &rate in rates {
         for stimulus in ["dc", "impulse", "tone"] {
             for path in 0..8 {
                 let initial_mode = u32::from(matches!(path, 1 | 3 | 5 | 6));
@@ -1227,6 +1226,16 @@ fn rms_digital_silence_retires_warm_energy_in_all_runtime_paths() {
         failures.len()
     );
     println!("RMS_SILENCE_CASES {cases} finite exact-zero histories, no native timing claim");
+}
+
+#[test]
+fn rms_digital_silence_retires_warm_energy_in_all_runtime_paths() {
+    assert_rms_digital_silence_retires_warm_energy_for_rates(&[8000, 22050, 44100, 48000, 96000]);
+}
+
+#[test]
+fn rms_digital_silence_retires_warm_energy_in_all_runtime_paths_192k() {
+    assert_rms_digital_silence_retires_warm_energy_for_rates(&[192_000]);
 }
 
 #[test]
@@ -1846,4 +1855,71 @@ fn sidechain_gain_mix_and_eq_filter_shape_detector_response() {
         .unwrap();
     assert!(out_no_eq[4095][0] < 0.08);
     assert!(out_hp[4095][0] > 0.18);
+}
+
+#[test]
+fn quiescent_silence_fast_path_matches_per_frame_for_all_modes_and_edges() {
+    for detector in [0_u32, 1] {
+        for envelope in [0_u32, 1] {
+            for comp_mode in [0_u32, 1] {
+                let mut state = mode(&COMPRESSOR_DEFINITION.default_state().unwrap(), detector);
+                state = COMPRESSOR_DEFINITION
+                    .patch_parameter(
+                        &state,
+                        parameter::ENVELOPE,
+                        ParameterValue::Choice(envelope),
+                    )
+                    .unwrap();
+                state = COMPRESSOR_DEFINITION
+                    .patch_parameter(&state, parameter::MODE, ParameterValue::Choice(comp_mode))
+                    .unwrap();
+                state = patch(&state, parameter::MAKEUP, 3.0);
+                for bypassed in [false, true] {
+                    let mut block_rt = runtime(&state, 48_000);
+                    let mut frame_rt = runtime(&state, 48_000);
+                    let blocks: Vec<Vec<StereoFrame>> = vec![
+                        vec![[0.0, 0.0]; 128],
+                        vec![[-0.0, 0.0], [f32::NAN, 0.4], [0.5, -0.5]],
+                        vec![[0.0, 0.0]; 64],
+                    ];
+                    for input in blocks {
+                        let mut a = input.clone();
+                        let mut b = input.clone();
+                        if bypassed {
+                            block_rt.process_bypassed_block(
+                                &mut a,
+                                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                            );
+                            for s in &mut b {
+                                frame_rt.process_bypassed_block(
+                                    std::slice::from_mut(s),
+                                    &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                                );
+                            }
+                        } else {
+                            block_rt.process_block(&mut a, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+                            for s in &mut b {
+                                frame_rt.process_block(
+                                    std::slice::from_mut(s),
+                                    &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                                );
+                            }
+                        }
+                        for (i, (lhs, rhs)) in a.iter().zip(b.iter()).enumerate() {
+                            assert_eq!(
+                                [lhs[0].to_bits(), lhs[1].to_bits()],
+                                [rhs[0].to_bits(), rhs[1].to_bits()],
+                                "mismatch det={detector} env={envelope} mode={comp_mode} bypass={bypassed} frame={i}"
+                            );
+                        }
+                        assert_eq!(
+                            block_rt.take_dynamics_meter(),
+                            frame_rt.take_dynamics_meter(),
+                            "meter mismatch det={detector} env={envelope} mode={comp_mode} bypass={bypassed}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 }
