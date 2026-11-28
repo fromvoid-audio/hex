@@ -41,6 +41,9 @@ impl Project {
 }
 
 fn geometry_eq(a: &Track, b: &Track) -> bool {
+    if a.ptr_eq(b) {
+        return true;
+    }
     a.id == b.id
         && a.clips().len() == b.clips().len()
         && a.midi_clips().len() == b.midi_clips().len()

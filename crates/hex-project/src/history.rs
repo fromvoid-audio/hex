@@ -31,6 +31,10 @@ enum CommandValidationScope {
     /// MIDI expression lane or per-note expression edit validated in place by
     /// `apply`; cannot alter note timing occupancy, audio clips, devices, or routing.
     MidiExpressionOnly,
+    /// Pure Arrangement clip edit that only mutates track clip lists and clip
+    /// aliases; cannot alter tracks, assets, devices, sidechains, routes,
+    /// hierarchy, or Console cells.
+    ArrangementAudioClips,
     /// General command requiring full project validation and structural diff.
     Full,
 }
@@ -80,6 +84,21 @@ fn command_validation_scope(project: &Project, command: &Command) -> CommandVali
         | Command::SetMidiNotesActive { .. }
         | Command::RemoveMidiNote(_)
         | Command::RemoveMidiNotes { .. } => CommandValidationScope::MidiNotesOnly,
+        Command::PlaceClip { .. }
+        | Command::MoveClip { .. }
+        | Command::MoveClipWithOverwrite { .. }
+        | Command::MoveClipsWithOverwrite { .. }
+        | Command::NudgeClip { .. }
+        | Command::TrimClip { .. }
+        | Command::TrimClipEdge { .. }
+        | Command::TrimClipEndBy { .. }
+        | Command::TrimClipFadeEdge { .. }
+        | Command::SetClipFadeEnvelope { .. }
+        | Command::SetClipFades { .. }
+        | Command::SetClipLooping { .. }
+        | Command::SetClipSourcePhase { .. }
+        | Command::SplitClip { .. }
+        | Command::RemoveClip(_) => CommandValidationScope::ArrangementAudioClips,
         _ => CommandValidationScope::Full,
     }
 }
@@ -172,6 +191,16 @@ fn midi_notes_changed(before: &Project, after: &Project) -> bool {
             .iter()
             .zip(after.tracks())
             .any(|(a, b)| !a.ptr_eq(b) && a.midi_clips() != b.midi_clips())
+}
+
+/// Scoped diff for `ArrangementAudioClips` commands, skipping unchanged CoW tracks.
+fn arrangement_audio_clips_changed(before: &Project, after: &Project) -> bool {
+    before.next_id != after.next_id
+        || before.tracks().len() != after.tracks().len()
+        || before.aliases != after.aliases
+        || before.tracks().iter().zip(after.tracks()).any(|(a, b)| {
+            !a.ptr_eq(b) && (a.clips() != b.clips() || a.midi_clips() != b.midi_clips())
+        })
 }
 
 fn needs_history_normalization(target: &Project, current: &Project) -> bool {
@@ -583,8 +612,18 @@ impl Editor {
             }
             CommandValidationScope::MidiNotesOnly if !alias_changed => {
                 candidate.validate_changed_midi_occupancy(&self.project)?;
-                candidate.validate_midi_volumes()?;
+                candidate.validate_changed_midi_volumes(&self.project)?;
                 midi_notes_changed(&self.project, &candidate)
+            }
+            CommandValidationScope::ArrangementAudioClips => {
+                if alias_changed {
+                    candidate.validate_aliases()?;
+                }
+                candidate.validate_changed_midi_occupancy(&self.project)?;
+                candidate.validate_changed_arrangement_occupancy(&self.project)?;
+                candidate.validate_changed_retained_audio_roots(&self.project)?;
+                candidate.validate_changed_midi_volumes(&self.project)?;
+                arrangement_audio_clips_changed(&self.project, &candidate)
             }
             _ => {
                 candidate.prune_deleted_sidechains();
@@ -597,11 +636,11 @@ impl Editor {
                 candidate.validate_track_hierarchy()?;
                 candidate.validate_changed_midi_occupancy(&self.project)?;
                 candidate.validate_changed_arrangement_occupancy(&self.project)?;
-                candidate.validate_retained_audio_roots()?;
+                candidate.validate_changed_retained_audio_roots(&self.project)?;
                 candidate.validate_device_asset_references()?;
                 candidate.validate_device_automation()?;
                 candidate.validate_device_modulation()?;
-                candidate.validate_midi_volumes()?;
+                candidate.validate_changed_midi_volumes(&self.project)?;
                 candidate.validate_playable_routes()?;
                 candidate != *self.project
             }
@@ -668,8 +707,18 @@ impl Editor {
             }
             CommandValidationScope::MidiNotesOnly if !alias_changed => {
                 candidate.validate_changed_midi_occupancy(&self.project)?;
-                candidate.validate_midi_volumes()?;
+                candidate.validate_changed_midi_volumes(&self.project)?;
                 midi_notes_changed(&self.project, &candidate)
+            }
+            CommandValidationScope::ArrangementAudioClips => {
+                if alias_changed {
+                    candidate.validate_aliases()?;
+                }
+                candidate.validate_changed_midi_occupancy(&self.project)?;
+                candidate.validate_changed_arrangement_occupancy(&self.project)?;
+                candidate.validate_changed_retained_audio_roots(&self.project)?;
+                candidate.validate_changed_midi_volumes(&self.project)?;
+                arrangement_audio_clips_changed(&self.project, &candidate)
             }
             _ => {
                 candidate.prune_deleted_sidechains();
@@ -682,11 +731,11 @@ impl Editor {
                 candidate.validate_track_hierarchy()?;
                 candidate.validate_changed_midi_occupancy(&self.project)?;
                 candidate.validate_changed_arrangement_occupancy(&self.project)?;
-                candidate.validate_retained_audio_roots()?;
+                candidate.validate_changed_retained_audio_roots(&self.project)?;
                 candidate.validate_device_asset_references()?;
                 candidate.validate_device_automation()?;
                 candidate.validate_device_modulation()?;
-                candidate.validate_midi_volumes()?;
+                candidate.validate_changed_midi_volumes(&self.project)?;
                 candidate.validate_playable_routes()?;
                 candidate != *self.project
             }
@@ -847,11 +896,11 @@ impl Editor {
         candidate.validate_track_hierarchy()?;
         candidate.validate_changed_midi_occupancy(&self.project)?;
         candidate.validate_changed_arrangement_occupancy(&self.project)?;
-        candidate.validate_retained_audio_roots()?;
+        candidate.validate_changed_retained_audio_roots(&self.project)?;
         candidate.validate_device_asset_references()?;
         candidate.validate_device_automation()?;
         candidate.validate_device_modulation()?;
-        candidate.validate_midi_volumes()?;
+        candidate.validate_changed_midi_volumes(&self.project)?;
         candidate.validate_playable_routes()?;
         // Reserve before preparation/commit. No history allocation follows it.
         self.undo
@@ -2239,5 +2288,99 @@ mod section_history_tests {
         assert!(!editor.can_redo());
         assert!(editor.undo());
         assert_eq!(editor.project().device(device).unwrap().state(), &state(2));
+    }
+
+    #[test]
+    fn arrangement_audio_clip_scope_matches_full_validation_and_preserves_noop_redo() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(first) = editor
+            .execute(Command::AddTrack {
+                name: "first".into(),
+            })
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let Created::Track(second) = editor
+            .execute(Command::AddTrack {
+                name: "second".into(),
+            })
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let Created::Asset(asset) = editor
+            .execute(Command::AddAsset {
+                path: std::path::PathBuf::from("a.wav"),
+                sample_rate: 48_000,
+                frames: 48_000,
+            })
+            .unwrap()
+        else {
+            panic!("asset")
+        };
+        let Created::Clip(clip) = editor
+            .execute(Command::PlaceClip {
+                track: first,
+                asset,
+                start: 0,
+                duration: 24_000,
+                source_offset: 0,
+                source_length: 24_000,
+                looping: false,
+            })
+            .unwrap()
+        else {
+            panic!("clip")
+        };
+        editor
+            .execute(Command::MoveClip {
+                clip,
+                track: first,
+                start: 1_000,
+            })
+            .unwrap();
+        assert!(editor.undo());
+        assert!(editor.can_redo());
+
+        // No-op MoveClip must preserve Arc<Project>, history_revision, and redo stack.
+        let before = editor.project_arc();
+        let rev = editor.history_revision();
+        let preview = editor
+            .stage_preview(Command::MoveClip {
+                clip,
+                track: first,
+                start: 0,
+            })
+            .unwrap();
+        assert!(Arc::ptr_eq(&before, &preview));
+        editor
+            .execute(Command::MoveClip {
+                clip,
+                track: first,
+                start: 0,
+            })
+            .unwrap();
+        assert!(Arc::ptr_eq(&before, &editor.project_arc()));
+        assert_eq!(editor.history_revision(), rev);
+        assert!(editor.can_redo());
+
+        // Real MoveClip updates only the touched track and passes full snapshot validation.
+        editor
+            .execute(Command::MoveClip {
+                clip,
+                track: first,
+                start: 2_000,
+            })
+            .unwrap();
+        let after = editor.project_arc();
+        assert!(
+            before
+                .track(second)
+                .unwrap()
+                .ptr_eq(after.track(second).unwrap())
+        );
+        assert_eq!(after.clip(clip).unwrap().start(), 2_000);
+        Project::from_snapshot(after.snapshot()).unwrap();
     }
 }
