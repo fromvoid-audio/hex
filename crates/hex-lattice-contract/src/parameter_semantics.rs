@@ -1,7 +1,9 @@
 //! Control-side semantic declarations. None means undeclared, never guessed.
 use crate::{
-    DeviceContractError, DeviceParameterSnapshot, NativeDeviceMetadata, NativeDeviceState,
-    ParameterDescriptor, ParameterId, ParameterKind, ParameterValue, validated_state_descriptors,
+    DeviceContractError, DeviceParameterSnapshot, MAX_PARAMETER_SNAPSHOT_ENTRIES,
+    NativeDeviceMetadata, NativeDeviceState, ParameterDescriptor, ParameterId, ParameterKind,
+    ParameterValue, find_descriptor_index, validated_state_descriptors,
+    validated_state_descriptors_ordered,
 };
 
 macro_rules! semantic_enum {
@@ -51,6 +53,13 @@ pub struct ParameterSemantics {
 impl ParameterSemantics {
     pub fn validate(self, descriptor: ParameterDescriptor) -> Result<(), DeviceContractError> {
         descriptor.validate_descriptor()?;
+        self.validate_for_validated_descriptor(descriptor)
+    }
+
+    fn validate_for_validated_descriptor(
+        self,
+        descriptor: ParameterDescriptor,
+    ) -> Result<(), DeviceContractError> {
         let normalized = match (self.normalization, descriptor.kind) {
             (ParameterNormalization::Unspecified, _) => true,
             (ParameterNormalization::Linear, ParameterKind::Float { .. }) => true,
@@ -93,12 +102,10 @@ pub fn validated_parameter_semantics<D: NativeDeviceMetadata + ?Sized>(
     state: &NativeDeviceState,
     id: ParameterId,
 ) -> Result<Option<ParameterSemantics>, DeviceContractError> {
-    let descriptors = validated_state_descriptors(definition, state)?;
-    let descriptor = *descriptors
-        .iter()
-        .find(|d| d.id == id)
+    let (descriptors, ascending) = validated_state_descriptors_ordered(definition, state)?;
+    let index = find_descriptor_index(&descriptors, ascending, id)
         .ok_or(DeviceContractError::UnknownParameter)?;
-    semantics_for_descriptor(definition, state, descriptor)
+    semantics_for_descriptor(definition, state, descriptors[index])
 }
 
 fn semantics_for_descriptor<D: NativeDeviceMetadata + ?Sized>(
@@ -108,7 +115,7 @@ fn semantics_for_descriptor<D: NativeDeviceMetadata + ?Sized>(
 ) -> Result<Option<ParameterSemantics>, DeviceContractError> {
     let semantics = definition.parameter_semantics_for_state(state, descriptor.id)?;
     if let Some(value) = semantics {
-        value.validate(descriptor)?;
+        value.validate_for_validated_descriptor(descriptor)?;
     }
     Ok(semantics)
 }
@@ -134,14 +141,17 @@ pub fn validate_parameter_snapshot_for_write<D: NativeDeviceMetadata + ?Sized>(
     state: &NativeDeviceState,
     snapshot: &DeviceParameterSnapshot,
 ) -> Result<(), DeviceContractError> {
-    let descriptors = validated_state_descriptors(definition, state)?;
-    snapshot.validate(&descriptors)?;
-    for &(id, _) in snapshot.entries() {
-        let descriptor = descriptors
-            .iter()
-            .find(|descriptor| descriptor.id == id)
+    let (descriptors, ascending) = validated_state_descriptors_ordered(definition, state)?;
+    let entries = snapshot.entries();
+    let mut matched = [0usize; MAX_PARAMETER_SNAPSHOT_ENTRIES];
+    for (slot, &(id, value)) in matched.iter_mut().zip(entries.iter()) {
+        let index = find_descriptor_index(&descriptors, ascending, id)
             .ok_or(DeviceContractError::UnknownParameter)?;
-        require_descriptor_writable(definition, state, *descriptor)?;
+        descriptors[index].validate(value)?;
+        *slot = index;
+    }
+    for &index in &matched[..entries.len()] {
+        require_descriptor_writable(definition, state, descriptors[index])?;
     }
     Ok(())
 }
@@ -154,13 +164,12 @@ pub fn validate_parameter_write<D: NativeDeviceMetadata + ?Sized>(
     id: ParameterId,
     value: ParameterValue,
 ) -> Result<(), DeviceContractError> {
-    let descriptors = validated_state_descriptors(definition, state)?;
-    let descriptor = descriptors
-        .iter()
-        .find(|descriptor| descriptor.id == id)
+    let (descriptors, ascending) = validated_state_descriptors_ordered(definition, state)?;
+    let index = find_descriptor_index(&descriptors, ascending, id)
         .ok_or(DeviceContractError::UnknownParameter)?;
+    let descriptor = descriptors[index];
     descriptor.validate(value)?;
-    require_descriptor_writable(definition, state, *descriptor)
+    require_descriptor_writable(definition, state, descriptor)
 }
 
 /// Enumerate once on control, retaining real stable parameter identities.

@@ -332,11 +332,20 @@ impl ParameterDescriptor {
 // Metadata visible text and selector work must still
 // satisfy the shared display contract before either registry admits a device.
 fn valid_parameter_text(value: &str) -> bool {
-    !value.is_empty()
-        && value.len() <= MAX_PARAMETER_LABEL_BYTES
-        && !value
-            .chars()
-            .any(|character| character.is_uppercase() || character.is_control())
+    if value.is_empty() || value.len() > MAX_PARAMETER_LABEL_BYTES {
+        return false;
+    }
+    for &byte in value.as_bytes() {
+        if byte >= 0x80 {
+            return !value
+                .chars()
+                .any(|character| character.is_uppercase() || character.is_control());
+        }
+        if byte.is_ascii_uppercase() || byte.is_ascii_control() {
+            return false;
+        }
+    }
+    true
 }
 
 #[derive(Debug, Clone)]
@@ -615,6 +624,13 @@ pub fn validated_state_descriptors<D: NativeDeviceMetadata + ?Sized>(
     definition: &D,
     state: &NativeDeviceState,
 ) -> Result<Vec<ParameterDescriptor>, DeviceContractError> {
+    validated_state_descriptors_ordered(definition, state).map(|(descriptors, _)| descriptors)
+}
+
+pub(crate) fn validated_state_descriptors_ordered<D: NativeDeviceMetadata + ?Sized>(
+    definition: &D,
+    state: &NativeDeviceState,
+) -> Result<(Vec<ParameterDescriptor>, bool), DeviceContractError> {
     state.type_id().validate()?;
     if state.type_id() != definition.type_id() {
         return Err(DeviceContractError::WrongDeviceType);
@@ -623,8 +639,26 @@ pub fn validated_state_descriptors<D: NativeDeviceMetadata + ?Sized>(
         return Err(DeviceContractError::UnsupportedStateVersion);
     }
     let descriptors = definition.descriptors_for_state(state)?;
-    validate_parameter_descriptors(&descriptors)?;
-    Ok(descriptors)
+    let strictly_ascending =
+        descriptor_validation::validate_parameter_descriptors_ordered(&descriptors)?;
+    Ok((descriptors, strictly_ascending))
+}
+
+#[inline]
+pub(crate) fn find_descriptor_index(
+    descriptors: &[ParameterDescriptor],
+    strictly_ascending: bool,
+    id: ParameterId,
+) -> Option<usize> {
+    if strictly_ascending {
+        descriptors
+            .binary_search_by_key(&id, |descriptor| descriptor.id)
+            .ok()
+    } else {
+        descriptors
+            .iter()
+            .position(|descriptor| descriptor.id == id)
+    }
 }
 
 /// Per-definition optional auxiliary input; routing and buffer custody remain
@@ -702,11 +736,10 @@ pub trait NativeDeviceMetadata: Sync {
         parameter: ParameterId,
     ) -> Result<bool, DeviceContractError> {
         let migrated = self.migrate_state(state)?.with_host_metadata_from(state)?;
-        let descriptors = validated_state_descriptors(self, &migrated)?;
-        let descriptor = descriptors
-            .iter()
-            .find(|descriptor| descriptor.id == parameter)
+        let (descriptors, ascending) = validated_state_descriptors_ordered(self, &migrated)?;
+        let index = find_descriptor_index(&descriptors, ascending, parameter)
             .ok_or(DeviceContractError::UnknownParameter)?;
+        let descriptor = descriptors[index];
         let value = self.read_parameter(&migrated, parameter)?;
         descriptor.validate(value)?;
         Ok(true)
@@ -1217,5 +1250,18 @@ mod tests {
             .validate_descriptor()
             .is_err()
         );
+    }
+
+    #[test]
+    fn parameter_text_fast_path_matches_unicode_rules() {
+        assert!(valid_parameter_text("gain"));
+        assert!(valid_parameter_text("osc 1 fine (st)"));
+        assert!(valid_parameter_text("café µs"));
+        assert!(!valid_parameter_text(""));
+        assert!(!valid_parameter_text("Gain"));
+        assert!(!valid_parameter_text("gain\n"));
+        assert!(!valid_parameter_text("gain\x7f"));
+        assert!(!valid_parameter_text("cafÉ"));
+        assert!(!valid_parameter_text("café\u{0085}"));
     }
 }

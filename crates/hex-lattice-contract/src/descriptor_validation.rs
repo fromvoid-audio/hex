@@ -8,16 +8,52 @@ const SMALL_SET: usize = 64;
 
 /// Validate a complete device-owned descriptor set, including dynamic overrides.
 /// Host input/output controls are outside this device parameter namespace.
-/// Large sets sort bounded ID/index scratch without allocating. The original
-/// declaration order still determines the first error; descriptors are not reordered.
+/// Strictly ascending sets validate in a single pass without scratch or sorting;
+/// larger unsorted sets sort bounded ID/index scratch without allocating. The
+/// original declaration order still determines the first error; descriptors are
+/// not reordered.
 pub fn validate_parameter_descriptors(
     descriptors: &[ParameterDescriptor],
 ) -> Result<(), DeviceContractError> {
+    validate_parameter_descriptors_ordered(descriptors).map(|_| ())
+}
+
+/// Validate `descriptors` and report whether their IDs are strictly ascending.
+/// Callers with strictly ascending validated slices can use binary search by ID.
+pub(crate) fn validate_parameter_descriptors_ordered(
+    descriptors: &[ParameterDescriptor],
+) -> Result<bool, DeviceContractError> {
     if descriptors.len() > MAX_PARAMETERS_PER_DEVICE {
         return Err(DeviceContractError::InvalidDescriptor);
     }
+    let mut prev_id = None;
+    let mut unsorted_at = None;
+    for (index, descriptor) in descriptors.iter().enumerate() {
+        descriptor.validate_descriptor()?;
+        if let Some(prev) = prev_id {
+            if descriptor.id == prev {
+                return Err(DeviceContractError::InvalidDescriptor);
+            }
+            if descriptor.id < prev {
+                unsorted_at = Some(index);
+                break;
+            }
+        }
+        prev_id = Some(descriptor.id);
+    }
+    let Some(start) = unsorted_at else {
+        return Ok(true);
+    };
     if descriptors.len() <= SMALL_SET {
-        for (index, descriptor) in descriptors.iter().enumerate() {
+        // `descriptors[start]` already passed `validate_descriptor()`.
+        if descriptors[..start]
+            .iter()
+            .any(|prior| prior.id == descriptors[start].id)
+        {
+            return Err(DeviceContractError::InvalidDescriptor);
+        }
+        for (offset, descriptor) in descriptors[start + 1..].iter().enumerate() {
+            let index = start + 1 + offset;
             descriptor.validate_descriptor()?;
             if descriptors[..index]
                 .iter()
@@ -26,35 +62,46 @@ pub fn validate_parameter_descriptors(
                 return Err(DeviceContractError::InvalidDescriptor);
             }
         }
-        return Ok(());
+        return Ok(false);
     }
     let duplicate = first_duplicate_index(descriptors)?;
-    for (index, descriptor) in descriptors.iter().enumerate() {
+    if duplicate == Some(start) {
+        return Err(DeviceContractError::InvalidDescriptor);
+    }
+    for (offset, descriptor) in descriptors[start + 1..].iter().enumerate() {
+        let index = start + 1 + offset;
         descriptor.validate_descriptor()?;
         if duplicate == Some(index) {
             return Err(DeviceContractError::InvalidDescriptor);
         }
     }
-    Ok(())
+    Ok(false)
 }
 
-// Keep the 512-pair scratch (8 KiB on 64-bit) off small-set callers' stacks.
+// Keep the packed 640-entry scratch (5 KiB) off small/sorted callers' stacks.
 #[inline(never)]
 fn first_duplicate_index(
     descriptors: &[ParameterDescriptor],
 ) -> Result<Option<usize>, DeviceContractError> {
-    let mut entries = [(0_u32, 0_usize); MAX_PARAMETERS_PER_DEVICE];
+    const {
+        assert!(
+            MAX_PARAMETERS_PER_DEVICE <= u16::MAX as usize,
+            "descriptor index must fit in packed u16"
+        );
+    }
+    const INDEX_MASK: u64 = u16::MAX as u64;
+    let mut entries = [0_u64; MAX_PARAMETERS_PER_DEVICE];
     let entries = entries
         .get_mut(..descriptors.len())
         .ok_or(DeviceContractError::InvalidDescriptor)?;
     for (entry, (index, descriptor)) in entries.iter_mut().zip(descriptors.iter().enumerate()) {
-        *entry = (descriptor.id.value(), index);
+        *entry = (u64::from(descriptor.id.value()) << 16) | (index as u64);
     }
     entries.sort_unstable();
     Ok(entries
         .windows(2)
-        .filter(|pair| pair[0].0 == pair[1].0)
-        .map(|pair| pair[1].1)
+        .filter(|pair| (pair[0] >> 16) == (pair[1] >> 16))
+        .map(|pair| (pair[1] & INDEX_MASK) as usize)
         .min())
 }
 
@@ -149,6 +196,43 @@ mod tests {
         assert_eq!(
             validate_parameter_descriptors(&set),
             Err(DeviceContractError::InvalidDescriptor)
+        );
+    }
+
+    #[test]
+    fn ordered_validation_reports_strictly_ascending_and_adjacent_duplicate_precedence() {
+        let empty: [ParameterDescriptor; 0] = [];
+        assert_eq!(validate_parameter_descriptors_ordered(&empty), Ok(true));
+
+        let ascending = descriptors(96);
+        assert_eq!(validate_parameter_descriptors_ordered(&ascending), Ok(true));
+
+        let mut adjacent_dup = descriptors(96);
+        adjacent_dup[40].id = adjacent_dup[39].id;
+        assert_eq!(
+            validate_parameter_descriptors_ordered(&adjacent_dup),
+            Err(DeviceContractError::InvalidDescriptor)
+        );
+        adjacent_dup[40].default = ParameterValue::Float(0.0);
+        assert_eq!(
+            validate_parameter_descriptors_ordered(&adjacent_dup),
+            Err(DeviceContractError::InvalidParameterValue)
+        );
+
+        let mut unsorted = descriptors(96);
+        unsorted.swap(10, 80);
+        assert_eq!(validate_parameter_descriptors_ordered(&unsorted), Ok(false));
+
+        let mut unsorted_dup_at_drop = descriptors(96);
+        unsorted_dup_at_drop[50].id = unsorted_dup_at_drop[10].id;
+        assert_eq!(
+            validate_parameter_descriptors_ordered(&unsorted_dup_at_drop),
+            Err(DeviceContractError::InvalidDescriptor)
+        );
+        unsorted_dup_at_drop[50].default = ParameterValue::Float(0.0);
+        assert_eq!(
+            validate_parameter_descriptors_ordered(&unsorted_dup_at_drop),
+            Err(DeviceContractError::InvalidParameterValue)
         );
     }
 }
