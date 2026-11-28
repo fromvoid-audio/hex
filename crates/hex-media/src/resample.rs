@@ -385,7 +385,6 @@ impl ResamplePlan {
         global_output_start: u64,
         output: &mut [[f32; 2]],
     ) -> Result<(), ImportError> {
-        output.fill([0.0; 2]);
         self.check_output_range(global_output_start, output.len())?;
         if output.is_empty() {
             return Ok(());
@@ -429,100 +428,152 @@ impl ResamplePlan {
         }
 
         // Both kernels accumulate from +0. A silent *complete* halo therefore
-        // yields the pre-cleared output, including at source and window edges.
+        // yields zero output, including at source and window edges.
         if halo.iter().all(|frame| *frame == [0.0; 2]) {
+            output.fill([0.0; 2]);
             return Ok(());
         }
 
+        let taps = self.kernel.inner.taps;
         let radius = u64::try_from(self.kernel.inner.radius)
             .map_err(|_| ImportError::Invalid("resampling radius exceeds project range"))?;
-        for (output_offset, destination) in output.iter_mut().enumerate() {
-            let global_index = global_output_start
-                .checked_add(u64::try_from(output_offset).map_err(|_| {
-                    ImportError::Invalid("output frame offset exceeds project range")
-                })?)
-                .ok_or(ImportError::Invalid("output frame index overflow"))?;
-            let (center, phase_index, fraction) = self.position(global_index)?;
-            let row_start = phase_index
-                .checked_mul(self.kernel.inner.taps)
-                .ok_or(ImportError::Invalid("resampling table index overflow"))?;
-            let row_end = row_start
-                .checked_add(self.kernel.inner.taps)
-                .ok_or(ImportError::Invalid("resampling table index overflow"))?;
-            let row =
-                self.kernel
-                    .inner
-                    .weights
-                    .get(row_start..row_end)
-                    .ok_or(ImportError::Invalid(
-                        "resampling kernel table is incomplete",
-                    ))?;
-            // The halo was validated for the whole output window above. Clip
-            // each row once to real source frames, keeping zero padding at the
-            // source edges and the original ascending tap accumulation order.
-            let first_source = center.saturating_sub(radius);
-            let end_source = center
-                .saturating_add(radius)
-                .saturating_add(1)
-                .min(self.source_frames);
-            let first_weight = usize::try_from(radius.saturating_sub(center)).map_err(|_| {
-                ImportError::Invalid("resampling weight offset exceeds addressable range")
-            })?;
-            let count = usize::try_from(end_source.saturating_sub(first_source)).map_err(|_| {
-                ImportError::Invalid("resampling tap count exceeds addressable range")
-            })?;
-            let end_weight = first_weight
-                .checked_add(count)
-                .ok_or(ImportError::Invalid("resampling weight range overflow"))?;
-            let weights = row
-                .get(first_weight..end_weight)
-                .ok_or(ImportError::Invalid(
-                    "resampling kernel table is incomplete",
-                ))?;
-            let source_offset = first_source
-                .checked_sub(source_start)
-                .and_then(|offset| usize::try_from(offset).ok())
-                .ok_or(ImportError::Invalid(
-                    "source tap offset exceeds addressable range",
-                ))?;
-            let source_end = source_offset
-                .checked_add(count)
-                .ok_or(ImportError::Invalid("source tap range overflow"))?;
-            let frames = source
-                .get(source_offset..source_end)
-                .ok_or(ImportError::Invalid(
-                    "source window is missing a required tap",
-                ))?;
-            let mut left = 0.0_f64;
-            let mut right = 0.0_f64;
-            match self.kernel.version() {
-                ResampleVersion::V1 => {
+        let table = &self.kernel.inner.weights;
+        let expected_rows = match self.kernel.version() {
+            ResampleVersion::V1 => PHASE_COUNT,
+            ResampleVersion::V2 => V2_PHASE_COUNT + 1,
+        };
+        if table.len() < expected_rows.saturating_mul(taps) {
+            return Err(ImportError::Invalid(
+                "resampling kernel table is incomplete",
+            ));
+        }
+
+        let source_rate = u64::from(self.source_rate());
+        let target_rate = u64::from(self.target_rate());
+        let initial_pos = u128::from(global_output_start)
+            .checked_mul(u128::from(source_rate))
+            .ok_or(ImportError::Invalid("resampling position overflow"))?;
+        let mut raw_center = u64::try_from(initial_pos / u128::from(target_rate))
+            .map_err(|_| ImportError::Invalid("resampling position exceeds project range"))?;
+        let mut remainder = (initial_pos % u128::from(target_rate)) as u64;
+        let step_whole = source_rate / target_rate;
+        let step_rem = source_rate % target_rate;
+        let interior_end = self.source_frames.saturating_sub(radius);
+
+        let last_offset = output.len() - 1;
+        match self.kernel.version() {
+            ResampleVersion::V1 => {
+                let half_target = target_rate / 2;
+                for (offset, destination) in output.iter_mut().enumerate() {
+                    let phase_scaled = (remainder * PHASE_COUNT as u64 + half_target) / target_rate;
+                    let (center, phase_index) = if phase_scaled >= PHASE_COUNT as u64 {
+                        (
+                            raw_center
+                                .checked_add(1)
+                                .ok_or(ImportError::Invalid("resampling position overflow"))?,
+                            0_usize,
+                        )
+                    } else {
+                        (raw_center, phase_scaled as usize)
+                    };
+                    let row_start = phase_index * taps;
+                    let (weights, frames) = if center >= radius && center < interior_end {
+                        let source_offset = (center - radius - source_start) as usize;
+                        (
+                            &table[row_start..row_start + taps],
+                            &source[source_offset..source_offset + taps],
+                        )
+                    } else {
+                        let first_source = center.saturating_sub(radius);
+                        let end_source = center
+                            .saturating_add(radius)
+                            .saturating_add(1)
+                            .min(self.source_frames);
+                        let first_weight = (radius.saturating_sub(center)) as usize;
+                        let count = (end_source.saturating_sub(first_source)) as usize;
+                        let source_offset = (first_source - source_start) as usize;
+                        (
+                            &table[row_start + first_weight..row_start + first_weight + count],
+                            &source[source_offset..source_offset + count],
+                        )
+                    };
+                    // Every halo sample is already verified finite above, and
+                    // `left`/`right` start at +0.0, so multiplying by a 0.0
+                    // weight preserves exact IEEE-754 bits without branching.
+                    let mut left = 0.0_f64;
+                    let mut right = 0.0_f64;
                     for (&weight, frame) in weights.iter().zip(frames) {
-                        if weight == 0.0 {
-                            continue;
-                        }
                         left += f64::from(frame[0]) * weight;
                         right += f64::from(frame[1]) * weight;
                     }
+                    *destination = [checked_sample(left)?, checked_sample(right)?];
+                    if offset < last_offset {
+                        raw_center = raw_center
+                            .checked_add(step_whole)
+                            .ok_or(ImportError::Invalid("resampling position overflow"))?;
+                        remainder += step_rem;
+                        if remainder >= target_rate {
+                            remainder -= target_rate;
+                            raw_center = raw_center
+                                .checked_add(1)
+                                .ok_or(ImportError::Invalid("resampling position overflow"))?;
+                        }
+                    }
                 }
-                ResampleVersion::V2 => {
-                    // The closing row follows every interpolated row.
-                    let next = self
-                        .kernel
-                        .inner
-                        .weights
-                        .get(row_end + first_weight..row_end + end_weight)
-                        .ok_or(ImportError::Invalid(
-                            "resampling kernel table is incomplete",
-                        ))?;
+            }
+            ResampleVersion::V2 => {
+                let target_rate_f64 = target_rate as f64;
+                for (offset, destination) in output.iter_mut().enumerate() {
+                    let center = raw_center;
+                    let scaled = remainder * V2_PHASE_COUNT as u64;
+                    let phase_index = (scaled / target_rate) as usize;
+                    let fraction = (scaled % target_rate) as f64 / target_rate_f64;
+                    let row_start = phase_index * taps;
+                    let next_start = row_start + taps;
+                    let (weights, next, frames) = if center >= radius && center < interior_end {
+                        let source_offset = (center - radius - source_start) as usize;
+                        (
+                            &table[row_start..row_start + taps],
+                            &table[next_start..next_start + taps],
+                            &source[source_offset..source_offset + taps],
+                        )
+                    } else {
+                        let first_source = center.saturating_sub(radius);
+                        let end_source = center
+                            .saturating_add(radius)
+                            .saturating_add(1)
+                            .min(self.source_frames);
+                        let first_weight = (radius.saturating_sub(center)) as usize;
+                        let count = (end_source.saturating_sub(first_source)) as usize;
+                        let source_offset = (first_source - source_start) as usize;
+                        (
+                            &table[row_start + first_weight..row_start + first_weight + count],
+                            &table[next_start + first_weight..next_start + first_weight + count],
+                            &source[source_offset..source_offset + count],
+                        )
+                    };
+                    let mut left = 0.0_f64;
+                    let mut right = 0.0_f64;
                     for ((&low, &high), frame) in weights.iter().zip(next).zip(frames) {
                         let weight = low + (high - low) * fraction;
                         left += f64::from(frame[0]) * weight;
                         right += f64::from(frame[1]) * weight;
                     }
+                    *destination = [checked_sample(left)?, checked_sample(right)?];
+                    if offset < last_offset {
+                        raw_center = raw_center
+                            .checked_add(step_whole)
+                            .ok_or(ImportError::Invalid("resampling position overflow"))?;
+                        remainder += step_rem;
+                        if remainder >= target_rate {
+                            remainder -= target_rate;
+                            raw_center = raw_center
+                                .checked_add(1)
+                                .ok_or(ImportError::Invalid("resampling position overflow"))?;
+                        }
+                    }
                 }
             }
-            *destination = [checked_sample(left)?, checked_sample(right)?];
         }
         Ok(())
     }
