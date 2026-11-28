@@ -237,6 +237,7 @@ impl Project {
             | Command::FreezeTrackWithAsset { .. }
             | Command::UnfreezeTrack { .. }
             | Command::SetTrackColor { .. }
+            | Command::ToggleTrackFocalRange { .. }
             | Command::GainBy { .. }
             | Command::BalanceBy { .. }
             | Command::MasterGainBy { .. }

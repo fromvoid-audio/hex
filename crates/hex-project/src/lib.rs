@@ -45,6 +45,8 @@ pub use device_output_routing::{
 };
 mod sidechain;
 pub use sidechain::{MAX_SIDECHAIN_ROUTES, SidechainRoute, SidechainRouteSnapshot};
+mod focal_points;
+pub use focal_points::{FocalRange, MAX_FOCAL_RANGES_PER_TRACK, TrackFocalRangesSnapshot};
 mod arrangement_locators;
 mod arrangement_occupancy;
 pub use arrangement_locators::{
@@ -637,6 +639,7 @@ impl std::ops::DerefMut for CowTrackContent {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TrackData {
     pub(crate) group_output_mutes: Arc<[GroupOutputMuteRange]>,
+    pub(crate) focal_ranges: Arc<[FocalRange]>,
     pub(crate) tags: Vec<TrackTag>,
     pub(crate) kind: TrackKind,
     pub(crate) parent_group: Option<TrackId>,

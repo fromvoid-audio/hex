@@ -604,6 +604,7 @@ impl Command {
             | Self::MergeArrangementSections(_)
             | Self::SetTuning(..)
             | Self::SetTrackColor { .. }
+            | Self::ToggleTrackFocalRange { .. }
             | Self::InsertTrackWithDevice { .. }
             | Self::InsertDefaultTrackWithDevice { .. }
             | Self::InsertDefaultTrackWithDeviceAndGain { .. }

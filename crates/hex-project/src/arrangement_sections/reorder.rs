@@ -483,6 +483,11 @@ fn reorder_preview(
         .map_err(|_| Invalid("could not reserve section track plan"))?;
     for track in &project.tracks {
         let mut track = track.clone();
+        track.focal_ranges = crate::focal_points::transform_for_reorder(
+            track.focal_ranges(),
+            &preview.cuts(),
+            |beat| preview.map_beat(beat),
+        )?;
         track.gain_lane = gain_lane(&track.gain_lane, track.gain, &preview)?;
         gain_units = gain_units
             .checked_add(track.gain_lane.units()?)

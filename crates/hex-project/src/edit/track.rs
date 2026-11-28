@@ -72,6 +72,7 @@ pub(crate) fn new_track(
     let color = crate::appearance::new_track_color(project);
     Ok(Track::from_data(crate::TrackData {
         group_output_mutes: Default::default(),
+        focal_ranges: Default::default(),
         tags: Vec::new(),
         kind,
         parent_group,
@@ -213,6 +214,10 @@ impl Project {
             Command::UnfreezeTrack { track } => self.unfreeze_track(track),
             Command::SetTrackColor { track, color } => {
                 self.track_mut(track)?.color = color;
+                Ok(Created::None)
+            }
+            Command::ToggleTrackFocalRange { tracks, start, end } => {
+                self.toggle_track_focal_range(&tracks, start, end)?;
                 Ok(Created::None)
             }
             Command::GainBy { track, amount } => {

@@ -37,6 +37,8 @@ pub struct Snapshot {
     pub scene_follow_actions: Vec<crate::SceneFollowActionSnapshot>,
     /// Strictly ascending ordinary track IDs carrying a pre-instrument native MIDI processor.
     pub track_midi_processors: Vec<TrackMidiProcessorSnapshot>,
+    /// Strictly ascending track IDs carrying visual Arrangement focal ranges.
+    pub track_focal_ranges: Vec<crate::TrackFocalRangesSnapshot>,
     pub audio_feeds: Vec<crate::AudioFeedSnapshot>,
     pub midi_routes: Vec<crate::MidiRouteSnapshot>,
     pub sidechains: Vec<crate::SidechainRouteSnapshot>,
@@ -442,6 +444,19 @@ impl Project {
                                     bypassed: device.bypassed,
                                 },
                             })
+                    })
+                    .collect();
+                entries.sort_by_key(|entry| entry.track);
+                entries
+            },
+            track_focal_ranges: {
+                let mut entries: Vec<_> = self
+                    .tracks
+                    .iter()
+                    .filter(|track| !track.focal_ranges().is_empty())
+                    .map(|track| crate::TrackFocalRangesSnapshot {
+                        track: track.id.0,
+                        ranges: track.focal_ranges().to_vec(),
                     })
                     .collect();
                 entries.sort_by_key(|entry| entry.track);
@@ -884,6 +899,21 @@ impl Project {
         let frozen_track_entries = std::mem::take(&mut snapshot.frozen_tracks);
         let track_io_entries = std::mem::take(&mut snapshot.track_io);
         let track_midi_processor_entries = std::mem::take(&mut snapshot.track_midi_processors);
+        let track_focal_range_entries = std::mem::take(&mut snapshot.track_focal_ranges);
+        if track_focal_range_entries.len() > MAX_TRACKS
+            || track_focal_range_entries
+                .windows(2)
+                .any(|pair| pair[0].track >= pair[1].track)
+        {
+            return Err(Invalid(
+                "track focal range entries must have unique ascending track ids",
+            ));
+        }
+        let mut track_focal_ranges_map: BTreeMap<u64, Vec<crate::FocalRange>> =
+            track_focal_range_entries
+                .into_iter()
+                .map(|entry| (entry.track, entry.ranges))
+                .collect();
         if track_midi_processor_entries.len() > MAX_TRACKS
             || track_midi_processor_entries
                 .windows(2)
@@ -1480,11 +1510,16 @@ impl Project {
             } else {
                 None
             };
+            let focal_ranges = match track_focal_ranges_map.remove(&track.id) {
+                Some(ranges) => crate::focal_points::snapshot_ranges(ranges)?,
+                None => Default::default(),
+            };
             tracks.push(Track::from_data(crate::TrackData {
                 group_output_mutes: crate::group_output_mute::snapshot_ranges(
                     track.kind,
                     track.group_output_mutes,
                 )?,
+                focal_ranges,
                 tags: crate::track_tags::snapshot_list(track.tags)?,
                 kind: track.kind,
                 parent_group: track.parent_group.map(TrackId),
@@ -1534,6 +1569,9 @@ impl Project {
         }
         if !track_midi_processor_map.is_empty() {
             return Err(Invalid("track midi processor owner is missing"));
+        }
+        if !track_focal_ranges_map.is_empty() {
+            return Err(Invalid("track focal ranges owner is missing"));
         }
         let mut total_mixer_points = 0_usize;
         for track in &tracks {

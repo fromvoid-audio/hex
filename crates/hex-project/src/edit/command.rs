@@ -353,6 +353,12 @@ pub enum Command {
         track: TrackId,
         color: crate::ElementColor,
     },
+    /// Toggle a visual Arrangement focal range across the selected tracks.
+    ToggleTrackFocalRange {
+        tracks: Vec<TrackId>,
+        start: crate::BeatTime,
+        end: crate::BeatTime,
+    },
     SetClipFlavor {
         clip: ClipId,
         flavor: crate::ClipFlavor,

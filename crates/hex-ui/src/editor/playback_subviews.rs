@@ -25,7 +25,7 @@ use gpui::{
 use hex_preferences::ThemePreferences;
 use hex_project::{ReturnId, TrackId};
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 const CPU_METER_WIDTH: f32 = 68.0;
@@ -91,6 +91,13 @@ pub(super) struct LockedMarkerSlot {
     pub(super) clip_mask: Bounds<Pixels>,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub(super) struct FocalHeaderSlot {
+    pub(super) track_id: TrackId,
+    pub(super) bounds: Bounds<Pixels>,
+    pub(super) clip_mask: Bounds<Pixels>,
+}
+
 #[derive(Default)]
 pub(super) struct PlaybackOverlaySlots {
     pub(super) position_readout: Option<Bounds<Pixels>>,
@@ -103,6 +110,7 @@ pub(super) struct PlaybackOverlaySlots {
     pub(super) piano_roll_playhead: Option<PianoRollPlayheadSlot>,
     pub(super) audio_detail_playhead: Option<AudioDetailPlayheadSlot>,
     pub(super) meters: Vec<MeterSlot>,
+    pub(super) focal_headers: Vec<FocalHeaderSlot>,
     pub(super) device_overlays: Vec<DeviceOverlaySlot>,
     pub(super) edit_cursor_lines: Vec<EditCursorLineSlot>,
     pub(super) locked_markers: Vec<LockedMarkerSlot>,
@@ -119,6 +127,7 @@ impl PlaybackOverlaySlots {
         self.piano_roll_playhead = None;
         self.audio_detail_playhead = None;
         self.meters.clear();
+        self.focal_headers.clear();
         self.device_overlays.clear();
         self.edit_cursor_lines.clear();
         self.locked_markers.clear();
@@ -1243,6 +1252,101 @@ impl Render for DeviceOverlaysView {
     }
 }
 
+/// Isolated 60 Hz focal-track header spotlight overlay (`focal-headers-layer`).
+/// Highlights track headers whose track is focal at the current playhead or play mark.
+pub(super) struct FocalHeadersView {
+    active: BTreeSet<TrackId>,
+    accent: u32,
+    accent_text: u32,
+    slots: Rc<RefCell<PlaybackOverlaySlots>>,
+    #[cfg(all(test, feature = "ui-test-support"))]
+    render_count: usize,
+}
+
+impl FocalHeadersView {
+    fn new(slots: Rc<RefCell<PlaybackOverlaySlots>>) -> Self {
+        let (accent, accent_text) = super::focal_points::focal_colors();
+        Self {
+            active: BTreeSet::new(),
+            accent,
+            accent_text,
+            slots,
+            #[cfg(all(test, feature = "ui-test-support"))]
+            render_count: 0,
+        }
+    }
+
+    fn sync(&mut self, active: BTreeSet<TrackId>, accent: u32, accent_text: u32) -> bool {
+        if self.active == active && self.accent == accent && self.accent_text == accent_text {
+            return false;
+        }
+        self.active = active;
+        self.accent = accent;
+        self.accent_text = accent_text;
+        true
+    }
+}
+
+impl Render for FocalHeadersView {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(all(test, feature = "ui-test-support"))]
+        {
+            self.render_count = self.render_count.saturating_add(1);
+        }
+        let mut container = div()
+            .debug_selector(|| "focal-headers-layer".into())
+            .absolute()
+            .inset_0();
+        if self.active.is_empty() {
+            return container;
+        }
+        let Ok(slots) = self.slots.try_borrow() else {
+            return container;
+        };
+        for slot in &slots.focal_headers {
+            if !self.active.contains(&slot.track_id) {
+                continue;
+            }
+            let clip = slot.clip_mask;
+            let bounds = slot.bounds;
+            let clip_left = clip.left().max(bounds.left());
+            let clip_top = clip.top().max(bounds.top());
+            let clip_right = clip.right().min(bounds.right());
+            let clip_bottom = clip.bottom().min(bounds.bottom());
+            if clip_right <= clip_left || clip_bottom <= clip_top {
+                continue;
+            }
+            let w = f32::from(bounds.size.width).max(0.0);
+            let h = f32::from(bounds.size.height).max(0.0);
+            container = container.child(
+                div()
+                    .absolute()
+                    .left(clip_left)
+                    .top(clip_top)
+                    .w(clip_right - clip_left)
+                    .h(clip_bottom - clip_top)
+                    .overflow_hidden()
+                    .child(
+                        div()
+                            .absolute()
+                            .left(bounds.origin.x - clip_left)
+                            .top(bounds.origin.y - clip_top)
+                            .w(bounds.size.width)
+                            .h(bounds.size.height)
+                            .children([super::focal_points::build_header_focal_overlay(
+                                slot.track_id,
+                                w,
+                                h,
+                                self.accent,
+                                self.accent_text,
+                            )]),
+                    ),
+            );
+        }
+        container
+    }
+}
+
 /// Sibling playback overlay hosting all isolated 60 Hz playback entities.
 pub(super) struct PlaybackOverlayView {
     position_readout: Entity<TransportReadoutView>,
@@ -1252,6 +1356,7 @@ pub(super) struct PlaybackOverlayView {
     arrangement_playhead: Entity<ArrangementPlayheadView>,
     piano_roll_playhead: Entity<PianoRollPlayheadView>,
     audio_detail_playhead: Entity<AudioDetailPlayheadView>,
+    focal_headers: Entity<FocalHeadersView>,
     live_meters: Entity<LiveMetersView>,
     device_overlays: Entity<DeviceOverlaysView>,
 }
@@ -1263,6 +1368,7 @@ impl Render for PlaybackOverlayView {
             self.arrangement_playhead.clone().into_any_element(),
             self.piano_roll_playhead.clone().into_any_element(),
             self.audio_detail_playhead.clone().into_any_element(),
+            self.focal_headers.clone().into_any_element(),
             self.live_meters.clone().into_any_element(),
             self.device_overlays.clone().into_any_element(),
             self.position_readout.clone().into_any_element(),
@@ -1350,6 +1456,7 @@ pub(super) struct PlaybackSubviews {
     pub(super) arrangement_playhead: Entity<ArrangementPlayheadView>,
     pub(super) piano_roll_playhead: Entity<PianoRollPlayheadView>,
     pub(super) audio_detail_playhead: Entity<AudioDetailPlayheadView>,
+    pub(super) focal_headers: Entity<FocalHeadersView>,
     pub(super) live_meters: Entity<LiveMetersView>,
     pub(super) overlay: Entity<PlaybackOverlayView>,
     tick_activity: Cell<bool>,
@@ -1369,6 +1476,7 @@ impl PlaybackSubviews {
         let arrangement_playhead = cx.new(|_| ArrangementPlayheadView::new(Rc::clone(&slots)));
         let piano_roll_playhead = cx.new(|_| PianoRollPlayheadView::new(Rc::clone(&slots)));
         let audio_detail_playhead = cx.new(|_| AudioDetailPlayheadView::new(Rc::clone(&slots)));
+        let focal_headers = cx.new(|_| FocalHeadersView::new(Rc::clone(&slots)));
         let live_meters = cx.new(|_| LiveMetersView::new(Rc::clone(&slots)));
         let device_overlays = cx.new(|_| DeviceOverlaysView::new(Rc::clone(&slots)));
         let overlay = cx.new(|_| PlaybackOverlayView {
@@ -1379,6 +1487,7 @@ impl PlaybackSubviews {
             arrangement_playhead: arrangement_playhead.clone(),
             piano_roll_playhead: piano_roll_playhead.clone(),
             audio_detail_playhead: audio_detail_playhead.clone(),
+            focal_headers: focal_headers.clone(),
             live_meters: live_meters.clone(),
             device_overlays,
         });
@@ -1393,6 +1502,7 @@ impl PlaybackSubviews {
             arrangement_playhead,
             piano_roll_playhead,
             audio_detail_playhead,
+            focal_headers,
             live_meters,
             overlay,
             tick_activity: Cell::new(false),
@@ -1423,6 +1533,7 @@ impl PlaybackSubviews {
             arrangement_playhead: self.arrangement_playhead.read(cx).render_count,
             piano_roll_playhead: self.piano_roll_playhead.read(cx).render_count,
             audio_detail_playhead: self.audio_detail_playhead.read(cx).render_count,
+            focal_headers: self.focal_headers.read(cx).render_count,
             live_meters: self.live_meters.read(cx).render_count,
         }
     }
@@ -1438,6 +1549,7 @@ pub(super) struct SubviewRenderCounts {
     pub(super) arrangement_playhead: usize,
     pub(super) piano_roll_playhead: usize,
     pub(super) audio_detail_playhead: usize,
+    pub(super) focal_headers: usize,
     pub(super) live_meters: usize,
 }
 
@@ -1611,7 +1723,22 @@ impl EditorView {
             changed
         });
 
-        let any = readout_changed || arrangement_changed || piano_changed || audio_detail_changed;
+        let active_focal = self.active_focal_tracks();
+        let (focal_accent, focal_accent_text) = super::focal_points::focal_colors();
+        let focal_entity = self.playback_subviews.focal_headers.clone();
+        let focal_changed = focal_entity.update(cx, |view, cx| {
+            let changed = view.sync(active_focal, focal_accent, focal_accent_text);
+            if changed && notify {
+                cx.notify();
+            }
+            changed
+        });
+
+        let any = readout_changed
+            || arrangement_changed
+            || piano_changed
+            || audio_detail_changed
+            || focal_changed;
         if any && notify {
             self.playback_subviews.mark_tick_activity();
         }
@@ -1814,6 +1941,47 @@ impl EditorView {
                 .into_any_element();
         }
         entity.into_any_element()
+    }
+
+    pub(super) fn focal_header_slot_or_inline(
+        &self,
+        track_id: TrackId,
+        width: f32,
+        height: f32,
+    ) -> AnyElement {
+        if self.uses_sibling_playback_overlay() {
+            let slots = Rc::clone(&self.playback_subviews.slots);
+            return canvas(
+                move |bounds, window, _| {
+                    if let Ok(mut slots) = slots.try_borrow_mut() {
+                        slots.focal_headers.push(FocalHeaderSlot {
+                            track_id,
+                            bounds,
+                            clip_mask: window.content_mask().bounds,
+                        });
+                    }
+                },
+                |_, _, _, _| (),
+            )
+            .absolute()
+            .inset_0()
+            .into_any_element();
+        }
+        if !self.is_track_currently_focal(track_id) {
+            return div().into_any_element();
+        }
+        let (accent, accent_text) = super::focal_points::focal_colors();
+        div()
+            .absolute()
+            .inset_0()
+            .children([super::focal_points::build_header_focal_overlay(
+                track_id,
+                width,
+                height,
+                accent,
+                accent_text,
+            )])
+            .into_any_element()
     }
 
     pub(super) fn meter_slot_or_inline(&self, target: MeterTarget) -> Div {

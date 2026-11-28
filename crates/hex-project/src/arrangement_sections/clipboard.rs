@@ -36,6 +36,7 @@ struct CapturedTrack {
     track: TrackId,
     audio: Vec<CapturedAudio>,
     midi: Vec<CapturedMidi>,
+    focal_ranges: Vec<crate::FocalRange>,
     gain_base_present: bool,
     gain_start: (f32, GainInterpolation),
     gain_end_incoming: f32,
@@ -329,10 +330,13 @@ pub(super) fn capture_interval(
             gain_spans.push(fragment);
         }
 
+        let focal_ranges = crate::focal_points::capture_ranges(track.focal_ranges(), start, end);
+
         tracks.push(CapturedTrack {
             track: track.id(),
             audio,
             midi,
+            focal_ranges,
             gain_base_present,
             gain_start,
             gain_end_incoming,
@@ -986,6 +990,12 @@ pub(super) fn paste(
             .iter()
             .find(|item| item.track == source.id());
         let mut track = source.clone();
+        track.focal_ranges = crate::focal_points::splice_captured(
+            source.focal_ranges(),
+            at,
+            length,
+            captured.map_or(&[], |item| item.focal_ranges.as_slice()),
+        )?;
         track.gain_lane = splice_gain_lane(
             &source.gain_lane,
             source.gain,

@@ -12,6 +12,7 @@ fn valid_snapshot() -> Snapshot {
         track_io: Vec::new(),
         scene_follow_actions: Vec::new(),
         track_midi_processors: Vec::new(),
+        track_focal_ranges: Vec::new(),
         retained_source_paths: Vec::new(),
         aliases: Default::default(),
         native_sources: Vec::new(),
