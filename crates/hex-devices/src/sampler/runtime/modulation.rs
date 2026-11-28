@@ -546,14 +546,28 @@ impl SamplerRuntime {
                     let Ok(alive) = self.advance_voice(&mut final_voice, &midi, span as u64) else {
                         return;
                     };
-                    let mut cursor = voice;
-                    for (relative, frame) in frames[offset..offset + count].iter_mut().enumerate() {
-                        let gain = gain_index.map_or(1.0, |index| {
-                            gains[index].value_at_offset((offset + relative) as u64)
-                        }) * midi_gain;
-                        Self::mix_prepared(frame, view.pcm, &cursor, gain, &note);
-                        cursor.age = cursor.age.wrapping_add(1);
-                        cursor.position = cursor.position.wrapping_add(u128::from(effective_step));
+                    if let Some(index) = gain_index {
+                        let mut cursor = voice;
+                        for (relative, frame) in
+                            frames[offset..offset + count].iter_mut().enumerate()
+                        {
+                            let gain = gains[index].value_at_offset((offset + relative) as u64)
+                                * midi_gain;
+                            Self::mix_prepared(frame, view.pcm, &cursor, gain, &note);
+                            cursor.age = cursor.age.wrapping_add(1);
+                            cursor.position =
+                                cursor.position.wrapping_add(u128::from(effective_step));
+                        }
+                    } else {
+                        note.mix_span_constant_gain(
+                            view.pcm,
+                            voice.age,
+                            voice.gate.unwrap_or(u64::MAX),
+                            voice.position,
+                            effective_step,
+                            midi_gain,
+                            &mut frames[offset..offset + count],
+                        );
                     }
                     *entry = alive.then_some(final_voice);
                 }
