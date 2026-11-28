@@ -158,7 +158,7 @@ pub use native_device_view::{
     patch_sampler_parameter_on_control, project_device_ancestor_bypassed,
     project_device_nesting_depth, sampler_parameter_active_on_control,
     sampler_parameter_value_on_control, sampler_replacement_template_on_control,
-    validate_sampler_replacement_on_control,
+    validate_native_device_state_for_class, validate_sampler_replacement_on_control,
 };
 pub use sparse_audio::SparseFrameMap;
 
@@ -529,7 +529,7 @@ pub fn patch_native_device_parameter_for_class(
     value: hex_lattice_contract::ParameterValue,
 ) -> Result<hex_lattice_contract::NativeDeviceState, Invalid> {
     if parameter == native_device_view::DEVICE_INPUT_GAIN.id {
-        native_device_view_for_class(class, state)?;
+        validate_native_device_state_for_class(class, state)?;
         let hex_lattice_contract::ParameterValue::Float(gain) = value else {
             return Err(Invalid("input gain must be a finite db value"));
         };
@@ -539,7 +539,7 @@ pub fn patch_native_device_parameter_for_class(
             .map_err(map_device_contract_error);
     }
     if parameter == native_device_view::DEVICE_OUTPUT_GAIN.id {
-        native_device_view_for_class(class, state)?;
+        validate_native_device_state_for_class(class, state)?;
         let hex_lattice_contract::ParameterValue::Float(gain) = value else {
             return Err(Invalid("output gain must be a finite db value"));
         };
