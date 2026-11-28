@@ -581,7 +581,14 @@ impl FilterRuntime {
             let mod_oct = self.modulation[channel].advance_toward(envelope + lfo);
             let dry = f64::from(input[channel]);
             let driven = apply_circuit_drive(dry, self.base.circuit, self.drive_lin);
-            let mod_cutoff = (base_cutoff * 2.0_f64.powf(mod_oct)).clamp(20.0, 0.45 * sample_rate);
+            let modulated_cutoff = || {
+                let scaled = if mod_oct == 0.0 {
+                    base_cutoff
+                } else {
+                    base_cutoff * 2.0_f64.powf(mod_oct)
+                };
+                scaled.clamp(20.0, 0.45 * sample_rate)
+            };
 
             let processed = match self.base.mode {
                 // Modes 0..=5: TPT SVF core (LP, HP, BP, Notch, Morph, DJ)
@@ -604,8 +611,8 @@ impl FilterRuntime {
                         self.frame
                     };
                     let notched = self.lane[channel].process(driven, coefficients.with_full_wet());
-                    let lp_cutoff =
-                        (mod_cutoff * (1.25 + 2.75 * morph_norm)).clamp(20.0, 0.45 * sample_rate);
+                    let lp_cutoff = (modulated_cutoff() * (1.25 + 2.75 * morph_norm))
+                        .clamp(20.0, 0.45 * sample_rate);
                     let lp_g = (PI * lp_cutoff / sample_rate).tan();
                     let lp_out = self.secondary_lp[channel]
                         .process_outputs(notched, lp_g, 1.0 / (0.707 + 2.5 * res_norm))
@@ -614,7 +621,7 @@ impl FilterRuntime {
                 }
                 // Mode 7: Inline feedback Comb filter (zero allocation)
                 7 => {
-                    let delay_f = (sample_rate / mod_cutoff.max(96.0))
+                    let delay_f = (sample_rate / modulated_cutoff().max(96.0))
                         .clamp(2.0, (MAX_COMB_DELAY - 2) as f64);
                     let d0 = delay_f.floor() as usize;
                     let frac = delay_f - d0 as f64;
@@ -631,7 +638,7 @@ impl FilterRuntime {
                 }
                 // Mode 8: Resampling zero-order-hold clocked at cutoff Hz
                 8 => {
-                    let step = (mod_cutoff / sample_rate).clamp(0.0005, 1.0);
+                    let step = (modulated_cutoff() / sample_rate).clamp(0.0005, 1.0);
                     self.resample_phase[channel] += step;
                     if self.resample_phase[channel] >= 1.0 {
                         self.resample_phase[channel] -= self.resample_phase[channel].floor();
@@ -642,7 +649,7 @@ impl FilterRuntime {
                 }
                 // Mode 9: Vowel 3-formant parallel SVF resonator bank
                 9 => {
-                    let formants = vowel_formants_hz(morph_norm, mod_cutoff);
+                    let formants = vowel_formants_hz(morph_norm, modulated_cutoff());
                     let q = 3.0 + 10.0 * res_norm;
                     let k = 1.0 / q;
                     let gains = [1.0, 0.75, 0.5];

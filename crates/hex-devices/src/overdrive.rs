@@ -41,20 +41,34 @@ use crate::oversampling::{BLOCK_CHUNK, Kernel, LATENCY_FRAMES, Oversampler, Shap
 ///   generating warm 2nd + 3rd pedal harmonics while a post-shaper DC blocker removes
 ///   rectified DC.
 const ASYMMETRY_BIAS: f64 = 0.18;
-struct AsymmetricPedal;
+#[derive(Clone, Copy)]
+struct AsymmetricPedal {
+    tb: f64,
+    inv_sech2: f64,
+}
+static ASYMMETRIC_PEDAL: std::sync::OnceLock<AsymmetricPedal> = std::sync::OnceLock::new();
+impl AsymmetricPedal {
+    fn shared() -> &'static Self {
+        ASYMMETRIC_PEDAL.get_or_init(|| {
+            let tb = ASYMMETRY_BIAS.tanh();
+            Self {
+                tb,
+                inv_sech2: 1.0 / (1.0 - tb * tb),
+            }
+        })
+    }
+}
 impl Shaper for AsymmetricPedal {
     fn tag(&self) -> u8 {
         2
     }
+    #[inline(always)]
     fn value(&self, x: f64) -> f64 {
-        let tb = ASYMMETRY_BIAS.tanh();
-        let inv_sech2 = 1.0 / (1.0 - tb * tb);
-        ((x + ASYMMETRY_BIAS).tanh() - tb) * inv_sech2
+        ((x + ASYMMETRY_BIAS).tanh() - self.tb) * self.inv_sech2
     }
+    #[inline(always)]
     fn antiderivative(&self, x: f64) -> f64 {
-        let tb = ASYMMETRY_BIAS.tanh();
-        let inv_sech2 = 1.0 / (1.0 - tb * tb);
-        (hex_dsp::fast_ln_cosh_f64(x + ASYMMETRY_BIAS) - x * tb) * inv_sech2
+        (hex_dsp::fast_ln_cosh_f64(x + ASYMMETRY_BIAS) - x * self.tb) * self.inv_sech2
     }
 }
 
@@ -457,6 +471,7 @@ impl PreparedNativeProcessor for PreparedOverdrive {
 impl crate::inline_owned::InlinePreparedProcessor for PreparedOverdrive {
     type Runtime = OverdriveRuntime;
     fn create_inline_runtime(&self) -> Self::Runtime {
+        let _ = AsymmetricPedal::shared();
         let runtime = OverdriveRuntime {
             base_targets: self.targets,
             controls: crate::parameter_binding::Controls::new(self.settings, self.admitted),
@@ -511,9 +526,10 @@ impl Channel {
         out
     }
     fn distort(&mut self, input: f64, drive: f64, kernel: &Kernel, dc_pole: f64, tone: f64) -> f64 {
+        let shaper = *AsymmetricPedal::shared();
         let shaped = self
             .oversampler
-            .process_sample(input, drive, kernel, &AsymmetricPedal);
+            .process_sample(input, drive, kernel, &shaper);
         let centered = self.block_dc(shaped, dc_pole);
         lowpass(centered, &mut self.tone, tone)
     }
@@ -659,6 +675,7 @@ impl NativeProcessorRuntime for OverdriveRuntime {
                 dry_r[i] = dr;
                 delayed_peak[i] = bp;
             }
+            let shaper = *AsymmetricPedal::shared();
             Oversampler::process_stereo_block(
                 &mut left_ch.oversampler,
                 &mut right_ch.oversampler,
@@ -666,7 +683,7 @@ impl NativeProcessorRuntime for OverdriveRuntime {
                 &mut band_r[..n],
                 drive,
                 kernel,
-                &AsymmetricPedal,
+                &shaper,
             );
             let dc_pole = self.dc_pole;
             for i in 0..n {
