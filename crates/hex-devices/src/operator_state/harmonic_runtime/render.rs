@@ -12,7 +12,7 @@ const AUTOMATED_FILTER_STRIDE: usize = 16;
 struct SubBlockSample {
     beat: Option<u64>,
     running: Option<bool>,
-    spectrum: Option<Spectrum>,
+    spectrum_amount: Option<f64>,
     parameters: [f64; 12],
     pitch_mod: Option<([f64; OPERATORS], [f64; OPERATORS])>,
     automated_filter_triplet: Option<[f32; 3]>,
@@ -41,7 +41,7 @@ impl Default for SubBlockSample {
         Self {
             beat: None,
             running: None,
-            spectrum: None,
+            spectrum_amount: None,
             parameters: [0.0; 12],
             pitch_mod: None,
             automated_filter_triplet: None,
@@ -230,6 +230,12 @@ impl Runtime {
             self.factory.rate
         };
         let law = self.factory.settings.lfo;
+        let has_gains = !gains.is_empty();
+        let base_filter_triplet = [
+            base_targets[automation::FILTER_FREQ_IDX],
+            base_targets[automation::FILTER_RES_IDX],
+            base_targets[automation::FILTER_MORPH_IDX],
+        ];
         let mut cached_filter: Option<([f32; 3], crate::operator_filter::Frame)> = None;
         let mut sub_samples = [SubBlockSample::default(); SUB_BLOCK];
 
@@ -306,266 +312,312 @@ impl Runtime {
             }
             let sub_len = sub_end - sub_start;
 
-            // Pre-evaluate block-wide parameters, LFO phase, and sub-block filter
-            // coefficients once across `sub_start..sub_end` before the voice-outer loop.
-            let mut sub_filter_triplet: Option<[f32; 3]> = None;
-            let mut sub_filter_frame: Option<crate::operator_filter::Frame> = None;
-            for (local, slot) in sub_samples[..sub_len].iter_mut().enumerate() {
-                let offset = sub_start + local;
-                let beat = if needs_companion_beat {
-                    clock.and_then(|clock| clock.beat_at_offset(offset))
-                } else {
-                    None
-                };
-                let running = if needs_companion_transport {
-                    clock.and_then(|clock| clock.transport_is_running())
-                } else {
-                    None
-                };
-                let spectrum = (self.elapsed < self.frames).then(|| self.spectrum());
-                let mut parameters = self.current_parameters();
-                if (mask & LEVEL_MASK) != 0 {
-                    for (op, parameter) in parameters.iter_mut().enumerate().take(OPERATORS) {
-                        if let Some(level) = Self::read_target(values, mask, op * 2 + 1, offset) {
-                            *parameter = if self.factory.settings.enabled.flags()[op] {
-                                f64::from(level).clamp(0.0, 8.0)
-                            } else {
-                                0.0
-                            };
-                        }
-                    }
-                }
-                if (mask & FEEDBACK_MASK) != 0 {
-                    for op in 0..OPERATORS {
-                        if let Some(fb) = Self::read_target(values, mask, 8 + op, offset) {
-                            parameters[8 + op] = if self.factory.settings.feedback_enabled(op) {
-                                f64::from(fb).clamp(0.0, 1.0)
-                            } else {
-                                0.0
-                            };
-                        }
-                    }
-                }
-                let pitch_mod = if (mask & PITCH_MASK) != 0 {
-                    let mut scales = [1.0_f64; OPERATORS];
-                    let mut fine_deltas = [0.0_f64; OPERATORS];
-                    for op in 0..OPERATORS {
-                        if let Some(ratio) = Self::read_target(values, mask, op * 2, offset) {
-                            let base_ratio = f64::from(base_targets[op * 2]).max(0.5);
-                            scales[op] = f64::from(ratio).clamp(0.5, 32.0) / base_ratio;
-                        }
-                        if let Some(fine_hz) = Self::read_target(
-                            values,
-                            mask,
-                            automation::FINE_OFFSET_BASE_IDX + op,
-                            offset,
-                        ) {
-                            let base_fine =
-                                f64::from(base_targets[automation::FINE_OFFSET_BASE_IDX + op]);
-                            fine_deltas[op] = (f64::from(fine_hz).clamp(-1000.0, 1000.0)
-                                - base_fine)
-                                * step_per_hz;
-                        }
-                    }
-                    Some((scales, fine_deltas))
-                } else {
-                    None
-                };
-                if (mask & FILTER_MASK) != 0 && self.filter.armed {
-                    if local.is_multiple_of(AUTOMATED_FILTER_STRIDE) {
-                        let freq =
-                            Self::read_target(values, mask, automation::FILTER_FREQ_IDX, offset)
-                                .unwrap_or(base_targets[automation::FILTER_FREQ_IDX])
-                                .clamp(20.0, 20_000.0);
-                        let res =
-                            Self::read_target(values, mask, automation::FILTER_RES_IDX, offset)
-                                .unwrap_or(base_targets[automation::FILTER_RES_IDX])
-                                .clamp(0.0, 100.0);
-                        let morph =
-                            Self::read_target(values, mask, automation::FILTER_MORPH_IDX, offset)
-                                .unwrap_or(base_targets[automation::FILTER_MORPH_IDX])
-                                .clamp(0.0, 100.0);
-                        let triplet = [freq, res, morph];
-                        let frame = if let Some((prev, frame)) = cached_filter
-                            && prev == triplet
-                        {
-                            Some(frame)
-                        } else {
-                            self.factory
-                                .settings
-                                .filter
-                                .frame_with_overrides(
-                                    effective_filter_rate,
-                                    f64::from(freq),
-                                    f64::from(res),
-                                    f64::from(morph),
-                                )
-                                .inspect(|&frame| {
-                                    cached_filter = Some((triplet, frame));
-                                })
-                        };
-                        sub_filter_triplet = Some(triplet);
-                        sub_filter_frame = frame;
-                    }
-                } else {
-                    sub_filter_triplet = None;
-                    sub_filter_frame = None;
-                }
-                let filter_frame =
-                    sub_filter_frame.or_else(|| self.filter.armed.then(|| self.filter.frame()));
-                let lfo_rate_hz = Self::read_target(values, mask, 12, offset)
-                    .map_or_else(|| law.rate(), |v| f64::from(v).clamp(0.01, 100.0));
-                let lfo_amount = Self::read_target(values, mask, 13, offset)
-                    .map_or_else(|| law.amount(), |v| f64::from(v).clamp(0.0, 100.0) / 100.0);
-                let delta = if !law.active() {
-                    0.0
-                } else if self.factory.settings.lfo_ext.is_high() {
-                    ((lfo_rate_hz * 100.0).min(0.45 * rate_f64)) / rate_f64
-                } else if law.sync() || self.factory.settings.lfo_ext.is_sync() {
-                    clock
-                        .and_then(|c| c.beat_at_offset(offset).zip(c.beat_at_offset(offset + 1)))
-                        .map_or(0.0, |(a, b)| {
-                            b.saturating_sub(a) as f64 / 4_294_967_296.0 / law.beats()
-                        })
-                } else {
-                    lfo_rate_hz / rate_f64
-                };
-                let time_scale = if (mask & TIME_MASK) != 0 {
-                    Self::read_target(values, mask, automation::TIME_IDX, offset)
-                        .map_or(base_time_scale, |v| {
-                            performance::time_rate_for(f64::from(v))
-                        })
-                } else {
-                    base_time_scale
-                };
-                let tone_alpha = if (mask & TONE_MASK) != 0 {
-                    Self::read_target(values, mask, automation::TONE_IDX, offset)
-                        .map_or(base_tone_alpha, |v| {
-                            performance::tone_alpha_for(f64::from(v), self.factory.rate)
-                        })
-                } else {
-                    base_tone_alpha
-                };
-                let volume_gain = if (mask & VOLUME_MASK) != 0 {
-                    Self::read_target(values, mask, automation::VOLUME_IDX, offset)
-                        .map_or(base_volume_gain, |v| {
-                            performance::volume_gain_for(f64::from(v))
-                        })
-                } else {
-                    base_volume_gain
-                };
-                let transpose_st = if (mask & TRANSPOSE_MASK) != 0 {
-                    Self::read_target(values, mask, automation::TRANSPOSE_IDX, offset).map_or(
-                        base_transpose_st,
-                        |v| {
-                            f64::from(v).clamp(
-                                f64::from(pitch_perf::MIN_TRANSPOSE_ST),
-                                f64::from(pitch_perf::MAX_TRANSPOSE_ST),
-                            )
-                        },
-                    )
-                } else {
-                    base_transpose_st
-                };
-                let spread_pct = if (mask & SPREAD_MASK) != 0 {
-                    Self::read_target(values, mask, automation::SPREAD_IDX, offset)
-                        .map_or(base_spread_pct, |v| f64::from(v).clamp(0.0, 100.0))
-                } else {
-                    base_spread_pct
-                };
-                let glide_decay = if (mask & GLIDE_TIME_MASK) != 0 {
-                    Self::read_target(values, mask, automation::GLIDE_TIME_IDX, offset)
-                        .map_or(base_glide_decay, |v| {
-                            pitch_perf::glide_decay_coeff(f64::from(v), self.factory.rate)
-                        })
-                } else {
-                    base_glide_decay
-                };
-                let pitch_env_amount_pct = if (mask & PITCH_ENV_AMOUNT_MASK) != 0 {
-                    Self::read_target(values, mask, automation::PITCH_ENV_AMOUNT_IDX, offset)
-                        .map_or(base_pitch_env_amount_pct, |v| {
-                            f64::from(v).clamp(-100.0, 100.0)
-                        })
-                } else {
-                    base_pitch_env_amount_pct
-                };
-                let filter_env_amount_st = if (mask & FILTER_ENV_AMOUNT_MASK) != 0 {
-                    Self::read_target(values, mask, automation::FILTER_ENV_AMOUNT_IDX, offset)
-                        .map_or(base_filter_env_amount_st, |v| {
-                            f64::from(v).clamp(-96.0, 96.0)
-                        })
-                } else {
-                    base_filter_env_amount_st
-                };
-                let shaper_drive_pct = if (mask & SHAPER_DRIVE_MASK) != 0 {
-                    Self::read_target(values, mask, automation::SHAPER_DRIVE_IDX, offset)
-                        .map_or(base_shaper_drive_pct, |v| f64::from(v).clamp(0.0, 100.0))
-                } else {
-                    base_shaper_drive_pct
-                };
-                let shaper_wet_pct = if (mask & SHAPER_DRY_WET_MASK) != 0 {
-                    Self::read_target(values, mask, automation::SHAPER_DRY_WET_IDX, offset)
-                        .map_or(base_shaper_wet_pct, |v| f64::from(v).clamp(0.0, 100.0))
-                } else {
-                    base_shaper_wet_pct
-                };
-                let filter_drive_db = if (mask & FILTER_DRIVE_MASK) != 0 {
-                    Self::read_target(values, mask, automation::FILTER_DRIVE_IDX, offset)
-                        .map_or(base_filter_drive_db, |v| f64::from(v).clamp(0.0, 24.0))
-                } else {
-                    base_filter_drive_db
-                };
-                let pan_override = if (mask & PAN_MASK) != 0 {
-                    Self::read_target(values, mask, automation::PAN_IDX, offset)
-                        .map(|v| v.clamp(-50.0, 50.0))
-                } else {
-                    None
-                };
-                let base_filter_triplet = [
-                    base_targets[automation::FILTER_FREQ_IDX],
-                    base_targets[automation::FILTER_RES_IDX],
-                    base_targets[automation::FILTER_MORPH_IDX],
-                ];
-                *slot = SubBlockSample {
-                    beat,
-                    running,
-                    spectrum,
-                    parameters,
-                    pitch_mod,
-                    automated_filter_triplet: sub_filter_triplet,
-                    automated_filter_frame: sub_filter_frame,
-                    filter_frame,
+            let uniform_subblock = mask == 0
+                && !law.active()
+                && !needs_companion_beat
+                && !needs_companion_transport
+                && self.elapsed >= self.frames
+                && self.parameters.is_none()
+                && self.filter.is_settled();
+
+            let mut uniform_ctx = SubBlockSample::default();
+            if uniform_subblock {
+                uniform_ctx = SubBlockSample {
+                    beat: None,
+                    running: None,
+                    spectrum_amount: None,
+                    parameters: self.factory.parameters(),
+                    pitch_mod: None,
+                    automated_filter_triplet: None,
+                    automated_filter_frame: None,
+                    filter_frame: self.filter.armed.then(|| self.filter.frame()),
                     phase: self.phase,
-                    lfo_amount,
-                    delta,
-                    time_scale,
-                    tone_alpha,
-                    volume_gain,
-                    transpose_st,
-                    spread_pct,
-                    glide_decay,
-                    pitch_env_amount_pct,
-                    filter_env_amount_st,
-                    shaper_drive_pct,
-                    shaper_wet_pct,
-                    filter_drive_db,
-                    pan_override,
+                    lfo_amount: law.amount(),
+                    delta: 0.0,
+                    time_scale: base_time_scale,
+                    tone_alpha: base_tone_alpha,
+                    volume_gain: base_volume_gain,
+                    transpose_st: base_transpose_st,
+                    spread_pct: base_spread_pct,
+                    glide_decay: base_glide_decay,
+                    pitch_env_amount_pct: base_pitch_env_amount_pct,
+                    filter_env_amount_st: base_filter_env_amount_st,
+                    shaper_drive_pct: base_shaper_drive_pct,
+                    shaper_wet_pct: base_shaper_wet_pct,
+                    filter_drive_db: base_filter_drive_db,
+                    pan_override: None,
                     base_filter_triplet,
                 };
-                if law.active() {
-                    let next = self.phase.0 + delta;
-                    self.phase.1 = self.phase.1.wrapping_add(next.floor() as u64);
-                    self.phase.0 = next.fract();
-                }
-                self.elapsed = self.elapsed.saturating_add(1).min(self.frames);
-                if let Some(r) = &mut self.parameters {
-                    r.elapsed += 1;
-                    if r.elapsed >= r.frames {
-                        self.parameters = None;
+                self.filter.advance_by(sub_len as u32);
+                self.local_frame = self.local_frame.saturating_add(sub_len as u64);
+            } else {
+                // Pre-evaluate block-wide parameters, LFO phase, and sub-block filter
+                // coefficients once across `sub_start..sub_end` before the voice-outer loop.
+                let mut sub_filter_triplet: Option<[f32; 3]> = None;
+                let mut sub_filter_frame: Option<crate::operator_filter::Frame> = None;
+                for (local, slot) in sub_samples[..sub_len].iter_mut().enumerate() {
+                    let offset = sub_start + local;
+                    let beat = if needs_companion_beat {
+                        clock.and_then(|clock| clock.beat_at_offset(offset))
+                    } else {
+                        None
+                    };
+                    let running = if needs_companion_transport {
+                        clock.and_then(|clock| clock.transport_is_running())
+                    } else {
+                        None
+                    };
+                    let spectrum_amount = (self.elapsed < self.frames)
+                        .then(|| f64::from(self.elapsed.min(self.frames)) / f64::from(self.frames));
+                    let mut parameters = self.current_parameters();
+                    if (mask & LEVEL_MASK) != 0 {
+                        for (op, parameter) in parameters.iter_mut().enumerate().take(OPERATORS) {
+                            if let Some(level) = Self::read_target(values, mask, op * 2 + 1, offset)
+                            {
+                                *parameter = if self.factory.settings.enabled.flags()[op] {
+                                    f64::from(level).clamp(0.0, 8.0)
+                                } else {
+                                    0.0
+                                };
+                            }
+                        }
                     }
+                    if (mask & FEEDBACK_MASK) != 0 {
+                        for op in 0..OPERATORS {
+                            if let Some(fb) = Self::read_target(values, mask, 8 + op, offset) {
+                                parameters[8 + op] = if self.factory.settings.feedback_enabled(op) {
+                                    f64::from(fb).clamp(0.0, 1.0)
+                                } else {
+                                    0.0
+                                };
+                            }
+                        }
+                    }
+                    let pitch_mod = if (mask & PITCH_MASK) != 0 {
+                        let mut scales = [1.0_f64; OPERATORS];
+                        let mut fine_deltas = [0.0_f64; OPERATORS];
+                        for op in 0..OPERATORS {
+                            if let Some(ratio) = Self::read_target(values, mask, op * 2, offset) {
+                                let base_ratio = f64::from(base_targets[op * 2]).max(0.5);
+                                scales[op] = f64::from(ratio).clamp(0.5, 32.0) / base_ratio;
+                            }
+                            if let Some(fine_hz) = Self::read_target(
+                                values,
+                                mask,
+                                automation::FINE_OFFSET_BASE_IDX + op,
+                                offset,
+                            ) {
+                                let base_fine =
+                                    f64::from(base_targets[automation::FINE_OFFSET_BASE_IDX + op]);
+                                fine_deltas[op] = (f64::from(fine_hz).clamp(-1000.0, 1000.0)
+                                    - base_fine)
+                                    * step_per_hz;
+                            }
+                        }
+                        Some((scales, fine_deltas))
+                    } else {
+                        None
+                    };
+                    if (mask & FILTER_MASK) != 0 && self.filter.armed {
+                        if local.is_multiple_of(AUTOMATED_FILTER_STRIDE) {
+                            let freq = Self::read_target(
+                                values,
+                                mask,
+                                automation::FILTER_FREQ_IDX,
+                                offset,
+                            )
+                            .unwrap_or(base_targets[automation::FILTER_FREQ_IDX])
+                            .clamp(20.0, 20_000.0);
+                            let res =
+                                Self::read_target(values, mask, automation::FILTER_RES_IDX, offset)
+                                    .unwrap_or(base_targets[automation::FILTER_RES_IDX])
+                                    .clamp(0.0, 100.0);
+                            let morph = Self::read_target(
+                                values,
+                                mask,
+                                automation::FILTER_MORPH_IDX,
+                                offset,
+                            )
+                            .unwrap_or(base_targets[automation::FILTER_MORPH_IDX])
+                            .clamp(0.0, 100.0);
+                            let triplet = [freq, res, morph];
+                            let frame = if let Some((prev, frame)) = cached_filter
+                                && prev == triplet
+                            {
+                                Some(frame)
+                            } else {
+                                self.factory
+                                    .settings
+                                    .filter
+                                    .frame_with_overrides(
+                                        effective_filter_rate,
+                                        f64::from(freq),
+                                        f64::from(res),
+                                        f64::from(morph),
+                                    )
+                                    .inspect(|&frame| {
+                                        cached_filter = Some((triplet, frame));
+                                    })
+                            };
+                            sub_filter_triplet = Some(triplet);
+                            sub_filter_frame = frame;
+                        }
+                    } else {
+                        sub_filter_triplet = None;
+                        sub_filter_frame = None;
+                    }
+                    let filter_frame =
+                        sub_filter_frame.or_else(|| self.filter.armed.then(|| self.filter.frame()));
+                    let lfo_rate_hz = Self::read_target(values, mask, 12, offset)
+                        .map_or_else(|| law.rate(), |v| f64::from(v).clamp(0.01, 100.0));
+                    let lfo_amount = Self::read_target(values, mask, 13, offset)
+                        .map_or_else(|| law.amount(), |v| f64::from(v).clamp(0.0, 100.0) / 100.0);
+                    let delta = if !law.active() {
+                        0.0
+                    } else if self.factory.settings.lfo_ext.is_high() {
+                        ((lfo_rate_hz * 100.0).min(0.45 * rate_f64)) / rate_f64
+                    } else if law.sync() || self.factory.settings.lfo_ext.is_sync() {
+                        clock
+                            .and_then(|c| {
+                                c.beat_at_offset(offset).zip(c.beat_at_offset(offset + 1))
+                            })
+                            .map_or(0.0, |(a, b)| {
+                                b.saturating_sub(a) as f64 / 4_294_967_296.0 / law.beats()
+                            })
+                    } else {
+                        lfo_rate_hz / rate_f64
+                    };
+                    let time_scale = if (mask & TIME_MASK) != 0 {
+                        Self::read_target(values, mask, automation::TIME_IDX, offset)
+                            .map_or(base_time_scale, |v| {
+                                performance::time_rate_for(f64::from(v))
+                            })
+                    } else {
+                        base_time_scale
+                    };
+                    let tone_alpha = if (mask & TONE_MASK) != 0 {
+                        Self::read_target(values, mask, automation::TONE_IDX, offset)
+                            .map_or(base_tone_alpha, |v| {
+                                performance::tone_alpha_for(f64::from(v), self.factory.rate)
+                            })
+                    } else {
+                        base_tone_alpha
+                    };
+                    let volume_gain = if (mask & VOLUME_MASK) != 0 {
+                        Self::read_target(values, mask, automation::VOLUME_IDX, offset)
+                            .map_or(base_volume_gain, |v| {
+                                performance::volume_gain_for(f64::from(v))
+                            })
+                    } else {
+                        base_volume_gain
+                    };
+                    let transpose_st =
+                        if (mask & TRANSPOSE_MASK) != 0 {
+                            Self::read_target(values, mask, automation::TRANSPOSE_IDX, offset)
+                                .map_or(base_transpose_st, |v| {
+                                    f64::from(v).clamp(
+                                        f64::from(pitch_perf::MIN_TRANSPOSE_ST),
+                                        f64::from(pitch_perf::MAX_TRANSPOSE_ST),
+                                    )
+                                })
+                        } else {
+                            base_transpose_st
+                        };
+                    let spread_pct = if (mask & SPREAD_MASK) != 0 {
+                        Self::read_target(values, mask, automation::SPREAD_IDX, offset)
+                            .map_or(base_spread_pct, |v| f64::from(v).clamp(0.0, 100.0))
+                    } else {
+                        base_spread_pct
+                    };
+                    let glide_decay = if (mask & GLIDE_TIME_MASK) != 0 {
+                        Self::read_target(values, mask, automation::GLIDE_TIME_IDX, offset)
+                            .map_or(base_glide_decay, |v| {
+                                pitch_perf::glide_decay_coeff(f64::from(v), self.factory.rate)
+                            })
+                    } else {
+                        base_glide_decay
+                    };
+                    let pitch_env_amount_pct = if (mask & PITCH_ENV_AMOUNT_MASK) != 0 {
+                        Self::read_target(values, mask, automation::PITCH_ENV_AMOUNT_IDX, offset)
+                            .map_or(base_pitch_env_amount_pct, |v| {
+                                f64::from(v).clamp(-100.0, 100.0)
+                            })
+                    } else {
+                        base_pitch_env_amount_pct
+                    };
+                    let filter_env_amount_st = if (mask & FILTER_ENV_AMOUNT_MASK) != 0 {
+                        Self::read_target(values, mask, automation::FILTER_ENV_AMOUNT_IDX, offset)
+                            .map_or(base_filter_env_amount_st, |v| {
+                                f64::from(v).clamp(-96.0, 96.0)
+                            })
+                    } else {
+                        base_filter_env_amount_st
+                    };
+                    let shaper_drive_pct = if (mask & SHAPER_DRIVE_MASK) != 0 {
+                        Self::read_target(values, mask, automation::SHAPER_DRIVE_IDX, offset)
+                            .map_or(base_shaper_drive_pct, |v| f64::from(v).clamp(0.0, 100.0))
+                    } else {
+                        base_shaper_drive_pct
+                    };
+                    let shaper_wet_pct = if (mask & SHAPER_DRY_WET_MASK) != 0 {
+                        Self::read_target(values, mask, automation::SHAPER_DRY_WET_IDX, offset)
+                            .map_or(base_shaper_wet_pct, |v| f64::from(v).clamp(0.0, 100.0))
+                    } else {
+                        base_shaper_wet_pct
+                    };
+                    let filter_drive_db = if (mask & FILTER_DRIVE_MASK) != 0 {
+                        Self::read_target(values, mask, automation::FILTER_DRIVE_IDX, offset)
+                            .map_or(base_filter_drive_db, |v| f64::from(v).clamp(0.0, 24.0))
+                    } else {
+                        base_filter_drive_db
+                    };
+                    let pan_override = if (mask & PAN_MASK) != 0 {
+                        Self::read_target(values, mask, automation::PAN_IDX, offset)
+                            .map(|v| v.clamp(-50.0, 50.0))
+                    } else {
+                        None
+                    };
+                    *slot = SubBlockSample {
+                        beat,
+                        running,
+                        spectrum_amount,
+                        parameters,
+                        pitch_mod,
+                        automated_filter_triplet: sub_filter_triplet,
+                        automated_filter_frame: sub_filter_frame,
+                        filter_frame,
+                        phase: self.phase,
+                        lfo_amount,
+                        delta,
+                        time_scale,
+                        tone_alpha,
+                        volume_gain,
+                        transpose_st,
+                        spread_pct,
+                        glide_decay,
+                        pitch_env_amount_pct,
+                        filter_env_amount_st,
+                        shaper_drive_pct,
+                        shaper_wet_pct,
+                        filter_drive_db,
+                        pan_override,
+                        base_filter_triplet,
+                    };
+                    if law.active() {
+                        let next = self.phase.0 + delta;
+                        self.phase.1 = self.phase.1.wrapping_add(next.floor() as u64);
+                        self.phase.0 = next.fract();
+                    }
+                    self.elapsed = self.elapsed.saturating_add(1).min(self.frames);
+                    if let Some(r) = &mut self.parameters {
+                        r.elapsed += 1;
+                        if r.elapsed >= r.frames {
+                            self.parameters = None;
+                        }
+                    }
+                    self.filter.advance();
+                    self.local_frame = self.local_frame.saturating_add(1);
                 }
-                self.filter.advance();
-                self.local_frame = self.local_frame.saturating_add(1);
             }
 
             // Voice-outer, sample-inner render pass: keeps each voice's hot state
@@ -579,6 +631,7 @@ impl Runtime {
             };
             let cc_timbre = self.cc_timbre;
             let factory = &self.factory;
+            let source_spectrum = &self.source;
             let mut stage_mix = [[0.0_f32; 2]; SUB_BLOCK];
             let sub_frames: &mut [StereoFrame] = if output_stage_active {
                 &mut stage_mix[..sub_len]
@@ -624,9 +677,12 @@ impl Runtime {
                     base_steps
                 };
 
-                for (local, (frame, sample_ctx)) in
-                    sub_frames.iter_mut().zip(sub_slice.iter()).enumerate()
-                {
+                for (local, frame) in sub_frames.iter_mut().enumerate() {
+                    let sample_ctx = if uniform_subblock {
+                        &uniform_ctx
+                    } else {
+                        &sub_slice[local]
+                    };
                     if (companion_active || pitch_env_active || filter_env_active || lfo_env_active)
                         && !(local == 0 && voices_changed)
                     {
@@ -651,9 +707,10 @@ impl Runtime {
                             let _ = le.observe(obs_age, sample_ctx.beat, sample_ctx.running);
                         }
                     }
-                    let [left, right] = render_voice_sample(
+                    let [left, right] = render_voice_sample_dispatch(
                         voice,
                         factory,
+                        source_spectrum,
                         sample_ctx,
                         base_steps,
                         static_steps,
@@ -663,9 +720,14 @@ impl Runtime {
                         effective_filter_rate,
                         &mut voice_cached_filter,
                     );
-                    let offset = sub_start + local;
-                    frame[0] += super::occurrence_gain::sample(left, voice_id, offset, gains);
-                    frame[1] += super::occurrence_gain::sample(right, voice_id, offset, gains);
+                    if has_gains {
+                        let offset = sub_start + local;
+                        frame[0] += super::occurrence_gain::sample(left, voice_id, offset, gains);
+                        frame[1] += super::occurrence_gain::sample(right, voice_id, offset, gains);
+                    } else {
+                        frame[0] += left;
+                        frame[1] += right;
+                    }
                     if voice_is_finished(voice, quality, companion_active, release_frames) {
                         *voice = Voice::default();
                         any_expired = true;
@@ -718,11 +780,17 @@ impl Runtime {
                         base_steps
                     };
                     let denom = f32::from(fade.total.max(1));
-                    for (frame, sample_ctx) in sub_frames.iter_mut().zip(sub_slice.iter()) {
+                    for (local, frame) in sub_frames.iter_mut().enumerate() {
+                        let sample_ctx = if uniform_subblock {
+                            &uniform_ctx
+                        } else {
+                            &sub_slice[local]
+                        };
                         let gain = f32::from(fade.remaining) / denom;
-                        let [left, right] = render_voice_sample(
+                        let [left, right] = render_voice_sample_dispatch(
                             &mut fade.voice,
                             factory,
+                            source_spectrum,
                             sample_ctx,
                             base_steps,
                             static_steps,
@@ -749,11 +817,14 @@ impl Runtime {
 
             if output_stage_active {
                 let dst = &mut frames[sub_start..sub_end];
-                for ((out_frame, &mixed), sample_ctx) in dst
-                    .iter_mut()
-                    .zip(stage_mix[..sub_len].iter())
-                    .zip(sub_slice.iter())
+                for (local, (out_frame, &mixed)) in
+                    dst.iter_mut().zip(stage_mix[..sub_len].iter()).enumerate()
                 {
+                    let sample_ctx = if uniform_subblock {
+                        &uniform_ctx
+                    } else {
+                        &sub_slice[local]
+                    };
                     let spread_out = self.spread_stage.process_sample(
                         mixed,
                         sample_ctx.spread_pct,
@@ -792,9 +863,90 @@ impl Runtime {
 
 #[allow(clippy::too_many_arguments)]
 #[inline]
+fn render_voice_sample_dispatch(
+    voice: &mut Voice,
+    factory: &Factory,
+    source_spectrum: &Spectrum,
+    ctx: &SubBlockSample,
+    base_steps: [u64; OPERATORS],
+    static_steps: [u64; OPERATORS],
+    pitch_ratio: Option<f64>,
+    timbre_boost: Option<f64>,
+    has_modulation: bool,
+    effective_filter_rate: u32,
+    voice_cached_filter: &mut Option<([f32; 3], crate::operator_filter::Frame)>,
+) -> StereoFrame {
+    if let Some(amount) = ctx.spectrum_amount {
+        render_voice_sample_ramping_spectrum(
+            voice,
+            factory,
+            source_spectrum,
+            amount,
+            ctx,
+            base_steps,
+            static_steps,
+            pitch_ratio,
+            timbre_boost,
+            has_modulation,
+            effective_filter_rate,
+            voice_cached_filter,
+        )
+    } else {
+        render_voice_sample(
+            voice,
+            factory,
+            &factory.target,
+            ctx,
+            base_steps,
+            static_steps,
+            pitch_ratio,
+            timbre_boost,
+            has_modulation,
+            effective_filter_rate,
+            voice_cached_filter,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cold]
+#[inline(never)]
+fn render_voice_sample_ramping_spectrum(
+    voice: &mut Voice,
+    factory: &Factory,
+    source_spectrum: &Spectrum,
+    amount: f64,
+    ctx: &SubBlockSample,
+    base_steps: [u64; OPERATORS],
+    static_steps: [u64; OPERATORS],
+    pitch_ratio: Option<f64>,
+    timbre_boost: Option<f64>,
+    has_modulation: bool,
+    effective_filter_rate: u32,
+    voice_cached_filter: &mut Option<([f32; 3], crate::operator_filter::Frame)>,
+) -> StereoFrame {
+    let interpolated = Spectrum::at(*source_spectrum, factory.target, amount);
+    render_voice_sample(
+        voice,
+        factory,
+        &interpolated,
+        ctx,
+        base_steps,
+        static_steps,
+        pitch_ratio,
+        timbre_boost,
+        has_modulation,
+        effective_filter_rate,
+        voice_cached_filter,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
 fn render_voice_sample(
     voice: &mut Voice,
     factory: &Factory,
+    spectrum: &Spectrum,
     ctx: &SubBlockSample,
     base_steps: [u64; OPERATORS],
     static_steps: [u64; OPERATORS],
@@ -806,7 +958,6 @@ fn render_voice_sample(
 ) -> StereoFrame {
     let law = factory.settings.lfo;
     let quality = factory.settings.global.active;
-    let spectrum = ctx.spectrum.as_ref().unwrap_or(&factory.target);
     let parameters = ctx.parameters;
     let age = if quality {
         voice.envelope_frame()
@@ -1023,23 +1174,27 @@ fn render_voice_sample(
     let filter_circuit = factory.settings.filter.circuit();
     let shaper_type = factory.settings.filter_shaper.shaper_type;
     let nonlinear_active = (filter_enabled && filter_circuit != 0) || shaper_type != 0;
+    let levels = std::array::from_fn(|i| {
+        (parameters[i]
+            * if quality {
+                voice.effective.level_gain[i]
+            } else {
+                1.0
+            })
+        .clamp(0.0, 8.0)
+    });
+    let carriers = [parameters[4], parameters[5], parameters[6], parameters[7]];
+    let feedback = [parameters[8], parameters[9], parameters[10], parameters[11]];
+    let interpolate = !quality || factory.settings.global.interpolation;
     for subframe in 0..if quality { 2 } else { 1 } {
         let (mut sample, previous) = factory.configuration.sample_with_waveform_sampler(
             &voice.note,
             amplitudes,
             &voice.phases,
             voice.previous,
-            std::array::from_fn(|i| {
-                (parameters[i]
-                    * if quality {
-                        voice.effective.level_gain[i]
-                    } else {
-                        1.0
-                    })
-                .clamp(0.0, 8.0)
-            }),
-            std::array::from_fn(|i| parameters[4 + i]),
-            std::array::from_fn(|i| parameters[8 + i]),
+            levels,
+            carriers,
+            feedback,
             has_modulation,
             voice_filter_frame.map(|frame| (&mut voice.filters, frame)),
             |operator, phase, base_step| {
@@ -1059,7 +1214,7 @@ fn render_voice_sample(
                     factory.table,
                     factory.bank,
                     factory.phase_table,
-                    !quality || factory.settings.global.interpolation,
+                    interpolate,
                 )
             },
         );
@@ -1172,4 +1327,18 @@ fn render_voice_sample(
         }
     }
     [left, right]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sub_block_sample_stays_compact_without_inline_spectrum() {
+        assert!(
+            std::mem::size_of::<SubBlockSample>() <= 640,
+            "SubBlockSample grew to {} bytes; keep Spectrum out of the per-sample array",
+            std::mem::size_of::<SubBlockSample>()
+        );
+    }
 }

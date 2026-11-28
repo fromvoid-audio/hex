@@ -47,7 +47,15 @@ impl Trajectory {
             armed: settings.armed,
         })
     }
+    #[inline]
+    pub fn is_settled(&self) -> bool {
+        self.elapsed >= self.frames || self.from == self.target
+    }
+    #[inline]
     pub fn frame(self) -> Frame {
+        if self.from == self.target {
+            return self.target;
+        }
         self.from.interpolate(
             self.target,
             f64::from(self.elapsed) / f64::from(self.frames),
@@ -68,7 +76,12 @@ impl Trajectory {
             self.frames = target.frames;
         }
     }
+    #[inline]
     pub fn advance(&mut self) {
         self.elapsed = self.elapsed.saturating_add(1).min(self.frames);
+    }
+    #[inline]
+    pub fn advance_by(&mut self, frames: u32) {
+        self.elapsed = self.elapsed.saturating_add(frames).min(self.frames);
     }
 }

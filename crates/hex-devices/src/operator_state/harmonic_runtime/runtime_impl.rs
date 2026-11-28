@@ -1,13 +1,6 @@
 use super::*;
 
 impl Runtime {
-    pub(super) fn spectrum(&self) -> Spectrum {
-        Spectrum::at(
-            self.source,
-            self.factory.target,
-            f64::from(self.elapsed.min(self.frames)) / f64::from(self.frames),
-        )
-    }
     pub(super) fn current_parameters(&self) -> [f64; 12] {
         self.parameters.map_or_else(
             || self.factory.parameters(),
