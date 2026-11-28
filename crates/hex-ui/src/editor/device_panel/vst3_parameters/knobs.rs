@@ -335,19 +335,31 @@ fn create_toggle(
     let event_drag = Rc::clone(&drag);
     let is_follow = role == "follow";
     let subscription = cx.subscribe(&toggle, move |view, emitter, event: &ToggleChanged, cx| {
-        let Some(origin) = can_admit_control_gesture(
-            view,
-            device,
-            event_origin.get(),
-            source,
-            query.output_identity,
-            emitter.entity_id(),
-            is_follow,
-        ) else {
-            emitter.update(cx, |toggle, cx| toggle.set_checked(!event.checked, cx));
-            return;
+        let continuing_owned = !view.device_panel.gesture.has_pending_terminal()
+            && event_drag.borrow().as_ref().is_some_and(|(_, key)| {
+                view.device_panel
+                    .gesture
+                    .snapshot()
+                    .is_some_and(|active| active.key == *key)
+            });
+        let origin = if continuing_owned {
+            event_origin.get()
+        } else {
+            let Some(admitted) = can_admit_control_gesture(
+                view,
+                device,
+                event_origin.get(),
+                source,
+                query.output_identity,
+                emitter.entity_id(),
+                is_follow,
+            ) else {
+                emitter.update(cx, |toggle, cx| toggle.set_checked(!event.checked, cx));
+                return;
+            };
+            event_origin.set(admitted);
+            admitted
         };
-        event_origin.set(origin);
         let normalized = if event.checked { 1.0 } else { 0.0 };
         let next_display = view
             .device_panel
@@ -357,12 +369,15 @@ fn create_toggle(
             .and_then(|panel| panel.cached_step_label(origin.parameter, 1, normalized))
             .unwrap_or_else(|| toggle_label(event.checked, None))
             .to_owned();
-        if let Err(reason) = toggle_commit(view, origin, normalized, &event_drag) {
-            emitter.update(cx, |toggle, cx| toggle.set_checked(!event.checked, cx));
-            view.error = Some(reason.into());
-            cx.notify();
-            return;
-        }
+        let key = match toggle_click(view, origin, normalized, continuing_owned, &event_drag) {
+            Ok(key) => key,
+            Err(reason) => {
+                emitter.update(cx, |toggle, cx| toggle.set_checked(!event.checked, cx));
+                view.error = Some(reason.into());
+                cx.notify();
+                return;
+            }
+        };
         emitter.update(cx, |toggle, cx| {
             toggle.set_label(
                 theme::text(hex_session::service::text::verbatim(&next_display)),
@@ -377,7 +392,18 @@ fn create_toggle(
                 display: next_display,
             });
         }
-        queue_host_touch(view, device, origin.parameter, cx);
+        if !continuing_owned {
+            queue_host_touch(view, device, origin.parameter, cx);
+        }
+        schedule_toggle_commit(
+            view,
+            device,
+            origin.parameter,
+            is_follow,
+            key,
+            normalized,
+            cx,
+        );
         view.pump_device_gesture();
         cx.notify();
     });
@@ -688,21 +714,121 @@ fn update_live_drag_display(
 
 pub(in crate::editor) type KnobDrag = RefCell<Option<(Option<NumericGestureId>, GestureKey)>>;
 
-fn toggle_commit(
+fn toggle_click(
     view: &mut EditorView,
     origin: PluginParameterOrigin,
     normalized: f64,
+    continuing_owned: bool,
     drag: &KnobDrag,
-) -> Result<(), &'static str> {
+) -> Result<GestureKey, &'static str> {
     let value = PluginParameterValue::new(normalized)?;
-    if view.persistence.automation_close_preflight.frozen() {
+    if !continuing_owned && view.persistence.automation_close_preflight.frozen() {
         return Err("close is pending · automation recording is unavailable");
     }
-    let key = view.begin_vst3_parameter_gesture(origin)?;
-    *drag.borrow_mut() = Some((None, key));
-    view.device_panel.gesture.finish_plugin(value)?;
-    view.pump_device_gesture();
-    Ok(())
+    let key = if continuing_owned {
+        drag.borrow()
+            .as_ref()
+            .map(|(_, key)| *key)
+            .ok_or("vst3 toggle gesture lost ownership")?
+    } else {
+        let key = view.begin_vst3_parameter_gesture(origin)?;
+        *drag.borrow_mut() = Some((None, key));
+        key
+    };
+    view.device_panel.gesture.change_plugin(value)?;
+    Ok(key)
+}
+
+fn schedule_toggle_commit(
+    view: &mut EditorView,
+    device: DeviceId,
+    parameter: u32,
+    is_follow: bool,
+    key: GestureKey,
+    normalized: f64,
+    cx: &mut Context<EditorView>,
+) {
+    let serial = view
+        .device_panel
+        .vst3_parameters
+        .serial
+        .wrapping_add(1)
+        .max(1);
+    view.device_panel.vst3_parameters.serial = serial;
+    view.device_panel.vst3_parameters.pending_toggle_commit = Some(PendingToggleCommit {
+        device,
+        parameter,
+        is_follow,
+        key,
+        normalized,
+        serial,
+    });
+    let weak = cx.entity().downgrade();
+    cx.spawn(async move |_, cx| {
+        cx.background_executor()
+            .timer(TOGGLE_BURST_SETTLE_DELAY)
+            .await;
+        let _ = weak.update(cx, |view, cx| {
+            let matches = view
+                .device_panel
+                .vst3_parameters
+                .pending_toggle_commit
+                .as_ref()
+                .is_some_and(|pending| pending.key == key && pending.serial == serial);
+            if matches {
+                flush_pending_toggle_commit(view, cx);
+            }
+        });
+    })
+    .detach();
+}
+
+pub(super) fn flush_pending_toggle_commit(view: &mut EditorView, cx: &mut Context<EditorView>) {
+    let Some(pending) = view
+        .device_panel
+        .vst3_parameters
+        .pending_toggle_commit
+        .take()
+    else {
+        return;
+    };
+    if view.device_panel.gesture.has_pending_terminal()
+        || !view
+            .device_panel
+            .gesture
+            .snapshot()
+            .is_some_and(|active| active.key == pending.key)
+    {
+        return;
+    }
+    if let Ok(value) = PluginParameterValue::new(pending.normalized)
+        && view.device_panel.gesture.finish_plugin(value).is_ok()
+    {
+        view.pump_device_gesture();
+        cx.notify();
+    }
+}
+
+pub(super) fn flush_pending_toggle_if_different(
+    view: &mut EditorView,
+    device: DeviceId,
+    parameter: u32,
+    is_follow: bool,
+    cx: &mut Context<EditorView>,
+) {
+    let different = view
+        .device_panel
+        .vst3_parameters
+        .pending_toggle_commit
+        .as_ref()
+        .is_some_and(|pending| {
+            pending.device != device
+                || pending.parameter != parameter
+                || pending.is_follow != is_follow
+        });
+    if different {
+        flush_pending_toggle_commit(view, cx);
+    }
 }
 
 pub(in crate::editor) fn knob_event(

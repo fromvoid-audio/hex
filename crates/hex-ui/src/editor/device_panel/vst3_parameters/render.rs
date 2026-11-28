@@ -193,11 +193,19 @@ pub(in crate::editor) fn render_body(
                 .when(follow_automated, automation_tint::mark)
                 .capture_any_mouse_down(cx.listener(
                     move |view, event: &gpui::MouseDownEvent, _, cx| {
-                        if event.button == gpui::MouseButton::Left
-                            && !recover_stranded_vst3_gesture(view, cx)
-                            && let Some((query, parameter)) = follow_target
-                        {
-                            select_host_automation_lane(view, query, parameter, cx);
+                        if event.button == gpui::MouseButton::Left {
+                            if let Some((_, parameter)) = follow_target {
+                                flush_pending_toggle_if_different(
+                                    view, device, parameter, true, cx,
+                                );
+                            } else {
+                                flush_pending_toggle_commit(view, cx);
+                            }
+                            if !recover_stranded_vst3_gesture(view, cx)
+                                && let Some((query, parameter)) = follow_target
+                            {
+                                select_host_automation_lane(view, query, parameter, cx);
+                            }
                         }
                     },
                 ))
@@ -387,6 +395,10 @@ pub(in crate::editor) fn render_body(
                                                                 let _ = press_editor.update(
                                                                     app,
                                                                     |view, cx| {
+                                                                        flush_pending_toggle_if_different(
+                                                                            view, device, row_id,
+                                                                            false, cx,
+                                                                        );
                                                                         if !recover_stranded_vst3_gesture(
                                                                             view, cx,
                                                                         ) && has_automation

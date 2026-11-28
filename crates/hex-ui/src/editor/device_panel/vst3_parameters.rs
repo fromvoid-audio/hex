@@ -27,6 +27,7 @@ use std::{
 };
 
 const PAGE_REFRESH_INTERVAL: Duration = Duration::from_millis(250);
+pub(super) const TOGGLE_BURST_SETTLE_DELAY: Duration = Duration::from_millis(250);
 const MAX_AUTOMATIC_RETRIES: u8 = 3;
 const MAX_CACHED_STEPS: u32 = 64;
 const MAX_FORMATTED_STEP_ENTRIES: usize = 512;
@@ -281,6 +282,7 @@ pub(super) struct State {
     queued_format: Option<QueuedFormat>,
     conversion_result: Option<(PluginParameterConversionResult, u64)>,
     conversion_error: Option<String>,
+    pending_toggle_commit: Option<PendingToggleCommit>,
     last_touched_device: Option<DeviceId>,
     reported_status: Option<ReportedStatus>,
 }
@@ -333,6 +335,14 @@ struct QueuedFormat {
     parameter: u32,
     steps: u32,
     normalized: f64,
+}
+struct PendingToggleCommit {
+    device: DeviceId,
+    parameter: u32,
+    is_follow: bool,
+    key: GestureKey,
+    normalized: f64,
+    serial: u64,
 }
 struct DragPreview {
     source: hex_lattice_contract::ForeignProcessorBinding,
