@@ -300,13 +300,7 @@ impl Plugins {
             }) {
                 return Err(refused("stopped vst3 restoration was refused"));
             }
-            if self
-                .parameter_gesture
-                .as_ref()
-                .is_some_and(|gesture| gesture.commit_accepted)
-            {
-                self.poll_parameter_override(control, Some(input.context()));
-            }
+            self.release_accepted_commit(control, input.context());
             if self.parameter_gesture.is_some() || self.restore.is_some() {
                 return Err(refused("vst3 controller is busy"));
             }
@@ -534,6 +528,22 @@ impl Plugins {
             self.parameter_gesture = Some(gesture);
         }
         result
+    }
+
+    /// Release a completed accepted commit override before checking controller
+    /// availability for the next gesture, metadata refresh, or conversion.
+    pub(super) fn release_accepted_commit(
+        &mut self,
+        control: &mut PublicationControl,
+        context: AudioSourceContext,
+    ) {
+        if self
+            .parameter_gesture
+            .as_ref()
+            .is_some_and(|gesture| gesture.commit_accepted)
+        {
+            self.poll_parameter_override(control, Some(context));
+        }
     }
 
     pub(in crate::native_audio) fn finish_parameter_gesture(
