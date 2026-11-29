@@ -78,7 +78,6 @@ fn binding_change(before: &Project, after: &Project) -> Option<(SourceEdge, Grap
     if routed.receiver() != Some(track)
         || attached.source_contributors(source).count() != 1
         || !routed.post_instrument_effects().is_empty()
-        || instrument.bypassed()
         || instrument.state().type_id() != hex_lattice_contract::VST3_DEVICE_TYPE_ID
     {
         return None;
@@ -216,5 +215,62 @@ mod tests {
         let (redo_remove, op) = stage(&mut editor, true).unwrap().unwrap();
         assert_eq!(op, GraphEditOperation::RemoveDevice);
         assert_eq!(redo_remove.project(), &after_remove);
+    }
+
+    #[test]
+    fn bypassed_vst3_instrument_remove_and_undo_stages_resident_history() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::AddMidiTrack {
+                name: "midi".into(),
+            })
+            .unwrap()
+        else {
+            panic!("midi track");
+        };
+        editor
+            .execute(Command::InsertInstrument {
+                track,
+                state: NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1]).unwrap(),
+            })
+            .unwrap();
+        let instrument = editor
+            .project()
+            .track(track)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .id();
+        editor
+            .execute(Command::SetDeviceBypass {
+                device: instrument,
+                bypassed: true,
+            })
+            .unwrap();
+        let bypassed = editor.project().clone();
+        assert!(
+            bypassed
+                .track(track)
+                .unwrap()
+                .instrument()
+                .unwrap()
+                .bypassed()
+        );
+
+        // Delete the bypassed VST3 instrument, then verify Undo and Redo both stage.
+        editor.execute(Command::RemoveInstrument { track }).unwrap();
+        let removed = editor.project().clone();
+        let (undo, op) = stage(&mut editor, false)
+            .unwrap()
+            .expect("undoing deletion of a bypassed VST3 instrument must stage hosted history");
+        assert_eq!(op, GraphEditOperation::InsertDevice);
+        assert_eq!(undo.project(), &bypassed);
+        editor.commit_staged_history(undo).unwrap();
+
+        let (redo, op) = stage(&mut editor, true)
+            .unwrap()
+            .expect("redoing deletion of a bypassed VST3 instrument must stage hosted history");
+        assert_eq!(op, GraphEditOperation::RemoveDevice);
+        assert_eq!(redo.project(), &removed);
     }
 }
