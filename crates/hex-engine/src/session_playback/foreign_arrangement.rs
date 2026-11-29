@@ -212,10 +212,7 @@ pub(super) struct ForeignArrangement {
 }
 
 fn has_generator(track: &Track) -> bool {
-    track
-        .foreign_instrument
-        .as_ref()
-        .is_some_and(|node| !node.bypassed)
+    track.foreign_instrument.is_some()
 }
 
 fn direct_replacement_predecessor<'a>(
@@ -230,7 +227,7 @@ fn direct_replacement_predecessor<'a>(
             .find(|old| old.canonical_track_id() == Some(track)),
     )?;
     let source = old.source_id()?;
-    (old.instrument_slot_enabled()
+    ((old.instrument_slot_enabled() || old.foreign_instrument.is_some())
         && next.instrument_id.is_some()
         && (next.instrument_id != old.instrument_id || old.foreign_instrument.is_none())
         && old.midi_source_index.is_none()
@@ -608,6 +605,7 @@ impl ForeignArrangement {
                 };
             }
             if !ledger.cut
+                && !node.bypassed
                 && matches!(ledger.route, Some(RouteOwner::Session { .. }))
                 && ledger.has_held_notes()
             {
@@ -680,7 +678,7 @@ impl ForeignArrangement {
                 let notes = &mut candidate.scratch.notes;
                 notes.clear();
                 notes.extend_from_slice(&ledger.notes);
-                if reconcile_held_gates(track, donor.track, notes, &cut)? {
+                if reconcile_held_gates(track, donor.track, node.bypassed, notes, &cut)? {
                     *plan
                         .reconciled_gates
                         .get_mut(index)
@@ -883,16 +881,6 @@ impl ForeignArrangement {
             return Ok(());
         };
         let ledger = &mut runtime.scratch;
-        let keyboard = self
-            .keyboard
-            .as_ref()
-            .filter(|input| !input.detached && input.track == runtime.track);
-        if !context.playing
-            && ledger.loop_pass.is_none()
-            && keyboard.is_none_or(|input| input.root.is_cancelled())
-        {
-            return Ok(());
-        }
         let node = track
             .foreign_instrument
             .as_ref()
@@ -904,6 +892,20 @@ impl ForeignArrangement {
             .configuration
             .as_deref()
             .ok_or(SessionPlaybackError::DeviceRuntime)?;
+        let keyboard = (!node.bypassed)
+            .then(|| {
+                self.keyboard
+                    .as_ref()
+                    .filter(|input| !input.detached && input.track == runtime.track)
+            })
+            .flatten();
+        if !context.playing
+            && ledger.loop_pass.is_none()
+            && !ledger.has_any_held_notes()
+            && keyboard.is_none_or(|input| input.root.is_cancelled())
+        {
+            return Ok(());
+        }
         let events = &mut self.events;
         events.clear();
         let reconciled_gates = std::mem::take(&mut ledger.reconciled_gates);
@@ -978,14 +980,14 @@ impl ForeignArrangement {
                 .loop_pass
                 .is_some_and(|pass| pass != context.loop_pass);
         let retimed_cursor = std::mem::take(&mut ledger.retimed_cursor);
-        if ledger.cut || wrapped || route_changed {
+        if ledger.cut || wrapped || route_changed || node.bypassed {
             for occurrence in ledger.notes.drain(..).filter(|note| !note.note_off_sent) {
                 emit(AuthoredGate::release_now(occurrence))
                     .map_err(|error| error.render_error())?;
             }
             ledger.cut = false;
         }
-        if context.playing {
+        if context.playing && !node.bypassed {
             let id = track
                 .canonical_track_id()
                 .ok_or(SessionPlaybackError::RevisionTrackMismatch)?;
@@ -1142,7 +1144,7 @@ impl ForeignArrangement {
             configuration,
             prepared,
             automation,
-            bypassed: false,
+            bypassed: node.bypassed,
             // The compensated generator merge owns the instrument output gain.
             input_gain: 1.0,
             output_gain: 1.0,
@@ -1170,6 +1172,7 @@ pub(super) struct SessionRoute<'a> {
 fn reconcile_held_gates(
     track: &Track,
     track_id: TrackId,
+    bypassed: bool,
     notes: &mut [MutableOccurrence],
     cut: &FrameContext,
 ) -> Result<bool, SessionPlaybackError> {
@@ -1180,49 +1183,52 @@ fn reconcile_held_gates(
     if !unmatched.contains(&true) {
         return Ok(false);
     }
-    let end = cut
-        .arrangement
-        .checked_add(1)
-        .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
     let mut changed = false;
-    let mut overflow = false;
-    track
-        .for_each_mutable_midi_span(cut.arrangement, end, |span| {
-            let signature = arrangement_signature(track_id, cut.loop_pass, span);
-            let Some(deadline) = span
-                .gate_end
-                .checked_sub(cut.arrangement)
-                .and_then(|remaining| cut.performance.checked_add(remaining))
-            else {
-                overflow = true;
-                return;
-            };
-            let (new_onset, _, new_pitch, new_channel, new_velocity) = signature.details();
-            for (flag, note) in unmatched.iter_mut().zip(notes.iter_mut()) {
-                if !*flag {
-                    continue;
+    if !bypassed {
+        let end = cut
+            .arrangement
+            .checked_add(1)
+            .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
+        let mut overflow = false;
+        track
+            .for_each_mutable_midi_span(cut.arrangement, end, |span| {
+                let signature = arrangement_signature(track_id, cut.loop_pass, span);
+                let Some(deadline) = span
+                    .gate_end
+                    .checked_sub(cut.arrangement)
+                    .and_then(|remaining| cut.performance.checked_add(remaining))
+                else {
+                    overflow = true;
+                    return;
+                };
+                let (new_onset, _, new_pitch, new_channel, new_velocity) = signature.details();
+                for (flag, note) in unmatched.iter_mut().zip(notes.iter_mut()) {
+                    if !*flag {
+                        continue;
+                    }
+                    if note.signature == signature && note.gate_end_frame == deadline {
+                        *flag = false;
+                        continue;
+                    }
+                    let (old_onset, _, old_pitch, old_channel, old_velocity) =
+                        note.signature.details();
+                    if note.signature.key() == signature.key()
+                        && (old_onset, old_pitch, old_channel, old_velocity)
+                            == (new_onset, new_pitch, new_channel, new_velocity)
+                    {
+                        note.signature = signature;
+                        note.gate_end_frame = deadline;
+                        // Foreign authored gates have no engine release tail.
+                        note.quiet_deadline_frame = deadline;
+                        changed = true;
+                        *flag = false;
+                    }
                 }
-                if note.signature == signature && note.gate_end_frame == deadline {
-                    *flag = false;
-                    continue;
-                }
-                let (old_onset, _, old_pitch, old_channel, old_velocity) = note.signature.details();
-                if note.signature.key() == signature.key()
-                    && (old_onset, old_pitch, old_channel, old_velocity)
-                        == (new_onset, new_pitch, new_channel, new_velocity)
-                {
-                    note.signature = signature;
-                    note.gate_end_frame = deadline;
-                    // Foreign authored gates have no engine release tail.
-                    note.quiet_deadline_frame = deadline;
-                    changed = true;
-                    *flag = false;
-                }
-            }
-        })
-        .map_err(|_| SessionPlaybackError::MutableInstrumentEvents)?;
-    if overflow {
-        return Err(SessionPlaybackError::ArithmeticOverflow);
+            })
+            .map_err(|_| SessionPlaybackError::MutableInstrumentEvents)?;
+        if overflow {
+            return Err(SessionPlaybackError::ArithmeticOverflow);
+        }
     }
     for (flag, note) in unmatched.into_iter().zip(notes.iter_mut()) {
         if flag {
