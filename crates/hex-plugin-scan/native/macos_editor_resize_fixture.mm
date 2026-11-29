@@ -799,4 +799,71 @@ int main() {
             view->release();
         }
     }
+    // Non-activating open/reopen suppresses plug-in attached() focus theft and
+    // restores normal user-click key focusability once ordered front.
+    {
+        class FocusStealingAttachView final : public IPlugView {
+            std::atomic<uint32> refs{1};
+        public:
+            NSWindow* observed_window=nil;
+            bool saw_suppressed_key_in_attached=false;
+            bool saw_suppressed_main_in_attached=false;
+            bool remained_hidden_and_unkey_in_attached=false;
+            tresult PLUGIN_API queryInterface(const TUID,void** out) override {
+                if(out) *out=nullptr;
+                return kNoInterface;
+            }
+            uint32 PLUGIN_API addRef() override { return ++refs; }
+            uint32 PLUGIN_API release() override {
+                const auto left=--refs;
+                if(!left) delete this;
+                return left;
+            }
+            tresult PLUGIN_API isPlatformTypeSupported(FIDString type) override {
+                return type && !std::strcmp(type,kPlatformTypeNSView)?kResultOk:kResultFalse;
+            }
+            tresult PLUGIN_API attached(void* parent,FIDString) override {
+                auto* nsview=static_cast<NSView*>(parent);
+                observed_window=[nsview window];
+                if(observed_window) {
+                    saw_suppressed_key_in_attached=![observed_window canBecomeKeyWindow];
+                    saw_suppressed_main_in_attached=![observed_window canBecomeMainWindow];
+                    [observed_window makeKeyAndOrderFront:nil];
+                    [observed_window makeKeyWindow];
+                    [observed_window orderFront:nil];
+                    remained_hidden_and_unkey_in_attached=
+                        ![observed_window isVisible] && ![observed_window isKeyWindow];
+                }
+                return kResultOk;
+            }
+            tresult PLUGIN_API removed() override { return kResultOk; }
+            tresult PLUGIN_API onWheel(float) override { return kNotImplemented; }
+            tresult PLUGIN_API onKeyDown(char16,int16,int16) override { return kResultFalse; }
+            tresult PLUGIN_API onKeyUp(char16,int16,int16) override { return kResultFalse; }
+            tresult PLUGIN_API getSize(ViewRect* rect) override {
+                if(!rect) return kInvalidArgument;
+                *rect=ViewRect(0,0,320,200);
+                return kResultOk;
+            }
+            tresult PLUGIN_API onFocus(TBool) override { return kResultOk; }
+            tresult PLUGIN_API setFrame(IPlugFrame*) override { return kResultOk; }
+            tresult PLUGIN_API canResize() override { return kResultFalse; }
+            tresult PLUGIN_API checkSizeConstraint(ViewRect*) override { return kResultFalse; }
+            tresult PLUGIN_API onSize(ViewRect*) override { return kResultOk; }
+        };
+        EditorWindow editor(0);
+        auto* view=new FocusStealingAttachView();
+        view->addRef();
+        const auto opened=editor.open(view,false);
+        assert(opened && *opened==EditorState::Open);
+        assert(view->observed_window!=nil);
+        assert(view->saw_suppressed_key_in_attached);
+        assert(view->saw_suppressed_main_in_attached);
+        assert(view->remained_hidden_and_unkey_in_attached);
+        assert(editor.is_open());
+        assert(![view->observed_window isKeyWindow]);
+        assert([view->observed_window canBecomeKeyWindow]);
+        assert(editor.close());
+        view->release();
+    }
 }

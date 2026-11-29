@@ -342,6 +342,22 @@ private:
 }
 @end
 
+// Guards a non-activating open/reopen so a plug-in's attached() callback cannot
+// steal macOS key focus or order the panel front before placement finishes.
+@interface HexVSTEditorPanel : NSPanel {
+@public
+    BOOL suppress_activation;
+}
+@end
+
+@implementation HexVSTEditorPanel
+- (BOOL)canBecomeKeyWindow { return !suppress_activation && [super canBecomeKeyWindow]; }
+- (BOOL)canBecomeMainWindow { return !suppress_activation && [super canBecomeMainWindow]; }
+- (void)makeKeyWindow { if(!suppress_activation) [super makeKeyWindow]; }
+- (void)makeKeyAndOrderFront:(id)sender { if(!suppress_activation) [super makeKeyAndOrderFront:sender]; }
+- (void)orderFront:(id)sender { if(!suppress_activation) [super orderFront:sender]; }
+@end
+
 namespace hex_instance {
 // A file picker can suspend the worker's outer main loop. This source runs on
 // the same lane inside AppKit's modal panel mode. Its handler must outlive it
@@ -451,21 +467,38 @@ inline void restore_editor_window_position(NSWindow* window,EditorPosition posit
     [window center]; // The old display can disappear during replacement.
 }
 
+inline bool owner_is_frontmost_application(pid_t owner) {
+    if(owner<=0) return false;
+    auto* active=[[NSWorkspace sharedWorkspace] frontmostApplication];
+    return active && [active processIdentifier]==owner;
+}
+
+inline void restore_owner_application_focus(pid_t owner) {
+    if(owner<=0) return;
+    auto* app=[NSRunningApplication runningApplicationWithProcessIdentifier:owner];
+    if(!app) return;
+    if([NSApp respondsToSelector:@selector(yieldActivationToApplication:)])
+        [NSApp performSelector:@selector(yieldActivationToApplication:) withObject:app];
+    [app activateWithOptions:0];
+}
+
 // Owns the window and one SDK reference. Explicit teardown precedes controller
 // release. On a refused detach the isolated process retains foreign resources.
 class EditorWindow {
-    NSPanel* window=nil;
+    HexVSTEditorPanel* window=nil;
     IPlugView* view=nullptr;
     EditorFrame* frame=nullptr;
     HexVSTEditorResizeDelegate* resize_delegate=nil;
     EditorPanelVisibility visibility;
     const pid_t owner;
     std::chrono::steady_clock::time_point next_application_check{};
+    std::optional<std::chrono::steady_clock::time_point> nonactivating_focus_guard_until{};
     bool attached=false,frame_set=false,quarantined=false,app_initialized=false;
 public:
     explicit EditorWindow(pid_t owner):owner(owner) {}
     void quarantine() { quarantined=true; }
     bool close() {
+        nonactivating_focus_guard_until.reset();
         if(quarantined) return false;
         if(!view) return true;
         const bool was_visible=window && [window isVisible];
@@ -515,6 +548,8 @@ public:
            view->getSize(&rect)!=kResultOk || !EditorFrame::extent(rect,size))
             return unavailable();
 
+        const bool restore_owner=!activate && owner_is_frontmost_application(owner);
+        nonactivating_focus_guard_until.reset();
         if(!app_initialized) {
             [NSApplication sharedApplication];
             [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
@@ -522,10 +557,11 @@ public:
             app_initialized=true;
         }
         const auto style=EditorFrame::window_style(*view);
-        window=[[NSPanel alloc] initWithContentRect:NSMakeRect(0,0,size.width,size.height)
+        window=[[HexVSTEditorPanel alloc] initWithContentRect:NSMakeRect(0,0,size.width,size.height)
             styleMask:style
             backing:NSBackingStoreBuffered defer:NO];
         if(!window) return unavailable();
+        window->suppress_activation=!activate;
         EditorPanelVisibility::configure(window);
         [window setReleasedWhenClosed:NO];
         [window setTitle:@"vst3 editor"];
@@ -552,6 +588,12 @@ public:
             [NSApp activateIgnoringOtherApps:YES];
         } else {
             [window orderFrontRegardless];
+            window->suppress_activation=NO;
+            if([window isKeyWindow]) [window resignKeyWindow];
+            if(restore_owner) {
+                if([NSApp isActive]) restore_owner_application_focus(owner);
+                nonactivating_focus_guard_until=std::chrono::steady_clock::now()+std::chrono::milliseconds(400);
+            }
         }
         next_application_check=std::chrono::steady_clock::now()+std::chrono::milliseconds(100);
         return is_open()?std::optional<EditorState>(EditorState::Open):unavailable();
@@ -565,10 +607,24 @@ public:
                 NSEvent* event=[NSApp nextEventMatchingMask:NSEventMaskAny untilDate:[NSDate distantPast]
                     inMode:NSDefaultRunLoopMode dequeue:YES];
                 if(!event) break;
+                const auto type=[event type];
+                if(type==NSEventTypeLeftMouseDown || type==NSEventTypeRightMouseDown ||
+                   type==NSEventTypeOtherMouseDown)
+                    nonactivating_focus_guard_until.reset();
                 bool transport_press=false;
                 if(!frame || !frame->handle_key_event(event,reserve_space?&transport_press:nullptr))
                     [NSApp sendEvent:event];
                 if(transport_press) send_transport_press();
+            }
+            if(nonactivating_focus_guard_until && is_open() && owner>0) {
+                if(std::chrono::steady_clock::now()>=*nonactivating_focus_guard_until ||
+                   [NSEvent pressedMouseButtons]!=0) {
+                    nonactivating_focus_guard_until.reset();
+                } else if([NSApp isActive] || [window isKeyWindow]) {
+                    if([window isKeyWindow]) [window resignKeyWindow];
+                    restore_owner_application_focus(owner);
+                    nonactivating_focus_guard_until.reset();
+                }
             }
             if(is_open() && owner>0) {
                 const auto now=std::chrono::steady_clock::now();
