@@ -58,42 +58,154 @@ impl AudioRootStorageSummary {
         Err(AudioStorageIncomplete::RetirementReceiptUnknown)
     }
 }
+const EMPTY_SLOT: u32 = u32::MAX;
+const INDEX_THRESHOLD: usize = 16;
+const MAX_BUCKETS: usize = 4096;
+
+#[inline]
+fn bucket_count(rows: usize) -> usize {
+    if rows <= INDEX_THRESHOLD {
+        0
+    } else {
+        rows.next_power_of_two().min(MAX_BUCKETS)
+    }
+}
+
+#[inline]
+fn hash_u64(x: u64) -> usize {
+    let mut z = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    (z ^ (z >> 31)) as usize
+}
+
+/// Bounded separate-chaining index over a pre-reserved row `Vec`.
+/// Allocates zero heap memory when `rows <= INDEX_THRESHOLD` and accounts for
+/// every allocated byte in `ledger_bytes` and `reserved_metadata_minimum`.
+struct BucketIndex {
+    buckets: Vec<u32>,
+    next: Vec<u32>,
+}
+
+impl BucketIndex {
+    fn reserved_bytes(rows: usize) -> Option<usize> {
+        let buckets = bucket_count(rows);
+        if buckets == 0 || rows >= EMPTY_SLOT as usize {
+            return Some(0);
+        }
+        buckets
+            .checked_add(rows)?
+            .checked_mul(std::mem::size_of::<u32>())
+    }
+
+    fn try_new(rows: usize) -> Result<Self, AudioStorageError> {
+        let count = bucket_count(rows);
+        if count == 0 || rows >= EMPTY_SLOT as usize {
+            return Ok(Self {
+                buckets: Vec::new(),
+                next: Vec::new(),
+            });
+        }
+        let mut buckets = Vec::new();
+        buckets
+            .try_reserve_exact(count)
+            .map_err(|_| AudioStorageError::Allocation)?;
+        buckets.resize(count, EMPTY_SLOT);
+        let mut next = Vec::new();
+        next.try_reserve_exact(rows)
+            .map_err(|_| AudioStorageError::Allocation)?;
+        Ok(Self { buckets, next })
+    }
+
+    #[inline]
+    fn capacity_bytes(&self) -> Option<usize> {
+        self.buckets
+            .capacity()
+            .checked_add(self.next.capacity())?
+            .checked_mul(std::mem::size_of::<u32>())
+    }
+
+    #[inline]
+    fn is_active(&self) -> bool {
+        !self.buckets.is_empty()
+    }
+
+    #[inline]
+    fn bucket_of(&self, key: u64) -> usize {
+        hash_u64(key) & (self.buckets.len() - 1)
+    }
+
+    #[inline]
+    fn insert(&mut self, key: u64, row_index: usize) {
+        if !self.is_active() {
+            return;
+        }
+        let slot = self.bucket_of(key);
+        let prev = self.buckets[slot];
+        self.next.push(prev);
+        self.buckets[slot] = row_index as u32;
+    }
+
+    #[inline]
+    fn find_in_chain(&self, key: u64, mut pred: impl FnMut(usize) -> bool) -> Option<usize> {
+        let mut cur = self.buckets[self.bucket_of(key)];
+        while cur != EMPTY_SLOT {
+            let idx = cur as usize;
+            if pred(idx) {
+                return Some(idx);
+            }
+            cur = self.next[idx];
+        }
+        None
+    }
+
+    #[inline]
+    fn count_in_chain(&self, key: u64, mut pred: impl FnMut(usize) -> bool) -> usize {
+        let mut count = 0usize;
+        let mut cur = self.buckets[self.bucket_of(key)];
+        while cur != EMPTY_SLOT {
+            let idx = cur as usize;
+            if pred(idx) {
+                count += 1;
+            }
+            cur = self.next[idx];
+        }
+        count
+    }
+}
+
 type SharedCounts = fn(&dyn Any) -> Option<(usize, usize)>;
 #[derive(Clone, Copy)]
 pub(crate) struct Owner<'a> {
+    addr: usize,
     value: &'a dyn Any,
-    compare: fn(&dyn Any, &dyn Any) -> bool,
     counts: Option<SharedCounts>,
 }
 impl<'a> Owner<'a> {
+    #[inline]
     pub(crate) fn exclusive<T: 'static>(value: &'a T) -> Self {
         Self {
+            addr: std::ptr::from_ref(value) as usize,
             value,
             counts: None,
-            compare: |a, b| {
-                a.downcast_ref::<T>()
-                    .zip(b.downcast_ref::<T>())
-                    .is_some_and(|(a, b)| std::ptr::eq(a, b))
-            },
         }
     }
+    #[inline]
     pub(crate) fn shared<T: 'static + ?Sized>(value: &'a Arc<T>) -> Self {
         Self {
+            addr: Arc::as_ptr(value) as *const () as usize,
             value,
             counts: Some(|value| {
                 value
                     .downcast_ref::<Arc<T>>()
                     .map(|owner| (Arc::strong_count(owner), Arc::weak_count(owner)))
             }),
-            compare: |a, b| {
-                a.downcast_ref::<Arc<T>>()
-                    .zip(b.downcast_ref::<Arc<T>>())
-                    .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
-            },
         }
     }
+    #[inline]
     pub(crate) fn device_payload(value: &'a hex_lattice_contract::NativeDeviceState) -> Self {
         Self {
+            addr: value.payload().as_ptr() as usize,
             value,
             counts: Some(|value| {
                 value
@@ -103,15 +215,31 @@ impl<'a> Owner<'a> {
                         (strong, weak)
                     })
             }),
-            compare: |a, b| {
-                a.downcast_ref::<hex_lattice_contract::NativeDeviceState>()
-                    .zip(b.downcast_ref::<hex_lattice_contract::NativeDeviceState>())
-                    .is_some_and(|(a, b)| a.shares_payload_storage_with(b))
-            },
         }
     }
+    #[inline]
     fn same(self, other: Self) -> bool {
-        (self.compare)(self.value, other.value)
+        if self.addr != other.addr || self.counts.is_some() != other.counts.is_some() {
+            return false;
+        }
+        let tid = self.value.type_id();
+        if tid != other.value.type_id() {
+            return false;
+        }
+        if self.counts.is_some()
+            && tid == std::any::TypeId::of::<hex_lattice_contract::NativeDeviceState>()
+        {
+            return self
+                .value
+                .downcast_ref::<hex_lattice_contract::NativeDeviceState>()
+                .zip(
+                    other
+                        .value
+                        .downcast_ref::<hex_lattice_contract::NativeDeviceState>(),
+                )
+                .is_some_and(|(a, b)| a.shares_payload_storage_with(b));
+        }
+        true
     }
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -153,6 +281,11 @@ pub struct AudioRootStorageLedger<'a> {
     data: Vec<Data<'a>>,
     handles: Vec<Handle<'a>>,
     roots: Vec<Root<'a>>,
+    data_by_owner: BucketIndex,
+    roots_by_owner: BucketIndex,
+    handles_by_id: BucketIndex,
+    handles_by_field: BucketIndex,
+    handles_by_owner: BucketIndex,
     reservation: AudioStorageLedgerReservation,
     growth: usize,
     unknown: usize,
@@ -177,7 +310,10 @@ impl<'a> AudioRootStorageLedger<'a> {
                 reservation
                     .root_rows
                     .checked_mul(std::mem::size_of::<Root<'_>>())?,
-            )
+            )?
+            .checked_add(BucketIndex::reserved_bytes(reservation.data_rows)?)?
+            .checked_add(BucketIndex::reserved_bytes(reservation.root_rows)?)?
+            .checked_add(BucketIndex::reserved_bytes(reservation.handle_rows)?.checked_mul(3)?)
     }
     pub fn try_new_on_control(
         reservation: AudioStorageLedgerReservation,
@@ -194,10 +330,20 @@ impl<'a> AudioRootStorageLedger<'a> {
             .root_rows
             .checked_mul(std::mem::size_of::<Root<'_>>())
             .ok_or(AudioStorageError::Overflow)?;
+        let data_by_owner = BucketIndex::try_new(reservation.data_rows)?;
+        let roots_by_owner = BucketIndex::try_new(reservation.root_rows)?;
+        let handles_by_id = BucketIndex::try_new(reservation.handle_rows)?;
+        let handles_by_field = BucketIndex::try_new(reservation.handle_rows)?;
+        let handles_by_owner = BucketIndex::try_new(reservation.handle_rows)?;
         let mut result = Self {
             data: Vec::new(),
             handles: Vec::new(),
             roots: Vec::new(),
+            data_by_owner,
+            roots_by_owner,
+            handles_by_id,
+            handles_by_field,
+            handles_by_owner,
             reservation,
             growth: 0,
             unknown: 0,
@@ -262,7 +408,7 @@ impl<'a> AudioRootStorageLedger<'a> {
             return Err(AudioStorageError::UnknownStorage);
         }
         for handle in &self.handles {
-            if !self.data.iter().any(|row| row.owner.same(handle.owner)) {
+            if !self.has_data_owner(handle.owner) {
                 return Err(AudioStorageError::UnknownStorage);
             }
         }
@@ -270,23 +416,9 @@ impl<'a> AudioRootStorageLedger<'a> {
             n.checked_add(row.declaration.bytes)
                 .ok_or(AudioStorageError::Overflow)
         })?;
-        let ledger_bytes = [
-            self.data
-                .capacity()
-                .checked_mul(std::mem::size_of::<Data<'_>>()),
-            self.handles
-                .capacity()
-                .checked_mul(std::mem::size_of::<Handle<'_>>()),
-            self.roots
-                .capacity()
-                .checked_mul(std::mem::size_of::<Root<'_>>()),
-            Some(std::mem::size_of::<Self>()),
-        ]
-        .into_iter()
-        .try_fold(0usize, |n, v| {
-            n.checked_add(v.ok_or(AudioStorageError::Overflow)?)
-                .ok_or(AudioStorageError::Overflow)
-        })?;
+        let ledger_bytes = self
+            .metadata_capacity_bytes()
+            .ok_or(AudioStorageError::Overflow)?;
         let retained_bytes = data_bytes
             .checked_add(ledger_bytes)
             .ok_or(AudioStorageError::Overflow)?;
@@ -363,7 +495,32 @@ impl<'a> AudioRootStorageLedger<'a> {
                     .capacity()
                     .checked_mul(std::mem::size_of::<Root<'_>>())?,
             )?
+            .checked_add(self.data_by_owner.capacity_bytes()?)?
+            .checked_add(self.roots_by_owner.capacity_bytes()?)?
+            .checked_add(self.handles_by_id.capacity_bytes()?)?
+            .checked_add(self.handles_by_field.capacity_bytes()?)?
+            .checked_add(self.handles_by_owner.capacity_bytes()?)?
             .checked_add(std::mem::size_of::<Self>())
+    }
+    #[inline]
+    fn has_data_owner(&self, owner: Owner<'a>) -> bool {
+        if self.data_by_owner.is_active() {
+            self.data_by_owner
+                .find_in_chain(owner.addr as u64, |idx| self.data[idx].owner.same(owner))
+                .is_some()
+        } else {
+            self.data.iter().any(|row| row.owner.same(owner))
+        }
+    }
+    #[inline]
+    fn has_root_owner(&self, owner: Owner<'a>) -> bool {
+        if self.roots_by_owner.is_active() {
+            self.roots_by_owner
+                .find_in_chain(owner.addr as u64, |idx| self.roots[idx].owner.same(owner))
+                .is_some()
+        } else {
+            self.roots.iter().any(|row| row.owner.same(owner))
+        }
     }
     /// Native shared-root payload selection only. The enclosing sealed shared
     /// constructor is inventoried first. Each actual inner field is visited once
@@ -373,16 +530,18 @@ impl<'a> AudioRootStorageLedger<'a> {
         value: &'a T,
     ) -> Result<bool, AudioStorageError> {
         let owner = Owner::exclusive(value);
-        if self.roots.iter().any(|row| row.owner.same(owner)) {
+        if self.has_root_owner(owner) {
             return Ok(false);
         }
         if self.roots.len() == self.reservation.root_rows {
             return Err(AudioStorageError::Capacity);
         }
+        let idx = self.roots.len();
         self.roots.push(Root {
             owner,
             _role: AudioStorageRole::Current,
         });
+        self.roots_by_owner.insert(owner.addr as u64, idx);
         Ok(true)
     }
     pub(crate) fn root<T: 'static>(
@@ -391,13 +550,15 @@ impl<'a> AudioRootStorageLedger<'a> {
         role: AudioStorageRole,
     ) -> Result<(), AudioStorageError> {
         let owner = Owner::exclusive(value);
-        if self.roots.iter().any(|row| row.owner.same(owner)) {
+        if self.has_root_owner(owner) {
             return Err(AudioStorageError::SourceMismatch);
         }
         if self.roots.len() == self.reservation.root_rows {
             return Err(AudioStorageError::Capacity);
         }
+        let idx = self.roots.len();
         self.roots.push(Root { owner, _role: role });
+        self.roots_by_owner.insert(owner.addr as u64, idx);
         self.bytes(owner, Location("root-inline", 0), std::mem::size_of::<T>())
     }
     fn data(
@@ -407,11 +568,19 @@ impl<'a> AudioRootStorageLedger<'a> {
         declaration: Declaration,
         streamed: Option<&'a StreamedSourceMetadata>,
     ) -> Result<(), AudioStorageError> {
-        if let Some(old) = self
-            .data
-            .iter()
-            .find(|row| row.owner.same(owner) && row.location == location)
-        {
+        let existing = if self.data_by_owner.is_active() {
+            self.data_by_owner
+                .find_in_chain(owner.addr as u64, |idx| {
+                    let row = &self.data[idx];
+                    row.owner.same(owner) && row.location == location
+                })
+                .map(|idx| &self.data[idx])
+        } else {
+            self.data
+                .iter()
+                .find(|row| row.owner.same(owner) && row.location == location)
+        };
+        if let Some(old) = existing {
             if old.declaration != declaration {
                 return Err(AudioStorageError::UnknownStorage);
             }
@@ -420,12 +589,14 @@ impl<'a> AudioRootStorageLedger<'a> {
         if self.data.len() == self.reservation.data_rows {
             return Err(AudioStorageError::Capacity);
         }
+        let idx = self.data.len();
         self.data.push(Data {
             owner,
             location,
             declaration,
             streamed,
         });
+        self.data_by_owner.insert(owner.addr as u64, idx);
         Ok(())
     }
     pub(crate) fn allocation(
@@ -529,7 +700,7 @@ impl<'a> AudioRootStorageLedger<'a> {
         location: Location,
     ) -> Result<(), AudioStorageError> {
         let owner = Owner::shared(owner);
-        if !self.data.iter().any(|row| row.owner.same(owner)) {
+        if !self.has_data_owner(owner) {
             return Err(AudioStorageError::SourceMismatch);
         }
         self.handle_at(owner, field, location, crate::audio_only_inputs::handle()?)
@@ -542,11 +713,17 @@ impl<'a> AudioRootStorageLedger<'a> {
             if let Some(counts) = row.owner.counts {
                 let (strong, weak) =
                     counts(row.owner.value).ok_or(AudioStorageError::UnknownStorage)?;
-                let declared = self
-                    .handles
-                    .iter()
-                    .filter(|h| h.owner.same(row.owner))
-                    .count();
+                let declared = if self.handles_by_owner.is_active() {
+                    self.handles_by_owner
+                        .count_in_chain(row.owner.addr as u64, |idx| {
+                            self.handles[idx].owner.same(row.owner)
+                        })
+                } else {
+                    self.handles
+                        .iter()
+                        .filter(|h| h.owner.same(row.owner))
+                        .count()
+                };
                 if strong != declared || weak != 0 {
                     return Err(AudioStorageError::UnknownStorage);
                 }
@@ -560,10 +737,20 @@ impl<'a> AudioRootStorageLedger<'a> {
             .iter()
             .enumerate()
             .filter(|(index, row)| {
-                row.owner.counts.is_some()
-                    && !self.data[..*index]
+                if row.owner.counts.is_none() {
+                    return false;
+                }
+                if self.data_by_owner.is_active() {
+                    self.data_by_owner
+                        .find_in_chain(row.owner.addr as u64, |idx| {
+                            idx < *index && self.data[idx].owner.same(row.owner)
+                        })
+                        .is_none()
+                } else {
+                    !self.data[..*index]
                         .iter()
                         .any(|old| old.owner.same(row.owner))
+                }
             })
             .count();
         (allocations, self.handles.len())
@@ -583,23 +770,38 @@ impl<'a> AudioRootStorageLedger<'a> {
         location: Location,
         id: u64,
     ) -> Result<(), AudioStorageError> {
-        if id == 0
-            || self
-                .handles
+        let duplicate = if self.handles_by_id.is_active() {
+            self.handles_by_id
+                .find_in_chain(id, |idx| self.handles[idx].id == id)
+                .is_some()
+                || self
+                    .handles_by_field
+                    .find_in_chain(field.addr as u64, |idx| {
+                        let row = &self.handles[idx];
+                        row.field.same(field) && row.location == location
+                    })
+                    .is_some()
+        } else {
+            self.handles
                 .iter()
                 .any(|row| row.id == id || (row.field.same(field) && row.location == location))
-        {
+        };
+        if id == 0 || duplicate {
             return Err(AudioStorageError::SourceMismatch);
         }
         if self.handles.len() == self.reservation.handle_rows {
             return Err(AudioStorageError::Capacity);
         }
+        let idx = self.handles.len();
         self.handles.push(Handle {
             owner,
             field,
             location,
             id,
         });
+        self.handles_by_id.insert(id, idx);
+        self.handles_by_field.insert(field.addr as u64, idx);
+        self.handles_by_owner.insert(owner.addr as u64, idx);
         Ok(())
     }
     pub(crate) fn growth(&mut self, bytes: usize) -> Result<(), AudioStorageError> {
@@ -622,4 +824,117 @@ impl<'a> AudioRootStorageLedger<'a> {
 /// an owner receipt: callers cannot insert rows or upgrade raw/provider owners.
 pub fn audio_storage_constructor_layout_supported() -> bool {
     crate::pcm_arc::native_layout_known()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hex_lattice_contract::{DeviceTypeId, NativeDeviceState};
+
+    #[repr(C)]
+    struct Wrapper {
+        inner: u64,
+    }
+
+    #[test]
+    fn owner_identity_disambiguates_same_address_types_and_modes() {
+        let wrapped = Wrapper { inner: 42 };
+        let outer_owner = Owner::exclusive(&wrapped);
+        let inner_owner = Owner::exclusive(&wrapped.inner);
+        assert_eq!(outer_owner.addr, inner_owner.addr);
+        assert!(!outer_owner.same(inner_owner));
+        assert!(outer_owner.same(Owner::exclusive(&wrapped)));
+
+        let arc_a = Arc::new(123_u64);
+        let arc_a_clone = Arc::clone(&arc_a);
+        let arc_b = Arc::new(123_u64);
+        assert!(Owner::shared(&arc_a).same(Owner::shared(&arc_a_clone)));
+        assert!(!Owner::shared(&arc_a).same(Owner::shared(&arc_b)));
+        assert!(!Owner::exclusive(&arc_a).same(Owner::shared(&arc_a)));
+
+        let s1 =
+            NativeDeviceState::new(DeviceTypeId::from_static("hex.test.device"), 1, vec![1, 2])
+                .unwrap();
+        let s1_clone = s1.clone();
+        let s2 =
+            NativeDeviceState::new(DeviceTypeId::from_static("hex.test.device"), 1, vec![1, 2])
+                .unwrap();
+        let e1 = NativeDeviceState::new(DeviceTypeId::from_static("hex.test.device"), 1, vec![])
+            .unwrap();
+        let e2 = NativeDeviceState::new(DeviceTypeId::from_static("hex.test.device"), 1, vec![])
+            .unwrap();
+        assert!(Owner::device_payload(&s1).same(Owner::device_payload(&s1_clone)));
+        assert!(!Owner::device_payload(&s1).same(Owner::device_payload(&s2)));
+        assert!(!Owner::device_payload(&e1).same(Owner::device_payload(&e2)));
+        assert!(!Owner::exclusive(&s1).same(Owner::device_payload(&s1)));
+    }
+
+    #[test]
+    fn indexed_and_small_ledgers_match_dedup_errors_and_honest_accounting() {
+        let items: Vec<u64> = (0..64).collect();
+        let shared = Arc::new(vec![1_u8, 2, 3, 4]);
+        let shared_clone = Arc::clone(&shared);
+        let distinct_shared = Arc::new(vec![1_u8, 2, 3, 4]);
+
+        let small_res = AudioStorageLedgerReservation {
+            data_rows: 16,
+            handle_rows: 8,
+            root_rows: 4,
+            max_retained_bytes: 1_000_000,
+            max_construction_peak_bytes: 1_000_000,
+        };
+        let indexed_res = AudioStorageLedgerReservation {
+            data_rows: 256,
+            handle_rows: 64,
+            root_rows: 32,
+            max_retained_bytes: 1_000_000,
+            max_construction_peak_bytes: 1_000_000,
+        };
+
+        for res in [small_res, indexed_res] {
+            let mut ledger = AudioRootStorageLedger::try_new_on_control(res).unwrap();
+            let min = AudioRootStorageLedger::reserved_metadata_minimum(res).unwrap();
+            let cap = ledger.metadata_capacity_bytes().unwrap();
+            assert!(cap >= min);
+
+            ledger
+                .mutate(|l| {
+                    l.root(&items, AudioStorageRole::Current)?;
+                    l.bytes(Owner::exclusive(&items[0]), Location("cell", 0), 8)?;
+                    // Exact duplicate deduplicates cleanly.
+                    l.bytes(Owner::exclusive(&items[0]), Location("cell", 0), 8)?;
+                    // Same owner, different location is distinct.
+                    l.bytes(Owner::exclusive(&items[0]), Location("cell", 1), 16)?;
+                    // Shared owner + second handle via clone deduplicates data row.
+                    l.shared(&shared, Some((4, 16)), Owner::exclusive(&shared), 1, None)?;
+                    l.shared(
+                        &shared_clone,
+                        Some((4, 16)),
+                        Owner::exclusive(&shared_clone),
+                        2,
+                        None,
+                    )?;
+                    l.shared(
+                        &distinct_shared,
+                        Some((4, 16)),
+                        Owner::exclusive(&distinct_shared),
+                        3,
+                        None,
+                    )?;
+                    Ok(())
+                })
+                .unwrap();
+
+            let summary = ledger.summary().unwrap();
+            assert_eq!(summary.ledger_bytes, cap);
+            assert_eq!(ledger.shared_resource_counts(), (2, 3));
+            ledger.validate_closed_shared_handles().unwrap();
+
+            // Conflicting declaration for existing (owner, location) refuses.
+            assert_eq!(
+                ledger.mutate(|l| l.bytes(Owner::exclusive(&items[0]), Location("cell", 0), 99)),
+                Err(AudioStorageError::UnknownStorage)
+            );
+        }
+    }
 }
