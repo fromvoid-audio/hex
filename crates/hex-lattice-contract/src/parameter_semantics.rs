@@ -56,7 +56,9 @@ impl ParameterSemantics {
         self.validate_for_validated_descriptor(descriptor)
     }
 
-    fn validate_for_validated_descriptor(
+    /// Validate these semantics against a descriptor that has already passed
+    /// [`ParameterDescriptor::validate_descriptor`].
+    pub fn validate_for_validated_descriptor(
         self,
         descriptor: ParameterDescriptor,
     ) -> Result<(), DeviceContractError> {

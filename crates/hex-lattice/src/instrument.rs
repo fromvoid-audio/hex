@@ -530,6 +530,14 @@ impl<'a> NativeInstrumentRegistry<'a> {
         // Validate descriptors once. Current values are checked on read,
         // patch, and presentation so large state codecs are not decoded once
         // per control at every registry boundary.
+        if let Some(static_descriptors) = definition.static_descriptors_for_state(&state)? {
+            if !static_descriptors.is_empty()
+                && !std::ptr::eq(static_descriptors, definition.descriptors())
+            {
+                hex_lattice_contract::validate_parameter_descriptors(static_descriptors)?;
+            }
+            return Ok(state);
+        }
         hex_lattice_contract::validated_state_descriptors(definition, &state)?;
         Ok(state)
     }

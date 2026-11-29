@@ -334,6 +334,14 @@ impl<'a> NativeDeviceRegistry<'a> {
         // boundary. Parameter values are checked when read, patched, or
         // presented; eagerly reading every value here would repeatedly decode
         // large device states (for example, once per Operator control).
+        if let Some(static_descriptors) = definition.static_descriptors_for_state(&state)? {
+            if !static_descriptors.is_empty()
+                && !std::ptr::eq(static_descriptors, definition.descriptors())
+            {
+                hex_lattice_contract::validate_parameter_descriptors(static_descriptors)?;
+            }
+            return Ok(state);
+        }
         hex_lattice_contract::validated_state_descriptors(definition, &state)?;
         Ok(state)
     }
@@ -349,5 +357,109 @@ mod tests {
         let unknown = DeviceTypeId::new("hex.test.unknown").unwrap();
         assert!(registry.definition(unknown).is_none());
         assert!(registry.definitions().is_empty());
+    }
+
+    #[test]
+    fn registry_static_descriptor_hook_reuses_registered_descriptors_and_rejects_malformed() {
+        use hex_lattice_contract::{
+            NativeDeviceMetadata, ParameterDescriptor, ParameterId, ParameterKind,
+            ParameterPresentation, ParameterValue,
+        };
+        const VALID: &[ParameterDescriptor] = &[ParameterDescriptor {
+            id: ParameterId::from_static(1),
+            label: "gain",
+            kind: ParameterKind::Float {
+                min: 0.0,
+                max: 1.0,
+                unit: None,
+            },
+            default: ParameterValue::Float(0.5),
+            presentation: ParameterPresentation::Linear,
+        }];
+        const INVALID_OTHER: &[ParameterDescriptor] = &[ParameterDescriptor {
+            id: ParameterId::from_static(1),
+            label: "BadLabel",
+            kind: ParameterKind::Bool,
+            default: ParameterValue::Bool(false),
+            presentation: ParameterPresentation::Linear,
+        }];
+        struct HookDevice;
+        impl NativeDeviceMetadata for HookDevice {
+            fn type_id(&self) -> DeviceTypeId {
+                DeviceTypeId::from_static("hex.test.registry-static-hook")
+            }
+            fn state_version(&self) -> u32 {
+                1
+            }
+            fn descriptors(&self) -> &'static [ParameterDescriptor] {
+                VALID
+            }
+            fn static_descriptors_for_state(
+                &self,
+                state: &NativeDeviceState,
+            ) -> Result<Option<&'static [ParameterDescriptor]>, DeviceContractError> {
+                match state.payload() {
+                    [0] => Ok(Some(self.descriptors())),
+                    [1] => Ok(Some(&[])),
+                    [2] => Ok(Some(INVALID_OTHER)),
+                    [3] => Err(DeviceContractError::MalformedState),
+                    _ => Ok(None),
+                }
+            }
+            fn default_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
+                NativeDeviceState::new(self.type_id(), 1, vec![0])
+            }
+            fn migrate_state(
+                &self,
+                state: &NativeDeviceState,
+            ) -> Result<NativeDeviceState, DeviceContractError> {
+                Ok(state.clone())
+            }
+            fn read_parameter(
+                &self,
+                _: &NativeDeviceState,
+                _: ParameterId,
+            ) -> Result<ParameterValue, DeviceContractError> {
+                Ok(ParameterValue::Float(0.5))
+            }
+            fn patch_parameter(
+                &self,
+                state: &NativeDeviceState,
+                _: ParameterId,
+                _: ParameterValue,
+            ) -> Result<NativeDeviceState, DeviceContractError> {
+                Ok(state.clone())
+            }
+        }
+        impl NativeDeviceDefinition for HookDevice {
+            fn prepare_matrix(
+                &self,
+                _: &NativeDeviceState,
+            ) -> Result<StereoMatrix, DeviceContractError> {
+                Ok(StereoMatrix::identity())
+            }
+        }
+        static DEF: HookDevice = HookDevice;
+        let defs: [&dyn NativeDeviceDefinition; 1] = [&DEF];
+        let registry = NativeDeviceRegistry::new(&defs).unwrap();
+        let tid = DEF.type_id();
+        assert!(
+            registry
+                .migrate_state(&NativeDeviceState::new(tid, 1, vec![0]).unwrap())
+                .is_ok()
+        );
+        assert!(
+            registry
+                .migrate_state(&NativeDeviceState::new(tid, 1, vec![1]).unwrap())
+                .is_ok()
+        );
+        assert_eq!(
+            registry.migrate_state(&NativeDeviceState::new(tid, 1, vec![2]).unwrap()),
+            Err(DeviceContractError::InvalidDescriptor)
+        );
+        assert_eq!(
+            registry.migrate_state(&NativeDeviceState::new(tid, 1, vec![3]).unwrap()),
+            Err(DeviceContractError::MalformedState)
+        );
     }
 }

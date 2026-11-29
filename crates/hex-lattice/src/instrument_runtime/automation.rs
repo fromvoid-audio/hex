@@ -75,6 +75,11 @@ pub trait InstrumentParameterRuntime {
     );
 }
 
+#[inline]
+fn descriptors_equal(left: &[ParameterDescriptor], right: &[ParameterDescriptor]) -> bool {
+    std::ptr::eq(left, right) || left == right
+}
+
 pub(super) fn validate_grants(
     descriptors: &[ParameterDescriptor],
 ) -> Result<(), NativeInstrumentRuntimeError> {
@@ -89,6 +94,24 @@ pub(super) fn validate_grants(
     Ok(())
 }
 
+/// Validate `prepared`'s modulation semantics once against an already-validated
+/// `descriptors` slice.
+pub(super) fn validate_prepared_modulation_grants(
+    prepared: &dyn PreparedMutableInstrumentRuntime,
+    descriptors: &[ParameterDescriptor],
+) -> bool {
+    descriptors.iter().all(|&descriptor| {
+        prepared
+            .parameter_modulation_semantics(descriptor.id)
+            .is_none_or(|semantics| {
+                semantics.modulation == ParameterModulation::SampleRate
+                    && semantics
+                        .validate_for_validated_descriptor(descriptor)
+                        .is_ok()
+            })
+    })
+}
+
 pub(super) fn matches_grants(
     runtime: &mut dyn MutableInstrumentRuntime,
     prepared: &dyn PreparedMutableInstrumentRuntime,
@@ -97,14 +120,10 @@ pub(super) fn matches_grants(
     match runtime.parameter_automation() {
         Some(view) => {
             !descriptors.is_empty()
-                && view.descriptors() == descriptors
-                && descriptors.iter().all(|&descriptor| {
-                    let grant = prepared.parameter_modulation_semantics(descriptor.id);
-                    grant == view.parameter_modulation_semantics(descriptor.id)
-                        && grant.is_none_or(|semantics| {
-                            semantics.modulation == ParameterModulation::SampleRate
-                                && semantics.validate(descriptor).is_ok()
-                        })
+                && descriptors_equal(view.descriptors(), descriptors)
+                && descriptors.iter().all(|descriptor| {
+                    prepared.parameter_modulation_semantics(descriptor.id)
+                        == view.parameter_modulation_semantics(descriptor.id)
                 })
         }
         None => descriptors.is_empty(),
@@ -117,6 +136,14 @@ fn checked_targets(
 ) -> Result<(), NativeInstrumentRuntimeError> {
     let descriptors = view.descriptors();
     validate_grants(descriptors)?;
+    checked_targets_validated(view, descriptors, targets)
+}
+
+fn checked_targets_validated(
+    view: &dyn InstrumentParameterRuntime,
+    descriptors: &[ParameterDescriptor],
+    targets: &mut [Option<ParameterValue>],
+) -> Result<(), NativeInstrumentRuntimeError> {
     if targets.len() != descriptors.len() || descriptors.is_empty() {
         return Err(NativeInstrumentRuntimeError::InvalidParameterAutomation);
     }
@@ -144,13 +171,13 @@ pub(super) fn validate_target_views(
         (None, None) => Ok(()),
         (Some(primary), Some(scratch))
             if !descriptors.is_empty()
-                && primary.descriptors() == descriptors
-                && scratch.descriptors() == descriptors =>
+                && descriptors_equal(primary.descriptors(), descriptors)
+                && descriptors_equal(scratch.descriptors(), descriptors) =>
         {
             let mut targets = [None; MAX_PARAMETERS_PER_DEVICE];
-            checked_targets(primary, &mut targets[..descriptors.len()])?;
+            checked_targets_validated(primary, descriptors, &mut targets[..descriptors.len()])?;
             targets.fill(None);
-            checked_targets(scratch, &mut targets[..descriptors.len()])
+            checked_targets_validated(scratch, descriptors, &mut targets[..descriptors.len()])
         }
         _ => Err(NativeInstrumentRuntimeError::IncompatibleTwins),
     }
