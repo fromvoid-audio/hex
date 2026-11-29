@@ -1,0 +1,387 @@
+//! Effect-chain and source-effect suffix compilation for tracks, Return buses,
+//! and Main.
+
+use super::is_vst3_instrument;
+use crate::{Invalid, Project, serial_effect_power::EffectPower};
+use std::sync::Arc;
+
+pub(crate) struct CompiledEffectPlan {
+    pub(crate) fused: Option<hex_lattice::StereoMatrix>,
+    pub(crate) prefix: Option<hex_lattice::StereoMatrix>,
+    pub(crate) suffix: Option<hex_lattice::StereoMatrix>,
+    pub(crate) device_chain: Vec<hex_lattice::PreparedRuntimeInstance>,
+}
+
+pub(crate) fn compile_device_effects(
+    track: &hex_project::Track,
+    arrangement: &hex_project::Project,
+    registry: &hex_lattice::NativeDeviceRegistry<'_>,
+    context: &hex_lattice::DevicePreparationContext<'_>,
+    native_input: Option<crate::device_automation::NativeParameterInputTarget>,
+    external_inputs: &[crate::device_automation::NativeParameterInputTarget],
+) -> Result<CompiledEffectPlan, Invalid> {
+    compile_effect_devices(
+        EffectPower::new(track.devices())?,
+        hex_lattice::ProcessorChainOwner::Track(track.id().value()),
+        arrangement,
+        context,
+        registry,
+        native_input,
+        external_inputs,
+    )
+}
+
+/// Exercise both Main alignment edges from ordinary compiled arrangements.
+#[cfg(feature = "instrument-test-support")]
+#[doc(hidden)]
+pub fn test_retained_track_effect_alignment(
+    before: &Project,
+    next: &Project,
+) -> Result<[[u32; 2]; 2], Invalid> {
+    let Some(old_graph) = before.signal_graph.as_ref() else {
+        return Err(Invalid("original signal graph is absent"));
+    };
+    let [old_donor, old_receiver] = before.tracks.as_slice() else {
+        return Err(Invalid("expected two direct audio rows"));
+    };
+    let [new_donor, new_receiver] = next.tracks.as_slice() else {
+        return Err(Invalid("expected two direct audio rows"));
+    };
+    let ([previous], [effect]) = (
+        old_donor.device_chain.as_ref(),
+        new_receiver.device_chain.as_ref(),
+    ) else {
+        return Err(Invalid("original effect chain differs"));
+    };
+    if previous.owner != effect.owner
+        || previous.device_id != effect.device_id
+        || previous.foreign_processor() != effect.foreign_processor()
+        || !old_receiver.device_chain.is_empty()
+        || !new_donor.device_chain.is_empty()
+        || [old_donor, old_receiver, new_donor, new_receiver]
+            .into_iter()
+            .any(|track| track.clips.is_empty())
+        || !old_graph.independent_main_routes()
+    {
+        return Err(Invalid("original effect route differs"));
+    }
+    let next_graph = next
+        .signal_graph
+        .as_ref()
+        .ok_or(Invalid("receiver signal graph is absent"))?;
+    if !next_graph.independent_main_routes()
+        || old_graph.main_input_arrival() != next_graph.main_input_arrival()
+    {
+        return Err(Invalid("moving the effect changes the Main clock"));
+    }
+    let alignment = |graph: &crate::signal_graph::SignalGraph| {
+        Ok::<_, Invalid>([
+            graph
+                .track_latency(0, 0)
+                .ok_or(Invalid("donor alignment is absent"))?
+                .default_route_delay_frames,
+            graph
+                .track_latency(1, 0)
+                .ok_or(Invalid("receiver alignment is absent"))?
+                .default_route_delay_frames,
+        ])
+    };
+    let result = [alignment(old_graph)?, alignment(next_graph)?];
+    crate::signal_graph::hosted_track_effect_move::probe_hosted_effect_clock(
+        crate::signal_graph::SignalRuntime::new(Arc::clone(old_graph))?,
+        crate::signal_graph::SignalRuntime::new(Arc::clone(next_graph))?,
+    )?;
+    Ok(result)
+}
+
+/// Build at most one source-owned recipe per compiled receiver. Definitions
+/// without a current receiver do not acquire DSP or resource custody.
+pub(crate) fn prepare_source_effect_recipes(
+    compiled: &Project,
+    arrangement: &hex_project::Project,
+    registry: &hex_lattice::NativeDeviceRegistry<'_>,
+    context: &hex_lattice::DevicePreparationContext<'_>,
+    native_input: Option<crate::NativeParameterInputTarget>,
+) -> Result<Vec<crate::source_effect_stage::PreparedSourceEffects>, Invalid> {
+    let count = compiled
+        .tracks
+        .iter()
+        .filter(|track| {
+            track
+                .source_id()
+                .filter(|_| track.receives_source_audio())
+                .and_then(|source| arrangement.native_source(source))
+                .is_some_and(|definition| !definition.post_instrument_effects().is_empty())
+        })
+        .count();
+    let mut recipes = Vec::new();
+    recipes
+        .try_reserve_exact(count)
+        .map_err(|_| Invalid("could not reserve prepared source recipe"))?;
+    for (receiver, track) in compiled.tracks.iter().enumerate() {
+        let Some(source) = track.source_id().filter(|_| track.receives_source_audio()) else {
+            continue;
+        };
+        let definition = arrangement
+            .native_source(source)
+            .ok_or(Invalid("compiled receiver source no longer exists"))?;
+        if definition.instrument_index() == 0 && definition.post_instrument_effects().is_empty() {
+            continue;
+        }
+        use crate::source_effect_stage::metadata;
+        let suffix = definition.post_instrument_effects();
+        for device in suffix {
+            metadata::validate_authored(device.state(), registry)?;
+        }
+        let input = native_input.filter(|input| {
+            input.source_effect_receiver().is_some_and(|receiver| {
+                definition
+                    .receiver()
+                    .is_some_and(|bound| bound.value() == receiver.get())
+            })
+        });
+        let instances =
+            prepare_source_effect_suffix_with_input(arrangement, source, registry, context, input)?;
+        let factory_bytes = instances.iter().try_fold(0usize, |bytes, instance| {
+            bytes
+                .checked_add(metadata::factory_bytes(instance, registry)?)
+                .ok_or(Invalid("source effect factory byte count overflow"))
+        })?;
+        recipes.push(crate::source_effect_stage::PreparedSourceEffects {
+            source,
+            receiver,
+            instances: Arc::from(instances),
+            factory_bytes,
+        });
+    }
+    crate::source_effect_stage::SourceEffectStages::validate_preparation(compiled, &recipes)?;
+    Ok(recipes)
+}
+
+/// Prepare an ordered native source suffix for control-side use. Retained
+/// definitions remain inert unless explicitly prepared. This does not bind a
+/// source or admit its runtime into the live graph.
+pub fn prepare_source_effect_suffix(
+    arrangement: &hex_project::Project,
+    source_id: hex_project::SourceId,
+    registry: &hex_lattice::NativeDeviceRegistry<'_>,
+    context: &hex_lattice::DevicePreparationContext<'_>,
+) -> Result<Vec<hex_lattice::PreparedRuntimeInstance>, Invalid> {
+    prepare_source_effect_suffix_with_input(arrangement, source_id, registry, context, None)
+}
+
+fn prepare_source_effect_suffix_with_input(
+    arrangement: &hex_project::Project,
+    source_id: hex_project::SourceId,
+    registry: &hex_lattice::NativeDeviceRegistry<'_>,
+    context: &hex_lattice::DevicePreparationContext<'_>,
+    native_input: Option<crate::NativeParameterInputTarget>,
+) -> Result<Vec<hex_lattice::PreparedRuntimeInstance>, Invalid> {
+    let source = arrangement
+        .native_source(source_id)
+        .ok_or(Invalid("native source no longer exists"))?;
+    if source.instrument_index() != 0 {
+        return Err(Invalid(
+            "source effects before the instrument are not supported",
+        ));
+    }
+    if context.sample_rate != arrangement.sample_rate() {
+        return Err(Invalid(
+            "source effect preparation rate differs from the project",
+        ));
+    }
+    let suffix = source.post_instrument_effects();
+    if suffix.iter().any(is_vst3_instrument) {
+        return Err(Invalid("foreign source effects are not supported"));
+    }
+    if source.receiver().is_none() && suffix.iter().any(|device| !device.automation().is_empty()) {
+        return Err(Invalid(
+            "source effect automation requires a bound receiver",
+        ));
+    }
+    let plan = compile_effect_devices(
+        EffectPower::after_instrument(suffix, source.instrument())?,
+        hex_lattice::ProcessorChainOwner::Source(source_id.value()),
+        arrangement,
+        context,
+        registry,
+        native_input,
+        &[],
+    )?;
+    if !plan
+        .device_chain
+        .iter()
+        .all(crate::source_effect_stage::native_zero_latency)
+    {
+        return Err(Invalid(
+            "source effects require native zero-latency processors",
+        ));
+    }
+    Ok(plan.device_chain)
+}
+
+pub(crate) fn compile_effect_devices(
+    source_devices: EffectPower<'_>,
+    owner: hex_lattice::ProcessorChainOwner,
+    arrangement: &hex_project::Project,
+    context: &hex_lattice::DevicePreparationContext<'_>,
+    registry: &hex_lattice::NativeDeviceRegistry<'_>,
+    native_input: Option<crate::device_automation::NativeParameterInputTarget>,
+    external_inputs: &[crate::device_automation::NativeParameterInputTarget],
+) -> Result<CompiledEffectPlan, Invalid> {
+    let sample_rate = context.sample_rate;
+    let mut devices = Vec::new();
+    devices
+        .try_reserve_exact(source_devices.remaining())
+        .map_err(|_| Invalid("could not reserve prepared device chain"))?;
+
+    let mut admission_matrix = hex_lattice::StereoMatrix::identity();
+    for entry in source_devices {
+        let (device, bypassed) = entry?;
+        let authored = hex_lattice::ProcessorInstanceIdentity::new(owner, device.id().value())
+            .map_err(|_| Invalid("invalid prepared device identity"))?;
+        let identity = if device.state().type_id() == hex_lattice_contract::VST3_DEVICE_TYPE_ID {
+            registry
+                .retained_foreign_effect_identity(authored, device.state(), context)
+                .map_err(|_| Invalid("vst3 effect route could not retain its original source"))?
+        } else {
+            authored
+        };
+        let retained = identity != authored;
+        if retained
+            && (identity.device_id() != authored.device_id()
+                || !matches!(owner, hex_lattice::ProcessorChainOwner::Track(_))
+                || !matches!(identity.owner(), hex_lattice::ProcessorChainOwner::Track(_))
+                || device.parent().is_some())
+        {
+            return Err(Invalid(
+                "foreign effect route differs from its prepared source",
+            ));
+        }
+        let migrated = registry
+            .prepare_instance_state(identity, device.state(), context)
+            .map_err(|_| Invalid("native device state is unsupported or malformed"))?;
+        let has_vst3_lane = device.automation().iter().any(|lane| {
+            matches!(
+                lane.target,
+                hex_lattice_contract::DeviceAutomationTarget::Vst3 { .. }
+            )
+        });
+        let mut automation = if has_vst3_lane {
+            if external_inputs
+                .iter()
+                .any(|target| target.device() == device.id())
+            {
+                return Err(Invalid(
+                    "recorded native automation cannot target a foreign effect",
+                ));
+            }
+            crate::device_automation::prepare_closed_effect(device, registry, native_input)?
+        } else {
+            crate::device_automation::prepare_with_registry_inputs_and_external(
+                device,
+                registry,
+                native_input,
+                external_inputs,
+            )?
+        };
+        let modulation = crate::device_modulation::EffectModulation::plan(
+            device,
+            Some(arrangement),
+            sample_rate,
+            automation.parameter_ids(),
+        )?;
+        let parameters = modulation
+            .as_ref()
+            .map_or_else(|| automation.parameter_ids(), |plan| plan.parameter_ids());
+        let prepared_device = registry
+            .prepare_runtime_instance_with_automation(identity, &migrated, context, parameters)
+            .map_err(|_| Invalid("native device state or automation could not be prepared"))?;
+        let processor = prepared_device.processor;
+        if retained
+            && !matches!(&processor, Some(hex_lattice::PreparedProcessorFactory::Foreign(facts))
+                if !facts.is_instrument_profile()
+                    && facts.binding().is_some_and(|binding| binding.instance == device.id().value()))
+        {
+            return Err(Invalid("retained effect has no matching foreign worker"));
+        }
+        let modulation = match (modulation, processor.as_ref()) {
+            (Some(plan), Some(hex_lattice::PreparedProcessorFactory::Foreign(facts))) => {
+                plan.prepare_foreign(device, identity, registry, *facts, sample_rate)?
+            }
+            (Some(_), None) if migrated.type_id() == hex_lattice_contract::VST3_DEVICE_TYPE_ID => {
+                // Unavailable admitted VST3 metadata keeps its authored bank in
+                // the document for later restoration without a runtime lane.
+                None
+            }
+            (Some(plan), _) => {
+                let definition = registry
+                    .definition(migrated.type_id())
+                    .ok_or(Invalid("modulation requires a native effect provider"))?;
+                Some(plan.prepare(&migrated, definition, processor.as_ref())?)
+            }
+            (None, _) => None,
+        };
+        // An explicitly admitted unavailable effect has no factory. Keep its
+        // canonical lanes through document staging; the restored foreign
+        // worker must still prove its exact metadata before any playback.
+        if let Some(hex_lattice::PreparedProcessorFactory::Foreign(facts)) = processor.as_ref() {
+            if let Some(program) = crate::foreign_automation::candidate::prepare_device(
+                device,
+                identity,
+                registry,
+                *facts,
+                arrangement.tempo_map(),
+                arrangement.loop_region(),
+            )? {
+                if !automation.is_empty() {
+                    return Err(Invalid(
+                        "vst3 playback does not support native parameter automation",
+                    ));
+                }
+                automation = hex_lattice::PreparedParameterAutomation::for_foreign(program);
+            }
+        } else if processor.is_some() && crate::foreign_automation::candidate::has_authored(device)
+        {
+            return Err(Invalid("authored vst3 source metadata is unavailable"));
+        }
+
+        let prepared = if bypassed {
+            hex_lattice::StereoMatrix::identity()
+        } else {
+            prepared_device.matrix
+        };
+        // Retain the existing finite-composition admission guard even though
+        // runtime processing now preserves individual device boundaries.
+        admission_matrix = admission_matrix
+            .then(prepared)
+            .map_err(|error| Invalid(error.0))?;
+        if !bypassed {
+            let gain = migrated.output_gain_linear() * migrated.input_gain_linear();
+            let trim = hex_lattice::StereoMatrix::new([[gain, 0.0], [0.0, gain]])
+                .map_err(|error| Invalid(error.0))?;
+            admission_matrix = admission_matrix
+                .then(trim)
+                .map_err(|error| Invalid(error.0))?;
+        }
+        devices.push(hex_lattice::PreparedRuntimeInstance {
+            modulation,
+            automation,
+            meter: Default::default(),
+            owner: identity.owner(),
+            device_id: device.id().value(),
+            device_type: migrated.type_id(),
+            matrix: prepared,
+            bypassed,
+            sample_rate,
+            configuration: Some(std::sync::Arc::new(migrated)),
+            definition: processor,
+        });
+    }
+    Ok(CompiledEffectPlan {
+        fused: None,
+        prefix: None,
+        suffix: None,
+        device_chain: devices,
+    })
+}
