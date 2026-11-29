@@ -15,7 +15,9 @@ use hex_project::{GroupOutputMuteRange, ReturnId, RoutingOwner, TrackId};
 pub use latency_observation::{OutputLatency, ProcessorGraphLatency};
 #[cfg(feature = "instrument-test-support")]
 pub use printed_branch_probe::PrintedBranchProbe;
-use std::{collections::BTreeMap, mem::size_of, sync::Arc};
+#[cfg(test)]
+use std::collections::BTreeMap;
+use std::{mem::size_of, sync::Arc};
 
 pub(crate) const MAX_COEXISTING_COMPENSATION_BYTES: usize = 32 * 1024 * 1024;
 
@@ -210,6 +212,20 @@ struct Builder {
     edges: Vec<(usize, usize)>,
 }
 impl Builder {
+    fn try_with_capacity(nodes: usize, edges: usize) -> Result<Self, Invalid> {
+        let mut node_vec = Vec::new();
+        node_vec
+            .try_reserve_exact(nodes)
+            .map_err(|_| Invalid("could not reserve signal graph nodes"))?;
+        let mut edge_vec = Vec::new();
+        edge_vec
+            .try_reserve_exact(edges)
+            .map_err(|_| Invalid("could not reserve signal graph edges"))?;
+        Ok(Self {
+            nodes: node_vec,
+            edges: edge_vec,
+        })
+    }
     fn node(&mut self, id: NodeId, latency: Option<u32>) -> usize {
         let index = self.nodes.len();
         self.nodes.push((id, latency));

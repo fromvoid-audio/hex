@@ -634,3 +634,87 @@ fn bounded_history_copy_keeps_wrapped_full_origins_and_transaction_rollback() {
         assert!(source.at_delay(0).unwrap().is_some());
     }
 }
+
+#[test]
+fn csr_heap_topological_plan_matches_smallest_index_reference_across_branching_and_parallel_edges()
+{
+    // Build a layered 128-node DAG with unsorted keys, tied zero-indegree roots,
+    // reconverging paths, varying latencies, and parallel edges between the same pair.
+    let node_count = 128_u64;
+    let mut nodes = Vec::with_capacity(node_count as usize);
+    for i in 0..node_count {
+        // Permute keys so sorted node order differs from insertion order.
+        let key = ((i * 37 + 11) % node_count) + 1;
+        let latency = ((key * 13) % 29) as u32;
+        nodes.push(node(key, latency));
+    }
+    let mut edges = Vec::new();
+    let mut edge_key = 1_u64;
+    for src in 1..=node_count {
+        // Connect forward in key order (guaranteed acyclic) with branching + ties.
+        for step in [1_u64, 3, 7, 15] {
+            let dst = src + step;
+            if dst <= node_count {
+                edges.push(edge(edge_key, src, dst));
+                edge_key += 1;
+            }
+        }
+        // Add parallel edge on every 11th node to verify duplicate-pair handling.
+        if src % 11 == 0 && src + 2 <= node_count {
+            edges.push(edge(edge_key, src, src + 2));
+            edge_key += 1;
+            edges.push(edge(edge_key, src, src + 2));
+            edge_key += 1;
+        }
+    }
+
+    let built = LatencyPlan::build(&nodes, &edges, CompensationLimits::default()).unwrap();
+
+    // Independent O(N^2 + N*E) smallest-index-first reference oracle.
+    let mut ref_nodes: Vec<(u64, u32, u32, u32)> = nodes
+        .iter()
+        .map(|n| (n.key, n.latency_frames.unwrap(), 0, 0))
+        .collect();
+    ref_nodes.sort_unstable_by_key(|n| n.0);
+    let mut ref_edges: Vec<(u64, usize, usize)> = edges
+        .iter()
+        .map(|e| {
+            let from = ref_nodes.binary_search_by_key(&e.from, |n| n.0).unwrap();
+            let to = ref_nodes.binary_search_by_key(&e.to, |n| n.0).unwrap();
+            (e.key, from, to)
+        })
+        .collect();
+    ref_edges.sort_unstable_by_key(|e| e.0);
+    let mut indegree = vec![0_usize; ref_nodes.len()];
+    for &(_, _, to) in &ref_edges {
+        indegree[to] += 1;
+    }
+    let mut ref_order = Vec::with_capacity(ref_nodes.len());
+    while ref_order.len() < ref_nodes.len() {
+        let next = indegree.iter().position(|&d| d == 0).unwrap();
+        indegree[next] = usize::MAX;
+        ref_nodes[next].3 = ref_nodes[next].2 + ref_nodes[next].1;
+        let out_arr = ref_nodes[next].3;
+        ref_order.push(next);
+        for &(_, from, to) in &ref_edges {
+            if from == next {
+                ref_nodes[to].2 = ref_nodes[to].2.max(out_arr);
+                indegree[to] -= 1;
+            }
+        }
+    }
+
+    assert_eq!(built.topological_order(), ref_order.as_slice());
+    for (actual, &(key, lat, in_arr, out_arr)) in built.nodes().iter().zip(&ref_nodes) {
+        assert_eq!(actual.key, key);
+        assert_eq!(actual.latency_frames, lat);
+        assert_eq!(actual.input_arrival_frames, in_arr);
+        assert_eq!(actual.output_arrival_frames, out_arr);
+    }
+    for (actual, &(key, from, to)) in built.edges().iter().zip(&ref_edges) {
+        assert_eq!(actual.key, key);
+        assert_eq!(actual.from_index, from);
+        assert_eq!(actual.to_index, to);
+        assert_eq!(actual.delay_frames, ref_nodes[to].2 - ref_nodes[from].3);
+    }
+}
