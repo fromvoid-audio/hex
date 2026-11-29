@@ -1331,6 +1331,7 @@ impl AudioRackHistory {
 struct CompensationDelay {
     frames: Vec<StereoFrame>,
     next: usize,
+    non_zero_remaining: usize,
 }
 
 impl CompensationDelay {
@@ -1341,38 +1342,139 @@ impl CompensationDelay {
             .try_reserve_exact(count)
             .map_err(|_| AudioRackError::AllocationFailed)?;
         frames.resize(count, [0.0; 2]);
-        Ok(Self { frames, next: 0 })
+        Ok(Self {
+            frames,
+            next: 0,
+            non_zero_remaining: 0,
+        })
     }
 
     fn process(&mut self, samples: &mut [StereoFrame]) {
         let len = self.frames.len();
-        if len == 0 {
+        let n = samples.len();
+        if len == 0 || n == 0 {
             return;
         }
-        for sample in samples {
-            let out = self.frames[self.next];
-            self.frames[self.next] = *sample;
-            self.next = (self.next + 1) % len;
+        if self.non_zero_remaining == 0 && samples.iter().all(|s| s[0] == 0.0 && s[1] == 0.0) {
+            self.next = (self.next + n) % len;
+            return;
+        }
+        if n <= len {
+            let first = n.min(len - self.next);
+            let second = n - first;
+            self.frames[self.next..self.next + first].swap_with_slice(&mut samples[..first]);
+            if second > 0 {
+                self.frames[..second].swap_with_slice(&mut samples[first..]);
+            }
+            // Newly pushed samples now live in `frames[next..next+first]` followed by `frames[..second]`.
+            let latest_pos = self.frames[..second]
+                .iter()
+                .rposition(|s| s[0] != 0.0 || s[1] != 0.0)
+                .map(|p| first + p)
+                .or_else(|| {
+                    self.frames[self.next..self.next + first]
+                        .iter()
+                        .rposition(|s| s[0] != 0.0 || s[1] != 0.0)
+                });
+            let mut next = self.next + n;
+            if next >= len {
+                next -= len;
+            }
+            self.next = next;
+            let decayed = self.non_zero_remaining.saturating_sub(n);
+            self.non_zero_remaining = match latest_pos {
+                Some(pos) => decayed.max(len - n + 1 + pos),
+                None => decayed,
+            };
+            return;
+        }
+        let mut next = self.next;
+        let mut last_nonzero_from_end = 0_usize;
+        for (i, sample) in samples.iter_mut().enumerate() {
+            let input = *sample;
+            if input[0] != 0.0 || input[1] != 0.0 {
+                last_nonzero_from_end = n - i;
+            }
+            let out = self.frames[next];
+            self.frames[next] = input;
+            next += 1;
+            if next == len {
+                next = 0;
+            }
             *sample = out;
+        }
+        self.next = next;
+        let decayed = self.non_zero_remaining.saturating_sub(n);
+        if last_nonzero_from_end > 0 {
+            let from_input = len.saturating_sub(last_nonzero_from_end - 1);
+            self.non_zero_remaining = decayed.max(from_input);
+        } else {
+            self.non_zero_remaining = decayed;
+        }
+    }
+
+    /// Push `input` into the delay ring without emitting delayed output.
+    fn push_slice(&mut self, input: &[StereoFrame]) {
+        let len = self.frames.len();
+        let n = input.len();
+        if len == 0 || n == 0 {
+            return;
+        }
+        if self.non_zero_remaining == 0 && input.iter().all(|s| s[0] == 0.0 && s[1] == 0.0) {
+            self.next = (self.next + n) % len;
+            return;
+        }
+        if n >= len {
+            let start_next = (self.next + (n - len)) % len;
+            let tail = &input[n - len..];
+            let first = len - start_next;
+            self.frames[start_next..].copy_from_slice(&tail[..first]);
+            self.frames[..start_next].copy_from_slice(&tail[first..]);
+            self.next = start_next;
+            self.non_zero_remaining = tail
+                .iter()
+                .rposition(|s| s[0] != 0.0 || s[1] != 0.0)
+                .map_or(0, |pos| pos + 1);
+        } else {
+            let first = n.min(len - self.next);
+            self.frames[self.next..self.next + first].copy_from_slice(&input[..first]);
+            if first < n {
+                self.frames[..n - first].copy_from_slice(&input[first..]);
+            }
+            let mut next = self.next + n;
+            if next >= len {
+                next -= len;
+            }
+            self.next = next;
+            let decayed = self.non_zero_remaining.saturating_sub(n);
+            self.non_zero_remaining = match input.iter().rposition(|s| s[0] != 0.0 || s[1] != 0.0) {
+                Some(pos) => decayed.max(len - n + 1 + pos),
+                None => decayed,
+            };
         }
     }
 
     fn copy_from(&mut self, source: &Self) {
         if self.frames.len() == source.frames.len() {
-            self.frames.copy_from_slice(&source.frames);
+            if self.non_zero_remaining > 0 || source.non_zero_remaining > 0 {
+                self.frames.copy_from_slice(&source.frames);
+            }
             self.next = source.next;
+            self.non_zero_remaining = source.non_zero_remaining;
         }
     }
 
     fn reset(&mut self) {
-        self.frames.fill([0.0; 2]);
+        if self.non_zero_remaining > 0 {
+            self.frames.fill([0.0; 2]);
+            self.non_zero_remaining = 0;
+        }
         self.next = 0;
     }
 
+    #[inline]
     fn is_quiet(&self) -> bool {
-        self.frames
-            .iter()
-            .all(|frame| frame[0] == 0.0 && frame[1] == 0.0)
+        self.non_zero_remaining == 0
     }
 }
 
@@ -1415,7 +1517,6 @@ pub struct AudioRackRuntime {
     branches: [PreparedBranchRuntime; AUDIO_RACK_BRANCH_COUNT],
     committed_rack_dry: Option<CompensationDelay>,
     scratch_rack_dry: Option<CompensationDelay>,
-    input_scratch: Vec<StereoFrame>,
     block_started: bool,
     tail_mode: bool,
 }
@@ -1629,7 +1730,7 @@ impl AudioRackRuntime {
         let scratch_bytes = limits
             .max_block_frames
             .checked_mul(std::mem::size_of::<StereoFrame>())
-            .and_then(|one| one.checked_mul(3))
+            .and_then(|one| one.checked_mul(AUDIO_RACK_BRANCH_COUNT))
             .ok_or(AudioRackError::RuntimeBudgetExceeded)?;
         let delay_frames_total = usize::try_from(comp_a)
             .ok()
@@ -1708,7 +1809,6 @@ impl AudioRackRuntime {
             branches: [branch_a, branch_b],
             committed_rack_dry,
             scratch_rack_dry,
-            input_scratch: make_scratch(limits.max_block_frames)?,
             block_started: false,
             tail_mode: false,
         })
@@ -1827,26 +1927,21 @@ impl AudioRackRuntime {
             return Err(AudioRackError::BlockTooLarge);
         }
 
-        self.input_scratch[..len].copy_from_slice(frames);
         if self.bypassed && !self.tail_mode {
             if let Some(dry) = &mut self.scratch_rack_dry {
-                dry.process(&mut self.input_scratch[..len]);
+                dry.process(frames);
             }
-            frames.copy_from_slice(&self.input_scratch[..len]);
             return Ok(());
         }
 
         // Advance latency-aligned dry history so switching into bypass stays phase-aligned.
         if let Some(dry) = &mut self.scratch_rack_dry {
-            for &sample in &self.input_scratch[..len] {
-                let mut dry_probe = sample;
-                dry.process(std::slice::from_mut(&mut dry_probe));
-            }
+            dry.push_slice(frames);
         }
 
         for branch in &mut self.branches {
             let buf = &mut branch.scratch[..len];
-            buf.copy_from_slice(&self.input_scratch[..len]);
+            buf.copy_from_slice(frames);
             for stage in &mut branch.stages {
                 match stage {
                     PreparedBranchStage::Chain(chain) => {
@@ -1876,11 +1971,20 @@ impl AudioRackRuntime {
         };
         let buf_a = &self.branches[0].scratch[..len];
         let buf_b = &self.branches[1].scratch[..len];
-        for index in 0..len {
-            frames[index] = [
-                buf_a[index][0] * gain_a + buf_b[index][0] * gain_b,
-                buf_a[index][1] * gain_a + buf_b[index][1] * gain_b,
-            ];
+        if gain_a == 0.0 && gain_b == 0.0 {
+            frames.fill([0.0; 2]);
+        } else if gain_a == 0.0 {
+            for (dst, &b) in frames.iter_mut().zip(buf_b) {
+                *dst = [b[0] * gain_b, b[1] * gain_b];
+            }
+        } else if gain_b == 0.0 {
+            for (dst, &a) in frames.iter_mut().zip(buf_a) {
+                *dst = [a[0] * gain_a, a[1] * gain_a];
+            }
+        } else {
+            for ((dst, &a), &b) in frames.iter_mut().zip(buf_a).zip(buf_b) {
+                *dst = [a[0] * gain_a + b[0] * gain_b, a[1] * gain_a + b[1] * gain_b];
+            }
         }
         Ok(())
     }
