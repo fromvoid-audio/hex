@@ -597,7 +597,7 @@ impl Plugins {
                     destination.is_instrument(),
                     playing,
                     input.plugin_device_bypassed(device),
-                    authored.is_some(),
+                    authored.is_some() || source.authored.is_some(),
                 )
                 && input.preparing_edit()
                 && let Some(gesture) = self.parameter_gesture.as_ref()
