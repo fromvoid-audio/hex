@@ -402,23 +402,17 @@ impl MutableInstrumentRuntime for Runtime {
         {
             return Err(Error::EventCapacityExceeded);
         }
-        // With no events and only held voices, no proof voice can expire or
-        // affect later admission in this block. Check the same frame and age
-        // overflow bounds without replaying each held voice sample by sample.
+        // With no events, `EventProof::advance` can fail only if `local_frame`
+        // or a live voice's `age` overflows `u64::MAX`. When none of those
+        // additions overflow, every releasing/draining voice expires cleanly
+        // without constructing `EventProof` or simulating sample-by-sample.
         if events.is_empty()
-            && self.voices.iter().all(|voice| {
-                voice.id == 0 || (voice.gate.is_none() && voice.envelope_gate.is_none())
-            })
+            && self.local_frame.checked_add(frames as u64).is_some()
+            && self
+                .voices
+                .iter()
+                .all(|voice| voice.id == 0 || voice.age.checked_add(frames as u64).is_some())
         {
-            self.local_frame
-                .checked_add(frames as u64)
-                .ok_or(Error::InvalidEventBatch)?;
-            for voice in self.voices.iter().filter(|voice| voice.id != 0) {
-                voice
-                    .age
-                    .checked_add(frames as u64)
-                    .ok_or(Error::InvalidEventBatch)?;
-            }
             return Ok(());
         }
         let mut proof = EventProof::new(self);

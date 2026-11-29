@@ -779,3 +779,193 @@ fn operator_polyphony_budget_admits_64_occurrences_refuses_65th_and_respects_sto
             .any(|f| f[0].abs() > 1e-6 || f[1].abs() > 1e-6)
     );
 }
+
+#[test]
+fn single_carrier_pure_sine_and_idle_fast_paths_are_bit_exact_across_lifecycle() {
+    use hex_lattice::{NativeInstrumentRuntimeLimits, NativeInstrumentRuntimePair};
+
+    let mut state = OPERATOR_METADATA.default_state().unwrap();
+    for op in 1..=4 {
+        state = OPERATOR_METADATA
+            .patch_parameter(
+                &state,
+                parameter::envelope(op, parameter::EnvelopeField::Release),
+                ParameterValue::Float(0.002),
+            )
+            .unwrap();
+    }
+    let settings = OperatorSettings::from_state(&state).unwrap();
+    let factory = Factory::new(
+        settings,
+        settings.prepare_configuration(48_000).unwrap(),
+        crate::shared_sine_table(),
+        48_000,
+    )
+    .unwrap();
+    let limits = NativeInstrumentRuntimeLimits {
+        max_pair_bytes: 2 * 1024 * 1024,
+        max_events_per_block: factory.max_events_per_block(),
+        max_active_occurrences: 64,
+        max_tail_frames: 480_000,
+    };
+    let mut blocked = NativeInstrumentRuntimePair::new(&factory, limits).unwrap();
+    let mut scalar = NativeInstrumentRuntimePair::new(&factory, limits).unwrap();
+
+    // Schedule spans: initial idle block (0..256), note-on/off/retrigger/release,
+    // drain (quality::TAIL = 4096 frames) + decimator zero-state skip + full expiry,
+    // then trailing idle block.
+    let total_frames = 5_120usize;
+    let schedule: Vec<(usize, NativeInstrumentEvent)> = vec![
+        (
+            260,
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: 1,
+                pitch: 60,
+                velocity: 100,
+            },
+        ),
+        (
+            320,
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: 2,
+                pitch: 64,
+                velocity: 88,
+            },
+        ),
+        (
+            360,
+            NativeInstrumentEvent::NoteOff {
+                frame_offset: 0,
+                occurrence_id: 1,
+            },
+        ),
+        (
+            390,
+            NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: 3,
+                pitch: 60,
+                velocity: 112,
+            },
+        ),
+        (
+            450,
+            NativeInstrumentEvent::NoteOff {
+                frame_offset: 0,
+                occurrence_id: 2,
+            },
+        ),
+        (
+            520,
+            NativeInstrumentEvent::NoteOff {
+                frame_offset: 0,
+                occurrence_id: 3,
+            },
+        ),
+    ];
+
+    let mut blocked_pcm = vec![[0.0_f32; 2]; total_frames];
+    let mut scalar_pcm = vec![[0.0_f32; 2]; total_frames];
+
+    for block_start in (0..total_frames).step_by(256) {
+        let block_end = (block_start + 256).min(total_frames);
+        let events: Vec<NativeInstrumentEvent> = schedule
+            .iter()
+            .filter(|(at, _)| *at >= block_start && *at < block_end)
+            .map(|(at, ev)| match *ev {
+                NativeInstrumentEvent::NoteOn {
+                    occurrence_id,
+                    pitch,
+                    velocity,
+                    ..
+                } => NativeInstrumentEvent::NoteOn {
+                    frame_offset: at - block_start,
+                    occurrence_id,
+                    pitch,
+                    velocity,
+                },
+                NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
+                    NativeInstrumentEvent::NoteOff {
+                        frame_offset: at - block_start,
+                        occurrence_id,
+                    }
+                }
+                other => other,
+            })
+            .collect();
+        blocked.begin_block();
+        blocked
+            .process_block(
+                &events,
+                &mut blocked_pcm[block_start..block_end],
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+        blocked.commit_block();
+    }
+
+    for frame in 0..total_frames {
+        let events: Vec<NativeInstrumentEvent> = schedule
+            .iter()
+            .filter(|(at, _)| *at == frame)
+            .map(|(_, ev)| *ev)
+            .collect();
+        scalar.begin_block();
+        scalar
+            .process_block(
+                &events,
+                &mut scalar_pcm[frame..frame + 1],
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+        scalar.commit_block();
+    }
+
+    assert!(blocked_pcm[..256].iter().all(|&f| f == [0.0, 0.0]));
+    assert!(
+        blocked_pcm[260..700]
+            .iter()
+            .any(|f| f[0].abs() > 1e-4 || f[1].abs() > 1e-4)
+    );
+    assert!(
+        blocked_pcm[total_frames - 256..]
+            .iter()
+            .all(|&f| f == [0.0, 0.0])
+    );
+    assert!(blocked.committed_is_quiescent());
+    assert!(scalar.committed_is_quiescent());
+    for (idx, (a, b)) in blocked_pcm.iter().zip(&scalar_pcm).enumerate() {
+        assert_eq!(
+            a.map(f32::to_bits),
+            b.map(f32::to_bits),
+            "bit mismatch at frame {idx}: blocked={a:?}, scalar={b:?}"
+        );
+    }
+
+    // Verify hoisted gate_held envelope helper matches uniform_envelope_levels bit-for-bit.
+    for gate in [0_u64, 1, 100, 240, 2_000, 6_000] {
+        let held = factory.configuration.uniform_held_level(gate);
+        for age in [
+            0_u64,
+            1,
+            50,
+            gate,
+            gate + 1,
+            gate + 48,
+            gate + 96,
+            gate + 200,
+        ] {
+            let expected = factory.configuration.uniform_envelope_levels(age, gate)[0];
+            let actual = factory
+                .configuration
+                .uniform_level_with_gate_held(age, gate, held);
+            assert_eq!(
+                actual.to_bits(),
+                expected.to_bits(),
+                "hoisted envelope mismatch at age={age}, gate={gate}"
+            );
+        }
+    }
+}

@@ -19,15 +19,38 @@ impl Default for Decimator {
 }
 impl Decimator {
     #[inline(always)]
-    pub fn sample(&mut self, input: f32) -> f32 {
-        if input == 0.0 {
-            self.silent = self.silent.saturating_add(1)
-        } else {
-            self.silent = 0;
-        }
+    pub(super) fn is_zero_state(&self) -> bool {
+        self.state[0][0] == 0.0
+            && self.state[0][1] == 0.0
+            && self.state[1][0] == 0.0
+            && self.state[1][1] == 0.0
+            && self.state[2][0] == 0.0
+            && self.state[2][1] == 0.0
+            && self.state[3][0] == 0.0
+            && self.state[3][1] == 0.0
+    }
+
+    #[inline(always)]
+    pub(super) fn advance_silent_subframes(&mut self, subframes: u32) {
+        self.silent = self.silent.saturating_add(subframes);
         if self.silent >= 2 * TAIL as u32 {
             self.state = [[0.0; 2]; 4];
-            return 0.0;
+        }
+    }
+
+    #[inline(always)]
+    pub fn sample(&mut self, input: f32) -> f32 {
+        if input == 0.0 {
+            self.silent = self.silent.saturating_add(1);
+            if self.silent >= 2 * TAIL as u32 {
+                self.state = [[0.0; 2]; 4];
+                return 0.0;
+            }
+            if input.to_bits() == 0 && self.is_zero_state() {
+                return 0.0;
+            }
+        } else {
+            self.silent = 0;
         }
         // Bilinear-transform Butterworth8 at0.4 outputFs (=0.2 of2Fs).
         let mut value = f64::from(input);
@@ -38,8 +61,13 @@ impl Decimator {
             1.9615705608064609,
         ];
         const G: f64 = 0.7265425280053609; // tan(pi*0.2)
-        for (state, k) in self.state.iter_mut().zip(K) {
-            let a = 1.0 / (1.0 + G * (G + k));
+        const A: [f64; 4] = [
+            1.0 / (1.0 + G * (G + K[0])),
+            1.0 / (1.0 + G * (G + K[1])),
+            1.0 / (1.0 + G * (G + K[2])),
+            1.0 / (1.0 + G * (G + K[3])),
+        ];
+        for (state, a) in self.state.iter_mut().zip(A) {
             let v1 = a * (state[0] + G * (value - state[1]));
             let v2 = state[1] + G * v1;
             state[0] = 2.0 * v1 - state[0];

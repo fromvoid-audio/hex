@@ -487,6 +487,37 @@ impl PreparedOperatorConfiguration {
         self.envelopes.uniform_levels(age, gate)
     }
 
+    #[inline]
+    pub(crate) fn uniform_held_level(&self, age: u64) -> f64 {
+        self.envelopes.uniform_held_level(age)
+    }
+
+    #[inline]
+    pub(crate) fn uniform_level_with_gate_held(&self, age: u64, gate: u64, gate_held: f64) -> f64 {
+        self.envelopes
+            .uniform_level_with_gate_held(age, gate, gate_held)
+    }
+
+    #[inline]
+    pub(crate) fn held_levels(&self, age: u64) -> [f64; 4] {
+        self.envelopes.held_levels(age)
+    }
+
+    #[inline]
+    pub(crate) fn levels_with_gate_held(
+        &self,
+        age: u64,
+        gate: u64,
+        gate_held: [f64; 4],
+    ) -> [f64; 4] {
+        self.envelopes.levels_with_gate_held(age, gate, gate_held)
+    }
+
+    #[inline]
+    pub(crate) fn oscillator_phases(&self) -> [u64; OPERATORS] {
+        self.configuration.phases
+    }
+
     pub(crate) fn has_modulation(&self) -> bool {
         self.configuration.routing.has_modulation()
     }
@@ -788,6 +819,17 @@ impl PreparedOperatorNote {
 
     pub(crate) fn midi_origin(self) -> (u8, u8) {
         (self.pitch, self.midi_velocity)
+    }
+
+    #[inline]
+    pub(crate) fn velocity_gain(self) -> f64 {
+        self.velocity
+    }
+
+    #[inline]
+    pub(crate) fn amplitude_velocity_scale(self, operator: usize) -> Option<f64> {
+        self.amplitude_velocity_active
+            .then(|| f64::from(self.amplitude_velocity_scales[operator]))
     }
     /// Encode only the already prepared phase increments and velocity. The
     /// shared-context host supplies the configuration separately.

@@ -82,7 +82,13 @@ impl EventProof {
         Self {
             ledger: runtime.ledger,
             expression: runtime.expression,
-            voices: std::array::from_fn(|i| EventVoice::read(&runtime.voices[i], &runtime.factory)),
+            voices: std::array::from_fn(|i| {
+                if runtime.voices[i].id == 0 {
+                    EventVoice::default()
+                } else {
+                    EventVoice::read(&runtime.voices[i], &runtime.factory)
+                }
+            }),
             local_frame: runtime.local_frame,
         }
     }
@@ -91,21 +97,65 @@ impl EventProof {
             .local_frame
             .checked_add(frames as u64)
             .ok_or(Error::InvalidEventBatch)?;
+        if frames == 0 {
+            return Ok(());
+        }
         for voice in &mut self.voices {
             if voice.id != 0 {
                 if voice.active {
-                    for _ in 0..frames {
-                        voice.age = voice.age.checked_add(1).ok_or(Error::InvalidEventBatch)?;
-                        voice.envelope_age =
-                            (voice.envelope_age + voice.time_rate).min(u64::MAX as f64);
-                        if voice.envelope_finished() {
-                            voice.drain = voice.drain.saturating_add(1);
+                    if voice.envelope_gate.is_none() {
+                        voice.age = voice
+                            .age
+                            .checked_add(frames as u64)
+                            .ok_or(Error::InvalidEventBatch)?;
+                        if voice.time_rate == 1.0 {
+                            voice.envelope_age =
+                                (voice.envelope_age + frames as f64).min(u64::MAX as f64);
                         } else {
-                            voice.drain = 0;
+                            for _ in 0..frames {
+                                voice.envelope_age =
+                                    (voice.envelope_age + voice.time_rate).min(u64::MAX as f64);
+                            }
                         }
-                        voice.expire();
-                        if voice.id == 0 {
-                            break;
+                        voice.drain = 0;
+                    } else if voice.drain > 0 {
+                        let remaining = (quality::TAIL as u32).saturating_sub(voice.drain) as usize;
+                        if frames >= remaining {
+                            voice.age = voice
+                                .age
+                                .checked_add(remaining as u64)
+                                .ok_or(Error::InvalidEventBatch)?;
+                            *voice = EventVoice::default();
+                        } else {
+                            voice.age = voice
+                                .age
+                                .checked_add(frames as u64)
+                                .ok_or(Error::InvalidEventBatch)?;
+                            voice.drain = voice.drain.saturating_add(frames as u32);
+                            if voice.time_rate == 1.0 {
+                                voice.envelope_age =
+                                    (voice.envelope_age + frames as f64).min(u64::MAX as f64);
+                            } else {
+                                for _ in 0..frames {
+                                    voice.envelope_age =
+                                        (voice.envelope_age + voice.time_rate).min(u64::MAX as f64);
+                                }
+                            }
+                        }
+                    } else {
+                        for _ in 0..frames {
+                            voice.age = voice.age.checked_add(1).ok_or(Error::InvalidEventBatch)?;
+                            voice.envelope_age =
+                                (voice.envelope_age + voice.time_rate).min(u64::MAX as f64);
+                            if voice.envelope_finished() {
+                                voice.drain = voice.drain.saturating_add(1);
+                            } else {
+                                voice.drain = 0;
+                            }
+                            voice.expire();
+                            if voice.id == 0 {
+                                break;
+                            }
                         }
                     }
                 } else {
