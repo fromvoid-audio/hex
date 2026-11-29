@@ -28,7 +28,7 @@ pub(in crate::session_playback) fn candidate(
         if new.canonical_track_id() != Some(id) {
             return None;
         }
-        let removing_hosted = old.instrument_slot_enabled()
+        let removing_hosted = old.instrument_id.is_some()
             && old.foreign_instrument.is_some()
             && old.source_id.is_some()
             && old.source_receiver_index == Some(index)

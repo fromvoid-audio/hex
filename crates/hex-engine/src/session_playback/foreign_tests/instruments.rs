@@ -633,6 +633,7 @@ struct NoteEndpoint {
     fail_at: Option<usize>,
     rejected: bool,
     instrument_sample: f32,
+    last_bypassed: Option<bool>,
     effect: Option<Borrowed>,
 }
 
@@ -664,11 +665,18 @@ impl ForeignProcessors for NoteEndpoint {
         assert_eq!(node.prepared.binding().unwrap().instance, node.device_id);
         assert!(clock.unwrap().transport_is_running().is_some());
         self.next_offset += frames.len();
+        self.last_bypassed = Some(node.bypassed);
         self.notes.extend(notes.iter().map(|note| (offset, *note)));
         if self.fail_at == Some(offset) {
             return Err(DeviceContractError::ForeignProcessingFailed);
         }
-        frames.fill([self.instrument_sample; 2]);
+        frames.fill(
+            [if node.bypassed {
+                0.0
+            } else {
+                self.instrument_sample
+            }; 2],
+        );
         Ok(())
     }
 
@@ -1782,6 +1790,157 @@ fn seek_and_stop_release_original_notes_and_a_late_fault_refuses_the_block() {
     assert!(endpoint.rejected);
     assert_eq!(output, [[0.0; 2]; 2]);
     assert_eq!(playback.performance_frame(), 0);
+}
+
+#[test]
+fn live_vst3_instrument_bypass_off_and_on_releases_notes_silences_and_resumes() {
+    let (mut editor, identity) = fixture_at_rate(44_100, BeatTime::from_ratio(1, 4).unwrap());
+    let track = editor.project().tracks()[0].id();
+    let clip = editor.project().tracks()[0].midi_clips()[0].id();
+    let instrument = editor.project().tracks()[0].instrument().unwrap().id();
+    // Add a second note later in the clip (at 1/8 beat) to check suppression
+    // while bypassed, and a third note (at 1/2 beat) to check resumption after power-on.
+    editor
+        .execute(Command::AddMidiNote {
+            clip,
+            start: BeatTime::from_ratio(1, 8).unwrap(),
+            duration: BeatTime::from_ratio(1, 16).unwrap(),
+            pitch: 64,
+            channel: 2,
+            velocity: 96,
+        })
+        .unwrap();
+    editor
+        .execute(Command::AddMidiNote {
+            clip,
+            start: BeatTime::from_ratio(1, 2).unwrap(),
+            duration: BeatTime::from_ratio(1, 16).unwrap(),
+            pitch: 67,
+            channel: 2,
+            velocity: 100,
+        })
+        .unwrap();
+
+    let mut playing = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
+    let mut endpoint = NoteEndpoint {
+        instrument_sample: 0.5,
+        ..NoteEndpoint::default()
+    };
+    playing.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut block = [[0.0; 2]; 256];
+    endpoint.render(&mut playing, &mut block).unwrap();
+    let [(0, first_onset)] = endpoint.notes.as_slice() else {
+        panic!("expected opening note-on before bypass");
+    };
+    let first_onset = *first_onset;
+    assert_eq!(endpoint.last_bypassed, Some(false));
+    assert!(block.iter().any(|frame| *frame != [0.0; 2]));
+
+    // 1. Power off the VST3 instrument while the first note is still held.
+    editor
+        .execute(Command::ToggleDeviceBypass { device: instrument })
+        .unwrap();
+    let mut bypassed = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
+    bypassed
+        .inherit_state(&mut playing)
+        .expect("powering off a VST3 instrument during playback must succeed live");
+    endpoint.render(&mut bypassed, &mut block).unwrap();
+    assert_eq!(endpoint.last_bypassed, Some(true));
+    assert_eq!(
+        endpoint.notes,
+        [(
+            0,
+            hex_lattice::ForeignNote {
+                kind: Off,
+                value: 0,
+                ..first_onset
+            }
+        )],
+        "held note must emit exact matching NoteOff at offset 0 on power-off"
+    );
+    assert!(
+        block.iter().all(|frame| *frame == [0.0; 2]),
+        "bypassed VST3 instrument must output silence"
+    );
+
+    // Advance past the 1/8-beat note while bypassed: no NoteOn may fire and output stays silent.
+    let quarter = editor
+        .project()
+        .tempo_map()
+        .beat_to_frame(BeatTime::from_ratio(1, 4).unwrap())
+        .unwrap();
+    while bypassed.performance_frame() < quarter {
+        endpoint.render(&mut bypassed, &mut block).unwrap();
+        assert_eq!(endpoint.last_bypassed, Some(true));
+        assert!(
+            endpoint.notes.is_empty(),
+            "no notes may fire while bypassed: {:?}",
+            endpoint.notes
+        );
+        assert!(block.iter().all(|frame| *frame == [0.0; 2]));
+    }
+
+    // 2. Power the VST3 instrument back on during playback.
+    editor
+        .execute(Command::ToggleDeviceBypass { device: instrument })
+        .unwrap();
+    let mut resumed = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
+    resumed
+        .inherit_state(&mut bypassed)
+        .expect("powering a VST3 instrument back on during playback must succeed live");
+    let third_note_end = editor
+        .project()
+        .tempo_map()
+        .beat_to_frame(BeatTime::from_ratio(5, 8).unwrap())
+        .unwrap();
+    let mut seen_notes = Vec::new();
+    while resumed.performance_frame() < third_note_end {
+        endpoint.render(&mut resumed, &mut block).unwrap();
+        assert_eq!(endpoint.last_bypassed, Some(false));
+        seen_notes.extend(endpoint.notes.iter().map(|(_, note)| *note));
+    }
+    assert!(
+        seen_notes
+            .iter()
+            .any(|note| note.kind == On && note.pitch == 67),
+        "upcoming note after power-on must trigger cleanly: {seen_notes:?}"
+    );
+    assert!(
+        seen_notes
+            .iter()
+            .any(|note| note.kind == Off && note.pitch == 67),
+        "resumed note must also release cleanly: {seen_notes:?}"
+    );
+    assert!(
+        !seen_notes
+            .iter()
+            .any(|note| note.pitch == 60 || note.pitch == 64),
+        "earlier notes from before/during bypass must not be re-chased: {seen_notes:?}"
+    );
+
+    // 3. Also verify deleting a bypassed VST3 instrument remains eligible for held_removal.
+    editor
+        .execute(Command::ToggleDeviceBypass { device: instrument })
+        .unwrap();
+    let mut bypassed_again =
+        SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
+    bypassed_again.inherit_state(&mut resumed).unwrap();
+    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    let after_remove = prepare(&editor, identity, true).unwrap();
+    let mut removed = SessionPlayback::new(Arc::clone(&after_remove)).unwrap();
+    removed.require_continuous_insert = true;
+    assert_eq!(
+        removed.try_inherit_state_live_from(&mut bypassed_again),
+        Err(SessionPlaybackError::DeviceInsertNeedsConfirmation),
+        "deleting a bypassed VST3 instrument must offer a clean cut instead of INCOMPATIBLE_HANDOFF"
+    );
+    bypassed_again.set_playing_at_device_insert_cut(false);
+    let mut confirmed = SessionPlayback::new(after_remove).unwrap();
+    confirmed
+        .try_inherit_state_at_device_insert_cut(&mut bypassed_again)
+        .expect("confirmed cut after bypassing a VST3 instrument must succeed");
+    // Because bypassing already released all held notes, no held-gate retirement is needed.
+    assert_eq!(bypassed_again.retired_foreign_instrument(), None);
 }
 
 #[test]

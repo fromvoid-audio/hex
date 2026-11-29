@@ -198,7 +198,7 @@ impl SignalGraph {
         let generators = project
             .tracks
             .iter()
-            .filter(|t| t.instrument_slot_enabled())
+            .filter(|t| t.instrument_slot_enabled() || t.foreign_instrument.is_some())
             .count();
         let nodes = project
             .tracks
@@ -261,8 +261,7 @@ impl SignalGraph {
                 previous = node;
                 devices.push(node);
             }
-            let generator = track
-                .instrument_slot_enabled()
+            let generator = (track.instrument_slot_enabled() || track.foreign_instrument.is_some())
                 .then(|| builder.node(NodeId::Generator(id), track.instrument_latency));
             let merge = builder.node(NodeId::Merge(id), Some(0));
             let audio_merge = builder.edge(previous, merge);
