@@ -52,11 +52,7 @@ impl<'a> PreparedSamplerPlan<'a> {
                 "sampler source binding does not match the prepared plan",
             ));
         }
-        let finite = match view.pcm {
-            DeviceResourcePcm::Mono(pcm) => pcm.iter().all(|value| value.is_finite()),
-            DeviceResourcePcm::Stereo(pcm) => pcm.iter().flatten().all(|value| value.is_finite()),
-        };
-        if !finite {
+        if !view.pcm.finite() {
             return Err(Invalid("sampler source needs finite pcm"));
         }
         Ok(BoundSamplerPlan { plan: self, source })
