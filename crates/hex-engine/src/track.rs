@@ -215,10 +215,16 @@ impl PreparedTrackMix {
     }
 
     /// Add one source frame with the prepared per-channel coefficients.
+    #[inline]
     pub fn add_frame(self, destination: &mut Frame, source: Frame) {
         let processed = self.apply_frame(source);
         destination[0] += processed[0];
         destination[1] += processed[1];
+    }
+
+    #[inline]
+    pub(crate) fn direct_channel_gains(self) -> Option<[f32; 2]> {
+        (!self.muted && self.effects.is_none()).then_some(self.channel_gain)
     }
 
     /// Return this track's post-fader contribution for routing to sends.
@@ -1547,11 +1553,13 @@ impl Track {
                     chunk_end,
                     midi_onset_floor_exclusive,
                     |span| {
-                        if !span.admitted_at_interactive_start(interactive_onset_floor) {
+                        if failure.is_some()
+                            || !span.admitted_at_interactive_start(interactive_onset_floor)
+                        {
                             return;
                         }
-                        let carried =
-                            self.track_id.is_some_and(|track| {
+                        let carried = !suppressions.is_empty()
+                            && self.track_id.is_some_and(|track| {
                                 suppressions
                                     .binary_search_by(|entry| {
                                         (entry.track, entry.clip, entry.note, entry.iteration)
@@ -1568,10 +1576,110 @@ impl Track {
                         }
                         let start = span.start.max(chunk_start);
                         let end = span.end.min(chunk_end);
-                        let Some(voice) = instrument.bank.sampler(span.sampler_index) else {
+                        if start >= end {
+                            return;
+                        }
+                        let Some(voice) = instrument.bank.sampler_ref(span.sampler_index) else {
                             return;
                         };
                         let volume = instrument.volumes.as_ref().and_then(|v| v.clip(span.clip));
+                        if chunk_performance_frame
+                            .checked_add(end - 1 - chunk_start)
+                            .is_none()
+                        {
+                            failure = Some(Invalid("midi performance frame overflow"));
+                            return;
+                        }
+                        let resolved =
+                            match voice.resolve(&instrument.shared_contexts, &[], continuations) {
+                                Ok(resolved) => resolved,
+                                Err(error) => {
+                                    failure = Some(error);
+                                    return;
+                                }
+                            };
+                        let gate = span.gate_end - span.start;
+                        if volume.is_none() && capture.is_none() {
+                            if source_mix.muted() {
+                                return;
+                            }
+                            let offset = (start - chunk_start) as usize;
+                            let len = (end - start) as usize;
+                            let dst = &mut target[offset..offset + len];
+                            let mut age = start - span.start;
+                            match resolved {
+                                midi_note_bank::ResolvedMidiNote::Inline(note) => {
+                                    if let Some([gl, gr]) = source_mix.direct_channel_gains() {
+                                        for frame in dst.iter_mut() {
+                                            let sample = note.sample(
+                                                age,
+                                                gate,
+                                                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                                            );
+                                            frame[0] += sample[0] * gl;
+                                            frame[1] += sample[1] * gr;
+                                            age += 1;
+                                        }
+                                    } else {
+                                        for frame in dst.iter_mut() {
+                                            let sample = note.sample(
+                                                age,
+                                                gate,
+                                                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                                            );
+                                            source_mix.add_frame(frame, sample);
+                                            age += 1;
+                                        }
+                                    }
+                                    return;
+                                }
+                                midi_note_bank::ResolvedMidiNote::SharedStatic {
+                                    context,
+                                    note,
+                                } => {
+                                    if let Some([gl, gr]) = source_mix.direct_channel_gains() {
+                                        for frame in dst.iter_mut() {
+                                            let sample = context.sample(
+                                                note,
+                                                age,
+                                                gate,
+                                                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                                            );
+                                            frame[0] += sample[0] * gl;
+                                            frame[1] += sample[1] * gr;
+                                            age += 1;
+                                        }
+                                    } else {
+                                        for frame in dst.iter_mut() {
+                                            let sample = context.sample(
+                                                note,
+                                                age,
+                                                gate,
+                                                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                                            );
+                                            source_mix.add_frame(frame, sample);
+                                            age += 1;
+                                        }
+                                    }
+                                    return;
+                                }
+                                midi_note_bank::ResolvedMidiNote::SharedTransition { .. } => {
+                                    let mut abs = chunk_performance_frame + (start - chunk_start);
+                                    for frame in dst.iter_mut() {
+                                        match resolved.sample_at(abs, age, gate) {
+                                            Ok(sample) => source_mix.add_frame(frame, sample),
+                                            Err(error) => {
+                                                failure = Some(error);
+                                                return;
+                                            }
+                                        }
+                                        abs += 1;
+                                        age += 1;
+                                    }
+                                    return;
+                                }
+                            }
+                        }
                         let mut volume_ramp: Option<midi_clip_volume::VolumeRamp> = None;
                         for frame_position in start..end {
                             let gain = if let Some(volume) = volume {
@@ -1612,20 +1720,8 @@ impl Track {
                                 1.0
                             };
                             let relative = frame_position - span.start;
-                            let Some(absolute) =
-                                chunk_performance_frame.checked_add(frame_position - chunk_start)
-                            else {
-                                failure = Some(Invalid("midi performance frame overflow"));
-                                return;
-                            };
-                            match voice.sample_at(
-                                &instrument.shared_contexts,
-                                &[],
-                                continuations,
-                                absolute,
-                                relative,
-                                span.gate_end - span.start,
-                            ) {
+                            let absolute = chunk_performance_frame + (frame_position - chunk_start);
+                            match resolved.sample_at(absolute, relative, gate) {
                                 Ok(mut sample) => {
                                     if gain != 1.0 {
                                         sample[0] = (f64::from(sample[0]) * gain) as f32;

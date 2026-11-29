@@ -260,17 +260,24 @@ impl SpanQueryView<'_> {
         if let Some(period) = self.period {
             self.append_periods(low, high, period, &mut context)?;
         }
-        context.buffer.slots[..context.buffer.len].sort_unstable_by_key(|span| {
-            span.map_or((u64::MAX, u64::MAX, u64::MAX, u64::MAX, u64::MAX), |span| {
-                (
-                    span.start_frame,
-                    span.track.value(),
-                    span.clip.value(),
-                    span.note.value(),
-                    span.iteration,
-                )
-            })
-        });
+        if context.buffer.len > 1 {
+            let key = |span: &Option<MidiRenderSpan>| {
+                span.as_ref()
+                    .map_or((u64::MAX, u64::MAX, u64::MAX, u64::MAX, u64::MAX), |span| {
+                        (
+                            span.start_frame,
+                            span.track.value(),
+                            span.clip.value(),
+                            span.note.value(),
+                            span.iteration,
+                        )
+                    })
+            };
+            let slice = &mut context.buffer.slots[..context.buffer.len];
+            if !slice.is_sorted_by_key(key) {
+                slice.sort_unstable_by_key(key);
+            }
+        }
         Ok(())
     }
 
@@ -345,47 +352,54 @@ impl SpanQueryView<'_> {
         let Some(root) = root else {
             return Ok(());
         };
-        let mut stack = [0_usize; 64];
+        let local_low = low.saturating_sub(base);
+        let local_high = high.saturating_sub(base);
+        let may_intersect = |child: usize| {
+            u128::from(nodes[child].min_start) < local_high && nodes[child].max_end > local_low
+        };
+        // In-order traversal emits intervals in ascending onset order within each
+        // period so `query_inner` usually avoids moving 460-byte spans during sort.
+        let mut stack = [(0_usize, false); 96];
         let mut stack_len = 1;
-        stack[0] = root;
+        stack[0] = (root, false);
         while stack_len > 0 {
             stack_len -= 1;
-            let node_index = stack[stack_len];
+            let (node_index, emit) = stack[stack_len];
+            let node = nodes[node_index];
+            if emit {
+                let span = spans[node.span];
+                let start = base
+                    .checked_add(u128::from(span.start))
+                    .ok_or(MidiTemplateError::BeatDomainExhausted)?;
+                let end = base
+                    .checked_add(span.raw_end)
+                    .ok_or(MidiTemplateError::BeatDomainExhausted)?;
+                if start < high && end > low {
+                    self.push_span(span, base, iteration, context)?;
+                }
+                continue;
+            }
             context.visits += 1;
             if context.visits > MIDI_SPAN_MAX_QUERY_VISITS {
                 return Err(MidiTemplateError::SpanVisitBoundExceeded);
-            }
-            let node = nodes[node_index];
-            let span = spans[node.span];
-            let start = base
-                .checked_add(u128::from(span.start))
-                .ok_or(MidiTemplateError::BeatDomainExhausted)?;
-            let end = base
-                .checked_add(span.raw_end)
-                .ok_or(MidiTemplateError::BeatDomainExhausted)?;
-            if start < high && end > low {
-                self.push_span(span, base, iteration, context)?;
-            }
-            // The stored min-start/max-end aggregates prune the interval
-            // reporter on both sides of the raw query range. The admission
-            // proof bounds raw candidates before exact frame filtering.
-            let local_low = low.saturating_sub(base);
-            let local_high = high.saturating_sub(base);
-            let may_intersect = |child: usize| {
-                u128::from(nodes[child].min_start) < local_high && nodes[child].max_end > local_low
-            };
-            if let Some(left) = node.left.filter(|left| may_intersect(*left)) {
-                if stack_len >= stack.len() {
-                    return Err(MidiTemplateError::SpanVisitBoundExceeded);
-                }
-                stack[stack_len] = left;
-                stack_len += 1;
             }
             if let Some(right) = node.right.filter(|right| may_intersect(*right)) {
                 if stack_len >= stack.len() {
                     return Err(MidiTemplateError::SpanVisitBoundExceeded);
                 }
-                stack[stack_len] = right;
+                stack[stack_len] = (right, false);
+                stack_len += 1;
+            }
+            if stack_len >= stack.len() {
+                return Err(MidiTemplateError::SpanVisitBoundExceeded);
+            }
+            stack[stack_len] = (node_index, true);
+            stack_len += 1;
+            if let Some(left) = node.left.filter(|left| may_intersect(*left)) {
+                if stack_len >= stack.len() {
+                    return Err(MidiTemplateError::SpanVisitBoundExceeded);
+                }
+                stack[stack_len] = (left, false);
                 stack_len += 1;
             }
         }
@@ -432,12 +446,12 @@ impl SpanQueryView<'_> {
             .timing
             .beat_to_frame(BeatTime::from_raw(gate_raw))
             .map_err(|_| MidiTemplateError::TempoConversion)?;
-        let voice = if self.event_source {
+        let voice_ref = if self.event_source {
             None
         } else {
             Some(
                 self.bank
-                    .and_then(|bank| bank.sampler(span.sampler_index))
+                    .and_then(|bank| bank.sampler_ref(span.sampler_index))
                     .ok_or(MidiTemplateError::InvalidSource(
                         "midi note sampler index is invalid",
                     ))?,
@@ -452,6 +466,7 @@ impl SpanQueryView<'_> {
         if context.buffer.len >= MIDI_SPAN_BUFFER_CAPACITY {
             return Err(MidiTemplateError::TooManySpans);
         }
+        let voice = voice_ref.copied();
         context.buffer.slots[context.buffer.len] = Some(MidiRenderSpan {
             starts_inside_gate: span.starts_inside_gate,
             start_frame: onset,
