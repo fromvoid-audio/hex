@@ -608,7 +608,8 @@ impl PreparedNativeMidiProcessor for PreparedCcControlMidiProcessor {
         Box::new(CcControlMidiRuntime {
             config: *self,
             last_emitted: [None; CC_SLOT_COUNT],
-            active: [None; CC_CONTROL_MAX_ACTIVE_OCCURRENCES],
+            active: [0; CC_CONTROL_MAX_ACTIVE_OCCURRENCES],
+            active_len: 0,
         })
     }
 
@@ -627,20 +628,18 @@ struct EmittedLaneState {
 struct CcControlMidiRuntime {
     config: PreparedCcControlMidiProcessor,
     last_emitted: [Option<EmittedLaneState>; CC_SLOT_COUNT],
-    active: [Option<u64>; CC_CONTROL_MAX_ACTIVE_OCCURRENCES],
+    active: [u64; CC_CONTROL_MAX_ACTIVE_OCCURRENCES],
+    active_len: usize,
 }
 
 impl CcControlMidiRuntime {
-    fn find_slot(slots: &[Option<u64>], occurrence_id: u64) -> Option<usize> {
-        slots.iter().position(|slot| *slot == Some(occurrence_id))
+    fn find_slot(slots: &[u64], occurrence_id: u64) -> Option<usize> {
+        slots.iter().position(|&slot| slot == occurrence_id)
     }
 
-    fn find_free_slot(slots: &[Option<u64>]) -> Option<usize> {
-        slots.iter().position(Option::is_none)
-    }
-
-    fn count_active(slots: &[Option<u64>]) -> usize {
-        slots.iter().flatten().count()
+    fn remove_slot(slots: &mut [u64], len: &mut usize, idx: usize) {
+        *len -= 1;
+        slots[idx] = slots[*len];
     }
 
     /// Compute the next CC value to emit for `lane_index`, if any, applying the
@@ -684,8 +683,6 @@ impl MutableMidiProcessorRuntime for CcControlMidiRuntime {
         if input.len() > self.config.max_input_events {
             return Err(NativeMidiProcessorError::InputEventCapacityExceeded);
         }
-        let mut simulated = self.active;
-        let active_cap = self.config.max_active_occurrences;
         let mut output_count = 0_usize;
         let mut work_units = 0_usize;
 
@@ -703,30 +700,49 @@ impl MutableMidiProcessorRuntime for CcControlMidiRuntime {
             }
         }
 
+        if input.is_empty() {
+            if output_count > output_capacity || output_count > self.config.max_output_events {
+                return Err(NativeMidiProcessorError::OutputEventCapacityExceeded);
+            }
+            if work_units > self.config.max_work_units {
+                return Err(NativeMidiProcessorError::WorkBudgetExceeded);
+            }
+            return Ok(output_count);
+        }
+
+        let active_cap = self.config.max_active_occurrences;
+        let mut simulated = [0_u64; CC_CONTROL_MAX_ACTIVE_OCCURRENCES];
+        let mut sim_len = self.active_len;
+        if sim_len > 0 {
+            simulated[..sim_len].copy_from_slice(&self.active[..sim_len]);
+        }
+
         for &event in input {
             work_units = work_units
                 .checked_add(1)
                 .ok_or(NativeMidiProcessorError::WorkBudgetExceeded)?;
             let emit = match event {
                 NativeInstrumentEvent::NoteOn { occurrence_id, .. } => {
-                    if Self::find_slot(&simulated[..active_cap], occurrence_id).is_some() {
+                    if Self::find_slot(&simulated[..sim_len], occurrence_id).is_some() {
                         return Err(NativeMidiProcessorError::DuplicateOccurrence);
                     }
-                    let free = Self::find_free_slot(&simulated[..active_cap])
-                        .ok_or(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded)?;
-                    simulated[free] = Some(occurrence_id);
+                    if sim_len >= active_cap {
+                        return Err(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded);
+                    }
+                    simulated[sim_len] = occurrence_id;
+                    sim_len += 1;
                     true
                 }
                 NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
-                    let slot = Self::find_slot(&simulated[..active_cap], occurrence_id)
+                    let slot = Self::find_slot(&simulated[..sim_len], occurrence_id)
                         .ok_or(NativeMidiProcessorError::OrphanedNoteOff)?;
-                    simulated[slot] = None;
+                    Self::remove_slot(&mut simulated, &mut sim_len, slot);
                     true
                 }
                 NativeInstrumentEvent::NotePressure { occurrence_id, .. }
                 | NativeInstrumentEvent::NotePitchBend { occurrence_id, .. }
                 | NativeInstrumentEvent::NoteTimbre { occurrence_id, .. } => {
-                    if Self::find_slot(&simulated[..active_cap], occurrence_id.get()).is_none() {
+                    if Self::find_slot(&simulated[..sim_len], occurrence_id.get()).is_none() {
                         return Err(NativeMidiProcessorError::InvalidInputEventBatch);
                     }
                     true
@@ -784,20 +800,26 @@ impl MutableMidiProcessorRuntime for CcControlMidiRuntime {
                 });
             }
         }
+        if input.is_empty() {
+            return;
+        }
 
         let active_cap = self.config.max_active_occurrences;
         for &event in input {
             let _ = output.charge_work(1);
             let emit = match event {
                 NativeInstrumentEvent::NoteOn { occurrence_id, .. } => {
-                    if let Some(free) = Self::find_free_slot(&self.active[..active_cap]) {
-                        self.active[free] = Some(occurrence_id);
+                    if self.active_len < active_cap {
+                        self.active[self.active_len] = occurrence_id;
+                        self.active_len += 1;
                     }
                     true
                 }
                 NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
-                    if let Some(slot) = Self::find_slot(&self.active[..active_cap], occurrence_id) {
-                        self.active[slot] = None;
+                    if let Some(slot) =
+                        Self::find_slot(&self.active[..self.active_len], occurrence_id)
+                    {
+                        Self::remove_slot(&mut self.active, &mut self.active_len, slot);
                     }
                     true
                 }
@@ -822,7 +844,7 @@ impl MutableMidiProcessorRuntime for CcControlMidiRuntime {
         if frame_count == 0 || frame_offset >= frame_count {
             return Err(NativeMidiProcessorError::InvalidInputEventBatch);
         }
-        let active = Self::count_active(&self.active[..self.config.max_active_occurrences]);
+        let active = self.active_len;
         if active > output_capacity || active > self.config.max_output_events {
             return Err(NativeMidiProcessorError::OutputEventCapacityExceeded);
         }
@@ -837,15 +859,12 @@ impl MutableMidiProcessorRuntime for CcControlMidiRuntime {
         frame_offset: usize,
         output: &mut MidiProcessorOutput<'_>,
     ) {
-        let active_cap = self.config.max_active_occurrences;
+        let len = self.active_len;
         let mut ids = [0_u64; CC_CONTROL_MAX_ACTIVE_OCCURRENCES];
-        let mut len = 0_usize;
-        for slot in &mut self.active[..active_cap] {
-            if let Some(occurrence_id) = slot.take() {
-                ids[len] = occurrence_id;
-                len += 1;
-            }
+        if len > 0 {
+            ids[..len].copy_from_slice(&self.active[..len]);
         }
+        self.active_len = 0;
         ids[..len].sort_unstable();
         for &occurrence_id in &ids[..len] {
             let _ = output.charge_work(1);
@@ -857,11 +876,11 @@ impl MutableMidiProcessorRuntime for CcControlMidiRuntime {
     }
 
     fn active_occurrence_count(&self) -> usize {
-        Self::count_active(&self.active[..self.config.max_active_occurrences])
+        self.active_len
     }
 
     fn reset(&mut self) {
-        self.active.fill(None);
+        self.active_len = 0;
         self.last_emitted = [None; CC_SLOT_COUNT];
     }
 
@@ -878,18 +897,11 @@ impl MutableMidiProcessorRuntime for CcControlMidiRuntime {
         let Some(other) = previous.as_any().downcast_ref::<Self>() else {
             return;
         };
-        self.active.fill(None);
-        let active_cap = self.config.max_active_occurrences;
-        for (write, &occurrence_id) in other.active[..other.config.max_active_occurrences]
-            .iter()
-            .flatten()
-            .enumerate()
-        {
-            if write >= active_cap {
-                break;
-            }
-            self.active[write] = Some(occurrence_id);
+        let len = other.active_len.min(self.config.max_active_occurrences);
+        if len > 0 {
+            self.active[..len].copy_from_slice(&other.active[..len]);
         }
+        self.active_len = len;
         self.last_emitted = other.last_emitted;
     }
 

@@ -419,7 +419,9 @@ impl PreparedNativeMidiProcessor for PreparedChordMidiProcessor {
     fn create_runtime(&self) -> Box<dyn MutableMidiProcessorRuntime> {
         Box::new(ChordMidiRuntime {
             config: *self,
-            active: [None; CHORD_MAX_ACTIVE_OCCURRENCES],
+            active: [EMPTY_CHORD_OCCURRENCE; CHORD_MAX_ACTIVE_OCCURRENCES],
+            active_len: 0,
+            active_voices: 0,
             next_generated_id: GENERATED_OCCURRENCE_BASE,
         })
     }
@@ -436,30 +438,35 @@ struct TrackedChordOccurrence {
     generated_len: u8,
 }
 
+const EMPTY_CHORD_OCCURRENCE: TrackedChordOccurrence = TrackedChordOccurrence {
+    source_id: 0,
+    generated: [0; MAX_CHORD_VOICES],
+    generated_len: 0,
+};
+
 #[derive(Clone)]
 struct ChordMidiRuntime {
     config: PreparedChordMidiProcessor,
-    active: [Option<TrackedChordOccurrence>; CHORD_MAX_ACTIVE_OCCURRENCES],
+    active: [TrackedChordOccurrence; CHORD_MAX_ACTIVE_OCCURRENCES],
+    active_len: usize,
+    active_voices: usize,
     next_generated_id: u64,
 }
 
 impl ChordMidiRuntime {
-    fn find_slot(slots: &[Option<TrackedChordOccurrence>], source_id: u64) -> Option<usize> {
-        slots
-            .iter()
-            .position(|slot| slot.is_some_and(|entry| entry.source_id == source_id))
+    fn find_slot(slots: &[TrackedChordOccurrence], source_id: u64) -> Option<usize> {
+        slots.iter().position(|entry| entry.source_id == source_id)
     }
 
-    fn find_free_slot(slots: &[Option<TrackedChordOccurrence>]) -> Option<usize> {
-        slots.iter().position(Option::is_none)
-    }
-
-    fn total_generated_voices(slots: &[Option<TrackedChordOccurrence>]) -> usize {
-        slots
-            .iter()
-            .flatten()
-            .map(|entry| usize::from(entry.generated_len))
-            .sum()
+    fn remove_slot(
+        slots: &mut [TrackedChordOccurrence],
+        len: &mut usize,
+        idx: usize,
+    ) -> TrackedChordOccurrence {
+        let removed = slots[idx];
+        *len -= 1;
+        slots[idx] = slots[*len];
+        removed
     }
 }
 
@@ -474,8 +481,15 @@ impl MutableMidiProcessorRuntime for ChordMidiRuntime {
         if input.len() > self.config.max_input_events {
             return Err(NativeMidiProcessorError::InputEventCapacityExceeded);
         }
-        let mut simulated = self.active;
-        let mut active_voices = Self::total_generated_voices(&simulated);
+        if input.is_empty() {
+            return Ok(0);
+        }
+        let mut simulated = [EMPTY_CHORD_OCCURRENCE; CHORD_MAX_ACTIVE_OCCURRENCES];
+        let mut sim_len = self.active_len;
+        if sim_len > 0 {
+            simulated[..sim_len].copy_from_slice(&self.active[..sim_len]);
+        }
+        let mut active_voices = self.active_voices;
         let mut next_gen = self.next_generated_id;
         let mut output_count = 0_usize;
         let mut work_units = 0_usize;
@@ -491,11 +505,12 @@ impl MutableMidiProcessorRuntime for ChordMidiRuntime {
                     velocity,
                     ..
                 } => {
-                    if Self::find_slot(&simulated, occurrence_id).is_some() {
+                    if Self::find_slot(&simulated[..sim_len], occurrence_id).is_some() {
                         return Err(NativeMidiProcessorError::DuplicateOccurrence);
                     }
-                    let free = Self::find_free_slot(&simulated)
-                        .ok_or(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded)?;
+                    if sim_len >= CHORD_MAX_ACTIVE_OCCURRENCES {
+                        return Err(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded);
+                    }
                     let (_, count) = self.config.settings.expand_note(pitch, velocity);
                     let new_total = active_voices
                         .checked_add(count)
@@ -506,11 +521,12 @@ impl MutableMidiProcessorRuntime for ChordMidiRuntime {
                     next_gen = next_gen
                         .checked_add(count as u64)
                         .ok_or(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded)?;
-                    simulated[free] = Some(TrackedChordOccurrence {
+                    simulated[sim_len] = TrackedChordOccurrence {
                         source_id: occurrence_id,
                         generated: [0; MAX_CHORD_VOICES],
                         generated_len: count as u8,
-                    });
+                    };
+                    sim_len += 1;
                     active_voices = new_total;
                     output_count = output_count
                         .checked_add(count)
@@ -520,11 +536,9 @@ impl MutableMidiProcessorRuntime for ChordMidiRuntime {
                         .ok_or(NativeMidiProcessorError::WorkBudgetExceeded)?;
                 }
                 NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
-                    let slot = Self::find_slot(&simulated, occurrence_id)
+                    let slot = Self::find_slot(&simulated[..sim_len], occurrence_id)
                         .ok_or(NativeMidiProcessorError::OrphanedNoteOff)?;
-                    let Some(entry) = simulated[slot].take() else {
-                        return Err(NativeMidiProcessorError::OrphanedNoteOff);
-                    };
+                    let entry = Self::remove_slot(&mut simulated, &mut sim_len, slot);
                     let count = usize::from(entry.generated_len);
                     active_voices = active_voices.saturating_sub(count);
                     output_count = output_count
@@ -537,11 +551,9 @@ impl MutableMidiProcessorRuntime for ChordMidiRuntime {
                 NativeInstrumentEvent::NotePressure { occurrence_id, .. }
                 | NativeInstrumentEvent::NotePitchBend { occurrence_id, .. }
                 | NativeInstrumentEvent::NoteTimbre { occurrence_id, .. } => {
-                    let slot = Self::find_slot(&simulated, occurrence_id.get())
+                    let slot = Self::find_slot(&simulated[..sim_len], occurrence_id.get())
                         .ok_or(NativeMidiProcessorError::InvalidInputEventBatch)?;
-                    let Some(entry) = simulated[slot] else {
-                        return Err(NativeMidiProcessorError::InvalidInputEventBatch);
-                    };
+                    let entry = simulated[slot];
                     let count = usize::from(entry.generated_len);
                     output_count = output_count
                         .checked_add(count)
@@ -578,6 +590,9 @@ impl MutableMidiProcessorRuntime for ChordMidiRuntime {
         output: &mut MidiProcessorOutput<'_>,
         _clock: Option<&dyn NativeInstrumentClock>,
     ) {
+        if input.is_empty() {
+            return;
+        }
         for &event in input {
             let _ = output.charge_work(1);
             match event {
@@ -601,22 +616,27 @@ impl MutableMidiProcessorRuntime for ChordMidiRuntime {
                             velocity: voice_vel,
                         });
                     }
-                    if let Some(free) = Self::find_free_slot(&self.active) {
-                        self.active[free] = Some(TrackedChordOccurrence {
+                    if self.active_len < CHORD_MAX_ACTIVE_OCCURRENCES {
+                        self.active[self.active_len] = TrackedChordOccurrence {
                             source_id: occurrence_id,
                             generated,
                             generated_len: count as u8,
-                        });
+                        };
+                        self.active_len += 1;
+                        self.active_voices = self.active_voices.saturating_add(count);
                     }
                 }
                 NativeInstrumentEvent::NoteOff {
                     frame_offset,
                     occurrence_id,
                 } => {
-                    if let Some(slot) = Self::find_slot(&self.active, occurrence_id)
-                        && let Some(entry) = self.active[slot].take()
+                    if let Some(slot) =
+                        Self::find_slot(&self.active[..self.active_len], occurrence_id)
                     {
-                        for &gen_id in &entry.generated[..usize::from(entry.generated_len)] {
+                        let entry = Self::remove_slot(&mut self.active, &mut self.active_len, slot);
+                        let count = usize::from(entry.generated_len);
+                        self.active_voices = self.active_voices.saturating_sub(count);
+                        for &gen_id in &entry.generated[..count] {
                             let _ = output.charge_work(1);
                             let _ = output.push(NativeInstrumentEvent::NoteOff {
                                 frame_offset,
@@ -630,9 +650,10 @@ impl MutableMidiProcessorRuntime for ChordMidiRuntime {
                     occurrence_id,
                     value,
                 } => {
-                    if let Some(slot) = Self::find_slot(&self.active, occurrence_id.get())
-                        && let Some(entry) = self.active[slot]
+                    if let Some(slot) =
+                        Self::find_slot(&self.active[..self.active_len], occurrence_id.get())
                     {
+                        let entry = self.active[slot];
                         for &gen_id in &entry.generated[..usize::from(entry.generated_len)] {
                             if let Some(id) = NonZeroU64::new(gen_id) {
                                 let _ = output.charge_work(1);
@@ -650,9 +671,10 @@ impl MutableMidiProcessorRuntime for ChordMidiRuntime {
                     occurrence_id,
                     cents,
                 } => {
-                    if let Some(slot) = Self::find_slot(&self.active, occurrence_id.get())
-                        && let Some(entry) = self.active[slot]
+                    if let Some(slot) =
+                        Self::find_slot(&self.active[..self.active_len], occurrence_id.get())
                     {
+                        let entry = self.active[slot];
                         for &gen_id in &entry.generated[..usize::from(entry.generated_len)] {
                             if let Some(id) = NonZeroU64::new(gen_id) {
                                 let _ = output.charge_work(1);
@@ -670,9 +692,10 @@ impl MutableMidiProcessorRuntime for ChordMidiRuntime {
                     occurrence_id,
                     value,
                 } => {
-                    if let Some(slot) = Self::find_slot(&self.active, occurrence_id.get())
-                        && let Some(entry) = self.active[slot]
+                    if let Some(slot) =
+                        Self::find_slot(&self.active[..self.active_len], occurrence_id.get())
                     {
+                        let entry = self.active[slot];
                         for &gen_id in &entry.generated[..usize::from(entry.generated_len)] {
                             if let Some(id) = NonZeroU64::new(gen_id) {
                                 let _ = output.charge_work(1);
@@ -704,7 +727,7 @@ impl MutableMidiProcessorRuntime for ChordMidiRuntime {
         if frame_count == 0 || frame_offset >= frame_count {
             return Err(NativeMidiProcessorError::InvalidInputEventBatch);
         }
-        let emitted = Self::total_generated_voices(&self.active);
+        let emitted = self.active_voices;
         if emitted > output_capacity || emitted > self.config.max_output_events {
             return Err(NativeMidiProcessorError::OutputEventCapacityExceeded);
         }
@@ -721,16 +744,16 @@ impl MutableMidiProcessorRuntime for ChordMidiRuntime {
     ) {
         let mut ids = [0_u64; CHORD_MAX_ACTIVE_OCCURRENCES];
         let mut len = 0_usize;
-        for slot in &mut self.active {
-            if let Some(entry) = slot.take() {
-                for &gen_id in &entry.generated[..usize::from(entry.generated_len)] {
-                    if len < ids.len() {
-                        ids[len] = gen_id;
-                        len += 1;
-                    }
+        for entry in &self.active[..self.active_len] {
+            for &gen_id in &entry.generated[..usize::from(entry.generated_len)] {
+                if len < ids.len() {
+                    ids[len] = gen_id;
+                    len += 1;
                 }
             }
         }
+        self.active_len = 0;
+        self.active_voices = 0;
         ids[..len].sort_unstable();
         for &occurrence_id in &ids[..len] {
             let _ = output.charge_work(1);
@@ -742,11 +765,12 @@ impl MutableMidiProcessorRuntime for ChordMidiRuntime {
     }
 
     fn active_occurrence_count(&self) -> usize {
-        Self::total_generated_voices(&self.active)
+        self.active_voices
     }
 
     fn reset(&mut self) {
-        self.active.fill(None);
+        self.active_len = 0;
+        self.active_voices = 0;
         self.next_generated_id = GENERATED_OCCURRENCE_BASE;
     }
 
@@ -766,7 +790,12 @@ impl MutableMidiProcessorRuntime for ChordMidiRuntime {
         let Some(other) = previous.as_any().downcast_ref::<Self>() else {
             return;
         };
-        self.active = other.active;
+        let len = other.active_len;
+        if len > 0 {
+            self.active[..len].copy_from_slice(&other.active[..len]);
+        }
+        self.active_len = len;
+        self.active_voices = other.active_voices;
         self.next_generated_id = other.next_generated_id;
     }
 
