@@ -437,6 +437,27 @@ impl PreparedFmConfiguration {
         .0
     }
 
+    /// Evaluate the acyclic FM graph using pre-accumulated modulo-2^64 operator
+    /// phases (no feedback or per-operator envelope shaping).
+    #[inline(always)]
+    fn routed_output_at_phases(&self, table: &SineTable, phases: &[u64; OPERATORS]) -> f64 {
+        let mut signals = [0.0; OPERATORS];
+        for target_u8 in self.routing.order {
+            let target = usize::from(target_u8);
+            let level = self.levels[target];
+            if level == 0.0 {
+                continue;
+            }
+            let modulation = self.routing.modulation_sum(target, &signals);
+            let mut phase = phases[target];
+            if modulation != 0.0 {
+                phase = phase.wrapping_add(phase_from_turns(modulation));
+            }
+            signals[target] = f64::from(table.sample_phase(phase)) * level;
+        }
+        self.routing.carrier_sum(&signals)
+    }
+
     #[inline]
     fn routed_output_with_feedback<const SHAPE_OPERATORS: bool>(
         &self,

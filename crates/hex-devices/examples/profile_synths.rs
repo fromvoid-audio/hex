@@ -1,9 +1,10 @@
 //! Release microbenchmark for `hex.instrument.wavetable`, `hex.instrument.subtractive`,
-//! and `hex.instrument.multisample`.
+//! `hex.instrument.multisample`, and `hex.instrument.fm4`.
 //!
 //! Run with:
 //! `cargo run --release -p hex-devices --example profile_synths`
 
+use hex_devices::fm4::device::FM4_DEFINITION;
 use hex_devices::multisample::{
     KeyZoneSpec, MULTISAMPLE_DEFINITION, MultisampleState, ZoneOverlapPolicy,
 };
@@ -353,6 +354,84 @@ fn main() {
         bench_runtime("multisample_16v_bend", 20, 200, |buf| {
             rt.preflight_events(&[], BLOCK_SIZE, &ms_resources).unwrap();
             rt.process_block(&[], buf, &ms_resources);
+        });
+    }
+
+    // ---- FM4 ----
+    let make_fm4_runtime = || -> Box<dyn MutableInstrumentRuntime> {
+        let tuning = TuningTable::default();
+        let state = FM4_DEFINITION.default_state().expect("fm4 default");
+        let context = DevicePreparationContext {
+            sample_rate: SAMPLE_RATE,
+            tuning: &tuning,
+            resources: &EMPTY_DEVICE_RESOURCES,
+        };
+        FM4_DEFINITION
+            .prepare_instrument(&state, &context)
+            .expect("prepare fm4")
+            .prepare_mutable_runtime()
+            .expect("mutable runtime")
+            .expect("some factory")
+            .create_runtime()
+    };
+    {
+        let mut rt = make_fm4_runtime();
+        bench_runtime("fm4_idle", 20, 400, |buf| {
+            buf.fill([0.0; 2]);
+            rt.preflight_events(&[], BLOCK_SIZE, &EMPTY_DEVICE_RESOURCES)
+                .unwrap();
+            rt.process_block(&[], buf, &EMPTY_DEVICE_RESOURCES);
+        });
+    }
+    {
+        let primary = make_fm4_runtime();
+        let mut scratch = make_fm4_runtime();
+        bench_runtime("fm4_idle_twin_block", 20, 400, |buf| {
+            buf.fill([0.0; 2]);
+            scratch.copy_history_from(primary.as_ref());
+            scratch
+                .preflight_events(&[], BLOCK_SIZE, &EMPTY_DEVICE_RESOURCES)
+                .unwrap();
+            scratch.process_block(&[], buf, &EMPTY_DEVICE_RESOURCES);
+        });
+    }
+    {
+        let mut rt = make_fm4_runtime();
+        trigger_voices(rt.as_mut(), 4, None, &EMPTY_DEVICE_RESOURCES);
+        bench_runtime("fm4_4v_steady", 20, 200, |buf| {
+            buf.fill([0.0; 2]);
+            rt.preflight_events(&[], BLOCK_SIZE, &EMPTY_DEVICE_RESOURCES)
+                .unwrap();
+            rt.process_block(&[], buf, &EMPTY_DEVICE_RESOURCES);
+        });
+    }
+    {
+        let mut rt = make_fm4_runtime();
+        trigger_voices(rt.as_mut(), 16, None, &EMPTY_DEVICE_RESOURCES);
+        bench_runtime("fm4_16v_steady", 20, 200, |buf| {
+            buf.fill([0.0; 2]);
+            rt.preflight_events(&[], BLOCK_SIZE, &EMPTY_DEVICE_RESOURCES)
+                .unwrap();
+            rt.process_block(&[], buf, &EMPTY_DEVICE_RESOURCES);
+        });
+    }
+    {
+        let mut rt = make_fm4_runtime();
+        trigger_voices(rt.as_mut(), 16, Some(4096), &EMPTY_DEVICE_RESOURCES);
+        let cc_timbre = [NativeInstrumentEvent::ControlChange {
+            frame_offset: 0,
+            cc: 74,
+            value: 96,
+        }];
+        let mut scratch = vec![[0.0_f32; 2]; BLOCK_SIZE];
+        rt.preflight_events(&cc_timbre, BLOCK_SIZE, &EMPTY_DEVICE_RESOURCES)
+            .unwrap();
+        rt.process_block(&cc_timbre, &mut scratch, &EMPTY_DEVICE_RESOURCES);
+        bench_runtime("fm4_16v_bend_timbre", 20, 200, |buf| {
+            buf.fill([0.0; 2]);
+            rt.preflight_events(&[], BLOCK_SIZE, &EMPTY_DEVICE_RESOURCES)
+                .unwrap();
+            rt.process_block(&[], buf, &EMPTY_DEVICE_RESOURCES);
         });
     }
 }

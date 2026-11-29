@@ -349,9 +349,9 @@ impl Voice {
         self.effective_steps = new_steps;
     }
 
-    fn advance(&mut self, frames: u64) {
+    fn advance(&mut self, frames: u64) -> bool {
         if self.id == 0 {
-            return;
+            return false;
         }
         self.age = self.age.saturating_add(frames);
         if self
@@ -359,7 +359,9 @@ impl Voice {
             .is_some_and(|gate| self.age.saturating_sub(gate) >= self.release_ceiling)
         {
             *self = Self::default();
+            return true;
         }
+        false
     }
 }
 #[derive(Clone, Copy)]
@@ -391,6 +393,7 @@ impl Control {
 struct Runtime {
     config: Config,
     voices: [Voice; VOICES],
+    active_voice_count: usize,
     controls: [Control; 4],
     levels: [f64; 4],
     phase_targets: [f32; 4],

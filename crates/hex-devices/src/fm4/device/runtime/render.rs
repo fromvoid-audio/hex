@@ -5,6 +5,7 @@ impl Runtime {
         Self {
             config,
             voices: [Voice::default(); VOICES],
+            active_voice_count: 0,
             controls: config.base.routing.carriers.map(|value| Control {
                 current: value,
                 target: value,
@@ -67,7 +68,7 @@ impl Runtime {
                     if voice.gate.is_none() {
                         voice.gate = Some(voice.age);
                     }
-                    voice.advance(0);
+                    let _ = voice.advance(0);
                 }
             }
             NativeInstrumentEvent::NotePressure {
@@ -193,21 +194,28 @@ impl Runtime {
         count
     }
     pub(super) fn inherit_voices(&mut self, previous: &Self) {
-        self.voices = previous.voices;
+        let same_pressure = self.config.same_pressure_source(&previous.config);
+        if self.active_voice_count != 0 || previous.active_voice_count != 0 {
+            for (dst, src) in self.voices.iter_mut().zip(&previous.voices) {
+                if dst.id != 0 || src.id != 0 {
+                    *dst = *src;
+                    if !same_pressure {
+                        dst.pressure = 0;
+                    }
+                }
+            }
+        }
+        self.active_voice_count = previous.active_voice_count;
         self.channel_pitch_bend = previous.channel_pitch_bend;
         self.cc_timbre = previous.cc_timbre;
         self.unclamped_pressure_target = None;
-        if self.config.same_pressure_source(&previous.config) {
+        if same_pressure {
             self.unclamped_pressure_target =
                 previous.unclamped_pressure_target.filter(|(id, _)| {
                     self.config
                         .pressure
                         .is_some_and(|route| route.route.descriptor().id == *id)
                 });
-        } else {
-            for voice in &mut self.voices {
-                voice.pressure = 0;
-            }
         }
     }
     pub(super) fn has_steady_base_carriers(&self) -> bool {
@@ -247,7 +255,11 @@ impl Runtime {
         let pressure = if PRESSURE { pressure } else { None };
         let mut next_event = 0;
         let mut slots = [0; VOICES];
-        let mut active_count = self.active_slots(&mut slots);
+        let mut active_count = if self.active_voice_count == 0 {
+            0
+        } else {
+            self.active_slots(&mut slots)
+        };
         let steady_base = values.is_none()
             && self.levels == self.config.full.levels
             && self.has_steady_base_carriers();
@@ -285,6 +297,18 @@ impl Runtime {
         }
         self.edge_values_selected = edge_lane_count != 0;
         let edge_values = values.filter(|_| self.edge_values_selected);
+        if steady_base && phase_values.is_none() && edge_values.is_none() && !PRESSURE {
+            if active_count == 0 && events.is_empty() {
+                if !frames.is_empty() {
+                    self.cold = false;
+                }
+                return;
+            }
+            if gains.is_empty() {
+                self.render_steady_chunked(events, frames, &mut slots, active_count);
+                return;
+            }
+        }
         let modulated = CARRIERS.map(|descriptor| {
             values.is_some_and(|values| values.has_sample_rate_modulation(descriptor.id))
         });
@@ -354,6 +378,7 @@ impl Runtime {
             }
             if next_event != first_event {
                 active_count = self.active_slots(&mut slots);
+                self.active_voice_count = active_count;
             }
             let unclamped = pressure.and_then(|pressure| {
                 let id = pressure.route.descriptor().id;
@@ -451,10 +476,163 @@ impl Runtime {
                         .map_or(1.0, |index| gains[index].value_at_offset(offset as u64))
                 };
                 sum += f64::from(sample) * gain;
-                voice.advance(1);
+                if voice.advance(1) {
+                    self.active_voice_count = self.active_voice_count.saturating_sub(1);
+                }
             }
             frame[0] += sum as f32;
             frame[1] += sum as f32;
+        }
+    }
+
+    /// Bit-exact steady-base chunked voice renderer (no per-sample control
+    /// automation, pressure override, or occurrence gains). Preserves ascending
+    /// voice slot `f64` summation order and exact modulo-2^64 phase progression.
+    fn render_steady_chunked(
+        &mut self,
+        events: &[NativeInstrumentEvent],
+        frames: &mut [StereoFrame],
+        slots: &mut [usize; VOICES],
+        mut active_count: usize,
+    ) {
+        const CHUNK: usize = 64;
+        let total_frames = frames.len();
+        if total_frames == 0 {
+            return;
+        }
+        self.cold = false;
+        let table = self.config.table;
+        let base_envelope = self.config.envelope;
+        let sustain_start = base_envelope.attack.saturating_add(base_envelope.decay);
+        let mut next_event = 0;
+        let mut offset = 0;
+        let mut sum_chunk = [0.0_f64; CHUNK];
+
+        while offset < total_frames {
+            let first_event = next_event;
+            while let Some(event) = events
+                .get(next_event)
+                .filter(|event| event.frame_offset() == offset)
+            {
+                let _ = Self::apply(
+                    &self.config,
+                    &mut self.voices,
+                    &mut self.channel_pitch_bend,
+                    &mut self.cc_timbre,
+                    *event,
+                );
+                next_event += 1;
+            }
+            if next_event != first_event {
+                active_count = self.active_slots(slots);
+                self.active_voice_count = active_count;
+            }
+            let event_limit = events
+                .get(next_event)
+                .map_or(total_frames, |event| event.frame_offset().min(total_frames));
+            let chunk_end = event_limit.min(offset + CHUNK);
+            let chunk_len = chunk_end - offset;
+            if active_count == 0 {
+                offset = chunk_end;
+                continue;
+            }
+
+            sum_chunk[..chunk_len].fill(0.0);
+            let base_phases = self.effective.phases;
+            for &slot in &slots[..active_count] {
+                let Some(voice) = self.voices.get_mut(slot) else {
+                    continue;
+                };
+                if voice.id == 0 {
+                    continue;
+                }
+                let steps = voice.effective_steps;
+                let vel_scale = f64::from(voice.velocity) / 127.0;
+                let timbre_amount = voice.timbre.max(self.cc_timbre);
+                let boosted_cfg;
+                let cfg: &PreparedFmConfiguration = if timbre_amount != 0 {
+                    let mut configuration = self.effective;
+                    let boost = 1.0 + 0.5 * (f64::from(timbre_amount) / 127.0);
+                    for (level, carrier) in configuration
+                        .levels
+                        .iter_mut()
+                        .zip(configuration.routing.carriers)
+                    {
+                        if carrier == 0.0 {
+                            *level *= boost;
+                        }
+                    }
+                    boosted_cfg = configuration;
+                    &boosted_cfg
+                } else {
+                    &self.effective
+                };
+
+                let age0 = voice.age;
+                let mut phase_acc = [
+                    steps[0]
+                        .wrapping_mul(age0)
+                        .wrapping_add(base_phases[0].wrapping_add(voice.phase_offsets[0])),
+                    steps[1]
+                        .wrapping_mul(age0)
+                        .wrapping_add(base_phases[1].wrapping_add(voice.phase_offsets[1])),
+                    steps[2]
+                        .wrapping_mul(age0)
+                        .wrapping_add(base_phases[2].wrapping_add(voice.phase_offsets[2])),
+                    steps[3]
+                        .wrapping_mul(age0)
+                        .wrapping_add(base_phases[3].wrapping_add(voice.phase_offsets[3])),
+                ];
+
+                if voice.gate.is_none() && age0 >= sustain_start {
+                    let amplitude = base_envelope.sustain * vel_scale;
+                    if amplitude != 0.0 {
+                        for acc in &mut sum_chunk[..chunk_len] {
+                            let output = cfg.routed_output_at_phases(table, &phase_acc);
+                            let sample = (output * amplitude) as f32;
+                            *acc += f64::from(sample);
+                            phase_acc[0] = phase_acc[0].wrapping_add(steps[0]);
+                            phase_acc[1] = phase_acc[1].wrapping_add(steps[1]);
+                            phase_acc[2] = phase_acc[2].wrapping_add(steps[2]);
+                            phase_acc[3] = phase_acc[3].wrapping_add(steps[3]);
+                        }
+                    }
+                    voice.age = age0.saturating_add(chunk_len as u64);
+                } else {
+                    let mut envelope = base_envelope;
+                    envelope.release = voice.release_ceiling;
+                    let gate = voice.gate.unwrap_or(u64::MAX);
+                    for acc in &mut sum_chunk[..chunk_len] {
+                        if voice.id == 0 {
+                            break;
+                        }
+                        let amplitude = envelope.level(voice.age, gate) * vel_scale;
+                        if amplitude != 0.0 {
+                            let output = cfg.routed_output_at_phases(table, &phase_acc);
+                            let sample = (output * amplitude) as f32;
+                            *acc += f64::from(sample);
+                        }
+                        phase_acc[0] = phase_acc[0].wrapping_add(steps[0]);
+                        phase_acc[1] = phase_acc[1].wrapping_add(steps[1]);
+                        phase_acc[2] = phase_acc[2].wrapping_add(steps[2]);
+                        phase_acc[3] = phase_acc[3].wrapping_add(steps[3]);
+                        if voice.advance(1) {
+                            self.active_voice_count = self.active_voice_count.saturating_sub(1);
+                            break;
+                        }
+                    }
+                }
+            }
+
+            for (frame, &sum) in frames[offset..chunk_end]
+                .iter_mut()
+                .zip(&sum_chunk[..chunk_len])
+            {
+                let s = sum as f32;
+                frame[0] += s;
+                frame[1] += s;
+            }
+            offset = chunk_end;
         }
     }
 }
