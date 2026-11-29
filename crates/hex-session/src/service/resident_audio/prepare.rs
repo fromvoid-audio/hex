@@ -2,6 +2,55 @@
 //! `PreparedRevision` compilation (`Inputs::prepare*`).
 use super::*;
 
+/// Audited base totals from one `admit_with_requirements_inventory` pass,
+/// excluding the caller's scalar runtime and construction-growth allowances.
+/// Valid only while the inspected resource union itself has not changed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct AdmittedInventory {
+    base_retained_bytes: usize,
+    base_construction_bytes: usize,
+}
+
+impl AdmittedInventory {
+    /// Re-verify scalar runtime and construction-growth limits against the exact
+    /// same resource union without walking the storage ledger a second time.
+    pub(super) fn recheck_allowances(
+        self,
+        checked_runtime_bytes: usize,
+        construction_bytes: usize,
+        limits: hex_engine::AudioStorageLedgerReservation,
+    ) -> Result<(), SessionError> {
+        use hex_engine::{AudioStorageError, native_device_resources::ResourcePreparationError};
+        let check_phase =
+            |base: usize, max_retained: usize, max_peak: usize| -> Result<(), SessionError> {
+                let retained = base.checked_add(checked_runtime_bytes).ok_or(
+                    ResourcePreparationError::Storage(AudioStorageError::Overflow),
+                )?;
+                let peak = retained.checked_add(construction_bytes).ok_or(
+                    ResourcePreparationError::Storage(AudioStorageError::Overflow),
+                )?;
+                if retained > max_retained || peak > max_peak {
+                    return Err(ResourcePreparationError::Storage(
+                        AudioStorageError::ReservationExceeded,
+                    )
+                    .into());
+                }
+                Ok(())
+            };
+        check_phase(
+            self.base_retained_bytes,
+            limits.max_retained_bytes,
+            limits.max_construction_peak_bytes,
+        )?;
+        check_phase(
+            self.base_construction_bytes,
+            limits.max_construction_peak_bytes,
+            limits.max_construction_peak_bytes,
+        )?;
+        Ok(())
+    }
+}
+
 impl Inputs<'_> {
     pub(in crate::service) fn admit(
         &self,
@@ -29,6 +78,25 @@ impl Inputs<'_> {
         construction_bytes: usize,
         requirements: DeviceResourceAdmission<'a>,
     ) -> Result<(), SessionError> {
+        self.admit_with_requirements_inventory(
+            resources,
+            prepared,
+            native,
+            runtime_bytes,
+            construction_bytes,
+            requirements,
+        )
+        .map(|_| ())
+    }
+    pub(super) fn admit_with_requirements_inventory<'a>(
+        &'a self,
+        resources: &'a PreparedDeviceResources,
+        prepared: Option<&'a PreparedRevision>,
+        native: &[DeviceResourceAdmission<'a>],
+        runtime_bytes: usize,
+        construction_bytes: usize,
+        requirements: DeviceResourceAdmission<'a>,
+    ) -> Result<AdmittedInventory, SessionError> {
         let candidate_sets = [resources];
         let candidate_revisions = prepared.map(|prepared| [prepared]);
         let candidate = DeviceResourceAdmission::new(&candidate_sets, &[])
@@ -75,6 +143,11 @@ impl Inputs<'_> {
                     .flat_map(|media| [&media.source_audio, &media.audio])
             }))
             .collect::<Vec<_>>();
+        let checked_runtime_bytes = self
+            .admission
+            .runtime_bytes
+            .checked_add(runtime_bytes)
+            .ok_or(SessionError::Invalid("resident runtime allowance overflow"))?;
         let phase = DeviceResourcePhase {
             stores: predecessor_store
                 .as_ref()
@@ -83,11 +156,7 @@ impl Inputs<'_> {
             selections: &selections,
             outbound: &outbound,
             legacy: &legacy,
-            checked_runtime_bytes: self
-                .admission
-                .runtime_bytes
-                .checked_add(runtime_bytes)
-                .ok_or(SessionError::Invalid("resident runtime allowance overflow"))?,
+            checked_runtime_bytes,
             construction_bytes,
         };
         let inventory = self.native.inspect(&phase, self.limits.storage)?;
@@ -96,7 +165,24 @@ impl Inputs<'_> {
         {
             return Err(SessionError::Invalid("resident audio frame limit reached"));
         }
-        Ok(())
+        let base_retained_bytes = inventory
+            .retained
+            .retained_bytes
+            .checked_sub(checked_runtime_bytes)
+            .ok_or(SessionError::Invalid(
+                "resident retained inventory underflow",
+            ))?;
+        let base_construction_bytes = inventory
+            .construction
+            .retained_bytes
+            .checked_sub(checked_runtime_bytes)
+            .ok_or(SessionError::Invalid(
+                "resident construction inventory underflow",
+            ))?;
+        Ok(AdmittedInventory {
+            base_retained_bytes,
+            base_construction_bytes,
+        })
     }
     pub(in crate::service) fn prepare(
         &self,
@@ -758,5 +844,74 @@ impl Inputs<'_> {
             snapshot.file_requirements(),
         )?;
         Ok(snapshot)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hex_engine::{AudioStorageError, native_device_resources::ResourcePreparationError};
+
+    fn limits(
+        max_retained_bytes: usize,
+        max_construction_peak_bytes: usize,
+    ) -> hex_engine::AudioStorageLedgerReservation {
+        hex_engine::AudioStorageLedgerReservation {
+            data_rows: 16,
+            handle_rows: 16,
+            root_rows: 16,
+            max_retained_bytes,
+            max_construction_peak_bytes,
+        }
+    }
+
+    #[test]
+    fn admitted_inventory_recheck_enforces_retained_peak_staged_and_overflow_limits() {
+        let inventory = AdmittedInventory {
+            base_retained_bytes: 1_000,
+            base_construction_bytes: 1_200,
+        };
+        let reservation = limits(1_500, 2_000);
+        assert!(inventory.recheck_allowances(500, 300, reservation).is_ok());
+
+        let retained_err = inventory
+            .recheck_allowances(501, 0, reservation)
+            .unwrap_err();
+        assert!(matches!(
+            retained_err,
+            SessionError::NativeResource(ResourcePreparationError::Storage(
+                AudioStorageError::ReservationExceeded
+            ))
+        ));
+
+        let peak_err = inventory
+            .recheck_allowances(400, 601, reservation)
+            .unwrap_err();
+        assert!(matches!(
+            peak_err,
+            SessionError::NativeResource(ResourcePreparationError::Storage(
+                AudioStorageError::ReservationExceeded
+            ))
+        ));
+
+        let staged_peak_err = inventory
+            .recheck_allowances(400, 401, reservation)
+            .unwrap_err();
+        assert!(matches!(
+            staged_peak_err,
+            SessionError::NativeResource(ResourcePreparationError::Storage(
+                AudioStorageError::ReservationExceeded
+            ))
+        ));
+
+        let overflow_err = inventory
+            .recheck_allowances(usize::MAX, 0, reservation)
+            .unwrap_err();
+        assert!(matches!(
+            overflow_err,
+            SessionError::NativeResource(ResourcePreparationError::Storage(
+                AudioStorageError::Overflow
+            ))
+        ));
     }
 }

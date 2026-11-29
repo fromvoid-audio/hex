@@ -422,7 +422,7 @@ impl Hooks {
 /// One receiver for the existing event channel; unwrap metadata only after the
 /// exact Event is received. Public Event and all of its ownership stay intact.
 pub(super) struct EventReceiver {
-    receiver: std::sync::mpsc::Receiver<ObservedEvent>,
+    receiver: std::sync::mpsc::Receiver<Box<ObservedEvent>>,
     diagnostics: Arc<Hooks>,
     closed: Option<Arc<std::sync::atomic::AtomicBool>>,
     drain_signal: Option<Arc<super::WakeSignal>>,
@@ -430,7 +430,7 @@ pub(super) struct EventReceiver {
 impl EventReceiver {
     #[cfg(test)]
     pub fn new(
-        receiver: std::sync::mpsc::Receiver<ObservedEvent>,
+        receiver: std::sync::mpsc::Receiver<Box<ObservedEvent>>,
         diagnostics: Arc<Hooks>,
     ) -> Self {
         Self {
@@ -441,7 +441,7 @@ impl EventReceiver {
         }
     }
     pub fn with_closed(
-        receiver: std::sync::mpsc::Receiver<ObservedEvent>,
+        receiver: std::sync::mpsc::Receiver<Box<ObservedEvent>>,
         diagnostics: Arc<Hooks>,
         closed: Arc<std::sync::atomic::AtomicBool>,
         drain_signal: Arc<super::WakeSignal>,
@@ -465,28 +465,30 @@ impl EventReceiver {
         observed.event
     }
     pub fn try_recv(&self) -> Result<Event, std::sync::mpsc::TryRecvError> {
-        let result = self
-            .receiver
-            .try_recv()
-            .map(|observed| self.received(observed));
-        if matches!(result, Err(std::sync::mpsc::TryRecvError::Disconnected)) {
-            self.notify_drained();
+        match self.receiver.try_recv() {
+            Ok(observed) => Ok(self.received(*observed)),
+            Err(std::sync::mpsc::TryRecvError::Empty) => Err(std::sync::mpsc::TryRecvError::Empty),
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                self.notify_drained();
+                Err(std::sync::mpsc::TryRecvError::Disconnected)
+            }
         }
-        result
     }
     #[cfg(test)]
     pub fn recv_timeout(
         &self,
         timeout: std::time::Duration,
     ) -> Result<Event, std::sync::mpsc::RecvTimeoutError> {
-        let result = self
-            .receiver
-            .recv_timeout(timeout)
-            .map(|observed| self.received(observed));
-        if matches!(result, Err(std::sync::mpsc::RecvTimeoutError::Disconnected)) {
-            self.notify_drained();
+        match self.receiver.recv_timeout(timeout) {
+            Ok(observed) => Ok(self.received(*observed)),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                self.notify_drained();
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+            }
         }
-        result
     }
 }
 impl Drop for EventReceiver {
