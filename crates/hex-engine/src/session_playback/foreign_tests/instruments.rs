@@ -4268,3 +4268,200 @@ fn upstream_effect_insert_before_vst3_effect_with_vst3_instrument_succeeds_playi
         "preserved VST3 instrument gate must emit its note-off after paused edit resumes"
     );
 }
+
+#[test]
+fn live_and_paused_vst3_instrument_remove_and_undo_with_active_downstream_vst3_effects() {
+    use hex_lattice::{DevicePreparationContext, PreparedForeignProcessor};
+    use hex_project::{Command, Created, Project};
+
+    let (mut editor, inst_id) = fixture();
+    let track = editor.project().tracks()[0].id();
+    let Created::Device(room_fx) = editor
+        .execute(Command::InsertDevice {
+            track,
+            before: None,
+            state: NativeDeviceState::new(VST3, 1, vec![19]).unwrap(),
+        })
+        .unwrap()
+    else {
+        panic!("vst3 room");
+    };
+    let Created::Device(delay_fx) = editor
+        .execute(Command::InsertDevice {
+            track,
+            before: None,
+            state: NativeDeviceState::new(VST3, 1, vec![19]).unwrap(),
+        })
+        .unwrap()
+    else {
+        panic!("vst3 delay");
+    };
+
+    let owner = ProcessorChainOwner::Track(track.value());
+    let room_id = ProcessorInstanceIdentity::new(owner, room_fx.value()).unwrap();
+    let delay_id = ProcessorInstanceIdentity::new(owner, delay_fx.value()).unwrap();
+
+    let prepare_chain = |project: &Project, inst_epoch: u64, fx_epoch: u64| {
+        struct ChainDef {
+            inst: ProcessorInstanceIdentity,
+            room: ProcessorInstanceIdentity,
+            delay: ProcessorInstanceIdentity,
+            inst_epoch: u64,
+            fx_epoch: u64,
+        }
+        impl NativeDeviceMetadata for ChainDef {
+            fn type_id(&self) -> DeviceTypeId {
+                VST3
+            }
+            fn state_version(&self) -> u32 {
+                1
+            }
+            fn descriptors(&self) -> &'static [ParameterDescriptor] {
+                &[]
+            }
+            fn default_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
+                NativeDeviceState::new(VST3, 1, vec![19])
+            }
+            fn migrate_state(
+                &self,
+                state: &NativeDeviceState,
+            ) -> Result<NativeDeviceState, DeviceContractError> {
+                if state != &self.default_state()? {
+                    return Err(DeviceContractError::MalformedState);
+                }
+                Ok(state.clone())
+            }
+            fn read_parameter(
+                &self,
+                _: &NativeDeviceState,
+                _: ParameterId,
+            ) -> Result<ParameterValue, DeviceContractError> {
+                Err(DeviceContractError::UnknownParameter)
+            }
+            fn patch_parameter(
+                &self,
+                _: &NativeDeviceState,
+                _: ParameterId,
+                _: ParameterValue,
+            ) -> Result<NativeDeviceState, DeviceContractError> {
+                Err(DeviceContractError::UnknownParameter)
+            }
+        }
+        impl NativeDeviceDefinition for ChainDef {
+            fn prepare_matrix(
+                &self,
+                state: &NativeDeviceState,
+            ) -> Result<StereoMatrix, DeviceContractError> {
+                self.migrate_state(state)?;
+                Ok(StereoMatrix::identity())
+            }
+            fn prepare_instance_runtime_factory(
+                &self,
+                identity: ProcessorInstanceIdentity,
+                state: &NativeDeviceState,
+                _: &DevicePreparationContext<'_>,
+            ) -> Result<Option<PreparedProcessorFactory>, DeviceContractError> {
+                self.migrate_state(state)?;
+                let (epoch, latency, is_inst) = if identity == self.inst {
+                    (self.inst_epoch, 0, true)
+                } else if identity == self.room {
+                    (self.fx_epoch, 0, false)
+                } else if identity == self.delay {
+                    (self.fx_epoch, 64, false)
+                } else {
+                    return Err(DeviceContractError::InvalidId);
+                };
+                let facts = PreparedForeignProcessor::new(256, latency, 512)?.with_binding(
+                    hex_lattice_contract::ForeignProcessorBinding {
+                        root: 1,
+                        instance: identity.device_id(),
+                        graph: 1,
+                        epoch,
+                    },
+                )?;
+                let facts = if is_inst {
+                    facts.with_instrument_profile()
+                } else {
+                    facts
+                };
+                Ok(Some(PreparedProcessorFactory::Foreign(facts)))
+            }
+        }
+        let def = ChainDef {
+            inst: inst_id,
+            room: room_id,
+            delay: delay_id,
+            inst_epoch,
+            fx_epoch,
+        };
+        let defs: [&dyn NativeDeviceDefinition; 1] = [&def];
+        let registry = NativeDeviceRegistry::new(&defs).unwrap();
+        Arc::new(
+            PreparedRevision::prepare_with_effect_registry(
+                project,
+                &std::collections::BTreeMap::new(),
+                Arc::new(SineTable::new()),
+                None,
+                &registry,
+            )
+            .unwrap(),
+        )
+    };
+
+    let with_inst = editor.project().clone();
+    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    let without_inst = editor.project().clone();
+
+    let rev_initial = prepare_chain(&with_inst, 1, 1);
+    let rev_removed = prepare_chain(&without_inst, 1, 2);
+    let rev_undone = prepare_chain(&with_inst, 2, 3);
+
+    // 1. Live playing: remove VST3 instrument -> confirmed cut -> undo re-attach -> confirmed cut.
+    let mut playing = SessionPlayback::new(Arc::clone(&rev_initial)).unwrap();
+    let mut endpoint = MultiEndpoint::default();
+    playing.apply(SessionPlaybackCommand::Play).unwrap();
+    endpoint.render(&mut playing, &mut [[0.0; 2]; 32]).unwrap();
+    assert_eq!(endpoint.notes.len(), 1);
+
+    let mut remove_offer = SessionPlayback::new(Arc::clone(&rev_removed)).unwrap();
+    remove_offer.require_continuous_insert = true;
+    assert!(matches!(
+        remove_offer.try_inherit_state_live_from(&mut playing),
+        Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
+    ));
+    playing.set_playing_at_device_insert_cut(false);
+    let mut removed = SessionPlayback::new(Arc::clone(&rev_removed)).unwrap();
+    removed
+        .try_inherit_state_at_device_insert_cut(&mut playing)
+        .expect("live confirmed cut removing VST3 instrument must succeed");
+    removed.set_playing_at_device_insert_cut(true);
+    endpoint.render(&mut removed, &mut [[0.0; 2]; 32]).unwrap();
+
+    let mut undo_offer = SessionPlayback::new(Arc::clone(&rev_undone)).unwrap();
+    undo_offer.require_continuous_insert = true;
+    assert!(matches!(
+        undo_offer.try_inherit_state_live_from(&mut removed),
+        Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
+    ));
+    removed.set_playing_at_device_insert_cut(false);
+    let mut restored = SessionPlayback::new(Arc::clone(&rev_undone)).unwrap();
+    restored
+        .try_inherit_state_at_device_insert_cut(&mut removed)
+        .expect("live confirmed cut undoing VST3 instrument removal with downstream VST3 effects must succeed");
+    assert_eq!(restored.arrangement_frame(), 64);
+    restored.set_playing_at_device_insert_cut(true);
+    endpoint.render(&mut restored, &mut [[0.0; 2]; 32]).unwrap();
+
+    // 2. Paused: undo re-attach with fenced continuous-insert flag succeeds immediately.
+    let mut paused = SessionPlayback::new(Arc::clone(&rev_removed)).unwrap();
+    paused.apply(SessionPlaybackCommand::Play).unwrap();
+    endpoint.render(&mut paused, &mut [[0.0; 2]; 32]).unwrap();
+    paused.apply(SessionPlaybackCommand::Pause).unwrap();
+    let mut paused_restored = SessionPlayback::new(rev_undone).unwrap();
+    paused_restored.require_continuous_insert = true;
+    paused_restored
+        .try_inherit_state_live_from(&mut paused)
+        .expect("paused fenced undo of VST3 instrument removal must succeed");
+    assert_eq!(paused_restored.arrangement_frame(), 32);
+    assert!(!paused_restored.playing());
+}

@@ -2292,9 +2292,14 @@ impl SessionPlayback {
             }
             if let Some(candidate) =
                 candidate_index.and_then(|index| self.revision.arrangement().tracks().get(index))
-                && tail_policy
-                    .for_chain(&old_track.device_chain, &candidate.device_chain)
-                    .cut_obsolete_tail()?
+                && (if tail_policy == DeviceEditTailPolicy::Cut
+                    && old_track.instrument_id != candidate.instrument_id
+                {
+                    DeviceEditTailPolicy::Cut
+                } else {
+                    tail_policy.for_chain(&old_track.device_chain, &candidate.device_chain)
+                })
+                .cut_obsolete_tail()?
             {
                 // The confirmed cut (or silent fenced cut) may discard residual
                 // output from a changed track chain. Keep any matching prefix

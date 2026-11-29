@@ -1,73 +1,95 @@
-//! Exact history for a single retained hosted source attached to a direct track.
+//! Exact history for a single hosted instrument source attached to a track.
 use super::GraphEditOperation;
-use hex_project::{Command, Editor, Invalid, Project, StagedProjectHistory, Track};
+use hex_project::{Command, Editor, Invalid, Project, SourceId, StagedProjectHistory, TrackId};
+
+enum SourceEdge {
+    Retained { track: TrackId, source: SourceId },
+    Created { track: TrackId, source: SourceId },
+}
 
 pub(super) fn stage(
     editor: &mut Editor,
     redo: bool,
 ) -> Result<Option<(StagedProjectHistory, GraphEditOperation)>, Invalid> {
-    let Some((command, operation)) = editor.inspect_history(redo, binding_change).flatten() else {
+    let Some((kind, operation)) = editor.inspect_history(redo, binding_change).flatten() else {
         return Ok(None);
     };
-    let Ok(expected) = editor.stage_edit(command) else {
-        return Ok(None);
-    };
-    let Some(edge) = editor.stage_history(redo)? else {
-        return Ok(None);
-    };
-    Ok((edge.project() == expected.project()).then_some((edge, operation)))
+    match kind {
+        SourceEdge::Retained { track, source } => {
+            let command = if operation == GraphEditOperation::InsertDevice {
+                Command::BindTrackSource {
+                    track,
+                    source: Some(source),
+                }
+            } else {
+                Command::RemoveInstrument { track }
+            };
+            let Ok(expected) = editor.stage_edit(command) else {
+                return Ok(None);
+            };
+            let Some(edge) = editor.stage_history(redo)? else {
+                return Ok(None);
+            };
+            Ok((edge.project() == expected.project()).then_some((edge, operation)))
+        }
+        SourceEdge::Created { track, source } => {
+            let Some(edge) = editor.stage_history(redo)? else {
+                return Ok(None);
+            };
+            let (without, with) = if operation == GraphEditOperation::InsertDevice {
+                (editor.project(), edge.project())
+            } else {
+                (edge.project(), editor.project())
+            };
+            let mut stripped = Editor::new(with.clone(), 2)?;
+            let exact = stripped
+                .execute(Command::RemoveInstrument { track })
+                .is_ok()
+                && stripped
+                    .execute(Command::RemoveNativeSource(source))
+                    .is_ok()
+                && stripped.project() == without;
+            Ok(exact.then_some((edge, operation)))
+        }
+    }
 }
 
-fn binding_change(before: &Project, after: &Project) -> Option<(Command, GraphEditOperation)> {
+fn binding_change(before: &Project, after: &Project) -> Option<(SourceEdge, GraphEditOperation)> {
+    if before.tracks().len() != after.tracks().len() {
+        return None;
+    }
     let mut changed = before
         .tracks()
         .iter()
         .zip(after.tracks())
         .filter(|(old, new)| old.source_id() != new.source_id());
     let (old, new) = changed.next()?;
-    let direct = |track: &Track| {
-        !track.is_group()
-            && track.parent_group().is_none()
-            && track.devices().is_empty()
-            && track.sends().is_empty()
-    };
-    if changed.next().is_some() || old.id() != new.id() || !direct(old) || !direct(new) {
+    if changed.next().is_some() || old.id() != new.id() || old.is_group() || new.is_group() {
         return None;
     }
     let track = old.id();
-    let (source, attached, detached, command, operation) = match (old.source_id(), new.source_id())
-    {
-        (None, Some(source)) => (
-            source,
-            after,
-            before,
-            Command::BindTrackSource {
-                track,
-                source: Some(source),
-            },
-            GraphEditOperation::InsertDevice,
-        ),
-        (Some(source), None) => (
-            source,
-            before,
-            after,
-            Command::RemoveInstrument { track },
-            GraphEditOperation::RemoveDevice,
-        ),
+    let (source, attached, detached, operation) = match (old.source_id(), new.source_id()) {
+        (None, Some(source)) => (source, after, before, GraphEditOperation::InsertDevice),
+        (Some(source), None) => (source, before, after, GraphEditOperation::RemoveDevice),
         _ => return None,
     };
     let routed = attached.native_source(source)?;
-    let retained = detached.native_source(source)?;
     let instrument = routed.instrument();
-    (routed.receiver() == Some(track)
-        && attached.source_contributors(source).count() == 1
-        && routed.post_instrument_effects().is_empty()
-        && retained.receiver().is_none()
-        && detached.source_contributors(source).next().is_none()
-        && instrument == retained.instrument()
-        && !instrument.bypassed()
-        && instrument.state().type_id() == hex_lattice_contract::VST3_DEVICE_TYPE_ID)
-        .then_some((command, operation))
+    if routed.receiver() != Some(track)
+        || attached.source_contributors(source).count() != 1
+        || !routed.post_instrument_effects().is_empty()
+        || instrument.bypassed()
+        || instrument.state().type_id() != hex_lattice_contract::VST3_DEVICE_TYPE_ID
+    {
+        return None;
+    }
+    match detached.native_source(source) {
+        Some(retained) => (retained.receiver().is_none()
+            && detached.source_contributors(source).next().is_none()
+            && instrument == retained.instrument())
+        .then_some((SourceEdge::Retained { track, source }, operation)),
+        None => Some((SourceEdge::Created { track, source }, operation)),
+    }
 }
 
 #[cfg(test)]
@@ -78,7 +100,7 @@ mod tests {
 
     #[test]
     fn only_the_exact_attachment_history_uses_the_graph_receipt() {
-        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
         let Created::Track(track) = editor
             .execute(Command::AddMidiTrack {
                 name: "midi".into(),
@@ -119,5 +141,80 @@ mod tests {
             )
             .unwrap();
         assert!(stage(&mut editor, false).unwrap().is_none());
+    }
+
+    #[test]
+    fn instrument_remove_and_insert_history_stages_on_tracks_with_effects_sends_and_groups() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::AddMidiTrack {
+                name: "midi".into(),
+            })
+            .unwrap()
+        else {
+            panic!("midi track");
+        };
+        let Created::ReturnTrack(bus) = editor
+            .execute(Command::AddReturnTrack {
+                name: "reverb".into(),
+            })
+            .unwrap()
+        else {
+            panic!("return track");
+        };
+        editor
+            .execute(Command::GroupTracks {
+                tracks: hex_project::TrackSelectionIds::new(&[track]).unwrap(),
+                name: "group".into(),
+            })
+            .unwrap();
+        editor
+            .execute(Command::SetReturnSend {
+                track,
+                return_track: bus,
+                gain: 0.5,
+            })
+            .unwrap();
+        for tag in [2, 3] {
+            editor
+                .execute(Command::InsertDevice {
+                    track,
+                    before: None,
+                    state: NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![tag]).unwrap(),
+                })
+                .unwrap();
+        }
+        // InsertInstrument history (created source, absent from detached project).
+        editor
+            .execute(Command::InsertInstrument {
+                track,
+                state: NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1]).unwrap(),
+            })
+            .unwrap();
+        let with_instrument = editor.project().clone();
+        let (undo_insert, op) = stage(&mut editor, false).unwrap().unwrap();
+        assert_eq!(op, GraphEditOperation::RemoveDevice);
+        assert!(undo_insert.project().native_sources().is_empty());
+        let undone_track = undo_insert.project().track(track).unwrap();
+        assert!(undone_track.instrument().is_none());
+        assert_eq!(undone_track.devices().len(), 2);
+        assert_eq!(undone_track.sends().len(), 1);
+        assert!(undone_track.parent_group().is_some());
+        editor.commit_staged_history(undo_insert).unwrap();
+        let (redo_insert, op) = stage(&mut editor, true).unwrap().unwrap();
+        assert_eq!(op, GraphEditOperation::InsertDevice);
+        assert_eq!(redo_insert.project(), &with_instrument);
+        editor.commit_staged_history(redo_insert).unwrap();
+
+        // RemoveInstrument history (retained source, track still has effects/sends/group).
+        editor.execute(Command::RemoveInstrument { track }).unwrap();
+        let after_remove = editor.project().clone();
+        let (undo_remove, op) = stage(&mut editor, false).unwrap().unwrap();
+        assert_eq!(op, GraphEditOperation::InsertDevice);
+        assert_eq!(undo_remove.project(), &with_instrument);
+        editor.commit_staged_history(undo_remove).unwrap();
+        let (redo_remove, op) = stage(&mut editor, true).unwrap().unwrap();
+        assert_eq!(op, GraphEditOperation::RemoveDevice);
+        assert_eq!(redo_remove.project(), &after_remove);
     }
 }
