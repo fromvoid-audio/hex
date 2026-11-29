@@ -592,6 +592,12 @@ impl PreparedNativeProcessor for PreparedPhaserFlanger {
 impl crate::inline_owned::InlinePreparedProcessor for PreparedPhaserFlanger {
     type Runtime = PhaserFlangerRuntime;
     fn create_inline_runtime(&self) -> Self::Runtime {
+        let sr = f64::from(self.sample_rate);
+        let pi_over_sr = std::f64::consts::PI / sr;
+        let max_freq = 0.45 * sr;
+        let lfo_phase_cycles = self.lfo_phase.value() * (1.0 / 360.0);
+        let (phase_offset_sin, phase_offset_cos) =
+            (std::f64::consts::TAU * lfo_phase_cycles).sin_cos();
         PhaserFlangerRuntime {
             base: *self,
             controls: crate::parameter_binding::Controls::new(self.settings, self.admitted),
@@ -605,21 +611,39 @@ impl crate::inline_owned::InlinePreparedProcessor for PreparedPhaserFlanger {
             lfo_amount: self.lfo_amount,
             lfo_phase: self.lfo_phase,
             dry_wet: self.dry_wet,
+            lfo_inc: self.lfo_rate.value() / sr,
+            lfo_phase_cycles,
+            phase_offset_sin,
+            phase_offset_cos,
+            static_coeff: allpass_coeff_scaled(self.center_freq.value(), pi_over_sr, max_freq),
             lfo_cycle: 0.0,
             channels: [
                 ChannelState::new(SH_SEEDS[0]),
                 ChannelState::new(SH_SEEDS[1]),
             ],
             silent_frames: 0,
+            history_clear: true,
         }
     }
 }
 
 /// First-order bilinear all-pass coefficient with `-90°` phase shift at `freq_hz`.
-fn allpass_coeff(freq_hz: f64, sample_rate: f64) -> f64 {
-    let clamped = freq_hz.clamp(20.0, sample_rate * 0.45);
-    let tan_w = (std::f64::consts::PI * clamped / sample_rate).tan();
+#[inline]
+fn allpass_coeff_scaled(freq_hz: f64, pi_over_sr: f64, max_freq: f64) -> f64 {
+    let clamped = freq_hz.clamp(20.0, max_freq);
+    let tan_w = (clamped * pi_over_sr).tan();
     (tan_w - 1.0) / (tan_w + 1.0)
+}
+
+#[inline]
+fn wrap_unit_phase(phase: f64) -> f64 {
+    if (0.0..1.0).contains(&phase) {
+        phase
+    } else if (1.0..2.0).contains(&phase) {
+        phase - 1.0
+    } else {
+        phase - phase.floor()
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -665,12 +689,18 @@ impl ChannelState {
         f64::from(x) / 2_147_483_648.0 - 1.0
     }
 
-    fn eval_lfo(&mut self, phase: f64, shape: u32) -> f64 {
-        let p = phase - phase.floor();
+    #[inline]
+    fn advance_sh(&mut self, p: f64) -> f64 {
         if p < self.sh_last_phase {
             self.sh_value = self.next_sh();
         }
         self.sh_last_phase = p;
+        self.sh_value
+    }
+
+    #[inline]
+    fn eval_lfo_wrapped(&mut self, p: f64, shape: u32) -> f64 {
+        let sh = self.advance_sh(p);
         match shape {
             0 => (std::f64::consts::TAU * p).sin(),
             1 => {
@@ -684,13 +714,14 @@ impl ChannelState {
             }
             2 => 2.0 * p - 1.0,
             3 => 1.0 - 2.0 * p,
-            _ => self.sh_value,
+            _ => sh,
         }
     }
 
+    #[inline]
     fn read_ring_hermite(&self, delay_frames: f64) -> f64 {
         let clamped = delay_frames.clamp(1.0, (DELAY_RING_LEN - 4) as f64);
-        let int_delay = clamped.floor() as usize;
+        let int_delay = clamped as usize;
         let frac = clamped - int_delay as f64;
         let idx0 = self.write_pos.wrapping_sub(int_delay) & DELAY_RING_MASK;
         let idx1 = idx0.wrapping_sub(1) & DELAY_RING_MASK;
@@ -707,8 +738,14 @@ impl ChannelState {
         flush_quiet(((c3 * frac + c2) * frac + c1) * frac + c0)
     }
 
+    #[inline]
     fn process_phaser(&mut self, input: f64, stages: usize, coeff: f64, feedback: f64) -> f64 {
-        let mut x = input + (self.feedback_sample * feedback).tanh();
+        let fb = if feedback.abs() > 1.0e-12 {
+            (self.feedback_sample * feedback).tanh()
+        } else {
+            0.0
+        };
+        let mut x = input + fb;
         for z in &mut self.allpass_z[..stages] {
             let y = coeff * x + *z;
             *z = flush_quiet(x - coeff * y);
@@ -718,6 +755,7 @@ impl ChannelState {
         x
     }
 
+    #[inline]
     fn process_delay_mode(&mut self, input: f64, delay_frames: f64, feedback: f64) -> f64 {
         let delayed = self.read_ring_hermite(delay_frames);
         let fb = if feedback.abs() > 1.0e-6 {
@@ -730,6 +768,22 @@ impl ChannelState {
         self.write_pos = (self.write_pos + 1) & DELAY_RING_MASK;
         delayed
     }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct FrameParams {
+    center_freq: f64,
+    delay_ms: f64,
+    feedback: f64,
+    lfo_inc: f64,
+    lfo_amount: f64,
+    lfo_phase_cycles: f64,
+    phase_offset_sin: f64,
+    phase_offset_cos: f64,
+    static_coeff: f64,
+    wet_mix: f64,
+    stages: usize,
+    lfo_shape: u32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -746,9 +800,15 @@ pub struct PhaserFlangerRuntime {
     lfo_amount: OnePoleSmoother,
     lfo_phase: OnePoleSmoother,
     dry_wet: OnePoleSmoother,
+    lfo_inc: f64,
+    lfo_phase_cycles: f64,
+    phase_offset_sin: f64,
+    phase_offset_cos: f64,
+    static_coeff: f64,
     lfo_cycle: f64,
     channels: [ChannelState; 2],
     silent_frames: u32,
+    history_clear: bool,
 }
 
 impl PhaserFlangerRuntime {
@@ -758,6 +818,7 @@ impl PhaserFlangerRuntime {
             ChannelState::new(SH_SEEDS[0]),
             ChannelState::new(SH_SEEDS[1]),
         ];
+        self.history_clear = true;
     }
 
     fn apply_targets(&mut self, settings: Settings) {
@@ -774,24 +835,86 @@ impl PhaserFlangerRuntime {
         self.dry_wet.set_target(f64::from(settings.dry_wet));
     }
 
-    fn process_frame(&mut self, frame: &mut StereoFrame) {
-        let center_freq = self.center_freq.advance();
-        let delay_ms = self.delay_ms.advance();
-        let feedback = self.feedback.advance();
-        let lfo_rate = self.lfo_rate.advance();
-        let lfo_amount = self.lfo_amount.advance();
-        let lfo_phase_cycles = self.lfo_phase.advance() / 360.0;
-        let wet_mix = self.dry_wet.advance();
-
-        if !frame.iter().all(|s| s.is_finite()) {
-            *frame = [0.0; 2];
+    fn apply_single_target(&mut self, slot: usize, settings: Settings) {
+        match slot {
+            0 => self.mode = settings.mode,
+            1 => self.notches = settings.notches,
+            2 => self
+                .center_freq
+                .set_target(f64::from(settings.center_freq_hz)),
+            3 => self.delay_ms.set_target(f64::from(settings.delay_ms)),
+            4 => self.feedback.set_target(f64::from(settings.feedback)),
+            5 => self.lfo_rate.set_target(f64::from(settings.lfo_rate_hz)),
+            6 => self.lfo_amount.set_target(f64::from(settings.lfo_amount)),
+            7 => self.lfo_shape = settings.lfo_shape,
+            8 => self.lfo_phase.set_target(f64::from(settings.lfo_phase_deg)),
+            _ => self.dry_wet.set_target(f64::from(settings.dry_wet)),
         }
-        if *frame == [0.0; 2] {
+    }
+
+    fn all_smoothers_settled(&self) -> bool {
+        self.center_freq.is_settled()
+            && self.delay_ms.is_settled()
+            && self.feedback.is_settled()
+            && self.lfo_rate.is_settled()
+            && self.lfo_amount.is_settled()
+            && self.lfo_phase.is_settled()
+            && self.dry_wet.is_settled()
+    }
+
+    #[inline(always)]
+    fn eval_stereo_lfo(&mut self, base_phase: f64, p: &FrameParams) -> [f64; 2] {
+        let p0 = wrap_unit_phase(base_phase);
+        let p1 = wrap_unit_phase(base_phase + p.lfo_phase_cycles);
+        if p.lfo_amount == 0.0 {
+            self.channels[0].advance_sh(p0);
+            self.channels[1].advance_sh(p1);
+            return [0.0, 0.0];
+        }
+        if p.lfo_shape == 0 {
+            self.channels[0].advance_sh(p0);
+            self.channels[1].advance_sh(p1);
+            if p.lfo_phase_cycles == 0.0 {
+                let s0 = (std::f64::consts::TAU * p0).sin();
+                return [s0, s0];
+            }
+            let (s0, c0) = (std::f64::consts::TAU * p0).sin_cos();
+            let s1 = s0 * p.phase_offset_cos + c0 * p.phase_offset_sin;
+            return [s0, s1];
+        }
+        if p.lfo_phase_cycles == 0.0 && p.lfo_shape < 4 {
+            let v = self.channels[0].eval_lfo_wrapped(p0, p.lfo_shape);
+            self.channels[1].advance_sh(p1);
+            return [v, v];
+        }
+        [
+            self.channels[0].eval_lfo_wrapped(p0, p.lfo_shape),
+            self.channels[1].eval_lfo_wrapped(p1, p.lfo_shape),
+        ]
+    }
+
+    #[inline(always)]
+    fn process_frame_params<const MODE: u8, const BYPASSED: bool>(
+        &mut self,
+        frame: &mut StereoFrame,
+        p: &FrameParams,
+        pi_over_sr: f64,
+        max_freq: f64,
+        ms_to_frames: f64,
+    ) {
+        let mut sample = *frame;
+        if !sample[0].is_finite() || !sample[1].is_finite() {
+            sample = [0.0; 2];
+        }
+        if sample == [0.0; 2] {
             let limit = self.base.silence_frames;
             self.silent_frames = self.silent_frames.saturating_add(1).min(limit);
             if self.silent_frames == limit {
-                if !self.channels.iter().all(ChannelState::is_clear) {
+                if !self.history_clear {
                     self.clear_history();
+                }
+                if !BYPASSED {
+                    *frame = sample;
                 }
                 return;
             }
@@ -799,48 +922,266 @@ impl PhaserFlangerRuntime {
             self.silent_frames = 0;
         }
 
-        let sr = f64::from(self.base.sample_rate);
-        let stages = ((self.notches as usize + 1) * 2).clamp(2, MAX_ALLPASS_STAGES);
-        let base_phase = self.lfo_cycle;
-        self.lfo_cycle += lfo_rate / sr;
-        if self.lfo_cycle >= 1.0 {
-            self.lfo_cycle -= self.lfo_cycle.floor();
-        }
+        self.history_clear = false;
 
-        for (ch_index, (sample, channel)) in frame.iter_mut().zip(&mut self.channels).enumerate() {
-            let dry = f64::from(*sample);
-            let ch_phase = if ch_index == 0 {
-                base_phase
+        let base_phase = self.lfo_cycle;
+        let mut next_cycle = base_phase + p.lfo_inc;
+        if next_cycle >= 1.0 {
+            next_cycle -= 1.0;
+            if next_cycle >= 1.0 {
+                next_cycle -= next_cycle.floor();
+            }
+        }
+        self.lfo_cycle = next_cycle;
+
+        let lfo = self.eval_stereo_lfo(base_phase, p);
+        let dry0 = f64::from(sample[0]);
+        let dry1 = f64::from(sample[1]);
+
+        let (wet0, wet1) = match MODE {
+            0 => {
+                // Phaser: LFO sweeps center frequency up to +/- 2.5 octaves.
+                let (c0, c1) = if p.lfo_amount == 0.0 {
+                    (p.static_coeff, p.static_coeff)
+                } else {
+                    let oct_ln2 = p.lfo_amount * (2.5 * std::f64::consts::LN_2);
+                    let f0 = p.center_freq * (lfo[0] * oct_ln2).exp();
+                    let c0 = allpass_coeff_scaled(f0, pi_over_sr, max_freq);
+                    let c1 = if lfo[1] == lfo[0] {
+                        c0
+                    } else {
+                        let f1 = p.center_freq * (lfo[1] * oct_ln2).exp();
+                        allpass_coeff_scaled(f1, pi_over_sr, max_freq)
+                    };
+                    (c0, c1)
+                };
+                (
+                    self.channels[0].process_phaser(dry0, p.stages, c0, p.feedback),
+                    self.channels[1].process_phaser(dry1, p.stages, c1, p.feedback),
+                )
+            }
+            1 => {
+                // Flanger: short modulated delay line with bipolar feedback.
+                let depth = 0.85 * p.lfo_amount;
+                let d0 = (p.delay_ms * (1.0 + depth * lfo[0])).max(0.05) * ms_to_frames;
+                let d1 = if lfo[1] == lfo[0] {
+                    d0
+                } else {
+                    (p.delay_ms * (1.0 + depth * lfo[1])).max(0.05) * ms_to_frames
+                };
+                (
+                    self.channels[0].process_delay_mode(dry0, d0, p.feedback),
+                    self.channels[1].process_delay_mode(dry1, d1, p.feedback),
+                )
+            }
+            _ => {
+                // Doubler: longer stereo delay without feedback.
+                let base_ms = p.delay_ms + 10.0;
+                let depth = 4.0 * p.lfo_amount;
+                let d0 = (base_ms + depth * lfo[0]).max(1.0) * ms_to_frames;
+                let d1 = if lfo[1] == lfo[0] {
+                    d0
+                } else {
+                    (base_ms + depth * lfo[1]).max(1.0) * ms_to_frames
+                };
+                (
+                    self.channels[0].process_delay_mode(dry0, d0, 0.0),
+                    self.channels[1].process_delay_mode(dry1, d1, 0.0),
+                )
+            }
+        };
+
+        if !BYPASSED {
+            if p.wet_mix == 0.0 {
+                *frame = [dry0 as f32, dry1 as f32];
             } else {
-                base_phase + lfo_phase_cycles
-            };
-            let lfo = channel.eval_lfo(ch_phase, self.lfo_shape);
-            let wet = match self.mode {
-                0 => {
-                    // Phaser: LFO sweeps center frequency up to +/- 2.5 octaves.
-                    let freq = center_freq * 2.0_f64.powf(lfo * lfo_amount * 2.5);
-                    let coeff = allpass_coeff(freq, sr);
-                    channel.process_phaser(dry, stages, coeff, feedback)
+                *frame = [
+                    (dry0 + (wet0 - dry0) * p.wet_mix) as f32,
+                    (dry1 + (wet1 - dry1) * p.wet_mix) as f32,
+                ];
+            }
+        }
+    }
+
+    #[inline]
+    fn current_frame_params(&self) -> FrameParams {
+        FrameParams {
+            center_freq: self.center_freq.value(),
+            delay_ms: self.delay_ms.value(),
+            feedback: self.feedback.value(),
+            lfo_inc: self.lfo_inc,
+            lfo_amount: self.lfo_amount.value(),
+            lfo_phase_cycles: self.lfo_phase_cycles,
+            phase_offset_sin: self.phase_offset_sin,
+            phase_offset_cos: self.phase_offset_cos,
+            static_coeff: self.static_coeff,
+            wet_mix: self.dry_wet.value(),
+            stages: ((self.notches as usize + 1) * 2).clamp(2, MAX_ALLPASS_STAGES),
+            lfo_shape: self.lfo_shape,
+        }
+    }
+
+    #[inline]
+    fn advance_frame_params(&mut self, sr: f64, pi_over_sr: f64, max_freq: f64) -> FrameParams {
+        let cf_moving = !self.center_freq.is_settled();
+        let center_freq = self.center_freq.advance();
+        if cf_moving {
+            self.static_coeff = allpass_coeff_scaled(center_freq, pi_over_sr, max_freq);
+        }
+        let delay_ms = self.delay_ms.advance();
+        let feedback = self.feedback.advance();
+        let rate_moving = !self.lfo_rate.is_settled();
+        let lfo_rate = self.lfo_rate.advance();
+        if rate_moving {
+            self.lfo_inc = lfo_rate / sr;
+        }
+        let lfo_amount = self.lfo_amount.advance();
+        let phase_moving = !self.lfo_phase.is_settled();
+        let lfo_phase_deg = self.lfo_phase.advance();
+        if phase_moving {
+            self.lfo_phase_cycles = lfo_phase_deg * (1.0 / 360.0);
+            let (s, c) = (std::f64::consts::TAU * self.lfo_phase_cycles).sin_cos();
+            self.phase_offset_sin = s;
+            self.phase_offset_cos = c;
+        }
+        let wet_mix = self.dry_wet.advance();
+        FrameParams {
+            center_freq,
+            delay_ms,
+            feedback,
+            lfo_inc: self.lfo_inc,
+            lfo_amount,
+            lfo_phase_cycles: self.lfo_phase_cycles,
+            phase_offset_sin: self.phase_offset_sin,
+            phase_offset_cos: self.phase_offset_cos,
+            static_coeff: self.static_coeff,
+            wet_mix,
+            stages: ((self.notches as usize + 1) * 2).clamp(2, MAX_ALLPASS_STAGES),
+            lfo_shape: self.lfo_shape,
+        }
+    }
+
+    #[inline]
+    fn process_frame(
+        &mut self,
+        frame: &mut StereoFrame,
+        bypassed: bool,
+        sr: f64,
+        pi_over_sr: f64,
+        max_freq: f64,
+        ms_to_frames: f64,
+    ) {
+        let p = self.advance_frame_params(sr, pi_over_sr, max_freq);
+        match (self.mode, bypassed) {
+            (0, false) => {
+                self.process_frame_params::<0, false>(frame, &p, pi_over_sr, max_freq, ms_to_frames)
+            }
+            (1, false) => {
+                self.process_frame_params::<1, false>(frame, &p, pi_over_sr, max_freq, ms_to_frames)
+            }
+            (_, false) => {
+                self.process_frame_params::<2, false>(frame, &p, pi_over_sr, max_freq, ms_to_frames)
+            }
+            (0, true) => {
+                self.process_frame_params::<0, true>(frame, &p, pi_over_sr, max_freq, ms_to_frames)
+            }
+            (1, true) => {
+                self.process_frame_params::<1, true>(frame, &p, pi_over_sr, max_freq, ms_to_frames)
+            }
+            (_, true) => {
+                self.process_frame_params::<2, true>(frame, &p, pi_over_sr, max_freq, ms_to_frames)
+            }
+        }
+    }
+
+    fn process_frames(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
+        if frames.is_empty() {
+            return;
+        }
+        let sr = f64::from(self.base.sample_rate);
+        let pi_over_sr = std::f64::consts::PI / sr;
+        let max_freq = 0.45 * sr;
+        let ms_to_frames = 0.001 * sr;
+        if !self.all_smoothers_settled() {
+            for frame in frames {
+                self.process_frame(frame, bypassed, sr, pi_over_sr, max_freq, ms_to_frames);
+            }
+            return;
+        }
+        if self.history_clear
+            && self.silent_frames == self.base.silence_frames
+            && frames.iter().all(|&f| f == [0.0; 2])
+        {
+            return;
+        }
+        let p = self.current_frame_params();
+        match (self.mode, bypassed) {
+            (0, false) => {
+                for frame in frames {
+                    self.process_frame_params::<0, false>(
+                        frame,
+                        &p,
+                        pi_over_sr,
+                        max_freq,
+                        ms_to_frames,
+                    );
                 }
-                1 => {
-                    // Flanger: short modulated delay line with bipolar feedback.
-                    let mod_ms = (delay_ms * (1.0 + 0.85 * lfo_amount * lfo)).max(0.05);
-                    let delay_frames = mod_ms * 0.001 * sr;
-                    channel.process_delay_mode(dry, delay_frames, feedback)
+            }
+            (1, false) => {
+                for frame in frames {
+                    self.process_frame_params::<1, false>(
+                        frame,
+                        &p,
+                        pi_over_sr,
+                        max_freq,
+                        ms_to_frames,
+                    );
                 }
-                _ => {
-                    // Doubler: longer stereo delay without feedback.
-                    let base_ms = delay_ms + 10.0;
-                    let mod_ms = (base_ms + 4.0 * lfo_amount * lfo).max(1.0);
-                    let delay_frames = mod_ms * 0.001 * sr;
-                    channel.process_delay_mode(dry, delay_frames, 0.0)
+            }
+            (_, false) => {
+                for frame in frames {
+                    self.process_frame_params::<2, false>(
+                        frame,
+                        &p,
+                        pi_over_sr,
+                        max_freq,
+                        ms_to_frames,
+                    );
                 }
-            };
-            *sample = if wet_mix == 0.0 {
-                dry as f32
-            } else {
-                (dry + (wet - dry) * wet_mix) as f32
-            };
+            }
+            (0, true) => {
+                for frame in frames {
+                    self.process_frame_params::<0, true>(
+                        frame,
+                        &p,
+                        pi_over_sr,
+                        max_freq,
+                        ms_to_frames,
+                    );
+                }
+            }
+            (1, true) => {
+                for frame in frames {
+                    self.process_frame_params::<1, true>(
+                        frame,
+                        &p,
+                        pi_over_sr,
+                        max_freq,
+                        ms_to_frames,
+                    );
+                }
+            }
+            (_, true) => {
+                for frame in frames {
+                    self.process_frame_params::<2, true>(
+                        frame,
+                        &p,
+                        pi_over_sr,
+                        max_freq,
+                        ms_to_frames,
+                    );
+                }
+            }
         }
     }
 
@@ -850,9 +1191,74 @@ impl PhaserFlangerRuntime {
         values: &dyn hex_lattice::NativeParameterAutomation,
         bypassed: bool,
     ) -> Result<(), DeviceContractError> {
+        if frames.is_empty() {
+            return Ok(());
+        }
         let mut resolved = self
             .controls
             .resolve_block(&BINDINGS, values, frames.len())?;
+        if resolved.is_constant_block() {
+            if let Some(next) = self.controls.sample(&BINDINGS, &mut resolved, values, 0)? {
+                self.apply_targets(next.effective());
+                self.controls.install(next);
+            }
+            self.process_frames(frames, bypassed);
+            return Ok(());
+        }
+        let sr = f64::from(self.base.sample_rate);
+        let pi_over_sr = std::f64::consts::PI / sr;
+        let max_freq = 0.45 * sr;
+        let ms_to_frames = 0.001 * sr;
+        if let Some((varying_slot, varying_id)) = resolved.single_varying_lane()
+            && frames.len() <= 256
+        {
+            let mut lane_values = [None; 256];
+            values.fill_values(varying_id, &mut lane_values[..frames.len()])?;
+            let first = lane_values[0];
+            if lane_values[1..frames.len()].iter().all(|&v| v == first) {
+                if let Some(next) = self.controls.sample_single_varying(
+                    &BINDINGS,
+                    &mut resolved,
+                    varying_slot,
+                    first,
+                )? {
+                    self.apply_targets(next.effective());
+                    self.controls.install(next);
+                }
+                self.process_frames(frames, bypassed);
+                return Ok(());
+            }
+            if let Some(next) = self.controls.sample_single_varying(
+                &BINDINGS,
+                &mut resolved,
+                varying_slot,
+                first,
+            )? {
+                self.apply_targets(next.effective());
+                self.controls.install(next);
+            }
+            self.process_frame(
+                &mut frames[0],
+                bypassed,
+                sr,
+                pi_over_sr,
+                max_freq,
+                ms_to_frames,
+            );
+            for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
+                if let Some(slot_idx) = self.controls.update_initialized_single_varying(
+                    &BINDINGS,
+                    &mut resolved,
+                    varying_slot,
+                    lane_values[offset],
+                )? {
+                    let effective = *self.controls.effective_ref();
+                    self.apply_single_target(slot_idx, effective);
+                }
+                self.process_frame(frame, bypassed, sr, pi_over_sr, max_freq, ms_to_frames);
+            }
+            return Ok(());
+        }
         for (offset, frame) in frames.iter_mut().enumerate() {
             if let Some(next) = self
                 .controls
@@ -861,11 +1267,7 @@ impl PhaserFlangerRuntime {
                 self.apply_targets(next.effective());
                 self.controls.install(next);
             }
-            let original = *frame;
-            self.process_frame(frame);
-            if bypassed {
-                *frame = original;
-            }
+            self.process_frame(frame, bypassed, sr, pi_over_sr, max_freq, ms_to_frames);
         }
         Ok(())
     }
@@ -877,19 +1279,14 @@ impl NativeProcessorRuntime for PhaserFlangerRuntime {
     }
     crate::parameter_binding::delegate_automated_block_processing!(process_automated);
     fn process_block(&mut self, frames: &mut [StereoFrame], _: &dyn hex_lattice::DeviceResources) {
-        for frame in frames {
-            self.process_frame(frame);
-        }
+        self.process_frames(frames, false);
     }
     fn process_bypassed_block(
         &mut self,
         frames: &mut [StereoFrame],
         _: &dyn hex_lattice::DeviceResources,
     ) {
-        for frame in frames {
-            let mut scratch = *frame;
-            self.process_frame(&mut scratch);
-        }
+        self.process_frames(frames, true);
     }
     fn reset(&mut self) {
         self.controls.reset();
@@ -903,11 +1300,22 @@ impl NativeProcessorRuntime for PhaserFlangerRuntime {
         self.lfo_amount = self.base.lfo_amount;
         self.lfo_phase = self.base.lfo_phase;
         self.dry_wet = self.base.dry_wet;
+        let sr = f64::from(self.base.sample_rate);
+        self.lfo_inc = self.lfo_rate.value() / sr;
+        self.lfo_phase_cycles = self.lfo_phase.value() * (1.0 / 360.0);
+        let (s, c) = (std::f64::consts::TAU * self.lfo_phase_cycles).sin_cos();
+        self.phase_offset_sin = s;
+        self.phase_offset_cos = c;
+        self.static_coeff = allpass_coeff_scaled(
+            self.center_freq.value(),
+            std::f64::consts::PI / sr,
+            0.45 * sr,
+        );
         self.clear_history();
         self.silent_frames = 0;
     }
     fn is_quiescent(&self) -> bool {
-        self.channels.iter().all(ChannelState::is_clear)
+        self.history_clear || self.channels.iter().all(ChannelState::is_clear)
     }
     fn can_copy_history_from(&self, previous: &dyn NativeProcessorRuntime) -> bool {
         previous
@@ -926,6 +1334,8 @@ impl NativeProcessorRuntime for PhaserFlangerRuntime {
         self.channels = previous.channels;
         self.lfo_cycle = previous.lfo_cycle;
         self.silent_frames = previous.silent_frames;
+        self.history_clear =
+            previous.history_clear && self.channels.iter().all(ChannelState::is_clear);
         self.center_freq.inherit_value(&previous.center_freq);
         self.delay_ms.inherit_value(&previous.delay_ms);
         self.feedback.inherit_value(&previous.feedback);
@@ -933,6 +1343,17 @@ impl NativeProcessorRuntime for PhaserFlangerRuntime {
         self.lfo_amount.inherit_value(&previous.lfo_amount);
         self.lfo_phase.inherit_value(&previous.lfo_phase);
         self.dry_wet.inherit_value(&previous.dry_wet);
+        let sr = f64::from(self.base.sample_rate);
+        self.lfo_inc = self.lfo_rate.value() / sr;
+        self.lfo_phase_cycles = self.lfo_phase.value() * (1.0 / 360.0);
+        let (s, c) = (std::f64::consts::TAU * self.lfo_phase_cycles).sin_cos();
+        self.phase_offset_sin = s;
+        self.phase_offset_cos = c;
+        self.static_coeff = allpass_coeff_scaled(
+            self.center_freq.value(),
+            std::f64::consts::PI / sr,
+            0.45 * sr,
+        );
         if self.base.admitted == previous.base.admitted && self.base.admitted.iter().any(|&a| a) {
             self.controls.inherit(&previous.controls);
             self.center_freq.set_target(previous.center_freq.target());
@@ -1132,5 +1553,216 @@ mod tests {
             decode(&NativeDeviceState::new(PHASER_FLANGER_TYPE_ID, 1, vec![0; 8]).unwrap())
                 .is_err()
         );
+    }
+
+    struct TestAutomation {
+        ids: Vec<ParameterId>,
+        values: Vec<Vec<Option<ParameterValue>>>,
+        advertise_constant: bool,
+    }
+
+    impl hex_lattice::NativeParameterAutomation for TestAutomation {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &self.ids
+        }
+        fn value_at(&self, id: ParameterId, offset: usize) -> Option<ParameterValue> {
+            let idx = self.ids.iter().position(|&p| p == id)?;
+            self.values[idx][offset]
+        }
+        fn constant_block_values(
+            &self,
+            _frames: usize,
+            output: &mut [Option<ParameterValue>],
+        ) -> Result<bool, DeviceContractError> {
+            if !self.advertise_constant {
+                return Ok(false);
+            }
+            for (slot, lane) in output.iter_mut().zip(&self.values) {
+                *slot = lane[0];
+            }
+            Ok(true)
+        }
+    }
+
+    #[test]
+    fn partition_invariance_across_modes_and_lfo_configurations() {
+        let base = PHASER_FLANGER_DEFINITION.default_state().unwrap();
+        let configs = [
+            base.clone(),
+            PHASER_FLANGER_DEFINITION
+                .patch_parameter(&base, parameter::LFO_PHASE, ParameterValue::Float(0.0))
+                .unwrap(),
+            PHASER_FLANGER_DEFINITION
+                .patch_parameter(&base, parameter::LFO_AMOUNT, ParameterValue::Float(0.0))
+                .unwrap(),
+            PHASER_FLANGER_DEFINITION
+                .patch_parameter(&base, parameter::MODE, ParameterValue::Choice(1))
+                .unwrap(),
+            PHASER_FLANGER_DEFINITION
+                .patch_parameter(&base, parameter::MODE, ParameterValue::Choice(2))
+                .unwrap(),
+        ];
+        let input: Vec<StereoFrame> = (0..512)
+            .map(|i| {
+                [
+                    (i as f32 * 0.13).sin() * 0.45,
+                    (i as f32 * 0.17).cos() * 0.4,
+                ]
+            })
+            .collect();
+        for (idx, state) in configs.iter().enumerate() {
+            let prep = PhaserFlangerDefinition::prepare_owned(state, 48_000, &[]).unwrap();
+            let mut single =
+                crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+            let mut chunked =
+                crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+            let mut out_single = input.clone();
+            single.process_block(&mut out_single, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+            let mut out_chunked = input.clone();
+            let mut pos = 0;
+            for size in [1, 7, 19, 64, 193, 228] {
+                let end = (pos + size).min(out_chunked.len());
+                chunked.process_block(
+                    &mut out_chunked[pos..end],
+                    &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                );
+                pos = end;
+            }
+            assert_eq!(out_single, out_chunked, "config {idx} partition mismatch");
+        }
+    }
+
+    #[test]
+    fn automation_fast_paths_bypass_silence_wakeup_and_history_copy() {
+        let state = PHASER_FLANGER_DEFINITION.default_state().unwrap();
+        let params = [parameter::CENTER_FREQ, parameter::DRY_WET];
+        let prep = PhaserFlangerDefinition::prepare_owned(&state, 48_000, &params).unwrap();
+        let input: Vec<StereoFrame> = (0..128)
+            .map(|i| {
+                [
+                    (i as f32 * 0.11).sin() * 0.4,
+                    (i as f32 * 0.19).cos() * 0.35,
+                ]
+            })
+            .collect();
+
+        // 1. Constant-block fast path vs scalar fallback (bit-identical).
+        let const_fast = TestAutomation {
+            ids: params.to_vec(),
+            values: vec![
+                vec![Some(ParameterValue::Float(1_100.0)); input.len()],
+                vec![Some(ParameterValue::Float(0.65)); input.len()],
+            ],
+            advertise_constant: true,
+        };
+        let const_scalar = TestAutomation {
+            ids: params.to_vec(),
+            values: const_fast.values.clone(),
+            advertise_constant: false,
+        };
+        let mut rt_fast =
+            crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+        let mut rt_scalar =
+            crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+        let mut out_fast = input.clone();
+        let mut out_scalar = input.clone();
+        rt_fast
+            .process_block_with_automation(
+                &mut out_fast,
+                None,
+                &const_fast,
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+        rt_scalar
+            .process_block_with_automation(
+                &mut out_scalar,
+                None,
+                &const_scalar,
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+        assert_eq!(out_fast, out_scalar);
+
+        // 2. Single-varying-lane fast path (both DRY_WET and CENTER_FREQ) vs 1-frame reference.
+        for vary_freq in [false, true] {
+            let varying = TestAutomation {
+                ids: params.to_vec(),
+                values: if vary_freq {
+                    vec![
+                        (0..input.len())
+                            .map(|i| {
+                                Some(ParameterValue::Float(400.0 + 1_200.0 * i as f32 / 128.0))
+                            })
+                            .collect(),
+                        vec![Some(ParameterValue::Float(0.5)); input.len()],
+                    ]
+                } else {
+                    vec![
+                        vec![Some(ParameterValue::Float(900.0)); input.len()],
+                        (0..input.len())
+                            .map(|i| Some(ParameterValue::Float(0.2 + 0.6 * i as f32 / 128.0)))
+                            .collect(),
+                    ]
+                },
+                advertise_constant: false,
+            };
+            let mut rt_single =
+                crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+            let mut rt_ref =
+                crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+            let mut out_single = input.clone();
+            let mut out_ref = input.clone();
+            rt_single
+                .process_block_with_automation(
+                    &mut out_single,
+                    None,
+                    &varying,
+                    &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                )
+                .unwrap();
+            for (i, frame) in out_ref.iter_mut().enumerate() {
+                let one = TestAutomation {
+                    ids: params.to_vec(),
+                    values: vec![vec![varying.values[0][i]], vec![varying.values[1][i]]],
+                    advertise_constant: false,
+                };
+                rt_ref
+                    .process_block_with_automation(
+                        std::slice::from_mut(frame),
+                        None,
+                        &one,
+                        &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                    )
+                    .unwrap();
+            }
+            assert_eq!(out_single, out_ref, "vary_freq={vary_freq}");
+        }
+
+        // 3. Bypass preserves input bit-identically.
+        let mut bypassed = input.clone();
+        rt_fast.process_bypassed_block(&mut bypassed, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert_eq!(bypassed, input);
+
+        // 4. Quiescence via silence, repeated silent blocks, wake-up, and copy_history_from.
+        let mut silence = vec![[0.0f32; 2]; 200_000];
+        rt_fast.process_block(&mut silence, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert!(rt_fast.is_quiescent());
+        let mut more_silence = vec![[0.0f32; 2]; 256];
+        rt_fast.process_block(&mut more_silence, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert!(rt_fast.is_quiescent());
+
+        let mut wake = input.clone();
+        rt_fast.process_block(&mut wake, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert!(!rt_fast.is_quiescent());
+
+        let mut copied = crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+        copied.copy_history_from(&rt_fast);
+        assert!(!copied.is_quiescent());
+        let mut a = input.clone();
+        let mut b = input;
+        rt_fast.process_block(&mut a, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        copied.process_block(&mut b, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert_eq!(a, b);
     }
 }
