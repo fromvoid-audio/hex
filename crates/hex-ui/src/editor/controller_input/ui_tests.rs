@@ -831,3 +831,147 @@ fn global_midi_activity_indicator_renders_lights_decays_and_opens_menu(
     visual.run_until_parked();
     assert!(visual.debug_bounds("controller-input-panel").is_some());
 }
+
+#[gpui::test]
+fn empty_sampler_stop_and_instrument_removal_preserve_midi_port_without_errors(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::editor::midi_canvas::creation_tests::{fixture, pump};
+    let (mut visual, editor, _environment, _) = fixture(cx);
+    visual.run_until_parked();
+
+    // Select a hardware MIDI port and insert an empty Sampler (analytic-only until sample load).
+    editor.update(&mut visual, |view, cx| {
+        view.controller_input.handle = None;
+        view.install_controller_selectors(
+            vec![hex_midi::Port {
+                id: 77,
+                name: "Test Keys".into(),
+            }],
+            cx,
+        );
+        view.select_controller_port(1, cx);
+        let empty_sampler = hex_engine::default_native_device_state_for_class(
+            hex_engine::NativeDeviceClass::Instrument,
+            hex_engine::DeviceTypeId::from_static("hex.instrument.sampler"),
+        )
+        .unwrap();
+        assert!(view.enqueue(hex_session::service::Request::Edit(
+            hex_project::Command::InsertInstrument {
+                track: view.selected_track.unwrap(),
+                state: empty_sampler,
+            }
+        )));
+    });
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |view, cx| {
+        view.tick_computer_keyboard();
+        view.tick_controller_input(cx);
+    });
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |view, cx| {
+        view.tick_computer_keyboard();
+        view.tick_controller_input(cx);
+    });
+    pump(&editor, &mut visual);
+
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.error.is_none(),
+            "empty sampler must not produce controller input error: {:?}",
+            view.error
+        );
+        assert_eq!(
+            view.controller_input.selected_port.as_ref().map(|p| p.id),
+            Some(77),
+            "empty sampler must not clear selected MIDI port"
+        );
+        assert!(view.controller_input.note_only);
+        assert!(view.computer_keyboard.prepared);
+    });
+
+    // Pressing Stop cuts held notes without permanently suspending hardware MIDI note preparation.
+    editor.update(&mut visual, |view, _| {
+        view.stop_computer_keyboard();
+        assert!(view.computer_keyboard.suspended);
+        assert!(!view.computer_keyboard.prepared);
+        view.tick_computer_keyboard();
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        assert!(
+            view.computer_keyboard.prepared,
+            "hardware MIDI live notes must re-prepare cleanly after Stop"
+        );
+        assert_eq!(
+            view.controller_input.selected_port.as_ref().map(|p| p.id),
+            Some(77)
+        );
+    });
+
+    // Switching to an expression-capable instrument (FM4) binds live expression cleanly.
+    editor.update(&mut visual, |view, _| {
+        let track = view.selected_track.unwrap();
+        let existing = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .id();
+        let fm4 = hex_engine::default_native_device_state_for_class(
+            hex_engine::NativeDeviceClass::Instrument,
+            hex_engine::DeviceTypeId::from_static("hex.instrument.fm4"),
+        )
+        .unwrap();
+        assert!(view.enqueue(hex_session::service::Request::Edit(
+            hex_project::Command::LoadInstrument {
+                track,
+                replacing: Some(existing),
+                state: fm4,
+                device_name: "fm4".into(),
+            }
+        )));
+    });
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |view, cx| {
+        view.tick_computer_keyboard();
+        view.tick_controller_input(cx);
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        assert!(view.controller_input.expression_prepared);
+        assert!(!view.controller_input.note_only);
+        assert_eq!(
+            view.controller_input.selected_port.as_ref().map(|p| p.id),
+            Some(77)
+        );
+    });
+
+    // Removing the instrument retires the expression lease without wiping the selected MIDI port.
+    editor.update(&mut visual, |view, _| {
+        let track = view.selected_track.unwrap();
+        assert!(view.enqueue(hex_session::service::Request::Edit(
+            hex_project::Command::RemoveInstrument { track }
+        )));
+    });
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |view, cx| {
+        view.tick_computer_keyboard();
+        view.tick_controller_input(cx);
+    });
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        assert_eq!(
+            view.controller_input.selected_port.as_ref().map(|p| p.id),
+            Some(77),
+            "removing an instrument must preserve selected MIDI port"
+        );
+        assert!(view.controller_input.target.is_none());
+    });
+}

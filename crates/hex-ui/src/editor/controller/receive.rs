@@ -261,6 +261,19 @@ impl EditorView {
                 return None;
             }
         }
+        if let Some(input) = &event.live_expression_note_only {
+            if self
+                .state
+                .as_ref()
+                .is_some_and(|state| state.revision == event.state.revision)
+                && self.controller_note_only_matches(input)
+            {
+                self.controller_note_only_prepared();
+            } else {
+                input.cancel();
+                return None;
+            }
+        }
         if event.open_complete {
             self.persistence.opening_project = false;
             self.persistence.pending_open_path = None;
@@ -307,8 +320,9 @@ impl EditorView {
             let note_audition =
                 self.midi_audition_preparation_matches(request_id, event.state.revision);
             let current = note_audition
-                || ((self.computer_keyboard.enabled || self.controller_wants_live_notes())
-                    && !self.computer_keyboard.suspended
+                || (((self.computer_keyboard.enabled && !self.computer_keyboard.suspended)
+                    || (self.controller_wants_live_notes()
+                        && !self.computer_keyboard.hardware_retry_blocked))
                     && request_id == self.computer_keyboard.request_id
                     && self.computer_keyboard.target
                         == self
@@ -333,6 +347,7 @@ impl EditorView {
                     self.error = Some(error.into());
                     self.cancel_computer_keyboard();
                     self.computer_keyboard.suspended = true;
+                    self.computer_keyboard.hardware_retry_blocked = true;
                 }
                 if audition_ok {
                     let _ = self.try_trigger_midi_audition_now();

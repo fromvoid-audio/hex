@@ -343,6 +343,10 @@ pub struct Event {
     pub device_automation_take_complete: Option<DeviceAutomationTakeCompletion>,
     pub tuning_audition_complete: Option<Arc<hex_engine::tuning_audition::TuningAuditionInput>>,
     pub live_expression_complete: Option<Arc<hex_engine::live_expression::LiveExpressionInput>>,
+    /// The target instrument is valid and enabled, but its current compiled runtime
+    /// accepts live notes only (e.g., an empty Sampler, Sine, or analytic mode).
+    /// No expression lease was bound (`input` is cancelled) and no error occurred.
+    pub live_expression_note_only: Option<Arc<hex_engine::live_expression::LiveExpressionInput>>,
     /// Correlates the final bounce result with its shared cancellation control.
     pub bounce_complete: Option<hex_export::ExportControl>,
     /// Correlates one final batch result; contains metadata only, never PCM.

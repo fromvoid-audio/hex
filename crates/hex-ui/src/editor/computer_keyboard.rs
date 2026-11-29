@@ -41,6 +41,7 @@ impl super::EditorView {
             self.cancel_computer_keyboard();
         }
         self.computer_keyboard.suspended = true;
+        self.computer_keyboard.hardware_retry_blocked = false;
     }
 
     pub(super) fn toggle_computer_keyboard(
@@ -127,9 +128,17 @@ impl super::EditorView {
     }
 
     fn tick_computer_keyboard_with_policy(&mut self, worker_owned: bool) -> bool {
-        if (!self.computer_keyboard.enabled && !self.controller_wants_live_notes())
-            || self.computer_keyboard.suspended
-        {
+        let target = self.state.as_ref().and_then(|state| {
+            self.selected_track
+                .map(|track| (self.project_generation, state.revision, track))
+        });
+        if target != self.computer_keyboard.target {
+            self.computer_keyboard.hardware_retry_blocked = false;
+        }
+        let want_computer = self.computer_keyboard.enabled && !self.computer_keyboard.suspended;
+        let want_controller =
+            self.controller_wants_live_notes() && !self.computer_keyboard.hardware_retry_blocked;
+        if !want_computer && !want_controller {
             return false;
         }
         if self
@@ -143,6 +152,7 @@ impl super::EditorView {
             self.error = Some("computer keyboard note refused · unsupported pitch or voice capacity · release keys and toggle keyboard to retry".into());
             self.cancel_computer_keyboard();
             self.computer_keyboard.suspended = true;
+            self.computer_keyboard.hardware_retry_blocked = true;
             return true;
         }
         if self.controller_wants_live_notes()
@@ -180,10 +190,6 @@ impl super::EditorView {
             self.computer_keyboard.suspended = true;
             return true;
         }
-        let target = self.state.as_ref().and_then(|state| {
-            self.selected_track
-                .map(|track| (self.project_generation, state.revision, track))
-        });
         let cancelled = self
             .computer_keyboard
             .input
@@ -236,8 +242,11 @@ impl super::EditorView {
             .and_then(|state| state.project.track(track))
             .is_none_or(|track| track.instrument().is_none_or(|device| device.bypassed()))
         {
-            self.error =
-                Some("select a track with an enabled instrument for the computer keyboard".into());
+            if self.computer_keyboard.enabled {
+                self.error = Some(
+                    "select a track with an enabled instrument for the computer keyboard".into(),
+                );
+            }
             return true;
         }
         let Some(request_id) = self.computer_keyboard.request_id.checked_add(1) else {
@@ -257,6 +266,7 @@ impl super::EditorView {
                     self.error = Some(error.to_string().into());
                     self.cancel_computer_keyboard();
                     self.computer_keyboard.suspended = true;
+                    self.computer_keyboard.hardware_retry_blocked = true;
                     return true;
                 }
             }
@@ -268,6 +278,7 @@ impl super::EditorView {
                 Ok(input) => input,
                 Err(error) => {
                     self.error = Some(error.to_string().into());
+                    self.computer_keyboard.hardware_retry_blocked = true;
                     return true;
                 }
             }
@@ -288,6 +299,7 @@ impl super::EditorView {
                 Err(reason) => {
                     self.error = Some(reason.to_string().into());
                     self.computer_keyboard.suspended = true;
+                    self.computer_keyboard.hardware_retry_blocked = true;
                     return true;
                 }
             }
@@ -306,6 +318,7 @@ impl super::EditorView {
         }) {
             self.cancel_computer_keyboard();
             self.computer_keyboard.suspended = true;
+            self.computer_keyboard.hardware_retry_blocked = true;
         }
         true
     }

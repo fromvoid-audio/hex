@@ -290,6 +290,7 @@ impl WorkerLoop {
         let computer_keyboard_complete = None;
         let tuning_audition_complete = None;
         let live_expression_complete = None;
+        let live_expression_note_only = None;
         let computer_keyboard_playback = None;
         let tuning_input_publication = None;
         let bounce_complete = match &request {
@@ -389,6 +390,7 @@ impl WorkerLoop {
                     computer_keyboard_complete,
                     tuning_audition_complete,
                     live_expression_complete,
+                    live_expression_note_only,
                     computer_keyboard_playback,
                     tuning_input_publication,
                     audio_batch_complete,

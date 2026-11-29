@@ -30,7 +30,7 @@ pub(super) use publish::{
 use publish::{
     inherited_runtime, playback_with_loop, runtime_allowance, runtime_allowance_with_loop,
 };
-pub(super) use runtime_inputs::{RequiredInput, RuntimeInputs};
+pub(super) use runtime_inputs::{LIVE_EXPRESSION_UNSUPPORTED, RequiredInput, RuntimeInputs};
 
 pub(super) struct Snapshot {
     /// Preparation origin is descriptive, not a source or installation proof.

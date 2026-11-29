@@ -68,7 +68,25 @@ impl EditorView {
     }
     pub(in crate::editor) fn controller_expression_prepared(&mut self) {
         self.controller_input.expression_prepared = true;
+        self.controller_input.note_only = false;
+        self.controller_input.note_only_state = None;
         self.connect_prepared_controller();
+    }
+    pub(in crate::editor) fn controller_note_only_prepared(&mut self) {
+        if let Some(input) = self.controller_input.input.take() {
+            input.cancel();
+        }
+        self.controller_input.expression_prepared = false;
+        self.controller_input.note_only = true;
+        self.controller_input.note_only_state = self
+            .selected_track
+            .zip(self.state.as_ref())
+            .and_then(|(track, state)| state.project.track(track)?.instrument())
+            .map(|instrument| instrument.state().clone());
+        self.connect_prepared_controller();
+    }
+    pub(super) fn controller_target_is_note_only(&self) -> bool {
+        self.controller_target_uses_vst3_notes() || self.controller_input.note_only
     }
     pub(super) fn controller_target(
         &self,

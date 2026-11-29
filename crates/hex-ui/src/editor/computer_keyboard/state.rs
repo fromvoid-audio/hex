@@ -26,6 +26,7 @@ pub(in crate::editor) struct ComputerKeyboard {
     pub request_id: u64,
     pub prepared: bool,
     pub suspended: bool,
+    pub hardware_retry_blocked: bool,
 }
 
 impl Default for ComputerKeyboard {
@@ -43,6 +44,7 @@ impl Default for ComputerKeyboard {
             request_id: 0,
             prepared: false,
             suspended: false,
+            hardware_retry_blocked: false,
         }
     }
 }

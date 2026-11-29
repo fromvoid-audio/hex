@@ -124,6 +124,8 @@ impl EditorView {
         };
         let monitoring = if self.controller_target_uses_vst3_notes() {
             "hardware notes play the selected vst3 instrument"
+        } else if self.controller_input.note_only {
+            "hardware notes play the selected instrument"
         } else {
             "hardware notes, pressure, pitch bend and mod wheel for the selected instrument"
         };
