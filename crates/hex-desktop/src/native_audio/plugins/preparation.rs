@@ -335,6 +335,7 @@ impl Plugins {
         {
             self.facts_gate = None;
         }
+        let mut accepted_now = false;
         if let Some(accepted_index) = self.sources.iter().position(|s| {
             s.operation
                 .insertion()
@@ -348,7 +349,7 @@ impl Plugins {
             source.editor_retirement.ever_accepted |= source.accepted;
             source.retiring |= !source.accepted;
             source.editor_open_on_insert = source.accepted && operation.opens_editor();
-            let accepted_now = source.accepted;
+            accepted_now = source.accepted;
             let accepted_binding = source.binding;
             let accepted_generation = source.project_generation;
             let accepted_device = source.device;
@@ -373,6 +374,24 @@ impl Plugins {
                     }
                 }
             }
+        }
+        let companion_context = pending.as_ref().and_then(|pending| {
+            pending
+                .canonical_context
+                .editor_revision
+                .checked_add(1)
+                .map(|editor_revision| AudioSourceContext {
+                    project_generation: pending.canonical_context.project_generation,
+                    editor_revision,
+                })
+        });
+        if let Some(edit_context) = self.edit
+            && companion_context.is_some_and(|expected| {
+                edit_context.project_generation == expected.project_generation
+            })
+        {
+            let commit_companions = accepted_now && companion_context == Some(edit_context);
+            self.finish_edit(edit_context, commit_companions);
         }
     }
 
@@ -583,6 +602,29 @@ impl Plugins {
                     powering_on,
                 )?;
             }
+        } else if self.device_insert_control(input.context()).is_some()
+            && let Some(previous_snapshot) = desired.filter(|source| {
+                source.context().project_generation == input.context().project_generation
+            })
+        {
+            let previous = previous_snapshot.effect_preparation();
+            input.visit_plugin_devices(|destination, device, state| {
+                if input.upstream_chain_topology_changed(&previous, destination, device) {
+                    self.prepare_edit_source(
+                        output.as_deref_mut().ok_or("native output closed")?,
+                        &input,
+                        destination,
+                        device,
+                        state,
+                        desired,
+                        cancellation,
+                        false,
+                        false,
+                    )
+                    .map_err(bounded_error)?;
+                }
+                Ok(())
+            })?;
         }
         let mut bindings = Vec::new();
         bindings
@@ -872,7 +914,7 @@ impl Plugins {
                     prepare,
                 ) {
                     Err(error)
-                        if input.preparing_edit()
+                        if (input.preparing_edit() || self.edit == Some(context))
                             && matches!(
                                 error.as_str(),
                                 "native effect preparation is busy"
