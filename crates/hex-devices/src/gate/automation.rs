@@ -199,18 +199,12 @@ impl GateRuntime {
         }
     }
 
-    pub(super) fn apply_values(
+    fn apply_effective_settings(
         &mut self,
-        values: &dyn hex_lattice::NativeParameterAutomation,
-        resolved: &mut crate::parameter_binding::Resolved<PARAM_COUNT>,
-        offset: usize,
+        mut settings: GateSettings,
         modulates_threshold: bool,
         modulates_return: bool,
     ) -> Result<(), DeviceContractError> {
-        let next = self.controls.sample(&BINDINGS, resolved, values, offset)?;
-        let mut settings = next
-            .as_ref()
-            .map_or_else(|| self.controls.effective(), |next| next.effective());
         // Keep the unmodulated detector level authoritative. When both
         // levels are modulated, the opening threshold governs the return.
         if settings.return_db > settings.threshold_db {
@@ -248,9 +242,21 @@ impl GateRuntime {
                 } else {
                     db_to_gain(settings.sidechain_gain_db)?
                 };
-            let attack = checked_frames(settings.attack_ms, self.sample_rate)?;
-            let hold = checked_frames(settings.hold_ms.max(MIN_HOLD_MS), self.sample_rate)?;
-            let release = checked_frames(settings.release_ms, self.sample_rate)?;
+            let attack = if settings.attack_ms == self.settings.attack_ms {
+                self.attack_frames
+            } else {
+                checked_frames(settings.attack_ms, self.sample_rate)?
+            };
+            let hold = if settings.hold_ms == self.settings.hold_ms {
+                self.hold_frames
+            } else {
+                checked_frames(settings.hold_ms.max(MIN_HOLD_MS), self.sample_rate)?
+            };
+            let release = if settings.release_ms == self.settings.release_ms {
+                self.release_frames
+            } else {
+                checked_frames(settings.release_ms, self.sample_rate)?
+            };
             let eq_changed = settings.sidechain_eq_mode != self.settings.sidechain_eq_mode
                 || settings.sidechain_eq_freq_hz != self.settings.sidechain_eq_freq_hz
                 || settings.sidechain_eq_q != self.settings.sidechain_eq_q;
@@ -271,8 +277,70 @@ impl GateRuntime {
             }
             self.install_settings(settings);
         }
+        Ok(())
+    }
+
+    pub(super) fn apply_values(
+        &mut self,
+        values: &dyn hex_lattice::NativeParameterAutomation,
+        resolved: &mut crate::parameter_binding::Resolved<PARAM_COUNT>,
+        offset: usize,
+        modulates_threshold: bool,
+        modulates_return: bool,
+    ) -> Result<(), DeviceContractError> {
+        let next = self.controls.sample(&BINDINGS, resolved, values, offset)?;
+        let settings = next
+            .as_ref()
+            .map_or_else(|| self.controls.effective(), |next| next.effective());
+        self.apply_effective_settings(settings, modulates_threshold, modulates_return)?;
         if let Some(next) = next {
             self.controls.install(next);
+        }
+        Ok(())
+    }
+
+    pub(super) fn apply_single_varying_first(
+        &mut self,
+        resolved: &mut crate::parameter_binding::Resolved<PARAM_COUNT>,
+        varying_slot: usize,
+        value: Option<ParameterValue>,
+        modulates_threshold: bool,
+        modulates_return: bool,
+    ) -> Result<(), DeviceContractError> {
+        let next = self
+            .controls
+            .sample_single_varying(&BINDINGS, resolved, varying_slot, value)?;
+        let settings = next
+            .as_ref()
+            .map_or_else(|| self.controls.effective(), |next| next.effective());
+        self.apply_effective_settings(settings, modulates_threshold, modulates_return)?;
+        if let Some(next) = next {
+            self.controls.install(next);
+        }
+        Ok(())
+    }
+
+    pub(super) fn apply_single_varying_next(
+        &mut self,
+        resolved: &mut crate::parameter_binding::Resolved<PARAM_COUNT>,
+        varying_slot: usize,
+        value: Option<ParameterValue>,
+        modulates_threshold: bool,
+        modulates_return: bool,
+    ) -> Result<(), DeviceContractError> {
+        let prev_controls = self.controls;
+        if self
+            .controls
+            .update_initialized_single_varying(&BINDINGS, resolved, varying_slot, value)?
+            .is_some()
+        {
+            let settings = *self.controls.effective_ref();
+            if let Err(err) =
+                self.apply_effective_settings(settings, modulates_threshold, modulates_return)
+            {
+                self.controls = prev_controls;
+                return Err(err);
+            }
         }
         Ok(())
     }
@@ -283,11 +351,65 @@ impl GateRuntime {
         values: &dyn hex_lattice::NativeParameterAutomation,
         bypassed: bool,
     ) -> Result<(), DeviceContractError> {
+        if frames.is_empty() {
+            return Ok(());
+        }
         let mut resolved = self
             .controls
             .resolve_block(&BINDINGS, values, frames.len())?;
         let modulates_threshold = values.has_sample_rate_modulation(parameter::THRESHOLD);
         let modulates_return = values.has_sample_rate_modulation(parameter::RETURN);
+        if resolved.is_constant_block() {
+            self.apply_values(
+                values,
+                &mut resolved,
+                0,
+                modulates_threshold,
+                modulates_return,
+            )?;
+            self.process_frames(frames, bypassed);
+            return Ok(());
+        }
+        let mut meter = super::GateBlockMeter::new();
+        if let Some((varying_slot, varying_id)) = resolved.single_varying_lane()
+            && frames.len() <= 256
+        {
+            let mut lane_values = [None; 256];
+            values.fill_values(varying_id, &mut lane_values[..frames.len()])?;
+            let first = lane_values[0];
+            if lane_values[1..frames.len()].iter().all(|&v| v == first) {
+                self.apply_single_varying_first(
+                    &mut resolved,
+                    varying_slot,
+                    first,
+                    modulates_threshold,
+                    modulates_return,
+                )?;
+                self.process_frames(frames, bypassed);
+                return Ok(());
+            }
+            self.apply_single_varying_first(
+                &mut resolved,
+                varying_slot,
+                first,
+                modulates_threshold,
+                modulates_return,
+            )?;
+            let key0 = frames[0];
+            self.process_frame_metered(&mut frames[0], key0, bypassed, &mut meter);
+            for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
+                self.apply_single_varying_next(
+                    &mut resolved,
+                    varying_slot,
+                    lane_values[offset],
+                    modulates_threshold,
+                    modulates_return,
+                )?;
+                self.process_frame_metered(frame, *frame, bypassed, &mut meter);
+            }
+            meter.finish(&mut self.meter, bypassed);
+            return Ok(());
+        }
         for (offset, frame) in frames.iter_mut().enumerate() {
             self.apply_values(
                 values,
@@ -296,8 +418,9 @@ impl GateRuntime {
                 modulates_threshold,
                 modulates_return,
             )?;
-            self.process_frame(frame, *frame, bypassed);
+            self.process_frame_metered(frame, *frame, bypassed, &mut meter);
         }
+        meter.finish(&mut self.meter, bypassed);
         Ok(())
     }
 }
@@ -488,5 +611,133 @@ mod tests {
             .process_block_with_automation(&mut b, None, &input, &R)
             .unwrap();
         assert_eq!(a, b);
+    }
+
+    struct LaneAutomation {
+        ids: Vec<ParameterId>,
+        values: Vec<Vec<Option<ParameterValue>>>,
+        advertise_constant: bool,
+    }
+
+    impl hex_lattice::NativeParameterAutomation for LaneAutomation {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &self.ids
+        }
+        fn value_at(&self, id: ParameterId, offset: usize) -> Option<ParameterValue> {
+            let idx = self.ids.iter().position(|&p| p == id)?;
+            self.values[idx][offset]
+        }
+        fn constant_block_values(
+            &self,
+            _frames: usize,
+            output: &mut [Option<ParameterValue>],
+        ) -> Result<bool, DeviceContractError> {
+            if !self.advertise_constant {
+                return Ok(false);
+            }
+            for (slot, lane) in output.iter_mut().zip(&self.values) {
+                *slot = lane[0];
+            }
+            Ok(true)
+        }
+    }
+
+    #[test]
+    fn constant_block_single_varying_and_deferred_meter_match_scalar_bit_for_bit() {
+        let state = GATE_DEFINITION.default_state().unwrap();
+        let params = [parameter::THRESHOLD, parameter::FLOOR];
+        let prepared = PreparedGate::new(&state, 48_000, &params).unwrap();
+        let input: Vec<StereoFrame> = (0..128)
+            .map(|i| {
+                let amp = if i < 48 { 0.02 } else { 0.55 };
+                [(i as f32 * 0.13).sin() * amp, (i as f32 * 0.17).cos() * amp]
+            })
+            .collect();
+
+        // 1. Constant-block fast path vs scalar fallback (PCM + meter bit-identical).
+        let const_fast = LaneAutomation {
+            ids: params.to_vec(),
+            values: vec![
+                vec![Some(ParameterValue::Float(-18.0)); input.len()],
+                vec![Some(ParameterValue::Float(-30.0)); input.len()],
+            ],
+            advertise_constant: true,
+        };
+        let const_scalar = LaneAutomation {
+            ids: params.to_vec(),
+            values: const_fast.values.clone(),
+            advertise_constant: false,
+        };
+        let mut rt_fast = prepared.create_runtime();
+        let mut rt_scalar = prepared.create_runtime();
+        let mut out_fast = input.clone();
+        let mut out_scalar = input.clone();
+        rt_fast
+            .process_block_with_automation(&mut out_fast, None, &const_fast, &R)
+            .unwrap();
+        rt_scalar
+            .process_block_with_automation(&mut out_scalar, None, &const_scalar, &R)
+            .unwrap();
+        assert_eq!(out_fast, out_scalar);
+        assert_eq!(
+            rt_fast.take_dynamics_meter(),
+            rt_scalar.take_dynamics_meter()
+        );
+
+        // 2. Single-varying-lane + auxiliary key vs 1-frame-at-a-time scalar reference.
+        let varying = LaneAutomation {
+            ids: params.to_vec(),
+            values: vec![
+                vec![Some(ParameterValue::Float(-20.0)); input.len()],
+                (0..input.len())
+                    .map(|i| Some(ParameterValue::Float(-40.0 + 20.0 * i as f32 / 128.0)))
+                    .collect(),
+            ],
+            advertise_constant: false,
+        };
+        let key: Vec<StereoFrame> = (0..input.len())
+            .map(|i| [if i % 32 < 16 { 0.01 } else { 0.6 }; 2])
+            .collect();
+        let mut rt_single = prepared.create_runtime();
+        let mut rt_ref = prepared.create_runtime();
+        let mut out_single = input.clone();
+        let mut out_ref = input;
+        let mut scratch = [[0.0f32; 2]; 128];
+        rt_single
+            .process_block_with_auxiliary(
+                StereoAuxiliaryBlock::new(&mut out_single, Some(&key), &mut scratch, 256).unwrap(),
+                None,
+                Some(&varying),
+                false,
+                &R,
+            )
+            .unwrap();
+        for (i, frame) in out_ref.iter_mut().enumerate() {
+            let one = LaneAutomation {
+                ids: params.to_vec(),
+                values: vec![vec![varying.values[0][i]], vec![varying.values[1][i]]],
+                advertise_constant: false,
+            };
+            rt_ref
+                .process_block_with_auxiliary(
+                    StereoAuxiliaryBlock::new(
+                        std::slice::from_mut(frame),
+                        Some(std::slice::from_ref(&key[i])),
+                        &mut scratch,
+                        256,
+                    )
+                    .unwrap(),
+                    None,
+                    Some(&one),
+                    false,
+                    &R,
+                )
+                .unwrap();
+        }
+        assert_eq!(out_single, out_ref);
+        assert_eq!(
+            rt_single.take_dynamics_meter(),
+            rt_ref.take_dynamics_meter()
+        );
     }
 }

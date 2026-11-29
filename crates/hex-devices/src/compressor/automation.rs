@@ -190,16 +190,8 @@ impl CompressorRuntime {
         ];
     }
 
-    pub(super) fn apply_values(
-        &mut self,
-        values: &dyn NativeParameterAutomation,
-        resolved: &mut crate::parameter_binding::Resolved<PARAM_COUNT>,
-        offset: usize,
-    ) -> Result<(), DeviceContractError> {
-        let Some(next) = self.controls.sample(&BINDINGS, resolved, values, offset)? else {
-            return Ok(());
-        };
-        let settings = next.effective();
+    #[inline]
+    fn install_effective_settings(&mut self, settings: CompressorSettings) {
         if settings.attack_ms != self.settings.attack_ms {
             self.attack_alpha = time_alpha(settings.attack_ms, self.sample_rate);
         }
@@ -230,23 +222,123 @@ impl CompressorRuntime {
                 self.sample_rate,
             );
         }
-        self.controls.install(next);
         self.settings = settings;
+    }
+
+    pub(super) fn apply_values(
+        &mut self,
+        values: &dyn NativeParameterAutomation,
+        resolved: &mut crate::parameter_binding::Resolved<PARAM_COUNT>,
+        offset: usize,
+    ) -> Result<(), DeviceContractError> {
+        let Some(next) = self.controls.sample(&BINDINGS, resolved, values, offset)? else {
+            return Ok(());
+        };
+        let settings = next.effective();
+        self.controls.install(next);
+        self.install_effective_settings(settings);
         Ok(())
     }
+
+    pub(super) fn apply_single_varying_first(
+        &mut self,
+        resolved: &mut crate::parameter_binding::Resolved<PARAM_COUNT>,
+        varying_slot: usize,
+        value: Option<ParameterValue>,
+    ) -> Result<(), DeviceContractError> {
+        let Some(next) =
+            self.controls
+                .sample_single_varying(&BINDINGS, resolved, varying_slot, value)?
+        else {
+            return Ok(());
+        };
+        let settings = next.effective();
+        self.controls.install(next);
+        self.install_effective_settings(settings);
+        Ok(())
+    }
+
+    pub(super) fn apply_single_varying_next(
+        &mut self,
+        resolved: &mut crate::parameter_binding::Resolved<PARAM_COUNT>,
+        varying_slot: usize,
+        value: Option<ParameterValue>,
+    ) -> Result<(), DeviceContractError> {
+        if let Some(slot_idx) = self.controls.update_initialized_single_varying(
+            &BINDINGS,
+            resolved,
+            varying_slot,
+            value,
+        )? {
+            let settings = *self.controls.effective_ref();
+            match slot_idx {
+                2 => self.attack_alpha = time_alpha(settings.attack_ms, self.sample_rate),
+                3 => self.release_alpha = time_alpha(settings.release_ms, self.sample_rate),
+                6 => self
+                    .mix_ramp
+                    .retarget(f64::from(settings.dry_wet), self.sample_rate.div_ceil(200)),
+                7 => self.detector_ramp.retarget(
+                    f64::from(settings.detector == Detector::Rms),
+                    self.sample_rate.div_ceil(200),
+                ),
+                13 => self.sidechain_gain_linear = db_to_linear(settings.sidechain_gain_db),
+                15..=17 => self.sidechain_eq.update(
+                    settings.sidechain_eq_mode,
+                    settings.sidechain_eq_freq_hz,
+                    settings.sidechain_eq_q,
+                    self.sample_rate,
+                ),
+                _ => {}
+            }
+            self.settings = settings;
+        }
+        Ok(())
+    }
+
     pub(super) fn process_automated(
         &mut self,
         frames: &mut [StereoFrame],
         values: &dyn NativeParameterAutomation,
         bypassed: bool,
     ) -> Result<(), DeviceContractError> {
+        if frames.is_empty() {
+            return Ok(());
+        }
         let mut resolved = self
             .controls
             .resolve_block(&BINDINGS, values, frames.len())?;
+        if resolved.is_constant_block() {
+            self.apply_values(values, &mut resolved, 0)?;
+            self.process_frames(frames, bypassed);
+            return Ok(());
+        }
+        let mut meter = super::CompressorBlockMeter::new();
+        if let Some((varying_slot, varying_id)) = resolved.single_varying_lane()
+            && frames.len() <= 256
+        {
+            let mut lane_values = [None; 256];
+            values.fill_values(varying_id, &mut lane_values[..frames.len()])?;
+            let first = lane_values[0];
+            if lane_values[1..frames.len()].iter().all(|&v| v == first) {
+                self.apply_single_varying_first(&mut resolved, varying_slot, first)?;
+                self.process_frames(frames, bypassed);
+                return Ok(());
+            }
+            self.apply_single_varying_first(&mut resolved, varying_slot, first)?;
+            let key0 = frames[0];
+            self.process_frame_metered(&mut frames[0], key0, bypassed, &mut meter);
+            for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
+                self.apply_single_varying_next(&mut resolved, varying_slot, lane_values[offset])?;
+                self.process_frame_metered(frame, *frame, bypassed, &mut meter);
+            }
+            meter.finish(&mut self.meter, bypassed);
+            return Ok(());
+        }
         for (offset, frame) in frames.iter_mut().enumerate() {
             self.apply_values(values, &mut resolved, offset)?;
-            self.process_frame(frame, *frame, bypassed);
+            self.process_frame_metered(frame, *frame, bypassed, &mut meter);
         }
+        meter.finish(&mut self.meter, bypassed);
         Ok(())
     }
 }
@@ -690,5 +782,168 @@ mod tests {
             .unwrap();
         fresh.process_block(&mut expected, &R);
         assert_eq!(actual, expected);
+    }
+
+    struct LaneAutomation {
+        ids: Vec<ParameterId>,
+        values: Vec<Vec<Option<ParameterValue>>>,
+        advertise_constant: bool,
+    }
+
+    impl NativeParameterAutomation for LaneAutomation {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &self.ids
+        }
+        fn value_at(&self, id: ParameterId, offset: usize) -> Option<ParameterValue> {
+            let idx = self.ids.iter().position(|&p| p == id)?;
+            self.values[idx][offset]
+        }
+        fn constant_block_values(
+            &self,
+            _frames: usize,
+            output: &mut [Option<ParameterValue>],
+        ) -> Result<bool, DeviceContractError> {
+            if !self.advertise_constant {
+                return Ok(false);
+            }
+            for (slot, lane) in output.iter_mut().zip(&self.values) {
+                *slot = lane[0];
+            }
+            Ok(true)
+        }
+    }
+
+    #[test]
+    fn constant_block_single_varying_and_deferred_log_meter_match_scalar_bit_for_bit() {
+        let base = COMPRESSOR_DEFINITION.default_state().unwrap();
+        let state = COMPRESSOR_DEFINITION
+            .patch_parameter(&base, parameter::ENVELOPE, ParameterValue::Choice(1))
+            .unwrap();
+        let params = [parameter::THRESHOLD, parameter::ENVELOPE];
+        let prepared = PreparedCompressor::new(&state, 48_000, &params).unwrap();
+        let input: Vec<StereoFrame> = (0..128)
+            .map(|i| {
+                [
+                    (i as f32 * 0.13).sin() * 0.6,
+                    (i as f32 * 0.19).cos() * 0.55,
+                ]
+            })
+            .collect();
+
+        // 1. Constant-block fast path in Log envelope vs scalar fallback (PCM + meter bit-identical).
+        let const_fast = LaneAutomation {
+            ids: params.to_vec(),
+            values: vec![
+                vec![Some(ParameterValue::Float(-18.0)); input.len()],
+                vec![Some(ParameterValue::Choice(1)); input.len()],
+            ],
+            advertise_constant: true,
+        };
+        let const_scalar = LaneAutomation {
+            ids: params.to_vec(),
+            values: const_fast.values.clone(),
+            advertise_constant: false,
+        };
+        let mut rt_fast = prepared.create_runtime();
+        let mut rt_scalar = prepared.create_runtime();
+        let mut out_fast = input.clone();
+        let mut out_scalar = input.clone();
+        rt_fast
+            .process_block_with_automation(&mut out_fast, None, &const_fast, &R)
+            .unwrap();
+        rt_scalar
+            .process_block_with_automation(&mut out_scalar, None, &const_scalar, &R)
+            .unwrap();
+        assert_eq!(out_fast, out_scalar);
+        assert_eq!(
+            rt_fast.take_dynamics_meter(),
+            rt_scalar.take_dynamics_meter()
+        );
+
+        // 2. Single-varying-lane on THRESHOLD and on mid-block ENVELOPE toggle with auxiliary key.
+        let key: Vec<StereoFrame> = (0..input.len())
+            .map(|i| [(i as f32 * 0.09).sin() * 0.7; 2])
+            .collect();
+        for vary_envelope in [false, true] {
+            let varying = LaneAutomation {
+                ids: params.to_vec(),
+                values: if vary_envelope {
+                    vec![
+                        vec![Some(ParameterValue::Float(-20.0)); input.len()],
+                        (0..input.len())
+                            .map(|i| Some(ParameterValue::Choice(u32::from(i >= 64))))
+                            .collect(),
+                    ]
+                } else {
+                    vec![
+                        (0..input.len())
+                            .map(|i| Some(ParameterValue::Float(-24.0 + 12.0 * i as f32 / 128.0)))
+                            .collect(),
+                        vec![Some(ParameterValue::Choice(1)); input.len()],
+                    ]
+                },
+                advertise_constant: false,
+            };
+            let mut rt_single = prepared.create_runtime();
+            let mut rt_ref = prepared.create_runtime();
+            let mut out_single = input.clone();
+            let mut out_ref = input.clone();
+            let mut scratch = [[0.0f32; 2]; 128];
+            rt_single
+                .process_block_with_auxiliary(
+                    StereoAuxiliaryBlock::new(&mut out_single, Some(&key), &mut scratch, 256)
+                        .unwrap(),
+                    None,
+                    Some(&varying),
+                    false,
+                    &R,
+                )
+                .unwrap();
+            for (i, frame) in out_ref.iter_mut().enumerate() {
+                let one = LaneAutomation {
+                    ids: params.to_vec(),
+                    values: vec![vec![varying.values[0][i]], vec![varying.values[1][i]]],
+                    advertise_constant: false,
+                };
+                rt_ref
+                    .process_block_with_auxiliary(
+                        StereoAuxiliaryBlock::new(
+                            std::slice::from_mut(frame),
+                            Some(std::slice::from_ref(&key[i])),
+                            &mut scratch,
+                            256,
+                        )
+                        .unwrap(),
+                        None,
+                        Some(&one),
+                        false,
+                        &R,
+                    )
+                    .unwrap();
+            }
+            assert_eq!(out_single, out_ref, "vary_envelope={vary_envelope}");
+            assert_eq!(
+                rt_single.take_dynamics_meter(),
+                rt_ref.take_dynamics_meter(),
+                "vary_envelope={vary_envelope}"
+            );
+        }
+
+        // 3. Constant-block automated silence matches scalar silent PCM + meter bit-for-bit.
+        let mut rt_s_fast = prepared.create_runtime();
+        let mut rt_s_scalar = prepared.create_runtime();
+        let mut s_fast = vec![[0.0f32; 2]; input.len()];
+        let mut s_scalar = s_fast.clone();
+        rt_s_fast
+            .process_block_with_automation(&mut s_fast, None, &const_fast, &R)
+            .unwrap();
+        rt_s_scalar
+            .process_block_with_automation(&mut s_scalar, None, &const_scalar, &R)
+            .unwrap();
+        assert_eq!(s_fast, s_scalar);
+        assert_eq!(
+            rt_s_fast.take_dynamics_meter(),
+            rt_s_scalar.take_dynamics_meter()
+        );
     }
 }

@@ -799,6 +799,40 @@ pub struct GateRuntime {
     lookahead_buf: [StereoFrame; MAX_LOOKAHEAD_FRAMES],
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct GateBlockMeter {
+    min_gain: f64,
+    post_input_peak: f32,
+}
+
+impl GateBlockMeter {
+    #[inline]
+    pub(super) fn new() -> Self {
+        Self {
+            min_gain: f64::INFINITY,
+            post_input_peak: 0.0,
+        }
+    }
+
+    #[inline]
+    pub(super) fn finish(self, dst: &mut DynamicsMeter, bypassed: bool) {
+        if bypassed || !self.min_gain.is_finite() {
+            return;
+        }
+        let reduction = if self.min_gain >= 1.0 {
+            0.0
+        } else {
+            hex_dsp::LinearAmplitude::new(self.min_gain.max(1e-30))
+                .ok()
+                .and_then(hex_dsp::LinearAmplitude::decibels)
+                .map_or(80.0, |db| (-db.value()).max(0.0) as f32)
+        };
+        let peak_reduction = dst.reduction_db[0].max(reduction);
+        dst.reduction_db = [peak_reduction; 2];
+        dst.post_input_peak = dst.post_input_peak.max(self.post_input_peak);
+    }
+}
+
 impl GateRuntime {
     fn history(&self) -> GateHistory {
         GateHistory {
@@ -836,7 +870,14 @@ impl GateRuntime {
         self.gain_ramp.retarget(target, frames);
     }
 
-    fn process_frame(&mut self, frame: &mut StereoFrame, key: StereoFrame, bypassed: bool) {
+    #[inline]
+    pub(super) fn process_frame_metered(
+        &mut self,
+        frame: &mut StereoFrame,
+        key: StereoFrame,
+        bypassed: bool,
+        meter: &mut GateBlockMeter,
+    ) {
         let left = if frame[0].is_finite() {
             f64::from(frame[0])
         } else {
@@ -899,13 +940,8 @@ impl GateRuntime {
         }
         let gain = self.gain_ramp.advance();
         if !bypassed {
-            let reduction = hex_dsp::LinearAmplitude::new(gain.max(1e-30))
-                .ok()
-                .and_then(hex_dsp::LinearAmplitude::decibels)
-                .map_or(80.0, |db| (-db.value()).max(0.0) as f32);
-            let peak_reduction = self.meter.reduction_db[0].max(reduction);
-            self.meter.reduction_db = [peak_reduction; 2];
-            self.meter.post_input_peak = self.meter.post_input_peak.max(peak as f32);
+            meter.min_gain = meter.min_gain.min(gain);
+            meter.post_input_peak = meter.post_input_peak.max(peak as f32);
         }
         let (audio_left, audio_right) = if self.lookahead_frames > 0 {
             let delayed = self.lookahead_buf[self.lookahead_pos];
@@ -928,6 +964,14 @@ impl GateRuntime {
         frame[0] = (audio_left * gain) as f32;
         frame[1] = (audio_right * gain) as f32;
     }
+
+    pub(super) fn process_frames(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
+        let mut meter = GateBlockMeter::new();
+        for frame in frames {
+            self.process_frame_metered(frame, *frame, bypassed, &mut meter);
+        }
+        meter.finish(&mut self.meter, bypassed);
+    }
 }
 
 impl NativeProcessorRuntime for GateRuntime {
@@ -947,6 +991,9 @@ impl NativeProcessorRuntime for GateRuntime {
         _resources: &dyn hex_lattice::DeviceResources,
     ) -> Result<(), DeviceContractError> {
         let (main, key) = block.into_parts();
+        if main.is_empty() {
+            return Ok(());
+        }
         let mut resolved = automation
             .map(|values| self.controls.resolve_block(&BINDINGS, values, main.len()))
             .transpose()?;
@@ -954,8 +1001,65 @@ impl NativeProcessorRuntime for GateRuntime {
             automation.is_some_and(|v| v.has_sample_rate_modulation(parameter::THRESHOLD));
         let modulates_return =
             automation.is_some_and(|v| v.has_sample_rate_modulation(parameter::RETURN));
-        for (offset, (frame, key)) in main.iter_mut().zip(key).enumerate() {
-            if let (Some(values), Some(resolved)) = (automation, resolved.as_mut()) {
+        let mut meter = GateBlockMeter::new();
+        if let (Some(values), Some(resolved)) = (automation, resolved.as_mut()) {
+            if resolved.is_constant_block() {
+                self.apply_values(values, resolved, 0, modulates_threshold, modulates_return)?;
+                for (frame, key) in main.iter_mut().zip(key) {
+                    let key = key.map(|sample| if sample.is_finite() { sample } else { 0.0 });
+                    self.process_frame_metered(frame, key, bypassed, &mut meter);
+                }
+                meter.finish(&mut self.meter, bypassed);
+                return Ok(());
+            }
+            if let Some((varying_slot, varying_id)) = resolved.single_varying_lane()
+                && main.len() <= 256
+            {
+                let mut lane_values = [None; 256];
+                values.fill_values(varying_id, &mut lane_values[..main.len()])?;
+                let first = lane_values[0];
+                if lane_values[1..main.len()].iter().all(|&v| v == first) {
+                    self.apply_single_varying_first(
+                        resolved,
+                        varying_slot,
+                        first,
+                        modulates_threshold,
+                        modulates_return,
+                    )?;
+                    for (frame, key) in main.iter_mut().zip(key) {
+                        let key = key.map(|sample| if sample.is_finite() { sample } else { 0.0 });
+                        self.process_frame_metered(frame, key, bypassed, &mut meter);
+                    }
+                    meter.finish(&mut self.meter, bypassed);
+                    return Ok(());
+                }
+                self.apply_single_varying_first(
+                    resolved,
+                    varying_slot,
+                    first,
+                    modulates_threshold,
+                    modulates_return,
+                )?;
+                let mut iter = main.iter_mut().zip(key);
+                if let Some((frame0, key0)) = iter.next() {
+                    let key0 = key0.map(|sample| if sample.is_finite() { sample } else { 0.0 });
+                    self.process_frame_metered(frame0, key0, bypassed, &mut meter);
+                }
+                for (offset, (frame, key)) in iter.enumerate() {
+                    self.apply_single_varying_next(
+                        resolved,
+                        varying_slot,
+                        lane_values[offset + 1],
+                        modulates_threshold,
+                        modulates_return,
+                    )?;
+                    let key = key.map(|sample| if sample.is_finite() { sample } else { 0.0 });
+                    self.process_frame_metered(frame, key, bypassed, &mut meter);
+                }
+                meter.finish(&mut self.meter, bypassed);
+                return Ok(());
+            }
+            for (offset, (frame, key)) in main.iter_mut().zip(key).enumerate() {
                 self.apply_values(
                     values,
                     resolved,
@@ -963,10 +1067,17 @@ impl NativeProcessorRuntime for GateRuntime {
                     modulates_threshold,
                     modulates_return,
                 )?;
+                let key = key.map(|sample| if sample.is_finite() { sample } else { 0.0 });
+                self.process_frame_metered(frame, key, bypassed, &mut meter);
             }
-            let key = key.map(|sample| if sample.is_finite() { sample } else { 0.0 });
-            self.process_frame(frame, key, bypassed);
+            meter.finish(&mut self.meter, bypassed);
+            return Ok(());
         }
+        for (frame, key) in main.iter_mut().zip(key) {
+            let key = key.map(|sample| if sample.is_finite() { sample } else { 0.0 });
+            self.process_frame_metered(frame, key, bypassed, &mut meter);
+        }
+        meter.finish(&mut self.meter, bypassed);
         Ok(())
     }
 
@@ -975,18 +1086,14 @@ impl NativeProcessorRuntime for GateRuntime {
         frames: &mut [StereoFrame],
         _resources: &dyn hex_lattice::DeviceResources,
     ) {
-        for frame in frames {
-            self.process_frame(frame, *frame, false);
-        }
+        self.process_frames(frames, false);
     }
     fn process_bypassed_block(
         &mut self,
         frames: &mut [StereoFrame],
         _resources: &dyn hex_lattice::DeviceResources,
     ) {
-        for frame in frames {
-            self.process_frame(frame, *frame, true);
-        }
+        self.process_frames(frames, true);
     }
     fn reset(&mut self) {
         self.controls.reset();
