@@ -104,12 +104,17 @@ fn installed_sdk_marker_uses_subsliced_512_frame_44100_hz_callbacks_at_256_frame
 
 fn verify_installed_marker<const QUANTUM: usize>(rate: u32, host_buffer_frames: usize) {
     const CHILD: &str = "HEX_INSTALLED_SDK_MARKER_CLOCK_CHILD";
+    static NEXT_DIR_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if std::env::var_os(CHILD).is_none() {
-        let directory = Directory(std::env::temp_dir().join(
-            format!("hex-installed-sdk-marker-{}-{}",
-            std::process::id(), std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()),
-        ));
+        let seq = NEXT_DIR_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let directory = Directory(std::env::temp_dir().join(format!(
+            "hex-installed-sdk-marker-{}-{}-{seq}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        )));
         std::fs::create_dir(&directory.0).unwrap();
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args([

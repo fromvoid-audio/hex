@@ -76,12 +76,14 @@ fn dc_wav(path: &PathBuf) {
 /// the page-boundary wrap from holding the transport.
 #[test]
 fn streamed_loop_seam_fades_end_and_preserves_attack_without_callback_allocations() {
+    static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
     let file = Wav(std::env::temp_dir().join(format!(
-        "hex-audio-loop-seam-{}-{stamp}.wav",
+        "hex-audio-loop-seam-{}-{stamp}-{seq}.wav",
         std::process::id()
     )));
     dc_wav(&file.0);

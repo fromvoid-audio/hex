@@ -56,12 +56,14 @@ fn compensated_stream_publication_preserves_receipts_pcm_cancellation_and_custod
 }
 
 fn ordinary_stream_publication(compensated: bool) {
+    static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let stamp = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
     let file = Wav(std::env::temp_dir().join(format!(
-        "hex-audio-boundary-{}-{stamp}.wav",
+        "hex-audio-boundary-{}-{stamp}-{seq}.wav",
         std::process::id()
     )));
     let mut wav = Vec::new();
