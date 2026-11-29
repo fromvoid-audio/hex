@@ -167,9 +167,9 @@ fn historical_project_and_full_long_save_reopen_preserve_original_bytes() {
         migrated
     );
     let (prior, project) = fixture();
-    let path =
-        std::env::temp_dir().join(format!("hex-long-granular-save-{}.hex", std::process::id()));
-    let new_path = path.with_extension("new.hex");
+    let dir = crate::test_temp::TempDir::new("hex-long-granular-save");
+    let path = dir.join("prior.hex");
+    let new_path = dir.join("saved.new.hex");
     crate::save_new_with_token(&path, &prior).unwrap();
     let original = std::fs::read(&path).unwrap();
     let (loaded, token) = crate::load_with_token(&path).unwrap();
@@ -178,8 +178,6 @@ fn historical_project_and_full_long_save_reopen_preserve_original_bytes() {
     crate::save_new_with_token(&new_path, &project).unwrap();
     assert_eq!(crate::load(&new_path).unwrap(), project);
     assert_eq!(std::fs::read(&path).unwrap(), original);
-    std::fs::remove_file(path).unwrap();
-    std::fs::remove_file(new_path).unwrap();
 }
 
 #[test]

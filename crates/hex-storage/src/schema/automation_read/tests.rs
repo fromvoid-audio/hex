@@ -297,14 +297,7 @@ fn current_read_selection_is_required_typed_unique_and_strict_on_both_row_kinds(
 
 #[test]
 fn save_reopen_preserves_selection_and_prior53_tokens_require_upgrade_without_writes() {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let root = std::env::temp_dir().join(format!(
-        "hex-read-selection-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir(&root).unwrap();
+    let root = crate::test_temp::TempDir::new("hex-read-selection");
     let current = root.join("current.hex");
     let prior = root.join("prior.hex");
     let project = fixture();
@@ -319,5 +312,4 @@ fn save_reopen_preserves_selection_and_prior53_tokens_require_upgrade_without_wr
     assert_eq!(migrated, authored);
     assert!(token.requires_format_upgrade());
     assert_eq!(std::fs::read(&prior).unwrap(), old);
-    std::fs::remove_dir_all(root).unwrap();
 }

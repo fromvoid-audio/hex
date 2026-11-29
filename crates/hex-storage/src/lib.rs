@@ -33,6 +33,8 @@ mod extended_attributes;
 mod replacement;
 mod schema;
 pub mod temporaries;
+#[cfg(test)]
+pub(crate) mod test_temp;
 pub use extended_attributes::MetadataWarning;
 pub use files::{
     FileToken, SaveNewOutcome, load, load_with_token, same_existing_file, save_new,

@@ -185,12 +185,7 @@ fn legacy_schemas_open_as_state_and_publication_never_overwrites() {
         PresetContents::State(Box::new(state))
     );
 
-    let directory = std::env::temp_dir().join(format!(
-        "hex-unit-preset-{}-{}",
-        std::process::id(),
-        preset::NEXT_TEMP.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-    ));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-unit-preset");
     let path = directory.join(format!("chain.{}", preset::EXTENSION));
     let unit = fixture();
     save_unit_new(&path, &unit).unwrap();
@@ -206,7 +201,6 @@ fn legacy_schemas_open_as_state_and_publication_never_overwrites() {
     ));
     assert_eq!(std::fs::read(path).unwrap(), original);
     assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]

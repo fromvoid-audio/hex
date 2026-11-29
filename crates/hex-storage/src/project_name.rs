@@ -68,26 +68,11 @@ mod tests {
     use super::*;
     use crate::{Journal, StorageError, replace_existing, save_new_with_token};
     use hex_project::Project;
-    use std::path::PathBuf;
 
-    struct Temp(PathBuf);
+    struct Temp(crate::test_temp::TempDir);
     impl Temp {
         fn new() -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "hex-project-name-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .expect("clock")
-                    .as_nanos()
-            ));
-            std::fs::create_dir(&path).expect("temp dir");
-            Self(path)
-        }
-    }
-    impl Drop for Temp {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            Self(crate::test_temp::TempDir::new("hex-project-name"))
         }
     }
 

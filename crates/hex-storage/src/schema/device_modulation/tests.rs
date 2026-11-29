@@ -97,15 +97,8 @@ fn authored() -> Project {
     }
     editor.project().clone()
 }
-fn temp_dir() -> std::path::PathBuf {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "hex-modulation-schema-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    std::fs::create_dir(&path).unwrap();
-    path
+fn temp_dir() -> crate::test_temp::TempDir {
+    crate::test_temp::TempDir::new("hex-modulation-schema")
 }
 #[test]
 fn complete_banks_round_trip_and_save_reopen_with_serial_and_retained_source_owners() {
@@ -126,7 +119,6 @@ fn complete_banks_round_trip_and_save_reopen_with_serial_and_retained_source_own
     let path = dir.join("modulated.hex");
     crate::save_new(&path, &project).unwrap();
     assert_eq!(crate::load(&path).unwrap().snapshot(), project.snapshot());
-    std::fs::remove_dir_all(dir).unwrap();
 }
 #[test]
 fn schema81_keeps_gray_slots_and_schema82_round_trips_complete_colored_slots() {
@@ -196,7 +188,6 @@ fn schema81_keeps_gray_slots_and_schema82_round_trips_complete_colored_slots() {
         malformed["device_modulation"][0]["sources"][0]["color"] = invalid;
         assert!(crate::decode(&serde_json::to_vec(&malformed).unwrap()).is_err());
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -220,7 +211,6 @@ fn schema80_fixture_migrates_in_memory_without_overwriting_its_file() {
     );
     assert_eq!(loaded.snapshot(), legacy.snapshot());
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 #[test]
 fn malformed_future_incomplete_and_cyclic_documents_refuse_instead_of_losing_routes() {
@@ -410,8 +400,6 @@ fn shaped_lfo_uses_its_own_schema_and_retains_bound_units_and_slot_metadata() {
     slot["state_version"] = 1.into();
     slot["payload"].as_array_mut().unwrap().pop();
     assert!(crate::decode(&serde_json::to_vec(&missing_shape).unwrap()).is_err());
-
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -800,7 +788,6 @@ fn lfo_rate_route_upgrades_the_exact_previous_format_and_preserves_the_complete_
     crate::save_new(&combined_path, current).unwrap();
     assert_eq!(crate::load(&combined_path).unwrap(), *current);
     assert_eq!(std::fs::read(&pressure_path).unwrap(), pressure_bytes);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -847,7 +834,6 @@ fn button_schema_preserves_effect_only_banks_and_reader_consent() {
         serde_json::from_slice(&crate::encode(current).unwrap()).unwrap();
     wrong["version"] = crate::MODULATION_SLOT_COLOR_SCHEMA_VERSION.into();
     assert!(crate::decode(&serde_json::to_vec(&wrong).unwrap()).is_err());
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -915,7 +901,6 @@ fn macro_four_schema_preserves_values_outputs_and_prior_reader_consent() {
         serde_json::from_slice(&crate::encode(current).unwrap()).unwrap();
     wrong["version"] = crate::BUTTON_MODULATOR_SCHEMA_VERSION.into();
     assert!(crate::decode(&serde_json::to_vec(&wrong).unwrap()).is_err());
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -990,7 +975,6 @@ fn loaded_sampler_bank_migrates_opaque_inventory_and_saves_with_its_new_reader_f
     let mut missing_bank: serde_json::Value = serde_json::from_slice(HISTORICAL).unwrap();
     missing_bank["version"] = crate::SAMPLER_MODULATION_SCHEMA_VERSION.into();
     assert!(crate::decode(&serde_json::to_vec(&missing_bank).unwrap()).is_err());
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -1044,7 +1028,6 @@ fn operator_bank_reopens_an_opaque_prior_inventory_and_preserves_its_reader_upgr
     crate::save_new(&new_path, &opened).unwrap();
     assert_eq!(crate::load(&new_path).unwrap(), opened);
     assert_eq!(std::fs::read(&old_path).unwrap(), old_bytes);
-    std::fs::remove_dir_all(root).unwrap();
 
     let mut spurious = old_document;
     spurious["version"] = crate::OPERATOR_MODULATION_SCHEMA_VERSION.into();
@@ -1121,7 +1104,6 @@ fn math_schema_preserves_two_named_inputs_and_requires_reader_upgrade() {
         serde_json::from_slice(&crate::encode(project).unwrap()).unwrap();
     wrong["version"] = crate::MODULATION_SLOT_COLOR_SCHEMA_VERSION.into();
     assert!(crate::decode(&serde_json::to_vec(&wrong).unwrap()).is_err());
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -1180,7 +1162,6 @@ fn buttons_reader_floor_round_trips_two_switches_and_distinct_outputs() {
         serde_json::from_slice(&crate::encode(project).unwrap()).unwrap();
     wrong["version"] = crate::MATH_MODULATOR_SCHEMA_VERSION.into();
     assert!(crate::decode(&serde_json::to_vec(&wrong).unwrap()).is_err());
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -1255,7 +1236,6 @@ fn mix_reader_floor_keeps_previous_buttons_and_three_input_assignments() {
         serde_json::from_slice(&crate::encode(project).unwrap()).unwrap();
     wrong["version"] = crate::BUTTONS_MODULATOR_SCHEMA_VERSION.into();
     assert!(crate::decode(&serde_json::to_vec(&wrong).unwrap()).is_err());
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -1394,7 +1374,6 @@ fn note_event_reader_floors_preserve_settings_and_instrument_routes() {
         prior_token = next_token;
         prior_schema = schema;
     }
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -1443,5 +1422,4 @@ fn vst3_raw_zero_modulation_route_survives_save_and_reopen() {
     let reopened = crate::load(&path).unwrap();
     assert_eq!(reopened.snapshot(), editor.project().snapshot());
     assert_eq!(reopened.device(device).unwrap().modulation(), &expected);
-    std::fs::remove_dir_all(dir).unwrap();
 }

@@ -286,9 +286,7 @@ mod tests {
             })
             .unwrap();
         assert_eq!(editor.project().main_devices()[0].id(), vst3);
-        let directory =
-            std::env::temp_dir().join(format!("hex-vst3-automation-{}", std::process::id()));
-        std::fs::create_dir(&directory).unwrap();
+        let directory = crate::test_temp::TempDir::new("hex-vst3-automation");
         for (index, mode) in [SampleRateMode::Fixed, SampleRateMode::FollowInterface]
             .into_iter()
             .enumerate()
@@ -304,7 +302,7 @@ mod tests {
             assert_eq!(reopened, project);
             assert!(!token.requires_format_upgrade());
         }
-        std::fs::remove_dir_all(directory).unwrap();
+        drop(directory);
         let value = encode(editor.project()).unwrap();
         let decode_mutation = |mutate: fn(&mut Value)| {
             let mut value = value.clone();

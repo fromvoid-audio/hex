@@ -2,10 +2,7 @@ use hex_lattice_contract::{DeviceTypeId, NativeDeviceState};
 use hex_project::{Command, Created, Editor, ImportProvenance, Project};
 use hex_storage::{StorageError, decode, encode, encode_schema20, load};
 use serde_json::{Value, json};
-use std::{
-    fs,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::fs;
 
 fn fixture() -> Project {
     let mut snapshot = Project::new(48_000).unwrap().snapshot();
@@ -70,12 +67,7 @@ fn valid_feed_decode_load_and_save_preserve_canonical_state_and_input() {
         serde_json::from_slice::<Value>(&encode(&decoded).unwrap()).unwrap()["version"],
         hex_storage::CURRENT_SCHEMA_VERSION
     );
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("hex-feed-{}-{stamp}", std::process::id()));
-    fs::create_dir(&dir).unwrap();
+    let dir = crate::common::TempDir::new("hex-feed");
     let path = dir.join("candidate.hex");
     fs::write(&path, &bytes).unwrap();
     assert_eq!(load(&path).unwrap(), decoded);
@@ -84,7 +76,6 @@ fn valid_feed_decode_load_and_save_preserve_canonical_state_and_input() {
     hex_storage::save_new(&saved, &decoded).unwrap();
     assert_eq!(load(&saved).unwrap(), decoded);
     assert_eq!(fs::read(&path).unwrap(), bytes);
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

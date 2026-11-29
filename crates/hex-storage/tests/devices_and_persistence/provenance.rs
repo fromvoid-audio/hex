@@ -2,10 +2,7 @@
 use hex_project::{Command, Created, Editor, ImportProvenance, MAX_IMPORT_DOCUMENT_BYTES, Project};
 use hex_storage::{LEGACY_READER_DOCUMENT_BYTES, decode, encode, load, save_new};
 use serde_json::{Value, json};
-use std::{
-    fs,
-    time::{SystemTime, UNIX_EPOCH},
-};
+use std::fs;
 
 fn evidence(bytes: Vec<u8>) -> ImportProvenance {
     ImportProvenance::new("external-project", 1, 1, bytes).unwrap()
@@ -32,12 +29,7 @@ fn exact_original_bytes_survive_edits_history_and_save_reopen() {
     assert!(!format!("{edited:?}").contains("Private/Path"));
     let snapshot = edited.snapshot();
     assert_eq!(Project::from_snapshot(snapshot).unwrap(), edited);
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("hex-provenance-{}-{stamp}", std::process::id()));
-    fs::create_dir(&dir).unwrap();
+    let dir = crate::common::TempDir::new("hex-provenance");
     let path = dir.join("saved.hex");
     save_new(&path, &edited).unwrap();
     let saved = fs::read(&path).unwrap();
@@ -46,7 +38,6 @@ fn exact_original_bytes_survive_edits_history_and_save_reopen() {
     assert_eq!(reopened.import_provenance().unwrap().original_bytes(), raw);
     assert!(save_new(&path, &original).is_err());
     assert_eq!(fs::read(&path).unwrap(), saved);
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -154,12 +145,7 @@ fn large_documents_save_replace_recover_and_checkpoint_without_truncation() {
         })
         .unwrap();
     let large = editor.project();
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let dir = std::env::temp_dir().join(format!("hex-large-{}-{stamp}", std::process::id()));
-    fs::create_dir(&dir).unwrap();
+    let dir = crate::common::TempDir::new("hex-large");
     let path = dir.join("large.hex");
     let small = Project::new(48_000).unwrap();
     save_new(&path, &small).unwrap();
@@ -220,5 +206,4 @@ fn large_documents_save_replace_recover_and_checkpoint_without_truncation() {
         unavailable
     );
     assert_eq!(load_journal(&slot).unwrap(), *large);
-    fs::remove_dir_all(dir).unwrap();
 }

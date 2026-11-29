@@ -290,15 +290,7 @@ fn historical_30_to_33_refuse_missing_unknown_duplicate_mixed_or_partial_data() 
 
 #[test]
 fn historical_open_is_no_write_and_save_as_preserves_source_bytes() {
-    let dir = std::env::temp_dir().join(format!(
-        "hex-earlier-migrations-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = crate::common::TempDir::new("hex-earlier-migrations");
     for (i, fixture) in FIXTURES.into_iter().chain(EXPLICIT_MIDI).enumerate() {
         let path = dir.join(format!("original-{i}.hex"));
         let copy = dir.join(format!("upgraded-{i}.hex"));
@@ -317,7 +309,6 @@ fn historical_open_is_no_write_and_save_as_preserves_source_bytes() {
         std::fs::read_dir(&dir).unwrap().count(),
         (FIXTURES.len() + EXPLICIT_MIDI.len()) * 2
     );
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

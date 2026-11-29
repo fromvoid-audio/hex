@@ -164,14 +164,12 @@ mod tests {
             let project = fixture(edited, 250);
             let bytes = crate::encode(&project).unwrap();
             assert_eq!(crate::decode(&bytes).unwrap(), project);
-            let directory =
-                std::env::temp_dir().join(format!("hex-fade38-{}-{edited}", std::process::id()));
-            std::fs::create_dir(&directory).unwrap();
+            let directory = crate::test_temp::TempDir::new(&format!("hex-fade38-{edited}"));
             let path = directory.join("curved.hex");
             crate::save_new(&path, &project).unwrap();
             assert_eq!(crate::load(&path).unwrap(), project);
             assert_eq!(std::fs::read(&path).unwrap(), bytes);
-            std::fs::remove_dir_all(directory).unwrap();
+            drop(directory);
             let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
             // The edited fixture's pitch renders with the v2 warp resampler.
             let version = if edited {

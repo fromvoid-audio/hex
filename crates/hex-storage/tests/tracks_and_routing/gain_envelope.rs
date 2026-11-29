@@ -84,19 +84,10 @@ fn schema21_roundtrip_retains_every_lane_feed_send_provenance_and_opaque_payload
     assert_eq!(doc["version"], hex_storage::CURRENT_SCHEMA_VERSION);
     assert_eq!(decode(&bytes).unwrap(), p);
     assert!(encode_schema20(&p).is_err());
-    let dir = std::env::temp_dir().join(format!(
-        "hex-gain-schema-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = crate::common::TempDir::new("hex-gain-schema");
     let path = dir.join("gain.hex");
     hex_storage::save_new(&path, &p).unwrap();
     assert_eq!(hex_storage::load(&path).unwrap(), p);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 #[test]
 fn strict_new_lane_fields_order_modes_roles_limits_and_backports_refuse() {
@@ -211,19 +202,11 @@ fn schema22_epoch_only_save_history_retains_base_feeds_sends_provenance_and_opaq
     assert!(editor.undo());
     assert_eq!(editor.project(), &project);
     assert!(encode_schema20(&project).is_err());
-    let dir = std::env::temp_dir().join(format!(
-        "hex-touch-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = crate::common::TempDir::new("hex-touch");
     let path = dir.join("touch.hex");
     hex_storage::save_new(&path, &project).unwrap();
     assert_eq!(hex_storage::load(&path).unwrap(), project);
-    std::fs::remove_dir_all(dir).unwrap();
+    drop(dir);
     let p = decode(&encode(&previous).unwrap()).unwrap();
     assert_eq!(p, previous);
     assert!(p.tracks()[0].gain_lane().spans().is_empty());

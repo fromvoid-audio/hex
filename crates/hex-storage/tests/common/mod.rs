@@ -208,3 +208,101 @@ pub fn remove_audio_cycles(value: &mut Value) {
         "historical comparison cannot discard audio cycles"
     );
 }
+
+fn process_epoch_nanos() -> u128 {
+    static START: std::sync::OnceLock<u128> = std::sync::OnceLock::new();
+    *START.get_or_init(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    })
+}
+
+/// Return a process- and call-unique path under `std::env::temp_dir()` without
+/// creating anything on disk.
+pub fn unique_temp_path(tag: &str) -> std::path::PathBuf {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let seq = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    std::env::temp_dir().join(format!(
+        "{tag}-{}-{}-{seq}",
+        std::process::id(),
+        process_epoch_nanos(),
+    ))
+}
+
+/// Owned temporary directory that removes itself recursively on drop.
+pub struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    /// Create a fresh, unique temporary directory under `std::env::temp_dir()`.
+    pub fn new(tag: &str) -> Self {
+        let path = unique_temp_path(tag);
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for TempDir {
+    type Target = std::path::Path;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for TempDir {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Owned temporary file path that removes itself on drop if it exists.
+pub struct TempFile(std::path::PathBuf);
+
+impl TempFile {
+    /// Reserve a unique temporary file path (without creating it yet) that will
+    /// be deleted when the guard drops.
+    pub fn new(tag: &str, extension: &str) -> Self {
+        let mut name = unique_temp_path(tag).into_os_string();
+        if !extension.is_empty() {
+            name.push(".");
+            name.push(extension);
+        }
+        Self(std::path::PathBuf::from(name))
+    }
+
+    pub fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl std::ops::Deref for TempFile {
+    type Target = std::path::Path;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<std::path::Path> for TempFile {
+    fn as_ref(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TempFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}

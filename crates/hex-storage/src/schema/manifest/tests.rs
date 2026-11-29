@@ -435,9 +435,7 @@ fn schema126_rejects_unknown_unsorted_duplicate_mismatched_capabilities_and_unkn
 
 #[test]
 fn overwrite_consent_tracks_schema126_upgrade_and_preserves_original_bytes() {
-    let dir = std::env::temp_dir().join(format!("hex-schema126-consent-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_temp::TempDir::new("hex-schema126-consent");
 
     // Start with a historical schema 114 (single post-112 feature) file on disk
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
@@ -486,7 +484,6 @@ fn overwrite_consent_tracks_schema126_upgrade_and_preserves_original_bytes() {
 
     // Original file remains byte-for-byte untouched
     assert_eq!(std::fs::read(&path).unwrap(), original_bytes);
-    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
@@ -1058,8 +1055,7 @@ fn schema_131_round_trips_linked_scene_placements_migrates_legacy_and_refuses_do
     );
 
     // Overwriting historical file requires explicit schema-upgrade consent; original bytes stay untouched.
-    let dir = std::env::temp_dir().join(format!("hex-schema131-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_temp::TempDir::new("hex-schema131");
     let old_path = dir.join("legacy.hex");
     std::fs::write(&old_path, &historical_bytes).unwrap();
     let (loaded_old, old_token) = crate::load_with_token(&old_path).unwrap();
@@ -1067,7 +1063,7 @@ fn schema_131_round_trips_linked_scene_placements_migrates_legacy_and_refuses_do
     assert!(old_token.requires_schema_upgrade_for(project));
     assert!(old_token.requires_save_confirmation(project).unwrap());
     assert_eq!(std::fs::read(&old_path).unwrap(), historical_bytes);
-    let _ = std::fs::remove_dir_all(&dir);
+    drop(dir);
 
     // Schema 130 must refuse schema 131 capability / linked_scene_id payloads cleanly.
     let mut downgraded = json.clone();

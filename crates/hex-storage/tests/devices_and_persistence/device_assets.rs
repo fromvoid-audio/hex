@@ -273,15 +273,7 @@ fn relabelled_current30_envelopes_refuse_without_rewriting_user_files() {
         .unwrap();
     let source: serde_json::Value =
         serde_json::from_slice(&hex_storage::encode(editor.project()).unwrap()).unwrap();
-    let directory = std::env::temp_dir().join(format!(
-        "hex-alpha-format-refusal-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::common::TempDir::new("hex-alpha-format-refusal");
     let path = directory.join("user-project.hex");
     for (tuning, assets) in [(true, true), (true, false), (false, true), (false, false)] {
         let mut value = source.clone();
@@ -304,6 +296,4 @@ fn relabelled_current30_envelopes_refuse_without_rewriting_user_files() {
             "no conversion/recovery sidecar is written by refusal"
         );
     }
-    std::fs::remove_file(path).unwrap();
-    std::fs::remove_dir(directory).unwrap();
 }
