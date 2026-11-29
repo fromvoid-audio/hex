@@ -1,0 +1,658 @@
+use super::archive::decode_sha256_hex;
+use super::*;
+use hex_lattice_contract::package_abi::{
+    CAP_AUDIO_EFFECT, CAP_PARAMETER_EVENTS, CAP_ZERO_LATENCY, DEVICE_KIND_AUDIO_EFFECT,
+    PACKAGE_ABI_VERSION_V1, PackageIdentityEnvelope,
+};
+use hex_lattice_contract::{DeviceTypeId, NativeDeviceState};
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+
+static SEQ: AtomicU64 = AtomicU64::new(0);
+
+struct TempLib(PathBuf);
+impl TempLib {
+    fn new(tag: &str) -> Self {
+        let p = std::env::temp_dir().join(format!(
+            "hex-devpkg-{tag}-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir_all(&p).unwrap();
+        Self(p)
+    }
+}
+impl Drop for TempLib {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn dummy_native_slice(salt: u8) -> Vec<u8> {
+    let mut bytes = match std::env::consts::OS {
+        "macos" => vec![0xCF, 0xFA, 0xED, 0xFE],
+        "linux" => vec![0x7F, b'E', b'L', b'F'],
+        "windows" => vec![b'M', b'Z', 0x90, 0x00],
+        _ => vec![0xCF, 0xFA, 0xED, 0xFE],
+    };
+    bytes.extend_from_slice(&[salt; 60]);
+    bytes
+}
+
+fn test_policy() -> (AdmissionPolicy, String) {
+    let auth = sha256_hex(b"reviewed-test-fixture-token-v1");
+    let mut policy = AdmissionPolicy::host_default();
+    policy.allow_reviewed_test("hex.factory", auth.clone());
+    (policy, auth)
+}
+
+fn make_valid_archive(
+    publisher: &str,
+    type_id: &str,
+    version: (u16, u16, u16),
+    salt: u8,
+    auth_sha256: &str,
+) -> Vec<u8> {
+    let native = dummy_native_slice(salt);
+    let ui = br#"{"controls":["gain","balance"]}"#;
+    let mut digests = BTreeMap::new();
+    digests.insert("bin/device.dylib".to_owned(), sha256_hex(&native));
+    digests.insert("ui/panel.json".to_owned(), sha256_hex(ui));
+    let manifest = PackageManifest {
+        schema_version: 1,
+        publisher_id: publisher.to_owned(),
+        type_id: type_id.to_owned(),
+        display_name: "utility".to_owned(),
+        package_major: version.0,
+        package_minor: version.1,
+        package_patch: version.2,
+        state_version: 1,
+        abi_version: PACKAGE_ABI_VERSION_V1,
+        ui_version: 1,
+        device_kind: DEVICE_KIND_AUDIO_EFFECT,
+        capabilities: CAP_AUDIO_EFFECT | CAP_PARAMETER_EVENTS | CAP_ZERO_LATENCY,
+        target_os: std::env::consts::OS.to_owned(),
+        target_arch: std::env::consts::ARCH.to_owned(),
+        min_os_version: "14.0".to_owned(),
+        native_module_path: "bin/device.dylib".to_owned(),
+        ui_schema_path: Some("ui/panel.json".to_owned()),
+        presets: Vec::new(),
+        assets: Vec::new(),
+        native_dependencies: Vec::new(),
+        content_digests: digests,
+        provenance: PackageProvenance::ReviewedDevelopmentTest {
+            authorization_sha256: auth_sha256.to_owned(),
+            reviewer_note: "offline test fixture".to_owned(),
+        },
+    };
+    encode_hexdevice_archive(
+        &manifest,
+        &[
+            (
+                "bin/device.dylib",
+                ArchiveEntryKind::RegularFile,
+                ArchiveCompression::Stored,
+                native.len(),
+                &native,
+            ),
+            (
+                "ui/panel.json",
+                ArchiveEntryKind::RegularFile,
+                ArchiveCompression::Stored,
+                ui.len(),
+                ui,
+            ),
+        ],
+    )
+    .unwrap()
+}
+
+#[test]
+fn install_restart_idempotency_conflict_and_publisher_takeover() {
+    let tmp = TempLib::new("lifecycle");
+    let (mut policy, auth) = test_policy();
+    let other_auth = sha256_hex(b"other-publisher-token");
+    policy.allow_reviewed_test("evil.publisher", other_auth.clone());
+
+    let catalog = DevicePackageCatalog::open_and_recover(&tmp.0).unwrap();
+    let pkg = make_valid_archive("hex.factory", "hex.pkg.utility", (1, 0, 0), 7, &auth);
+
+    // First install succeeds.
+    let installed = match catalog.install_bytes(&pkg, &policy, None).unwrap() {
+        InstallOutcome::Installed(rec) => rec,
+        other => panic!("expected Installed, got {other:?}"),
+    };
+    assert_eq!(installed.type_id, "hex.pkg.utility");
+    assert!(
+        tmp.0
+            .join(&installed.generation_rel_dir)
+            .join("bin/device.dylib")
+            .is_file()
+    );
+
+    // Restart catalog finds exact package.
+    let reopened = DevicePackageCatalog::open_and_recover(&tmp.0).unwrap();
+    let found = reopened
+        .find_exact("hex.pkg.utility", (1, 0, 0))
+        .unwrap()
+        .expect("persisted across restart");
+    assert_eq!(found.package_sha256, installed.package_sha256);
+
+    // Same hash reinstall is idempotent.
+    let second = reopened.install_bytes(&pkg, &policy, None).unwrap();
+    assert_eq!(second, InstallOutcome::AlreadyInstalled(found));
+
+    // Same ID & version with different hash refuses without harming prior install.
+    let mutated = make_valid_archive("hex.factory", "hex.pkg.utility", (1, 0, 0), 9, &auth);
+    assert!(matches!(
+        reopened.install_bytes(&mutated, &policy, None),
+        Err(PackageInstallError::VersionHashConflict { .. })
+    ));
+
+    // Different publisher attempting takeover of same type_id refuses.
+    let takeover = make_valid_archive(
+        "evil.publisher",
+        "hex.pkg.utility",
+        (2, 0, 0),
+        11,
+        &other_auth,
+    );
+    assert!(matches!(
+        reopened.install_bytes(&takeover, &policy, None),
+        Err(PackageInstallError::PublisherTakeover { .. })
+    ));
+}
+
+#[test]
+fn rejects_traversal_symlinks_apfs_collisions_bombs_bad_exec_and_untrusted() {
+    let tmp = TempLib::new("rejections");
+    let (policy, auth) = test_policy();
+    let catalog = DevicePackageCatalog::open_and_recover(&tmp.0).unwrap();
+    let native = dummy_native_slice(1);
+
+    // Untrusted provenance (strict default policy rejects dev/test fixture).
+    let valid_pkg = make_valid_archive("hex.factory", "hex.pkg.utility", (1, 0, 0), 1, &auth);
+    assert!(matches!(
+        catalog.install_bytes(&valid_pkg, &AdmissionPolicy::host_default(), None),
+        Err(PackageInstallError::UntrustedProvenance(_))
+    ));
+
+    // Path traversal rejected.
+    let mut digests = BTreeMap::new();
+    digests.insert("../escape.dylib".to_owned(), sha256_hex(&native));
+    let mut base_manifest = PackageManifest {
+        schema_version: 1,
+        publisher_id: "hex.factory".to_owned(),
+        type_id: "hex.pkg.bad".to_owned(),
+        display_name: "bad".to_owned(),
+        package_major: 1,
+        package_minor: 0,
+        package_patch: 0,
+        state_version: 1,
+        abi_version: PACKAGE_ABI_VERSION_V1,
+        ui_version: 1,
+        device_kind: DEVICE_KIND_AUDIO_EFFECT,
+        capabilities: CAP_AUDIO_EFFECT,
+        target_os: std::env::consts::OS.to_owned(),
+        target_arch: std::env::consts::ARCH.to_owned(),
+        min_os_version: "14.0".to_owned(),
+        native_module_path: "../escape.dylib".to_owned(),
+        ui_schema_path: None,
+        presets: Vec::new(),
+        assets: Vec::new(),
+        native_dependencies: Vec::new(),
+        content_digests: digests,
+        provenance: PackageProvenance::ReviewedDevelopmentTest {
+            authorization_sha256: auth.clone(),
+            reviewer_note: "test".to_owned(),
+        },
+    };
+    let traversal = encode_hexdevice_archive(
+        &base_manifest,
+        &[(
+            "../escape.dylib",
+            ArchiveEntryKind::RegularFile,
+            ArchiveCompression::Stored,
+            native.len(),
+            &native,
+        )],
+    )
+    .unwrap();
+    assert!(matches!(
+        catalog.install_bytes(&traversal, &policy, None),
+        Err(PackageInstallError::InvalidPath(_))
+    ));
+
+    // Symlink entry rejected.
+    base_manifest.native_module_path = "bin/device.dylib".to_owned();
+    base_manifest.content_digests.clear();
+    base_manifest
+        .content_digests
+        .insert("bin/device.dylib".to_owned(), sha256_hex(&native));
+    let symlink_pkg = encode_hexdevice_archive(
+        &base_manifest,
+        &[(
+            "bin/device.dylib",
+            ArchiveEntryKind::Symlink,
+            ArchiveCompression::Stored,
+            native.len(),
+            &native,
+        )],
+    )
+    .unwrap();
+    assert!(matches!(
+        catalog.install_bytes(&symlink_pkg, &policy, None),
+        Err(PackageInstallError::ForbiddenEntryKind(_))
+    ));
+
+    // APFS case/Unicode collision rejected.
+    base_manifest
+        .content_digests
+        .insert("bin/Device.dylib".to_owned(), sha256_hex(&native));
+    let case_collision = encode_hexdevice_archive(
+        &base_manifest,
+        &[
+            (
+                "bin/device.dylib",
+                ArchiveEntryKind::RegularFile,
+                ArchiveCompression::Stored,
+                native.len(),
+                &native,
+            ),
+            (
+                "bin/Device.dylib",
+                ArchiveEntryKind::RegularFile,
+                ArchiveCompression::Stored,
+                native.len(),
+                &native,
+            ),
+        ],
+    )
+    .unwrap();
+    assert!(matches!(
+        catalog.install_bytes(&case_collision, &policy, None),
+        Err(PackageInstallError::PathCollision(_))
+    ));
+
+    // Decompression bomb ratio rejected.
+    base_manifest.content_digests.clear();
+    base_manifest
+        .content_digests
+        .insert("bin/device.dylib".to_owned(), sha256_hex(&native));
+    let bomb = encode_hexdevice_archive(
+        &base_manifest,
+        &[(
+            "bin/device.dylib",
+            ArchiveEntryKind::RegularFile,
+            ArchiveCompression::Stored,
+            native.len() * 100,
+            &native,
+        )],
+    )
+    .unwrap();
+    assert!(matches!(
+        catalog.install_bytes(&bomb, &policy, None),
+        Err(PackageInstallError::DecompressionBomb(_))
+    ));
+
+    // Unsupported executable payload (shell script instead of native binary) rejected.
+    let script = b"#!/bin/sh\necho pwned\n";
+    base_manifest.content_digests.clear();
+    base_manifest
+        .content_digests
+        .insert("bin/device.dylib".to_owned(), sha256_hex(script));
+    let bad_exec = encode_hexdevice_archive(
+        &base_manifest,
+        &[(
+            "bin/device.dylib",
+            ArchiveEntryKind::RegularFile,
+            ArchiveCompression::Stored,
+            script.len(),
+            script,
+        )],
+    )
+    .unwrap();
+    assert!(matches!(
+        catalog.install_bytes(&bad_exec, &policy, None),
+        Err(PackageInstallError::UnsupportedExecutable(_))
+    ));
+}
+
+#[test]
+fn cancellation_startup_recovery_and_concurrent_installs_preserve_integrity() {
+    let tmp = TempLib::new("recovery");
+    let (policy, auth) = test_policy();
+    let catalog = Arc::new(DevicePackageCatalog::open_and_recover(&tmp.0).unwrap());
+
+    // Pre-seed an abandoned stage directory as if a previous crash occurred.
+    let abandoned = tmp.0.join("staging").join("stage-99999-deadbeef");
+    fs::create_dir_all(&abandoned).unwrap();
+    fs::write(abandoned.join("partial.bin"), b"partial").unwrap();
+    let recovered = DevicePackageCatalog::open_and_recover(&tmp.0).unwrap();
+    assert!(!abandoned.exists());
+    assert!(recovered.list().unwrap().is_empty());
+
+    // Cancelled installation exposes nothing.
+    let cancel = AtomicBool::new(true);
+    let pkg1 = make_valid_archive("hex.factory", "hex.pkg.utility", (1, 0, 0), 3, &auth);
+    assert!(matches!(
+        catalog.install_bytes(&pkg1, &policy, Some(&cancel)),
+        Err(PackageInstallError::Cancelled)
+    ));
+    assert!(catalog.list().unwrap().is_empty());
+
+    // Concurrent installations of the same package serialize cleanly: one
+    // installs and the others observe AlreadyInstalled.
+    let pkg_arc = Arc::new(pkg1);
+    let policy_arc = Arc::new(policy);
+    let mut handles = Vec::new();
+    for _ in 0..4 {
+        let c = Arc::clone(&catalog);
+        let p = Arc::clone(&pkg_arc);
+        let pol = Arc::clone(&policy_arc);
+        handles.push(std::thread::spawn(move || {
+            c.install_bytes(&p, &pol, None).unwrap()
+        }));
+    }
+    let mut installed_count = 0usize;
+    let mut already_count = 0usize;
+    for h in handles {
+        match h.join().unwrap() {
+            InstallOutcome::Installed(_) => installed_count += 1,
+            InstallOutcome::AlreadyInstalled(_) => already_count += 1,
+        }
+    }
+    assert_eq!(installed_count, 1);
+    assert_eq!(already_count, 3);
+    assert_eq!(catalog.list().unwrap().len(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn read_only_failure_preserves_prior_install_and_exposes_no_partial_entry() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = TempLib::new("readonly");
+    let (policy, auth) = test_policy();
+    let catalog = DevicePackageCatalog::open_and_recover(&tmp.0).unwrap();
+    let pkg1 = make_valid_archive("hex.factory", "hex.pkg.utility", (1, 0, 0), 1, &auth);
+    let pkg2 = make_valid_archive("hex.factory", "hex.pkg.utility", (1, 1, 0), 2, &auth);
+    assert!(matches!(
+        catalog.install_bytes(&pkg1, &policy, None).unwrap(),
+        InstallOutcome::Installed(_)
+    ));
+
+    // Make staging read-only to simulate a filesystem write failure mid-install.
+    let staging = tmp.0.join("staging");
+    fs::set_permissions(&staging, fs::Permissions::from_mode(0o555)).unwrap();
+    let res = catalog.install_bytes(&pkg2, &policy, None);
+    fs::set_permissions(&staging, fs::Permissions::from_mode(0o755)).unwrap();
+
+    assert!(matches!(res, Err(PackageInstallError::Io(_))));
+    let listed = catalog.list().unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].package_minor, 0);
+}
+
+#[test]
+fn exact_version_pinning_save_reopen_undo_quarantine_reinstall_and_rebind() {
+    use hex_project::{Command, Editor, Project};
+
+    let tmp = TempLib::new("pinning");
+    let (policy, auth) = test_policy();
+    let lib_a = tmp.0.join("lib_a");
+    let lib_b = tmp.0.join("lib_b");
+    let cat_a = DevicePackageCatalog::open_and_recover(&lib_a).unwrap();
+    let cat_b = DevicePackageCatalog::open_and_recover(&lib_b).unwrap();
+
+    let pkg_v1 = make_valid_archive("hex.factory", "hex.pkg.utility", (1, 0, 0), 10, &auth);
+    let pkg_v1_1 = make_valid_archive("hex.factory", "hex.pkg.utility", (1, 1, 0), 20, &auth);
+
+    let rec_v1 = match cat_a.install_bytes(&pkg_v1, &policy, None).unwrap() {
+        InstallOutcome::Installed(r) => r,
+        other => panic!("expected Installed, got {other:?}"),
+    };
+    let rec_v1_1 = match cat_a.install_bytes(&pkg_v1_1, &policy, None).unwrap() {
+        InstallOutcome::Installed(r) => r,
+        other => panic!("expected Installed, got {other:?}"),
+    };
+
+    // Construct pinned NativeDeviceState for v1.0.0 with custom opaque payload bytes.
+    let env_v1 = PackageIdentityEnvelope {
+        publisher_id: rec_v1.publisher_id.clone(),
+        type_id: rec_v1.type_id.clone(),
+        package_major: 1,
+        package_minor: 0,
+        package_patch: 0,
+        state_version: 1,
+        abi_version: PACKAGE_ABI_VERSION_V1,
+        ui_version: 1,
+        package_sha256: decode_sha256_hex(&rec_v1.package_sha256).unwrap(),
+    };
+    let raw_payload = b"opaque-authored-device-state-bytes";
+    let state_v1 = NativeDeviceState::new(
+        DeviceTypeId::new("hex.pkg.utility").unwrap(),
+        1,
+        env_v1.encode_with_raw_state(raw_payload).unwrap(),
+    )
+    .unwrap();
+
+    // Insert TWO copied instances into a real Project -> distinct DeviceIds, identical pinned envelope.
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    editor
+        .execute(Command::InsertMainDevice {
+            before: None,
+            state: state_v1.clone(),
+        })
+        .unwrap();
+    editor
+        .execute(Command::InsertMainDevice {
+            before: None,
+            state: state_v1.clone(),
+        })
+        .unwrap();
+    let dev_a = editor.project().main_devices()[0].id();
+    let dev_b = editor.project().main_devices()[1].id();
+    assert_ne!(dev_a, dev_b);
+
+    // Save and reopen via canonical hex-storage without evaluating any untrusted module codec.
+    let proj_path = tmp.0.join("pinned.hex");
+    crate::save_new(&proj_path, editor.project()).unwrap();
+    let reopened = crate::load(&proj_path).unwrap();
+    let reopened_state = reopened.device(dev_a).unwrap().state().clone();
+    assert_eq!(reopened_state, state_v1);
+
+    // 1. Exact resolution succeeds when v1.0.0 is installed.
+    assert_eq!(
+        cat_a.resolve_exact_state(&reopened_state).unwrap(),
+        PackageResolution::Available(Box::new(rec_v1.clone()))
+    );
+
+    // 2. Missing package in empty catalog preserves opaque state and reports Missing.
+    assert!(matches!(
+        cat_b.resolve_exact_state(&reopened_state).unwrap(),
+        PackageResolution::Unavailable(UnavailablePackageReason::Missing { .. })
+    ));
+
+    // 3. Installing ONLY v1.1.0 in lib_b must NOT silently substitute for pinned v1.0.0!
+    let _ = cat_b.install_bytes(&pkg_v1_1, &policy, None).unwrap();
+    assert!(matches!(
+        cat_b.resolve_exact_state(&reopened_state).unwrap(),
+        PackageResolution::Unavailable(UnavailablePackageReason::VersionAbsent {
+            ref installed_versions,
+            ..
+        }) if installed_versions == &vec![(1, 1, 0)]
+    ));
+
+    // 4. Reinstalling the exact original v1.0.0 package restores Available without mutating project!
+    let _ = cat_b.install_bytes(&pkg_v1, &policy, None).unwrap();
+    assert_eq!(
+        cat_b.resolve_exact_state(&reopened_state).unwrap(),
+        PackageResolution::Available(Box::new(rec_v1.clone()))
+    );
+
+    // 5. Quarantining v1.0.0 reports Quarantined while keeping opaque bytes intact.
+    assert!(
+        cat_a
+            .set_quarantined("hex.pkg.utility", (1, 0, 0), true)
+            .unwrap()
+    );
+    assert!(matches!(
+        cat_a.resolve_exact_state(&reopened_state).unwrap(),
+        PackageResolution::Unavailable(UnavailablePackageReason::Quarantined { .. })
+    ));
+    assert!(
+        cat_a
+            .set_quarantined("hex.pkg.utility", (1, 0, 0), false)
+            .unwrap()
+    );
+
+    // 6. Explicit compatible upgrade rebind to v1.1.0 + Undo/Redo preserves opaque payload!
+    let upgraded = cat_a
+        .rebind_compatible_state(&reopened_state, &rec_v1_1, false)
+        .unwrap();
+    let (upgraded_env, upgraded_raw) =
+        PackageIdentityEnvelope::decode_with_raw_state(upgraded.payload()).unwrap();
+    assert_eq!(upgraded_env.package_minor, 1);
+    assert_eq!(upgraded_raw, raw_payload);
+    assert_eq!(
+        cat_a.resolve_exact_state(&upgraded).unwrap(),
+        PackageResolution::Available(Box::new(rec_v1_1.clone()))
+    );
+
+    // Unrequested downgrade back to v1.0.0 is refused unless allow_downgrade=true.
+    assert!(matches!(
+        cat_a.rebind_compatible_state(&upgraded, &rec_v1, false),
+        Err(PackageInstallError::InvalidManifest(_))
+    ));
+
+    // Apply upgrade in Editor, then Undo restores exact v1.0.0 pin and Redo restores v1.1.0.
+    editor
+        .execute(Command::ReplaceDeviceState {
+            device: dev_a,
+            state: upgraded.clone(),
+        })
+        .unwrap();
+    assert_eq!(editor.project().device(dev_a).unwrap().state(), &upgraded);
+    assert!(editor.undo());
+    assert_eq!(editor.project().device(dev_a).unwrap().state(), &state_v1);
+    assert!(editor.redo());
+    assert_eq!(editor.project().device(dev_a).unwrap().state(), &upgraded);
+    // Second copied instance remained pinned to v1.0.0 throughout!
+    assert_eq!(editor.project().device(dev_b).unwrap().state(), &state_v1);
+}
+
+#[test]
+fn immutable_generation_update_uninstall_quiescence_and_tamper_quarantine() {
+    let tmp = TempLib::new("update_uninstall");
+    let (policy, auth) = test_policy();
+    let catalog = DevicePackageCatalog::open_and_recover(&tmp.0).unwrap();
+
+    let pkg_v1 = make_valid_archive("hex.factory", "hex.pkg.utility", (1, 0, 0), 1, &auth);
+    let pkg_v1_conflict =
+        make_valid_archive("hex.factory", "hex.pkg.utility", (1, 0, 0), 99, &auth);
+    let pkg_v2 = make_valid_archive("hex.factory", "hex.pkg.utility", (2, 0, 0), 2, &auth);
+
+    // Install v1 as User origin and pin it as default.
+    let rec_v1 = match catalog
+        .install_bytes_with_origin(&pkg_v1, PackageOrigin::User, None, &policy, None)
+        .unwrap()
+    {
+        InstallOutcome::Installed(r) => r,
+        other => panic!("expected Installed, got {other:?}"),
+    };
+    assert_eq!(rec_v1.origin, PackageOrigin::User);
+    catalog
+        .select_default_generation("hex.pkg.utility", (1, 0, 0), false)
+        .unwrap();
+
+    // Factory update with conflicting same version refuses and never overwrites user content.
+    assert!(matches!(
+        catalog.install_bytes_with_origin(
+            &pkg_v1_conflict,
+            PackageOrigin::Factory,
+            None,
+            &policy,
+            None
+        ),
+        Err(PackageInstallError::VersionHashConflict { .. })
+    ));
+
+    // Factory update v2 installs alongside v1; user-pinned default remains v1!
+    let rec_v2 = match catalog
+        .install_bytes_with_origin(&pkg_v2, PackageOrigin::Factory, None, &policy, None)
+        .unwrap()
+    {
+        InstallOutcome::Installed(r) => r,
+        other => panic!("expected Installed, got {other:?}"),
+    };
+    assert_eq!(rec_v2.origin, PackageOrigin::Factory);
+    assert_eq!(
+        catalog
+            .default_generation_for("hex.pkg.utility")
+            .unwrap()
+            .unwrap()
+            .package_major,
+        1
+    );
+
+    // Explicit upgrade of default to v2 succeeds; unrequested downgrade back to v1 refuses.
+    catalog
+        .select_default_generation("hex.pkg.utility", (2, 0, 0), false)
+        .unwrap();
+    assert!(matches!(
+        catalog.select_default_generation("hex.pkg.utility", (1, 0, 0), false),
+        Err(PackageInstallError::InvalidManifest(_))
+    ));
+    // Explicit revert with allow_downgrade=true succeeds.
+    catalog
+        .select_default_generation("hex.pkg.utility", (1, 0, 0), true)
+        .unwrap();
+
+    // Uninstall v1 while live playback/export still holds a reference to v1:
+    // hides from list_discoverable, keeps files on disk, and reclaim refuses until quiescent!
+    assert!(
+        catalog
+            .request_uninstall("hex.pkg.utility", (1, 0, 0))
+            .unwrap()
+    );
+    let discoverable = catalog.list_discoverable().unwrap();
+    assert_eq!(discoverable.len(), 1);
+    assert_eq!(discoverable[0].package_major, 2);
+    let v1_dir = tmp.0.join(&rec_v1.generation_rel_dir);
+    assert!(v1_dir.is_dir());
+
+    // Still in use -> 0 reclaimed, directory preserved on disk.
+    let reclaimed_busy = catalog
+        .reclaim_pending_removals(|r| r.package_sha256 == rec_v1.package_sha256)
+        .unwrap();
+    assert_eq!(reclaimed_busy, 0);
+    assert!(v1_dir.is_dir());
+
+    // Last owner releases -> reclaim deletes v1 cleanly on control.
+    let reclaimed_idle = catalog.reclaim_pending_removals(|_| false).unwrap();
+    assert_eq!(reclaimed_idle, 1);
+    assert!(!v1_dir.exists());
+
+    // Tampering with v2's on-disk dylib triggers automatic quarantine on integrity verification.
+    let v2_dylib = tmp
+        .0
+        .join(&rec_v2.generation_rel_dir)
+        .join(&rec_v2.native_module_rel_path);
+    fs::write(&v2_dylib, b"tampered-bytes").unwrap();
+    assert!(matches!(
+        catalog.verify_generation_integrity("hex.pkg.utility", (2, 0, 0)),
+        Err(PackageInstallError::DigestMismatch(_))
+    ));
+    assert!(catalog.list_discoverable().unwrap().is_empty());
+    assert!(
+        catalog
+            .find_exact("hex.pkg.utility", (2, 0, 0))
+            .unwrap()
+            .unwrap()
+            .quarantined
+    );
+}
