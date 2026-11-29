@@ -443,7 +443,7 @@ impl CanonicalBasesCapture {
                             input_channels,
                             facts,
                         )?;
-                        if sibling != self.prepared {
+                        if !compatible(self.prepared, sibling, self.original) {
                             return Err("native canonical base processing metadata differs");
                         }
                         if self.selection.parameters().1.is_empty() {
@@ -644,14 +644,22 @@ impl CanonicalBasesCapture {
     }
 }
 
+/// Scratch siblings verify state restorability and read authored bases/steps;
+/// `CapturedCanonicalBases` retains the live instance's `original` prepared
+/// profile for graph compensation. Require identical binding validity, quantum,
+/// bridge latency, and effect/instrument profile, while tolerating dynamic
+/// `algorithmic_latency_frames` and `output_tail` differences (for example,
+/// plugins whose cold/restored `getLatencySamples()` or `getTailSamples()`
+/// differs from a reactivated live instance).
 fn compatible(
     original: PreparedForeignProcessor,
     sibling: PreparedForeignProcessor,
     binding: Binding,
 ) -> bool {
-    sibling
-        .with_binding(binding)
-        .is_ok_and(|sibling| sibling == original)
+    sibling.with_binding(binding).is_ok_and(|sibling| {
+        sibling.binding() == original.binding()
+            && renewal_preserves_state_authority(original, sibling)
+    })
 }
 
 fn prepared_from_quiescent_facts(
@@ -758,15 +766,16 @@ mod tests {
         assert!(copy_values(&[0; 65], std::iter::repeat((0, 0.5))).is_err());
     }
     #[test]
-    fn only_the_private_binding_difference_is_ignored_in_processing_compatibility() {
+    fn processing_compatibility_requires_matching_profile_and_allows_dynamic_latency_or_tail() {
         let binding = Binding {
             root: 1,
             instance: 2,
             graph: 3,
             epoch: 4,
         };
-        let original = PreparedForeignProcessor::new(8, 0, 16)
+        let original = PreparedForeignProcessor::new(512, 20, 1024)
             .unwrap()
+            .with_instrument_profile()
             .with_binding(binding)
             .unwrap();
         let sibling = original
@@ -776,15 +785,51 @@ mod tests {
             })
             .unwrap();
         assert!(compatible(original, sibling, binding));
+
+        // Dynamic algorithmic latency (e.g. live reactivated 20 vs restored 16)
+        // and dynamic output tail remain compatible on scratch siblings because
+        // CapturedCanonicalBases preserves the live instance's `original`.
+        for dynamic in [
+            PreparedForeignProcessor::new(512, 16, 1024)
+                .unwrap()
+                .with_instrument_profile(),
+            PreparedForeignProcessor::new(512, 0, 1024)
+                .unwrap()
+                .with_instrument_profile(),
+            sibling.with_output_tail(hex_lattice::OutputTail::Finite {
+                max_tail_frames: 2048,
+            }),
+            sibling.with_output_tail(hex_lattice::OutputTail::Unbounded),
+        ] {
+            assert!(compatible(original, dynamic, binding));
+        }
+
+        // Structural profile, quantum, bridge latency, and binding mismatches
+        // must still be rejected.
         for different in [
-            PreparedForeignProcessor::new(16, 0, 16).unwrap(),
-            PreparedForeignProcessor::new(8, 1, 16).unwrap(),
-            PreparedForeignProcessor::new(8, 0, 8).unwrap(),
-            sibling.with_instrument_profile(),
-            sibling.with_output_tail(hex_lattice::OutputTail::Finite { max_tail_frames: 1 }),
+            PreparedForeignProcessor::new(256, 20, 1024)
+                .unwrap()
+                .with_instrument_profile(),
+            PreparedForeignProcessor::new(512, 20, 512)
+                .unwrap()
+                .with_instrument_profile(),
+            PreparedForeignProcessor::new(512, 20, 1024).unwrap(),
         ] {
             assert!(!compatible(original, different, binding));
         }
+        assert!(!compatible(
+            original,
+            sibling,
+            Binding {
+                instance: 99,
+                ..binding
+            }
+        ));
+        assert!(!compatible(
+            original,
+            sibling,
+            Binding { root: 0, ..binding }
+        ));
     }
 
     #[test]
@@ -904,6 +949,15 @@ mod tests {
             prepared_from_quiescent_facts(binding, 64, 0, facts).unwrap(),
             expected_instrument
         );
+        // Warm restore with differing algorithmic latency/tail remains compatible
+        // with the live instance's prepared profile.
+        let shifted_facts = hex_plugin_host::protocol::Facts {
+            algorithmic_latency_frames: 16,
+            tail_frames: 0,
+            ..facts
+        };
+        let warm_sibling = prepared_from_quiescent_facts(binding, 64, 0, shifted_facts).unwrap();
+        assert!(compatible(expected_instrument, warm_sibling, binding));
         assert_ne!(
             prepared_from_quiescent_facts(binding, 64, 2, facts).unwrap(),
             expected_instrument
