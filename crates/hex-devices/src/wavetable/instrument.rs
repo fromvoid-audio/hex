@@ -751,6 +751,26 @@ enum DirectTables<'a> {
     Fallback(DeviceResourcePcm<'a>),
 }
 
+#[inline(always)]
+fn catmull_rom_stereo(p0: [f32; 2], p1: [f32; 2], p2: [f32; 2], p3: [f32; 2], t: f64) -> [f64; 2] {
+    [
+        catmull_rom(
+            f64::from(p0[0]),
+            f64::from(p1[0]),
+            f64::from(p2[0]),
+            f64::from(p3[0]),
+            t,
+        ),
+        catmull_rom(
+            f64::from(p0[1]),
+            f64::from(p1[1]),
+            f64::from(p2[1]),
+            f64::from(p3[1]),
+            t,
+        ),
+    ]
+}
+
 impl<'a> DirectTables<'a> {
     #[inline]
     fn from_pcm(pcm: DeviceResourcePcm<'a>, slice: TableSampleSlice) -> Self {
@@ -778,6 +798,212 @@ impl<'a> DirectTables<'a> {
                 }
             }
         }
+    }
+
+    #[inline(never)]
+    fn render_sustain_no_gain(
+        &self,
+        slice: TableSampleSlice,
+        mode: WavetableInterpolation,
+        phase: &mut u64,
+        step: u64,
+        scale: f64,
+        acc: &mut [[f64; 2]],
+    ) {
+        let phase_scale = slice.phase_scale;
+        let morph = slice.morph;
+        let morphing = slice.base_a != slice.base_b && slice.morph != 0.0;
+        let mut p = *phase;
+        match (self, mode, morphing) {
+            (Self::Stereo(a, _), WavetableInterpolation::Linear, false)
+                if !a.is_empty() && a.len().is_power_of_two() =>
+            {
+                let mask = a.len() - 1;
+                for dst in acc.iter_mut() {
+                    let scaled = (p as f64) * phase_scale;
+                    let floor = scaled.floor();
+                    let idx = (floor as usize) & mask;
+                    let frac = scaled - floor;
+                    let a0 = a[idx];
+                    let a1 = a[(idx + 1) & mask];
+                    let s0 = f64::from(a0[0]) + (f64::from(a1[0]) - f64::from(a0[0])) * frac;
+                    let s1 = f64::from(a0[1]) + (f64::from(a1[1]) - f64::from(a0[1])) * frac;
+                    dst[0] += s0 * scale;
+                    dst[1] += s1 * scale;
+                    p = p.wrapping_add(step);
+                }
+            }
+            (Self::Stereo(a, b), WavetableInterpolation::Linear, true)
+                if !a.is_empty() && a.len() == b.len() && a.len().is_power_of_two() =>
+            {
+                let mask = a.len() - 1;
+                for dst in acc.iter_mut() {
+                    let scaled = (p as f64) * phase_scale;
+                    let floor = scaled.floor();
+                    let idx = (floor as usize) & mask;
+                    let frac = scaled - floor;
+                    let i1 = (idx + 1) & mask;
+                    let a0 = a[idx];
+                    let a1 = a[i1];
+                    let sa0 = f64::from(a0[0]) + (f64::from(a1[0]) - f64::from(a0[0])) * frac;
+                    let sa1 = f64::from(a0[1]) + (f64::from(a1[1]) - f64::from(a0[1])) * frac;
+                    let b0 = b[idx];
+                    let b1 = b[i1];
+                    let sb0 = f64::from(b0[0]) + (f64::from(b1[0]) - f64::from(b0[0])) * frac;
+                    let sb1 = f64::from(b0[1]) + (f64::from(b1[1]) - f64::from(b0[1])) * frac;
+                    dst[0] += (sa0 + (sb0 - sa0) * morph) * scale;
+                    dst[1] += (sa1 + (sb1 - sa1) * morph) * scale;
+                    p = p.wrapping_add(step);
+                }
+            }
+            (Self::Stereo(a, _), WavetableInterpolation::CubicHermite, false)
+                if !a.is_empty() && a.len().is_power_of_two() =>
+            {
+                let mask = a.len() - 1;
+                for dst in acc.iter_mut() {
+                    let scaled = (p as f64) * phase_scale;
+                    let floor = scaled.floor();
+                    let idx = (floor as usize) & mask;
+                    let frac = scaled - floor;
+                    let s = catmull_rom_stereo(
+                        a[idx.wrapping_sub(1) & mask],
+                        a[idx],
+                        a[(idx + 1) & mask],
+                        a[(idx + 2) & mask],
+                        frac,
+                    );
+                    dst[0] += s[0] * scale;
+                    dst[1] += s[1] * scale;
+                    p = p.wrapping_add(step);
+                }
+            }
+            (Self::Stereo(a, b), WavetableInterpolation::CubicHermite, true)
+                if !a.is_empty() && a.len() == b.len() && a.len().is_power_of_two() =>
+            {
+                let mask = a.len() - 1;
+                for dst in acc.iter_mut() {
+                    let scaled = (p as f64) * phase_scale;
+                    let floor = scaled.floor();
+                    let idx = (floor as usize) & mask;
+                    let frac = scaled - floor;
+                    let i0 = idx.wrapping_sub(1) & mask;
+                    let i2 = (idx + 1) & mask;
+                    let i3 = (idx + 2) & mask;
+                    let sa = catmull_rom_stereo(a[i0], a[idx], a[i2], a[i3], frac);
+                    let sb = catmull_rom_stereo(b[i0], b[idx], b[i2], b[i3], frac);
+                    dst[0] += (sa[0] + (sb[0] - sa[0]) * morph) * scale;
+                    dst[1] += (sa[1] + (sb[1] - sa[1]) * morph) * scale;
+                    p = p.wrapping_add(step);
+                }
+            }
+            (Self::Mono(a, _), WavetableInterpolation::Linear, false)
+                if !a.is_empty() && a.len().is_power_of_two() =>
+            {
+                let mask = a.len() - 1;
+                for dst in acc.iter_mut() {
+                    let scaled = (p as f64) * phase_scale;
+                    let floor = scaled.floor();
+                    let idx = (floor as usize) & mask;
+                    let frac = scaled - floor;
+                    let a0 = f64::from(a[idx]);
+                    let a1 = f64::from(a[(idx + 1) & mask]);
+                    let out = (a0 + (a1 - a0) * frac) * scale;
+                    dst[0] += out;
+                    dst[1] += out;
+                    p = p.wrapping_add(step);
+                }
+            }
+            (Self::Mono(a, b), WavetableInterpolation::Linear, true)
+                if !a.is_empty() && a.len() == b.len() && a.len().is_power_of_two() =>
+            {
+                let mask = a.len() - 1;
+                for dst in acc.iter_mut() {
+                    let scaled = (p as f64) * phase_scale;
+                    let floor = scaled.floor();
+                    let idx = (floor as usize) & mask;
+                    let frac = scaled - floor;
+                    let i1 = (idx + 1) & mask;
+                    let a0 = f64::from(a[idx]);
+                    let a1 = f64::from(a[i1]);
+                    let sa = a0 + (a1 - a0) * frac;
+                    let b0 = f64::from(b[idx]);
+                    let b1 = f64::from(b[i1]);
+                    let sb = b0 + (b1 - b0) * frac;
+                    let out = (sa + (sb - sa) * morph) * scale;
+                    dst[0] += out;
+                    dst[1] += out;
+                    p = p.wrapping_add(step);
+                }
+            }
+            (Self::Mono(a, _), WavetableInterpolation::CubicHermite, false)
+                if !a.is_empty() && a.len().is_power_of_two() =>
+            {
+                let mask = a.len() - 1;
+                for dst in acc.iter_mut() {
+                    let scaled = (p as f64) * phase_scale;
+                    let floor = scaled.floor();
+                    let idx = (floor as usize) & mask;
+                    let frac = scaled - floor;
+                    let s = catmull_rom(
+                        f64::from(a[idx.wrapping_sub(1) & mask]),
+                        f64::from(a[idx]),
+                        f64::from(a[(idx + 1) & mask]),
+                        f64::from(a[(idx + 2) & mask]),
+                        frac,
+                    );
+                    let out = s * scale;
+                    dst[0] += out;
+                    dst[1] += out;
+                    p = p.wrapping_add(step);
+                }
+            }
+            (Self::Mono(a, b), WavetableInterpolation::CubicHermite, true)
+                if !a.is_empty() && a.len() == b.len() && a.len().is_power_of_two() =>
+            {
+                let mask = a.len() - 1;
+                for dst in acc.iter_mut() {
+                    let scaled = (p as f64) * phase_scale;
+                    let floor = scaled.floor();
+                    let idx = (floor as usize) & mask;
+                    let frac = scaled - floor;
+                    let i0 = idx.wrapping_sub(1) & mask;
+                    let i2 = (idx + 1) & mask;
+                    let i3 = (idx + 2) & mask;
+                    let sa = catmull_rom(
+                        f64::from(a[i0]),
+                        f64::from(a[idx]),
+                        f64::from(a[i2]),
+                        f64::from(a[i3]),
+                        frac,
+                    );
+                    let sb = catmull_rom(
+                        f64::from(b[i0]),
+                        f64::from(b[idx]),
+                        f64::from(b[i2]),
+                        f64::from(b[i3]),
+                        frac,
+                    );
+                    let out = (sa + (sb - sa) * morph) * scale;
+                    dst[0] += out;
+                    dst[1] += out;
+                    p = p.wrapping_add(step);
+                }
+            }
+            _ => {
+                let mask = slice.mask;
+                for dst in acc.iter_mut() {
+                    let scaled = (p as f64) * phase_scale;
+                    let floor = scaled.floor();
+                    let idx = (floor as usize) & mask;
+                    let frac = scaled - floor;
+                    let sample = self.sample(slice, idx, frac, mode, morphing);
+                    dst[0] += sample[0] * scale;
+                    dst[1] += sample[1] * scale;
+                    p = p.wrapping_add(step);
+                }
+            }
+        }
+        *phase = p;
     }
 
     #[inline]
@@ -1216,7 +1442,9 @@ impl WavetableInstrumentRuntime {
                 }
             }
         }
-        Self::advance_pools(prepared, active, fading, 0);
+        if prepared.release_frames == 0 || prepared.steal_fade_frames == 0 {
+            Self::advance_pools(prepared, active, fading, 0);
+        }
         Ok(())
     }
 
@@ -1255,6 +1483,16 @@ impl WavetableInstrumentRuntime {
         let step = voice.effective_step;
         let phase_scale = slice.phase_scale;
         let mask = slice.mask;
+
+        if voice.gate_age.is_none()
+            && gain_entry.is_none()
+            && (prepared.attack_frames == 0 || voice.age >= prepared.attack_frames)
+        {
+            let scale = (vel_scale * master_gain) * midi_gain;
+            tables.render_sustain_no_gain(slice, mode, &mut voice.phase, step, scale, acc);
+            voice.age = voice.age.saturating_add(acc.len() as u64);
+            return true;
+        }
 
         for (i, dst) in acc.iter_mut().enumerate() {
             let env = Self::envelope_level_for(prepared, voice);
@@ -1340,14 +1578,14 @@ impl WavetableInstrumentRuntime {
         gains: &[NativeInstrumentOccurrenceGain],
         resources: &dyn DeviceResources,
     ) {
-        let Some(view) = self.prepared.find_resource(resources) else {
-            frames.fill([0.0; 2]);
-            return;
-        };
         if events.is_empty() && self.is_quiescent() {
             frames.fill([0.0; 2]);
             return;
         }
+        let Some(view) = self.prepared.find_resource(resources) else {
+            frames.fill([0.0; 2]);
+            return;
+        };
         let layout = self.prepared.source.layout();
         let frame_size = layout.frame_size();
         let (table_a, table_b, morph) =
@@ -1372,24 +1610,15 @@ impl WavetableInstrumentRuntime {
             while let Some(&event) = events.get(cursor)
                 && event.frame_offset() == span_start
             {
-                let mut active = self.active;
-                let mut fading = self.fading;
-                let mut midi = self.midi;
                 let gain_lookup = |occ_id: u64| Self::occurrence_gain_at(gains, occ_id, span_start);
-                if Self::apply_event(
+                let _ = Self::apply_event(
                     &self.prepared,
-                    &mut active,
-                    &mut fading,
-                    &mut midi,
+                    &mut self.active,
+                    &mut self.fading,
+                    &mut self.midi,
                     event,
                     &gain_lookup,
-                )
-                .is_ok()
-                {
-                    self.active = active;
-                    self.fading = fading;
-                    self.midi = midi;
-                }
+                );
                 cursor += 1;
             }
 
