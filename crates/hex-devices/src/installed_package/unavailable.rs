@@ -32,6 +32,15 @@ impl NativeDeviceMetadata for UnavailablePackageEffect {
     fn descriptors(&self) -> &'static [ParameterDescriptor] {
         &[]
     }
+    fn static_descriptors_for_state(
+        &self,
+        _: &hex_lattice_contract::NativeDeviceState,
+    ) -> Result<
+        Option<&'static [hex_lattice_contract::ParameterDescriptor]>,
+        hex_lattice_contract::DeviceContractError,
+    > {
+        Ok(Some(self.descriptors()))
+    }
 
     fn default_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
         Err(DeviceContractError::ForeignProcessingUnavailable)
@@ -113,6 +122,15 @@ impl NativeDeviceMetadata for UnavailablePackageInstrument {
 
     fn descriptors(&self) -> &'static [ParameterDescriptor] {
         &[]
+    }
+    fn static_descriptors_for_state(
+        &self,
+        _: &hex_lattice_contract::NativeDeviceState,
+    ) -> Result<
+        Option<&'static [hex_lattice_contract::ParameterDescriptor]>,
+        hex_lattice_contract::DeviceContractError,
+    > {
+        Ok(Some(self.descriptors()))
     }
 
     fn ports(&self) -> &'static [hex_lattice_contract::DevicePortDescriptor] {

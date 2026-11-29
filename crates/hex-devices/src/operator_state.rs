@@ -1343,6 +1343,15 @@ impl NativeDeviceMetadata for OperatorMetadata {
     fn descriptors(&self) -> &'static [ParameterDescriptor] {
         &PARAMETERS
     }
+    fn static_descriptors_for_state(
+        &self,
+        _: &hex_lattice_contract::NativeDeviceState,
+    ) -> Result<
+        Option<&'static [hex_lattice_contract::ParameterDescriptor]>,
+        hex_lattice_contract::DeviceContractError,
+    > {
+        Ok(Some(self.descriptors()))
+    }
     fn ports(&self) -> &'static [hex_lattice_contract::DevicePortDescriptor] {
         hex_lattice_contract::STEREO_INSTRUMENT_PORTS
     }

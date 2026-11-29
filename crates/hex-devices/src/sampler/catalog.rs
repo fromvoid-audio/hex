@@ -217,6 +217,16 @@ impl NativeDeviceMetadata for SamplerDefinition {
         super::state::SamplerState::from_native(state)?;
         Ok(self.descriptors().to_vec())
     }
+    fn static_descriptors_for_state(
+        &self,
+        state: &NativeDeviceState,
+    ) -> Result<Option<&'static [ParameterDescriptor]>, Error> {
+        if super::state::is_empty_state(state) {
+            return Ok(Some(&[]));
+        }
+        super::state::SamplerState::from_native(state)?;
+        Ok(Some(self.descriptors()))
+    }
     fn parameter_semantics_for_state(
         &self,
         state: &NativeDeviceState,
