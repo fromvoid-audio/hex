@@ -152,3 +152,102 @@ fn device_fold_return_header_respects_numeric_focus_and_restores_body(cx: &mut T
             .is_some()
     );
 }
+
+#[gpui::test]
+fn device_minus_toggles_single_and_multi_selected_devices_uniformly(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (service, _, track, first, _, _) = actor_utility_fixture();
+    service
+        .submit(Request::AddNativeDevice {
+            track,
+            class: NativeDeviceClass::Effect,
+            type_id: Box::new(hex_devices::utility::UTILITY_TYPE_ID),
+            before: None,
+        })
+        .unwrap();
+    let state = receive_service_event(&service).state;
+    let project = Arc::clone(&state.project);
+    let instrument = project.track(track).unwrap().instrument().unwrap().id();
+    let second = project.track(track).unwrap().devices()[1].id();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1800.0), px(800.0)));
+    visual.run_until_parked();
+
+    // 1. Single device: `-` collapses, then `-` again expands back.
+    let first_title = title(&mut visual, first);
+    visual.simulate_click(first_title, Modifiers::default());
+    visual.simulate_keystrokes("-");
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds(selector("device-body", first))
+            .is_none()
+    );
+    visual.simulate_keystrokes("-");
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds(selector("device-body", first))
+            .is_some(),
+        "pressing `-` on a collapsed device must expand it back"
+    );
+
+    // 2. Mixed multi-selection (first collapsed, second expanded): `-` collapses both uniformly,
+    // then pressing `-` again expands both uniformly while leaving unselected instrument expanded.
+    visual.simulate_keystrokes("-");
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds(selector("device-body", first))
+            .is_none()
+    );
+    assert!(
+        visual
+            .debug_bounds(selector("device-body", second))
+            .is_some()
+    );
+
+    let second_title = title(&mut visual, second);
+    visual.simulate_click(
+        second_title,
+        Modifiers {
+            platform: true,
+            ..Default::default()
+        },
+    );
+    visual.simulate_keystrokes("-");
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds(selector("device-body", first))
+            .is_none()
+    );
+    assert!(
+        visual
+            .debug_bounds(selector("device-body", second))
+            .is_none()
+    );
+    editor.read_with(cx, |view, _| {
+        assert!(!view.device_panel.collapsed.contains(&instrument));
+    });
+
+    visual.simulate_keystrokes("-");
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds(selector("device-body", first))
+            .is_some(),
+        "pressing `-` when all selected devices are collapsed must expand them"
+    );
+    assert!(
+        visual
+            .debug_bounds(selector("device-body", second))
+            .is_some()
+    );
+    editor.read_with(cx, |view, _| {
+        assert!(view.device_panel.collapsed.is_empty());
+        assert_eq!(view.state.as_ref().unwrap().project, project);
+        assert_eq!(view.worker_requests_pending, 0);
+    });
+}

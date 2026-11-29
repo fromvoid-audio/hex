@@ -67,6 +67,24 @@ pub(super) fn toggle_header(view: &mut EditorView, device: DeviceId, cx: &mut Co
     apply(view, device, collapse, selected.as_ref(), cx);
 }
 
+pub(super) fn toggle_selected(
+    view: &mut EditorView,
+    device: DeviceId,
+    cx: &mut Context<EditorView>,
+) {
+    let Some((state, owner)) = view.state.as_ref().zip(view.device_panel.owner) else {
+        return;
+    };
+    if selected_owner(view, state) != Some(owner) {
+        return;
+    }
+    let collapse = chain_ids(&state.project, owner)
+        .into_iter()
+        .filter(|id| view.device_panel.is_selected(*id))
+        .any(|id| !view.device_panel.collapsed.contains(&id));
+    apply(view, device, collapse, None, cx);
+}
+
 pub(super) fn set_selected(
     view: &mut EditorView,
     device: DeviceId,

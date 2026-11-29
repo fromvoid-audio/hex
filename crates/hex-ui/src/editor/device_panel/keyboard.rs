@@ -984,7 +984,7 @@ pub(super) fn card(
             cx.trace(move |view, _: &CollapseSelectedDevices, window, cx| {
                 if collapse_focus.is_focused(window) {
                     if generation == view.project_generation && owner == view.device_panel.owner {
-                        fold::set_selected(view, device, true, cx);
+                        fold::toggle_selected(view, device, cx);
                     }
                 } else {
                     cx.propagate();
