@@ -1216,3 +1216,175 @@ fn stalled_event_channel_returns_within_bound_coalesces_and_flushes_on_drain() {
     let flushed = rx.try_recv().unwrap();
     assert_eq!(flushed.state.revision, 3);
 }
+
+#[test]
+fn upstream_chain_topology_changed_tracks_upstream_edits_across_track_return_and_main() {
+    let vst_state = |tag: u8| {
+        NativeDeviceState::new(hex_lattice_contract::VST3_DEVICE_TYPE_ID, 1, vec![tag]).unwrap()
+    };
+    fn prep(project: &Project, editor_revision: u64) -> ResidentEffectPreparation<'_> {
+        ResidentEffectPreparation {
+            project,
+            context: hex_engine::AudioSourceContext {
+                project_generation: 1,
+                editor_revision,
+            },
+            preparing_edit: true,
+            running_power_off: None,
+            hosted_move: None,
+            reload_plugin_device: None,
+            restoring_plugin_state: false,
+            power_on: None,
+        }
+    }
+
+    let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::AddMidiTrack {
+            name: "track 1".into(),
+        })
+        .unwrap()
+    else {
+        panic!("expected midi track");
+    };
+    let Created::Device(instrument) = editor
+        .execute(Command::InsertInstrument {
+            track,
+            state: vst_state(1),
+        })
+        .unwrap()
+    else {
+        panic!("expected track instrument");
+    };
+    let Created::Device(fx1) = editor
+        .execute(Command::InsertDevice {
+            track,
+            before: None,
+            state: vst_state(2),
+        })
+        .unwrap()
+    else {
+        panic!("expected first track effect");
+    };
+    let Created::Device(fx2) = editor
+        .execute(Command::InsertDevice {
+            track,
+            before: None,
+            state: vst_state(3),
+        })
+        .unwrap()
+    else {
+        panic!("expected second track effect");
+    };
+    let Created::ReturnTrack(ret) = editor
+        .execute(Command::AddReturnTrack {
+            name: "return a".into(),
+        })
+        .unwrap()
+    else {
+        panic!("expected return track");
+    };
+    let Created::Device(ret_fx1) = editor
+        .execute(Command::InsertReturnDevice {
+            return_track: ret,
+            before: None,
+            state: vst_state(4),
+        })
+        .unwrap()
+    else {
+        panic!("expected first return effect");
+    };
+    let Created::Device(ret_fx2) = editor
+        .execute(Command::InsertReturnDevice {
+            return_track: ret,
+            before: None,
+            state: vst_state(5),
+        })
+        .unwrap()
+    else {
+        panic!("expected second return effect");
+    };
+    let Created::Device(main_fx1) = editor
+        .execute(Command::InsertMainDevice {
+            before: None,
+            state: vst_state(6),
+        })
+        .unwrap()
+    else {
+        panic!("expected first main effect");
+    };
+    let Created::Device(main_fx2) = editor
+        .execute(Command::InsertMainDevice {
+            before: None,
+            state: vst_state(7),
+        })
+        .unwrap()
+    else {
+        panic!("expected second main effect");
+    };
+    let baseline = editor.project().clone();
+
+    // Bypassing an upstream effect does not change ordered chain topology.
+    editor
+        .execute(Command::SetDeviceBypass {
+            device: fx1,
+            bypassed: true,
+        })
+        .unwrap();
+    assert!(!prep(editor.project(), 2).upstream_chain_topology_changed(
+        &prep(&baseline, 1),
+        PluginEffectDestination::Track(track),
+        fx2.value(),
+    ));
+    assert!(editor.undo());
+
+    // Removing a trailing effect leaves the upstream effect's prefix unchanged.
+    editor.execute(Command::RemoveDevice(fx2)).unwrap();
+    assert!(!prep(editor.project(), 2).upstream_chain_topology_changed(
+        &prep(&baseline, 1),
+        PluginEffectDestination::Track(track),
+        fx1.value(),
+    ));
+    assert!(editor.undo());
+
+    // Removing an upstream Track effect changes the downstream effect's prefix,
+    // while the Track's instrument itself has no upstream prefix.
+    editor.execute(Command::RemoveDevice(fx1)).unwrap();
+    assert!(prep(editor.project(), 2).upstream_chain_topology_changed(
+        &prep(&baseline, 1),
+        PluginEffectDestination::Track(track),
+        fx2.value(),
+    ));
+    assert!(!prep(editor.project(), 2).upstream_chain_topology_changed(
+        &prep(&baseline, 1),
+        PluginEffectDestination::Instrument(track),
+        instrument.value(),
+    ));
+    assert!(editor.undo());
+
+    // Removing the Track instrument changes every downstream Track effect's prefix.
+    editor.execute(Command::RemoveInstrument { track }).unwrap();
+    assert!(prep(editor.project(), 2).upstream_chain_topology_changed(
+        &prep(&baseline, 1),
+        PluginEffectDestination::Track(track),
+        fx1.value(),
+    ));
+    assert!(editor.undo());
+
+    // Removing an upstream Return effect changes the downstream Return effect's prefix.
+    editor.execute(Command::RemoveDevice(ret_fx1)).unwrap();
+    assert!(prep(editor.project(), 2).upstream_chain_topology_changed(
+        &prep(&baseline, 1),
+        PluginEffectDestination::Return(ret),
+        ret_fx2.value(),
+    ));
+    assert!(editor.undo());
+
+    // Removing an upstream Main effect changes the downstream Main effect's prefix.
+    editor.execute(Command::RemoveDevice(main_fx1)).unwrap();
+    assert!(prep(editor.project(), 2).upstream_chain_topology_changed(
+        &prep(&baseline, 1),
+        PluginEffectDestination::Main,
+        main_fx2.value(),
+    ));
+}
