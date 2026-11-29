@@ -134,35 +134,35 @@ impl Waveform {
                 .is_some_and(|samples| samples.shares_pcm_with(audio))
     }
 
-    /// Retained PCM index for a summary frame; `None` outside retained samples.
-    fn sample(&self, frame: usize) -> Option<[f32; 2]> {
-        let frames = self.samples.as_ref()?.frames();
-        let index = match self.repeat {
-            None => frame,
-            Some(repeat) => repeat.offset + (repeat.phase + frame % repeat.period) % repeat.period,
-        };
-        frames.get(index).copied()
-    }
-
     /// Exact extrema of retained PCM over a nonempty summary range.
     fn exact_range(&self, start: usize, end: usize) -> Option<[Peak; 2]> {
+        if start >= end {
+            return None;
+        }
         if let Some(map) = &self.sparse {
             return Some(sparse_peaks(self.samples.as_ref()?, map, start..end));
         }
-        let mut peaks = self.sample(start)?.map(|sample| Peak {
-            min: sample,
-            max: sample,
-        });
-        for frame in start + 1..end {
-            merge(
-                &mut peaks,
-                self.sample(frame)?.map(|sample| Peak {
-                    min: sample,
-                    max: sample,
-                }),
-            );
+        let frames = self.samples.as_ref()?.frames();
+        if let Some(repeat) = self.repeat {
+            let root = frames.get(repeat.offset..repeat.offset.checked_add(repeat.period)?)?;
+            let length = end - start;
+            if length >= repeat.period {
+                return scan_peaks_slice(root);
+            }
+            let phase = start % repeat.period;
+            let begin = if repeat.phase >= repeat.period - phase {
+                repeat.phase - (repeat.period - phase)
+            } else {
+                repeat.phase + phase
+            };
+            let first_len = length.min(repeat.period - begin);
+            let mut peaks = scan_peaks_slice(&root[begin..begin + first_len])?;
+            if first_len < length {
+                merge(&mut peaks, scan_peaks_slice(&root[..length - first_len])?);
+            }
+            return Some(peaks);
         }
-        Some(peaks)
+        scan_peaks_slice(frames.get(start..end)?)
     }
 
     /// Construct immutable cached peaks without resident PCM (e.g. fixtures).
@@ -190,12 +190,24 @@ impl Waveform {
             let mut next = Vec::new();
             next.try_reserve_exact(previous.len().div_ceil(2))
                 .map_err(|_| ImportError::AllocationFailed)?;
-            for pair in previous.chunks(2) {
-                let mut peak = pair[0];
-                if let Some(other) = pair.get(1) {
-                    merge(&mut peak, *other);
-                }
-                next.push(peak);
+            let pairs = previous.chunks_exact(2);
+            let rem = pairs.remainder();
+            for pair in pairs {
+                let a = pair[0];
+                let b = pair[1];
+                next.push([
+                    Peak {
+                        min: a[0].min.min(b[0].min),
+                        max: a[0].max.max(b[0].max),
+                    },
+                    Peak {
+                        min: a[1].min.min(b[1].min),
+                        max: a[1].max.max(b[1].max),
+                    },
+                ]);
+            }
+            if let Some(&tail) = rem.first() {
+                next.push(tail);
             }
             levels.push(next);
             previous = levels.last().map(Vec::as_slice).unwrap_or(&[]);
@@ -233,31 +245,93 @@ impl Waveform {
         rms_levels
             .try_reserve_exact(waveform.levels.len())
             .map_err(|_| ImportError::AllocationFailed)?;
+        let width = source_frames / bin_count;
+        let extra = source_frames % bin_count;
         let mut level = 0_usize;
         let mut previous = mean_squares.as_slice();
         while previous.len() > 1 {
             let mut next = Vec::new();
             next.try_reserve_exact(previous.len().div_ceil(2))
                 .map_err(|_| ImportError::AllocationFailed)?;
-            for (parent_idx, pair) in previous.chunks(2).enumerate() {
-                let merged = if let Some(right) = pair.get(1) {
-                    let w0 = node_frame_count(source_frames, bin_count, level, parent_idx * 2);
-                    let w1 = node_frame_count(source_frames, bin_count, level, parent_idx * 2 + 1);
-                    let total = (w0 + w1) as f64;
-                    if total > 0.0 {
+            let span = 1_usize.checked_shl(level as u32).unwrap_or(usize::MAX);
+            let pairs = previous.chunks_exact(2);
+            let rem = pairs.remainder();
+            let pair_count = pairs.len();
+            // Pairs strictly before `extra` or strictly at/after `extra` (except
+            // the last partial pair when `bin_count` isn't a multiple of `2*span`)
+            // have identical left and right child frame weights: `0.5 * (a + b)`
+            // avoids an f64 division and enables auto-vectorization.
+            let pair_span = span.saturating_mul(2);
+            let equal_before = extra / pair_span;
+            let equal_after_start = extra.div_ceil(pair_span);
+            let full_pairs = bin_count / pair_span;
+            let equal_after_end = pair_count.min(full_pairs);
+            let merge_weighted = |parent_idx: usize, a: [f32; 2], b: [f32; 2]| -> [f32; 2] {
+                let start_bin = (parent_idx * 2).saturating_mul(span).min(bin_count);
+                let mid_bin = (parent_idx * 2 + 1).saturating_mul(span).min(bin_count);
+                let end_bin = (parent_idx * 2 + 2).saturating_mul(span).min(bin_count);
+                let b0 = bin_frame_boundary_with(width, extra, start_bin);
+                let b1 = bin_frame_boundary_with(width, extra, mid_bin);
+                let b2 = bin_frame_boundary_with(width, extra, end_bin);
+                let w0 = b1.saturating_sub(b0);
+                let w1 = b2.saturating_sub(b1);
+                if w0 == w1 {
+                    if w0 > 0 {
                         [
-                            ((f64::from(pair[0][0]) * w0 as f64 + f64::from(right[0]) * w1 as f64)
-                                / total) as f32,
-                            ((f64::from(pair[0][1]) * w0 as f64 + f64::from(right[1]) * w1 as f64)
-                                / total) as f32,
+                            ((f64::from(a[0]) + f64::from(b[0])) * 0.5) as f32,
+                            ((f64::from(a[1]) + f64::from(b[1])) * 0.5) as f32,
                         ]
                     } else {
                         [0.0, 0.0]
                     }
                 } else {
-                    pair[0]
-                };
-                next.push(merged);
+                    let total = (w0 + w1) as f64;
+                    if total > 0.0 {
+                        [
+                            ((f64::from(a[0]) * w0 as f64 + f64::from(b[0]) * w1 as f64) / total)
+                                as f32,
+                            ((f64::from(a[1]) * w0 as f64 + f64::from(b[1]) * w1 as f64) / total)
+                                as f32,
+                        ]
+                    } else {
+                        [0.0, 0.0]
+                    }
+                }
+            };
+            let first_equal_end = equal_before.min(equal_after_end);
+            for pair in previous[..first_equal_end * 2].chunks_exact(2) {
+                let a = pair[0];
+                let b = pair[1];
+                next.push([
+                    ((f64::from(a[0]) + f64::from(b[0])) * 0.5) as f32,
+                    ((f64::from(a[1]) + f64::from(b[1])) * 0.5) as f32,
+                ]);
+            }
+            let mid_end = equal_after_start.min(equal_after_end).max(first_equal_end);
+            for parent_idx in first_equal_end..mid_end {
+                next.push(merge_weighted(
+                    parent_idx,
+                    previous[parent_idx * 2],
+                    previous[parent_idx * 2 + 1],
+                ));
+            }
+            for pair in previous[mid_end * 2..equal_after_end * 2].chunks_exact(2) {
+                let a = pair[0];
+                let b = pair[1];
+                next.push([
+                    ((f64::from(a[0]) + f64::from(b[0])) * 0.5) as f32,
+                    ((f64::from(a[1]) + f64::from(b[1])) * 0.5) as f32,
+                ]);
+            }
+            for parent_idx in equal_after_end..pair_count {
+                next.push(merge_weighted(
+                    parent_idx,
+                    previous[parent_idx * 2],
+                    previous[parent_idx * 2 + 1],
+                ));
+            }
+            if let Some(&tail) = rem.first() {
+                next.push(tail);
             }
             rms_levels.push(next);
             previous = rms_levels.last().map(Vec::as_slice).unwrap_or(&[]);
@@ -543,7 +617,8 @@ impl Waveform {
                 extra + (frame - wide_frames) / width
             }
         };
-        let ms = self.cached_mean_square_for_bins(bin_at(start), bin_at(end - 1) + 1)?;
+        let ms =
+            self.cached_mean_square_for_bins(bin_at(start), bin_at(end - 1) + 1, width, extra)?;
         Some([ms[0].max(0.0).sqrt(), ms[1].max(0.0).sqrt()])
     }
 
@@ -552,33 +627,66 @@ impl Waveform {
         if len == 0 {
             return None;
         }
+        let frames = self.samples.as_ref()?.frames();
         if let Some(map) = &self.sparse {
-            let frames = self.samples.as_ref()?.frames();
             let mut sum_sq = [0.0_f64; 2];
             map.visit(start..end, |_, packed| {
-                for &sample in &frames[packed] {
-                    sum_sq[0] += f64::from(sample[0]) * f64::from(sample[0]);
-                    sum_sq[1] += f64::from(sample[1]) * f64::from(sample[1]);
-                }
+                let seg = scan_sum_sq_slice(&frames[packed]);
+                sum_sq[0] += seg[0];
+                sum_sq[1] += seg[1];
             });
             return Some([
                 (sum_sq[0] / len as f64).sqrt() as f32,
                 (sum_sq[1] / len as f64).sqrt() as f32,
             ]);
         }
-        let mut sum_sq = [0.0_f64; 2];
-        for frame in start..end {
-            let sample = self.sample(frame)?;
-            sum_sq[0] += f64::from(sample[0]) * f64::from(sample[0]);
-            sum_sq[1] += f64::from(sample[1]) * f64::from(sample[1]);
-        }
+        let sum_sq = if let Some(repeat) = self.repeat {
+            let root = frames.get(repeat.offset..repeat.offset.checked_add(repeat.period)?)?;
+            let full_cycles = len / repeat.period;
+            let rem = len % repeat.period;
+            let mut acc = if full_cycles > 0 {
+                let cycle_sq = scan_sum_sq_slice(root);
+                [
+                    cycle_sq[0] * full_cycles as f64,
+                    cycle_sq[1] * full_cycles as f64,
+                ]
+            } else {
+                [0.0; 2]
+            };
+            if rem > 0 {
+                let phase = start % repeat.period;
+                let begin = if repeat.phase >= repeat.period - phase {
+                    repeat.phase - (repeat.period - phase)
+                } else {
+                    repeat.phase + phase
+                };
+                let first_len = rem.min(repeat.period - begin);
+                let s0 = scan_sum_sq_slice(&root[begin..begin + first_len]);
+                acc[0] += s0[0];
+                acc[1] += s0[1];
+                if first_len < rem {
+                    let s1 = scan_sum_sq_slice(&root[..rem - first_len]);
+                    acc[0] += s1[0];
+                    acc[1] += s1[1];
+                }
+            }
+            acc
+        } else {
+            scan_sum_sq_slice(frames.get(start..end)?)
+        };
         Some([
             (sum_sq[0] / len as f64).sqrt() as f32,
             (sum_sq[1] / len as f64).sqrt() as f32,
         ])
     }
 
-    fn cached_mean_square_for_bins(&self, mut left: usize, mut right: usize) -> Option<[f32; 2]> {
+    fn cached_mean_square_for_bins(
+        &self,
+        mut left: usize,
+        mut right: usize,
+        width: usize,
+        extra: usize,
+    ) -> Option<[f32; 2]> {
         let rms_bins = self.rms_bins.as_deref()?;
         let bin_count = rms_bins.len();
         let mut level = 0_usize;
@@ -590,9 +698,10 @@ impl Waveform {
             } else {
                 self.rms_levels.get(level - 1)?.as_slice()
             };
+            let span = 1_usize.checked_shl(level as u32).unwrap_or(usize::MAX);
             if left % 2 == 1 {
                 let node = *nodes.get(left)?;
-                let w = node_frame_count(self.source_frames, bin_count, level, left);
+                let w = node_frame_count_with(width, extra, bin_count, span, left);
                 weighted[0] += f64::from(node[0]) * w as f64;
                 weighted[1] += f64::from(node[1]) * w as f64;
                 total_frames += w;
@@ -601,7 +710,7 @@ impl Waveform {
             if right % 2 == 1 {
                 right -= 1;
                 let node = *nodes.get(right)?;
-                let w = node_frame_count(self.source_frames, bin_count, level, right);
+                let w = node_frame_count_with(width, extra, bin_count, span, right);
                 weighted[0] += f64::from(node[0]) * w as f64;
                 weighted[1] += f64::from(node[1]) * w as f64;
                 total_frames += w;
@@ -643,21 +752,261 @@ impl Waveform {
         result
     }
 }
-fn bin_frame_boundary(source_frames: usize, bin_count: usize, bin: usize) -> usize {
-    let width = source_frames / bin_count;
-    let extra = source_frames % bin_count;
+#[inline]
+fn bin_frame_boundary_with(width: usize, extra: usize, bin: usize) -> usize {
     bin * width + bin.min(extra)
 }
 
-fn node_frame_count(source_frames: usize, bin_count: usize, level: usize, index: usize) -> usize {
-    let span = 1_usize.checked_shl(level as u32).unwrap_or(usize::MAX);
+#[inline]
+fn node_frame_count_with(
+    width: usize,
+    extra: usize,
+    bin_count: usize,
+    span: usize,
+    index: usize,
+) -> usize {
     let start_bin = index.saturating_mul(span).min(bin_count);
     let end_bin = index.saturating_add(1).saturating_mul(span).min(bin_count);
-    bin_frame_boundary(source_frames, bin_count, end_bin).saturating_sub(bin_frame_boundary(
-        source_frames,
-        bin_count,
-        start_bin,
-    ))
+    bin_frame_boundary_with(width, extra, end_bin)
+        .saturating_sub(bin_frame_boundary_with(width, extra, start_bin))
+}
+
+#[inline]
+fn scan_peaks_slice(slice: &[[f32; 2]]) -> Option<[Peak; 2]> {
+    let (&first, rest) = slice.split_first()?;
+    let mut min_l0 = first[0];
+    let mut max_l0 = first[0];
+    let mut min_l1 = first[0];
+    let mut max_l1 = first[0];
+    let mut min_l2 = first[0];
+    let mut max_l2 = first[0];
+    let mut min_l3 = first[0];
+    let mut max_l3 = first[0];
+    let mut min_r0 = first[1];
+    let mut max_r0 = first[1];
+    let mut min_r1 = first[1];
+    let mut max_r1 = first[1];
+    let mut min_r2 = first[1];
+    let mut max_r2 = first[1];
+    let mut min_r3 = first[1];
+    let mut max_r3 = first[1];
+    let chunks = rest.chunks_exact(4);
+    let rem = chunks.remainder();
+    for chunk in chunks {
+        let [a, b, c, d] = [chunk[0], chunk[1], chunk[2], chunk[3]];
+        min_l0 = min_l0.min(a[0]);
+        max_l0 = max_l0.max(a[0]);
+        min_l1 = min_l1.min(b[0]);
+        max_l1 = max_l1.max(b[0]);
+        min_l2 = min_l2.min(c[0]);
+        max_l2 = max_l2.max(c[0]);
+        min_l3 = min_l3.min(d[0]);
+        max_l3 = max_l3.max(d[0]);
+        min_r0 = min_r0.min(a[1]);
+        max_r0 = max_r0.max(a[1]);
+        min_r1 = min_r1.min(b[1]);
+        max_r1 = max_r1.max(b[1]);
+        min_r2 = min_r2.min(c[1]);
+        max_r2 = max_r2.max(c[1]);
+        min_r3 = min_r3.min(d[1]);
+        max_r3 = max_r3.max(d[1]);
+    }
+    let mut min_l = min_l0.min(min_l1).min(min_l2.min(min_l3));
+    let mut max_l = max_l0.max(max_l1).max(max_l2.max(max_l3));
+    let mut min_r = min_r0.min(min_r1).min(min_r2.min(min_r3));
+    let mut max_r = max_r0.max(max_r1).max(max_r2.max(max_r3));
+    for &sample in rem {
+        min_l = min_l.min(sample[0]);
+        max_l = max_l.max(sample[0]);
+        min_r = min_r.min(sample[1]);
+        max_r = max_r.max(sample[1]);
+    }
+    Some([
+        Peak {
+            min: min_l,
+            max: max_l,
+        },
+        Peak {
+            min: min_r,
+            max: max_r,
+        },
+    ])
+}
+
+#[inline]
+fn scan_sum_sq_slice(slice: &[[f32; 2]]) -> [f64; 2] {
+    let mut l0 = 0.0_f64;
+    let mut l1 = 0.0_f64;
+    let mut l2 = 0.0_f64;
+    let mut l3 = 0.0_f64;
+    let mut r0 = 0.0_f64;
+    let mut r1 = 0.0_f64;
+    let mut r2 = 0.0_f64;
+    let mut r3 = 0.0_f64;
+    let chunks = slice.chunks_exact(4);
+    let rem = chunks.remainder();
+    for chunk in chunks {
+        let [a, b, c, d] = [chunk[0], chunk[1], chunk[2], chunk[3]];
+        let al = f64::from(a[0]);
+        let bl = f64::from(b[0]);
+        let cl = f64::from(c[0]);
+        let dl = f64::from(d[0]);
+        let ar = f64::from(a[1]);
+        let br = f64::from(b[1]);
+        let cr = f64::from(c[1]);
+        let dr = f64::from(d[1]);
+        l0 += al * al;
+        l1 += bl * bl;
+        l2 += cl * cl;
+        l3 += dl * dl;
+        r0 += ar * ar;
+        r1 += br * br;
+        r2 += cr * cr;
+        r3 += dr * dr;
+    }
+    let mut sum_l = (l0 + l1) + (l2 + l3);
+    let mut sum_r = (r0 + r1) + (r2 + r3);
+    for &sample in rem {
+        let sl = f64::from(sample[0]);
+        let sr = f64::from(sample[1]);
+        sum_l += sl * sl;
+        sum_r += sr * sr;
+    }
+    [sum_l, sum_r]
+}
+
+#[inline]
+fn accumulate_peaks_rms_and_diff(
+    window: &[[f32; 2]],
+    peaks: &mut [Peak; 2],
+    sum_sq: &mut [f64; 2],
+    diff_bits: &mut u32,
+) {
+    let mut min_l = peaks[0].min;
+    let mut max_l = peaks[0].max;
+    let mut min_r = peaks[1].min;
+    let mut max_r = peaks[1].max;
+    let mut sum_l = sum_sq[0];
+    let mut sum_r = sum_sq[1];
+    let mut diff = *diff_bits;
+    if window.len() < 16 {
+        for &sample in window {
+            diff |= sample[0].to_bits() ^ sample[1].to_bits();
+            min_l = min_l.min(sample[0]);
+            max_l = max_l.max(sample[0]);
+            min_r = min_r.min(sample[1]);
+            max_r = max_r.max(sample[1]);
+            let sl = f64::from(sample[0]);
+            let sr = f64::from(sample[1]);
+            sum_l += sl * sl;
+            sum_r += sr * sr;
+        }
+    } else {
+        // Process in L1-hot 256-frame (2 KiB) strips with separated peak, diff,
+        // and sum-of-squares passes so LLVM can NEON-vectorize each pass
+        // without hitting ARM64 FP/SIMD register pressure.
+        for strip in window.chunks(256) {
+            if let Some(p) = scan_peaks_slice(strip) {
+                min_l = min_l.min(p[0].min);
+                max_l = max_l.max(p[0].max);
+                min_r = min_r.min(p[1].min);
+                max_r = max_r.max(p[1].max);
+            }
+            let sq = scan_sum_sq_slice(strip);
+            sum_l += sq[0];
+            sum_r += sq[1];
+            if diff == 0 {
+                for &sample in strip {
+                    diff |= sample[0].to_bits() ^ sample[1].to_bits();
+                }
+            }
+        }
+    }
+    peaks[0] = Peak {
+        min: min_l,
+        max: max_l,
+    };
+    peaks[1] = Peak {
+        min: min_r,
+        max: max_r,
+    };
+    sum_sq[0] = sum_l;
+    sum_sq[1] = sum_r;
+    *diff_bits = diff;
+}
+
+/// Non-negative binary segment tree over per-bin `[f64; 2]` sum-of-squares for
+/// fast O(log B) range queries on repeated clips without subtraction cancellation.
+struct SumSqTree {
+    leaves: Vec<[f64; 2]>,
+    levels: Vec<Vec<[f64; 2]>>,
+}
+
+impl SumSqTree {
+    fn build(leaves: Vec<[f64; 2]>) -> Result<Self, ImportError> {
+        let mut levels = Vec::new();
+        levels
+            .try_reserve_exact(16)
+            .map_err(|_| ImportError::AllocationFailed)?;
+        let mut previous = leaves.as_slice();
+        while previous.len() > 1 {
+            let mut next = Vec::new();
+            next.try_reserve_exact(previous.len().div_ceil(2))
+                .map_err(|_| ImportError::AllocationFailed)?;
+            for pair in previous.chunks(2) {
+                let sum = if let Some(right) = pair.get(1) {
+                    [pair[0][0] + right[0], pair[0][1] + right[1]]
+                } else {
+                    pair[0]
+                };
+                next.push(sum);
+            }
+            levels.push(next);
+            previous = levels.last().map(Vec::as_slice).unwrap_or(&[]);
+        }
+        Ok(Self { leaves, levels })
+    }
+
+    fn total(&self) -> [f64; 2] {
+        self.levels
+            .last()
+            .and_then(|top| top.first().copied())
+            .or_else(|| self.leaves.first().copied())
+            .unwrap_or([0.0; 2])
+    }
+
+    fn query_bins(&self, mut left: usize, mut right: usize) -> [f64; 2] {
+        let mut level = 0_usize;
+        let mut acc = [0.0_f64; 2];
+        while left < right {
+            let nodes = if level == 0 {
+                self.leaves.as_slice()
+            } else {
+                match self.levels.get(level - 1) {
+                    Some(slice) => slice.as_slice(),
+                    None => break,
+                }
+            };
+            if left % 2 == 1 {
+                if let Some(node) = nodes.get(left) {
+                    acc[0] += node[0];
+                    acc[1] += node[1];
+                }
+                left += 1;
+            }
+            if right % 2 == 1 {
+                right -= 1;
+                if let Some(node) = nodes.get(right) {
+                    acc[0] += node[0];
+                    acc[1] += node[1];
+                }
+            }
+            left /= 2;
+            right /= 2;
+            level += 1;
+        }
+        acc
+    }
 }
 
 fn merge(target: &mut [Peak; 2], other: [Peak; 2]) {
@@ -773,6 +1122,24 @@ pub fn summarize_repeated(
         ));
     }
     let root = &audio.frames()[repeat.offset..repeat.offset + repeat.period];
+    let (mut root_summary, root_bin_sum_sq) =
+        summarize_slice_inner(root, requested_bins, true, || Ok(()))?;
+    let sum_sq_tree = SumSqTree::build(root_bin_sum_sq)?;
+    let root_peaks = root_summary
+        .levels
+        .last()
+        .and_then(|top| top.first().copied())
+        .or_else(|| root_summary.bins.first().copied())
+        .ok_or(ImportError::LimitExceeded(
+            "invalid repeated waveform extent",
+        ))?;
+    let root_total_sq = sum_sq_tree.total();
+    let root_bin_count = root_summary.bins.len();
+    let root_width = root.len() / root_bin_count;
+    let root_extra = root.len() % root_bin_count;
+    let root_wide_frames = (root_width + 1).saturating_mul(root_extra);
+    let use_tree = root_bin_count >= 8;
+
     let count = requested_bins.min(frames);
     let mut bins = Vec::new();
     bins.try_reserve_exact(count)
@@ -786,23 +1153,86 @@ pub fn summarize_repeated(
     let mut index = repeat.phase;
     for bin in 0..count {
         let length = width + usize::from(bin < extra);
-        let mut peaks = root[index].map(|sample| Peak {
-            min: sample,
-            max: sample,
-        });
-        let mut sum_sq = [0.0_f64; 2];
-        for _ in 0..length {
-            let sample = root[index];
-            for (peak, s) in peaks.iter_mut().zip(sample) {
-                peak.min = peak.min.min(s);
-                peak.max = peak.max.max(s);
+        let full_cycles = length / repeat.period;
+        let rem = length % repeat.period;
+        let (peaks, sum_sq) = if full_cycles > 0 {
+            let mut sum_sq = [
+                root_total_sq[0] * full_cycles as f64,
+                root_total_sq[1] * full_cycles as f64,
+            ];
+            if rem > 0 {
+                let first_len = rem.min(repeat.period - index);
+                let (_, s0) = query_root_interval(
+                    root,
+                    &root_summary,
+                    &sum_sq_tree,
+                    use_tree,
+                    root_width,
+                    root_extra,
+                    root_wide_frames,
+                    index,
+                    index + first_len,
+                    false,
+                );
+                sum_sq[0] += s0[0];
+                sum_sq[1] += s0[1];
+                if first_len < rem {
+                    let (_, s1) = query_root_interval(
+                        root,
+                        &root_summary,
+                        &sum_sq_tree,
+                        use_tree,
+                        root_width,
+                        root_extra,
+                        root_wide_frames,
+                        0,
+                        rem - first_len,
+                        false,
+                    );
+                    sum_sq[0] += s1[0];
+                    sum_sq[1] += s1[1];
+                }
             }
-            sum_sq[0] += f64::from(sample[0]) * f64::from(sample[0]);
-            sum_sq[1] += f64::from(sample[1]) * f64::from(sample[1]);
-            index += 1;
-            if index == repeat.period {
-                index = 0;
+            (root_peaks, sum_sq)
+        } else {
+            let first_len = rem.min(repeat.period - index);
+            let (p0, mut sum_sq) = query_root_interval(
+                root,
+                &root_summary,
+                &sum_sq_tree,
+                use_tree,
+                root_width,
+                root_extra,
+                root_wide_frames,
+                index,
+                index + first_len,
+                true,
+            );
+            let mut peaks = p0.unwrap_or([Peak { min: 0.0, max: 0.0 }; 2]);
+            if first_len < rem {
+                let (p1, s1) = query_root_interval(
+                    root,
+                    &root_summary,
+                    &sum_sq_tree,
+                    use_tree,
+                    root_width,
+                    root_extra,
+                    root_wide_frames,
+                    0,
+                    rem - first_len,
+                    true,
+                );
+                if let Some(other) = p1 {
+                    merge(&mut peaks, other);
+                }
+                sum_sq[0] += s1[0];
+                sum_sq[1] += s1[1];
             }
+            (peaks, sum_sq)
+        };
+        index += rem;
+        if index >= repeat.period {
+            index -= repeat.period;
         }
         bins.push(peaks);
         mean_squares.push([
@@ -813,12 +1243,98 @@ pub fn summarize_repeated(
     let mut waveform = Waveform::from_peaks_and_mean_squares(frames, bins, mean_squares)?;
     waveform.samples = Some(audio.clone());
     waveform.repeat = Some(repeat);
-    let mut root_summary = summarize_slice(root, requested_bins)?;
     root_summary.samples = Some(audio.clone());
     root_summary.repeat = Some(Repeat { phase: 0, ..repeat });
     waveform.identical_channels = root_summary.identical_channels;
     waveform.repeat_root = Some(Box::new(root_summary));
     Ok(waveform)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn query_root_interval(
+    root: &[[f32; 2]],
+    root_summary: &Waveform,
+    sum_sq_tree: &SumSqTree,
+    use_tree: bool,
+    root_width: usize,
+    root_extra: usize,
+    root_wide_frames: usize,
+    start: usize,
+    end: usize,
+    need_peaks: bool,
+) -> (Option<[Peak; 2]>, [f64; 2]) {
+    if start >= end {
+        return (None, [0.0; 2]);
+    }
+    let scan_direct = |slice: &[[f32; 2]]| -> (Option<[Peak; 2]>, [f64; 2]) {
+        if need_peaks {
+            let first = slice[0];
+            let mut peaks = first.map(|sample| Peak {
+                min: sample,
+                max: sample,
+            });
+            let mut sq = [
+                f64::from(first[0]) * f64::from(first[0]),
+                f64::from(first[1]) * f64::from(first[1]),
+            ];
+            let mut diff = 0_u32;
+            accumulate_peaks_rms_and_diff(&slice[1..], &mut peaks, &mut sq, &mut diff);
+            (Some(peaks), sq)
+        } else {
+            (None, scan_sum_sq_slice(slice))
+        }
+    };
+    if !use_tree || end - start <= 2 * (root_width + 1) {
+        return scan_direct(&root[start..end]);
+    }
+    let bin_at = |frame: usize| {
+        if frame < root_wide_frames {
+            frame / (root_width + 1)
+        } else {
+            root_extra + (frame - root_wide_frames) / root_width
+        }
+    };
+    let boundary = |bin: usize| bin * root_width + bin.min(root_extra);
+    let first = bin_at(start);
+    let last = bin_at(end - 1);
+    let whole_start = if start == boundary(first) {
+        start
+    } else {
+        boundary(first + 1)
+    };
+    let whole_end = if end == boundary(last + 1) {
+        end
+    } else {
+        boundary(last)
+    };
+    if whole_start >= whole_end {
+        return scan_direct(&root[start..end]);
+    }
+    let first_whole = first + usize::from(start < whole_start);
+    let after_whole = last + usize::from(whole_end == end);
+    let mut sum_sq = sum_sq_tree.query_bins(first_whole, after_whole);
+    let mut peaks = if need_peaks {
+        root_summary.cached_peaks_for_bins(first_whole, after_whole)
+    } else {
+        None
+    };
+    if start < whole_start {
+        let (p, s) = scan_direct(&root[start..whole_start]);
+        if let Some(p) = p {
+            include(&mut peaks, p);
+        }
+        sum_sq[0] += s[0];
+        sum_sq[1] += s[1];
+    }
+    if whole_end < end {
+        let (p, s) = scan_direct(&root[whole_end..end]);
+        if let Some(p) = p {
+            include(&mut peaks, p);
+        }
+        sum_sq[0] += s[0];
+        sum_sq[1] += s[1];
+    }
+    (peaks, sum_sq)
 }
 
 /// Peak-only browser metadata. Decoded PCM is borrowed during construction and
@@ -847,8 +1363,18 @@ fn summarize_slice(frames: &[[f32; 2]], requested_bins: usize) -> Result<Wavefor
 fn summarize_slice_with_check(
     frames: &[[f32; 2]],
     requested_bins: usize,
-    mut check: impl FnMut() -> Result<(), ImportError>,
+    check: impl FnMut() -> Result<(), ImportError>,
 ) -> Result<Waveform, ImportError> {
+    let (waveform, _) = summarize_slice_inner(frames, requested_bins, false, check)?;
+    Ok(waveform)
+}
+
+fn summarize_slice_inner(
+    frames: &[[f32; 2]],
+    requested_bins: usize,
+    collect_bin_sum_sq: bool,
+    mut check: impl FnMut() -> Result<(), ImportError>,
+) -> Result<(Waveform, Vec<[f64; 2]>), ImportError> {
     check()?;
     if requested_bins == 0 || requested_bins > MAX_BINS {
         return Err(ImportError::LimitExceeded("waveform bins must be 1..65536"));
@@ -861,16 +1387,22 @@ fn summarize_slice_with_check(
     mean_squares
         .try_reserve_exact(count)
         .map_err(|_| ImportError::AllocationFailed)?;
+    let mut bin_sum_sq = Vec::new();
+    if collect_bin_sum_sq {
+        bin_sum_sq
+            .try_reserve_exact(count)
+            .map_err(|_| ImportError::AllocationFailed)?;
+    }
     // Quotient/remainder avoids multiplication overflow for long resident sources.
     let width = frames.len() / count;
     let extra = frames.len() % count;
     let mut start = 0;
-    let mut identical_channels = true;
+    let mut diff_bits = 0_u32;
     for bin in 0..count {
         check()?;
         let end = start + width + usize::from(bin < extra);
         let first = frames[start];
-        identical_channels &= first[0].to_bits() == first[1].to_bits();
+        diff_bits |= first[0].to_bits() ^ first[1].to_bits();
         let mut peaks = first.map(|sample| Peak {
             min: sample,
             max: sample,
@@ -881,25 +1413,20 @@ fn summarize_slice_with_check(
         ];
         for window in frames[start + 1..end].chunks(crate::CANCEL_CHECK_FRAMES) {
             check()?;
-            for frame in window {
-                identical_channels &= frame[0].to_bits() == frame[1].to_bits();
-                for (peak, sample) in peaks.iter_mut().zip(frame) {
-                    peak.min = peak.min.min(*sample);
-                    peak.max = peak.max.max(*sample);
-                }
-                sum_sq[0] += f64::from(frame[0]) * f64::from(frame[0]);
-                sum_sq[1] += f64::from(frame[1]) * f64::from(frame[1]);
-            }
+            accumulate_peaks_rms_and_diff(window, &mut peaks, &mut sum_sq, &mut diff_bits);
         }
         let len = (end - start) as f64;
         bins.push(peaks);
         mean_squares.push([(sum_sq[0] / len) as f32, (sum_sq[1] / len) as f32]);
+        if collect_bin_sum_sq {
+            bin_sum_sq.push(sum_sq);
+        }
         start = end;
     }
     let mut waveform = Waveform::from_peaks_and_mean_squares(frames.len(), bins, mean_squares)?;
-    waveform.identical_channels = identical_channels;
+    waveform.identical_channels = diff_bits == 0;
     check()?;
-    Ok(waveform)
+    Ok((waveform, bin_sum_sq))
 }
 
 #[cfg(test)]
@@ -1403,5 +1930,64 @@ mod tests {
             summary.summary_bytes().unwrap(),
             summary.cached_bin_count() * 24
         );
+    }
+
+    #[test]
+    fn repeated_summary_multi_and_sub_period_match_materialized_peaks_and_rms() {
+        let root: Vec<[f32; 2]> = (0..180)
+            .map(|i| {
+                let t = i as f32 * 0.13;
+                [
+                    (t.sin() * 0.75).clamp(-1.0, 1.0),
+                    (t.cos() * -0.6).clamp(-1.0, 1.0),
+                ]
+            })
+            .collect();
+        let audio = Audio::new(48_000, root.clone()).unwrap();
+        let repeat = Repeat {
+            offset: 13,
+            period: 127,
+            phase: 59,
+        };
+        // Exercise multi-period (exact & remainder), sub-period tree, and single-bin paths.
+        for (frames, bins) in [(2_540, 5), (2_500, 7), (2_500, 64), (300, 1)] {
+            let tiled: Vec<[f32; 2]> = (0..frames)
+                .map(|f| root[repeat.offset + (repeat.phase + f) % repeat.period])
+                .collect();
+            let expected = summarize(&Audio::new(48_000, tiled).unwrap(), bins).unwrap();
+            let actual = summarize_repeated(&audio, repeat, frames, bins).unwrap();
+            assert_eq!(actual.bins, expected.bins, "frames={frames} bins={bins}");
+            let actual_rms = actual.rms_bins.as_ref().unwrap();
+            let expected_rms = expected.rms_bins.as_ref().unwrap();
+            assert_eq!(actual_rms.len(), expected_rms.len());
+            for (idx, (a, e)) in actual_rms.iter().zip(expected_rms).enumerate() {
+                assert!(
+                    (a[0] - e[0]).abs() < 1e-6 && (a[1] - e[1]).abs() < 1e-6,
+                    "rms_bin[{idx}] frames={frames} bins={bins}: {a:?} vs {e:?}"
+                );
+            }
+            // Deep-zoom (<= 64 frames) reads exact retained PCM on both summaries.
+            for &(s, e) in &[(0, 31), (100, 150), (frames - 19, frames)] {
+                assert_eq!(
+                    actual.peaks_for_frames(s, e),
+                    expected.peaks_for_frames(s, e),
+                    "peaks {s}..{e} frames={frames} bins={bins}"
+                );
+                let ar = actual.rms_for_frames(s, e).unwrap();
+                let er = expected.rms_for_frames(s, e).unwrap();
+                assert!(
+                    (ar[0] - er[0]).abs() < 1e-5 && (ar[1] - er[1]).abs() < 1e-5,
+                    "rms {s}..{e} frames={frames} bins={bins}: {ar:?} vs {er:?}"
+                );
+            }
+            if frames % repeat.period == 0 {
+                let ar = actual.rms_for_frames(0, frames).unwrap();
+                let er = expected.rms_for_frames(0, frames).unwrap();
+                assert!(
+                    (ar[0] - er[0]).abs() < 1e-5 && (ar[1] - er[1]).abs() < 1e-5,
+                    "full rms frames={frames} bins={bins}: {ar:?} vs {er:?}"
+                );
+            }
+        }
     }
 }
