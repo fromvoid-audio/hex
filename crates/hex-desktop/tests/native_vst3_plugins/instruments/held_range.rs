@@ -1,9 +1,9 @@
-//! A refused resident clip-range edit leaves the sounding instrument and later mixer edits usable.
+//! A live resident clip-range deactivation releases held VST3 gates and keeps later mixer edits usable.
 use super::*;
 
 #[test]
 #[ignore = "requires explicit source-bound SDK receipts"]
-fn resident_held_range_refusal_keeps_canonical_clip_and_later_mixer_edits() {
+fn resident_held_range_deactivation_releases_note_and_keeps_later_mixer_edits() {
     const CHILD: &str = "HEX_TEST_HELD_RANGE_CHILD";
     if std::env::var_os(CHILD).is_none() {
         let traces = Files::new();
@@ -136,31 +136,25 @@ fn resident_held_range_refusal_keeps_canonical_clip_and_later_mixer_edits() {
         "a held range requires the actual audio decision"
     );
     assert_eq!(pending.state.revision, installed.state.revision);
-    let refused = edit_terminal(&mut h);
-    assert_eq!(refused.state.project, installed.state.project);
-    assert_eq!(refused.state.revision, installed.state.revision);
-    let refusal = refused.error;
-    let (refused_revision, reason) = h
-        .audio
-        .as_ref()
-        .unwrap()
-        .status()
-        .unwrap()
-        .rejected_revision()
-        .unwrap();
+    let applied = edit_terminal(&mut h);
+    assert!(applied.error.is_none(), "{:?}", applied.error);
+    assert_eq!(applied.state.revision, installed.state.revision + 1);
+    assert!(!applied.state.project.midi_clip(clip).unwrap().active());
+    let after_deactivate = source(&h);
     assert_eq!(
-        reason,
-        hex_engine::PlaybackHandoffRejection::HeldArrangementGateChanged
+        after_deactivate.context.editor_revision,
+        applied.state.revision
     );
-    assert!(
-        refusal
-            .as_deref()
-            .is_some_and(|message| message.contains(reason.message())),
-        "{refusal:?}"
-    );
-    assert_eq!(source(&h), before);
-    assert!(refused_revision > before.audio_revision);
-    let mut last_audio = refused_revision;
+    assert!(after_deactivate.audio_revision > before.audio_revision);
+    let after_release = settled(&h);
+    let audio_only = [sounding[0] - held, sounding[1] - held];
+    for (actual, expected) in after_release.into_iter().zip(audio_only) {
+        assert!(
+            (actual - expected).abs() < 1e-4,
+            "held VST3 note must release immediately on live deactivation: {actual} != {expected}"
+        );
+    }
+    let mut last_audio = after_deactivate.audio_revision;
     for muted in [true, false] {
         let event = h.run(Request::Edit(Command::ToggleMute(audio_track)));
         assert_eq!(
@@ -173,10 +167,10 @@ fn resident_held_range_refusal_keeps_canonical_clip_and_later_mixer_edits() {
         assert_eq!(source(&h).context, receipt.context);
         last_audio = next;
         let pcm = settled(&h);
-        let expected = if muted { [held; 2] } else { sounding };
+        let expected = if muted { [0.0; 2] } else { audio_only };
         for (actual, expected) in pcm.into_iter().zip(expected) {
             assert!(
-                (actual - expected).abs() < 1e-5,
+                (actual - expected).abs() < 1e-4,
                 "mute={muted}: {actual} != {expected}"
             );
         }
@@ -202,16 +196,6 @@ fn resident_held_range_refusal_keeps_canonical_clip_and_later_mixer_edits() {
         ons == 1 && offs == 1 && on_id > 0 && on_id == off_id
     });
 
-    let pending = h.run(Request::Edit(Command::SetTimeRangeActive {
-        range,
-        active: false,
-    }));
-    assert!(!pending.request_complete);
-    let applied = edit_terminal(&mut h);
-    assert!(applied.error.is_none(), "{:?}", applied.error);
-    assert_eq!(applied.state.revision, pending.state.revision + 1);
-    assert_eq!(source(&h).context.editor_revision, applied.state.revision);
-    assert!(!applied.state.project.midi_clip(clip).unwrap().active());
     for (request, active) in [(Request::Undo, true), (Request::Redo, false)] {
         h.service.submit(request).unwrap();
         let history = edit_terminal(&mut h);

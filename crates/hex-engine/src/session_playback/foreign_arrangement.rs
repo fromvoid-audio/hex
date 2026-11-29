@@ -58,6 +58,7 @@ struct Ledger {
     route: Option<RouteOwner>,
     cut: bool,
     retimed_cursor: bool,
+    reconciled_gates: bool,
     live: live_keys::Gates,
     hardware: hardware::Gates,
     quantum_offset: u16,
@@ -120,6 +121,7 @@ impl Generator {
 pub(super) struct Handoff {
     old_indices: [Option<usize>; MAX_TRACKS],
     held_session_for_old: [bool; MAX_TRACKS],
+    reconciled_gates: [bool; MAX_TRACKS],
     retired_instrument: Option<ForeignProcessorBinding>,
     fresh_move_receiver: Option<usize>,
     retimed_cursor: bool,
@@ -439,6 +441,7 @@ impl ForeignArrangement {
         let mut plan = Handoff {
             old_indices: [None; MAX_TRACKS],
             held_session_for_old: [false; MAX_TRACKS],
+            reconciled_gates: [false; MAX_TRACKS],
             retired_instrument: None,
             fresh_move_receiver: hosted_move.map(|movement| movement.destination),
             retimed_cursor: tempo_cut.is_some(),
@@ -674,7 +677,15 @@ impl ForeignArrangement {
                 let track = tracks
                     .get(index)
                     .ok_or(SessionPlaybackError::RevisionTrackMismatch)?;
-                validate_held_gates(track, donor.track, ledger, &cut)?;
+                let notes = &mut candidate.scratch.notes;
+                notes.clear();
+                notes.extend_from_slice(&ledger.notes);
+                if reconcile_held_gates(track, donor.track, notes, &cut)? {
+                    *plan
+                        .reconciled_gates
+                        .get_mut(index)
+                        .ok_or(SessionPlaybackError::RevisionTrackMismatch)? = true;
+                }
             }
         }
         for (index, generator) in old.generators.iter().enumerate() {
@@ -740,7 +751,9 @@ impl ForeignArrangement {
             .is_some_and(|(next, previous)| {
                 next.track == previous.track && Arc::ptr_eq(&next.root, &previous.root)
             });
-        for (candidate, old_index) in self.generators.iter_mut().zip(plan.old_indices) {
+        for (index, (candidate, old_index)) in
+            self.generators.iter_mut().zip(plan.old_indices).enumerate()
+        {
             if let Some((candidate, donor)) = candidate.as_mut().zip(
                 old_index
                     .and_then(|index| old.generators.get_mut(index))
@@ -754,6 +767,12 @@ impl ForeignArrangement {
                             &mut candidate.scratch.notes,
                         );
                         candidate.committed.retimed_cursor = true;
+                    } else if plan.reconciled_gates.get(index).copied().unwrap_or(false) {
+                        std::mem::swap(
+                            &mut candidate.committed.notes,
+                            &mut candidate.scratch.notes,
+                        );
+                        candidate.committed.reconciled_gates = true;
                     }
                     if !same_keyboard {
                         candidate.committed.live.disconnect();
@@ -796,6 +815,7 @@ impl ForeignArrangement {
             scratch.route = committed.route;
             scratch.cut = committed.cut;
             scratch.retimed_cursor = committed.retimed_cursor;
+            scratch.reconciled_gates = committed.reconciled_gates;
             scratch.live = committed.live;
             scratch.hardware = committed.hardware;
             scratch.quantum_offset = committed.quantum_offset;
@@ -886,7 +906,8 @@ impl ForeignArrangement {
             .ok_or(SessionPlaybackError::DeviceRuntime)?;
         let events = &mut self.events;
         events.clear();
-        let authored_capacity = if ledger.cut {
+        let reconciled_gates = std::mem::take(&mut ledger.reconciled_gates);
+        let authored_capacity = if ledger.cut || reconciled_gates {
             MAX_AUTHORED_EVENTS_AT_CUT
         } else {
             MAX_FOREIGN_NOTES
@@ -1140,41 +1161,77 @@ pub(super) struct SessionRoute<'a> {
     pub(super) spans: &'a mut MidiSpanBuffer,
 }
 
-fn validate_held_gates(
+/// Reconcile still-held Arrangement gates against the candidate track at `cut`.
+///
+/// Exact matches stay untouched; same-occurrence gate-end edits adopt their
+/// updated deadline; and vanished, muted, or pitch/channel/velocity-changed
+/// held notes cut to `cut.performance` so the first candidate frame emits
+/// their exact matching `NoteOff` (`note_id`, pitch, channel) at offset 0.
+fn reconcile_held_gates(
     track: &Track,
     track_id: TrackId,
-    ledger: &Ledger,
+    notes: &mut [MutableOccurrence],
     cut: &FrameContext,
-) -> Result<(), SessionPlaybackError> {
+) -> Result<bool, SessionPlaybackError> {
     let mut unmatched = [false; MAX_FOREIGN_NOTES];
-    for (flag, note) in unmatched.iter_mut().zip(&ledger.notes) {
+    for (flag, note) in unmatched.iter_mut().zip(notes.iter()) {
         *flag = !note.note_off_sent && note.gate_end_frame > cut.performance;
     }
     if !unmatched.contains(&true) {
-        return Ok(());
+        return Ok(false);
     }
     let end = cut
         .arrangement
         .checked_add(1)
         .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
+    let mut changed = false;
+    let mut overflow = false;
     track
         .for_each_mutable_midi_span(cut.arrangement, end, |span| {
             let signature = arrangement_signature(track_id, cut.loop_pass, span);
-            let deadline = span
+            let Some(deadline) = span
                 .gate_end
                 .checked_sub(cut.arrangement)
-                .and_then(|remaining| cut.performance.checked_add(remaining));
-            for (flag, note) in unmatched.iter_mut().zip(&ledger.notes) {
-                if *flag && note.signature == signature && Some(note.gate_end_frame) == deadline {
+                .and_then(|remaining| cut.performance.checked_add(remaining))
+            else {
+                overflow = true;
+                return;
+            };
+            let (new_onset, _, new_pitch, new_channel, new_velocity) = signature.details();
+            for (flag, note) in unmatched.iter_mut().zip(notes.iter_mut()) {
+                if !*flag {
+                    continue;
+                }
+                if note.signature == signature && note.gate_end_frame == deadline {
+                    *flag = false;
+                    continue;
+                }
+                let (old_onset, _, old_pitch, old_channel, old_velocity) = note.signature.details();
+                if note.signature.key() == signature.key()
+                    && (old_onset, old_pitch, old_channel, old_velocity)
+                        == (new_onset, new_pitch, new_channel, new_velocity)
+                {
+                    note.signature = signature;
+                    note.gate_end_frame = deadline;
+                    // Foreign authored gates have no engine release tail.
+                    note.quiet_deadline_frame = deadline;
+                    changed = true;
                     *flag = false;
                 }
             }
         })
         .map_err(|_| SessionPlaybackError::MutableInstrumentEvents)?;
-    if unmatched.contains(&true) {
-        return Err(SessionPlaybackError::HeldArrangementGateChanged);
+    if overflow {
+        return Err(SessionPlaybackError::ArithmeticOverflow);
     }
-    Ok(())
+    for (flag, note) in unmatched.into_iter().zip(notes.iter_mut()) {
+        if flag {
+            note.gate_end_frame = cut.performance;
+            note.quiet_deadline_frame = cut.performance;
+            changed = true;
+        }
+    }
+    Ok(changed)
 }
 
 fn arrangement_signature(

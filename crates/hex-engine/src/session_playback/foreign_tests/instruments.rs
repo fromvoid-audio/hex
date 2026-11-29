@@ -1785,7 +1785,165 @@ fn seek_and_stop_release_original_notes_and_a_late_fault_refuses_the_block() {
 }
 
 #[test]
-fn range_deactivation_waits_for_the_hosted_gate_then_allows_mute_and_unmute() {
+fn live_clip_mute_releases_held_vst3_note_and_allows_immediate_track_mute() {
+    let (mut editor, identity) = fixture_at_rate(44_100, BeatTime::from_ratio(1, 2).unwrap());
+    let track = editor.project().tracks()[0].id();
+    let clip = editor.project().tracks()[0].midi_clips()[0].id();
+    let first_note = editor.project().tracks()[0].midi_clips()[0]
+        .source()
+        .notes()[0]
+        .id();
+    // Add a second note in the same clip so we verify selective note mute
+    // leaves unaffected held notes sustaining, followed by full clip mute.
+    editor
+        .execute(Command::AddMidiNote {
+            clip,
+            start: BeatTime::ZERO,
+            duration: BeatTime::from_ratio(1, 16).unwrap(),
+            pitch: 64,
+            channel: 2,
+            velocity: 90,
+        })
+        .unwrap();
+    let mut playing = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
+    let mut endpoint = NoteEndpoint::default();
+    playing.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut block = [[0.0; 2]; 256];
+    endpoint.render(&mut playing, &mut block).unwrap();
+    assert_eq!(endpoint.notes.len(), 2, "both held notes started");
+    let first_onset = endpoint
+        .notes
+        .iter()
+        .find(|(_, note)| note.pitch == 60)
+        .expect("pitch 60 onset")
+        .1;
+    let second_onset = endpoint
+        .notes
+        .iter()
+        .find(|(_, note)| note.pitch == 64)
+        .expect("pitch 64 onset")
+        .1;
+
+    // 1. Mute only the first note while both notes are held on the VST3 instrument.
+    editor
+        .execute(Command::SetMidiNotesActive {
+            clip,
+            notes: vec![first_note],
+            active: false,
+        })
+        .unwrap();
+    let mut note_muted = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
+    note_muted
+        .inherit_state(&mut playing)
+        .expect("live note mute must reconcile held VST3 gates instead of refusing");
+    endpoint.render(&mut note_muted, &mut block).unwrap();
+    assert_eq!(
+        endpoint.notes,
+        [(
+            0,
+            hex_lattice::ForeignNote {
+                kind: Off,
+                value: 0,
+                ..first_onset
+            }
+        )],
+        "only the muted note must release at offset 0 while the second note sustains"
+    );
+
+    // 2. Mute the entire clip while the second note is still held.
+    editor
+        .execute(Command::SetClipActive {
+            clip,
+            active: false,
+        })
+        .unwrap();
+    let mut clip_muted = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
+    clip_muted
+        .inherit_state(&mut note_muted)
+        .expect("live clip mute must reconcile held VST3 gates instead of refusing");
+    endpoint.render(&mut clip_muted, &mut block).unwrap();
+    assert_eq!(
+        endpoint.notes,
+        [(
+            0,
+            hex_lattice::ForeignNote {
+                kind: Off,
+                value: 0,
+                ..second_onset
+            }
+        )],
+        "muted clip's remaining held note must release at offset 0 with its exact original note_id"
+    );
+
+    // 3. Subsequent live track mute and unmute must install immediately without blocking.
+    for _ in 0..2 {
+        editor.execute(Command::ToggleMute(track)).unwrap();
+        let mut next = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
+        next.inherit_state(&mut clip_muted)
+            .expect("track mute/unmute after live clip mute must install immediately");
+        endpoint.render(&mut next, &mut block).unwrap();
+        assert!(endpoint.notes.is_empty());
+        clip_muted = next;
+    }
+}
+
+#[test]
+fn live_held_clip_trim_updates_vst3_deadline_without_retriggering() {
+    let (mut editor, identity) = fixture_at_rate(44_100, BeatTime::from_ratio(1, 4).unwrap());
+    let clip = editor.project().tracks()[0].midi_clips()[0].id();
+    let mut playing = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
+    let mut endpoint = NoteEndpoint::default();
+    playing.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut block = [[0.0; 2]; 256];
+    endpoint.render(&mut playing, &mut block).unwrap();
+    let [(0, onset)] = endpoint.notes.as_slice() else {
+        panic!("one held onset before trim");
+    };
+    let onset = *onset;
+
+    // Trim the clip's right edge so the still-held note ends at 1/16 beat instead of 1/4 beat.
+    let shorter = BeatTime::from_ratio(1, 16).unwrap();
+    let expected_gate = editor.project().tempo_map().beat_to_frame(shorter).unwrap();
+    editor
+        .execute(Command::TrimMidiClipEdge {
+            clip,
+            edge: hex_project::TrimEdge::Right,
+            beat: shorter,
+        })
+        .unwrap();
+    let mut edited = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
+    edited
+        .inherit_state(&mut playing)
+        .expect("trimming a clip over a held note must update its deadline live");
+
+    let mut events = Vec::new();
+    let blocks_until_release =
+        (expected_gate - edited.performance_frame()) / block.len() as u64 + 1;
+    for _ in 0..blocks_until_release {
+        let start = edited.performance_frame();
+        endpoint.render(&mut edited, &mut block).unwrap();
+        events.extend(
+            endpoint
+                .notes
+                .iter()
+                .map(|(offset, note)| (start + *offset as u64, *note)),
+        );
+    }
+    assert_eq!(
+        events,
+        [(
+            expected_gate,
+            hex_lattice::ForeignNote {
+                kind: Off,
+                value: 0,
+                ..onset
+            }
+        )]
+    );
+}
+
+#[test]
+fn range_deactivation_releases_held_vst3_gate_and_allows_mute_and_unmute() {
     let (mut editor, identity) = fixture_at_rate(44_100, BeatTime::from_ratio(1, 32).unwrap());
     let track = editor.project().tracks()[0].id();
     let mut playing = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
@@ -1798,7 +1956,6 @@ fn range_deactivation_waits_for_the_hosted_gate_then_allows_mute_and_unmute() {
     };
     let onset = *onset;
     let frames_at = |beat| editor.project().tempo_map().beat_to_frame(beat).unwrap();
-    let gate = frames_at(BeatTime::from_ratio(1, 32).unwrap());
     let end = frames_at(BeatTime::from_ratio(1, 1).unwrap());
     let range = hex_project::TimeRange::new(vec![track], 0, end).unwrap();
     editor
@@ -1808,34 +1965,15 @@ fn range_deactivation_waits_for_the_hosted_gate_then_allows_mute_and_unmute() {
         })
         .unwrap();
     let mut edited = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
-    let refusal = edited.inherit_state(&mut playing).unwrap_err();
-    let reason =
-        crate::PlaybackHandoffRejection::from_error(crate::PlaybackHandoffError::Session(refusal));
+    edited
+        .inherit_state(&mut playing)
+        .expect("live range deactivation must reconcile held VST3 gates");
+    assert_eq!(edited.performance_frame(), 256);
+    endpoint.render(&mut edited, &mut block).unwrap();
     assert_eq!(
-        reason.message(),
-        "a held arrangement note changed · retry after the original note ends"
-    );
-    assert_eq!(
-        crate::PlaybackHandoffRejection::from_code(reason as u32),
-        Some(reason)
-    );
-    assert_eq!(playing.performance_frame(), 256);
-    let mut releases = Vec::new();
-    let blocks_until_release = (gate - playing.performance_frame()) / block.len() as u64 + 1;
-    for _ in 0..blocks_until_release {
-        let start = playing.performance_frame();
-        endpoint.render(&mut playing, &mut block).unwrap();
-        releases.extend(
-            endpoint
-                .notes
-                .iter()
-                .map(|(offset, note)| (start + *offset as u64, *note)),
-        );
-    }
-    assert_eq!(
-        releases,
+        endpoint.notes,
         [(
-            gate,
+            0,
             hex_lattice::ForeignNote {
                 kind: Off,
                 value: 0,
@@ -1843,7 +1981,6 @@ fn range_deactivation_waits_for_the_hosted_gate_then_allows_mute_and_unmute() {
             }
         )]
     );
-    edited.inherit_state(&mut playing).unwrap();
     for _ in 0..2 {
         editor.execute(Command::ToggleMute(track)).unwrap();
         let mut next = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
@@ -2399,11 +2536,37 @@ fn incompatible_edits_wait_for_the_original_note_off() {
         Err(super::super::foreign_arrangement::INCOMPATIBLE_HANDOFF)
     ));
 
+    // Deleting a held MIDI note reconciles live instead of rejecting, emitting
+    // NoteOff at offset 0 on the retained worker. Verify on a fresh playing graph
+    // so `playing` still holds the original note for the instrument-removal check.
+    let mut for_note_delete =
+        SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
+    for_note_delete.apply(SessionPlaybackCommand::Play).unwrap();
+    endpoint
+        .render(&mut for_note_delete, &mut [[0.0; 2]; 2])
+        .unwrap();
+    let delete_onset = endpoint.notes[0].1;
     editor
         .execute(Command::RemoveMidiNote(note.unwrap()))
         .unwrap();
     let mut removed_note = SessionPlayback::new(prepare(&editor, identity, true).unwrap()).unwrap();
-    assert!(removed_note.inherit_state(&mut playing).is_err());
+    removed_note
+        .inherit_state(&mut for_note_delete)
+        .expect("removing a held MIDI note must reconcile live");
+    endpoint
+        .render(&mut removed_note, &mut [[0.0; 2]; 2])
+        .unwrap();
+    assert_eq!(
+        endpoint.notes,
+        [(
+            0,
+            hex_lattice::ForeignNote {
+                kind: Off,
+                value: 0,
+                ..delete_onset
+            }
+        )]
+    );
     assert!(editor.undo());
 
     editor.execute(Command::RemoveInstrument { track }).unwrap();
