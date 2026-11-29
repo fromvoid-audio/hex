@@ -43,6 +43,7 @@ pub(super) struct CommitTransferPlan {
     pub(super) old_track_tail_slots: [Option<usize>; MAX_TRACKS],
     pub(super) track_insert_transitions: [Option<hex_lattice::NativeInsertTransition>; MAX_TRACKS],
     pub(super) completed_foreign_suffixes: [Option<usize>; MAX_TRACKS],
+    pub(super) cut_track_suffixes: [Option<usize>; MAX_TRACKS],
     pub(super) old_track_mutable_tail_slots: [Option<usize>; MAX_TRACKS],
     pub(super) cut_mutable_gateoffs: [bool; MAX_TRACKS],
     pub(super) power_off_mutable: [bool; MAX_TRACKS],
@@ -1904,6 +1905,7 @@ impl SessionPlayback {
         let mut old_track_tail_slots = [None; MAX_TRACKS];
         let mut track_insert_transitions = [None; MAX_TRACKS];
         let mut completed_foreign_suffixes = [None; MAX_TRACKS];
+        let mut cut_track_suffixes = [None; MAX_TRACKS];
         let mut old_track_mutable_tail_slots = [None; MAX_TRACKS];
         let mut cut_mutable_gateoffs = [false; MAX_TRACKS];
         let mut power_off_mutable = [false; MAX_TRACKS];
@@ -2294,10 +2296,34 @@ impl SessionPlayback {
                     .for_chain(&old_track.device_chain, &candidate.device_chain)
                     .cut_obsolete_tail()?
             {
-                // The confirmed cut may discard residual output from a changed
-                // track chain. The normal history preflight still governs the
-                // surviving devices and the donor stays intact for retirement.
-                // A tail already reserved for an actual release was handled above.
+                // The confirmed cut (or silent fenced cut) may discard residual
+                // output from a changed track chain. Keep any matching prefix
+                // and exclude a diverged suffix whose foreign bindings are
+                // retired with the donor rather than reused in the candidate.
+                let mut cut_start = suffix_start;
+                if let Some(candidate_chain) =
+                    candidate_index.and_then(|index| self.device_chains.get(index))
+                {
+                    while cut_start < old_chain.len()
+                        && cut_start < candidate_chain.len()
+                        && old_chain
+                            .configuration_matches_range(candidate_chain, cut_start..cut_start + 1)
+                    {
+                        cut_start += 1;
+                    }
+                }
+                if cut_start < old_chain.len()
+                    && old_chain
+                        .storage_view()
+                        .entries()
+                        .skip(cut_start)
+                        .any(|entry| entry.foreign_processor().is_some())
+                    && validate_foreign_tail_sources(self, old_chain, cut_start).is_ok()
+                {
+                    *cut_track_suffixes
+                        .get_mut(old_index)
+                        .ok_or(SessionPlaybackError::DeviceRuntime)? = Some(cut_start);
+                }
                 continue;
             }
             let Some(slot) = (0..self.tail_groups.len()).find(|slot| {
@@ -2616,6 +2642,11 @@ impl SessionPlayback {
                     return Err(SessionPlaybackError::DeviceRuntime);
                 }
                 Some(suffix_start..old.len())
+            } else if let Some(start) = cut_track_suffixes.get(old_index).copied().flatten() {
+                if start > old.len() {
+                    return Err(SessionPlaybackError::DeviceRuntime);
+                }
+                Some(start..old.len())
             } else {
                 None
             };
@@ -2807,6 +2838,7 @@ impl SessionPlayback {
             old_track_tail_slots,
             track_insert_transitions,
             completed_foreign_suffixes,
+            cut_track_suffixes,
             old_track_mutable_tail_slots,
             cut_mutable_gateoffs,
             power_off_mutable,

@@ -3869,3 +3869,402 @@ fn live_vst3_instrument_insert_on_existing_midi_track_and_native_synth_replaceme
         assert_eq!(confirmed.performance_frame(), 64);
     }
 }
+
+#[derive(Default)]
+struct MultiEndpoint {
+    notes: Vec<(u64, usize, hex_lattice::ForeignNote)>,
+}
+
+impl ForeignProcessors for MultiEndpoint {
+    fn process_segment(
+        &mut self,
+        _: ForeignProcessorNode<'_>,
+        _: usize,
+        _: &mut [Frame],
+        _: Option<&dyn hex_lattice::NativeInstrumentClock>,
+    ) -> Result<(), DeviceContractError> {
+        Ok(())
+    }
+
+    fn process_segment_with_notes(
+        &mut self,
+        node: ForeignProcessorNode<'_>,
+        offset: usize,
+        frames: &mut [Frame],
+        _: &[hex_lattice_contract::ForeignParameterPoint],
+        notes: &[hex_lattice::ForeignNote],
+        _: Option<&dyn hex_lattice::NativeInstrumentClock>,
+    ) -> Result<(), DeviceContractError> {
+        self.notes
+            .extend(notes.iter().map(|note| (node.device_id, offset, *note)));
+        frames.fill([0.25; 2]);
+        Ok(())
+    }
+    fn reject_callback(&mut self) {}
+}
+
+impl MultiEndpoint {
+    fn render(
+        &mut self,
+        playback: &mut SessionPlayback,
+        frames: &mut [Frame],
+    ) -> Result<(), SessionPlaybackError> {
+        playback.render_with_foreign_processors(frames, None, None, None, self)
+    }
+}
+
+#[test]
+fn live_and_paused_vst3_instrument_removal_and_native_replacement_retire_worker_on_multi_track_project()
+ {
+    // 3-track project: track 0 has target VST3 instrument, track 1 has another
+    // VST3 instrument, track 2 has a native effect — exercises generalized
+    // `held_removal::candidate` beyond the minimal 2-track zero-effect fixture.
+    let (mut editor, first_id) = fixture();
+    let track0 = editor.project().tracks()[0].id();
+    let inst0 = editor
+        .project()
+        .track(track0)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let Created::Track(track1) = editor
+        .execute(Command::AddMidiTrack {
+            name: "second".into(),
+        })
+        .unwrap()
+    else {
+        panic!("second track");
+    };
+    editor
+        .execute(Command::InsertInstrument {
+            track: track1,
+            state: NativeDeviceState::new(VST3, 1, vec![19]).unwrap(),
+        })
+        .unwrap();
+    let inst1 = editor
+        .project()
+        .track(track1)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let second_id =
+        ProcessorInstanceIdentity::new(ProcessorChainOwner::Track(track1.value()), inst1.value())
+            .unwrap();
+    let Created::Clip(clip1) = editor
+        .execute(Command::PlaceMidiClip {
+            track: track1,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_ratio(1, 1).unwrap(),
+        })
+        .unwrap()
+    else {
+        panic!("second clip");
+    };
+    editor
+        .execute(Command::AddMidiNote {
+            clip: clip1,
+            start: BeatTime::ZERO,
+            duration: BeatTime::from_ratio(1, 1).unwrap(),
+            pitch: 64,
+            channel: 0,
+            velocity: 90,
+        })
+        .unwrap();
+    let Created::Track(track2) = editor
+        .execute(Command::AddTrack { name: "fx".into() })
+        .unwrap()
+    else {
+        panic!("audio track");
+    };
+    let delay = crate::default_native_device_state(DeviceTypeId::from_static("hex.delay")).unwrap();
+    editor
+        .execute(Command::InsertDevice {
+            track: track2,
+            before: None,
+            state: delay,
+        })
+        .unwrap();
+
+    let before = prepare_instruments(&editor, first_id, Some(second_id), true, 1).unwrap();
+    let expected_binding = hex_lattice_contract::ForeignProcessorBinding {
+        root: 1,
+        instance: inst0.value(),
+        graph: 1,
+        epoch: 1,
+    };
+
+    // Candidate A: Remove target VST3 instrument.
+    let mut removed_editor = Editor::new(editor.project().clone(), 16).unwrap();
+    removed_editor
+        .execute(Command::RemoveInstrument { track: track0 })
+        .unwrap();
+    let removed_rev = prepare_instruments(&removed_editor, second_id, None, true, 1).unwrap();
+
+    // Candidate B: Replace target VST3 instrument with native sine.
+    let mut replaced_editor = Editor::new(editor.project().clone(), 16).unwrap();
+    let sine = crate::default_native_device_state_for_class(
+        crate::NativeDeviceClass::Instrument,
+        hex_project::DEFAULT_INSTRUMENT_TYPE_ID,
+    )
+    .unwrap();
+    replaced_editor
+        .execute(Command::ReplaceTrackInstrument {
+            track: track0,
+            replacing: inst0,
+            state: sine,
+        })
+        .unwrap();
+    let replaced_rev = prepare_instruments(&replaced_editor, second_id, None, true, 1).unwrap();
+
+    // Subcase 1 & 2: Playing with held notes AND playing between notes, for
+    // both removal and native replacement.
+    for (label, after) in [("remove", &removed_rev), ("replace-native", &replaced_rev)] {
+        for advance_frames in [32_usize, 24_500_usize] {
+            let mut playing = SessionPlayback::new(Arc::clone(&before)).unwrap();
+            let mut endpoint = MultiEndpoint::default();
+            playing.apply(SessionPlaybackCommand::Play).unwrap();
+            endpoint
+                .render(&mut playing, &mut vec![[0.0; 2]; advance_frames])
+                .unwrap();
+
+            let mut offer = SessionPlayback::new(Arc::clone(after)).unwrap();
+            offer.require_continuous_insert = true;
+            assert!(
+                matches!(
+                    offer.try_inherit_state_live_from(&mut playing),
+                    Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
+                ),
+                "{label} at frame {advance_frames}: playing must offer confirmation cut"
+            );
+
+            playing.set_playing_at_device_insert_cut(false);
+            let mut confirmed = SessionPlayback::new(Arc::clone(after)).unwrap();
+            confirmed
+                .try_inherit_state_at_device_insert_cut(&mut playing)
+                .unwrap_or_else(|e| {
+                    panic!("{label} at frame {advance_frames}: confirmed cut failed: {e:?}")
+                });
+            let expected_retired = (advance_frames == 32).then_some(expected_binding);
+            assert_eq!(
+                playing.retired_foreign_instrument(),
+                expected_retired,
+                "{label} at frame {advance_frames}: retiring donor must record displaced binding only when notes are held"
+            );
+        }
+    }
+
+    // Subcase 3: Paused with held notes — fenced edit succeeds and records the
+    // displaced binding; unfenced inherit still refuses.
+    let mut paused = SessionPlayback::new(Arc::clone(&before)).unwrap();
+    let mut endpoint = MultiEndpoint::default();
+    paused.apply(SessionPlaybackCommand::Play).unwrap();
+    endpoint.render(&mut paused, &mut [[0.0; 2]; 32]).unwrap();
+    paused.apply(SessionPlaybackCommand::Pause).unwrap();
+
+    let mut unfenced = SessionPlayback::new(Arc::clone(&removed_rev)).unwrap();
+    assert!(matches!(
+        unfenced.try_inherit_state_live_from(&mut paused),
+        Err(super::super::foreign_arrangement::INCOMPATIBLE_HANDOFF)
+    ));
+
+    let mut fenced = SessionPlayback::new(removed_rev).unwrap();
+    fenced.require_continuous_insert = true;
+    fenced
+        .try_inherit_state_live_from(&mut paused)
+        .expect("paused fenced VST3 instrument removal must succeed");
+    assert_eq!(paused.retired_foreign_instrument(), Some(expected_binding));
+}
+
+#[test]
+fn upstream_effect_insert_before_vst3_effect_with_vst3_instrument_succeeds_playing_and_paused() {
+    // Track 0 has a VST3 instrument AND a downstream VST3 effect. Inserting a
+    // zero-latency native effect between them re-prepares the downstream VST3
+    // effect on a fresh worker epoch (upstream chain topology changed).
+    let (mut editor, inst_id) = fixture();
+    let track = editor.project().tracks()[0].id();
+    let Created::Device(vst_fx) = editor
+        .execute(Command::InsertDevice {
+            track,
+            before: None,
+            state: NativeDeviceState::new(VST3, 1, vec![19]).unwrap(),
+        })
+        .unwrap()
+    else {
+        panic!("vst3 effect");
+    };
+    let fx_id =
+        ProcessorInstanceIdentity::new(ProcessorChainOwner::Track(track.value()), vst_fx.value())
+            .unwrap();
+
+    let prepare_pair = |editor: &Editor, fx_epoch: u64, fx_latency: u32| {
+        struct SplitDef {
+            inst: ProcessorInstanceIdentity,
+            fx: ProcessorInstanceIdentity,
+            fx_epoch: u64,
+            fx_latency: u32,
+        }
+        impl NativeDeviceMetadata for SplitDef {
+            fn type_id(&self) -> DeviceTypeId {
+                VST3
+            }
+            fn state_version(&self) -> u32 {
+                1
+            }
+            fn descriptors(&self) -> &'static [ParameterDescriptor] {
+                &[]
+            }
+            fn default_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
+                NativeDeviceState::new(VST3, 1, vec![19])
+            }
+            fn migrate_state(
+                &self,
+                state: &NativeDeviceState,
+            ) -> Result<NativeDeviceState, DeviceContractError> {
+                if state != &self.default_state()? {
+                    return Err(DeviceContractError::MalformedState);
+                }
+                Ok(state.clone())
+            }
+            fn read_parameter(
+                &self,
+                _: &NativeDeviceState,
+                _: ParameterId,
+            ) -> Result<ParameterValue, DeviceContractError> {
+                Err(DeviceContractError::UnknownParameter)
+            }
+            fn patch_parameter(
+                &self,
+                _: &NativeDeviceState,
+                _: ParameterId,
+                _: ParameterValue,
+            ) -> Result<NativeDeviceState, DeviceContractError> {
+                Err(DeviceContractError::UnknownParameter)
+            }
+        }
+        impl NativeDeviceDefinition for SplitDef {
+            fn prepare_matrix(
+                &self,
+                state: &NativeDeviceState,
+            ) -> Result<StereoMatrix, DeviceContractError> {
+                self.migrate_state(state)?;
+                Ok(StereoMatrix::identity())
+            }
+            fn prepare_instance_runtime_factory(
+                &self,
+                identity: ProcessorInstanceIdentity,
+                state: &NativeDeviceState,
+                _: &DevicePreparationContext<'_>,
+            ) -> Result<Option<PreparedProcessorFactory>, DeviceContractError> {
+                self.migrate_state(state)?;
+                let (epoch, latency, is_inst) = if identity == self.inst {
+                    (1, 0, true)
+                } else if identity == self.fx {
+                    (self.fx_epoch, self.fx_latency, false)
+                } else {
+                    return Err(DeviceContractError::InvalidId);
+                };
+                let facts = PreparedForeignProcessor::new(256, latency, 512)?.with_binding(
+                    hex_lattice_contract::ForeignProcessorBinding {
+                        root: 1,
+                        instance: identity.device_id(),
+                        graph: 1,
+                        epoch,
+                    },
+                )?;
+                let facts = if is_inst {
+                    facts.with_instrument_profile()
+                } else {
+                    facts
+                };
+                Ok(Some(PreparedProcessorFactory::Foreign(facts)))
+            }
+        }
+        let def = SplitDef {
+            inst: inst_id,
+            fx: fx_id,
+            fx_epoch,
+            fx_latency,
+        };
+        let defs: [&dyn NativeDeviceDefinition; 2] = [&def, &hex_devices::eq::EqDefinition];
+        let registry = NativeDeviceRegistry::new(&defs).unwrap();
+        Arc::new(
+            PreparedRevision::prepare_with_effect_registry(
+                editor.project(),
+                &std::collections::BTreeMap::new(),
+                Arc::new(SineTable::new()),
+                None,
+                &registry,
+            )
+            .unwrap(),
+        )
+    };
+
+    let mut after_editor = Editor::new(editor.project().clone(), 16).unwrap();
+    let eq = crate::default_native_device_state(DeviceTypeId::from_static("hex.eq")).unwrap();
+    after_editor
+        .execute(Command::InsertDevice {
+            track,
+            before: Some(vst_fx),
+            state: eq,
+        })
+        .unwrap();
+
+    // Subcase 1: Zero-latency VST3 effect (non-relocating confirmed cut while playing).
+    let before_zero = prepare_pair(&editor, 1, 0);
+    let after_zero = prepare_pair(&after_editor, 2, 0);
+    let mut playing = SessionPlayback::new(before_zero).unwrap();
+    let mut endpoint = MultiEndpoint::default();
+    playing.apply(SessionPlaybackCommand::Play).unwrap();
+    endpoint.render(&mut playing, &mut [[0.0; 2]; 32]).unwrap();
+    assert_eq!(endpoint.notes.len(), 1);
+
+    let mut offer = SessionPlayback::new(Arc::clone(&after_zero)).unwrap();
+    offer.require_continuous_insert = true;
+    assert!(matches!(
+        offer.try_inherit_state_live_from(&mut playing),
+        Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
+    ));
+    playing.set_playing_at_device_insert_cut(false);
+    let mut confirmed = SessionPlayback::new(after_zero).unwrap();
+    confirmed
+        .try_inherit_state_at_device_insert_cut(&mut playing)
+        .expect("confirmed cut with fresh downstream VST3 effect binding must succeed");
+    assert_eq!(confirmed.arrangement_frame(), 32);
+    confirmed.set_playing_at_device_insert_cut(true);
+    endpoint.notes.clear();
+    endpoint
+        .render(&mut confirmed, &mut vec![[0.0; 2]; 24_000])
+        .unwrap();
+    assert!(
+        endpoint.notes.iter().any(|note| note.2.kind == Off),
+        "surviving VST3 instrument gate must emit its note-off after confirmed cut"
+    );
+
+    // Subcase 2: Latency-bearing VST3 effect (relocating paused fenced edit).
+    let before_lat = prepare_pair(&editor, 1, 64);
+    let after_lat = prepare_pair(&after_editor, 2, 64);
+    let mut paused = SessionPlayback::new(before_lat).unwrap();
+    let mut endpoint = MultiEndpoint::default();
+    paused.apply(SessionPlaybackCommand::Play).unwrap();
+    endpoint.render(&mut paused, &mut [[0.0; 2]; 32]).unwrap();
+    paused.apply(SessionPlaybackCommand::Pause).unwrap();
+
+    let mut fenced = SessionPlayback::new(after_lat).unwrap();
+    fenced.require_continuous_insert = true;
+    fenced
+        .try_inherit_state_live_from(&mut paused)
+        .expect("paused fenced upstream effect insert must preserve VST3 instrument gate");
+    assert_eq!(fenced.arrangement_frame(), 32);
+    assert!(!fenced.playing());
+    fenced.apply(SessionPlaybackCommand::Play).unwrap();
+    endpoint.notes.clear();
+    endpoint
+        .render(&mut fenced, &mut vec![[0.0; 2]; 24_000])
+        .unwrap();
+    assert!(
+        endpoint.notes.iter().any(|note| note.2.kind == Off),
+        "preserved VST3 instrument gate must emit its note-off after paused edit resumes"
+    );
+}

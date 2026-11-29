@@ -37,7 +37,7 @@ impl References {
             .get(index / 64)
             .is_some_and(|word| word & (1 << (index % 64)) != 0)
     }
-    fn insert(&mut self, index: usize) -> Result<(), &'static str> {
+    pub(super) fn insert(&mut self, index: usize) -> Result<(), &'static str> {
         let word = self
             .0
             .get_mut(index / 64)

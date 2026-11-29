@@ -113,6 +113,19 @@ impl SessionPlayback {
             && !self.foreign_arrangement.has_keyboard()
     }
 
+    /// Whether a paused predecessor has no live keyboard, input history, or
+    /// stopped-edit tails, allowing a fenced device edit to cut a changed
+    /// chain immediately while preserving surviving foreign instrument gates
+    /// across paused edits.
+    pub(super) fn paused_fenced_cut_eligible(&self) -> bool {
+        !self.playing
+            && !self.stopped_input_has_history()
+            && self.computer_keyboard.is_none()
+            && self.current_sampler_keyboards.is_empty()
+            && !self.stopped_edit_tails()
+            && !self.foreign_arrangement.has_keyboard()
+    }
+
     pub(super) fn stopped_input_has_history(&self) -> bool {
         self.stopped_input.is_some_and(|input| input.rendered)
     }

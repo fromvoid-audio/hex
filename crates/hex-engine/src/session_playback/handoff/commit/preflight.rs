@@ -135,11 +135,12 @@ impl SessionPlayback {
             if continuous_insert {
                 DeviceEditTailPolicy::RequireConfirmation
             } else if confirmed_insert
-                || (self.require_continuous_insert && previous.renders_no_device_chains())
+                || (self.require_continuous_insert && previous.paused_fenced_cut_eligible())
             {
-                // A fenced device edit on a silent predecessor can cut the
-                // obsolete chain immediately. A frozen chain cannot drain and
-                // must not claim an endpoint needed by a surviving device.
+                // A fenced device edit on a paused/silent predecessor can cut
+                // the obsolete changed chain immediately without detaching a
+                // tail across compensated latency boundaries or claiming an
+                // endpoint needed by a surviving device.
                 DeviceEditTailPolicy::Cut
             } else {
                 DeviceEditTailPolicy::Preserve
@@ -179,12 +180,13 @@ impl SessionPlayback {
             } else {
                 None
             };
-        // Ordinary Resident publication returns the exact old graph and
-        // its native-source attachment after the confirmed cut.
+        // Both Ordinary and Eligible Resident publications return the exact
+        // old graph and its native-source references to control so displaced
+        // instruments release held gates before worker retirement.
         let hosted_cut = match (
-            !has_groups && demand.as_ref().is_none_or(|d| d.ordinary),
+            !has_groups,
             continuous_insert,
-            confirmed_insert,
+            confirmed_insert || (!previous.playing && self.require_continuous_insert),
         ) {
             (true, _, true) => foreign_arrangement::HeldInstrumentCut::Confirmed,
             (true, true, false) => foreign_arrangement::HeldInstrumentCut::Offer,

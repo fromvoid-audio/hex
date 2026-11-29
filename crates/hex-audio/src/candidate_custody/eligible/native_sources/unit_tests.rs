@@ -341,3 +341,79 @@ fn retired_native_source_cells_respect_custody_and_reclaim_across_repeated_cycle
     assert!(!lock(&root.bank).sources.occupied());
     assert!(root.complete());
 }
+
+#[test]
+fn retire_displaced_instrument_on_control_marks_only_accepted_referenced_instruments() {
+    use hex_lattice::PreparedForeignProcessor;
+
+    let mut bank = Bank::default();
+    bank.slots.resize_with(3, Slot::vacant);
+    let instrument_binding = Binding {
+        root: 1,
+        instance: 10,
+        graph: 1,
+        epoch: 1,
+    };
+    let effect_binding = Binding {
+        root: 1,
+        instance: 11,
+        graph: 1,
+        epoch: 2,
+    };
+    let unreferenced_binding = Binding {
+        root: 1,
+        instance: 12,
+        graph: 1,
+        epoch: 3,
+    };
+    let identity = |instance| {
+        ProcessorInstanceIdentity::new(hex_engine::ProcessorChainOwner::Track(1), instance).unwrap()
+    };
+    let slot = &mut bank.slots[0];
+    slot.binding = Some(instrument_binding);
+    slot.identity = Some(identity(instrument_binding.instance));
+    slot.phase = Phase::Accepted;
+    slot.processor = Some(
+        PreparedForeignProcessor::new(256, 0, 512)
+            .unwrap()
+            .with_binding(instrument_binding)
+            .unwrap()
+            .with_instrument_profile(),
+    );
+    let slot = &mut bank.slots[1];
+    slot.binding = Some(effect_binding);
+    slot.identity = Some(identity(effect_binding.instance));
+    slot.phase = Phase::Accepted;
+    slot.processor = Some(
+        PreparedForeignProcessor::new(256, 0, 512)
+            .unwrap()
+            .with_binding(effect_binding)
+            .unwrap(),
+    );
+    let slot = &mut bank.slots[2];
+    slot.binding = Some(unreferenced_binding);
+    slot.identity = Some(identity(unreferenced_binding.instance));
+    slot.phase = Phase::Accepted;
+    slot.processor = Some(
+        PreparedForeignProcessor::new(256, 0, 512)
+            .unwrap()
+            .with_binding(unreferenced_binding)
+            .unwrap()
+            .with_instrument_profile(),
+    );
+
+    let mut refs = References::default();
+    refs.insert(0).unwrap();
+    refs.insert(1).unwrap();
+
+    // Unreferenced or non-instrument slots are ignored.
+    bank.retire_displaced_instrument_on_control(effect_binding, &refs);
+    bank.retire_displaced_instrument_on_control(unreferenced_binding, &refs);
+    assert!(!bank.slots[1].retiring && !bank.slots[1].release_instrument_gates);
+    assert!(!bank.slots[2].retiring && !bank.slots[2].release_instrument_gates);
+
+    // Accepted referenced instrument slot is marked for gate release and retirement.
+    bank.retire_displaced_instrument_on_control(instrument_binding, &refs);
+    assert!(bank.slots[0].retiring);
+    assert!(bank.slots[0].release_instrument_gates);
+}

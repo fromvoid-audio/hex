@@ -49,6 +49,7 @@ impl SessionPlayback {
             old_track_tail_slots,
             track_insert_transitions,
             completed_foreign_suffixes,
+            cut_track_suffixes,
             old_track_mutable_tail_slots,
             cut_mutable_gateoffs,
             power_off_mutable,
@@ -368,6 +369,9 @@ impl SessionPlayback {
                         .ok_or(SessionPlaybackError::UnknownTrack)?;
                     let suffix_start =
                         tail_runtime_suffix_start(old, old_track.instrument_position())?;
+                    Some(suffix_start..old.len())
+                } else if let Some(start) = cut_track_suffixes.get(old_index).copied().flatten() {
+                    let suffix_start = tail_runtime_suffix_start(old, start)?;
                     Some(suffix_start..old.len())
                 } else {
                     None
