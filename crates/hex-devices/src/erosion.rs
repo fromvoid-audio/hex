@@ -484,12 +484,14 @@ impl crate::inline_owned::InlinePreparedProcessor for PreparedErosion {
             width: self.width,
             amount: self.amount,
             bandpass: self.bandpass,
+            phase_inc: self.frequency.value() / f64::from(self.sample_rate),
             sine_phase: 0.0,
             channels: [
                 ChannelState::new(NOISE_SEEDS[0]),
                 ChannelState::new(NOISE_SEEDS[1]),
             ],
             silent_frames: 0,
+            history_clear: true,
         }
     }
 }
@@ -542,7 +544,7 @@ impl ChannelState {
             input
         } else {
             let clamped = delay_frames.clamp(0.0, (DELAY_RING_LEN - 4) as f64);
-            let int_delay = clamped.floor() as usize;
+            let int_delay = clamped as usize;
             let frac = clamped - int_delay as f64;
             let idx0 = self.write_pos.wrapping_sub(int_delay) & DELAY_RING_MASK;
             let idx1 = idx0.wrapping_sub(1) & DELAY_RING_MASK;
@@ -573,9 +575,11 @@ pub struct ErosionRuntime {
     width: OnePoleSmoother,
     amount: OnePoleSmoother,
     bandpass: BiquadCoefficients,
+    phase_inc: f64,
     sine_phase: f64,
     channels: [ChannelState; 2],
     silent_frames: u32,
+    history_clear: bool,
 }
 
 impl ErosionRuntime {
@@ -585,6 +589,7 @@ impl ErosionRuntime {
             ChannelState::new(NOISE_SEEDS[0]),
             ChannelState::new(NOISE_SEEDS[1]),
         ];
+        self.history_clear = true;
     }
 
     fn apply_targets(&mut self, settings: Settings) {
@@ -594,24 +599,54 @@ impl ErosionRuntime {
         self.amount.set_target(f64::from(settings.amount));
     }
 
-    fn process_frame(&mut self, frame: &mut StereoFrame) {
-        let freq_or_width_moving = !self.frequency.is_settled() || !self.width.is_settled();
-        let freq_hz = self.frequency.advance();
-        let width = self.width.advance();
-        if freq_or_width_moving {
-            self.bandpass = noise_bandpass(freq_hz, width, self.base.sample_rate);
+    fn apply_single_target(&mut self, slot: usize, settings: Settings) {
+        match slot {
+            0 => self.mode = settings.mode,
+            1 => self.frequency.set_target(f64::from(settings.frequency_hz)),
+            2 => self.width.set_target(f64::from(settings.width)),
+            _ => self.amount.set_target(f64::from(settings.amount)),
         }
-        let amount = self.amount.advance();
+    }
 
-        if !frame.iter().all(|s| s.is_finite()) {
-            *frame = [0.0; 2];
+    fn all_smoothers_settled(&self) -> bool {
+        self.frequency.is_settled() && self.width.is_settled() && self.amount.is_settled()
+    }
+
+    #[inline(always)]
+    fn advance_sine_phase(&mut self, phase_inc: f64) -> f64 {
+        let phase = self.sine_phase;
+        let mut next = phase + phase_inc;
+        if next >= 1.0 {
+            next -= 1.0;
+            if next >= 1.0 {
+                next -= next.floor();
+            }
         }
-        if *frame == [0.0; 2] {
+        self.sine_phase = next;
+        phase
+    }
+
+    #[inline(always)]
+    fn process_frame_params<const MODE: u8, const BYPASSED: bool>(
+        &mut self,
+        frame: &mut StereoFrame,
+        phase_inc: f64,
+        swing: f64,
+        bp: &BiquadCoefficients,
+    ) {
+        let mut sample = *frame;
+        if !sample[0].is_finite() || !sample[1].is_finite() {
+            sample = [0.0; 2];
+        }
+        if sample == [0.0; 2] {
             let limit = self.base.silence_frames;
             self.silent_frames = self.silent_frames.saturating_add(1).min(limit);
             if self.silent_frames == limit {
-                if !self.channels.iter().all(ChannelState::is_clear) {
+                if !self.history_clear {
                     self.clear_history();
+                }
+                if !BYPASSED {
+                    *frame = sample;
                 }
                 return;
             }
@@ -619,30 +654,112 @@ impl ErosionRuntime {
             self.silent_frames = 0;
         }
 
-        // Advance audio-rate sine carrier continuously to keep phase deterministic.
-        let sine_mod = (std::f64::consts::TAU * self.sine_phase).sin();
-        self.sine_phase += freq_hz / f64::from(self.base.sample_rate);
-        if self.sine_phase >= 1.0 {
-            self.sine_phase -= self.sine_phase.floor();
-        }
+        self.history_clear = false;
 
-        let bp = self.bandpass;
-        let mod_pair = match self.mode {
+        // Advance audio-rate sine carrier continuously to keep phase deterministic,
+        // but only evaluate `sin()` when sine mode is active.
+        let phase = self.advance_sine_phase(phase_inc);
+
+        let mod_pair = match MODE {
             0 => {
-                let m = self.channels[0].next_bandpassed_noise(&bp);
+                let m = self.channels[0].next_bandpassed_noise(bp);
                 [m, m]
             }
             1 => [
-                self.channels[0].next_bandpassed_noise(&bp),
-                self.channels[1].next_bandpassed_noise(&bp),
+                self.channels[0].next_bandpassed_noise(bp),
+                self.channels[1].next_bandpassed_noise(bp),
             ],
-            _ => [sine_mod, sine_mod],
+            _ => {
+                let sine_mod = (std::f64::consts::TAU * phase).sin();
+                [sine_mod, sine_mod]
+            }
         };
 
+        let delay0 = swing * (0.5 + 0.5 * mod_pair[0]);
+        let delay1 = swing * (0.5 + 0.5 * mod_pair[1]);
+        let out0 = self.channels[0].push_and_read_delayed(sample[0], delay0);
+        let out1 = self.channels[1].push_and_read_delayed(sample[1], delay1);
+        if !BYPASSED {
+            *frame = [out0, out1];
+        }
+    }
+
+    #[inline]
+    fn process_frame(&mut self, frame: &mut StereoFrame, bypassed: bool) {
+        let freq_moving = !self.frequency.is_settled();
+        let width_moving = !self.width.is_settled();
+        let freq_hz = self.frequency.advance();
+        let width = self.width.advance();
+        if freq_moving {
+            self.phase_inc = freq_hz / f64::from(self.base.sample_rate);
+        }
+        if freq_moving || width_moving {
+            self.bandpass = noise_bandpass(freq_hz, width, self.base.sample_rate);
+        }
+        let amount = self.amount.advance();
+        let phase_inc = self.phase_inc;
         let swing = amount * self.base.max_delay_frames;
-        for i in 0..2 {
-            let delay = swing * (0.5 + 0.5 * mod_pair[i]);
-            frame[i] = self.channels[i].push_and_read_delayed(frame[i], delay);
+        let bp = self.bandpass;
+        match (self.mode, bypassed) {
+            (0, false) => self.process_frame_params::<0, false>(frame, phase_inc, swing, &bp),
+            (1, false) => self.process_frame_params::<1, false>(frame, phase_inc, swing, &bp),
+            (_, false) => self.process_frame_params::<2, false>(frame, phase_inc, swing, &bp),
+            (0, true) => self.process_frame_params::<0, true>(frame, phase_inc, swing, &bp),
+            (1, true) => self.process_frame_params::<1, true>(frame, phase_inc, swing, &bp),
+            (_, true) => self.process_frame_params::<2, true>(frame, phase_inc, swing, &bp),
+        }
+    }
+
+    fn process_frames(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
+        if frames.is_empty() {
+            return;
+        }
+        if !self.all_smoothers_settled() {
+            for frame in frames {
+                self.process_frame(frame, bypassed);
+            }
+            return;
+        }
+        if self.history_clear
+            && self.silent_frames == self.base.silence_frames
+            && frames.iter().all(|&f| f == [0.0; 2])
+        {
+            return;
+        }
+        let phase_inc = self.phase_inc;
+        let swing = self.amount.value() * self.base.max_delay_frames;
+        let bp = self.bandpass;
+        match (self.mode, bypassed) {
+            (0, false) => {
+                for frame in frames {
+                    self.process_frame_params::<0, false>(frame, phase_inc, swing, &bp);
+                }
+            }
+            (1, false) => {
+                for frame in frames {
+                    self.process_frame_params::<1, false>(frame, phase_inc, swing, &bp);
+                }
+            }
+            (_, false) => {
+                for frame in frames {
+                    self.process_frame_params::<2, false>(frame, phase_inc, swing, &bp);
+                }
+            }
+            (0, true) => {
+                for frame in frames {
+                    self.process_frame_params::<0, true>(frame, phase_inc, swing, &bp);
+                }
+            }
+            (1, true) => {
+                for frame in frames {
+                    self.process_frame_params::<1, true>(frame, phase_inc, swing, &bp);
+                }
+            }
+            (_, true) => {
+                for frame in frames {
+                    self.process_frame_params::<2, true>(frame, phase_inc, swing, &bp);
+                }
+            }
         }
     }
 
@@ -652,9 +769,63 @@ impl ErosionRuntime {
         values: &dyn hex_lattice::NativeParameterAutomation,
         bypassed: bool,
     ) -> Result<(), DeviceContractError> {
+        if frames.is_empty() {
+            return Ok(());
+        }
         let mut resolved = self
             .controls
             .resolve_block(&BINDINGS, values, frames.len())?;
+        if resolved.is_constant_block() {
+            if let Some(next) = self.controls.sample(&BINDINGS, &mut resolved, values, 0)? {
+                self.apply_targets(next.effective());
+                self.controls.install(next);
+            }
+            self.process_frames(frames, bypassed);
+            return Ok(());
+        }
+        if let Some((varying_slot, varying_id)) = resolved.single_varying_lane()
+            && frames.len() <= 256
+        {
+            let mut lane_values = [None; 256];
+            values.fill_values(varying_id, &mut lane_values[..frames.len()])?;
+            let first = lane_values[0];
+            if lane_values[1..frames.len()].iter().all(|&v| v == first) {
+                if let Some(next) = self.controls.sample_single_varying(
+                    &BINDINGS,
+                    &mut resolved,
+                    varying_slot,
+                    first,
+                )? {
+                    self.apply_targets(next.effective());
+                    self.controls.install(next);
+                }
+                self.process_frames(frames, bypassed);
+                return Ok(());
+            }
+            if let Some(next) = self.controls.sample_single_varying(
+                &BINDINGS,
+                &mut resolved,
+                varying_slot,
+                first,
+            )? {
+                self.apply_targets(next.effective());
+                self.controls.install(next);
+            }
+            self.process_frame(&mut frames[0], bypassed);
+            for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
+                if let Some(slot_idx) = self.controls.update_initialized_single_varying(
+                    &BINDINGS,
+                    &mut resolved,
+                    varying_slot,
+                    lane_values[offset],
+                )? {
+                    let effective = *self.controls.effective_ref();
+                    self.apply_single_target(slot_idx, effective);
+                }
+                self.process_frame(frame, bypassed);
+            }
+            return Ok(());
+        }
         for (offset, frame) in frames.iter_mut().enumerate() {
             if let Some(next) = self
                 .controls
@@ -663,11 +834,7 @@ impl ErosionRuntime {
                 self.apply_targets(next.effective());
                 self.controls.install(next);
             }
-            let original = *frame;
-            self.process_frame(frame);
-            if bypassed {
-                *frame = original;
-            }
+            self.process_frame(frame, bypassed);
         }
         Ok(())
     }
@@ -679,19 +846,14 @@ impl NativeProcessorRuntime for ErosionRuntime {
     }
     crate::parameter_binding::delegate_automated_block_processing!(process_automated);
     fn process_block(&mut self, frames: &mut [StereoFrame], _: &dyn hex_lattice::DeviceResources) {
-        for frame in frames {
-            self.process_frame(frame);
-        }
+        self.process_frames(frames, false);
     }
     fn process_bypassed_block(
         &mut self,
         frames: &mut [StereoFrame],
         _: &dyn hex_lattice::DeviceResources,
     ) {
-        for frame in frames {
-            let mut scratch = *frame;
-            self.process_frame(&mut scratch);
-        }
+        self.process_frames(frames, true);
     }
     fn reset(&mut self) {
         self.controls.reset();
@@ -700,11 +862,12 @@ impl NativeProcessorRuntime for ErosionRuntime {
         self.width = self.base.width;
         self.amount = self.base.amount;
         self.bandpass = self.base.bandpass;
+        self.phase_inc = self.frequency.value() / f64::from(self.base.sample_rate);
         self.clear_history();
         self.silent_frames = 0;
     }
     fn is_quiescent(&self) -> bool {
-        self.channels.iter().all(ChannelState::is_clear)
+        self.history_clear || self.channels.iter().all(ChannelState::is_clear)
     }
     fn can_copy_history_from(&self, previous: &dyn NativeProcessorRuntime) -> bool {
         previous
@@ -723,6 +886,8 @@ impl NativeProcessorRuntime for ErosionRuntime {
         self.channels = previous.channels;
         self.sine_phase = previous.sine_phase;
         self.silent_frames = previous.silent_frames;
+        self.history_clear =
+            previous.history_clear && self.channels.iter().all(ChannelState::is_clear);
         self.frequency.inherit_value(&previous.frequency);
         self.width.inherit_value(&previous.width);
         self.amount.inherit_value(&previous.amount);
@@ -731,6 +896,7 @@ impl NativeProcessorRuntime for ErosionRuntime {
             self.width.value(),
             self.base.sample_rate,
         );
+        self.phase_inc = self.frequency.value() / f64::from(self.base.sample_rate);
         if self.base.admitted == previous.base.admitted && self.base.admitted.iter().any(|&a| a) {
             self.controls.inherit(&previous.controls);
             self.frequency.set_target(previous.frequency.target());
@@ -885,5 +1051,166 @@ mod tests {
                 .is_err()
         );
         assert!(decode(&NativeDeviceState::new(EROSION_TYPE_ID, 1, vec![0; 4]).unwrap()).is_err());
+    }
+
+    struct TestAutomation {
+        ids: Vec<ParameterId>,
+        values: Vec<Vec<Option<ParameterValue>>>,
+        advertise_constant: bool,
+    }
+
+    impl hex_lattice::NativeParameterAutomation for TestAutomation {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &self.ids
+        }
+        fn value_at(&self, id: ParameterId, offset: usize) -> Option<ParameterValue> {
+            let idx = self.ids.iter().position(|&p| p == id)?;
+            self.values[idx][offset]
+        }
+        fn constant_block_values(
+            &self,
+            _frames: usize,
+            output: &mut [Option<ParameterValue>],
+        ) -> Result<bool, DeviceContractError> {
+            if !self.advertise_constant {
+                return Ok(false);
+            }
+            for (slot, lane) in output.iter_mut().zip(&self.values) {
+                *slot = lane[0];
+            }
+            Ok(true)
+        }
+    }
+
+    #[test]
+    fn automation_fast_paths_bypass_silence_wakeup_and_history_copy() {
+        let base = EROSION_DEFINITION.default_state().unwrap();
+        let state = EROSION_DEFINITION
+            .patch_parameter(&base, parameter::MODE, ParameterValue::Choice(1))
+            .and_then(|s| {
+                EROSION_DEFINITION.patch_parameter(
+                    &s,
+                    parameter::AMOUNT,
+                    ParameterValue::Float(0.4),
+                )
+            })
+            .unwrap();
+        let params = [parameter::FREQUENCY, parameter::AMOUNT];
+        let prep = ErosionDefinition::prepare_owned(&state, 48_000, &params).unwrap();
+        let input: Vec<StereoFrame> = (0..128)
+            .map(|i| {
+                [
+                    (i as f32 * 0.11).sin() * 0.4,
+                    (i as f32 * 0.19).cos() * 0.35,
+                ]
+            })
+            .collect();
+
+        // 1. Constant-block fast path vs scalar fallback (bit-identical).
+        let const_fast = TestAutomation {
+            ids: params.to_vec(),
+            values: vec![
+                vec![Some(ParameterValue::Float(1_800.0)); input.len()],
+                vec![Some(ParameterValue::Float(0.6)); input.len()],
+            ],
+            advertise_constant: true,
+        };
+        let const_scalar = TestAutomation {
+            ids: params.to_vec(),
+            values: const_fast.values.clone(),
+            advertise_constant: false,
+        };
+        let mut rt_fast =
+            crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+        let mut rt_scalar =
+            crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+        let mut out_fast = input.clone();
+        let mut out_scalar = input.clone();
+        rt_fast
+            .process_block_with_automation(
+                &mut out_fast,
+                None,
+                &const_fast,
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+        rt_scalar
+            .process_block_with_automation(
+                &mut out_scalar,
+                None,
+                &const_scalar,
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+        assert_eq!(out_fast, out_scalar);
+
+        // 2. Single-varying-lane fast path vs 1-frame-at-a-time scalar reference (bit-identical).
+        let varying = TestAutomation {
+            ids: params.to_vec(),
+            values: vec![
+                vec![Some(ParameterValue::Float(1_500.0)); input.len()],
+                (0..input.len())
+                    .map(|i| Some(ParameterValue::Float(0.2 + 0.6 * i as f32 / 128.0)))
+                    .collect(),
+            ],
+            advertise_constant: false,
+        };
+        let mut rt_single =
+            crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+        let mut rt_ref = crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+        let mut out_single = input.clone();
+        let mut out_ref = input.clone();
+        rt_single
+            .process_block_with_automation(
+                &mut out_single,
+                None,
+                &varying,
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+        for (i, frame) in out_ref.iter_mut().enumerate() {
+            let one = TestAutomation {
+                ids: params.to_vec(),
+                values: vec![vec![varying.values[0][i]], vec![varying.values[1][i]]],
+                advertise_constant: false,
+            };
+            rt_ref
+                .process_block_with_automation(
+                    std::slice::from_mut(frame),
+                    None,
+                    &one,
+                    &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                )
+                .unwrap();
+        }
+        assert_eq!(out_single, out_ref);
+
+        // 3. Bypass preserves input bit-identically.
+        let mut bypassed = input.clone();
+        rt_single.process_bypassed_block(&mut bypassed, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert_eq!(bypassed, input);
+
+        // 4. Quiescence via silence, repeated silent blocks, wake-up, and copy_history_from.
+        let mut silence = vec![[0.0f32; 2]; 14_000];
+        rt_fast.process_block(&mut silence, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert!(rt_fast.is_quiescent());
+        let mut more_silence = vec![[0.0f32; 2]; 256];
+        rt_fast.process_block(&mut more_silence, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert!(rt_fast.is_quiescent());
+        assert!(more_silence.iter().all(|&f| f == [0.0; 2]));
+
+        let mut wake = input.clone();
+        rt_fast.process_block(&mut wake, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert!(!rt_fast.is_quiescent());
+        assert_ne!(wake, input);
+
+        let mut copied = crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+        copied.copy_history_from(&rt_fast);
+        assert!(!copied.is_quiescent());
+        let mut a = input.clone();
+        let mut b = input;
+        rt_fast.process_block(&mut a, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        copied.process_block(&mut b, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert_eq!(a, b);
     }
 }
