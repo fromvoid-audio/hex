@@ -224,8 +224,7 @@ impl EditorView {
                 .remove(&track_id);
             let header_width = self.track_header_width();
             let header_height = self.track_body_height(track_id);
-            let focal_overlay =
-                self.focal_header_slot_or_inline(track_id, header_width, header_height);
+            let focal_overlay = self.focal_header_slot_or_inline(track_id);
             return div()
                 .relative()
                 .w(px(header_width))
@@ -353,7 +352,7 @@ impl EditorView {
             .w(px(header_width))
             .h(px(header_height))
             .flex_shrink_0();
-        let focal_overlay = self.focal_header_slot_or_inline(track_id, header_width, header_height);
+        let focal_overlay = self.focal_header_slot_or_inline(track_id);
         let meter_overlay = div().absolute().top_0().right(px(4.0)).children([self
             .meter_slot_or_inline(super::playback_subviews::MeterTarget::ArrangementTrack {
                 id: track_id,

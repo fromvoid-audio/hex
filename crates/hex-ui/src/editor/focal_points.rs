@@ -3,28 +3,18 @@
 use super::{EditorMode, EditorView, ViewState, viewport::Viewport};
 use crate::theme;
 use gpui::{AnyElement, Hsla, Window, div, prelude::*, px, relative, rgb};
-use hex_project::{BeatTime, Command, ElementColor, Track, TrackId};
+use hex_project::{BeatTime, Command, Track, TrackId};
 use hex_session::service::Request;
 use std::collections::BTreeSet;
 use std::sync::atomic::Ordering;
 
-pub(super) fn focal_colors() -> (u32, u32) {
-    let colors = theme::element_colors(ElementColor::Amber);
-    (colors.accent, colors.accent_text)
+pub(super) fn focal_color() -> u32 {
+    theme::color(theme::PaletteRole::Secondary)
 }
 
 /// Build the visual track-header highlight overlay for a currently focused track.
 /// Used identically by both the 60 Hz sibling `FocalHeadersView` and inline fallback.
-pub(super) fn build_header_focal_overlay(
-    track_id: TrackId,
-    width: f32,
-    height: f32,
-    accent: u32,
-    accent_text: u32,
-) -> gpui::Div {
-    let meter_reserve =
-        2.0 * hex_widgets::STEREO_PEAK_BAR_WIDTH + hex_widgets::STEREO_PEAK_BAR_GAP + 8.0;
-    let show_badge = width >= meter_reserve + 24.0 && height >= 18.0;
+pub(super) fn build_header_focal_overlay(track_id: TrackId, accent: u32) -> gpui::Div {
     div()
         .debug_selector(move || format!("focal-track-header-{}", track_id.value()))
         .size_full()
@@ -60,26 +50,6 @@ pub(super) fn build_header_focal_overlay(
                 .h(px(1.5))
                 .bg(Hsla::from(rgb(accent)).alpha(0.85)),
         )
-        .when(show_badge, |overlay| {
-            overlay.child(
-                div()
-                    .debug_selector(move || format!("focal-track-star-{}", track_id.value()))
-                    .absolute()
-                    .top(px(2.0))
-                    .right(px(meter_reserve))
-                    .w(px(13.0))
-                    .h(px(13.0))
-                    .rounded(px(2.0))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(rgb(accent))
-                    .text_color(rgb(accent_text))
-                    .text_size(px(9.0))
-                    .line_height(px(11.0))
-                    .child(theme::text("★")),
-            )
-        })
 }
 
 impl EditorView {
@@ -269,15 +239,9 @@ impl EditorView {
             return Vec::new();
         };
         let tempo = state.project.tempo_map();
-        let (accent, accent_text) = focal_colors();
+        let accent = focal_color();
         let track_id = track.id();
         let hairline = 1.0 / scale_factor.max(1.0);
-        let lane_width = self
-            .timeline_caches
-            .drag_lanes
-            .get(&track_id)
-            .map_or(0.0, |lane| lane.width);
-        let track_height = self.track_body_height(track_id);
 
         let mut overlays = Vec::new();
         for (index, &range) in ranges.iter().enumerate() {
@@ -294,10 +258,8 @@ impl EditorView {
             }
             let left_frac = (visible_start - viewport.start) as f32 / viewport.length as f32;
             let width_frac = (visible_end - visible_start) as f32 / viewport.length as f32;
-            let pixel_width = lane_width * width_frac;
             let show_left_edge = start_frame >= viewport.start;
             let show_right_edge = end_frame <= viewport_end;
-            let show_badge = (lane_width == 0.0 || pixel_width >= 18.0) && track_height >= 18.0;
 
             let overlay = div()
                 .debug_selector(move || format!("focal-range-{}-{index}", track_id.value()))
@@ -307,7 +269,7 @@ impl EditorView {
                 .left(relative(left_frac))
                 .w(relative(width_frac))
                 .overflow_hidden()
-                // Warm translucent amber wash over clips and empty lane time.
+                // Translucent theme secondary wash over clips and empty lane time.
                 .bg(Hsla::from(rgb(accent)).alpha(0.18))
                 // Bold luminous top accent bar.
                 .child(
@@ -349,28 +311,6 @@ impl EditorView {
                             .right_0()
                             .w(px(hairline))
                             .bg(Hsla::from(rgb(accent)).alpha(0.60)),
-                    )
-                })
-                .when(show_badge, |el| {
-                    el.child(
-                        div()
-                            .debug_selector(move || {
-                                format!("focal-range-star-{}-{index}", track_id.value())
-                            })
-                            .absolute()
-                            .top(px(4.0))
-                            .left(px(4.0))
-                            .w(px(13.0))
-                            .h(px(13.0))
-                            .rounded(px(2.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(rgb(accent))
-                            .text_color(rgb(accent_text))
-                            .text_size(px(9.0))
-                            .line_height(px(11.0))
-                            .child(theme::text("★")),
                     )
                 });
             overlays.push(overlay.into_any_element());
@@ -553,8 +493,12 @@ mod tests {
 
         let synth_range_sel: &'static str =
             Box::leak(format!("focal-range-{}-0", synth.value()).into_boxed_str());
+        let synth_range_star_sel: &'static str =
+            Box::leak(format!("focal-range-star-{}-0", synth.value()).into_boxed_str());
         let synth_header_sel: &'static str =
             Box::leak(format!("focal-track-header-{}", synth.value()).into_boxed_str());
+        let synth_header_star_sel: &'static str =
+            Box::leak(format!("focal-track-star-{}", synth.value()).into_boxed_str());
         let drums_header_sel: &'static str =
             Box::leak(format!("focal-track-header-{}", drums.value()).into_boxed_str());
 
@@ -563,8 +507,16 @@ mod tests {
             "expected focal lane overlay over empty time"
         );
         assert!(
+            visual.debug_bounds(synth_range_star_sel).is_none(),
+            "focal lane overlay must not render a star icon badge"
+        );
+        assert!(
             visual.debug_bounds(synth_header_sel).is_some(),
             "expected synth track header to highlight at play mark beat 4"
+        );
+        assert!(
+            visual.debug_bounds(synth_header_star_sel).is_none(),
+            "focal track header overlay must not render a star icon badge"
         );
         assert!(
             visual.debug_bounds(drums_header_sel).is_none(),
@@ -627,5 +579,36 @@ mod tests {
             editor.read_with(&visual, |view, _| view.render_count),
             editor_renders_before
         );
+    }
+}
+
+#[cfg(test)]
+mod unit_tests {
+    use super::*;
+    use hex_preferences::{RgbColor, ThemePreferences};
+
+    struct RestoreTheme(ThemePreferences);
+
+    impl Drop for RestoreTheme {
+        fn drop(&mut self) {
+            theme::apply_preferences(self.0);
+        }
+    }
+
+    #[test]
+    fn focal_color_tracks_theme_secondary_color() {
+        let _restore = RestoreTheme(theme::preferences());
+        let defaults = ThemePreferences::default();
+        theme::apply_preferences(defaults);
+        assert_eq!(focal_color(), defaults.secondary.packed());
+        assert_eq!(focal_color(), theme::color(theme::PaletteRole::Secondary));
+
+        let custom = ThemePreferences {
+            secondary: RgbColor::new(0x61, 0xdf, 0xd5),
+            ..defaults
+        };
+        theme::apply_preferences(custom);
+        assert_eq!(focal_color(), 0x61dfd5);
+        assert_eq!(focal_color(), theme::color(theme::PaletteRole::Secondary));
     }
 }

@@ -1257,7 +1257,6 @@ impl Render for DeviceOverlaysView {
 pub(super) struct FocalHeadersView {
     active: BTreeSet<TrackId>,
     accent: u32,
-    accent_text: u32,
     slots: Rc<RefCell<PlaybackOverlaySlots>>,
     #[cfg(all(test, feature = "ui-test-support"))]
     render_count: usize,
@@ -1265,24 +1264,21 @@ pub(super) struct FocalHeadersView {
 
 impl FocalHeadersView {
     fn new(slots: Rc<RefCell<PlaybackOverlaySlots>>) -> Self {
-        let (accent, accent_text) = super::focal_points::focal_colors();
         Self {
             active: BTreeSet::new(),
-            accent,
-            accent_text,
+            accent: super::focal_points::focal_color(),
             slots,
             #[cfg(all(test, feature = "ui-test-support"))]
             render_count: 0,
         }
     }
 
-    fn sync(&mut self, active: BTreeSet<TrackId>, accent: u32, accent_text: u32) -> bool {
-        if self.active == active && self.accent == accent && self.accent_text == accent_text {
+    fn sync(&mut self, active: BTreeSet<TrackId>, accent: u32) -> bool {
+        if self.active == active && self.accent == accent {
             return false;
         }
         self.active = active;
         self.accent = accent;
-        self.accent_text = accent_text;
         true
     }
 }
@@ -1316,8 +1312,6 @@ impl Render for FocalHeadersView {
             if clip_right <= clip_left || clip_bottom <= clip_top {
                 continue;
             }
-            let w = f32::from(bounds.size.width).max(0.0);
-            let h = f32::from(bounds.size.height).max(0.0);
             container = container.child(
                 div()
                     .absolute()
@@ -1335,10 +1329,7 @@ impl Render for FocalHeadersView {
                             .h(bounds.size.height)
                             .children([super::focal_points::build_header_focal_overlay(
                                 slot.track_id,
-                                w,
-                                h,
                                 self.accent,
-                                self.accent_text,
                             )]),
                     ),
             );
@@ -1724,10 +1715,10 @@ impl EditorView {
         });
 
         let active_focal = self.active_focal_tracks();
-        let (focal_accent, focal_accent_text) = super::focal_points::focal_colors();
+        let focal_accent = super::focal_points::focal_color();
         let focal_entity = self.playback_subviews.focal_headers.clone();
         let focal_changed = focal_entity.update(cx, |view, cx| {
-            let changed = view.sync(active_focal, focal_accent, focal_accent_text);
+            let changed = view.sync(active_focal, focal_accent);
             if changed && notify {
                 cx.notify();
             }
@@ -1943,12 +1934,7 @@ impl EditorView {
         entity.into_any_element()
     }
 
-    pub(super) fn focal_header_slot_or_inline(
-        &self,
-        track_id: TrackId,
-        width: f32,
-        height: f32,
-    ) -> AnyElement {
+    pub(super) fn focal_header_slot_or_inline(&self, track_id: TrackId) -> AnyElement {
         if self.uses_sibling_playback_overlay() {
             let slots = Rc::clone(&self.playback_subviews.slots);
             return canvas(
@@ -1970,16 +1956,12 @@ impl EditorView {
         if !self.is_track_currently_focal(track_id) {
             return div().into_any_element();
         }
-        let (accent, accent_text) = super::focal_points::focal_colors();
+        let accent = super::focal_points::focal_color();
         div()
             .absolute()
             .inset_0()
             .children([super::focal_points::build_header_focal_overlay(
-                track_id,
-                width,
-                height,
-                accent,
-                accent_text,
+                track_id, accent,
             )])
             .into_any_element()
     }
