@@ -4,13 +4,16 @@
 //! `cargo run --release -p hex-lattice --example profile_racks`
 
 use hex_lattice::{
+    AudioRackBranchSpec, AudioRackDeviceSpec, AudioRackLimits, AudioRackRuntime, AudioRackSpec,
     DevicePreparationContext, DeviceResources, DrumRackDefinition, DrumRackPadSpec, DrumRackSpec,
     EMPTY_DEVICE_RESOURCES, InstrumentRackBranchSpec, InstrumentRackDefinition,
     InstrumentRackOverlapPolicy, InstrumentRackSpec, InstrumentRackZone,
-    MultiOutputInstrumentRuntime, MutableInstrumentRuntime, NativeInstrumentDefinition,
-    NativeInstrumentEvent, NativeInstrumentOccurrenceGain, NativeInstrumentRegistry,
-    NativeInstrumentRuntimeError, NativeOutputPortId, PreparedAnalyticNote,
-    PreparedMutableInstrumentRuntime, PreparedNativeInstrument, StereoFrame, TuningTable,
+    MultiOutputInstrumentRuntime, MutableInstrumentRuntime, NativeDeviceDefinition,
+    NativeDeviceRegistry, NativeInstrumentDefinition, NativeInstrumentEvent,
+    NativeInstrumentOccurrenceGain, NativeInstrumentRegistry, NativeInstrumentRuntimeError,
+    NativeOutputPortId, NativeProcessorRuntime, PreparedAnalyticNote,
+    PreparedMutableInstrumentRuntime, PreparedNativeInstrument, PreparedNativeProcessor,
+    ProcessorChainOwner, StereoFrame, StereoMatrix, TuningTable,
 };
 use hex_lattice_contract::{
     DeviceContractError, DeviceTypeId, NativeDeviceMetadata, NativeDeviceState,
@@ -24,6 +27,185 @@ use std::time::{Duration, Instant};
 const SAMPLE_RATE: u32 = 48_000;
 const BLOCK_SIZE: usize = 256;
 const BENCH_SYNTH_TYPE: DeviceTypeId = DeviceTypeId::from_static("bench.rack.synth");
+const BENCH_LATENCY_FX_TYPE: DeviceTypeId = DeviceTypeId::from_static("bench.rack.latency_fx");
+const BENCH_GAIN_FX_TYPE: DeviceTypeId = DeviceTypeId::from_static("bench.rack.gain_fx");
+
+struct BenchLatencyFxDef;
+struct BenchLatencyFxPrepared(u32);
+struct BenchLatencyFxRuntime {
+    buf: Vec<StereoFrame>,
+    next: usize,
+}
+
+impl NativeDeviceMetadata for BenchLatencyFxDef {
+    fn type_id(&self) -> DeviceTypeId {
+        BENCH_LATENCY_FX_TYPE
+    }
+    fn state_version(&self) -> u32 {
+        1
+    }
+    fn descriptors(&self) -> &'static [ParameterDescriptor] {
+        &[]
+    }
+    fn default_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
+        NativeDeviceState::new(BENCH_LATENCY_FX_TYPE, 1, 256_u32.to_le_bytes().to_vec())
+    }
+    fn migrate_state(
+        &self,
+        state: &NativeDeviceState,
+    ) -> Result<NativeDeviceState, DeviceContractError> {
+        Ok(state.clone())
+    }
+    fn read_parameter(
+        &self,
+        _: &NativeDeviceState,
+        _: ParameterId,
+    ) -> Result<ParameterValue, DeviceContractError> {
+        Err(DeviceContractError::UnknownParameter)
+    }
+    fn patch_parameter(
+        &self,
+        _: &NativeDeviceState,
+        _: ParameterId,
+        _: ParameterValue,
+    ) -> Result<NativeDeviceState, DeviceContractError> {
+        Err(DeviceContractError::UnknownParameter)
+    }
+}
+
+impl NativeDeviceDefinition for BenchLatencyFxDef {
+    fn prepare_matrix(&self, _: &NativeDeviceState) -> Result<StereoMatrix, DeviceContractError> {
+        StereoMatrix::new([[1.0, 0.0], [0.0, 1.0]])
+            .map_err(|_| DeviceContractError::InvalidParameterValue)
+    }
+    fn prepare_processor(
+        &self,
+        state: &NativeDeviceState,
+        _: &DevicePreparationContext<'_>,
+    ) -> Result<Option<Box<dyn PreparedNativeProcessor>>, DeviceContractError> {
+        let bytes: [u8; 4] = state
+            .payload()
+            .try_into()
+            .map_err(|_| DeviceContractError::MalformedState)?;
+        Ok(Some(Box::new(BenchLatencyFxPrepared(u32::from_le_bytes(
+            bytes,
+        )))))
+    }
+}
+
+impl PreparedNativeProcessor for BenchLatencyFxPrepared {
+    fn runtime_version(&self) -> u32 {
+        1
+    }
+    fn algorithmic_latency_frames(&self) -> Option<u32> {
+        Some(self.0)
+    }
+    fn declared_runtime_bytes(&self) -> usize {
+        std::mem::size_of::<BenchLatencyFxRuntime>()
+            + (self.0 as usize) * std::mem::size_of::<StereoFrame>()
+    }
+    fn create_runtime(&self) -> Box<dyn NativeProcessorRuntime> {
+        Box::new(BenchLatencyFxRuntime {
+            buf: vec![[0.0; 2]; self.0 as usize],
+            next: 0,
+        })
+    }
+}
+
+impl NativeProcessorRuntime for BenchLatencyFxRuntime {
+    fn process_block(&mut self, frames: &mut [StereoFrame], _: &dyn DeviceResources) {
+        let len = self.buf.len();
+        if len == 0 {
+            return;
+        }
+        let mut next = self.next;
+        for f in frames {
+            let out = self.buf[next];
+            self.buf[next] = *f;
+            next += 1;
+            if next == len {
+                next = 0;
+            }
+            *f = out;
+        }
+        self.next = next;
+    }
+    fn reset(&mut self) {
+        self.buf.fill([0.0; 2]);
+        self.next = 0;
+    }
+    fn is_quiescent(&self) -> bool {
+        self.buf.iter().all(|f| f[0] == 0.0 && f[1] == 0.0)
+    }
+    fn can_copy_history_from(&self, previous: &dyn NativeProcessorRuntime) -> bool {
+        previous
+            .as_any()
+            .downcast_ref::<Self>()
+            .is_some_and(|p| p.buf.len() == self.buf.len())
+    }
+    fn copy_history_from(&mut self, previous: &dyn NativeProcessorRuntime) {
+        if let Some(p) = previous.as_any().downcast_ref::<Self>()
+            && p.buf.len() == self.buf.len()
+        {
+            self.buf.copy_from_slice(&p.buf);
+            self.next = p.next;
+        }
+    }
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+struct BenchGainFxDef;
+impl NativeDeviceMetadata for BenchGainFxDef {
+    fn type_id(&self) -> DeviceTypeId {
+        BENCH_GAIN_FX_TYPE
+    }
+    fn state_version(&self) -> u32 {
+        1
+    }
+    fn descriptors(&self) -> &'static [ParameterDescriptor] {
+        &[]
+    }
+    fn default_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
+        NativeDeviceState::new(BENCH_GAIN_FX_TYPE, 1, 0.75_f32.to_le_bytes().to_vec())
+    }
+    fn migrate_state(
+        &self,
+        state: &NativeDeviceState,
+    ) -> Result<NativeDeviceState, DeviceContractError> {
+        Ok(state.clone())
+    }
+    fn read_parameter(
+        &self,
+        _: &NativeDeviceState,
+        _: ParameterId,
+    ) -> Result<ParameterValue, DeviceContractError> {
+        Err(DeviceContractError::UnknownParameter)
+    }
+    fn patch_parameter(
+        &self,
+        _: &NativeDeviceState,
+        _: ParameterId,
+        _: ParameterValue,
+    ) -> Result<NativeDeviceState, DeviceContractError> {
+        Err(DeviceContractError::UnknownParameter)
+    }
+}
+impl NativeDeviceDefinition for BenchGainFxDef {
+    fn prepare_matrix(
+        &self,
+        state: &NativeDeviceState,
+    ) -> Result<StereoMatrix, DeviceContractError> {
+        let bytes: [u8; 4] = state
+            .payload()
+            .try_into()
+            .map_err(|_| DeviceContractError::MalformedState)?;
+        let g = f32::from_le_bytes(bytes);
+        StereoMatrix::new([[g, 0.0], [0.0, g]])
+            .map_err(|_| DeviceContractError::InvalidParameterValue)
+    }
+}
 
 fn synth_state(level: f32, latency: u32) -> NativeDeviceState {
     let mut bytes = Vec::with_capacity(8);
@@ -575,4 +757,91 @@ fn main() {
         h = h.wrapping_mul(0x0100_0000_01b3);
     }
     report("inst_rack_2b_active_4blk", t, h);
+
+    // Build 2-branch AudioRack (branch 0: 256-frame latency; branch 1: gain 0.75 -> 256-frame PDC).
+    let fx_defs: [&dyn NativeDeviceDefinition; 2] = [&BenchLatencyFxDef, &BenchGainFxDef];
+    let fx_reg = NativeDeviceRegistry::new(&fx_defs).expect("fx registry");
+    let make_audio_rack = |bypassed: bool| {
+        let spec = AudioRackSpec {
+            rack_id: NonZeroU64::new(3).expect("id"),
+            sample_rate: SAMPLE_RATE,
+            bypassed,
+            branches: [
+                AudioRackBranchSpec {
+                    branch_id: NonZeroU64::new(301).expect("b1"),
+                    gain: 0.7,
+                    muted: false,
+                    devices: vec![AudioRackDeviceSpec {
+                        device_id: NonZeroU64::new(401).expect("d1"),
+                        state: NativeDeviceState::new(
+                            BENCH_LATENCY_FX_TYPE,
+                            1,
+                            256_u32.to_le_bytes().to_vec(),
+                        )
+                        .expect("lat state"),
+                        bypassed: false,
+                    }],
+                },
+                AudioRackBranchSpec {
+                    branch_id: NonZeroU64::new(302).expect("b2"),
+                    gain: 0.6,
+                    muted: false,
+                    devices: vec![AudioRackDeviceSpec {
+                        device_id: NonZeroU64::new(402).expect("d2"),
+                        state: NativeDeviceState::new(
+                            BENCH_GAIN_FX_TYPE,
+                            1,
+                            0.75_f32.to_le_bytes().to_vec(),
+                        )
+                        .expect("gain state"),
+                        bypassed: false,
+                    }],
+                },
+            ],
+            macros: Vec::new(),
+            variations: Vec::new(),
+        };
+        AudioRackRuntime::prepare_on_control(
+            ProcessorChainOwner::Main,
+            &spec,
+            &fx_reg,
+            AudioRackLimits::default(),
+        )
+        .expect("prepare audio rack")
+    };
+
+    let mut audio_bypass = make_audio_rack(true);
+    let mut audio_idle = make_audio_rack(false);
+    let mut audio_active = make_audio_rack(false);
+    let signal: [StereoFrame; BLOCK_SIZE] = std::array::from_fn(|i| {
+        let t = i as f32 * 0.07;
+        [t.sin() * 0.5, t.cos() * 0.4]
+    });
+
+    let t = bench(200, 10_000, || {
+        buf = signal;
+        audio_bypass.begin_block();
+        audio_bypass.process_block(&mut buf).expect("bypass");
+        audio_bypass.commit_block();
+        black_box(&buf);
+    });
+    report("audio_rack_2b_bypass", t, fnv1a_frames(&buf));
+
+    let t = bench(200, 10_000, || {
+        buf.fill([0.0; 2]);
+        audio_idle.begin_block();
+        audio_idle.process_block(&mut buf).expect("idle");
+        audio_idle.commit_block();
+        black_box(&buf);
+    });
+    report("audio_rack_2b_idle", t, fnv1a_frames(&buf));
+
+    let t = bench(200, 10_000, || {
+        buf = signal;
+        audio_active.begin_block();
+        audio_active.process_block(&mut buf).expect("active");
+        audio_active.commit_block();
+        black_box(&buf);
+    });
+    report("audio_rack_2b_active", t, fnv1a_frames(&buf));
 }
