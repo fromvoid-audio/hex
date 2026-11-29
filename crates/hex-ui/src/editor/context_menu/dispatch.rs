@@ -1,0 +1,599 @@
+//! Context-menu item dispatch, navigation, overlay rendering, and target predicates.
+use super::*;
+
+impl EditorView {
+    pub(super) fn select_context_item(
+        &mut self,
+        action: EditorContextAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.dismiss_context_menu(window, cx);
+        match action {
+            EditorContextAction::SourcePicker(choice) => choice.perform(self, window, cx),
+            EditorContextAction::SourceManager(action) => action.perform(self, window, cx),
+            EditorContextAction::HistoryPlayback(action) => {
+                self.history_playback_menu_action(action, cx)
+            }
+            EditorContextAction::NoteChase(action) => self.note_chase_menu_action(action, cx),
+            EditorContextAction::Tags(action) => self.perform_tag_action(action, window, cx),
+            EditorContextAction::Automation(action) => {
+                self.automation_menu_action(action, window, cx)
+            }
+            EditorContextAction::ClipAlias(target) => {
+                if !self.clip_alias_menu_current(&target) || self.edit_pending() {
+                    return;
+                }
+                let console = self.state.as_ref().and_then(|s| {
+                    s.project.session_cells().iter().find_map(|cell| {
+                        if cell.track() != target.track {
+                            return None;
+                        }
+                        match cell.content() {
+                            hex_project::SessionCellContent::Midi(c) if c.id() == target.clip => {
+                                Some((cell.scene(), true))
+                            }
+                            hex_project::SessionCellContent::Audio(c) if c.id() == target.clip => {
+                                Some((cell.scene(), false))
+                            }
+                            _ => None,
+                        }
+                    })
+                });
+                if let Some((scene, midi)) = console {
+                    if midi {
+                        self.select_session_midi(target.track, scene, target.clip);
+                    } else {
+                        self.select_session_cell(target.track, scene);
+                    }
+                } else if !self.selected_clip_ids().contains(&target.clip) {
+                    self.select_clip_header(
+                        target.track,
+                        target.clip,
+                        gpui::Modifiers::default(),
+                        window,
+                        cx,
+                    );
+                }
+                match target.operation {
+                    ClipAliasOperation::Duplicate(kind) => self.duplicate_selected_with_kind(kind),
+                    ClipAliasOperation::MakeUnique => self.make_selected_clips_unique(),
+                    ClipAliasOperation::ApplySettings => {
+                        self.enqueue(Request::Edit(Command::ApplyClipSettingsToAliases(
+                            target.clip,
+                        )));
+                    }
+                }
+                cx.notify();
+            }
+            EditorContextAction::InputQuantization { generation, policy } => {
+                if generation == self.project_generation {
+                    self.set_input_quantization(policy);
+                    cx.notify();
+                }
+            }
+            EditorContextAction::AudioInput { id, name } => {
+                self.select_audio_input(id, name);
+                cx.notify();
+            }
+            EditorContextAction::LaunchQuantization {
+                generation,
+                quantization,
+            } => {
+                if generation == self.project_generation {
+                    self.session_grid.quantization = quantization;
+                    cx.notify();
+                }
+            }
+            EditorContextAction::Section(action) => self.section_menu_action(action, window, cx),
+            EditorContextAction::LoadFirstSampler(target) => self.load_first_sampler(target, cx),
+            EditorContextAction::CancelSamplerLoad { request_id } => {
+                self.cancel_first_sampler_load(Some(request_id))
+            }
+            EditorContextAction::RemoveBrowserSource(source) => {
+                self.remove_browser_source(source, window, cx);
+            }
+            EditorContextAction::RelocateBrowserPlace(path) => {
+                self.prompt_relocate_browser_place(path, cx);
+            }
+            EditorContextAction::AdaptiveGrid {
+                generation,
+                density,
+            } => {
+                if generation == self.project_generation {
+                    self.set_adaptive_grid_density(density);
+                    cx.notify();
+                }
+            }
+            EditorContextAction::WaveformDecibels {
+                generation,
+                enabled,
+            } => {
+                if generation == self.project_generation {
+                    self.timeline_caches
+                        .waveform_geometry_cache
+                        .set_amplitude_scale(
+                            super::super::waveform::WaveformAmplitudeScale::from_decibels(enabled),
+                        );
+                    cx.notify();
+                }
+            }
+            EditorContextAction::DeviceComparison(target) => {
+                self.perform_device_comparison(target, cx)
+            }
+            EditorContextAction::AddModulator(action) => action.perform(self),
+            EditorContextAction::DevicePreset(target) => {
+                self.perform_device_preset_action(target, cx)
+            }
+            EditorContextAction::BounceTrack {
+                generation,
+                revision,
+                track,
+            } => {
+                self.bounce_track_in_place(track, generation, revision);
+                cx.notify();
+            }
+            EditorContextAction::TrackClipboard {
+                generation,
+                revision,
+                action,
+            } => self.start_track_clipboard(generation, revision, action),
+            EditorContextAction::TrackGroup {
+                generation,
+                revision,
+                command,
+            } => self.perform_track_group(generation, revision, command, window, cx),
+            EditorContextAction::PlaceIcon { path, id } => {
+                self.set_browser_place_icon(path, id, cx)
+            }
+            EditorContextAction::SectionIcon { index, id } => {
+                self.set_browser_section_icon(index, id, cx)
+            }
+            EditorContextAction::BrowserCollection(action) => {
+                self.perform_browser_collection_action(action, cx)
+            }
+            EditorContextAction::RenameTrackName {
+                generation,
+                revision,
+                target,
+            } => self.begin_captured_name(target, generation, revision, window, cx),
+            EditorContextAction::TrackColor {
+                generation,
+                track,
+                color,
+            } => {
+                if generation == self.project_generation
+                    && self
+                        .state
+                        .as_ref()
+                        .is_some_and(|s| s.project.track(track).is_some())
+                {
+                    self.enqueue(Request::Edit(Command::SetTrackColor { track, color }));
+                    cx.notify();
+                }
+            }
+            EditorContextAction::ClipFlavor {
+                generation,
+                track,
+                clip,
+                flavor,
+            } => {
+                if generation == self.project_generation
+                    && self
+                        .state
+                        .as_ref()
+                        .is_some_and(|s| clip_belongs_to_track(&s.project, track, clip))
+                {
+                    self.enqueue(Request::Edit(Command::SetClipFlavor { clip, flavor }));
+                    cx.notify();
+                }
+            }
+            EditorContextAction::InsertScene {
+                generation,
+                revision,
+                before,
+            } => {
+                self.insert_console_scene(before, generation, revision, cx);
+            }
+            EditorContextAction::InsertReturn { generation } => {
+                if generation != self.project_generation {
+                    return;
+                }
+                let Some(state) = &self.state else {
+                    return;
+                };
+                let count = state.project.return_tracks().len();
+                if count >= hex_project::MAX_RETURN_TRACKS {
+                    self.error = Some("return track limit reached".into());
+                    cx.notify();
+                    return;
+                }
+                let gain = match self.settings.track_defaults.captured_gain() {
+                    Ok(gain) => gain,
+                    Err(error) => {
+                        self.error = Some(error.into());
+                        cx.notify();
+                        return;
+                    }
+                };
+                if device_panel::enqueue_return_edit(
+                    self,
+                    Command::AddReturnTrackWithGain {
+                        name: format!("return {}", count + 1),
+                        gain,
+                    },
+                    cx,
+                ) {
+                    self.error = None;
+                }
+                cx.notify();
+            }
+            EditorContextAction::InsertTrack(action) => {
+                if action.generation != self.project_generation {
+                    return;
+                }
+                let Some(state) = &self.state else {
+                    return;
+                };
+                if action
+                    .before_track
+                    .is_some_and(|track| state.project.track(track).is_none())
+                {
+                    self.error = Some("track insertion anchor no longer exists".into());
+                    cx.notify();
+                    return;
+                }
+                self.insert_default_track(action.before_track);
+                cx.notify();
+            }
+            EditorContextAction::UtilityMode(action) => {
+                if action.generation != self.project_generation
+                    || self.device_panel.owner != Some(action.owner)
+                {
+                    return;
+                }
+                let available = self
+                    .state
+                    .as_ref()
+                    .is_some_and(|state| utility_device_exists(&state.project, action.device));
+                if !available {
+                    return;
+                }
+                let key = device_panel::ParameterKey {
+                    device: action.device,
+                    parameter: ParameterId::from_static(9),
+                };
+                let value = ParameterValue::Bool(action.mid_side);
+                self.device_panel.pending_values.insert(key, value);
+                if !self.enqueue_device_barrier(Request::SetDeviceParameter {
+                    device: action.device,
+                    parameter: key.parameter,
+                    value,
+                }) {
+                    self.device_panel.pending_values.remove(&key);
+                    self.error = Some("could not change mix width mode".into());
+                }
+                cx.notify();
+            }
+        }
+    }
+
+    pub(in super::super) fn perform_track_group(
+        &mut self,
+        generation: u64,
+        revision: u64,
+        command: Command,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.track_name.is_editing()
+            || self.clip_name_edit.is_some()
+            || self.track_reorder_active()
+            || self.track_resize_active()
+            || self.interaction.active_clip_drag.is_some()
+            || self.interaction.active_trim_drag.is_some()
+            || self.midi_editor.active_trim_drag.is_some()
+            || self.interaction.active_fade_drag.is_some()
+            || self.interaction.time_selection_gesture.is_some()
+        {
+            self.error = Some("finish the current edit before changing tracks".into());
+            cx.notify();
+            return;
+        }
+        if generation == self.project_generation
+            && self
+                .state
+                .as_ref()
+                .is_some_and(|state| state.revision == revision)
+            && !self.edit_pending()
+            && device_panel::finalize_controls(self, cx)
+        {
+            self.focus.focus(window);
+            self.enqueue(Request::Edit(command));
+            cx.notify();
+        }
+    }
+
+    fn navigate_context_menu(&mut self, forward: bool, cx: &mut Context<Self>) {
+        if let Some(menu) = &mut self.context_menu {
+            let count = menu.items.len();
+            if count > 0 {
+                for _ in 0..count {
+                    menu.selected = if forward {
+                        (menu.selected + 1) % count
+                    } else {
+                        (menu.selected + count - 1) % count
+                    };
+                    if context_item_enabled(&menu.items[menu.selected]) {
+                        break;
+                    }
+                }
+                if menu.icon_grid.is_none() {
+                    menu.scroll.scroll_to_item(menu.selected);
+                }
+            }
+            cx.notify();
+        }
+    }
+
+    fn clip_alias_menu_current(&self, target: &ClipAliasAction) -> bool {
+        target.generation == self.project_generation
+            && self.state.as_ref().is_some_and(|s| {
+                s.revision == target.revision
+                    && clip_belongs_to_track(&s.project, target.track, target.clip)
+                    && (matches!(target.operation, ClipAliasOperation::Duplicate(_))
+                        || s.project.clip_alias(target.clip).is_some())
+            })
+    }
+
+    pub(in super::super) fn context_menu_overlay(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if self.context_menu.as_ref().is_some_and(|menu| {
+            menu.items.iter().any(|item| match &item.action {
+                EditorContextAction::AudioInput { .. } => self.audio_recorder.blocks_edits(),
+                EditorContextAction::SourcePicker(choice) => !choice.current(self),
+                EditorContextAction::SourceManager(action) => !action.current(self),
+                EditorContextAction::HistoryPlayback(action) => {
+                    !self.history_playback_menu_current(action)
+                }
+                EditorContextAction::NoteChase(action) => !self.note_chase_menu_current(action),
+                EditorContextAction::Tags(action) => action.stale(self),
+                EditorContextAction::Automation(action) => self.automation_action_stale(action),
+                EditorContextAction::ClipAlias(target) => !self.clip_alias_menu_current(target),
+                EditorContextAction::Section(action) => self.section_menu_stale(action),
+                EditorContextAction::LoadFirstSampler(target) => {
+                    !self.first_sampler_target_current(target)
+                }
+                EditorContextAction::CancelSamplerLoad { request_id } => {
+                    !self.first_sampler_pending_matches(*request_id)
+                }
+                EditorContextAction::DeviceComparison(target) => {
+                    !super::super::device_comparison::current(self, target)
+                }
+                EditorContextAction::AddModulator(action) => !action.current(self),
+                EditorContextAction::DevicePreset(target) => {
+                    !super::super::device_preset::current(self, target)
+                }
+                EditorContextAction::PlaceIcon { path, .. } => {
+                    !self.browser_place_icon_assignable(path)
+                }
+                EditorContextAction::SectionIcon { index, .. } => {
+                    !self.browser_section_icon_assignable(*index)
+                }
+                EditorContextAction::BrowserCollection(action) => {
+                    !self.browser_collection_action_valid(*action)
+                }
+                EditorContextAction::RemoveBrowserSource(source) => {
+                    !self.browser_source_removable(source)
+                }
+                EditorContextAction::RelocateBrowserPlace(path) => {
+                    !self.browser_place_relocatable(path)
+                }
+                EditorContextAction::BounceTrack {
+                    generation,
+                    revision,
+                    track,
+                } => {
+                    *generation != self.project_generation
+                        || self.state.as_ref().is_none_or(|s| {
+                            s.revision != *revision || s.project.track(*track).is_none()
+                        })
+                }
+                EditorContextAction::TrackClipboard {
+                    generation,
+                    revision,
+                    ..
+                }
+                | EditorContextAction::TrackGroup {
+                    generation,
+                    revision,
+                    ..
+                } => {
+                    *generation != self.project_generation
+                        || self.state.as_ref().is_none_or(|s| s.revision != *revision)
+                }
+                EditorContextAction::InsertTrack(_) => false,
+                EditorContextAction::InsertReturn { generation } => {
+                    *generation != self.project_generation
+                }
+                EditorContextAction::AdaptiveGrid { generation, .. }
+                | EditorContextAction::WaveformDecibels { generation, .. }
+                | EditorContextAction::LaunchQuantization { generation, .. }
+                | EditorContextAction::InputQuantization { generation, .. } => {
+                    *generation != self.project_generation
+                }
+                EditorContextAction::InsertScene {
+                    generation,
+                    revision,
+                    before,
+                } => {
+                    self.mode != super::super::EditorMode::Session
+                        || *generation != self.project_generation
+                        || self.state.as_ref().is_none_or(|state| {
+                            state.revision != *revision
+                                || before.is_some_and(|id| {
+                                    !state.project.scenes().iter().any(|scene| scene.id() == id)
+                                })
+                        })
+                }
+                EditorContextAction::RenameTrackName {
+                    generation,
+                    revision,
+                    target,
+                } => {
+                    *generation != self.project_generation
+                        || self.state.as_ref().is_none_or(|state| {
+                            state.revision != *revision || target.name(&state.project).is_none()
+                        })
+                }
+                EditorContextAction::TrackColor {
+                    generation, track, ..
+                } => {
+                    *generation != self.project_generation
+                        || self
+                            .state
+                            .as_ref()
+                            .is_none_or(|s| s.project.track(*track).is_none())
+                }
+                EditorContextAction::ClipFlavor {
+                    generation,
+                    track,
+                    clip,
+                    ..
+                } => {
+                    *generation != self.project_generation
+                        || !self
+                            .state
+                            .as_ref()
+                            .is_some_and(|s| clip_belongs_to_track(&s.project, *track, *clip))
+                }
+                EditorContextAction::UtilityMode(action) => {
+                    let owner_matches = self.device_panel.owner == Some(action.owner);
+                    let device_exists = self
+                        .state
+                        .as_ref()
+                        .is_some_and(|state| utility_device_exists(&state.project, action.device));
+                    !owner_matches || !device_exists || action.generation != self.project_generation
+                }
+            })
+        }) {
+            self.dismiss_context_menu(window, cx);
+            return None;
+        }
+        self.context_menu.as_ref().map(|menu| {
+            if !menu.items.iter().any(|item| {
+                matches!(
+                    item.action,
+                    EditorContextAction::NoteChase(_)
+                        | EditorContextAction::Automation(_)
+                        | EditorContextAction::AudioInput { .. }
+                        | EditorContextAction::SourcePicker(_)
+                        | EditorContextAction::SourceManager(_)
+                )
+            }) {
+                return crate::context_menu::popup(
+                    menu,
+                    window,
+                    cx,
+                    Self::select_context_item,
+                    Self::dismiss_context_menu,
+                    Self::navigate_context_menu,
+                );
+            }
+            crate::context_menu::popup_with_item_state(
+                menu,
+                window,
+                cx,
+                Self::select_context_item,
+                Self::dismiss_context_menu,
+                Self::navigate_context_menu,
+                (context_item_label, context_item_enabled),
+            )
+        })
+    }
+}
+
+fn context_item_enabled(item: &MenuItem<EditorContextAction>) -> bool {
+    match &item.action {
+        EditorContextAction::NoteChase(action) => action.enabled(),
+        _ => true,
+    }
+}
+
+pub(in super::super) fn context_item_label(
+    item: &MenuItem<EditorContextAction>,
+) -> gpui::SharedString {
+    match &item.action {
+        EditorContextAction::AudioInput { id: Some(_), name } => {
+            hex_session::service::text::verbatim(name).into()
+        }
+        EditorContextAction::AudioInput { name, .. } => name.clone(),
+        EditorContextAction::SourcePicker(choice) => choice.label.clone(),
+        EditorContextAction::SourceManager(action) => action.label.clone(),
+        EditorContextAction::Tags(action) => action.label(),
+        EditorContextAction::Automation(super::super::device_automation::Action::Show(
+            entry,
+            _,
+        )) if item.label == "parameter" => entry.label.clone(),
+        EditorContextAction::Automation(super::super::device_automation::Action::Device {
+            label,
+            ..
+        }) => label.clone(),
+        _ => item.label.into(),
+    }
+}
+
+pub(super) fn clip_belongs_to_track(
+    project: &hex_project::Project,
+    track: TrackId,
+    clip: ClipId,
+) -> bool {
+    project.track(track).is_some_and(|t| {
+        t.clips().iter().any(|c| c.id() == clip) || t.midi_clips().iter().any(|c| c.id() == clip)
+    }) || project.session_cells().iter().any(|cell| {
+        cell.track() == track
+            && match cell.content() {
+                hex_project::SessionCellContent::Audio(c) => c.id() == clip,
+                hex_project::SessionCellContent::Midi(c) => c.id() == clip,
+                _ => false,
+            }
+    })
+}
+
+fn utility_device_exists(project: &hex_project::Project, id: DeviceId) -> bool {
+    project
+        .main_devices()
+        .iter()
+        .any(|device| device.id() == id && device.state().type_id().as_str() == Ok("hex.utility"))
+        || project.tracks().iter().any(|track| {
+            track.ordered_device_chain().any(|node| {
+                let device = match node {
+                    hex_project::TrackDeviceRef::MidiProcessor(device)
+                    | hex_project::TrackDeviceRef::Instrument(device)
+                    | hex_project::TrackDeviceRef::Effect(device) => device,
+                };
+                device.id() == id && device.state().type_id().as_str() == Ok("hex.utility")
+            })
+        })
+        || project.return_tracks().iter().any(|track| {
+            track.devices().iter().any(|device| {
+                device.id() == id && device.state().type_id().as_str() == Ok("hex.utility")
+            })
+        })
+}
+
+pub(super) fn insertion_anchor(state: &ViewState, after_track: Option<TrackId>) -> Option<TrackId> {
+    after_track
+        .and_then(|track| {
+            state
+                .project
+                .tracks()
+                .iter()
+                .position(|candidate| candidate.id() == track)
+        })
+        .and_then(|index| state.project.tracks().get(index + 1))
+        .map(|track| track.id())
+}
