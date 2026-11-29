@@ -1001,6 +1001,43 @@ pub struct CompressorRuntime {
     lookahead_buf: [StereoFrame; MAX_LOOKAHEAD_FRAMES],
 }
 
+#[derive(Clone, Copy)]
+pub(super) struct CompressorBlockMeter {
+    has_frames: bool,
+    peak_reduction_db: f32,
+    post_input_peak: f32,
+    max_log_envelope_db: f64,
+}
+
+impl CompressorBlockMeter {
+    #[inline]
+    pub(super) fn new() -> Self {
+        Self {
+            has_frames: false,
+            peak_reduction_db: f32::NEG_INFINITY,
+            post_input_peak: f32::NEG_INFINITY,
+            max_log_envelope_db: f64::NEG_INFINITY,
+        }
+    }
+
+    #[inline]
+    pub(super) fn finish(self, dst: &mut DynamicsMeter, bypassed: bool) {
+        if bypassed || !self.has_frames {
+            return;
+        }
+        let peak_reduction = dst.reduction_db[0].max(self.peak_reduction_db);
+        dst.reduction_db = [peak_reduction; 2];
+        let mut post_peak = dst.post_input_peak.max(self.post_input_peak);
+        if self.max_log_envelope_db.is_finite() {
+            let log_peak = hex_dsp::Decibels::new(self.max_log_envelope_db)
+                .and_then(hex_dsp::Decibels::linear_amplitude)
+                .map_or(0.0, |v| v.value() as f32);
+            post_peak = post_peak.max(log_peak);
+        }
+        dst.post_input_peak = post_peak;
+    }
+}
+
 impl CompressorRuntime {
     fn reset_history(&mut self) {
         self.energy = [0.0; 2];
@@ -1018,7 +1055,14 @@ impl CompressorRuntime {
         self.lookahead_buf[..self.lookahead_frames as usize].fill([0.0; 2]);
     }
 
-    fn process_frame(&mut self, frame: &mut StereoFrame, key: StereoFrame, bypassed: bool) {
+    #[inline]
+    pub(super) fn process_frame_metered(
+        &mut self,
+        frame: &mut StereoFrame,
+        key: StereoFrame,
+        bypassed: bool,
+        meter: &mut CompressorBlockMeter,
+    ) {
         let left = if frame[0].is_finite() {
             f64::from(frame[0])
         } else {
@@ -1144,16 +1188,17 @@ impl CompressorRuntime {
         self.reduction_db = hex_dsp::flush_quiet(
             self.gain_alpha * self.reduction_db + (1.0 - self.gain_alpha) * reduction_db,
         );
-        let meter_detector = match self.settings.envelope {
-            EnvelopeMode::Linear => self.envelope as f32,
-            EnvelopeMode::Logarithmic => hex_dsp::Decibels::new(self.log_envelope_db)
-                .and_then(hex_dsp::Decibels::linear_amplitude)
-                .map_or(0.0, |v| v.value() as f32),
-        };
         if !bypassed {
-            let peak_reduction = self.meter.reduction_db[0].max(-self.reduction_db as f32);
-            self.meter.reduction_db = [peak_reduction; 2];
-            self.meter.post_input_peak = self.meter.post_input_peak.max(meter_detector);
+            meter.has_frames = true;
+            meter.peak_reduction_db = meter.peak_reduction_db.max(-self.reduction_db as f32);
+            match self.settings.envelope {
+                EnvelopeMode::Linear => {
+                    meter.post_input_peak = meter.post_input_peak.max(self.envelope as f32);
+                }
+                EnvelopeMode::Logarithmic => {
+                    meter.max_log_envelope_db = meter.max_log_envelope_db.max(self.log_envelope_db);
+                }
+            }
         }
         let (audio_left, audio_right) = if self.lookahead_frames > 0 {
             let delayed = self.lookahead_buf[self.lookahead_pos];
@@ -1272,6 +1317,17 @@ impl CompressorRuntime {
         }
         true
     }
+
+    pub(super) fn process_frames(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
+        if self.try_process_quiescent_silence(frames, bypassed) {
+            return;
+        }
+        let mut meter = CompressorBlockMeter::new();
+        for frame in frames {
+            self.process_frame_metered(frame, *frame, bypassed, &mut meter);
+        }
+        meter.finish(&mut self.meter, bypassed);
+    }
 }
 
 impl NativeProcessorRuntime for CompressorRuntime {
@@ -1288,16 +1344,69 @@ impl NativeProcessorRuntime for CompressorRuntime {
         _resources: &dyn hex_lattice::DeviceResources,
     ) -> Result<(), DeviceContractError> {
         let (main, key) = block.into_parts();
+        if main.is_empty() {
+            return Ok(());
+        }
         let mut resolved = automation
             .map(|values| self.controls.resolve_block(&BINDINGS, values, main.len()))
             .transpose()?;
-        for (offset, (frame, key)) in main.iter_mut().zip(key).enumerate() {
-            if let (Some(values), Some(resolved)) = (automation, resolved.as_mut()) {
-                self.apply_values(values, resolved, offset)?;
+        let mut meter = CompressorBlockMeter::new();
+        if let (Some(values), Some(resolved)) = (automation, resolved.as_mut()) {
+            if resolved.is_constant_block() {
+                self.apply_values(values, resolved, 0)?;
+                for (frame, key) in main.iter_mut().zip(key) {
+                    let key = key.map(|sample| if sample.is_finite() { sample } else { 0.0 });
+                    self.process_frame_metered(frame, key, bypassed, &mut meter);
+                }
+                meter.finish(&mut self.meter, bypassed);
+                return Ok(());
             }
-            let key = key.map(|sample| if sample.is_finite() { sample } else { 0.0 });
-            self.process_frame(frame, key, bypassed);
+            if let Some((varying_slot, varying_id)) = resolved.single_varying_lane()
+                && main.len() <= 256
+            {
+                let mut lane_values = [None; 256];
+                values.fill_values(varying_id, &mut lane_values[..main.len()])?;
+                let first = lane_values[0];
+                if lane_values[1..main.len()].iter().all(|&v| v == first) {
+                    self.apply_single_varying_first(resolved, varying_slot, first)?;
+                    for (frame, key) in main.iter_mut().zip(key) {
+                        let key = key.map(|sample| if sample.is_finite() { sample } else { 0.0 });
+                        self.process_frame_metered(frame, key, bypassed, &mut meter);
+                    }
+                    meter.finish(&mut self.meter, bypassed);
+                    return Ok(());
+                }
+                self.apply_single_varying_first(resolved, varying_slot, first)?;
+                let mut iter = main.iter_mut().zip(key);
+                if let Some((frame0, key0)) = iter.next() {
+                    let key0 = key0.map(|sample| if sample.is_finite() { sample } else { 0.0 });
+                    self.process_frame_metered(frame0, key0, bypassed, &mut meter);
+                }
+                for (offset, (frame, key)) in iter.enumerate() {
+                    self.apply_single_varying_next(
+                        resolved,
+                        varying_slot,
+                        lane_values[offset + 1],
+                    )?;
+                    let key = key.map(|sample| if sample.is_finite() { sample } else { 0.0 });
+                    self.process_frame_metered(frame, key, bypassed, &mut meter);
+                }
+                meter.finish(&mut self.meter, bypassed);
+                return Ok(());
+            }
+            for (offset, (frame, key)) in main.iter_mut().zip(key).enumerate() {
+                self.apply_values(values, resolved, offset)?;
+                let key = key.map(|sample| if sample.is_finite() { sample } else { 0.0 });
+                self.process_frame_metered(frame, key, bypassed, &mut meter);
+            }
+            meter.finish(&mut self.meter, bypassed);
+            return Ok(());
         }
+        for (frame, key) in main.iter_mut().zip(key) {
+            let key = key.map(|sample| if sample.is_finite() { sample } else { 0.0 });
+            self.process_frame_metered(frame, key, bypassed, &mut meter);
+        }
+        meter.finish(&mut self.meter, bypassed);
         Ok(())
     }
 
@@ -1306,24 +1415,14 @@ impl NativeProcessorRuntime for CompressorRuntime {
         frames: &mut [StereoFrame],
         _resources: &dyn hex_lattice::DeviceResources,
     ) {
-        if self.try_process_quiescent_silence(frames, false) {
-            return;
-        }
-        for frame in frames {
-            self.process_frame(frame, *frame, false);
-        }
+        self.process_frames(frames, false);
     }
     fn process_bypassed_block(
         &mut self,
         frames: &mut [StereoFrame],
         _resources: &dyn hex_lattice::DeviceResources,
     ) {
-        if self.try_process_quiescent_silence(frames, true) {
-            return;
-        }
-        for frame in frames {
-            self.process_frame(frame, *frame, true);
-        }
+        self.process_frames(frames, true);
     }
     fn reset(&mut self) {
         self.controls.reset();
