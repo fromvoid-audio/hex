@@ -59,7 +59,8 @@ impl NativeInstrumentRuntimePair {
         let mut primary = prepared.create_runtime();
         let mut scratch = prepared.create_runtime();
         let parameter_automation = !descriptors.is_empty();
-        if !automation::matches_grants(primary.as_mut(), prepared, descriptors)
+        if !automation::validate_prepared_modulation_grants(prepared, descriptors)
+            || !automation::matches_grants(primary.as_mut(), prepared, descriptors)
             || !automation::matches_grants(scratch.as_mut(), prepared, descriptors)
         {
             return Err(NativeInstrumentRuntimeError::IncompatibleTwins);

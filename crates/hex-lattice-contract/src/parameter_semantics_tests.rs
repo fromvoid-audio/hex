@@ -540,3 +540,105 @@ fn atomic_candidate_membership_domain_and_access_are_rechecked_before_patch() {
         assert_eq!(source.payload(), [0]);
     }
 }
+
+#[test]
+fn static_descriptors_hook_validates_and_rejects_malformed_slices() {
+    const INVALID_STATIC: &[ParameterDescriptor] = &[ParameterDescriptor {
+        id: ID,
+        label: "Uppercase",
+        kind: ParameterKind::Bool,
+        default: ParameterValue::Bool(false),
+        presentation: ParameterPresentation::Linear,
+    }];
+    struct StaticHookDefinition;
+    impl NativeDeviceMetadata for StaticHookDefinition {
+        fn type_id(&self) -> DeviceTypeId {
+            DeviceTypeId::from_static("hex.test.static-hook")
+        }
+        fn state_version(&self) -> u32 {
+            1
+        }
+        fn descriptors(&self) -> &'static [ParameterDescriptor] {
+            std::slice::from_ref(&DESCRIPTOR)
+        }
+        fn static_descriptors_for_state(
+            &self,
+            state: &NativeDeviceState,
+        ) -> Result<Option<&'static [ParameterDescriptor]>, DeviceContractError> {
+            match state.payload() {
+                [0] => Ok(Some(self.descriptors())),
+                [1] => Ok(Some(&[])),
+                [2] => Ok(Some(INVALID_STATIC)),
+                [3] => Err(DeviceContractError::MalformedState),
+                _ => Ok(None),
+            }
+        }
+        fn default_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
+            NativeDeviceState::new(self.type_id(), 1, vec![0])
+        }
+        fn migrate_state(
+            &self,
+            state: &NativeDeviceState,
+        ) -> Result<NativeDeviceState, DeviceContractError> {
+            Ok(state.clone())
+        }
+        fn read_parameter(
+            &self,
+            _: &NativeDeviceState,
+            _: ParameterId,
+        ) -> Result<ParameterValue, DeviceContractError> {
+            Ok(DESCRIPTOR.default)
+        }
+        fn patch_parameter(
+            &self,
+            state: &NativeDeviceState,
+            _: ParameterId,
+            _: ParameterValue,
+        ) -> Result<NativeDeviceState, DeviceContractError> {
+            Ok(state.clone())
+        }
+    }
+
+    let def = StaticHookDefinition;
+    let type_id = def.type_id();
+    let valid_static = NativeDeviceState::new(type_id, 1, vec![0]).unwrap();
+    let empty_static = NativeDeviceState::new(type_id, 1, vec![1]).unwrap();
+    let invalid_static = NativeDeviceState::new(type_id, 1, vec![2]).unwrap();
+    let malformed = NativeDeviceState::new(type_id, 1, vec![3]).unwrap();
+    let fallback = NativeDeviceState::new(type_id, 1, vec![4]).unwrap();
+
+    assert!(validate_state_descriptors(&def, &valid_static).is_ok());
+    assert!(validate_state_descriptors(&def, &empty_static).is_ok());
+    assert_eq!(
+        validate_state_descriptors(&def, &invalid_static),
+        Err(DeviceContractError::InvalidDescriptor)
+    );
+    assert_eq!(
+        validate_state_descriptors(&def, &malformed),
+        Err(DeviceContractError::MalformedState)
+    );
+    assert!(validate_state_descriptors(&def, &fallback).is_ok());
+    assert_eq!(
+        validated_state_descriptors(&def, &empty_static).unwrap(),
+        Vec::new()
+    );
+    assert_eq!(
+        validated_state_descriptors(&def, &valid_static).unwrap(),
+        vec![DESCRIPTOR]
+    );
+
+    // `validate_for_validated_descriptor` agrees with `validate`.
+    let valid_sem = semantics();
+    assert!(
+        valid_sem
+            .validate_for_validated_descriptor(DESCRIPTOR)
+            .is_ok()
+    );
+    let mut bad_sem = valid_sem;
+    bad_sem.access = ParameterAccess::ReadOnly;
+    bad_sem.modulation = ParameterModulation::SampleRate;
+    assert_eq!(
+        bad_sem.validate_for_validated_descriptor(DESCRIPTOR),
+        Err(DeviceContractError::InvalidDescriptor)
+    );
+}

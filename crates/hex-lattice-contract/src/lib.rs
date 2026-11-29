@@ -616,6 +616,28 @@ impl fmt::Display for DeviceContractError {
 }
 impl std::error::Error for DeviceContractError {}
 
+/// Validate state-owned descriptors on the control side without allocating a
+/// `Vec` when the definition provides [`NativeDeviceMetadata::static_descriptors_for_state`].
+pub fn validate_state_descriptors<D: NativeDeviceMetadata + ?Sized>(
+    definition: &D,
+    state: &NativeDeviceState,
+) -> Result<(), DeviceContractError> {
+    state.type_id().validate()?;
+    if state.type_id() != definition.type_id() {
+        return Err(DeviceContractError::WrongDeviceType);
+    }
+    if state.state_version() != definition.state_version() {
+        return Err(DeviceContractError::UnsupportedStateVersion);
+    }
+    if let Some(descriptors) = definition.static_descriptors_for_state(state)? {
+        descriptor_validation::validate_parameter_descriptors(descriptors)?;
+        return Ok(());
+    }
+    let descriptors = definition.descriptors_for_state(state)?;
+    descriptor_validation::validate_parameter_descriptors(&descriptors)?;
+    Ok(())
+}
+
 /// Enumerate and validate state-owned descriptors on the control side. Callers
 /// must use this boundary even when a definition overrides enumeration.
 /// State migration/codec validation belongs to the caller; enumeration must not
@@ -637,6 +659,11 @@ pub(crate) fn validated_state_descriptors_ordered<D: NativeDeviceMetadata + ?Siz
     }
     if state.state_version() != definition.state_version() {
         return Err(DeviceContractError::UnsupportedStateVersion);
+    }
+    if let Some(descriptors) = definition.static_descriptors_for_state(state)? {
+        let strictly_ascending =
+            descriptor_validation::validate_parameter_descriptors_ordered(descriptors)?;
+        return Ok((descriptors.to_vec(), strictly_ascending));
     }
     let descriptors = definition.descriptors_for_state(state)?;
     let strictly_ascending =
@@ -703,6 +730,18 @@ pub trait NativeDeviceMetadata: Sync {
         _state: &NativeDeviceState,
     ) -> Result<Vec<ParameterDescriptor>, DeviceContractError> {
         Ok(self.descriptors().to_vec())
+    }
+    /// Optional zero-allocation fast path for definitions whose state-owned
+    /// descriptors are a `'static` slice (for example `self.descriptors()` or
+    /// `&[]`) after any state codec validation required by
+    /// `descriptors_for_state`. Returning `Ok(None)` falls back to
+    /// `descriptors_for_state`. Implementations that return `Ok(Some(slice))`
+    /// must agree exactly with `descriptors_for_state(state)`.
+    fn static_descriptors_for_state(
+        &self,
+        _state: &NativeDeviceState,
+    ) -> Result<Option<&'static [ParameterDescriptor]>, DeviceContractError> {
+        Ok(None)
     }
     /// Optional current-state semantics. None is undeclared, not an inferred
     /// capability. Consumers use validated_parameter_semantics/state_parameters.
