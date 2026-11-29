@@ -769,10 +769,11 @@ impl PreparedInstrumentHistoryRetarget for Retarget {
 struct Voice {
     id: u64,
     pitch: u8,
-    velocity: u8,
     age: u64,
     gate: Option<u64>,
     release_ceiling: u64,
+    release_start_amp: f64,
+    vel_norm: f64,
     phases: [u64; 2],
     steps: [u64; 2],
     caps: [u8; 2],
@@ -898,10 +899,11 @@ impl Runtime {
                 *voice = Voice {
                     id: occurrence_id,
                     pitch,
-                    velocity,
                     age: 0,
                     gate: None,
                     release_ceiling: config.envelope.release,
+                    release_start_amp: 0.0,
+                    vel_norm: f64::from(velocity) / 127.0,
                     phases: [0, 0],
                     steps,
                     caps,
@@ -913,6 +915,7 @@ impl Runtime {
                 if let Some(voice) = voices.iter_mut().find(|voice| voice.id == occurrence_id) {
                     if voice.gate.is_none() {
                         voice.gate = Some(voice.age);
+                        voice.release_start_amp = hold_amplitude(config.envelope, voice.age);
                     }
                     voice.advance_metadata(0);
                 }
@@ -997,16 +1000,49 @@ impl Runtime {
         }
     }
 
+    #[inline]
+    fn smoothers_settled(&self) -> bool {
+        self.levels[0].remaining == 0
+            && self.levels[1].remaining == 0
+            && self.cutoff_hz.remaining == 0
+            && self.resonance_pct.remaining == 0
+    }
+
+    fn advance_smoothers_only(&mut self, count: usize) {
+        if self.smoothers_settled() {
+            return;
+        }
+        for _ in 0..count {
+            let _ = self.levels[0].step();
+            let _ = self.levels[1].step();
+            let filter_ramping = self.cutoff_hz.remaining != 0 || self.resonance_pct.remaining != 0;
+            let cutoff = self.cutoff_hz.step();
+            let resonance = self.resonance_pct.step();
+            if filter_ramping {
+                self.active_filter =
+                    FilterCoeffs::compute(self.config.sample_rate, cutoff, resonance);
+            }
+        }
+    }
+
     fn render(
         &mut self,
         events: &[NativeInstrumentEvent],
         frames: &mut [StereoFrame],
         gains: &[NativeInstrumentOccurrenceGain],
     ) {
+        if events.is_empty() && self.is_quiescent() {
+            self.advance_smoothers_only(frames.len());
+            frames.fill([0.0; 2]);
+            return;
+        }
+        let total_frames = frames.len();
         let mut cursor = 0_usize;
-        for (frame_index, slot) in frames.iter_mut().enumerate() {
+        let mut span_start = 0_usize;
+
+        while span_start < total_frames {
             while let Some(&event) = events.get(cursor)
-                && event.frame_offset() == frame_index
+                && event.frame_offset() == span_start
             {
                 let _ = Self::apply_event(
                     &self.config,
@@ -1017,79 +1053,210 @@ impl Runtime {
                 cursor += 1;
             }
 
-            let level0 = self.levels[0].step();
-            let level1 = self.levels[1].step();
-            let filter_ramping = self.cutoff_hz.remaining != 0 || self.resonance_pct.remaining != 0;
-            let cutoff = self.cutoff_hz.step();
-            let resonance = self.resonance_pct.step();
-            if filter_ramping {
-                self.active_filter =
-                    FilterCoeffs::compute(self.config.sample_rate, cutoff, resonance);
+            let span_end = events
+                .get(cursor)
+                .map_or(total_frames, |event| event.frame_offset().min(total_frames));
+            if span_end <= span_start {
+                continue;
             }
-            let fc = self.active_filter;
 
-            let mut sum = 0.0_f64;
-            for voice in &mut self.voices {
-                if voice.id == 0 {
-                    continue;
+            let mut active_indices = [0_usize; VOICES];
+            let mut active_len = 0_usize;
+            for (idx, voice) in self.voices.iter().enumerate() {
+                if voice.id != 0 {
+                    active_indices[active_len] = idx;
+                    active_len += 1;
                 }
-                let amp = envelope_amplitude(
-                    self.config.envelope,
-                    voice.age,
-                    voice.gate,
-                    voice.release_ceiling,
-                );
-                if amp > 0.0 || voice.gate.is_none() {
-                    let s0 = Self::sample_oscillator(
-                        &self.config,
-                        0,
-                        voice.phases[0],
-                        voice.steps[0],
-                        voice.caps[0],
-                    );
-                    let s1 = Self::sample_oscillator(
-                        &self.config,
-                        1,
-                        voice.phases[1],
-                        voice.steps[1],
-                        voice.caps[1],
-                    );
-                    let dry = s0 * level0 + s1 * level1;
-                    let stage1 = voice.filter[0]
-                        .process_outputs_precomputed(dry, fc.g, fc.k, fc.norm)
-                        .low;
-                    let filtered = voice.filter[1]
-                        .process_outputs_precomputed(stage1, fc.g, fc.k, fc.norm)
-                        .low;
-                    let vel = f64::from(voice.velocity) / 127.0;
-                    let occ_gain = occurrence_gain_at(gains, voice.id, frame_index);
-                    // Scale by 0.5 headroom so two full-level oscillators stay comfortably within [-1, 1].
-                    sum += 0.5 * filtered * amp * vel * occ_gain;
-                }
-                voice.phases[0] = voice.phases[0].wrapping_add(voice.steps[0]);
-                voice.phases[1] = voice.phases[1].wrapping_add(voice.steps[1]);
-                voice.advance_metadata(1);
             }
-            let out = if sum.is_finite() { sum as f32 } else { 0.0 };
-            *slot = [out, out];
+            if active_len == 0 {
+                self.advance_smoothers_only(span_end - span_start);
+                frames[span_start..span_end].fill([0.0; 2]);
+                span_start = span_end;
+                continue;
+            }
+
+            let mut gain_indices = [None; VOICES];
+            let has_gains = !gains.is_empty();
+            if has_gains {
+                for k in 0..active_len {
+                    let voice_id = self.voices[active_indices[k]].id;
+                    gain_indices[k] = gains
+                        .binary_search_by_key(&voice_id, |entry| entry.occurrence_id())
+                        .ok();
+                }
+            }
+
+            if self.smoothers_settled() {
+                // Keep frame-outer, active-voice-inner so independent voices' cascaded
+                // SVF feedback chains execute with full out-of-order ILP across voices,
+                // while skipping all empty voice slots and hoisting settled coefficients.
+                let level0 = self.levels[0].current;
+                let level1 = self.levels[1].current;
+                let fc = self.active_filter;
+                let env = self.config.envelope;
+                let config = &self.config;
+                if !has_gains {
+                    for slot in &mut frames[span_start..span_end] {
+                        let mut sum = 0.0_f64;
+                        for &idx in &active_indices[..active_len] {
+                            let voice = &mut self.voices[idx];
+                            if voice.id == 0 {
+                                continue;
+                            }
+                            let amp = voice_envelope_amplitude(
+                                env,
+                                voice.age,
+                                voice.gate,
+                                voice.release_ceiling,
+                                voice.release_start_amp,
+                            );
+                            if amp > 0.0 || voice.gate.is_none() {
+                                let s0 = Self::sample_oscillator(
+                                    config,
+                                    0,
+                                    voice.phases[0],
+                                    voice.steps[0],
+                                    voice.caps[0],
+                                );
+                                let s1 = Self::sample_oscillator(
+                                    config,
+                                    1,
+                                    voice.phases[1],
+                                    voice.steps[1],
+                                    voice.caps[1],
+                                );
+                                let dry = s0 * level0 + s1 * level1;
+                                let stage1 = voice.filter[0]
+                                    .process_outputs_precomputed(dry, fc.g, fc.k, fc.norm)
+                                    .low;
+                                let filtered = voice.filter[1]
+                                    .process_outputs_precomputed(stage1, fc.g, fc.k, fc.norm)
+                                    .low;
+                                sum += 0.5 * filtered * amp * voice.vel_norm;
+                            }
+                            voice.phases[0] = voice.phases[0].wrapping_add(voice.steps[0]);
+                            voice.phases[1] = voice.phases[1].wrapping_add(voice.steps[1]);
+                            voice.advance_metadata(1);
+                        }
+                        let out = if sum.is_finite() { sum as f32 } else { 0.0 };
+                        *slot = [out, out];
+                    }
+                } else {
+                    for (offset, slot) in frames[span_start..span_end].iter_mut().enumerate() {
+                        let frame_index = (span_start + offset) as u64;
+                        let mut sum = 0.0_f64;
+                        for k in 0..active_len {
+                            let voice = &mut self.voices[active_indices[k]];
+                            if voice.id == 0 {
+                                continue;
+                            }
+                            let amp = voice_envelope_amplitude(
+                                env,
+                                voice.age,
+                                voice.gate,
+                                voice.release_ceiling,
+                                voice.release_start_amp,
+                            );
+                            if amp > 0.0 || voice.gate.is_none() {
+                                let s0 = Self::sample_oscillator(
+                                    config,
+                                    0,
+                                    voice.phases[0],
+                                    voice.steps[0],
+                                    voice.caps[0],
+                                );
+                                let s1 = Self::sample_oscillator(
+                                    config,
+                                    1,
+                                    voice.phases[1],
+                                    voice.steps[1],
+                                    voice.caps[1],
+                                );
+                                let dry = s0 * level0 + s1 * level1;
+                                let stage1 = voice.filter[0]
+                                    .process_outputs_precomputed(dry, fc.g, fc.k, fc.norm)
+                                    .low;
+                                let filtered = voice.filter[1]
+                                    .process_outputs_precomputed(stage1, fc.g, fc.k, fc.norm)
+                                    .low;
+                                let occ_gain = gain_indices[k]
+                                    .map_or(1.0, |gi| gains[gi].value_at_offset(frame_index));
+                                sum += 0.5 * filtered * amp * voice.vel_norm * occ_gain;
+                            }
+                            voice.phases[0] = voice.phases[0].wrapping_add(voice.steps[0]);
+                            voice.phases[1] = voice.phases[1].wrapping_add(voice.steps[1]);
+                            voice.advance_metadata(1);
+                        }
+                        let out = if sum.is_finite() { sum as f32 } else { 0.0 };
+                        *slot = [out, out];
+                    }
+                }
+            } else {
+                for (offset, slot) in frames[span_start..span_end].iter_mut().enumerate() {
+                    let frame_index = (span_start + offset) as u64;
+                    let level0 = self.levels[0].step();
+                    let level1 = self.levels[1].step();
+                    let filter_ramping =
+                        self.cutoff_hz.remaining != 0 || self.resonance_pct.remaining != 0;
+                    let cutoff = self.cutoff_hz.step();
+                    let resonance = self.resonance_pct.step();
+                    if filter_ramping {
+                        self.active_filter =
+                            FilterCoeffs::compute(self.config.sample_rate, cutoff, resonance);
+                    }
+                    let fc = self.active_filter;
+
+                    let mut sum = 0.0_f64;
+                    for k in 0..active_len {
+                        let voice = &mut self.voices[active_indices[k]];
+                        if voice.id == 0 {
+                            continue;
+                        }
+                        let amp = voice_envelope_amplitude(
+                            self.config.envelope,
+                            voice.age,
+                            voice.gate,
+                            voice.release_ceiling,
+                            voice.release_start_amp,
+                        );
+                        if amp > 0.0 || voice.gate.is_none() {
+                            let s0 = Self::sample_oscillator(
+                                &self.config,
+                                0,
+                                voice.phases[0],
+                                voice.steps[0],
+                                voice.caps[0],
+                            );
+                            let s1 = Self::sample_oscillator(
+                                &self.config,
+                                1,
+                                voice.phases[1],
+                                voice.steps[1],
+                                voice.caps[1],
+                            );
+                            let dry = s0 * level0 + s1 * level1;
+                            let stage1 = voice.filter[0]
+                                .process_outputs_precomputed(dry, fc.g, fc.k, fc.norm)
+                                .low;
+                            let filtered = voice.filter[1]
+                                .process_outputs_precomputed(stage1, fc.g, fc.k, fc.norm)
+                                .low;
+                            let occ_gain = gain_indices[k]
+                                .map_or(1.0, |gi| gains[gi].value_at_offset(frame_index));
+                            sum += 0.5 * filtered * amp * voice.vel_norm * occ_gain;
+                        }
+                        voice.phases[0] = voice.phases[0].wrapping_add(voice.steps[0]);
+                        voice.phases[1] = voice.phases[1].wrapping_add(voice.steps[1]);
+                        voice.advance_metadata(1);
+                    }
+                    let out = if sum.is_finite() { sum as f32 } else { 0.0 };
+                    *slot = [out, out];
+                }
+            }
+
+            span_start = span_end;
         }
     }
-}
-
-#[inline]
-fn occurrence_gain_at(
-    gains: &[NativeInstrumentOccurrenceGain],
-    occurrence_id: u64,
-    frame_index: usize,
-) -> f64 {
-    if gains.is_empty() {
-        return 1.0;
-    }
-    let Ok(index) = gains.binary_search_by_key(&occurrence_id, |entry| entry.occurrence_id())
-    else {
-        return 1.0;
-    };
-    gains[index].value_at_offset(frame_index as u64)
 }
 
 #[inline]
@@ -1113,7 +1280,13 @@ fn hold_amplitude(env: PreparedAdsr, age: u64) -> f64 {
 }
 
 #[inline]
-fn envelope_amplitude(env: PreparedAdsr, age: u64, gate: Option<u64>, release_ceiling: u64) -> f64 {
+fn voice_envelope_amplitude(
+    env: PreparedAdsr,
+    age: u64,
+    gate: Option<u64>,
+    release_ceiling: u64,
+    release_start_amp: f64,
+) -> f64 {
     match gate {
         None => hold_amplitude(env, age),
         Some(gate_age) => {
@@ -1121,8 +1294,7 @@ fn envelope_amplitude(env: PreparedAdsr, age: u64, gate: Option<u64>, release_ce
             if release_ceiling == 0 || rel_age >= release_ceiling {
                 0.0
             } else {
-                let start = hold_amplitude(env, gate_age);
-                start * (1.0 - rel_age as f64 / release_ceiling as f64)
+                release_start_amp * (1.0 - rel_age as f64 / release_ceiling as f64)
             }
         }
     }
@@ -1216,6 +1388,9 @@ impl MutableInstrumentRuntime for Runtime {
         frame_count: usize,
         _: &dyn DeviceResources,
     ) -> Result<(), RuntimeError> {
+        if events.is_empty() {
+            return Ok(());
+        }
         if events.len() > EVENTS {
             return Err(RuntimeError::EventCapacityExceeded);
         }
@@ -1345,6 +1520,9 @@ impl MutableInstrumentRuntime for Runtime {
                 voice.advance_metadata(0);
                 if voice.id == 0 {
                     continue;
+                }
+                if let Some(gate_age) = voice.gate {
+                    voice.release_start_amp = hold_amplitude(self.config.envelope, gate_age);
                 }
                 if let Some(key) = self.config.keys[usize::from(voice.pitch)] {
                     voice.retarget_steps(key, self.channel_pitch_bend);

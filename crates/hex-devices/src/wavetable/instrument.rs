@@ -20,15 +20,15 @@
 
 use super::{
     MAX_SAMPLE_RATE, MIN_FRAME_SIZE, MIN_SAMPLE_RATE, PreparedWavetableSource, TWO_POW_64,
-    WavetableError, WavetableInterpolation, WavetableLimits, sample_cycle, step_from_frequency,
-    table_indices,
+    WavetableError, WavetableInterpolation, WavetableLimits, catmull_rom, sample_cycle,
+    step_from_frequency, table_indices,
 };
 use hex_lattice::{
-    DevicePreparationContext, DeviceResourceView, DeviceResources, MutableInstrumentRuntime,
-    NativeInstrumentClock, NativeInstrumentDefinition, NativeInstrumentEvent,
-    NativeInstrumentExpression, NativeInstrumentOccurrenceGain, NativeInstrumentRuntimeError,
-    NativeInstrumentRuntimeLimits, PreparedAnalyticNote, PreparedMutableInstrumentRuntime,
-    PreparedNativeInstrument, StereoFrame,
+    DevicePreparationContext, DeviceResourcePcm, DeviceResourceView, DeviceResources,
+    MutableInstrumentRuntime, NativeInstrumentClock, NativeInstrumentDefinition,
+    NativeInstrumentEvent, NativeInstrumentExpression, NativeInstrumentOccurrenceGain,
+    NativeInstrumentRuntimeError, NativeInstrumentRuntimeLimits, PreparedAnalyticNote,
+    PreparedMutableInstrumentRuntime, PreparedNativeInstrument, StereoFrame,
 };
 use hex_lattice_contract::{
     DeviceAssetReference, DeviceAssetSlot, DeviceContractError, DeviceTypeId,
@@ -709,6 +709,7 @@ struct ActiveVoice {
     velocity: u8,
     phase: u64,
     base_step: u64,
+    effective_step: u64,
     age: u64,
     gate_age: Option<u64>,
     release_start_env: f64,
@@ -726,6 +727,8 @@ struct FadingVoice {
 type ActivePool = [Option<ActiveVoice>; MAX_WAVETABLE_VOICES];
 type FadingPool = [Option<FadingVoice>; MAX_WAVETABLE_VOICES];
 
+const RENDER_CHUNK_FRAMES: usize = 256;
+
 #[derive(Clone, Copy)]
 struct TableSampleSlice {
     base_a: usize,
@@ -733,12 +736,191 @@ struct TableSampleSlice {
     morph: f64,
     frame_size: usize,
     mask: usize,
+    phase_scale: f64,
 }
 
 enum StealOutcome {
     Ready,
     AllHeld,
     FadePoolFull,
+}
+
+enum DirectTables<'a> {
+    Stereo(&'a [[f32; 2]], &'a [[f32; 2]]),
+    Mono(&'a [f32], &'a [f32]),
+    Fallback(DeviceResourcePcm<'a>),
+}
+
+impl<'a> DirectTables<'a> {
+    #[inline]
+    fn from_pcm(pcm: DeviceResourcePcm<'a>, slice: TableSampleSlice) -> Self {
+        let end_a = slice.base_a.saturating_add(slice.frame_size);
+        let end_b = slice.base_b.saturating_add(slice.frame_size);
+        match pcm {
+            DeviceResourcePcm::Stereo(frames) => {
+                if let (Some(a), Some(b)) = (
+                    frames.get(slice.base_a..end_a),
+                    frames.get(slice.base_b..end_b),
+                ) {
+                    Self::Stereo(a, b)
+                } else {
+                    Self::Fallback(pcm)
+                }
+            }
+            DeviceResourcePcm::Mono(samples) => {
+                if let (Some(a), Some(b)) = (
+                    samples.get(slice.base_a..end_a),
+                    samples.get(slice.base_b..end_b),
+                ) {
+                    Self::Mono(a, b)
+                } else {
+                    Self::Fallback(pcm)
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn sample(
+        &self,
+        slice: TableSampleSlice,
+        idx: usize,
+        frac: f64,
+        mode: WavetableInterpolation,
+        morphing: bool,
+    ) -> [f64; 2] {
+        let mask = slice.mask;
+        match *self {
+            Self::Stereo(a, b) => match mode {
+                WavetableInterpolation::Linear => {
+                    let i1 = (idx + 1) & mask;
+                    let a0 = a[idx];
+                    let a1 = a[i1];
+                    let sa = [
+                        f64::from(a0[0]) + (f64::from(a1[0]) - f64::from(a0[0])) * frac,
+                        f64::from(a0[1]) + (f64::from(a1[1]) - f64::from(a0[1])) * frac,
+                    ];
+                    if !morphing {
+                        sa
+                    } else {
+                        let b0 = b[idx];
+                        let b1 = b[i1];
+                        let sb = [
+                            f64::from(b0[0]) + (f64::from(b1[0]) - f64::from(b0[0])) * frac,
+                            f64::from(b0[1]) + (f64::from(b1[1]) - f64::from(b0[1])) * frac,
+                        ];
+                        [
+                            sa[0] + (sb[0] - sa[0]) * slice.morph,
+                            sa[1] + (sb[1] - sa[1]) * slice.morph,
+                        ]
+                    }
+                }
+                WavetableInterpolation::CubicHermite => {
+                    let i0 = idx.wrapping_sub(1) & mask;
+                    let i2 = (idx + 1) & mask;
+                    let i3 = (idx + 2) & mask;
+                    let p0 = a[i0];
+                    let p1 = a[idx];
+                    let p2 = a[i2];
+                    let p3 = a[i3];
+                    let sa = [
+                        catmull_rom(
+                            f64::from(p0[0]),
+                            f64::from(p1[0]),
+                            f64::from(p2[0]),
+                            f64::from(p3[0]),
+                            frac,
+                        ),
+                        catmull_rom(
+                            f64::from(p0[1]),
+                            f64::from(p1[1]),
+                            f64::from(p2[1]),
+                            f64::from(p3[1]),
+                            frac,
+                        ),
+                    ];
+                    if !morphing {
+                        sa
+                    } else {
+                        let q0 = b[i0];
+                        let q1 = b[idx];
+                        let q2 = b[i2];
+                        let q3 = b[i3];
+                        let sb = [
+                            catmull_rom(
+                                f64::from(q0[0]),
+                                f64::from(q1[0]),
+                                f64::from(q2[0]),
+                                f64::from(q3[0]),
+                                frac,
+                            ),
+                            catmull_rom(
+                                f64::from(q0[1]),
+                                f64::from(q1[1]),
+                                f64::from(q2[1]),
+                                f64::from(q3[1]),
+                                frac,
+                            ),
+                        ];
+                        [
+                            sa[0] + (sb[0] - sa[0]) * slice.morph,
+                            sa[1] + (sb[1] - sa[1]) * slice.morph,
+                        ]
+                    }
+                }
+            },
+            Self::Mono(a, b) => match mode {
+                WavetableInterpolation::Linear => {
+                    let i1 = (idx + 1) & mask;
+                    let a0 = f64::from(a[idx]);
+                    let a1 = f64::from(a[i1]);
+                    let mut s = a0 + (a1 - a0) * frac;
+                    if morphing {
+                        let b0 = f64::from(b[idx]);
+                        let b1 = f64::from(b[i1]);
+                        let sb = b0 + (b1 - b0) * frac;
+                        s += (sb - s) * slice.morph;
+                    }
+                    [s, s]
+                }
+                WavetableInterpolation::CubicHermite => {
+                    let i0 = idx.wrapping_sub(1) & mask;
+                    let i2 = (idx + 1) & mask;
+                    let i3 = (idx + 2) & mask;
+                    let mut s = catmull_rom(
+                        f64::from(a[i0]),
+                        f64::from(a[idx]),
+                        f64::from(a[i2]),
+                        f64::from(a[i3]),
+                        frac,
+                    );
+                    if morphing {
+                        let sb = catmull_rom(
+                            f64::from(b[i0]),
+                            f64::from(b[idx]),
+                            f64::from(b[i2]),
+                            f64::from(b[i3]),
+                            frac,
+                        );
+                        s += (sb - s) * slice.morph;
+                    }
+                    [s, s]
+                }
+            },
+            Self::Fallback(pcm) => {
+                let sample_a = sample_cycle(pcm, slice.base_a, mask, idx, frac, mode);
+                if !morphing {
+                    sample_a
+                } else {
+                    let sample_b = sample_cycle(pcm, slice.base_b, mask, idx, frac, mode);
+                    [
+                        sample_a[0] + (sample_b[0] - sample_a[0]) * slice.morph,
+                        sample_a[1] + (sample_b[1] - sample_a[1]) * slice.morph,
+                    ]
+                }
+            }
+        }
+    }
 }
 
 /// Fixed-storage mutable runtime for `hex.instrument.wavetable`.
@@ -751,62 +933,81 @@ pub struct WavetableInstrumentRuntime {
 
 impl WavetableInstrumentRuntime {
     #[inline]
-    fn envelope_level(&self, voice: &ActiveVoice) -> f64 {
+    fn envelope_level_for(
+        prepared: &PreparedWavetableInstrumentRuntime,
+        voice: &ActiveVoice,
+    ) -> f64 {
         match voice.gate_age {
             None => {
-                if self.prepared.attack_frames == 0 || voice.age >= self.prepared.attack_frames {
+                if prepared.attack_frames == 0 || voice.age >= prepared.attack_frames {
                     1.0
                 } else {
-                    (voice.age as f64) / (self.prepared.attack_frames as f64)
+                    (voice.age as f64) / (prepared.attack_frames as f64)
                 }
             }
             Some(gate) => {
                 let rel = voice.age.saturating_sub(gate);
-                if self.prepared.release_frames == 0 || rel >= self.prepared.release_frames {
+                if prepared.release_frames == 0 || rel >= prepared.release_frames {
                     0.0
                 } else {
-                    voice.release_start_env
-                        * (1.0 - (rel as f64 / self.prepared.release_frames as f64))
+                    voice.release_start_env * (1.0 - (rel as f64 / prepared.release_frames as f64))
                 }
             }
         }
     }
 
-    fn begin_release(&self, voice: &mut ActiveVoice) {
+    fn begin_release(prepared: &PreparedWavetableInstrumentRuntime, voice: &mut ActiveVoice) {
         if voice.gate_age.is_none() {
-            voice.release_start_env = self.envelope_level(voice);
+            voice.release_start_env = Self::envelope_level_for(prepared, voice);
             voice.gate_age = Some(voice.age);
         }
     }
 
-    fn advance_voice(&self, voice: &mut ActiveVoice, midi: &MidiState, frames: u64) -> bool {
+    #[inline]
+    fn advance_voice(release_frames: u64, voice: &mut ActiveVoice, frames: u64) -> bool {
         voice.age = voice.age.saturating_add(frames);
-        let step = midi.effective_step(voice.base_step, voice.pitch_offset_cents);
-        voice.phase = voice.phase.wrapping_add(step.wrapping_mul(frames));
+        voice.phase = voice
+            .phase
+            .wrapping_add(voice.effective_step.wrapping_mul(frames));
         let release_ended = voice
             .gate_age
-            .is_some_and(|gate| voice.age.saturating_sub(gate) >= self.prepared.release_frames);
+            .is_some_and(|gate| voice.age.saturating_sub(gate) >= release_frames);
         !release_ended
     }
 
-    fn advance_pools(
-        &self,
+    fn retarget_pool_steps(
+        voice_limit: usize,
         active: &mut ActivePool,
         fading: &mut FadingPool,
         midi: &MidiState,
+    ) {
+        for voice in active[..voice_limit].iter_mut().flatten() {
+            voice.effective_step = midi.effective_step(voice.base_step, voice.pitch_offset_cents);
+        }
+        for fv in fading.iter_mut().flatten() {
+            fv.voice.effective_step =
+                midi.effective_step(fv.voice.base_step, fv.voice.pitch_offset_cents);
+        }
+    }
+
+    fn advance_pools(
+        prepared: &PreparedWavetableInstrumentRuntime,
+        active: &mut ActivePool,
+        fading: &mut FadingPool,
         frames: u64,
     ) {
-        for slot in &mut active[..self.prepared.voice_limit] {
+        let release_frames = prepared.release_frames;
+        for slot in &mut active[..prepared.voice_limit] {
             if let Some(voice) = slot
-                && !self.advance_voice(voice, midi, frames)
+                && !Self::advance_voice(release_frames, voice, frames)
             {
                 *slot = None;
             }
         }
-        let fade_len = self.prepared.steal_fade_frames;
+        let fade_len = prepared.steal_fade_frames;
         for slot in fading.iter_mut() {
             if let Some(fading_voice) = slot
-                && (!self.advance_voice(&mut fading_voice.voice, midi, frames)
+                && (!Self::advance_voice(release_frames, &mut fading_voice.voice, frames)
                     || fading_voice
                         .voice
                         .age
@@ -819,19 +1020,16 @@ impl WavetableInstrumentRuntime {
     }
 
     fn ensure_voice_slot(
-        &self,
+        prepared: &PreparedWavetableInstrumentRuntime,
         active: &mut ActivePool,
         fading: &mut FadingPool,
         gain_at: &dyn Fn(u64) -> f64,
     ) -> StealOutcome {
-        if active[..self.prepared.voice_limit]
-            .iter()
-            .any(Option::is_none)
-        {
+        if active[..prepared.voice_limit].iter().any(Option::is_none) {
             return StealOutcome::Ready;
         }
         let mut oldest: Option<(usize, u64)> = None;
-        for (index, entry) in active[..self.prepared.voice_limit].iter().enumerate() {
+        for (index, entry) in active[..prepared.voice_limit].iter().enumerate() {
             if let Some(voice) = entry
                 && voice.gate_age.is_some()
                 && oldest.is_none_or(|(_, best_age)| voice.age > best_age)
@@ -856,7 +1054,7 @@ impl WavetableInstrumentRuntime {
     }
 
     fn apply_event(
-        &self,
+        prepared: &PreparedWavetableInstrumentRuntime,
         active: &mut ActivePool,
         fading: &mut FadingPool,
         midi: &mut MidiState,
@@ -877,10 +1075,10 @@ impl WavetableInstrumentRuntime {
                     64 => {
                         let down = value >= 64;
                         if midi.sustain_pedal && !down {
-                            for voice in active[..self.prepared.voice_limit].iter_mut().flatten() {
+                            for voice in active[..prepared.voice_limit].iter_mut().flatten() {
                                 if voice.pedal_held {
                                     voice.pedal_held = false;
-                                    self.begin_release(voice);
+                                    Self::begin_release(prepared, voice);
                                 }
                             }
                         }
@@ -888,12 +1086,16 @@ impl WavetableInstrumentRuntime {
                     }
                     121 => {
                         let was_pedal = midi.sustain_pedal;
+                        let bend_changed = midi.channel_pitch_bend != 0;
                         *midi = MidiState::default();
+                        if bend_changed {
+                            Self::retarget_pool_steps(prepared.voice_limit, active, fading, midi);
+                        }
                         if was_pedal {
-                            for voice in active[..self.prepared.voice_limit].iter_mut().flatten() {
+                            for voice in active[..prepared.voice_limit].iter_mut().flatten() {
                                 if voice.pedal_held {
                                     voice.pedal_held = false;
-                                    self.begin_release(voice);
+                                    Self::begin_release(prepared, voice);
                                 }
                             }
                         }
@@ -905,7 +1107,10 @@ impl WavetableInstrumentRuntime {
                 if !(-8192..=8191).contains(&value) {
                     return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
                 }
-                midi.channel_pitch_bend = value;
+                if midi.channel_pitch_bend != value {
+                    midi.channel_pitch_bend = value;
+                    Self::retarget_pool_steps(prepared.voice_limit, active, fading, midi);
+                }
             }
             NativeInstrumentEvent::NotePitchBend {
                 occurrence_id,
@@ -915,12 +1120,15 @@ impl WavetableInstrumentRuntime {
                 if !(-4_800..=4_800).contains(&cents) {
                     return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
                 }
-                for voice in active[..self.prepared.voice_limit]
+                for voice in active[..prepared.voice_limit]
                     .iter_mut()
                     .flatten()
                     .filter(|v| v.occurrence_id == occurrence_id.get())
                 {
-                    voice.pitch_offset_cents = cents;
+                    if voice.pitch_offset_cents != cents {
+                        voice.pitch_offset_cents = cents;
+                        voice.effective_step = midi.effective_step(voice.base_step, cents);
+                    }
                 }
             }
             NativeInstrumentEvent::NoteTimbre { value, .. } => {
@@ -932,12 +1140,15 @@ impl WavetableInstrumentRuntime {
                 if !expression.is_valid() {
                     return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
                 }
-                if let NativeInstrumentExpression::PitchBend(value) = expression {
+                if let NativeInstrumentExpression::PitchBend(value) = expression
+                    && midi.channel_pitch_bend != value
+                {
                     midi.channel_pitch_bend = value;
+                    Self::retarget_pool_steps(prepared.voice_limit, active, fading, midi);
                 }
             }
             NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
-                for voice in active[..self.prepared.voice_limit]
+                for voice in active[..prepared.voice_limit]
                     .iter_mut()
                     .flatten()
                     .filter(|v| v.occurrence_id == occurrence_id)
@@ -947,7 +1158,7 @@ impl WavetableInstrumentRuntime {
                             voice.pedal_held = true;
                         }
                     } else {
-                        self.begin_release(voice);
+                        Self::begin_release(prepared, voice);
                     }
                 }
             }
@@ -960,7 +1171,7 @@ impl WavetableInstrumentRuntime {
                 if occurrence_id == 0
                     || pitch > 127
                     || velocity > 127
-                    || active[..self.prepared.voice_limit]
+                    || active[..prepared.voice_limit]
                         .iter()
                         .flatten()
                         .any(|v| v.occurrence_id == occurrence_id)
@@ -968,32 +1179,34 @@ impl WavetableInstrumentRuntime {
                     return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
                 }
                 if velocity == 0 {
-                    self.advance_pools(active, fading, midi, 0);
+                    Self::advance_pools(prepared, active, fading, 0);
                     return Ok(());
                 }
-                let Some(base_step) = self.prepared.phase_steps[usize::from(pitch)] else {
-                    self.advance_pools(active, fading, midi, 0);
+                let Some(base_step) = prepared.phase_steps[usize::from(pitch)] else {
+                    Self::advance_pools(prepared, active, fading, 0);
                     return Ok(());
                 };
-                match self.ensure_voice_slot(active, fading, gain_at) {
+                match Self::ensure_voice_slot(prepared, active, fading, gain_at) {
                     StealOutcome::Ready => {}
                     StealOutcome::FadePoolFull => {
-                        self.advance_pools(active, fading, midi, 0);
+                        Self::advance_pools(prepared, active, fading, 0);
                         return Ok(());
                     }
                     StealOutcome::AllHeld => {
                         return Err(NativeInstrumentRuntimeError::EventCapacityExceeded);
                     }
                 }
-                if let Some(slot) = active[..self.prepared.voice_limit]
+                if let Some(slot) = active[..prepared.voice_limit]
                     .iter_mut()
                     .find(|entry| entry.is_none())
                 {
+                    let effective_step = midi.effective_step(base_step, 0);
                     *slot = Some(ActiveVoice {
                         occurrence_id,
                         velocity,
                         phase: 0,
                         base_step,
+                        effective_step,
                         age: 0,
                         gate_age: None,
                         release_start_env: 1.0,
@@ -1003,7 +1216,7 @@ impl WavetableInstrumentRuntime {
                 }
             }
         }
-        self.advance_pools(active, fading, midi, 0);
+        Self::advance_pools(prepared, active, fading, 0);
         Ok(())
     }
 
@@ -1013,6 +1226,9 @@ impl WavetableInstrumentRuntime {
         occurrence_id: u64,
         frame_offset: usize,
     ) -> f64 {
+        if gains.is_empty() {
+            return 1.0;
+        }
         gains
             .binary_search_by_key(&occurrence_id, |g| g.occurrence_id())
             .ok()
@@ -1020,51 +1236,101 @@ impl WavetableInstrumentRuntime {
     }
 
     #[inline]
-    fn sample_voice(
-        &self,
-        voice: &ActiveVoice,
-        extra_gain: f64,
-        view: DeviceResourceView<'_>,
+    #[allow(clippy::too_many_arguments)]
+    fn render_active_voice_chunk(
+        prepared: &PreparedWavetableInstrumentRuntime,
+        voice: &mut ActiveVoice,
+        tables: &DirectTables<'_>,
         slice: TableSampleSlice,
-    ) -> [f64; 2] {
-        let env = self.envelope_level(voice);
-        if env <= 0.0 {
-            return [0.0; 2];
+        morphing: bool,
+        midi_gain: f64,
+        gain_entry: Option<&NativeInstrumentOccurrenceGain>,
+        chunk_start: usize,
+        acc: &mut [[f64; 2]],
+    ) -> bool {
+        let vel_scale = f64::from(voice.velocity) / 127.0;
+        let master_gain = prepared.master_gain;
+        let mode = prepared.interpolation;
+        let release_frames = prepared.release_frames;
+        let step = voice.effective_step;
+        let phase_scale = slice.phase_scale;
+        let mask = slice.mask;
+
+        for (i, dst) in acc.iter_mut().enumerate() {
+            let env = Self::envelope_level_for(prepared, voice);
+            if env > 0.0 {
+                let scaled = (voice.phase as f64) * phase_scale;
+                let floor = scaled.floor();
+                let idx = (floor as usize) & mask;
+                let frac = scaled - floor;
+                let sample = tables.sample(slice, idx, frac, mode, morphing);
+                let extra_gain =
+                    gain_entry.map_or(1.0, |entry| entry.value_at_offset((chunk_start + i) as u64));
+                let scale = env * vel_scale * master_gain * midi_gain * extra_gain;
+                dst[0] += sample[0] * scale;
+                dst[1] += sample[1] * scale;
+            }
+            voice.age = voice.age.saturating_add(1);
+            voice.phase = voice.phase.wrapping_add(step);
+            if voice
+                .gate_age
+                .is_some_and(|gate| voice.age.saturating_sub(gate) >= release_frames)
+            {
+                return false;
+            }
         }
-        let phase_turns = (voice.phase as f64) / TWO_POW_64;
-        let scaled = phase_turns * (slice.frame_size as f64);
-        let idx = (scaled.floor() as usize) & slice.mask;
-        let frac = scaled - scaled.floor();
-        let sample_a = sample_cycle(
-            view.pcm,
-            slice.base_a,
-            slice.mask,
-            idx,
-            frac,
-            self.prepared.interpolation,
-        );
-        let sample = if slice.base_a == slice.base_b || slice.morph == 0.0 {
-            sample_a
-        } else {
-            let sample_b = sample_cycle(
-                view.pcm,
-                slice.base_b,
-                slice.mask,
-                idx,
-                frac,
-                self.prepared.interpolation,
-            );
-            [
-                sample_a[0] + (sample_b[0] - sample_a[0]) * slice.morph,
-                sample_a[1] + (sample_b[1] - sample_a[1]) * slice.morph,
-            ]
-        };
-        let scale = env
-            * (f64::from(voice.velocity) / 127.0)
-            * self.prepared.master_gain
-            * self.midi.gain_multiplier()
-            * extra_gain;
-        [sample[0] * scale, sample[1] * scale]
+        true
+    }
+
+    #[inline]
+    #[allow(clippy::too_many_arguments)]
+    fn render_fading_voice_chunk(
+        prepared: &PreparedWavetableInstrumentRuntime,
+        fading: &mut FadingVoice,
+        tables: &DirectTables<'_>,
+        slice: TableSampleSlice,
+        morphing: bool,
+        midi_gain: f64,
+        acc: &mut [[f64; 2]],
+    ) -> bool {
+        let vel_scale = f64::from(fading.voice.velocity) / 127.0;
+        let master_gain = prepared.master_gain;
+        let mode = prepared.interpolation;
+        let release_frames = prepared.release_frames;
+        let fade_len = prepared.steal_fade_frames;
+        let step = fading.voice.effective_step;
+        let phase_scale = slice.phase_scale;
+        let mask = slice.mask;
+
+        for dst in acc.iter_mut() {
+            let elapsed = fading.voice.age.saturating_sub(fading.fade_start_age);
+            if elapsed < fade_len {
+                let env = Self::envelope_level_for(prepared, &fading.voice);
+                if env > 0.0 {
+                    let declick = 1.0 - (elapsed as f64 / fade_len as f64);
+                    let scaled = (fading.voice.phase as f64) * phase_scale;
+                    let floor = scaled.floor();
+                    let idx = (floor as usize) & mask;
+                    let frac = scaled - floor;
+                    let sample = tables.sample(slice, idx, frac, mode, morphing);
+                    let extra_gain = fading.frozen_occurrence_gain * declick;
+                    let scale = env * vel_scale * master_gain * midi_gain * extra_gain;
+                    dst[0] += sample[0] * scale;
+                    dst[1] += sample[1] * scale;
+                }
+            }
+            fading.voice.age = fading.voice.age.saturating_add(1);
+            fading.voice.phase = fading.voice.phase.wrapping_add(step);
+            if fading
+                .voice
+                .gate_age
+                .is_some_and(|gate| fading.voice.age.saturating_sub(gate) >= release_frames)
+                || fading.voice.age.saturating_sub(fading.fade_start_age) >= fade_len
+            {
+                return false;
+            }
+        }
+        true
     }
 
     fn render_block(
@@ -1078,6 +1344,10 @@ impl WavetableInstrumentRuntime {
             frames.fill([0.0; 2]);
             return;
         };
+        if events.is_empty() && self.is_quiescent() {
+            frames.fill([0.0; 2]);
+            return;
+        }
         let layout = self.prepared.source.layout();
         let frame_size = layout.frame_size();
         let (table_a, table_b, morph) =
@@ -1088,23 +1358,33 @@ impl WavetableInstrumentRuntime {
             morph,
             frame_size,
             mask: frame_size - 1,
+            phase_scale: (frame_size as f64) / TWO_POW_64,
         };
+        let morphing = slice.base_a != slice.base_b && slice.morph != 0.0;
+        let tables = DirectTables::from_pcm(view.pcm, slice);
         let voice_limit = self.prepared.voice_limit;
-        let fade_len = self.prepared.steal_fade_frames;
+        let total_frames = frames.len();
         let mut cursor = 0_usize;
+        let mut span_start = 0_usize;
+        let mut acc = [[0.0_f64; 2]; RENDER_CHUNK_FRAMES];
 
-        for (frame_offset, out_slot) in frames.iter_mut().enumerate() {
+        while span_start < total_frames {
             while let Some(&event) = events.get(cursor)
-                && event.frame_offset() == frame_offset
+                && event.frame_offset() == span_start
             {
                 let mut active = self.active;
                 let mut fading = self.fading;
                 let mut midi = self.midi;
-                let gain_lookup =
-                    |occ_id: u64| Self::occurrence_gain_at(gains, occ_id, frame_offset);
-                if self
-                    .apply_event(&mut active, &mut fading, &mut midi, event, &gain_lookup)
-                    .is_ok()
+                let gain_lookup = |occ_id: u64| Self::occurrence_gain_at(gains, occ_id, span_start);
+                if Self::apply_event(
+                    &self.prepared,
+                    &mut active,
+                    &mut fading,
+                    &mut midi,
+                    event,
+                    &gain_lookup,
+                )
+                .is_ok()
                 {
                     self.active = active;
                     self.fading = fading;
@@ -1113,48 +1393,94 @@ impl WavetableInstrumentRuntime {
                 cursor += 1;
             }
 
-            let mut sum = [0.0_f64; 2];
-            for voice in self.active[..voice_limit].iter().flatten() {
-                let occ_gain = Self::occurrence_gain_at(gains, voice.occurrence_id, frame_offset);
-                let s = self.sample_voice(voice, occ_gain, view, slice);
-                sum[0] += s[0];
-                sum[1] += s[1];
+            let span_end = events
+                .get(cursor)
+                .map_or(total_frames, |event| event.frame_offset().min(total_frames));
+            if span_end <= span_start {
+                continue;
             }
-            for fading_voice in self.fading.iter().flatten() {
-                let elapsed = fading_voice
-                    .voice
-                    .age
-                    .saturating_sub(fading_voice.fade_start_age);
-                if elapsed < fade_len {
-                    let declick = 1.0 - (elapsed as f64 / fade_len as f64);
-                    let s = self.sample_voice(
-                        &fading_voice.voice,
-                        fading_voice.frozen_occurrence_gain * declick,
-                        view,
-                        slice,
-                    );
-                    sum[0] += s[0];
-                    sum[1] += s[1];
+
+            let mut active_indices = [0_usize; MAX_WAVETABLE_VOICES];
+            let mut active_len = 0_usize;
+            for (idx, entry) in self.active[..voice_limit].iter().enumerate() {
+                if entry.is_some() {
+                    active_indices[active_len] = idx;
+                    active_len += 1;
                 }
             }
-            *out_slot = [
-                if sum[0].is_finite() {
-                    sum[0] as f32
-                } else {
-                    0.0
-                },
-                if sum[1].is_finite() {
-                    sum[1] as f32
-                } else {
-                    0.0
-                },
-            ];
-            let mut active = self.active;
-            let mut fading = self.fading;
-            let midi = self.midi;
-            self.advance_pools(&mut active, &mut fading, &midi, 1);
-            self.active = active;
-            self.fading = fading;
+            let mut fading_indices = [0_usize; MAX_WAVETABLE_VOICES];
+            let mut fading_len = 0_usize;
+            for (idx, entry) in self.fading.iter().enumerate() {
+                if entry.is_some() {
+                    fading_indices[fading_len] = idx;
+                    fading_len += 1;
+                }
+            }
+            if active_len == 0 && fading_len == 0 {
+                frames[span_start..span_end].fill([0.0; 2]);
+                span_start = span_end;
+                continue;
+            }
+
+            let mut gain_indices = [None; MAX_WAVETABLE_VOICES];
+            if !gains.is_empty() {
+                for k in 0..active_len {
+                    if let Some(voice) = &self.active[active_indices[k]] {
+                        gain_indices[k] = gains
+                            .binary_search_by_key(&voice.occurrence_id, |g| g.occurrence_id())
+                            .ok();
+                    }
+                }
+            }
+
+            let prepared = &self.prepared;
+            let midi_gain = self.midi.gain_multiplier();
+            let mut chunk_start = span_start;
+            while chunk_start < span_end {
+                let chunk_len = (span_end - chunk_start).min(RENDER_CHUNK_FRAMES);
+                let chunk_acc = &mut acc[..chunk_len];
+                chunk_acc.fill([0.0; 2]);
+
+                for k in 0..active_len {
+                    let slot_idx = active_indices[k];
+                    if let Some(mut voice) = self.active[slot_idx] {
+                        let gain_entry = gain_indices[k].map(|gi| &gains[gi]);
+                        let alive = Self::render_active_voice_chunk(
+                            prepared,
+                            &mut voice,
+                            &tables,
+                            slice,
+                            morphing,
+                            midi_gain,
+                            gain_entry,
+                            chunk_start,
+                            chunk_acc,
+                        );
+                        self.active[slot_idx] = if alive { Some(voice) } else { None };
+                    }
+                }
+                for &slot_idx in &fading_indices[..fading_len] {
+                    if let Some(mut fv) = self.fading[slot_idx] {
+                        let alive = Self::render_fading_voice_chunk(
+                            prepared, &mut fv, &tables, slice, morphing, midi_gain, chunk_acc,
+                        );
+                        self.fading[slot_idx] = if alive { Some(fv) } else { None };
+                    }
+                }
+
+                for (out_slot, &[l, r]) in frames[chunk_start..chunk_start + chunk_len]
+                    .iter_mut()
+                    .zip(chunk_acc.iter())
+                {
+                    *out_slot = [
+                        if l.is_finite() { l as f32 } else { 0.0 },
+                        if r.is_finite() { r as f32 } else { 0.0 },
+                    ];
+                }
+                chunk_start += chunk_len;
+            }
+
+            span_start = span_end;
         }
     }
 }
@@ -1231,7 +1557,7 @@ impl MutableInstrumentRuntime for WavetableInstrumentRuntime {
         if self.prepared.find_resource(resources).is_none() {
             return Err(NativeInstrumentRuntimeError::ResourceUnavailable);
         }
-        if events.is_empty() && self.is_quiescent() {
+        if events.is_empty() {
             return Ok(());
         }
         let mut active = self.active;
@@ -1244,11 +1570,28 @@ impl MutableInstrumentRuntime for WavetableInstrumentRuntime {
             if offset < cursor || offset >= frames {
                 return Err(NativeInstrumentRuntimeError::InvalidEventBatch);
             }
-            self.advance_pools(&mut active, &mut fading, &midi, (offset - cursor) as u64);
-            self.apply_event(&mut active, &mut fading, &mut midi, event, &unity)?;
+            Self::advance_pools(
+                &self.prepared,
+                &mut active,
+                &mut fading,
+                (offset - cursor) as u64,
+            );
+            Self::apply_event(
+                &self.prepared,
+                &mut active,
+                &mut fading,
+                &mut midi,
+                event,
+                &unity,
+            )?;
             cursor = offset;
         }
-        self.advance_pools(&mut active, &mut fading, &midi, (frames - cursor) as u64);
+        Self::advance_pools(
+            &self.prepared,
+            &mut active,
+            &mut fading,
+            (frames - cursor) as u64,
+        );
         Ok(())
     }
 

@@ -536,3 +536,92 @@ fn same_note_overlap_voice_capacity_envelope_quiescence_and_retarget() {
     next_pair.reset();
     assert!(next_pair.committed_is_quiescent());
 }
+
+#[test]
+fn span_rendering_release_and_retarget_are_bit_exact_across_block_partitions() {
+    let rate = 48_000_u32;
+    let tuning = TuningTable::default();
+    let mut state = SUBTRACTIVE_DEFINITION.default_state().unwrap();
+    state = patch(&state, parameter::ATTACK, ParameterValue::Float(0.002));
+    state = patch(&state, parameter::DECAY, ParameterValue::Float(0.005));
+    state = patch(&state, parameter::RELEASE, ParameterValue::Float(0.004));
+
+    let events = vec![
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 7,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 110,
+        },
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 31,
+            occurrence_id: 2,
+            pitch: 64,
+            velocity: 90,
+        },
+        NativeInstrumentEvent::PitchBend {
+            frame_offset: 70,
+            value: -2048,
+        },
+        NativeInstrumentEvent::NoteOff {
+            frame_offset: 100,
+            occurrence_id: 1,
+        },
+        NativeInstrumentEvent::NoteOff {
+            frame_offset: 140,
+            occurrence_id: 2,
+        },
+    ];
+
+    let total = 384_usize;
+    let mut pair_whole = prepare_pair(&state, rate, &tuning);
+    let mut whole = vec![[0.0_f32; 2]; total];
+    run_block(&mut pair_whole, &events, &mut whole).unwrap();
+
+    let mut pair_part = prepare_pair(&state, rate, &tuning);
+    let mut parted = vec![[0.0_f32; 2]; total];
+    let splits = [0_usize, 19, 70, 111, 200, 300, total];
+    for w in splits.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let sub_events: Vec<_> = events
+            .iter()
+            .filter(|e| (a..b).contains(&e.frame_offset()))
+            .map(|e| match *e {
+                NativeInstrumentEvent::NoteOn {
+                    frame_offset,
+                    occurrence_id,
+                    pitch,
+                    velocity,
+                } => NativeInstrumentEvent::NoteOn {
+                    frame_offset: frame_offset - a,
+                    occurrence_id,
+                    pitch,
+                    velocity,
+                },
+                NativeInstrumentEvent::NoteOff {
+                    frame_offset,
+                    occurrence_id,
+                } => NativeInstrumentEvent::NoteOff {
+                    frame_offset: frame_offset - a,
+                    occurrence_id,
+                },
+                NativeInstrumentEvent::PitchBend {
+                    frame_offset,
+                    value,
+                } => NativeInstrumentEvent::PitchBend {
+                    frame_offset: frame_offset - a,
+                    value,
+                },
+                other => other,
+            })
+            .collect();
+        run_block(&mut pair_part, &sub_events, &mut parted[a..b]).unwrap();
+    }
+
+    assert_eq!(
+        whole, parted,
+        "subtractive partitioned render must be bit-exact"
+    );
+    assert!(pair_whole.committed_is_quiescent());
+    assert!(pair_part.committed_is_quiescent());
+}
