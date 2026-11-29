@@ -685,11 +685,18 @@ impl ForeignArrangement {
                 && (cut.playing || generator.committed.has_any_held_notes())
             {
                 let ledger = &generator.committed;
+                let route_ok = if ledger.has_held_notes() {
+                    ledger.route == Some(RouteOwner::Arrangement)
+                } else {
+                    matches!(
+                        ledger.route,
+                        Some(RouteOwner::Arrangement | RouteOwner::Silence) | None
+                    )
+                };
                 if held_removal == Some(generator.track)
                     && displaced_index.is_none()
                     && !held_edit_needs_cut
-                    && ledger.route == Some(RouteOwner::Arrangement)
-                    && ledger.has_held_notes()
+                    && route_ok
                     && !ledger.live.held()
                     && !ledger.hardware.held()
                     && let Some(binding) = generator.processor.binding()

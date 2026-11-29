@@ -76,6 +76,16 @@ impl ClaimedAudioCandidateRuntime {
                 .drain_applied_session_route_transitions(visit)
         })
     }
+    /// Displaced VST3 instrument binding recorded by an approved cut or paused
+    /// fenced edit so control can release its gates before worker retirement.
+    pub fn retired_foreign_instrument(
+        &self,
+    ) -> Option<hex_lattice_contract::ForeignProcessorBinding> {
+        self.inner
+            .runtime
+            .as_ref()
+            .and_then(|runtime| runtime.playback.retired_foreign_instrument())
+    }
     /// Classify this insert under the same continuity law at preview and commit.
     pub fn require_continuous_device_insert(&mut self) -> bool {
         let Some(runtime) = self.device_insert_runtime() else {

@@ -197,7 +197,7 @@ impl SessionPlayback {
         let restart_floor = if let Some((frame, _)) = cursor {
             self.interactive_floor_for(frame, crate::NoteChase::On)?
         } else if preserve_restart_clock {
-            if confirmed_insert {
+            if confirmed_insert || keep_foreign_gates {
                 previous.interactive_onset_floor
             } else {
                 self.interactive_floor_for(previous.arrangement_frame, crate::NoteChase::On)?

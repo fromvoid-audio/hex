@@ -255,6 +255,28 @@ impl Bank {
         self.slots.iter().any(|s| s.phase == Phase::Failed)
     }
 
+    /// Mark an accepted VST3 instrument displaced by an approved cut or paused
+    /// fenced edit so control releases its held gates before retiring the worker.
+    pub(super) fn retire_displaced_instrument_on_control(
+        &mut self,
+        binding: Binding,
+        references: &References,
+    ) {
+        if let Some(index) = self.index(binding)
+            && references.contains(index)
+        {
+            let slot = &mut self.slots[index];
+            if slot.phase == Phase::Accepted
+                && slot
+                    .processor
+                    .is_some_and(|processor| processor.is_instrument_profile())
+            {
+                slot.release_instrument_gates = true;
+                slot.retiring = true;
+            }
+        }
+    }
+
     pub(super) fn occupied(&self) -> bool {
         self.slots.iter().any(|s| s.phase != Phase::Vacant)
     }

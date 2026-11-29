@@ -738,7 +738,21 @@ impl SessionPlayback {
         // when the timing map and loop are unchanged.
         let running_restart =
             relocate && previous.playing && mapped_main_clock && same_periodic_timing;
-        let preserve_restart_clock = running_restart || (relocate && confirmed_insert);
+        // A paused fenced device edit whose compensation layout relocates can
+        // keep the exact paused cursor and surviving foreign instrument gates
+        // when timing and loop scope are unchanged.
+        let paused_preserved_foreign_edit = relocate
+            && !previous.playing
+            && self.require_continuous_insert
+            && foreign_handoff.requires_clock_continuity
+            && !force_restart
+            && source_transfer.is_none()
+            && mapped_main_clock
+            && same_base_timing
+            && same_periodic_timing
+            && old_loop_region == new_loop_region;
+        let preserve_restart_clock =
+            running_restart || (relocate && confirmed_insert) || paused_preserved_foreign_edit;
         // A confirmed device insert cut rebuilds local delay history at the
         // unchanged performance/arrangement cursor without altering any
         // surviving instrument's generator clock (`input_arrival_frames == 0`).
@@ -751,6 +765,7 @@ impl SessionPlayback {
             && !force_restart
             && source_transfer.is_none()
             && (confirmed_insert
+                || paused_preserved_foreign_edit
                 || running_restart
                     && self
                         .revision
@@ -803,30 +818,32 @@ impl SessionPlayback {
         }
         // A paused cursor keeps its Arrangement beat across an edited base
         // tempo map, like the running handoff below (Pulse #4118).
-        let paused_cursor = if relocate && !previous.playing && !confirmed_insert {
-            Some(
-                if self
-                    .revision
-                    .session()
-                    .timing()
-                    .same_map(previous.revision.session().timing())
-                {
-                    previous.arrangement_frame
-                } else {
-                    candidate_arrangement_cut(
-                        previous,
-                        &base_timing_for(
-                            self.revision.session(),
-                            self.periodic_tempo_at(previous.arrangement_frame),
-                        ),
-                        self.loop_region(),
-                    )?
-                    .0
-                },
-            )
-        } else {
-            None
-        };
+        let paused_cursor =
+            if relocate && !previous.playing && !confirmed_insert && !paused_preserved_foreign_edit
+            {
+                Some(
+                    if self
+                        .revision
+                        .session()
+                        .timing()
+                        .same_map(previous.revision.session().timing())
+                    {
+                        previous.arrangement_frame
+                    } else {
+                        candidate_arrangement_cut(
+                            previous,
+                            &base_timing_for(
+                                self.revision.session(),
+                                self.periodic_tempo_at(previous.arrangement_frame),
+                            ),
+                            self.loop_region(),
+                        )?
+                        .0
+                    },
+                )
+            } else {
+                None
+            };
         // A changed timing map or loop relocates a fresh audio epoch to the
         // musically equivalent frame as a Play-from.
         let running_relocate = relocate && previous.playing && !running_restart;
