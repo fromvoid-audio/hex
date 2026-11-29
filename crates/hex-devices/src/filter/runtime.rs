@@ -20,6 +20,118 @@ use std::{
 const MAX_TAIL_SECONDS: u32 = 6;
 /// Fixed inline comb delay line capacity per channel (zero heap allocation).
 pub(super) const MAX_COMB_DELAY: usize = 512;
+const MAX_COMB_MASK: usize = MAX_COMB_DELAY - 1;
+
+#[inline(always)]
+fn wrap_unit_nonneg(x: f64) -> f64 {
+    if x < 1.0 {
+        x
+    } else if x < 2.0 {
+        x - 1.0
+    } else {
+        x - x.floor()
+    }
+}
+
+#[inline(always)]
+fn wrap_unit_signed(x: f64) -> f64 {
+    if x >= 0.0 {
+        wrap_unit_nonneg(x)
+    } else if x >= -1.0 {
+        x + 1.0
+    } else {
+        x.rem_euclid(1.0)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct StaticModeCache {
+    base_cutoff: f64,
+    morph_norm: f64,
+    pi_over_sr: f64,
+    max_freq: f64,
+    lp_g: f64,
+    lp_k: f64,
+    comb_feedback: f64,
+    comb_polarity: f64,
+    comb_static_delay: f64,
+    resample_static_step: f64,
+    vowel_g: [f64; 3],
+    vowel_k: f64,
+}
+
+impl StaticModeCache {
+    #[inline]
+    fn from_settings(settings: &Settings, sample_rate: f64, mode: u32) -> Self {
+        let base_cutoff = settings.float(CUTOFF);
+        let res_norm = settings.float(RESONANCE) * 0.01;
+        let morph_norm = settings.float(MORPH) * 0.01;
+        let pi_over_sr = PI / sample_rate;
+        let max_freq = 0.45 * sample_rate;
+        let clamped_base = base_cutoff.clamp(20.0, max_freq);
+        let lp_g = if mode == 6 {
+            let lp_cutoff = (clamped_base * (1.25 + 2.75 * morph_norm)).clamp(20.0, max_freq);
+            (lp_cutoff * pi_over_sr).tan()
+        } else {
+            0.0
+        };
+        let lp_k = 1.0 / (0.707 + 2.5 * res_norm);
+        let comb_feedback = (0.15 + 0.78 * res_norm).min(0.93);
+        let comb_polarity = if morph_norm < 0.5 { 1.0 } else { -1.0 };
+        let comb_static_delay =
+            (sample_rate / clamped_base.max(96.0)).clamp(2.0, (MAX_COMB_DELAY - 2) as f64);
+        let resample_static_step = (clamped_base / sample_rate).clamp(0.0005, 1.0);
+        let vowel_g = if mode == 9 {
+            let formants = vowel_formants_hz(morph_norm, clamped_base);
+            [
+                (formants[0].clamp(40.0, max_freq) * pi_over_sr).tan(),
+                (formants[1].clamp(40.0, max_freq) * pi_over_sr).tan(),
+                (formants[2].clamp(40.0, max_freq) * pi_over_sr).tan(),
+            ]
+        } else {
+            [0.0; 3]
+        };
+        let vowel_k = 1.0 / (3.0 + 10.0 * res_norm);
+        Self {
+            base_cutoff,
+            morph_norm,
+            pi_over_sr,
+            max_freq,
+            lp_g,
+            lp_k,
+            comb_feedback,
+            comb_polarity,
+            comb_static_delay,
+            resample_static_step,
+            vowel_g,
+            vowel_k,
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum ModeKind {
+    Svf,
+    NotchLp,
+    Comb,
+    Resample,
+    Vowel,
+    Bypass,
+}
+
+impl ModeKind {
+    #[inline]
+    const fn from_mode(mode: u32) -> Self {
+        match mode {
+            0..=5 => Self::Svf,
+            6 => Self::NotchLp,
+            7 => Self::Comb,
+            8 => Self::Resample,
+            9 => Self::Vowel,
+            _ => Self::Bypass,
+        }
+    }
+}
 /// Explicit fallback tempo (120 BPM) when `NativeInstrumentClock` is unavailable.
 const DEFAULT_BPM: f64 = 120.0;
 
@@ -424,11 +536,13 @@ impl FilterRuntime {
                 self.ramp = rate.div_ceil(200);
             }
         }
-        self.drive_lin = 10.0_f64.powf(settings.float(DRIVE) / 20.0);
+        if settings.0[DRIVE] != previous.0[DRIVE] {
+            self.drive_lin = 10.0_f64.powf(settings.float(DRIVE) / 20.0);
+        }
         self.phase_step = settings.float(LFO_RATE) / sample_rate;
-        self.phase_offset = settings.float(LFO_PHASE) / 360.0;
-        self.lfo_global_offset = settings.float(LFO_OFFSET) / 360.0;
-        self.lfo_spin_ratio = settings.float(LFO_SPIN) / 100.0;
+        self.phase_offset = settings.float(LFO_PHASE) * (1.0 / 360.0);
+        self.lfo_global_offset = settings.float(LFO_OFFSET) * (1.0 / 360.0);
+        self.lfo_spin_ratio = settings.float(LFO_SPIN) * 0.01;
         self.lfo_depth = settings.float(LFO_AMOUNT);
         self.envelope_depth = settings.float(ENV_AMOUNT);
         self.env_hold_frames =
@@ -440,6 +554,62 @@ impl FilterRuntime {
         if settings.0[ENV_RELEASE] != self.env_release_bits {
             self.env_release_coeff = envelope_pole(rate, settings.float(ENV_RELEASE))?;
             self.env_release_bits = settings.0[ENV_RELEASE];
+        }
+        Ok(())
+    }
+
+    #[inline]
+    fn retarget_single_slot(
+        &mut self,
+        slot_idx: usize,
+        settings: Settings,
+        sr_frame_mask: u8,
+    ) -> Result<(), DeviceContractError> {
+        let rate = self.base.rate;
+        let sample_rate = f64::from(rate);
+        match slot_idx {
+            CUTOFF | RESONANCE | MORPH | MIX => {
+                let immediate_frame = match slot_idx {
+                    CUTOFF => (sr_frame_mask & 1) != 0,
+                    RESONANCE => (sr_frame_mask & 2) != 0,
+                    MORPH => (sr_frame_mask & 4) != 0,
+                    MIX => (sr_frame_mask & 8) != 0,
+                    _ => false,
+                };
+                let next_frame = build_frame(settings, rate)?;
+                if immediate_frame {
+                    self.frame = next_frame;
+                    self.target_frame = next_frame;
+                    self.ramp = 0;
+                } else if next_frame != self.target_frame {
+                    self.target_frame = next_frame;
+                    self.ramp = rate.div_ceil(200);
+                }
+            }
+            DRIVE => self.drive_lin = 10.0_f64.powf(settings.float(DRIVE) / 20.0),
+            LFO_RATE => self.phase_step = settings.float(LFO_RATE) / sample_rate,
+            LFO_PHASE => self.phase_offset = settings.float(LFO_PHASE) * (1.0 / 360.0),
+            LFO_OFFSET => self.lfo_global_offset = settings.float(LFO_OFFSET) * (1.0 / 360.0),
+            LFO_SPIN => self.lfo_spin_ratio = settings.float(LFO_SPIN) * 0.01,
+            LFO_AMOUNT => self.lfo_depth = settings.float(LFO_AMOUNT),
+            ENV_AMOUNT => self.envelope_depth = settings.float(ENV_AMOUNT),
+            ENV_HOLD => {
+                self.env_hold_frames =
+                    ((settings.float(ENV_HOLD) * 0.001 * sample_rate).round() as u32).min(rate);
+            }
+            ENV_ATTACK => {
+                if settings.0[ENV_ATTACK] != self.env_attack_bits {
+                    self.env_attack_coeff = envelope_pole(rate, settings.float(ENV_ATTACK))?;
+                    self.env_attack_bits = settings.0[ENV_ATTACK];
+                }
+            }
+            ENV_RELEASE => {
+                if settings.0[ENV_RELEASE] != self.env_release_bits {
+                    self.env_release_coeff = envelope_pole(rate, settings.float(ENV_RELEASE))?;
+                    self.env_release_bits = settings.0[ENV_RELEASE];
+                }
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -474,27 +644,24 @@ impl FilterRuntime {
         hz / f64::from(self.base.rate)
     }
 
+    #[inline(always)]
     fn advance_lfo_phases(&mut self, step_l: f64) {
-        let step_r = if self.base.lfo_spin_mode {
-            step_l * (1.0 + self.lfo_spin_ratio)
-        } else {
-            step_l
-        };
         let next_l = self.phase_l + step_l;
         if next_l >= 1.0 {
             self.sh_value[0] = next_xorshift64(&mut self.sh_rng[0]);
         }
-        self.phase_l = next_l.fract();
+        self.phase_l = wrap_unit_nonneg(next_l);
 
         if self.base.lfo_spin_mode {
+            let step_r = step_l * (1.0 + self.lfo_spin_ratio);
             let next_r = self.phase_r + step_r;
             if next_r >= 1.0 {
                 self.sh_value[1] = next_xorshift64(&mut self.sh_rng[1]);
             }
-            self.phase_r = next_r.fract();
+            self.phase_r = wrap_unit_nonneg(next_r);
         } else {
-            let prev_r = (self.phase_l - step_l + self.phase_offset).rem_euclid(1.0);
-            let cur_r = (self.phase_l + self.phase_offset).fract();
+            let prev_r = wrap_unit_signed(self.phase_l - step_l + self.phase_offset);
+            let cur_r = wrap_unit_nonneg(self.phase_l + self.phase_offset);
             if cur_r < prev_r {
                 self.sh_value[1] = next_xorshift64(&mut self.sh_rng[1]);
             }
@@ -502,11 +669,40 @@ impl FilterRuntime {
         }
     }
 
-    fn process_frame(
+    #[inline(always)]
+    fn eval_stereo_mod_oct(&mut self, envelope: f64) -> [f64; 2] {
+        let (lfo0, lfo1) = if self.lfo_depth == 0.0 {
+            (0.0, 0.0)
+        } else if self.base.is_sample_and_hold {
+            (
+                self.sh_value[0] * self.lfo_depth,
+                self.sh_value[1] * self.lfo_depth,
+            )
+        } else if let Some(osc) = self.base.oscillator {
+            let w0 = osc.lfo(self.phase_l);
+            let l0 = (2.0 * w0 - 1.0) * self.lfo_depth;
+            let l1 = if self.phase_r == self.phase_l {
+                l0
+            } else {
+                (2.0 * osc.lfo(self.phase_r) - 1.0) * self.lfo_depth
+            };
+            (l0, l1)
+        } else {
+            (0.0, 0.0)
+        };
+        [
+            self.modulation[0].advance_toward(envelope + lfo0),
+            self.modulation[1].advance_toward(envelope + lfo1),
+        ]
+    }
+
+    #[inline(always)]
+    fn process_frame_with_cache<const MODE_KIND: u8, const BYPASSED: bool>(
         &mut self,
         frame: &mut StereoFrame,
         clock: Option<&dyn NativeInstrumentClock>,
         offset: usize,
+        cache: &StaticModeCache,
     ) {
         if self.ramp != 0 {
             self.frame = self
@@ -515,20 +711,27 @@ impl FilterRuntime {
             self.ramp -= 1;
         }
         let step_l = self.lfo_step_for_clock(clock, offset);
-        let input = frame.map(|sample| if sample.is_finite() { sample } else { 0.0 });
+        let input = [
+            if frame[0].is_finite() { frame[0] } else { 0.0 },
+            if frame[1].is_finite() { frame[1] } else { 0.0 },
+        ];
         let limit = max_tail_frames_u32(self.base.rate);
         let silent_input = input == [0.0; 2];
         if silent_input {
             if self.silent_frames >= limit {
                 self.advance_lfo_phases(step_l);
-                *frame = [0.0; 2];
+                if !BYPASSED {
+                    *frame = [0.0; 2];
+                }
                 return;
             }
             self.silent_frames = self.silent_frames.saturating_add(1).min(limit);
             if self.silent_frames == limit {
                 self.clear_history();
                 self.advance_lfo_phases(step_l);
-                *frame = [0.0; 2];
+                if !BYPASSED {
+                    *frame = [0.0; 2];
+                }
                 return;
             }
         } else {
@@ -557,131 +760,372 @@ impl FilterRuntime {
             1.0
         };
 
-        let effective_settings = self.controls.effective();
-        let base_cutoff = effective_settings.float(CUTOFF);
-        let res_norm = effective_settings.float(RESONANCE) / 100.0;
-        let morph_norm = effective_settings.float(MORPH) / 100.0;
         let mix_norm = self.frame.wet();
+        let dry_mix = 1.0 - mix_norm;
         let sample_rate = f64::from(self.base.rate);
+        let mod_oct = self.eval_stereo_mod_oct(envelope);
+        let dry0 = f64::from(input[0]);
+        let dry1 = f64::from(input[1]);
+        let driven0 = apply_circuit_drive(dry0, self.base.circuit, self.drive_lin);
+        let driven1 = apply_circuit_drive(dry1, self.base.circuit, self.drive_lin);
 
-        for (channel, sample) in frame.iter_mut().enumerate() {
-            let lfo = if self.lfo_depth == 0.0 {
-                0.0
-            } else if self.base.is_sample_and_hold {
-                self.sh_value[channel] * self.lfo_depth
+        let modulated_cutoff = |m: f64| -> f64 {
+            let scaled = if m == 0.0 {
+                cache.base_cutoff
             } else {
-                let phase = if channel == 0 {
-                    self.phase_l
-                } else {
-                    self.phase_r
-                };
-                let wave = self.base.oscillator.map_or(0.5, |osc| osc.lfo(phase));
-                (2.0 * wave - 1.0) * self.lfo_depth
+                cache.base_cutoff * (m * std::f64::consts::LN_2).exp()
             };
-            let mod_oct = self.modulation[channel].advance_toward(envelope + lfo);
-            let dry = f64::from(input[channel]);
-            let driven = apply_circuit_drive(dry, self.base.circuit, self.drive_lin);
-            let modulated_cutoff = || {
-                let scaled = if mod_oct == 0.0 {
-                    base_cutoff
-                } else {
-                    base_cutoff * 2.0_f64.powf(mod_oct)
-                };
-                scaled.clamp(20.0, 0.45 * sample_rate)
-            };
+            scaled.clamp(20.0, cache.max_freq)
+        };
 
-            let processed = match self.base.mode {
-                // Modes 0..=5: TPT SVF core (LP, HP, BP, Notch, Morph, DJ)
-                0..=5 => {
-                    let coefficients = if mod_oct.abs() > 1e-6 {
-                        self.frame.with_cutoff_offset(mod_oct, self.base.rate)
+        let (proc0, proc1) = match MODE_KIND {
+            // 0: Modes 0..=5 (TPT SVF core: LP, HP, BP, Notch, Morph, DJ)
+            0 => {
+                let c0 = if mod_oct[0].abs() > 1e-6 {
+                    self.frame
+                        .with_cutoff_offset(mod_oct[0], self.base.rate)
+                        .with_full_wet()
+                } else {
+                    self.modulation[0].reset(0.0);
+                    self.frame.with_full_wet()
+                };
+                let c1 = if mod_oct[1].abs() > 1e-6 {
+                    if mod_oct[1] == mod_oct[0] {
+                        c0
                     } else {
-                        self.modulation[channel].reset(0.0);
                         self.frame
-                    };
-                    let wet_only = self.lane[channel].process(driven, coefficients.with_full_wet());
-                    dry * (1.0 - mix_norm) + wet_only * mix_norm
-                }
-                // Mode 6: Notch + Low-Pass dual stage
-                6 => {
-                    let coefficients = if mod_oct.abs() > 1e-6 {
-                        self.frame.with_cutoff_offset(mod_oct, self.base.rate)
+                            .with_cutoff_offset(mod_oct[1], self.base.rate)
+                            .with_full_wet()
+                    }
+                } else {
+                    self.modulation[1].reset(0.0);
+                    self.frame.with_full_wet()
+                };
+                let w0 = self.lane[0].process(driven0, c0);
+                let w1 = self.lane[1].process(driven1, c1);
+                (
+                    dry0 * dry_mix + w0 * mix_norm,
+                    dry1 * dry_mix + w1 * mix_norm,
+                )
+            }
+            // 1: Mode 6 (Notch + Low-Pass dual stage)
+            1 => {
+                let c0 = if mod_oct[0].abs() > 1e-6 {
+                    self.frame
+                        .with_cutoff_offset(mod_oct[0], self.base.rate)
+                        .with_full_wet()
+                } else {
+                    self.modulation[0].reset(0.0);
+                    self.frame.with_full_wet()
+                };
+                let c1 = if mod_oct[1].abs() > 1e-6 {
+                    if mod_oct[1] == mod_oct[0] {
+                        c0
                     } else {
-                        self.modulation[channel].reset(0.0);
                         self.frame
-                    };
-                    let notched = self.lane[channel].process(driven, coefficients.with_full_wet());
-                    let lp_cutoff = (modulated_cutoff() * (1.25 + 2.75 * morph_norm))
-                        .clamp(20.0, 0.45 * sample_rate);
-                    let lp_g = (PI * lp_cutoff / sample_rate).tan();
-                    let lp_out = self.secondary_lp[channel]
-                        .process_outputs(notched, lp_g, 1.0 / (0.707 + 2.5 * res_norm))
-                        .low;
-                    dry * (1.0 - mix_norm) + lp_out * mix_norm
-                }
-                // Mode 7: Inline feedback Comb filter (zero allocation)
-                7 => {
-                    let delay_f = (sample_rate / modulated_cutoff().max(96.0))
-                        .clamp(2.0, (MAX_COMB_DELAY - 2) as f64);
-                    let d0 = delay_f.floor() as usize;
-                    let frac = delay_f - d0 as f64;
-                    let idx0 = (self.comb_write + MAX_COMB_DELAY - d0) % MAX_COMB_DELAY;
-                    let idx1 = (idx0 + MAX_COMB_DELAY - 1) % MAX_COMB_DELAY;
-                    let delayed = f64::from(self.comb_buf[channel][idx0]) * (1.0 - frac)
-                        + f64::from(self.comb_buf[channel][idx1]) * frac;
-                    let feedback = (0.15 + 0.78 * res_norm).min(0.93);
-                    let polarity = if morph_norm < 0.5 { 1.0 } else { -1.0 };
-                    let y = flush_quiet(driven + polarity * feedback * delayed);
-                    self.comb_buf[channel][self.comb_write] =
-                        y.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32;
-                    dry * (1.0 - mix_norm) + y * mix_norm
-                }
-                // Mode 8: Resampling zero-order-hold clocked at cutoff Hz
-                8 => {
-                    let step = (modulated_cutoff() / sample_rate).clamp(0.0005, 1.0);
-                    self.resample_phase[channel] += step;
-                    if self.resample_phase[channel] >= 1.0 {
-                        self.resample_phase[channel] -= self.resample_phase[channel].floor();
-                        self.resample_hold[channel] = driven;
+                            .with_cutoff_offset(mod_oct[1], self.base.rate)
+                            .with_full_wet()
                     }
-                    let wet_out = self.resample_hold[channel];
-                    dry * (1.0 - mix_norm) + wet_out * mix_norm
-                }
-                // Mode 9: Vowel 3-formant parallel SVF resonator bank
-                9 => {
-                    let formants = vowel_formants_hz(morph_norm, modulated_cutoff());
-                    let q = 3.0 + 10.0 * res_norm;
-                    let k = 1.0 / q;
-                    let gains = [1.0, 0.75, 0.5];
-                    let mut sum = 0.0;
-                    for (band_idx, &hz) in formants.iter().enumerate() {
-                        let clamped = hz.clamp(40.0, 0.45 * sample_rate);
-                        let g = (PI * clamped / sample_rate).tan();
-                        let bp = self.vowel_banks[channel][band_idx]
-                            .process_outputs(driven, g, k)
-                            .band;
-                        sum += bp * gains[band_idx];
-                    }
-                    dry * (1.0 - mix_norm) + sum * mix_norm
-                }
-                _ => dry,
-            };
+                } else {
+                    self.modulation[1].reset(0.0);
+                    self.frame.with_full_wet()
+                };
+                let notched0 = self.lane[0].process(driven0, c0);
+                let notched1 = self.lane[1].process(driven1, c1);
+                let lp_g0 = if mod_oct[0] == 0.0 {
+                    cache.lp_g
+                } else {
+                    let lp_cutoff = (modulated_cutoff(mod_oct[0])
+                        * (1.25 + 2.75 * cache.morph_norm))
+                        .clamp(20.0, cache.max_freq);
+                    (lp_cutoff * cache.pi_over_sr).tan()
+                };
+                let lp_g1 = if mod_oct[1] == mod_oct[0] {
+                    lp_g0
+                } else if mod_oct[1] == 0.0 {
+                    cache.lp_g
+                } else {
+                    let lp_cutoff = (modulated_cutoff(mod_oct[1])
+                        * (1.25 + 2.75 * cache.morph_norm))
+                        .clamp(20.0, cache.max_freq);
+                    (lp_cutoff * cache.pi_over_sr).tan()
+                };
+                let lp0 = self.secondary_lp[0]
+                    .process_outputs(notched0, lp_g0, cache.lp_k)
+                    .low;
+                let lp1 = self.secondary_lp[1]
+                    .process_outputs(notched1, lp_g1, cache.lp_k)
+                    .low;
+                (
+                    dry0 * dry_mix + lp0 * mix_norm,
+                    dry1 * dry_mix + lp1 * mix_norm,
+                )
+            }
+            // 2: Mode 7 (Inline feedback Comb filter)
+            2 => {
+                let d0_f = if mod_oct[0] == 0.0 {
+                    cache.comb_static_delay
+                } else {
+                    (sample_rate / modulated_cutoff(mod_oct[0]).max(96.0))
+                        .clamp(2.0, (MAX_COMB_DELAY - 2) as f64)
+                };
+                let d1_f = if mod_oct[1] == mod_oct[0] {
+                    d0_f
+                } else if mod_oct[1] == 0.0 {
+                    cache.comb_static_delay
+                } else {
+                    (sample_rate / modulated_cutoff(mod_oct[1]).max(96.0))
+                        .clamp(2.0, (MAX_COMB_DELAY - 2) as f64)
+                };
+                let fb_pol = cache.comb_polarity * cache.comb_feedback;
+                let w = self.comb_write;
+                let d0 = d0_f as usize;
+                let frac0 = d0_f - d0 as f64;
+                let idx0_l = w.wrapping_sub(d0) & MAX_COMB_MASK;
+                let idx1_l = idx0_l.wrapping_sub(1) & MAX_COMB_MASK;
+                let del0 = f64::from(self.comb_buf[0][idx0_l]) * (1.0 - frac0)
+                    + f64::from(self.comb_buf[0][idx1_l]) * frac0;
+                let y0 = flush_quiet(driven0 + fb_pol * del0);
+                self.comb_buf[0][w] = y0.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32;
 
-            let output = processed * tail_gain;
-            *sample = output.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32;
+                let d1 = d1_f as usize;
+                let frac1 = d1_f - d1 as f64;
+                let idx0_r = w.wrapping_sub(d1) & MAX_COMB_MASK;
+                let idx1_r = idx0_r.wrapping_sub(1) & MAX_COMB_MASK;
+                let del1 = f64::from(self.comb_buf[1][idx0_r]) * (1.0 - frac1)
+                    + f64::from(self.comb_buf[1][idx1_r]) * frac1;
+                let y1 = flush_quiet(driven1 + fb_pol * del1);
+                self.comb_buf[1][w] = y1.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32;
+                (
+                    dry0 * dry_mix + y0 * mix_norm,
+                    dry1 * dry_mix + y1 * mix_norm,
+                )
+            }
+            // 3: Mode 8 (Resampling zero-order-hold)
+            3 => {
+                let s0 = if mod_oct[0] == 0.0 {
+                    cache.resample_static_step
+                } else {
+                    (modulated_cutoff(mod_oct[0]) / sample_rate).clamp(0.0005, 1.0)
+                };
+                let s1 = if mod_oct[1] == mod_oct[0] {
+                    s0
+                } else if mod_oct[1] == 0.0 {
+                    cache.resample_static_step
+                } else {
+                    (modulated_cutoff(mod_oct[1]) / sample_rate).clamp(0.0005, 1.0)
+                };
+                self.resample_phase[0] += s0;
+                if self.resample_phase[0] >= 1.0 {
+                    self.resample_phase[0] = wrap_unit_nonneg(self.resample_phase[0]);
+                    self.resample_hold[0] = driven0;
+                }
+                self.resample_phase[1] += s1;
+                if self.resample_phase[1] >= 1.0 {
+                    self.resample_phase[1] = wrap_unit_nonneg(self.resample_phase[1]);
+                    self.resample_hold[1] = driven1;
+                }
+                (
+                    dry0 * dry_mix + self.resample_hold[0] * mix_norm,
+                    dry1 * dry_mix + self.resample_hold[1] * mix_norm,
+                )
+            }
+            // 4: Mode 9 (Vowel 3-formant parallel SVF resonator bank)
+            4 => {
+                let compute_vowel_g = |m: f64| -> [f64; 3] {
+                    if m == 0.0 {
+                        cache.vowel_g
+                    } else {
+                        let formants = vowel_formants_hz(cache.morph_norm, modulated_cutoff(m));
+                        [
+                            (formants[0].clamp(40.0, cache.max_freq) * cache.pi_over_sr).tan(),
+                            (formants[1].clamp(40.0, cache.max_freq) * cache.pi_over_sr).tan(),
+                            (formants[2].clamp(40.0, cache.max_freq) * cache.pi_over_sr).tan(),
+                        ]
+                    }
+                };
+                let g0 = compute_vowel_g(mod_oct[0]);
+                let g1 = if mod_oct[1] == mod_oct[0] {
+                    g0
+                } else {
+                    compute_vowel_g(mod_oct[1])
+                };
+                let k = cache.vowel_k;
+                let s0 = self.vowel_banks[0][0]
+                    .process_outputs(driven0, g0[0], k)
+                    .band
+                    + self.vowel_banks[0][1]
+                        .process_outputs(driven0, g0[1], k)
+                        .band
+                        * 0.75
+                    + self.vowel_banks[0][2]
+                        .process_outputs(driven0, g0[2], k)
+                        .band
+                        * 0.5;
+                let s1 = self.vowel_banks[1][0]
+                    .process_outputs(driven1, g1[0], k)
+                    .band
+                    + self.vowel_banks[1][1]
+                        .process_outputs(driven1, g1[1], k)
+                        .band
+                        * 0.75
+                    + self.vowel_banks[1][2]
+                        .process_outputs(driven1, g1[2], k)
+                        .band
+                        * 0.5;
+                (
+                    dry0 * dry_mix + s0 * mix_norm,
+                    dry1 * dry_mix + s1 * mix_norm,
+                )
+            }
+            _ => (dry0, dry1),
+        };
+
+        let out0 = (proc0 * tail_gain).clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32;
+        let out1 = (proc1 * tail_gain).clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32;
+        if !BYPASSED {
+            *frame = [out0, out1];
         }
-        self.comb_write = (self.comb_write + 1) % MAX_COMB_DELAY;
+        self.comb_write = (self.comb_write + 1) & MAX_COMB_MASK;
 
         if silent_input
-            && self.base.mode != 7
+            && MODE_KIND != 2
             && self.lane.into_iter().all(SvfFilter::is_quiet)
-            && frame[0] == 0.0
-            && frame[1] == 0.0
+            && out0 == 0.0
+            && out1 == 0.0
         {
             self.clear_history();
             self.silent_frames = limit;
         }
         self.advance_lfo_phases(step_l);
+    }
+
+    #[inline]
+    fn dispatch_frame(
+        &mut self,
+        frame: &mut StereoFrame,
+        clock: Option<&dyn NativeInstrumentClock>,
+        offset: usize,
+        cache: &StaticModeCache,
+        bypassed: bool,
+    ) {
+        match (ModeKind::from_mode(self.base.mode), bypassed) {
+            (ModeKind::Svf, false) => {
+                self.process_frame_with_cache::<0, false>(frame, clock, offset, cache)
+            }
+            (ModeKind::NotchLp, false) => {
+                self.process_frame_with_cache::<1, false>(frame, clock, offset, cache)
+            }
+            (ModeKind::Comb, false) => {
+                self.process_frame_with_cache::<2, false>(frame, clock, offset, cache)
+            }
+            (ModeKind::Resample, false) => {
+                self.process_frame_with_cache::<3, false>(frame, clock, offset, cache)
+            }
+            (ModeKind::Vowel, false) => {
+                self.process_frame_with_cache::<4, false>(frame, clock, offset, cache)
+            }
+            (ModeKind::Bypass, false) => {
+                self.process_frame_with_cache::<5, false>(frame, clock, offset, cache)
+            }
+            (ModeKind::Svf, true) => {
+                self.process_frame_with_cache::<0, true>(frame, clock, offset, cache)
+            }
+            (ModeKind::NotchLp, true) => {
+                self.process_frame_with_cache::<1, true>(frame, clock, offset, cache)
+            }
+            (ModeKind::Comb, true) => {
+                self.process_frame_with_cache::<2, true>(frame, clock, offset, cache)
+            }
+            (ModeKind::Resample, true) => {
+                self.process_frame_with_cache::<3, true>(frame, clock, offset, cache)
+            }
+            (ModeKind::Vowel, true) => {
+                self.process_frame_with_cache::<4, true>(frame, clock, offset, cache)
+            }
+            (ModeKind::Bypass, true) => {
+                self.process_frame_with_cache::<5, true>(frame, clock, offset, cache)
+            }
+        }
+    }
+
+    fn process_frames(
+        &mut self,
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+        bypassed: bool,
+    ) {
+        if frames.is_empty() {
+            return;
+        }
+        let sample_rate = f64::from(self.base.rate);
+        let cache = StaticModeCache::from_settings(
+            self.controls.effective_ref(),
+            sample_rate,
+            self.base.mode,
+        );
+        match (ModeKind::from_mode(self.base.mode), bypassed) {
+            (ModeKind::Svf, false) => {
+                for (offset, frame) in frames.iter_mut().enumerate() {
+                    self.process_frame_with_cache::<0, false>(frame, clock, offset, &cache);
+                }
+            }
+            (ModeKind::NotchLp, false) => {
+                for (offset, frame) in frames.iter_mut().enumerate() {
+                    self.process_frame_with_cache::<1, false>(frame, clock, offset, &cache);
+                }
+            }
+            (ModeKind::Comb, false) => {
+                for (offset, frame) in frames.iter_mut().enumerate() {
+                    self.process_frame_with_cache::<2, false>(frame, clock, offset, &cache);
+                }
+            }
+            (ModeKind::Resample, false) => {
+                for (offset, frame) in frames.iter_mut().enumerate() {
+                    self.process_frame_with_cache::<3, false>(frame, clock, offset, &cache);
+                }
+            }
+            (ModeKind::Vowel, false) => {
+                for (offset, frame) in frames.iter_mut().enumerate() {
+                    self.process_frame_with_cache::<4, false>(frame, clock, offset, &cache);
+                }
+            }
+            (ModeKind::Bypass, false) => {
+                for (offset, frame) in frames.iter_mut().enumerate() {
+                    self.process_frame_with_cache::<5, false>(frame, clock, offset, &cache);
+                }
+            }
+            (ModeKind::Svf, true) => {
+                for (offset, frame) in frames.iter_mut().enumerate() {
+                    self.process_frame_with_cache::<0, true>(frame, clock, offset, &cache);
+                }
+            }
+            (ModeKind::NotchLp, true) => {
+                for (offset, frame) in frames.iter_mut().enumerate() {
+                    self.process_frame_with_cache::<1, true>(frame, clock, offset, &cache);
+                }
+            }
+            (ModeKind::Comb, true) => {
+                for (offset, frame) in frames.iter_mut().enumerate() {
+                    self.process_frame_with_cache::<2, true>(frame, clock, offset, &cache);
+                }
+            }
+            (ModeKind::Resample, true) => {
+                for (offset, frame) in frames.iter_mut().enumerate() {
+                    self.process_frame_with_cache::<3, true>(frame, clock, offset, &cache);
+                }
+            }
+            (ModeKind::Vowel, true) => {
+                for (offset, frame) in frames.iter_mut().enumerate() {
+                    self.process_frame_with_cache::<4, true>(frame, clock, offset, &cache);
+                }
+            }
+            (ModeKind::Bypass, true) => {
+                for (offset, frame) in frames.iter_mut().enumerate() {
+                    self.process_frame_with_cache::<5, true>(frame, clock, offset, &cache);
+                }
+            }
+        }
     }
 
     fn process_automated(
@@ -691,6 +1135,9 @@ impl FilterRuntime {
         values: &dyn NativeParameterAutomation,
         bypassed: bool,
     ) -> Result<(), DeviceContractError> {
+        if frames.is_empty() {
+            return Ok(());
+        }
         let mut resolved = self
             .controls
             .resolve_block(&BINDINGS, values, frames.len())?;
@@ -698,6 +1145,95 @@ impl FilterRuntime {
         let sr_resonance = values.has_sample_rate_modulation(DESCRIPTORS[RESONANCE].id);
         let sr_morph = values.has_sample_rate_modulation(DESCRIPTORS[MORPH].id);
         let sr_mix = values.has_sample_rate_modulation(DESCRIPTORS[MIX].id);
+        if resolved.is_constant_block() {
+            if let Some(next) = self.controls.sample(&BINDINGS, &mut resolved, values, 0)? {
+                let old = self.controls.effective();
+                let next_effective = next.effective();
+                let immediate_frame = (next_effective.0[CUTOFF] != old.0[CUTOFF] && sr_cutoff)
+                    || (next_effective.0[RESONANCE] != old.0[RESONANCE] && sr_resonance)
+                    || (next_effective.0[MORPH] != old.0[MORPH] && sr_morph)
+                    || (next_effective.0[MIX] != old.0[MIX] && sr_mix);
+                self.retarget_from_settings(next_effective, old, immediate_frame)?;
+                self.controls.install(next);
+            }
+            self.process_frames(frames, clock, bypassed);
+            return Ok(());
+        }
+        let sample_rate = f64::from(self.base.rate);
+        if let Some((varying_slot, varying_id)) = resolved.single_varying_lane()
+            && frames.len() <= 256
+        {
+            let mut lane_values = [None; 256];
+            values.fill_values(varying_id, &mut lane_values[..frames.len()])?;
+            let first = lane_values[0];
+            if lane_values[1..frames.len()].iter().all(|&v| v == first) {
+                if let Some(next) = self.controls.sample_single_varying(
+                    &BINDINGS,
+                    &mut resolved,
+                    varying_slot,
+                    first,
+                )? {
+                    let old = self.controls.effective();
+                    let next_effective = next.effective();
+                    let immediate_frame = (next_effective.0[CUTOFF] != old.0[CUTOFF] && sr_cutoff)
+                        || (next_effective.0[RESONANCE] != old.0[RESONANCE] && sr_resonance)
+                        || (next_effective.0[MORPH] != old.0[MORPH] && sr_morph)
+                        || (next_effective.0[MIX] != old.0[MIX] && sr_mix);
+                    self.retarget_from_settings(next_effective, old, immediate_frame)?;
+                    self.controls.install(next);
+                }
+                self.process_frames(frames, clock, bypassed);
+                return Ok(());
+            }
+            let sr_frame_mask = u8::from(sr_cutoff)
+                | (u8::from(sr_resonance) << 1)
+                | (u8::from(sr_morph) << 2)
+                | (u8::from(sr_mix) << 3);
+            if let Some(next) = self.controls.sample_single_varying(
+                &BINDINGS,
+                &mut resolved,
+                varying_slot,
+                first,
+            )? {
+                let old = self.controls.effective();
+                let next_effective = next.effective();
+                let immediate_frame = (next_effective.0[CUTOFF] != old.0[CUTOFF] && sr_cutoff)
+                    || (next_effective.0[RESONANCE] != old.0[RESONANCE] && sr_resonance)
+                    || (next_effective.0[MORPH] != old.0[MORPH] && sr_morph)
+                    || (next_effective.0[MIX] != old.0[MIX] && sr_mix);
+                self.retarget_from_settings(next_effective, old, immediate_frame)?;
+                self.controls.install(next);
+            }
+            let mut cache = StaticModeCache::from_settings(
+                self.controls.effective_ref(),
+                sample_rate,
+                self.base.mode,
+            );
+            self.dispatch_frame(&mut frames[0], clock, 0, &cache, bypassed);
+            let cache_depends_on_slot = matches!(varying_slot, CUTOFF | RESONANCE | MORPH);
+            for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
+                if let Some(slot_idx) = self.controls.update_initialized_single_varying(
+                    &BINDINGS,
+                    &mut resolved,
+                    varying_slot,
+                    lane_values[offset],
+                )? {
+                    let effective = *self.controls.effective_ref();
+                    self.retarget_single_slot(slot_idx, effective, sr_frame_mask)?;
+                    if cache_depends_on_slot {
+                        cache =
+                            StaticModeCache::from_settings(&effective, sample_rate, self.base.mode);
+                    }
+                }
+                self.dispatch_frame(frame, clock, offset, &cache, bypassed);
+            }
+            return Ok(());
+        }
+        let mut cache = StaticModeCache::from_settings(
+            self.controls.effective_ref(),
+            sample_rate,
+            self.base.mode,
+        );
         for (offset, frame) in frames.iter_mut().enumerate() {
             if let Some(next) = self
                 .controls
@@ -711,12 +1247,10 @@ impl FilterRuntime {
                     || (next_effective.0[MIX] != old.0[MIX] && sr_mix);
                 self.retarget_from_settings(next_effective, old, immediate_frame)?;
                 self.controls.install(next);
+                cache =
+                    StaticModeCache::from_settings(&next_effective, sample_rate, self.base.mode);
             }
-            let original = *frame;
-            self.process_frame(frame, clock, offset);
-            if bypassed {
-                *frame = original;
-            }
+            self.dispatch_frame(frame, clock, offset, &cache, bypassed);
         }
         Ok(())
     }
@@ -738,9 +1272,7 @@ impl NativeProcessorRuntime for FilterRuntime {
         clock: Option<&dyn NativeInstrumentClock>,
         _resources: &dyn DeviceResources,
     ) {
-        for (offset, frame) in frames.iter_mut().enumerate() {
-            self.process_frame(frame, clock, offset);
-        }
+        self.process_frames(frames, clock, false);
     }
 
     fn process_bypassed_block_with_clock(
@@ -749,11 +1281,7 @@ impl NativeProcessorRuntime for FilterRuntime {
         clock: Option<&dyn NativeInstrumentClock>,
         _resources: &dyn DeviceResources,
     ) {
-        for (offset, frame) in frames.iter_mut().enumerate() {
-            let original = *frame;
-            self.process_frame(frame, clock, offset);
-            *frame = original;
-        }
+        self.process_frames(frames, clock, true);
     }
 
     fn reset(&mut self) {
