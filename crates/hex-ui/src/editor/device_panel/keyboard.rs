@@ -657,12 +657,6 @@ fn remove_selected_device(
         suspend_until_release(view, intent, focus, window, cx);
         return;
     }
-    if !view.device_panel.selected_others.is_empty() {
-        view.error = Some("select one device to remove it".into());
-        suspend_until_release(view, intent, focus, window, cx);
-        cx.notify();
-        return;
-    }
     // Refuse unrelated work; an active numeric gesture may be finalized
     // through its existing terminal barrier before this exact removal.
     if view.persistence.opening_project
@@ -679,9 +673,28 @@ fn remove_selected_device(
         return;
     }
     let command = owner.and_then(|owner| {
-        view.state
-            .as_ref()
-            .and_then(|state| removal(&state.project, owner, device))
+        let state = view.state.as_ref()?;
+        if selected_owner(view, state) != Some(owner) {
+            return None;
+        }
+        if view.device_panel.selected_others.is_empty() {
+            return removal(&state.project, owner, device);
+        }
+        let project_owner = project_owner(owner)?;
+        let selected: Vec<_> = chain_ids(&state.project, owner)
+            .into_iter()
+            .filter(|id| view.device_panel.is_selected(*id))
+            .collect();
+        if !selected.contains(&device)
+            || selected.len() != 1 + view.device_panel.selected_others.len()
+        {
+            return None;
+        }
+        let selected = DeviceSelectionIds::new(&selected).ok()?;
+        Some(Command::RemoveDevices {
+            owner: project_owner,
+            selected,
+        })
     });
     let Some(command) = command else {
         suspend_until_release(view, intent, focus, window, cx);
