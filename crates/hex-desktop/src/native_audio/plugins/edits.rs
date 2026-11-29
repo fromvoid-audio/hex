@@ -510,12 +510,15 @@ impl Plugins {
         cancellation: Option<&RequestCancellation>,
     ) -> Result<Option<Binding>, String> {
         let owner = destination.owner();
-        let mut retain_instrument = destination.is_instrument()
-            && (self.restore.is_some()
-                || control
-                    .status
-                    .playing
-                    .load(std::sync::atomic::Ordering::Acquire));
+        let mut retain_instrument = retains_instrument_worker(
+            destination.is_instrument(),
+            self.restore.is_some(),
+            control
+                .status
+                .playing
+                .load(std::sync::atomic::Ordering::Acquire),
+            false,
+        );
         let authored = requested_selection(input, device)?;
         let replay = self.retiring_replay_capture.as_ref().filter(|replay| {
             replay.publication == input.context()
@@ -613,7 +616,16 @@ impl Plugins {
             {
                 return Ok(Some(source.binding));
             }
-            if (reintroduced || (changed_state && !retain_instrument))
+            let retain_source = retain_instrument
+                || retains_instrument_worker(
+                    destination.is_instrument(),
+                    false,
+                    false,
+                    self.parameter_gesture.as_ref().is_some_and(|gesture| {
+                        gesture.is_live_override_commit(input.context(), device, source.binding)
+                    }),
+                );
+            if (reintroduced || (changed_state && !retain_source))
                 && source.operation.edit_context() != Some(input.context())
             {
                 // A historical matching payload does not free its physical
@@ -626,7 +638,7 @@ impl Plugins {
             // capture became canonical during a UI/editor gesture. The
             // original prepared state can predate that capture.
             if (allows_approved_captured_state_reuse(
-                retain_instrument,
+                retain_source,
                 input.preparing_edit(),
                 self.restored_canonical_source(input.context()).is_some(),
                 unchanged_in_predecessor,
@@ -1268,6 +1280,15 @@ pub(super) fn canonical_bases(
     }
 }
 
+pub(super) const fn retains_instrument_worker(
+    is_instrument: bool,
+    restoring: bool,
+    playing: bool,
+    live_override_commit: bool,
+) -> bool {
+    is_instrument && (restoring || playing || live_override_commit)
+}
+
 pub(super) const fn allows_approved_captured_state_reuse(
     retain_instrument: bool,
     preparing_edit: bool,
@@ -1392,5 +1413,19 @@ mod tests {
             Some(&selected),
             Some(&changed_dense)
         ));
+    }
+
+    #[test]
+    fn retains_instrument_worker_preserves_paused_live_override_commits_only_for_instruments() {
+        // Paused live-override commit on an instrument retains its exact worker
+        // instead of respawning the helper and flashing the VST editor window.
+        assert!(retains_instrument_worker(true, false, false, true));
+        // Playing and stopped-restore instrument paths stay retained.
+        assert!(retains_instrument_worker(true, true, false, false));
+        assert!(retains_instrument_worker(true, false, true, false));
+        // Ordinary stopped instrument edits without a live-override commit do not retain.
+        assert!(!retains_instrument_worker(true, false, false, false));
+        // Effects never use instrument retention.
+        assert!(!retains_instrument_worker(false, true, true, true));
     }
 }

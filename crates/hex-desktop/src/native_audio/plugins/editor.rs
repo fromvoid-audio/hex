@@ -355,6 +355,51 @@ impl Plugins {
         }
     }
 
+    pub(super) fn has_in_flight_editor_query(&self, binding: Binding) -> bool {
+        self.editor_visibility
+            .iter()
+            .chain(self.editor_ops.iter())
+            .any(|op| op.binding == binding && op.request.is_some())
+    }
+
+    /// Drain any already-admitted editor controller query on `binding` before a
+    /// user gesture `Begin` acquires the single controller query mailbox. Never
+    /// admits new queued editor operations.
+    pub(super) fn drain_editor_queries_for_control(
+        &mut self,
+        control: &mut hex_audio::prepared::PublicationControl,
+        binding: Binding,
+        context: AudioSourceContext,
+        cancellation: Option<&hex_session::service::RequestCancellation>,
+    ) -> Result<(), String> {
+        let deadline = Instant::now() + Duration::from_millis(150);
+        while self.has_in_flight_editor_query(binding) {
+            edits::check_cancel(cancellation)?;
+            self.poll_editor_lane(
+                EditorLane::Visibility,
+                control,
+                Some(context),
+                None,
+                Some(binding),
+            );
+            self.poll_editor_lane(
+                EditorLane::Explicit,
+                control,
+                Some(context),
+                None,
+                Some(binding),
+            );
+            if !self.has_in_flight_editor_query(binding) {
+                break;
+            }
+            if Instant::now() >= deadline {
+                return Err("vst3 editor query is still pending · try again".into());
+            }
+            edits::poll_control_fast(control);
+        }
+        Ok(())
+    }
+
     pub(super) fn poll_editor(
         &mut self,
         control: &mut hex_audio::prepared::PublicationControl,
@@ -365,8 +410,8 @@ impl Plugins {
             self.queue_next_editor_transfer(current);
             self.queue_next_editor_work(desired);
         }
-        self.poll_editor_lane(EditorLane::Explicit, control, current, desired);
-        self.poll_editor_lane(EditorLane::Visibility, control, current, desired);
+        self.poll_editor_lane(EditorLane::Explicit, control, current, desired, None);
+        self.poll_editor_lane(EditorLane::Visibility, control, current, desired, None);
     }
 
     fn poll_editor_lane(
@@ -375,6 +420,7 @@ impl Plugins {
         control: &mut hex_audio::prepared::PublicationControl,
         current: Option<AudioSourceContext>,
         desired: Option<&CanonicalAudioSourceSnapshot>,
+        in_flight_binding: Option<Binding>,
     ) {
         let len = match lane {
             EditorLane::Explicit => self.editor_ops.len(),
@@ -391,6 +437,10 @@ impl Plugins {
                 };
                 (op.binding, op.action, op.request.is_some())
             };
+            if in_flight_binding.is_some_and(|target| binding != target || !has_request) {
+                index += 1;
+                continue;
+            }
             if desired.is_none()
                 && !has_request
                 && matches!(
@@ -1234,5 +1284,27 @@ mod tests {
         assert!(plugins.editor_ready());
         assert_eq!(plugins.take_editor_result(1), Some(Ok(true)));
         assert!(!plugins.editor_ready());
+    }
+
+    #[test]
+    fn has_in_flight_editor_query_ignores_unadmitted_queued_entries() {
+        let binding_a = Binding {
+            root: 1,
+            instance: 10,
+            graph: 4,
+            epoch: 1,
+        };
+        let binding_b = Binding {
+            root: 1,
+            instance: 20,
+            graph: 4,
+            epoch: 2,
+        };
+        let mut plugins = Plugins::default();
+        plugins.queue_editor(binding_a, 1, EditorAction::Observe);
+        plugins.queue_editor(binding_b, 1, EditorAction::Toggle);
+        // Queued entries whose SDK request has not been admitted hold no mailbox slot.
+        assert!(!plugins.has_in_flight_editor_query(binding_a));
+        assert!(!plugins.has_in_flight_editor_query(binding_b));
     }
 }

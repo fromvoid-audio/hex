@@ -390,6 +390,8 @@ impl Plugins {
             {
                 return Err(lost());
             }
+            self.drain_editor_queries_for_control(control, binding, input.context(), cancellation)
+                .map_err(refused)?;
             // Revalidate capability on the actual original SDK source,
             // including after renewal. One fresh target page is independent
             // of PCM value revisions and the total inventory size.
@@ -664,6 +666,21 @@ impl Gesture {
             recording_closed: false,
             recording_interrupted: false,
         }
+    }
+
+    pub(super) fn is_live_override_commit(
+        &self,
+        successor: AudioSourceContext,
+        device: u64,
+        binding: Binding,
+    ) -> bool {
+        self.live.is_some()
+            && self.binding == binding
+            && self.origin.device.value() == device
+            && self.commit.is_some_and(|(predecessor, _)| {
+                predecessor.project_generation == successor.project_generation
+                    && predecessor.editor_revision.checked_add(1) == Some(successor.editor_revision)
+            })
     }
 
     /// A capture fact only selects the existing source for this exact pending
