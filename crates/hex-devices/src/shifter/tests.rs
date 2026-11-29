@@ -509,3 +509,125 @@ fn partition_invariance_rollback_inheritance_nonfinite_and_automation_hold() {
     successor.commit_block();
     assert!(successor.committed_is_quiescent());
 }
+
+#[test]
+fn steady_block_and_quiescent_silent_fast_paths_match_single_frame_scalar() {
+    let sr = 48_000_u32;
+    let base = SHIFTER_DEFINITION.default_state().unwrap();
+    let pitch = patch(
+        &patch(
+            &patch(&base, parameter::COARSE_ST, ParameterValue::Float(5.0)),
+            parameter::TONE_HZ,
+            ParameterValue::Float(5_000.0),
+        ),
+        parameter::OUTPUT_GAIN_DB,
+        ParameterValue::Float(-2.0),
+    );
+    let pitch_delay = patch(
+        &patch(&pitch, parameter::DELAY_ENABLED, ParameterValue::Bool(true)),
+        parameter::FEEDBACK,
+        ParameterValue::Float(0.35),
+    );
+    let pitch_lfo_spin = patch(
+        &patch(
+            &patch(
+                &patch(&pitch, parameter::LFO_AMOUNT, ParameterValue::Float(0.4)),
+                parameter::LFO_RATE_HZ,
+                ParameterValue::Float(7.5),
+            ),
+            parameter::LFO_STEREO_MODE,
+            ParameterValue::Choice(1),
+        ),
+        parameter::LFO_STEREO_AMOUNT,
+        ParameterValue::Float(0.5),
+    );
+    let freq = patch(
+        &patch(&pitch, parameter::MODE, ParameterValue::Choice(1)),
+        parameter::COARSE_HZ,
+        ParameterValue::Float(90.0),
+    );
+    let ring = patch(&freq, parameter::MODE, ParameterValue::Choice(2));
+
+    let active: Vec<StereoFrame> = (0..320)
+        .map(|i| {
+            [
+                (i as f32 * 0.11).sin() * 0.3,
+                (i as f32 * 0.19).cos() * 0.25,
+            ]
+        })
+        .collect();
+    let silent = vec![[0.0_f32; 2]; 256];
+    let clock = FixedTempoClock(132_000_000);
+
+    for (label, state) in [
+        ("pitch", &pitch),
+        ("pitch_delay", &pitch_delay),
+        ("pitch_lfo_spin", &pitch_lfo_spin),
+        ("freq", &freq),
+        ("ring", &ring),
+    ] {
+        // 1. Quiescent silence (advancing LFO phase) -> bypassed active -> active continuation.
+        let mut scalar = prepare_runtime(state, sr, &[]);
+        let mut block = prepare_runtime(state, sr, &[]);
+
+        let mut s_sil = silent.clone();
+        for f in &mut s_sil {
+            scalar.begin_block();
+            scalar.process_block_with_clock(
+                std::slice::from_mut(f),
+                Some(&clock),
+                &EMPTY_DEVICE_RESOURCES,
+            );
+            scalar.commit_block();
+        }
+        let mut b_sil = silent.clone();
+        block.begin_block();
+        block.process_block_with_clock(&mut b_sil, Some(&clock), &EMPTY_DEVICE_RESOURCES);
+        block.commit_block();
+        assert_eq!(b_sil, s_sil, "{label}: silent mismatch");
+        assert!(block.committed_is_quiescent());
+
+        let mut s_byp = active.clone();
+        for f in &mut s_byp {
+            scalar.begin_block();
+            scalar.process_bypassed_block_with_clock(
+                std::slice::from_mut(f),
+                Some(&clock),
+                &EMPTY_DEVICE_RESOURCES,
+            );
+            scalar.commit_block();
+        }
+        let mut b_byp = active.clone();
+        block.begin_block();
+        block.process_bypassed_block_with_clock(&mut b_byp, Some(&clock), &EMPTY_DEVICE_RESOURCES);
+        block.commit_block();
+        assert_eq!(b_byp, active, "{label}: bypass mutated dry signal");
+        assert_eq!(b_byp, s_byp, "{label}: bypassed mismatch");
+
+        let mut s_act = active.clone();
+        for f in &mut s_act {
+            scalar.begin_block();
+            scalar.process_block_with_clock(
+                std::slice::from_mut(f),
+                Some(&clock),
+                &EMPTY_DEVICE_RESOURCES,
+            );
+            scalar.commit_block();
+        }
+        let mut b_act = active.clone();
+        block.begin_block();
+        block.process_block_with_clock(&mut b_act, Some(&clock), &EMPTY_DEVICE_RESOURCES);
+        block.commit_block();
+        assert_eq!(
+            b_act
+                .iter()
+                .map(|f| f.map(f32::to_bits))
+                .collect::<Vec<_>>(),
+            s_act
+                .iter()
+                .map(|f| f.map(f32::to_bits))
+                .collect::<Vec<_>>(),
+            "{label}: post-silence/post-bypass active output differed from scalar"
+        );
+    }
+}
