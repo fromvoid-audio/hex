@@ -10,7 +10,7 @@ impl SamplerRuntime {
         limit: usize,
         fade_start: Option<u64>,
     ) -> Result<usize, Error> {
-        let Some(note) = self.prepared.notes[usize::from(voice.pitch)] else {
+        let Some(note) = self.prepared.note_coefficients(voice.pitch) else {
             return Ok(0);
         };
         let mut count = limit as u128;
@@ -57,7 +57,7 @@ impl SamplerRuntime {
         midi: &MidiState,
         frames: u64,
     ) -> Result<(), Error> {
-        let Some(note) = self.prepared.notes[usize::from(voice.pitch)] else {
+        let Some(note) = self.prepared.note_coefficients(voice.pitch) else {
             return Ok(());
         };
         let next_age = voice
@@ -88,7 +88,7 @@ impl SamplerRuntime {
         midi: &MidiState,
         frames: u64,
     ) -> Result<bool, Error> {
-        let Some(note) = self.prepared.notes[usize::from(voice.pitch)] else {
+        let Some(note) = self.prepared.note_coefficients(voice.pitch) else {
             return Ok(false);
         };
         voice.age = voice
@@ -341,7 +341,7 @@ impl SamplerRuntime {
                 {
                     return Err(Error::InvalidEventBatch);
                 }
-                if velocity == 0 || self.prepared.notes[usize::from(pitch)].is_none() {
+                if velocity == 0 || !self.prepared.has_note(pitch) {
                     return Ok(());
                 }
                 if !active[..self.prepared.voices].iter().any(Option::is_none) {

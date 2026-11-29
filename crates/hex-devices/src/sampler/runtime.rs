@@ -44,6 +44,47 @@ struct AuthoredPitch {
     output_rate: u32,
 }
 
+/// Note-invariant voice fields stored once per prepared sampler runtime so the
+/// 128-note lookup table stays compact and inline (no heap children).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct SharedVoiceCoefficients {
+    pub(super) expected_frames: usize,
+    pub(super) channels: SampleChannels,
+    pub(super) loop_offsets: Option<(usize, usize)>,
+    pub(super) loop_crossfade: usize,
+    pub(super) reverse: bool,
+    pub(super) channel_gain: [f64; 2],
+    pub(super) gate: GateMode,
+    pub(super) envelope: envelope::PreparedEnvelope,
+}
+
+impl SharedVoiceCoefficients {
+    #[inline]
+    pub(super) const fn expand(self, note: NoteVoiceCoefficients) -> VoiceCoefficients {
+        VoiceCoefficients {
+            expected_frames: self.expected_frames,
+            channels: self.channels,
+            region: note.region,
+            loop_offsets: self.loop_offsets,
+            loop_crossfade: self.loop_crossfade,
+            reverse: self.reverse,
+            step: note.step.get(),
+            kernel: note.kernel,
+            channel_gain: self.channel_gain,
+            gate: self.gate,
+            envelope: self.envelope,
+        }
+    }
+}
+
+/// Per-MIDI-note voice coordinates stored inline in [`PreparedSamplerRuntime`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct NoteVoiceCoefficients {
+    pub(super) region: Region,
+    pub(super) step: std::num::NonZeroU64,
+    pub(super) kernel: Option<super::interpolation::Kernel>,
+}
+
 /// Control-prepared key table and original source binding, without PCM/markers.
 /// Not registry admission: the actual owner graph must still qualify separately.
 /// Exact-copy equality covers the complete effective law, independently of
@@ -53,7 +94,8 @@ struct AuthoredPitch {
 #[derive(Clone)]
 pub struct PreparedSamplerRuntime {
     configuration: SamplerConfigurationId,
-    notes: [Option<VoiceCoefficients>; 128],
+    shared: SharedVoiceCoefficients,
+    notes: [Option<NoteVoiceCoefficients>; 128],
     source: binding::SourceKey,
     authored_pitch: AuthoredPitch,
     voices: usize,
@@ -78,6 +120,7 @@ impl PartialEq for PreparedSamplerRuntime {
         }
         let Self {
             configuration: _,
+            shared,
             notes,
             source,
             authored_pitch,
@@ -93,7 +136,8 @@ impl PartialEq for PreparedSamplerRuntime {
             gain_modulation,
             max_events,
         } = self;
-        *notes == other.notes
+        *shared == other.shared
+            && *notes == other.notes
             && *source == other.source
             && *authored_pitch == other.authored_pitch
             && *voices == other.voices
@@ -152,9 +196,20 @@ impl PreparedSamplerRuntime {
             .then_some(bytes)
     }
 
+    #[inline]
+    pub(super) fn note_coefficients(&self, pitch: u8) -> Option<VoiceCoefficients> {
+        self.notes[usize::from(pitch)].map(|note| self.shared.expand(note))
+    }
+
+    #[inline]
+    pub(super) fn has_note(&self, pitch: u8) -> bool {
+        self.notes[usize::from(pitch)].is_some()
+    }
+
     fn can_retarget_from(&self, previous: &Self) -> bool {
         let Self {
             configuration: _,
+            shared,
             notes,
             source,
             authored_pitch,
@@ -177,38 +232,40 @@ impl PreparedSamplerRuntime {
             && *velocity_amount == previous.velocity_amount
             && *expected_frames == previous.expected_frames
             && *max_events == previous.max_events
+            && shared_retarget_coordinates_match(shared, &previous.shared)
             && notes
                 .iter()
                 .zip(&previous.notes)
                 .all(|(target, source)| match (target, source) {
                     (None, None) => true,
-                    (Some(target), Some(source)) => retarget_coordinates_match(target, source),
+                    (Some(target), Some(source)) => {
+                        target.region == source.region
+                            && (target.step == source.step || shared.gate == GateMode::Gate)
+                    }
                     _ => false,
                 })
     }
 }
 
-fn retarget_coordinates_match(target: &VoiceCoefficients, source: &VoiceCoefficients) -> bool {
-    let VoiceCoefficients {
+fn shared_retarget_coordinates_match(
+    target: &SharedVoiceCoefficients,
+    source: &SharedVoiceCoefficients,
+) -> bool {
+    let SharedVoiceCoefficients {
         expected_frames,
         channels,
-        region,
         loop_offsets,
         loop_crossfade,
         reverse,
-        step,
-        kernel: _,
         channel_gain: _,
         gate,
         envelope,
     } = target;
     *expected_frames == source.expected_frames
         && *channels == source.channels
-        && *region == source.region
         && *loop_offsets == source.loop_offsets
         && *loop_crossfade == source.loop_crossfade
         && *reverse == source.reverse
-        && (*step == source.step || *gate == GateMode::Gate)
         && *gate == source.gate
         && envelope.release_frames() == source.envelope.release_frames()
 }
@@ -228,24 +285,10 @@ impl BoundSamplerPlan<'_> {
                 "sampler runtime exceeds fixed voice/event capacity",
             ));
         }
-        let mut notes = [None; 128];
-        let mut tail = 0;
-        for (pitch, entry) in notes.iter_mut().enumerate() {
-            // Velocity scaling is applied below using the original linear law.
-            *entry = self
-                .plan
-                .prepare_tuned_voice_coefficients(pitch as u8, 127, tuning)?;
-            if let Some(voice) = entry {
-                tail = tail.max(match voice.gate {
-                    GateMode::Trigger => voice
-                        .natural_frames()
-                        .ok_or(Invalid("trigger needs a finite end"))?,
-                    GateMode::Gate => voice.release_frames(),
-                });
-            }
-        }
+        let (shared, notes, tail) = self.plan.prepare_shared_and_notes(tuning)?;
         Ok(PreparedSamplerRuntime {
             configuration: SamplerConfigurationId::prepare_on_control()?,
+            shared,
             notes,
             source: self.source,
             authored_pitch: AuthoredPitch {

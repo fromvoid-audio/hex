@@ -142,11 +142,126 @@ impl<'a> PreparedSamplerPlan<'a> {
         let frequency = tuning
             .frequency(note)
             .map_err(|_| Invalid("sampler tuning note unavailable"))?;
-        let root = hex_lattice::TuningTable::default()
+        let root = hex_lattice::TuningTable::neutral()
             .frequency(self.settings.root_note)
             .map_err(|_| Invalid("sampler tuning root unavailable"))?;
         let transpose = 12.0 * (frequency / root).log2();
         self.prepare_voice_with_transpose(note, velocity, Some(transpose))
+    }
+
+    /// Prepare the shared voice invariants once and the compact per-note table
+    /// across all 128 MIDI pitches at velocity 127, matching
+    /// [`Self::prepare_tuned_voice_coefficients`] bit-for-bit without copying
+    /// the neutral tuning table or duplicating note-invariant fields 128 times.
+    pub(super) fn prepare_shared_and_notes(
+        self,
+        tuning: &hex_lattice::TuningTable,
+    ) -> Result<
+        (
+            super::runtime::SharedVoiceCoefficients,
+            [Option<super::runtime::NoteVoiceCoefficients>; 128],
+            u64,
+        ),
+        Invalid,
+    > {
+        let settings = self.settings;
+        let root = hex_lattice::TuningTable::neutral()
+            .frequency(settings.root_note)
+            .map_err(|_| Invalid("sampler tuning root unavailable"))?;
+        let (loop_region, gate) = match settings.mode {
+            Mode::Classic { loop_region } => (loop_region, GateMode::Gate),
+            Mode::OneShot { gate } | Mode::Slice { gate, .. } => (None, gate),
+        };
+        let velocity_gain =
+            1.0 - settings.velocity_amount + settings.velocity_amount * f64::from(127_u8) / 127.0;
+        let gain = settings.gain * velocity_gain;
+        let channel_gain = [
+            gain * (1.0 - settings.pan.max(0.0)),
+            gain * (1.0 + settings.pan.min(0.0)),
+        ];
+        let loop_offsets = loop_region.map(|loop_region| {
+            if settings.reverse {
+                (
+                    settings.region.end - loop_region.end,
+                    settings.region.end - loop_region.start,
+                )
+            } else {
+                (
+                    loop_region.start - settings.region.start,
+                    loop_region.end - settings.region.start,
+                )
+            }
+        });
+        let loop_crossfade = loop_offsets.map_or(0, |(start, end)| {
+            let frames = (settings.loop_crossfade_ms * f64::from(self.sample.sample_rate) / 1000.0)
+                .round() as usize;
+            frames.min(end - start).min(start)
+        });
+        let shared = super::runtime::SharedVoiceCoefficients {
+            expected_frames: self.sample.frames,
+            channels: self.sample.channels,
+            loop_offsets,
+            loop_crossfade,
+            reverse: settings.reverse,
+            channel_gain,
+            gate,
+            envelope: self.envelope,
+        };
+        let mut notes = [None; 128];
+        let mut tail = 0_u64;
+        let rate_ratio = f64::from(self.sample.sample_rate) / f64::from(self.output_rate);
+        let static_semitone_offset = settings.transpose_semitones + settings.detune_cents / 100.0;
+        for (pitch, entry) in notes.iter_mut().enumerate() {
+            let note = pitch as u8;
+            let frequency = tuning
+                .frequency(note)
+                .map_err(|_| Invalid("sampler tuning note unavailable"))?;
+            let (region, transpose) = match settings.mode {
+                Mode::Classic { .. } | Mode::OneShot { .. } => {
+                    (settings.region, 12.0 * (frequency / root).log2())
+                }
+                Mode::Slice {
+                    starts, base_note, ..
+                } => {
+                    let Some(index) = note.checked_sub(base_note).map(usize::from) else {
+                        continue;
+                    };
+                    let Some(&start) = starts.get(index) else {
+                        continue;
+                    };
+                    let end = starts
+                        .get(index + 1)
+                        .copied()
+                        .unwrap_or(settings.region.end);
+                    (Region { start, end }, 0.0)
+                }
+            };
+            let semitones = transpose + static_semitone_offset;
+            let step_f = (rate_ratio * 2_f64.powf(semitones / 12.0) * ONE as f64).round();
+            if !step_f.is_finite() || !(1.0..=(u64::MAX / 2) as f64).contains(&step_f) {
+                return Err(Invalid("sample playback rate exceeds fixed-point range"));
+            }
+            let step = std::num::NonZeroU64::new(step_f as u64)
+                .ok_or(Invalid("sample playback rate exceeds fixed-point range"))?;
+            let kernel = super::interpolation::Kernel::for_rate_with_bank(
+                step_f / ONE as f64,
+                self.interpolation_bank,
+            );
+            let note_entry = super::runtime::NoteVoiceCoefficients {
+                region,
+                step,
+                kernel,
+            };
+            let voice = shared.expand(note_entry);
+            tail = tail.max(match voice.gate {
+                GateMode::Trigger => voice
+                    .natural_frames()
+                    .ok_or(Invalid("trigger needs a finite end"))?,
+                GateMode::Gate => voice.release_frames(),
+            });
+            *entry = Some(note_entry);
+        }
+        Ok((shared, notes, tail))
     }
 
     fn prepare_voice_with_transpose(

@@ -88,7 +88,8 @@ fn release_level(steps: u64, release: u64) -> f64 {
 /// supplies the value.
 fn source(prepared: &PreparedSamplerRuntime, pitch: u8, pcm: &[f32], frames: f64) -> f64 {
     let position = (frames * ONE as f64).round() as u128;
-    prepared.notes[usize::from(pitch)]
+    prepared
+        .note_coefficients(pitch)
         .unwrap()
         .source_value::<true>(DeviceResourcePcm::Mono(pcm), position)
         .map_or(0.0, |value| value[0])
@@ -183,7 +184,7 @@ fn prepared_sampler_gain_tracks_samples_and_committed_tail_at_zero_authored_gain
     assert_eq!(replay, output);
     runtime.commit_block();
     assert_eq!(read_target(&runtime), ParameterValue::Float(0.5));
-    let release = prepared.notes[60].unwrap().release_frames();
+    let release = prepared.note_coefficients(60).unwrap().release_frames();
     assert_frames_near(
         &output,
         &[
@@ -1556,7 +1557,7 @@ fn looping_release_deadline_overflow_refuses_before_changing_cursor_or_gate() {
     // Seed the valid finite cursor/age state directly: rendering this many
     // output frames is impractical, while the public preflight must stay bounded.
     let age = u64::MAX - 2;
-    let position = u128::from(age) * u128::from(prepared.notes[60].unwrap().step);
+    let position = u128::from(age) * u128::from(prepared.note_coefficients(60).unwrap().step);
     let mut runtime = SamplerRuntime {
         last_targets: prepared.base_targets(),
         prepared,
@@ -2175,4 +2176,103 @@ fn modulated_transpose_down_release_bound_fading_cursor_and_partial_region_targe
         whole_fade, split_fade,
         "steal-fading voices must preserve modulated cursor continuity across block boundaries"
     );
+}
+
+#[test]
+fn compact_prepared_sampler_runtime_stays_small_inline_and_matches_per_note_plan_bit_for_bit() {
+    assert!(
+        std::mem::size_of::<PreparedSamplerRuntime>() <= 6144,
+        "PreparedSamplerRuntime inline size regressed to {} bytes",
+        std::mem::size_of::<PreparedSamplerRuntime>()
+    );
+    let pcm = [0.25_f32; 64];
+    let mut resource_view = view(&pcm);
+    resource_view.sample_rate = 44_100;
+    let shape =
+        SampleShape::new(pcm.len(), resource_view.sample_rate, SampleChannels::Mono).unwrap();
+    let mut freqs = *hex_lattice::TuningTable::neutral().frequencies();
+    for (i, f) in freqs.iter_mut().enumerate() {
+        *f *= 1.0 + (i as f64) * 0.0005;
+    }
+    let tuning = hex_lattice::TuningTable::new(freqs).unwrap();
+    let slices = [0usize, 12, 27, 45];
+    let cases = [
+        (
+            Mode::Classic {
+                loop_region: Some(Region { start: 16, end: 48 }),
+            },
+            true,
+            1.5,
+        ),
+        (
+            Mode::OneShot {
+                gate: GateMode::Trigger,
+            },
+            false,
+            0.0,
+        ),
+        (
+            Mode::OneShot {
+                gate: GateMode::Gate,
+            },
+            true,
+            0.0,
+        ),
+        (
+            Mode::Slice {
+                starts: &slices,
+                base_note: 36,
+                gate: GateMode::Trigger,
+            },
+            false,
+            0.0,
+        ),
+    ];
+    for (mode, reverse, loop_crossfade_ms) in cases {
+        let settings = Settings {
+            region: Region { start: 0, end: 64 },
+            mode,
+            reverse,
+            root_note: 60,
+            transpose_semitones: 3.0,
+            detune_cents: -17.5,
+            gain: 0.75,
+            pan: -0.25,
+            velocity_amount: 0.6,
+            envelope: Envelope {
+                attack_seconds: 0.005,
+                decay_seconds: 0.02,
+                sustain: 0.7,
+                release_seconds: 0.05,
+            },
+            loop_crossfade_ms,
+        };
+        let plan = PreparedSamplerPlan::new(shape, 48_000, settings).unwrap();
+        let prepared = plan
+            .bind_source_on_control(resource_view)
+            .unwrap()
+            .prepare_runtime_on_control(8, 259, &tuning)
+            .unwrap();
+        for pitch in 0..=127_u8 {
+            let expected = plan
+                .prepare_tuned_voice_coefficients(pitch, 127, &tuning)
+                .unwrap();
+            let actual = prepared.note_coefficients(pitch);
+            assert_eq!(actual.is_some(), expected.is_some(), "pitch {pitch}");
+            if let (Some(a), Some(e)) = (actual, expected) {
+                assert_eq!(a.expected_frames, e.expected_frames);
+                assert_eq!(a.channels, e.channels);
+                assert_eq!(a.region, e.region);
+                assert_eq!(a.loop_offsets, e.loop_offsets);
+                assert_eq!(a.loop_crossfade, e.loop_crossfade);
+                assert_eq!(a.reverse, e.reverse);
+                assert_eq!(a.step, e.step);
+                assert_eq!(a.kernel, e.kernel);
+                assert_eq!(a.channel_gain[0].to_bits(), e.channel_gain[0].to_bits());
+                assert_eq!(a.channel_gain[1].to_bits(), e.channel_gain[1].to_bits());
+                assert_eq!(a.gate, e.gate);
+                assert_eq!(a.envelope, e.envelope);
+            }
+        }
+    }
 }

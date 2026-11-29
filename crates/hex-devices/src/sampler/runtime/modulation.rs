@@ -215,7 +215,7 @@ impl SamplerRuntime {
         let fade = self.prepared.steal_fade_frames();
         for entry in active.iter_mut() {
             let Some(voice) = *entry else { continue };
-            let Some(base_note) = self.prepared.notes[usize::from(voice.pitch)] else {
+            let Some(base_note) = self.prepared.note_coefficients(voice.pitch) else {
                 *entry = None;
                 continue;
             };
@@ -226,7 +226,7 @@ impl SamplerRuntime {
         }
         for entry in fading.iter_mut() {
             let Some(item) = *entry else { continue };
-            let Some(base_note) = self.prepared.notes[usize::from(item.voice.pitch)] else {
+            let Some(base_note) = self.prepared.note_coefficients(item.voice.pitch) else {
                 *entry = None;
                 continue;
             };
@@ -295,7 +295,7 @@ impl SamplerRuntime {
                 {
                     return Err(Error::InvalidEventBatch);
                 }
-                if velocity == 0 || self.prepared.notes[usize::from(pitch)].is_none() {
+                if velocity == 0 || !self.prepared.has_note(pitch) {
                     return Ok(());
                 }
                 if !active[..self.prepared.voices].iter().any(Option::is_none) {
@@ -347,7 +347,7 @@ impl SamplerRuntime {
     ) {
         for entry in active.iter_mut() {
             let Some(mut cursor) = *entry else { continue };
-            let Some(base_note) = self.prepared.notes[usize::from(cursor.pitch)] else {
+            let Some(base_note) = self.prepared.note_coefficients(cursor.pitch) else {
                 *entry = None;
                 continue;
             };
@@ -363,7 +363,7 @@ impl SamplerRuntime {
         }
         for entry in fading.iter_mut() {
             let Some(mut item) = *entry else { continue };
-            let Some(base_note) = self.prepared.notes[usize::from(item.voice.pitch)] else {
+            let Some(base_note) = self.prepared.note_coefficients(item.voice.pitch) else {
                 *entry = None;
                 continue;
             };
@@ -442,7 +442,7 @@ impl SamplerRuntime {
                 }
                 for entry in &mut active {
                     let Some(mut cursor) = *entry else { continue };
-                    let Some(base_note) = self.prepared.notes[usize::from(cursor.pitch)] else {
+                    let Some(base_note) = self.prepared.note_coefficients(cursor.pitch) else {
                         *entry = None;
                         continue;
                     };
@@ -464,7 +464,7 @@ impl SamplerRuntime {
                 }
                 for entry in &mut fading {
                     let Some(mut item) = *entry else { continue };
-                    let Some(base_note) = self.prepared.notes[usize::from(item.voice.pitch)] else {
+                    let Some(base_note) = self.prepared.note_coefficients(item.voice.pitch) else {
                         *entry = None;
                         continue;
                     };
@@ -526,7 +526,7 @@ impl SamplerRuntime {
                 let span = end - offset;
                 for entry in &mut active {
                     let Some(voice) = *entry else { continue };
-                    let Some(base_note) = self.prepared.notes[usize::from(voice.pitch)] else {
+                    let Some(base_note) = self.prepared.note_coefficients(voice.pitch) else {
                         *entry = None;
                         continue;
                     };
@@ -573,7 +573,7 @@ impl SamplerRuntime {
                 }
                 for entry in &mut fading {
                     let Some(item) = *entry else { continue };
-                    let Some(base_note) = self.prepared.notes[usize::from(item.voice.pitch)] else {
+                    let Some(base_note) = self.prepared.note_coefficients(item.voice.pitch) else {
                         *entry = None;
                         continue;
                     };
@@ -646,7 +646,7 @@ impl SamplerRuntime {
         voice: &ActiveVoice,
         gain: f64,
     ) {
-        let Some(mut note) = self.prepared.notes[usize::from(voice.pitch)] else {
+        let Some(mut note) = self.prepared.note_coefficients(voice.pitch) else {
             return;
         };
         for channel_gain in &mut note.channel_gain {
