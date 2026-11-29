@@ -204,9 +204,10 @@ fn format_upgrade_requires_document_bound_consent_and_preserves_original_on_save
     let files = Files::new();
     let path = files.0.join("old.hex");
     let service = Service::new(48_000, 16, 8_000_000).unwrap();
-    let initial = next(&service);
+    let _initial = next(&service);
+    let baseline = hex_project::Project::new(48_000).unwrap();
     let mut old: serde_json::Value =
-        serde_json::from_slice(&hex_storage::encode(&initial.state.project).unwrap()).unwrap();
+        serde_json::from_slice(&hex_storage::encode(&baseline).unwrap()).unwrap();
     // This empty schema36 fixture predates clip activation, sections, one-shot
     // boundaries and horizontal fade coordinates. Strip later-schema inventories
     // explicitly; historical readers must keep rejecting unknown fields.
@@ -459,9 +460,10 @@ fn schema60_and_schema61_save_require_consent_or_save_as_for_current_schema() {
         let files = Files::new();
         let path = files.0.join(format!("schema{version}.hex"));
         let service = Service::new(48_000, 16, 8_000_000).unwrap();
-        let initial = next(&service);
+        let _initial = next(&service);
+        let baseline = hex_project::Project::new(48_000).unwrap();
         let mut prior: serde_json::Value =
-            serde_json::from_slice(&hex_storage::encode(&initial.state.project).unwrap()).unwrap();
+            serde_json::from_slice(&hex_storage::encode(&baseline).unwrap()).unwrap();
         // Empty prior formats omit fields introduced by later schemas.
         assert_eq!(
             prior.as_object_mut().unwrap().remove("midi_clip_gains"),
@@ -537,7 +539,13 @@ fn sinc_v2_project(files: &Files) -> PathBuf {
         hex_project::SINC_CONVERSION_V2,
     )
     .unwrap();
-    let mut session = crate::Session::new(48_000, 16, 100_000).unwrap();
+    let mut session = crate::Session::from_loaded(
+        hex_project::Project::new(48_000).unwrap(),
+        16,
+        100_000,
+        Vec::new(),
+    )
+    .unwrap();
     session.import_prepared_revision(prepared, None).unwrap();
     let path = files.0.join("v2.hex");
     let bytes = hex_storage::encode(session.project()).unwrap();
@@ -672,8 +680,9 @@ fn importing_v2_media_into_a_schema63_file_requires_overwrite_consent() {
     let files = Files::new();
     let path = files.0.join("old.hex");
     let service = Service::new(48_000, 16, 8_000_000).unwrap();
-    let initial = next(&service);
-    let original = hex_storage::encode(&initial.state.project).unwrap();
+    let _initial = next(&service);
+    let baseline = hex_project::Project::new(48_000).unwrap();
+    let original = hex_storage::encode(&baseline).unwrap();
     let header: serde_json::Value = serde_json::from_slice(&original).unwrap();
     assert_eq!(header["version"], 63);
     fs::write(&path, &original).unwrap();
