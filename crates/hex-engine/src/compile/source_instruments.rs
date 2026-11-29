@@ -1,0 +1,188 @@
+//! Source-owned built-in and foreign (VST3) instrument preparation for
+//! control-side Arrangement compilation.
+
+use crate::Invalid;
+use hex_project::DeviceId;
+use std::{collections::BTreeMap, sync::Arc};
+
+/// One source provider and mutable factory per preparation pass. Contributor
+/// tracks borrow this configuration; only the selected receiver takes custody
+/// of the factory. This temporary map never enters callback ownership.
+pub(crate) struct PreparedSourceInstrument {
+    pub(crate) config: Arc<dyn hex_lattice::PreparedNativeInstrument>,
+    pub(crate) mutable_runtime: Option<Box<dyn hex_lattice::PreparedMutableInstrumentRuntime>>,
+    pub(crate) mutable_limits: Option<crate::midi_compile::MutableInstrumentLimits>,
+    pub(super) latency: Option<u32>,
+    pub(super) runtime_latency: Option<u32>,
+}
+
+pub(crate) fn prepare_source_instruments(
+    project: &hex_project::Project,
+    registry: &hex_lattice::NativeInstrumentRegistry<'_>,
+    contexts: &crate::shared_analytic::SharedAnalyticContextTable,
+    samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
+) -> Result<BTreeMap<DeviceId, PreparedSourceInstrument>, Invalid> {
+    let mut instruments = BTreeMap::new();
+    for track in project.tracks() {
+        let Some(device) = track.instrument() else {
+            continue;
+        };
+        if is_vst3_instrument(device) {
+            continue;
+        }
+        if instruments.contains_key(&device.id()) {
+            continue;
+        }
+        let receiver = track
+            .source_id()
+            .and_then(|id| project.native_source(id))
+            .and_then(hex_project::NativeSource::receiver);
+        if receiver.is_none() {
+            // A retained but disconnected source has no generator or resource
+            // lease. Validate its state without demanding playable resources.
+            registry
+                .migrate_state(device.state())
+                .map_err(|_| Invalid("disconnected native source state is invalid"))?;
+            continue;
+        }
+        let config: Arc<dyn hex_lattice::PreparedNativeInstrument> =
+            Arc::from(crate::native_device_resources::prepare_instrument(
+                registry,
+                device.id(),
+                device.state(),
+                &hex_lattice::DevicePreparationContext {
+                    sample_rate: project.sample_rate(),
+                    tuning: contexts.tuning(),
+                    resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                },
+                samplers,
+            )?);
+        let enabled = !device.bypassed();
+        let latency = if enabled {
+            config.algorithmic_latency_frames()
+        } else {
+            Some(0)
+        };
+        let pressure = crate::device_modulation::prepare_voice_pressure(device, registry)?;
+        let mutable_runtime = if let Some(receiver) = receiver.filter(|_| enabled) {
+            if let Some(pressure) = pressure {
+                config
+                    .prepare_mutable_note_pressure(pressure.source, pressure.route)
+                    .map(Some)
+            } else if contexts.requires_mutable_continuation(receiver, device.id()) {
+                config.prepare_mutable_continuation_runtime()
+            } else {
+                config.prepare_mutable_runtime()
+            }
+            .map_err(|_| Invalid("mutable instrument runtime is unsupported"))?
+        } else {
+            None
+        };
+        let runtime_latency = mutable_runtime
+            .as_deref()
+            .map_or(latency, |factory| factory.algorithmic_latency_frames());
+        let mutable_limits = mutable_runtime
+            .as_deref()
+            .map(crate::midi_compile::MutableInstrumentLimits::from_factory)
+            .transpose()?;
+        instruments.insert(
+            device.id(),
+            PreparedSourceInstrument {
+                config,
+                mutable_runtime,
+                mutable_limits,
+                latency,
+                runtime_latency,
+            },
+        );
+    }
+    Ok(instruments)
+}
+
+pub(crate) fn is_vst3_instrument(device: &hex_project::Device) -> bool {
+    device.state().type_id() == hex_lattice_contract::DeviceTypeId::from_static("hex.vst3")
+}
+
+pub(super) fn prepare_foreign_instrument(
+    track: &hex_project::Track,
+    arrangement: &hex_project::Project,
+    registry: &hex_lattice::NativeDeviceRegistry<'_>,
+    context: &hex_lattice::DevicePreparationContext<'_>,
+) -> Result<Option<hex_lattice::PreparedRuntimeInstance>, Invalid> {
+    let Some(device) = track
+        .instrument()
+        .filter(|device| is_vst3_instrument(device))
+    else {
+        return Ok(None);
+    };
+    if !track.receives_source_audio() {
+        return Ok(None);
+    }
+    let owner = hex_lattice::ProcessorChainOwner::Track(track.id().value());
+    let identity = hex_lattice::ProcessorInstanceIdentity::new(owner, device.id().value())
+        .map_err(|_| Invalid("invalid vst3 instrument identity"))?;
+    let migrated = registry
+        .prepare_instance_state(identity, device.state(), context)
+        .map_err(|_| Invalid("vst3 instrument state is unsupported or malformed"))?;
+    let prepared = registry
+        .prepare_runtime_instance(identity, &migrated, context)
+        .map_err(|_| Invalid("vst3 instrument source could not be prepared"))?;
+    let facts = match prepared.processor {
+        Some(hex_lattice::PreparedProcessorFactory::Foreign(facts)) => facts,
+        None if prepared.matrix.is_identity() => return Ok(None),
+        _ => return Err(Invalid("vst3 instrument has no foreign worker")),
+    };
+    if !prepared.matrix.is_identity()
+        || !facts.is_instrument_profile()
+        || facts
+            .binding()
+            .is_none_or(|binding| binding.instance != device.id().value())
+    {
+        return Err(Invalid(
+            "vst3 instrument worker binding or processing role differs",
+        ));
+    }
+    let automation = crate::foreign_automation::candidate::prepare_device(
+        device,
+        identity,
+        registry,
+        facts,
+        arrangement.tempo_map(),
+        arrangement.loop_region(),
+    )?
+    .map_or_else(
+        hex_lattice::PreparedParameterAutomation::default,
+        hex_lattice::PreparedParameterAutomation::for_foreign,
+    );
+    Ok(Some(hex_lattice::PreparedRuntimeInstance {
+        modulation: None,
+        automation,
+        meter: Default::default(),
+        owner: identity.owner(),
+        device_id: device.id().value(),
+        device_type: migrated.type_id(),
+        matrix: prepared.matrix,
+        bypassed: device.bypassed(),
+        sample_rate: context.sample_rate,
+        configuration: Some(Arc::new(migrated)),
+        definition: Some(hex_lattice::PreparedProcessorFactory::Foreign(facts)),
+    }))
+}
+
+/// Refuse the same selected MIDI root entering one source twice. Its independent
+/// route identities cannot currently distinguish an intentional duplicate stream.
+pub(crate) fn validate_source_midi_roots(project: &hex_project::Project) -> Result<(), Invalid> {
+    for source in project
+        .native_sources()
+        .iter()
+        .filter(|source| source.receiver().is_some())
+    {
+        let mut roots = std::collections::BTreeSet::new();
+        for track in project.source_contributors(source.id()) {
+            if !roots.insert(project.midi_source_track(track.id())) {
+                return Err(Invalid("shared source has ambiguous duplicate midi roots"));
+            }
+        }
+    }
+    Ok(())
+}
