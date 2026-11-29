@@ -761,3 +761,83 @@ fn device_slash_toggles_multiple_selected_devices_uniformly_and_back_on(cx: &mut
         }
     });
 }
+
+#[gpui::test]
+fn device_x_and_backspace_remove_multiple_selected_devices_and_undo_atomically(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (service, state, track, first, _, _) = actor_utility_fixture();
+    let state = apply(
+        &service,
+        Request::AddNativeDevice {
+            track,
+            class: NativeDeviceClass::Effect,
+            type_id: Box::new(state.project.device(first).unwrap().state().type_id()),
+            before: None,
+        },
+    )
+    .state;
+    let second = state.project.track(track).unwrap().devices()[1].id();
+    let instrument = state
+        .project
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let all_devices = vec![instrument, first, second];
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1800.0), px(800.0)));
+    visual.run_until_parked();
+
+    // 1. Select both effects [first, second] and remove them with `x`, then undo with `cmd-z`.
+    click_device(&mut visual, first, Modifiers::default());
+    click_device(
+        &mut visual,
+        second,
+        Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+    );
+    visual.simulate_keystrokes("x");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.error, None, "multi-device `x` must not set an error");
+    });
+    assert_eq!(chain(&editor, cx, track), [instrument]);
+
+    visual.simulate_keystrokes("cmd-z");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_eq!(chain(&editor, cx, track), all_devices);
+
+    // 2. Select instrument + both effects and remove all three with `backspace`, then undo.
+    click_device(&mut visual, instrument, Modifiers::default());
+    click_device(
+        &mut visual,
+        second,
+        Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+    );
+    visual.simulate_keystrokes("backspace");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(
+            view.error, None,
+            "multi-device `backspace` must not set an error"
+        );
+    });
+    assert!(chain(&editor, cx, track).is_empty());
+
+    visual.simulate_keystrokes("cmd-z");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_eq!(chain(&editor, cx, track), all_devices);
+}
