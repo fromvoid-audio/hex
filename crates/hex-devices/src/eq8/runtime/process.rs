@@ -114,7 +114,6 @@ impl Eq8Runtime {
     pub(in super::super) fn process_current_routing(&mut self, input: StereoFrame) -> StereoFrame {
         if self.smooth_remaining > 0 {
             self.snapshot_scalars();
-            self.snapshot_coeffs();
             self.advance_coefficients();
         }
         if self.audition_selection != self.audition_request || self.audition_selection.is_some() {
@@ -607,17 +606,53 @@ impl Eq8Runtime {
             return;
         }
         let divisor = f64::from(self.smooth_remaining);
-        let targets = self
-            .routing
-            .effective_target(self.automated_target.as_ref(), self.canonical_mode);
-        for (current, target) in self.coefficients.iter_mut().zip(targets) {
-            for (current, target) in current.iter_mut().flatten().zip(target.iter().flatten()) {
-                current.step_toward(*target, divisor);
+        let mut coeffs_changed = false;
+        for channel in 0..2 {
+            for band in 0..BAND_COUNT {
+                if !self.active_bands[channel][band] {
+                    continue;
+                }
+                let target_band = self
+                    .routing
+                    .effective_target(self.automated_target.as_ref(), self.canonical_mode)[channel]
+                    [band];
+                if self.coefficients[channel][band] != target_band {
+                    if !coeffs_changed {
+                        self.snapshot_coeffs();
+                        coeffs_changed = true;
+                    }
+                    for (current, target) in self.coefficients[channel][band]
+                        .iter_mut()
+                        .zip(target_band.iter())
+                    {
+                        if *current != *target {
+                            current.step_toward(*target, divisor);
+                        }
+                    }
+                }
             }
         }
         self.smooth_remaining -= 1;
         if self.smooth_remaining == 0 {
-            self.coefficients = targets.map(|bank| *bank);
+            if coeffs_changed {
+                let targets = self
+                    .routing
+                    .effective_target(self.automated_target.as_ref(), self.canonical_mode);
+                for (channel_coeffs, (channel_active, channel_targets)) in self
+                    .coefficients
+                    .iter_mut()
+                    .zip(self.active_bands.iter().zip(targets.iter()))
+                {
+                    for (band_coeffs, (&active, band_target)) in channel_coeffs
+                        .iter_mut()
+                        .zip(channel_active.iter().zip(channel_targets.iter()))
+                    {
+                        if active {
+                            *band_coeffs = *band_target;
+                        }
+                    }
+                }
+            }
             self.current_gain = self.target_gain;
             self.refresh_active_bands();
         } else {

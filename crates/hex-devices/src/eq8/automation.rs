@@ -292,6 +292,62 @@ impl Eq8Runtime {
             self.smooth_remaining = coefficient_smooth_frames(self.sample_rate);
         }
     }
+    fn apply_sampled_controls(
+        &mut self,
+        next: crate::parameter_binding::Pending<'_, ControlValues, COUNT>,
+    ) -> Result<(), DeviceContractError> {
+        let next_values = *next.effective_ref();
+        let old = *self.controls.effective_ref();
+        let banks = selected(self.mode);
+        let changed = banks
+            .into_iter()
+            .any(|bank| old.banks[bank] != next_values.banks[bank]);
+        let target = if self.band_targets_pending {
+            Some(design(&next_values.banks, self.mode, self.sample_rate)?)
+        } else if changed {
+            Some(redesign_changed(
+                self.current_target(),
+                &old,
+                &next_values,
+                banks,
+                self.sample_rate,
+            )?)
+        } else {
+            None
+        };
+        if self.controls.admitted(MODE_SLOT) {
+            let previous = (!self.band_targets_pending).then_some(&old);
+            let pending = self
+                .routing
+                .stage(next_values, previous, self.mode, self.sample_rate)?;
+            self.snapshot_pending_routing();
+            self.routing.install(pending);
+        }
+        self.snapshot_controls();
+        self.snapshot_scalars();
+        self.snapshot_audition();
+        self.controls.install(next);
+        self.install_enabled_bands(&next_values.banks);
+        if let Some(target) = target {
+            self.snapshot_automated_target();
+            self.set_automation_target(Some(target));
+            self.band_targets_pending = false;
+        }
+        self.retarget_gain(f64::from(next_values.gain));
+        Ok(())
+    }
+
+    #[inline]
+    fn process_block_maybe_bypassed(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
+        if bypassed {
+            for frame in frames.iter() {
+                let _ = self.process_frame(*frame);
+            }
+        } else {
+            self.process(frames);
+        }
+    }
+
     pub(super) fn process_automation(
         &mut self,
         frames: &mut [StereoFrame],
@@ -301,49 +357,156 @@ impl Eq8Runtime {
         let mut resolved = self
             .controls
             .resolve_block(&BINDINGS, values, frames.len())?;
+        if frames.is_empty() {
+            return Ok(());
+        }
+        if resolved.is_constant_block() {
+            if let Some(next) = self.controls.sample(&BINDINGS, &mut resolved, values, 0)? {
+                self.apply_sampled_controls(next)?;
+            }
+            self.process_block_maybe_bypassed(frames, bypassed);
+            return Ok(());
+        }
+        if let Some((varying_slot, varying_id)) = resolved.single_varying_lane()
+            && frames.len() <= 256
+        {
+            let mut lane_values = [None; 256];
+            values.fill_values(varying_id, &mut lane_values[..frames.len()])?;
+            if let Some(next) = self.controls.sample_single_varying(
+                &BINDINGS,
+                &mut resolved,
+                varying_slot,
+                lane_values[0],
+            )? {
+                self.apply_sampled_controls(next)?;
+            }
+            if lane_values[1..frames.len()]
+                .iter()
+                .all(|value| *value == lane_values[0])
+            {
+                self.process_block_maybe_bypassed(frames, bypassed);
+                return Ok(());
+            }
+            let input0 = frames[0];
+            let output0 = self.process_frame(input0);
+            if !bypassed {
+                frames[0] = output0;
+            }
+            let varying_binding = resolved.slot_binding_index(varying_slot);
+            if varying_binding == GAIN_SLOT {
+                for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
+                    self.snapshot_controls();
+                    if self
+                        .controls
+                        .update_initialized_single_varying(
+                            &BINDINGS,
+                            &mut resolved,
+                            varying_slot,
+                            lane_values[offset],
+                        )?
+                        .is_some()
+                    {
+                        let gain = f64::from(self.controls.effective_ref().gain);
+                        self.snapshot_scalars();
+                        self.retarget_gain(gain);
+                    }
+                    let input = *frame;
+                    let output = self.process_frame(input);
+                    if !bypassed {
+                        *frame = output;
+                    }
+                }
+                return Ok(());
+            }
+            if varying_binding < MODE_SLOT
+                && !self.controls.admitted(MODE_SLOT)
+                && !self.band_targets_pending
+            {
+                let bank = varying_binding / 40;
+                let band_idx = (varying_binding % 40) / 5;
+                let is_enable = (varying_binding % 5) == 0;
+                let banks = selected(self.mode);
+                let active_bank = banks[0] == bank || banks[1] == bank;
+                for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
+                    let prev_band = self.controls.effective_ref().banks[bank][band_idx];
+                    self.snapshot_controls();
+                    if self
+                        .controls
+                        .update_initialized_single_varying(
+                            &BINDINGS,
+                            &mut resolved,
+                            varying_slot,
+                            lane_values[offset],
+                        )?
+                        .is_some()
+                        && active_bank
+                    {
+                        let next_band = self.controls.effective_ref().banks[bank][band_idx];
+                        if next_band != prev_band {
+                            let stages = if next_band.enabled {
+                                design_band(next_band, self.sample_rate)?
+                            } else {
+                                [Coefficients::IDENTITY; 4]
+                            };
+                            let current = self.current_target();
+                            let mut target = [*current[0], *current[1]];
+                            if banks[0] == bank {
+                                target[0][band_idx] = stages;
+                            }
+                            if banks[1] == bank {
+                                target[1][band_idx] = stages;
+                            }
+                            self.snapshot_scalars();
+                            if is_enable {
+                                self.snapshot_audition();
+                                if banks[0] == bank {
+                                    self.enabled_bands[0][band_idx] = next_band.enabled;
+                                }
+                                if banks[1] == bank {
+                                    self.enabled_bands[1][band_idx] = next_band.enabled;
+                                }
+                                if self
+                                    .audition_request
+                                    .is_some_and(|s| !self.selection_is_enabled(s))
+                                {
+                                    self.audition_request = None;
+                                }
+                            }
+                            self.snapshot_automated_target();
+                            self.set_automation_target(Some(target));
+                        }
+                    }
+                    let input = *frame;
+                    let output = self.process_frame(input);
+                    if !bypassed {
+                        *frame = output;
+                    }
+                }
+                return Ok(());
+            }
+            for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
+                if let Some(next) = self.controls.sample_single_varying(
+                    &BINDINGS,
+                    &mut resolved,
+                    varying_slot,
+                    lane_values[offset],
+                )? {
+                    self.apply_sampled_controls(next)?;
+                }
+                let input = *frame;
+                let output = self.process_frame(input);
+                if !bypassed {
+                    *frame = output;
+                }
+            }
+            return Ok(());
+        }
         for (offset, frame) in frames.iter_mut().enumerate() {
             if let Some(next) = self
                 .controls
                 .sample(&BINDINGS, &mut resolved, values, offset)?
             {
-                let next_values = next.effective();
-                let old = self.controls.effective();
-                let banks = selected(self.mode);
-                let changed = banks
-                    .into_iter()
-                    .any(|bank| old.banks[bank] != next_values.banks[bank]);
-                let target = if self.band_targets_pending {
-                    Some(design(&next_values.banks, self.mode, self.sample_rate)?)
-                } else if changed {
-                    Some(redesign_changed(
-                        self.current_target(),
-                        &old,
-                        &next_values,
-                        banks,
-                        self.sample_rate,
-                    )?)
-                } else {
-                    None
-                };
-                if self.controls.admitted(MODE_SLOT) {
-                    let previous = (!self.band_targets_pending).then_some(&old);
-                    let pending =
-                        self.routing
-                            .stage(next_values, previous, self.mode, self.sample_rate)?;
-                    self.snapshot_pending_routing();
-                    self.routing.install(pending);
-                }
-                self.snapshot_controls();
-                self.snapshot_scalars();
-                self.snapshot_audition();
-                self.controls.install(next);
-                self.install_enabled_bands(&next_values.banks);
-                if let Some(target) = target {
-                    self.snapshot_automated_target();
-                    self.set_automation_target(Some(target));
-                    self.band_targets_pending = false;
-                }
-                self.retarget_gain(f64::from(next_values.gain));
+                self.apply_sampled_controls(next)?;
             }
             let input = *frame;
             let output = self.process_frame(input);
