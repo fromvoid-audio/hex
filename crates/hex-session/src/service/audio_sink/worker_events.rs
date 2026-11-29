@@ -7,7 +7,7 @@ use std::time::Duration;
 /// only for focused preexisting WorkerEvents unit fixtures; production always
 /// exercises the annotated form through Service's unique EventReceiver.
 pub(super) enum DiagnosticEventSender {
-    Observed(SyncSender<super::diagnostics::ObservedEvent>),
+    Observed(SyncSender<Box<super::diagnostics::ObservedEvent>>),
     #[cfg(test)]
     Plain(SyncSender<Event>),
 }
@@ -20,7 +20,10 @@ impl DiagnosticEventSender {
     ) -> Result<(), TrySendError<Event>> {
         match self {
             Self::Observed(sender) => sender
-                .try_send(super::diagnostics::ObservedEvent { event, request })
+                .try_send(Box::new(super::diagnostics::ObservedEvent {
+                    event,
+                    request,
+                }))
                 .map_err(|error| match error {
                     TrySendError::Full(event) => TrySendError::Full(event.event),
                     TrySendError::Disconnected(event) => TrySendError::Disconnected(event.event),
@@ -229,7 +232,7 @@ impl WorkerEvents {
         )
     }
     pub(in crate::service) fn new_with_diagnostics(
-        sender: SyncSender<super::diagnostics::ObservedEvent>,
+        sender: SyncSender<Box<super::diagnostics::ObservedEvent>>,
         shutdown: Arc<AtomicBool>,
         audio: Option<Box<dyn WorkerAudioSink>>,
         diagnostics: Arc<super::diagnostics::Hooks>,

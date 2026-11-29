@@ -349,7 +349,7 @@ impl Inputs<'_> {
         let observation_quote = playback
             .observation_storage_quote_on_control()
             .map_err(SessionError::Engine)?;
-        self.admit_with_requirements(
+        let admitted = self.admit_with_requirements_inventory(
             &snapshot.resources,
             Some(&snapshot.prepared),
             &sink.resident_admission(),
@@ -370,15 +370,16 @@ impl Inputs<'_> {
             )
             .ok_or(SessionError::Invalid("observation storage overflow"))?;
         // The offline sink may capture configuration handles before final admission. Reserve
-        // their bounded metadata overlap before that allocation; actual capacities are visited
-        // again together with the old pending owner before acceptance.
-        self.admit_with_requirements(
-            &snapshot.resources,
-            Some(&snapshot.prepared),
-            &sink.resident_admission(),
-            runtime,
+        // their bounded metadata overlap before that allocation using the exact union
+        // inventory just audited above; actual capacities are visited again together with
+        // the old pending owner inside publish_resident_transition before acceptance.
+        admitted.recheck_allowances(
+            self.admission
+                .runtime_bytes
+                .checked_add(runtime)
+                .ok_or(SessionError::Invalid("resident runtime allowance overflow"))?,
             snapshot.resources.metadata_bytes()?,
-            snapshot.file_requirements(),
+            self.limits.storage,
         )?;
         // Derive the report from the actual prepared snapshot, not from the
         // caller's optional preview identifiers. A rebased context is unknown.
