@@ -194,6 +194,24 @@ impl ShifterScalar {
         self.cached_pitch_ratio[ch]
     }
 
+    #[inline]
+    pub(super) fn all_ramps_settled(&self) -> bool {
+        self.coarse_st.is_settled()
+            && self.fine_ct.is_settled()
+            && self.coarse_hz.is_settled()
+            && self.fine_hz.is_settled()
+            && self.window_ms.is_settled()
+            && self.tone_hz.is_settled()
+            && self.feedback.is_settled()
+            && self.lfo_rate_hz.is_settled()
+            && self.lfo_duty.is_settled()
+            && self.lfo_stereo_amount.is_settled()
+            && self.lfo_amount.is_settled()
+            && self.env_amount.is_settled()
+            && self.output_gain_db.is_settled()
+            && self.dry_wet.is_settled()
+    }
+
     pub(super) fn is_quiescent(&self, tail_limit: u32) -> bool {
         (self.silent_frames >= tail_limit
             || (self.pitch_valid == 0 && self.delay_valid == 0 && self.freq_shifter.is_quiescent()))
