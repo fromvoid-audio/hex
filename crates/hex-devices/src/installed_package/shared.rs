@@ -1,0 +1,412 @@
+//! Shared `.hexdevice` C ABI v1 parameter wrapping, borrowed-resource dispatch, and definition core.
+use super::*;
+
+/// Dispatch one C ABI process call using caller-borrowed immutable PCM
+/// resources on the stack with zero heap allocations (`#3002`).
+pub(super) fn call_process_with_borrowed_resources(
+    inst: &mut PackageInstance,
+    supports_borrowed_resources: bool,
+    input: &[[f32; 2]],
+    output: &mut [[f32; 2]],
+    param_events: &[AbiParamEvent],
+    note_events: &[AbiNoteEvent],
+    resources: &dyn DeviceResources,
+) -> Result<(), AbiStatus> {
+    if !supports_borrowed_resources {
+        return inst.process(input, output, param_events, note_events);
+    }
+    let count = resources.len();
+    if count > MAX_DEVICE_ASSET_REFERENCES {
+        return Err(AbiStatus::InvalidArg);
+    }
+    let mut borrowed = [BorrowedAbiResource {
+        meta: AbiResourceDescriptor::empty(),
+        pcm: BorrowedAbiPcm::Mono(EMPTY_MONO_PCM),
+    }; MAX_DEVICE_ASSET_REFERENCES];
+    for (idx, dst) in borrowed.iter_mut().take(count).enumerate() {
+        let view = resources.get(idx).ok_or(AbiStatus::InvalidArg)?;
+        let (layout, pcm) = match view.pcm {
+            DeviceResourcePcm::Mono(slice) => (RESOURCE_LAYOUT_MONO, BorrowedAbiPcm::Mono(slice)),
+            DeviceResourcePcm::Stereo(slice) => (
+                RESOURCE_LAYOUT_STEREO_INTERLEAVED,
+                BorrowedAbiPcm::Stereo(slice),
+            ),
+        };
+        let frame_count = u64::try_from(view.pcm.frames()).map_err(|_| AbiStatus::InvalidArg)?;
+        *dst = BorrowedAbiResource {
+            meta: AbiResourceDescriptor {
+                struct_size: std::mem::size_of::<AbiResourceDescriptor>() as u32,
+                slot: view.slot.value(),
+                asset_id: view.identity.asset.value(),
+                sample_rate: view.sample_rate,
+                channel_layout: layout,
+                frame_count,
+                derivation_version: view.identity.derivation_version,
+                reserved: 0,
+                content_sha256: view.identity.content,
+                derivation_sha256: view.identity.derivation,
+            },
+            pcm,
+        };
+    }
+    inst.process_with_resources(input, output, param_events, note_events, &borrowed[..count])
+}
+
+pub(super) fn param_value_to_f32(
+    desc: ParameterDescriptor,
+    value: ParameterValue,
+) -> Result<f32, DeviceContractError> {
+    desc.validate(value)?;
+    Ok(match value {
+        ParameterValue::Float(v) => v,
+        ParameterValue::Bool(b) => {
+            if b {
+                1.0
+            } else {
+                0.0
+            }
+        }
+        ParameterValue::Choice(c) => c as f32,
+    })
+}
+
+pub(super) fn static_param_label(index: usize, raw: &str) -> &'static str {
+    match raw {
+        "gain" => "gain",
+        "balance" => "balance",
+        "width" => "width",
+        "invert_left" => "invert_left",
+        "invert_right" => "invert_right",
+        "mute" => "mute",
+        "drive" => "drive",
+        "mix" => "mix",
+        "trim" => "trim",
+        "cutoff" => "cutoff",
+        "resonance" => "resonance",
+        "attack" => "attack",
+        "release" => "release",
+        "threshold" => "threshold",
+        "ratio" => "ratio",
+        "rate" => "rate",
+        "amount" => "amount",
+        "depth" => "depth",
+        "feedback" => "feedback",
+        "decay" => "decay",
+        _ => match index {
+            0 => "param_0",
+            1 => "param_1",
+            2 => "param_2",
+            3 => "param_3",
+            4 => "param_4",
+            5 => "param_5",
+            6 => "param_6",
+            7 => "param_7",
+            8 => "param_8",
+            9 => "param_9",
+            10 => "param_10",
+            11 => "param_11",
+            12 => "param_12",
+            13 => "param_13",
+            14 => "param_14",
+            15 => "param_15",
+            _ => "param",
+        },
+    }
+}
+
+pub(super) fn abi_param_to_descriptor(
+    index: usize,
+    raw: &AbiParameterDescriptor,
+) -> Result<(ParameterDescriptor, String), DeviceContractError> {
+    let name = raw
+        .validate()
+        .map_err(|_| DeviceContractError::InvalidDescriptor)?;
+    let id = ParameterId::new(raw.id)?;
+    let label = static_param_label(index, name);
+    let descriptor = ParameterDescriptor {
+        id,
+        label,
+        kind: ParameterKind::Float {
+            min: raw.min,
+            max: raw.max,
+            unit: None,
+        },
+        default: ParameterValue::Float(raw.default_value),
+        presentation: ParameterPresentation::Linear,
+    };
+    descriptor.validate_descriptor()?;
+    Ok((descriptor, name.to_owned()))
+}
+
+pub(super) fn encode_param_wrapped_state(
+    identity: &PackageIdentityEnvelope,
+    params: &[(u32, f32)],
+    raw_state: &[u8],
+) -> Result<Vec<u8>, DeviceContractError> {
+    let mut inner = Vec::with_capacity(8 + params.len() * 8 + raw_state.len());
+    inner.extend_from_slice(&PARAM_TABLE_MAGIC);
+    inner.extend_from_slice(&(params.len() as u16).to_le_bytes());
+    inner.extend_from_slice(&(raw_state.len() as u16).to_le_bytes());
+    for &(id, val) in params {
+        inner.extend_from_slice(&id.to_le_bytes());
+        inner.extend_from_slice(&val.to_le_bytes());
+    }
+    inner.extend_from_slice(raw_state);
+    identity.encode_with_raw_state(&inner)
+}
+
+type DecodedParamState<'a> = (PackageIdentityEnvelope, Vec<(u32, f32)>, &'a [u8]);
+type ValidatedParamState<'a> = (Vec<(u32, f32)>, &'a [u8]);
+
+pub(super) fn decode_param_wrapped_state(
+    bytes: &[u8],
+) -> Result<DecodedParamState<'_>, DeviceContractError> {
+    let (identity, inner) = PackageIdentityEnvelope::decode_with_raw_state(bytes)?;
+    if inner.len() < 8 || inner[0..4] != PARAM_TABLE_MAGIC {
+        return Err(DeviceContractError::MalformedState);
+    }
+    let count = usize::from(u16::from_le_bytes([inner[4], inner[5]]));
+    let raw_len = usize::from(u16::from_le_bytes([inner[6], inner[7]]));
+    let table_end = 8usize
+        .checked_add(
+            count
+                .checked_mul(8)
+                .ok_or(DeviceContractError::MalformedState)?,
+        )
+        .ok_or(DeviceContractError::MalformedState)?;
+    if table_end
+        .checked_add(raw_len)
+        .ok_or(DeviceContractError::MalformedState)?
+        != inner.len()
+    {
+        return Err(DeviceContractError::MalformedState);
+    }
+    let mut params = Vec::with_capacity(count);
+    let mut cursor = 8usize;
+    for _ in 0..count {
+        let id = u32::from_le_bytes([
+            inner[cursor],
+            inner[cursor + 1],
+            inner[cursor + 2],
+            inner[cursor + 3],
+        ]);
+        let val = f32::from_le_bytes([
+            inner[cursor + 4],
+            inner[cursor + 5],
+            inner[cursor + 6],
+            inner[cursor + 7],
+        ]);
+        if !val.is_finite() {
+            return Err(DeviceContractError::MalformedState);
+        }
+        params.push((id, val));
+        cursor += 8;
+    }
+    Ok((identity, params, &inner[table_end..]))
+}
+
+#[derive(Clone)]
+pub(super) struct SharedPackageDefinition {
+    pub(super) module: PackageModule,
+    pub(super) descriptor: AbiDescriptor,
+    pub(super) type_id: DeviceTypeId,
+    pub(super) identity: PackageIdentityEnvelope,
+    pub(super) parameters: Vec<ParameterDescriptor>,
+    pub(super) parameter_names: Vec<String>,
+    pub(super) default_raw_state: Vec<u8>,
+}
+
+impl SharedPackageDefinition {
+    pub(super) fn load(
+        dylib_path: &Path,
+        publisher_id: String,
+        package_sha256: [u8; 32],
+        expected_kind: u32,
+    ) -> Result<Self, DeviceContractError> {
+        let module =
+            PackageModule::load(dylib_path).map_err(|_| DeviceContractError::InvalidDescriptor)?;
+        let descriptor = module.descriptor();
+        let (type_id, versions) = descriptor
+            .validate()
+            .map_err(|_| DeviceContractError::InvalidDescriptor)?;
+        if descriptor.device_kind != expected_kind {
+            return Err(DeviceContractError::WrongDeviceType);
+        }
+        let mut parameters = Vec::with_capacity(descriptor.parameter_count as usize);
+        let mut parameter_names = Vec::with_capacity(descriptor.parameter_count as usize);
+        for i in 0..descriptor.parameter_count {
+            let raw = module
+                .parameter_descriptor(i)
+                .map_err(|_| DeviceContractError::InvalidDescriptor)?;
+            let (desc, name) = abi_param_to_descriptor(i as usize, &raw)?;
+            parameters.push(desc);
+            parameter_names.push(name);
+        }
+        hex_lattice_contract::validate_parameter_descriptors(&parameters)?;
+
+        // Capture canonical default raw state once on control.
+        let inst = module
+            .create_instance(48_000)
+            .map_err(|_| DeviceContractError::RuntimeAllocation)?;
+        let default_raw_state = if (descriptor.capabilities & CAP_STATE_PERSISTENCE) != 0 {
+            let mut buf = vec![0u8; PACKAGE_ABI_MAX_STATE_BYTES as usize];
+            let len = inst
+                .get_state(&mut buf)
+                .map_err(|_| DeviceContractError::MalformedState)?;
+            buf.truncate(len);
+            buf
+        } else {
+            Vec::new()
+        };
+
+        let type_id_str = type_id.as_str()?.to_owned();
+        let identity = PackageIdentityEnvelope {
+            publisher_id,
+            type_id: type_id_str,
+            package_major: versions.package_major,
+            package_minor: versions.package_minor,
+            package_patch: versions.package_patch,
+            state_version: versions.state_version,
+            abi_version: versions.abi_version,
+            ui_version: versions.ui_version,
+            package_sha256,
+        };
+
+        Ok(Self {
+            module,
+            descriptor,
+            type_id,
+            identity,
+            parameters,
+            parameter_names,
+            default_raw_state,
+        })
+    }
+
+    pub(super) fn default_param_pairs(&self) -> Vec<(u32, f32)> {
+        self.parameters
+            .iter()
+            .map(|p| {
+                let v = match p.default {
+                    ParameterValue::Float(f) => f,
+                    ParameterValue::Bool(b) => {
+                        if b {
+                            1.0
+                        } else {
+                            0.0
+                        }
+                    }
+                    ParameterValue::Choice(c) => c as f32,
+                };
+                (p.id.value(), v)
+            })
+            .collect()
+    }
+
+    pub(super) fn default_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
+        let payload = encode_param_wrapped_state(
+            &self.identity,
+            &self.default_param_pairs(),
+            &self.default_raw_state,
+        )?;
+        NativeDeviceState::new(self.type_id, self.descriptor.state_version, payload)
+    }
+
+    pub(super) fn validate_and_decode<'a>(
+        &self,
+        state: &'a NativeDeviceState,
+    ) -> Result<ValidatedParamState<'a>, DeviceContractError> {
+        if state.type_id() != self.type_id {
+            return Err(DeviceContractError::WrongDeviceType);
+        }
+        if state.state_version() != self.descriptor.state_version {
+            return Err(DeviceContractError::UnsupportedStateVersion);
+        }
+        let (identity, params, raw) = decode_param_wrapped_state(state.payload())?;
+        // Refuse mismatched package generation nondestructively.
+        if identity != self.identity {
+            return Err(DeviceContractError::UnsupportedStateVersion);
+        }
+        if params.len() != self.parameters.len() {
+            return Err(DeviceContractError::MalformedState);
+        }
+        for (&(id, val), desc) in params.iter().zip(self.parameters.iter()) {
+            if id != desc.id.value() {
+                return Err(DeviceContractError::MalformedState);
+            }
+            desc.validate(ParameterValue::Float(val))?;
+        }
+        Ok((params, raw))
+    }
+
+    pub(super) fn read_parameter(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<ParameterValue, DeviceContractError> {
+        let (params, _) = self.validate_and_decode(state)?;
+        let (_, val) = params
+            .into_iter()
+            .find(|&(id, _)| id == parameter.value())
+            .ok_or(DeviceContractError::UnknownParameter)?;
+        Ok(ParameterValue::Float(val))
+    }
+
+    pub(super) fn patch_parameter(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+        value: ParameterValue,
+    ) -> Result<NativeDeviceState, DeviceContractError> {
+        let (mut params, raw_state) = self.validate_and_decode(state)?;
+        let desc = self
+            .parameters
+            .iter()
+            .find(|d| d.id == parameter)
+            .ok_or(DeviceContractError::UnknownParameter)?;
+        desc.validate(value)?;
+        let ParameterValue::Float(float_val) = value else {
+            return Err(DeviceContractError::InvalidParameterValue);
+        };
+
+        // Apply parameter edit on a control-side instance and re-capture opaque state.
+        let mut inst = self
+            .module
+            .create_instance(48_000)
+            .map_err(|_| DeviceContractError::RuntimeAllocation)?;
+        if (self.descriptor.capabilities & CAP_STATE_PERSISTENCE) != 0 && !raw_state.is_empty() {
+            inst.set_state(raw_state)
+                .map_err(|_| DeviceContractError::MalformedState)?;
+        }
+        let ev = [AbiParamEvent {
+            sample_offset: 0,
+            parameter_id: parameter.value(),
+            value: float_val,
+            reserved: 0,
+        }];
+        let input = [[0.0f32; 2]; 1];
+        let mut output = [[0.0f32; 2]; 1];
+        inst.process(&input, &mut output, &ev, &[])
+            .map_err(|_| DeviceContractError::InvalidParameterValue)?;
+
+        let new_raw = if (self.descriptor.capabilities & CAP_STATE_PERSISTENCE) != 0 {
+            let mut buf = vec![0u8; PACKAGE_ABI_MAX_STATE_BYTES as usize];
+            let len = inst
+                .get_state(&mut buf)
+                .map_err(|_| DeviceContractError::MalformedState)?;
+            buf.truncate(len);
+            buf
+        } else {
+            raw_state.to_vec()
+        };
+
+        for (id, val) in &mut params {
+            if *id == parameter.value() {
+                *val = float_val;
+            }
+        }
+        let payload = encode_param_wrapped_state(&self.identity, &params, &new_raw)?;
+        NativeDeviceState::new(self.type_id, self.descriptor.state_version, payload)?
+            .with_host_metadata_from(state)
+    }
+}
