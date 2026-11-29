@@ -213,7 +213,13 @@ fn fixture_at_rate(
     Arc<hex_engine::PreparedRevision>,
 ) {
     let length = rate / 2;
-    let mut session = Session::new(rate, 32, u64::from(length) + 192).unwrap();
+    let mut session = Session::from_loaded(
+        Project::new(rate).unwrap(),
+        32,
+        u64::from(length) + 192,
+        Vec::new(),
+    )
+    .unwrap();
     let audio = Audio::new(
         rate,
         (0..length)

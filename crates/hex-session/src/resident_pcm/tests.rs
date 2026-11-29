@@ -256,7 +256,8 @@ fn sinc_v2_asset_saves_as_schema64_and_reopens_with_its_own_conversion_law() {
     )
     .unwrap();
     assert_ne!(v1.frames(), v2.frames(), "the laws differ for this source");
-    let mut session = Session::new(16_000, 16, 1024).unwrap();
+    let mut session =
+        Session::from_loaded(Project::new(16_000).unwrap(), 16, 1024, Vec::new()).unwrap();
     let prepared = PreparedImport::for_conversion(
         decoded.clone(),
         16_000,

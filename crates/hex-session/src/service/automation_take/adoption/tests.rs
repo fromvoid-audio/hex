@@ -49,7 +49,13 @@ fn fixture(outgoing: AutomationInterpolation) -> (Session, DeviceId, DraftProven
         controller: Some(&[]),
     })
     .unwrap();
-    let mut session = Session::new(48_000, 16, 4096).unwrap();
+    let mut session = Session::from_loaded(
+        hex_project::Project::new(48_000).unwrap(),
+        16,
+        4096,
+        Vec::new(),
+    )
+    .unwrap();
     // Canonical conversion fixture only: no SDK runtime or publication authority.
     // Runtime PCM/admission is owned by the later capture consumer.
     let Created::Device(device) = session

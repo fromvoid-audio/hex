@@ -151,11 +151,25 @@ impl Fixture {
         let inserted = receive();
         assert!(inserted.error.is_none(), "{:?}", inserted.error);
         let device = inserted.state.project.tracks()[0].devices()[0].id();
-        // A marker-only section edit takes no lease.
+        // Marker-only section edits take no lease: clear any auto-created first
+        // section before adding the explicit [0..4] fixture section.
+        let mut section_revision = inserted.state.revision;
+        if let Some(auto) = inserted.state.project.arrangement_sections().first() {
+            service
+                .submit(Request::EditArrangementSection {
+                    project_generation: 0,
+                    revision: section_revision,
+                    command: Command::RemoveArrangementSection(auto.id()),
+                })
+                .unwrap();
+            let removed = receive();
+            assert!(removed.error.is_none(), "{:?}", removed.error);
+            section_revision = removed.state.revision;
+        }
         service
             .submit(Request::EditArrangementSection {
                 project_generation: 0,
-                revision: inserted.state.revision,
+                revision: section_revision,
                 command: Command::AddArrangementSection {
                     name: "verse".into(),
                     color: hex_project::ElementColor::Rose,
