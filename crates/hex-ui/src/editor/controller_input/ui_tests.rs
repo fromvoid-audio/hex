@@ -1,0 +1,776 @@
+//! GPUI integration tests for controller input settings, menus, streaming guard, recording, and MPE.
+use super::*;
+
+#[gpui::test]
+fn settings_uses_stable_port_identity_preserves_missing_choice_and_saves_explicit_selection(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::editor::midi_canvas::creation_tests::fixture;
+    let (mut visual, editor, _environment, _) = fixture(cx);
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        assert!(!view.controller_input.preferences.loading);
+        view.controller_input.preferences.value = hex_preferences::MidiInputPreferences {
+            port: Some(hex_preferences::MidiInputPort {
+                id: 42,
+                name: "Original Name".into(),
+            }),
+            channel: 3,
+            ..Default::default()
+        };
+        view.controller_input.channel = 3;
+        view.install_controller_selectors(
+            vec![
+                hex_midi::Port {
+                    id: 7,
+                    name: "Original Name".into(),
+                },
+                hex_midi::Port {
+                    id: 42,
+                    name: "Renamed Device".into(),
+                },
+            ],
+            cx,
+        );
+        assert_eq!(view.controller_input.selected_port.as_ref().unwrap().id, 42);
+        view.install_controller_selectors(
+            vec![hex_midi::Port {
+                id: 7,
+                name: "Other Device".into(),
+            }],
+            cx,
+        );
+        assert!(view.controller_input.selected_port.is_none());
+        assert_eq!(
+            view.controller_input
+                .preferences
+                .value
+                .port
+                .as_ref()
+                .unwrap()
+                .id,
+            42
+        );
+    });
+    visual.simulate_keystrokes("cmd-,");
+    visual.run_until_parked();
+    let panel = visual.debug_bounds("theme settings panel").unwrap();
+    for id in [
+        "midi-input-settings",
+        "controller-input-port",
+        "controller-input-channel",
+    ] {
+        let bounds = visual.debug_bounds(id).unwrap();
+        assert!(bounds.origin.y >= panel.origin.y);
+        assert!(bounds.origin.y + bounds.size.height <= panel.origin.y + panel.size.height);
+    }
+    editor.update(&mut visual, |view, cx| view.select_controller_port(1, cx));
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.controller_input.preferences.saving);
+        assert!(view.controller_input.preferences.error.is_none());
+        let persisted = hex_preferences::load_midi_input_preferences(
+            view.controller_input.preferences.path.as_ref().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(persisted.channel, 3);
+        let port = persisted.port.unwrap();
+        assert_eq!((port.id, port.name.as_str()), (7, "Other Device"));
+    });
+}
+
+#[gpui::test]
+fn controller_input_menu_preserves_viewport_and_dismisses_without_editor_actions(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{Modifiers, VisualTestContext, point, size};
+    let (handle, editor) = crate::editor::clip_drag_ui_test::editor_window(
+        cx,
+        hex_project::Project::new(48_000).unwrap(),
+        Arc::default(),
+    );
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(880.0), px(540.0)));
+    visual.run_until_parked();
+    let viewport = visual.debug_bounds("arrangement-content").unwrap();
+    editor.update(&mut visual, |view, cx| {
+        view.install_controller_selectors(
+            vec![hex_midi::Port {
+                id: 1,
+                name: "a synthetic endpoint with a deliberately long display name".into(),
+            }],
+            cx,
+        );
+        // Display the longest endpoint without activating any hardware.
+        view.controller_input
+            .port_selector
+            .as_ref()
+            .unwrap()
+            .update(cx, |selector, cx| {
+                selector.set_selected(1, cx).expect("synthetic port choice");
+            });
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert_eq!(
+        visual.debug_bounds("arrangement-content").unwrap(),
+        viewport
+    );
+    let status = visual.debug_bounds("editor-status-bar").unwrap();
+    assert_eq!(status.size.height, px(22.0));
+    let message = visual.debug_bounds("editor-status-message").unwrap();
+    assert!(message.size.width >= px(50.0), "message={message:?}");
+    let revision = visual.debug_bounds("editor-revision-status").unwrap();
+    assert!(revision.size.width >= px(64.0) && revision.size.width <= px(176.0));
+    assert!(revision.origin.x + revision.size.width <= status.origin.x + status.size.width);
+    assert!(visual.debug_bounds("controller-input-panel").is_none());
+    let previous_focus = visual.update(|window, cx| window.focused(cx));
+    let open = |visual: &mut VisualTestContext| {
+        let button = visual.debug_bounds("controller-input-menu").unwrap();
+        let position = point(button.origin.x + px(10.0), button.origin.y + px(10.0));
+        visual.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+        visual.run_until_parked();
+    };
+    open(&mut visual);
+    let panel = visual.debug_bounds("controller-input-panel").unwrap();
+    assert_eq!(
+        visual.debug_bounds("editor-status-message").unwrap(),
+        message
+    );
+    assert_eq!(
+        visual.debug_bounds("editor-revision-status").unwrap(),
+        revision
+    );
+    assert!(panel.origin.y + panel.size.height <= status.origin.y);
+    for id in [
+        "controller-input-refresh",
+        "controller-input-port",
+        "controller-input-channel",
+    ] {
+        let control = visual
+            .debug_bounds(id)
+            .expect("controller control is visible");
+        assert!(control.origin.y >= panel.origin.y);
+        assert!(control.origin.y + control.size.height <= panel.origin.y + panel.size.height);
+        assert!(control.origin.x >= panel.origin.x);
+        assert!(control.origin.x + control.size.width <= panel.origin.x + panel.size.width);
+    }
+    assert_eq!(
+        visual.debug_bounds("arrangement-content").unwrap(),
+        viewport
+    );
+    // The deferred selector popup remains interactive above the menu backdrop.
+    let channel = visual.debug_bounds("controller-input-channel").unwrap();
+    let position = point(channel.origin.x + px(10.0), channel.origin.y + px(10.0));
+    visual.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("controller-input-panel").is_some());
+    assert!(
+        visual
+            .debug_bounds("controller-input-channel-popup")
+            .is_none()
+    );
+    visual.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    let option = visual
+        .debug_bounds("controller-input-channel-option-15")
+        .unwrap();
+    let position = point(option.origin.x + px(10.0), option.origin.y + px(9.0));
+    visual.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.controller_input.channel, 15);
+        assert!(view.controller_input_is_open());
+        assert!(
+            view.controller_input.handle.is_none(),
+            "menu/choices do not discover hardware"
+        );
+    });
+    let port = visual.debug_bounds("controller-input-port").unwrap();
+    let position = point(port.origin.x + px(10.0), port.origin.y + px(10.0));
+    visual.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    let off = visual
+        .debug_bounds("controller-input-port-option-0")
+        .unwrap();
+    let position = point(off.origin.x + px(10.0), off.origin.y + px(9.0));
+    visual.simulate_mouse_down(position, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(position, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(cx, |view, cx| {
+        assert!(view.controller_input_is_open());
+        assert_eq!(
+            view.controller_input
+                .port_selector
+                .as_ref()
+                .unwrap()
+                .read(cx)
+                .selected(),
+            0
+        );
+        assert!(view.controller_input.selected_port.is_none());
+        assert!(view.controller_input.handle.is_none());
+    });
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("controller-input-panel").is_none());
+    visual.update(|window, _| {
+        if let Some(focus) = &previous_focus {
+            assert!(focus.is_focused(window));
+        }
+    });
+    open(&mut visual);
+    visual.simulate_mouse_down(
+        point(px(5.0), px(100.0)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_up(
+        point(px(5.0), px(100.0)),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("controller-input-panel").is_none());
+    editor.read_with(cx, |view, _| {
+        assert!(view.test_probes.last_enqueued_edit.is_none())
+    });
+}
+
+#[gpui::test]
+fn controller_input_streaming_guard_cancels_without_discovery_or_retry(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{AppContext, Empty};
+    let mut project =
+        hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
+    let hex_project::Created::Track(track) = project
+        .execute(hex_project::Command::InsertTrackWithDevice {
+            name: "controller".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: hex_project::default_instrument_state().expect("fixture instrument state"),
+        })
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let instrument = project
+        .project()
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let input = Arc::new(LiveExpressionInput::new(0, track, instrument));
+    let bootstrap = cx.add_window(|_, _| Empty);
+    let handle = *bootstrap;
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            let service = hex_session::service::Service::new(48_000, 8, 8_000_000).unwrap();
+            window.replace_root(cx, |window, cx| {
+                let preferences = std::env::temp_dir()
+                    .join(format!("hex-controller-input-test-{}", std::process::id()));
+                EditorView::new_for_test_with_theme_preferences_path(
+                    window,
+                    cx,
+                    service,
+                    Err("test offline output".into()),
+                    preferences.join("browser"),
+                    preferences.join("recent"),
+                    preferences.join("theme"),
+                )
+            })
+        })
+        .unwrap();
+    editor.update(cx, |view, cx| {
+        view.audio_pub.document_audio_mode = hex_session::DocumentAudioMode::VerifiedStreaming;
+        view.controller_input.input = Some(Arc::clone(&input));
+        view.controller_input.selected_port = Some(hex_midi::Port {
+            id: 1,
+            name: "synthetic".into(),
+        });
+        view.controller_input.target = Some((0, track, instrument));
+        let requests = view.worker_requests_pending;
+        view.refresh_controller_inputs(cx);
+        assert!(
+            view.controller_input.handle.is_none(),
+            "streaming refusal must precede discovery/native worker lookup"
+        );
+        assert_eq!(
+            view.error.as_deref(),
+            Some("controller input is unavailable for verified streaming audio")
+        );
+        assert!(view.tick_controller_input(cx));
+        assert!(input.is_cancelled());
+        assert!(view.controller_input.selected_port.is_none());
+        assert_eq!(view.worker_requests_pending, requests);
+        let activation = view.controller_input.activation;
+        assert!(!view.tick_controller_input(cx));
+        assert_eq!(
+            view.controller_input.activation, activation,
+            "refusal must not run a repeated activation/cancellation loop"
+        );
+    });
+}
+
+#[gpui::test]
+fn midi_recording_reprepare_preserves_configured_hardware_when_replacing_cancelled_root(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::editor::midi_canvas::creation_tests::{fixture, pump};
+    let (mut visual, editor, _environment, _) = fixture(cx);
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(hex_session::service::Request::Edit(
+            hex_project::Command::InsertInstrument {
+                track: view.selected_track.unwrap(),
+                state: hex_project::default_instrument_state().unwrap(),
+            }
+        )));
+    });
+    pump(&editor, &mut visual);
+    for computer_enabled in [false, true] {
+        editor.update(&mut visual, |view, cx| {
+            let old = Arc::new(
+                hex_engine::computer_keyboard::ComputerKeyboardInput::default()
+                    .with_live_notes()
+                    .unwrap(),
+            );
+            let token = old
+                .live_notes()
+                .unwrap()
+                .current_activation_on_control()
+                .unwrap();
+            view.computer_keyboard.enabled = computer_enabled;
+            view.computer_keyboard.input = Some(Arc::clone(&old));
+            view.controller_input.selected_port = Some(hex_midi::Port {
+                id: 42,
+                name: "configured".into(),
+            });
+            view.controller_input.note_input = Some((Arc::clone(&old), token));
+            view.controller_input.connected = true;
+            view.reprepare_controller_for_recording();
+            view.cancel_computer_keyboard();
+            assert!(old.is_cancelled());
+            assert!(view.controller_input.note_input.is_none());
+            assert!(!view.controller_input.connected);
+            assert_eq!(view.controller_input.selected_port.as_ref().unwrap().id, 42);
+            view.tick_controller_input(cx);
+            assert_eq!(view.controller_input.selected_port.as_ref().unwrap().id, 42);
+            view.controller_input.cancel();
+        });
+        pump(&editor, &mut visual);
+    }
+}
+
+#[gpui::test]
+fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_retires_held_notes(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::editor::midi_canvas::creation_tests::{fixture, pump};
+    use gpui::{Modifiers, point};
+
+    let (mut visual, editor, _environment, _) = fixture(cx);
+    // Start with an unsupported target (Sine) to verify visible MPE refusal before switching to FM4.
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(hex_session::service::Request::Edit(
+            hex_project::Command::InsertInstrument {
+                track: view.selected_track.unwrap(),
+                state: hex_project::default_instrument_state().unwrap(),
+            }
+        )));
+    });
+    pump(&editor, &mut visual);
+
+    let worker = hex_midi::Worker::start().unwrap();
+    let handle = worker.handle();
+
+    editor.update(&mut visual, |view, cx| {
+        assert!(!view.controller_target_supports_mpe_pitch());
+        view.controller_input.handle = Some(handle.clone());
+        view.install_controller_selectors(
+            vec![
+                hex_midi::Port {
+                    id: 101,
+                    name: "LinnStrument".into(),
+                },
+                hex_midi::Port {
+                    id: 202,
+                    name: "Seaboard".into(),
+                },
+            ],
+            cx,
+        );
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    // Open native Settings (Cmd+,) and verify MPE zone control renders inside the panel.
+    visual.simulate_keystrokes("cmd-,");
+    visual.run_until_parked();
+    let panel = visual.debug_bounds("theme settings panel").unwrap();
+    let mpe_zone_bounds = visual.debug_bounds("controller-input-mpe-zone").unwrap();
+    assert!(mpe_zone_bounds.origin.y >= panel.origin.y);
+    assert!(
+        mpe_zone_bounds.origin.y + mpe_zone_bounds.size.height
+            <= panel.origin.y + panel.size.height
+    );
+    assert!(
+        visual
+            .debug_bounds("controller-input-mpe-members")
+            .is_none(),
+        "member-channel selector stays hidden while MPE is off"
+    );
+
+    // Select Lower Zone via rendered popup interaction!
+    let zone_click = point(
+        mpe_zone_bounds.origin.x + px(10.0),
+        mpe_zone_bounds.origin.y + px(10.0),
+    );
+    visual.simulate_mouse_down(zone_click, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(zone_click, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    let lower_option = visual
+        .debug_bounds("controller-input-mpe-zone-option-1")
+        .unwrap();
+    let lower_click = point(
+        lower_option.origin.x + px(10.0),
+        lower_option.origin.y + px(9.0),
+    );
+    visual.simulate_mouse_down(lower_click, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(lower_click, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+
+    // Verify unsupported Sine target refuses MPE visibly before switching track to FM4.
+    editor.update(&mut visual, |view, cx| {
+        let live_root = Arc::new(
+            hex_engine::computer_keyboard::ComputerKeyboardInput::default()
+                .with_live_notes()
+                .unwrap(),
+        );
+        view.computer_keyboard.input = Some(Arc::clone(&live_root));
+        view.computer_keyboard.prepared = true;
+        view.computer_keyboard.target = view
+            .controller_target()
+            .map(|(generation, track, _)| (generation, 0, track));
+        view.select_controller_port(1, cx);
+        view.controller_expression_prepared();
+        assert!(!view.controller_input.connecting);
+        assert!(
+            view.error
+                .as_deref()
+                .is_some_and(|e| e.contains("unsupported")),
+            "unsupported Sine target must visibly refuse MPE: {:?}",
+            view.error
+        );
+        view.error = None;
+    });
+    pump(&editor, &mut visual);
+    visual.run_until_parked();
+
+    // Replace Sine with FM4 (which supports per-note MPE pitch) and verify full activation + live range updates.
+    editor.update(&mut visual, |view, _| {
+        let existing = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(view.selected_track.unwrap())
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .id();
+        let fm4 = hex_engine::default_native_device_state_for_class(
+            hex_engine::NativeDeviceClass::Instrument,
+            hex_engine::DeviceTypeId::from_static("hex.instrument.fm4"),
+        )
+        .unwrap();
+        assert!(view.enqueue(hex_session::service::Request::Edit(
+            hex_project::Command::LoadInstrument {
+                track: view.selected_track.unwrap(),
+                replacing: Some(existing),
+                state: fm4,
+                device_name: "fm4".into(),
+            }
+        )));
+    });
+    pump(&editor, &mut visual);
+
+    // Member selector, bend-range selectors, and zone summary now render cleanly; select 7 member channels (index 6).
+    let members_bounds = visual
+        .debug_bounds("controller-input-mpe-members")
+        .expect("member selector visible when Lower Zone active");
+    assert!(
+        visual
+            .debug_bounds("controller-input-mpe-member-bend")
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds("controller-input-mpe-master-bend")
+            .is_some()
+    );
+    assert!(
+        visual
+            .debug_bounds("controller-input-mpe-summary")
+            .is_some()
+    );
+    let members_click = point(
+        members_bounds.origin.x + px(10.0),
+        members_bounds.origin.y + px(10.0),
+    );
+    visual.simulate_mouse_down(members_click, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(members_click, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    let seven_option = visual
+        .debug_bounds("controller-input-mpe-members-option-6")
+        .unwrap();
+    let seven_click = point(
+        seven_option.origin.x + px(10.0),
+        seven_option.origin.y + px(9.0),
+    );
+    visual.simulate_mouse_down(seven_click, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(seven_click, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+
+    // Preferences persisted Lower Zone with 7 members (48 st member / 2 st master defaults) on disk.
+    editor.read_with(&visual, |view, _| {
+        let inst = view
+            .selected_track
+            .and_then(|track| view.state.as_ref()?.project.track(track)?.instrument())
+            .map(|instrument| (instrument.state().type_id(), instrument.bypassed()));
+        assert!(
+            view.controller_target_supports_mpe_pitch(),
+            "expected FM4 target, got inst={inst:?} error={:?}",
+            view.error
+        );
+        assert_eq!(
+            view.controller_input.mpe_zone,
+            Some(hex_preferences::MidiInputMpeZone {
+                kind: hex_preferences::MidiInputMpeZoneKind::Lower,
+                member_channels: 7,
+                member_pitch_bend_semitones: 48,
+                master_pitch_bend_semitones: 2,
+            })
+        );
+        let persisted = hex_preferences::load_midi_input_preferences(
+            view.controller_input.preferences.path.as_ref().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            persisted.mpe_zone,
+            Some(hex_preferences::MidiInputMpeZone {
+                kind: hex_preferences::MidiInputMpeZoneKind::Lower,
+                member_channels: 7,
+                member_pitch_bend_semitones: 48,
+                master_pitch_bend_semitones: 2,
+            })
+        );
+    });
+
+    // Activate port 101 in MPE mode with prepared live-notes root -> real worker receives
+    // ConnectMpe and answers with an explicit Connection event (synthetic port unavailable),
+    // cancelling its sink cleanly rather than leaving a dangling activation.
+    let (worker_held, worker_activation) = editor.update(&mut visual, |view, cx| {
+        let live_root = Arc::new(
+            hex_engine::computer_keyboard::ComputerKeyboardInput::default()
+                .with_live_notes()
+                .unwrap(),
+        );
+        view.computer_keyboard.input = Some(Arc::clone(&live_root));
+        view.computer_keyboard.prepared = true;
+        view.computer_keyboard.target = view
+            .controller_target()
+            .map(|(generation, track, _)| (generation, 0, track));
+        view.select_controller_port(1, cx);
+        view.controller_expression_prepared();
+        assert!(view.controller_input.connecting);
+        let held = Arc::clone(view.controller_input.held_notes.as_ref().unwrap());
+        (held, view.controller_input.activation)
+    });
+    let deadline = crate::test_wait::hang_deadline();
+    let worker_reply = loop {
+        match handle.try_event() {
+            Ok(hex_midi::Event::Connection { activation, result })
+                if activation == worker_activation =>
+            {
+                break result;
+            }
+            Ok(_) => {}
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                assert!(std::time::Instant::now() < deadline, "real worker reply");
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            Err(err) => panic!("unexpected worker channel error: {err:?}"),
+        }
+    };
+    assert!(
+        worker_reply.is_err(),
+        "synthetic non-hardware port must be refused cleanly by real worker"
+    );
+    assert!(
+        worker_held.is_cancelled(),
+        "refused worker activation must cancel its held-note sink"
+    );
+
+    // Detach the hardware worker handle so stale-activation, zone-switch, and device-switch
+    // retirement transitions run deterministically without racing CoreMIDI lookup.
+    editor.update(&mut visual, |view, cx| {
+        view.controller_input.handle = None;
+        view.select_controller_port(1, cx);
+    });
+    visual.run_until_parked();
+    let (first_held, first_input, first_token, first_activation) =
+        editor.update(&mut visual, |view, _| {
+            let live_root = Arc::clone(view.computer_keyboard.input.as_ref().unwrap());
+            let token = live_root.begin_live_notes_activation_on_control().unwrap();
+            let held = Arc::new(hex_midi::HeldNoteInput::default());
+            view.controller_input.held_notes = Some(Arc::clone(&held));
+            view.controller_input.note_input = Some((Arc::clone(&live_root), token));
+            view.controller_input.connected = true;
+            (held, live_root, token, view.controller_input.activation)
+        });
+
+    // Stale activation reply from an older generation cannot cancel or mark the active connection.
+    editor.update(&mut visual, |view, _| {
+        assert_eq!(
+            view.controller_input
+                .connection_event(first_activation.saturating_sub(1), Err("stale".into())),
+            None
+        );
+        assert!(!first_held.is_cancelled());
+        assert!(
+            first_input
+                .live_notes()
+                .unwrap()
+                .same_current_activation(first_token)
+        );
+    });
+
+    // Live member (24 st -> index 3) & master (12 st -> index 2) pitch-bend range updates
+    // must NOT cancel active held notes or live activation!
+    editor.update(&mut visual, |view, cx| {
+        view.select_controller_mpe_member_bend(3, cx);
+    });
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        view.select_controller_mpe_master_bend(2, cx);
+    });
+    visual.run_until_parked();
+    assert!(
+        !first_held.is_cancelled(),
+        "live pitch-bend range change must not cancel active held notes"
+    );
+    assert!(
+        first_input
+            .live_notes()
+            .unwrap()
+            .same_current_activation(first_token),
+        "live pitch-bend range change must keep current live activation intact"
+    );
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.controller_input.mpe_zone,
+            Some(hex_preferences::MidiInputMpeZone {
+                kind: hex_preferences::MidiInputMpeZoneKind::Lower,
+                member_channels: 7,
+                member_pitch_bend_semitones: 24,
+                master_pitch_bend_semitones: 12,
+            })
+        );
+        let persisted = hex_preferences::load_midi_input_preferences(
+            view.controller_input.preferences.path.as_ref().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(
+            persisted.mpe_zone,
+            Some(hex_preferences::MidiInputMpeZone {
+                kind: hex_preferences::MidiInputMpeZoneKind::Lower,
+                member_channels: 7,
+                member_pitch_bend_semitones: 24,
+                master_pitch_bend_semitones: 12,
+            })
+        );
+    });
+
+    // Switching zone to Upper (index 2) cancels the previous activation and retires all held notes safely.
+    editor.update(&mut visual, |view, cx| {
+        view.select_controller_mpe_zone(2, cx);
+    });
+    visual.run_until_parked();
+    assert!(first_held.is_cancelled());
+    assert!(
+        !first_input
+            .live_notes()
+            .unwrap()
+            .same_current_activation(first_token)
+    );
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.controller_input.mpe_zone,
+            Some(hex_preferences::MidiInputMpeZone {
+                kind: hex_preferences::MidiInputMpeZoneKind::Upper,
+                member_channels: 7,
+                member_pitch_bend_semitones: 24,
+                master_pitch_bend_semitones: 12,
+            })
+        );
+        assert_eq!(
+            view.controller_input.mpe_zone_summary().as_deref(),
+            Some("upper zone · master ch 16 · members ch 9–15")
+        );
+    });
+
+    // Device switch (port 101 -> port 202) retires held notes from port 101 and updates preferences.
+    let second_held = editor.update(&mut visual, |view, cx| {
+        let held = Arc::new(hex_midi::HeldNoteInput::default());
+        view.controller_input.held_notes = Some(Arc::clone(&held));
+        view.controller_input.connected = true;
+        view.select_controller_port(2, cx);
+        held
+    });
+    visual.run_until_parked();
+    assert!(second_held.is_cancelled());
+
+    // Invalid zone (member_channels: 0) is refused explicitly before sending to worker.
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |view, cx| {
+        let target = view.controller_target().unwrap();
+        view.controller_input.handle = Some(handle.clone());
+        view.controller_input.target = Some(target);
+        view.controller_input.input = Some(Arc::new(LiveExpressionInput::new(
+            target.0, target.1, target.2,
+        )));
+        view.controller_input.held_notes = Some(Arc::new(hex_midi::HeldNoteInput::default()));
+        view.controller_input.mpe_zone = Some(hex_preferences::MidiInputMpeZone {
+            kind: hex_preferences::MidiInputMpeZoneKind::Lower,
+            member_channels: 0,
+            member_pitch_bend_semitones: 48,
+            master_pitch_bend_semitones: 2,
+        });
+        assert!(view.controller_input.mpe_config().is_err());
+        view.controller_expression_prepared();
+        assert!(!view.controller_input.connecting);
+        assert!(view.error.is_some());
+        // Turning MPE back off restores ordinary single-channel behavior cleanly.
+        view.controller_input.handle = None;
+        view.select_controller_mpe_zone(0, cx);
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(view.controller_input.mpe_zone, None);
+        assert_eq!(view.controller_input.mpe_config(), Ok(None));
+        let persisted = hex_preferences::load_midi_input_preferences(
+            view.controller_input.preferences.path.as_ref().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(persisted.mpe_zone, None);
+    });
+}

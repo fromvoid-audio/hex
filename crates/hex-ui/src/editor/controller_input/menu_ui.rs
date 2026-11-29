@@ -1,0 +1,297 @@
+//! Controller input menu row, settings panel, and overlay UI controls.
+use super::*;
+
+impl EditorView {
+    pub(in crate::editor) fn controller_input_is_open(&self) -> bool {
+        self.controller_input.menu_focus.is_some()
+    }
+    pub(in crate::editor) fn close_controller_input_menu(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.controller_input.menu_focus = None;
+        window.focus(
+            self.controller_input
+                .previous_focus
+                .take()
+                .as_ref()
+                .unwrap_or(&self.focus),
+        );
+        cx.notify();
+    }
+    pub(super) fn open_controller_input_menu(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.controller_input_is_open() {
+            self.close_controller_input_menu(window, cx);
+            return;
+        }
+        self.invalidate_hardware_step();
+        self.controller_input.previous_focus = window.focused(cx);
+        let focus = cx.focus_handle();
+        window.focus(&focus);
+        self.controller_input.menu_focus = Some(focus);
+        cx.notify();
+    }
+    pub(in crate::editor) fn controller_input_row(&self, cx: &mut Context<Self>) -> Div {
+        let connection = if self.controller_input.connected {
+            "connected"
+        } else if self.controller_input.has_selected_ports()
+            && self.controller_input.target.is_some()
+        {
+            "pending"
+        } else {
+            "off"
+        };
+        let monitoring = if self.controller_target_uses_vst3_notes() {
+            "hardware notes play the selected vst3 instrument"
+        } else {
+            "hardware notes, pressure, pitch bend and mod wheel for the selected instrument"
+        };
+        let description = theme::text(format!(
+            "controller input {connection} · {monitoring} · click to choose port and channel · hardware notes support piano-roll step entry"
+        ));
+        div().w(px(46.0)).flex_shrink_0().children([div()
+            .id("controller-input-menu")
+            .debug_selector(|| "controller-input-menu".into())
+            .h(px(20.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .text_color(rgb(theme::color(if self.controller_input.connected {
+                theme::PaletteRole::Primary
+            } else {
+                theme::PaletteRole::Muted
+            })))
+            .child(theme::text("midi"))
+            .tooltip(move |_, cx| {
+                cx.new(|_| crate::editor::transport::MiniTooltip {
+                    kind: crate::tooltips::Kind::Identification,
+                    description: description.clone(),
+                })
+                .into()
+            })
+            .on_click(
+                cx.listener(|view, _, window, cx| view.open_controller_input_menu(window, cx)),
+            )])
+    }
+    pub(in crate::editor) fn controller_input_settings(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let status = if self.audio_pub.document_audio_mode
+            == hex_session::DocumentAudioMode::VerifiedStreaming
+        {
+            "unsupported (streaming)"
+        } else if self.controller_input.preferences.loading {
+            "loading"
+        } else if self.controller_input.preferences.saving {
+            "saving"
+        } else if self.controller_input.preferences.unwritable {
+            "settings unavailable"
+        } else if self.controller_input.mpe_config().is_err() {
+            "invalid mpe zone"
+        } else if self.controller_input.mpe_zone.is_some()
+            && self.controller_target().is_some()
+            && !self.controller_target_supports_mpe_pitch()
+        {
+            "mpe unsupported on target"
+        } else if !self.controller_input.has_selected_ports()
+            && (self.controller_input.preferences.value.all_ports
+                || !self
+                    .controller_input
+                    .preferences
+                    .value
+                    .selected_ports()
+                    .is_empty())
+        {
+            if self
+                .controller_input
+                .preferences
+                .value
+                .selected_ports()
+                .iter()
+                .any(|saved| {
+                    self.controller_input
+                        .ports
+                        .iter()
+                        .any(|port| port.id == saved.id)
+                })
+                || (self.controller_input.preferences.value.all_ports
+                    && !self.controller_input.ports.is_empty())
+            {
+                "stopped"
+            } else {
+                "saved port unavailable"
+            }
+        } else if self.controller_input.connected {
+            "connected"
+        } else if self.controller_input.has_selected_ports() && self.controller_target().is_none() {
+            "no active instrument"
+        } else if self.controller_input.has_selected_ports() {
+            "preparing"
+        } else {
+            "off"
+        };
+        let mpe_summary = self.controller_input.mpe_zone_summary();
+        div()
+            .id("midi-input-settings")
+            .debug_selector(|| "midi-input-settings".into())
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .text_xs()
+            .child(
+                div()
+                    .id("controller-input-refresh")
+                    .debug_selector(|| "controller-input-refresh".into())
+                    .h(px(22.0))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .child(theme::text(format!("midi input · {status} · refresh ↻")))
+                    .on_click(cx.listener(|view, _, _, cx| view.refresh_controller_inputs(cx))),
+            )
+            .children(self.controller_input.port_selector.clone())
+            .children(self.controller_input.channel_selector.clone())
+            .children(self.controller_input.mpe_zone_selector.clone())
+            .children(
+                self.controller_input
+                    .mpe_zone
+                    .is_some()
+                    .then(|| self.controller_input.mpe_members_selector.clone())
+                    .flatten(),
+            )
+            .children(
+                self.controller_input
+                    .mpe_zone
+                    .is_some()
+                    .then(|| self.controller_input.mpe_member_bend_selector.clone())
+                    .flatten(),
+            )
+            .children(
+                self.controller_input
+                    .mpe_zone
+                    .is_some()
+                    .then(|| self.controller_input.mpe_master_bend_selector.clone())
+                    .flatten(),
+            )
+            .children(mpe_summary.map(|summary| {
+                let text = if self.controller_target().is_some()
+                    && !self.controller_target_supports_mpe_pitch()
+                {
+                    format!("{summary} · unsupported on selected instrument")
+                } else {
+                    summary
+                };
+                div()
+                    .id("controller-input-mpe-summary")
+                    .debug_selector(|| "controller-input-mpe-summary".into())
+                    .text_xs()
+                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .child(theme::text(text))
+            }))
+            .children(
+                self.controller_input
+                    .preferences
+                    .error
+                    .as_ref()
+                    .map(|error| div().text_xs().child(theme::text(error))),
+            )
+    }
+    pub(in crate::editor) fn prepare_controller_settings(&mut self, cx: &mut Context<Self>) {
+        if self.controller_input.port_selector.is_none() {
+            self.install_controller_selectors(Vec::new(), cx);
+        }
+        self.refresh_controller_inputs(cx);
+    }
+    pub(in crate::editor) fn controller_input_overlay(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> Option<Div> {
+        if self.settings.theme.open {
+            return None;
+        }
+        let focus = self.controller_input.menu_focus.as_ref()?;
+        let panel = div()
+            .id("controller-input-panel")
+            .debug_selector(|| "controller-input-panel".into())
+            .absolute()
+            .bottom(px(24.0))
+            .right(px(4.0))
+            .w(px(300.0))
+            .p(px(8.0))
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .border_1()
+            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+            .shadow_md()
+            .text_xs()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+            .child(self.controller_input_settings(cx));
+        Some(
+            div()
+                .absolute()
+                .inset_0()
+                .occlude()
+                .track_focus(focus)
+                .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+                    // A selector handles Escape while its own popup is open.
+                    // Once closed, Escape dismisses the containing menu even
+                    // while that selector retains keyboard focus.
+                    let selector_open = [
+                        &view.controller_input.port_selector,
+                        &view.controller_input.channel_selector,
+                        &view.controller_input.mpe_zone_selector,
+                        &view.controller_input.mpe_members_selector,
+                        &view.controller_input.mpe_member_bend_selector,
+                        &view.controller_input.mpe_master_bend_selector,
+                    ]
+                    .into_iter()
+                    .flatten()
+                    .any(|selector| selector.read(cx).is_open());
+                    if event.keystroke.key.as_str() == "escape" && !selector_open {
+                        cx.stop_propagation();
+                        view.close_controller_input_menu(window, cx);
+                    }
+                }))
+                .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    if event.keystroke.key.as_str() == "escape" {
+                        view.close_controller_input_menu(window, cx);
+                    }
+                }))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|view, _, window, cx| {
+                        cx.stop_propagation();
+                        view.close_controller_input_menu(window, cx);
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(|view, _, window, cx| {
+                        cx.stop_propagation();
+                        view.close_controller_input_menu(window, cx);
+                    }),
+                )
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(|view, _, window, cx| {
+                        cx.stop_propagation();
+                        view.close_controller_input_menu(window, cx);
+                    }),
+                )
+                .on_scroll_wheel(|_, _, cx| cx.stop_propagation())
+                .children([panel]),
+        )
+    }
+}
