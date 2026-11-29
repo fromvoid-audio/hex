@@ -488,6 +488,7 @@ impl EditorView {
             .and_then(|state| state.project.loop_region())
             .is_some_and(|region| region.enabled());
         self.complete_device_duplicate(&event);
+        self.reconcile_deleted_device_selection(&event);
         if event.project_replaced
             || self
                 .committed_paste_view
