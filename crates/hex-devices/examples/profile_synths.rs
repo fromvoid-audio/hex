@@ -1,8 +1,12 @@
-//! Release microbenchmark for `hex.instrument.wavetable` and `hex.instrument.subtractive`.
+//! Release microbenchmark for `hex.instrument.wavetable`, `hex.instrument.subtractive`,
+//! and `hex.instrument.multisample`.
 //!
 //! Run with:
 //! `cargo run --release -p hex-devices --example profile_synths`
 
+use hex_devices::multisample::{
+    KeyZoneSpec, MULTISAMPLE_DEFINITION, MultisampleState, ZoneOverlapPolicy,
+};
 use hex_devices::subtractive::SUBTRACTIVE_DEFINITION;
 use hex_devices::wavetable::{WAVETABLE_DEFINITION, WavetableInterpolation, WavetableState};
 use hex_lattice::{
@@ -246,6 +250,109 @@ fn main() {
             rt.preflight_events(&[], BLOCK_SIZE, &EMPTY_DEVICE_RESOURCES)
                 .unwrap();
             rt.process_block(&[], buf, &EMPTY_DEVICE_RESOURCES);
+        });
+    }
+
+    // 3. Multisample benchmarks (4 stereo zones, 5 seconds per zone so voices stay active)
+    let zone_frames = SAMPLE_RATE as usize * 5;
+    let zone_pcms: Vec<Vec<StereoFrame>> = (0..4)
+        .map(|z| {
+            let freq = 220.0 * 2.0_f64.powf(z as f64 * 0.25);
+            (0..zone_frames)
+                .map(|i| {
+                    let ph = TAU * freq * (i as f64) / f64::from(SAMPLE_RATE);
+                    [ph.sin() as f32 * 0.5, ph.cos() as f32 * 0.5]
+                })
+                .collect()
+        })
+        .collect();
+    let ms_views: Vec<DeviceResourceView<'_>> = zone_pcms
+        .iter()
+        .enumerate()
+        .map(|(z, pcm)| DeviceResourceView {
+            slot: DeviceAssetSlot::new((z + 1) as u32).expect("slot"),
+            identity: DeviceResourceIdentity {
+                asset: DeviceAssetKey::new((100 + z) as u64).expect("asset"),
+                content: [(10 + z) as u8; 32],
+                derivation_version: 1,
+                derivation: [(20 + z) as u8; 32],
+            },
+            sample_rate: SAMPLE_RATE,
+            pcm: DeviceResourcePcm::Stereo(pcm),
+        })
+        .collect();
+    let ms_resources = BorrowedDeviceResources(&ms_views);
+    let make_ms_runtime = || -> Box<dyn MutableInstrumentRuntime> {
+        let zones: Vec<KeyZoneSpec> = (0..4)
+            .map(|z| KeyZoneSpec {
+                slot: DeviceAssetSlot::new((z + 1) as u32).expect("slot"),
+                low_key: (z * 32) as u8,
+                high_key: ((z + 1) * 32 - 1) as u8,
+                low_velocity: 1,
+                high_velocity: 127,
+                root_key: (z * 32 + 16) as u8,
+                detune_cents: 0.0,
+                gain: 1.0,
+                release_seconds: 0.5,
+            })
+            .collect();
+        let refs: Vec<DeviceAssetReference> = (0..4)
+            .map(|z| DeviceAssetReference {
+                slot: DeviceAssetSlot::new((z + 1) as u32).expect("slot"),
+                asset: DeviceAssetKey::new((100 + z) as u64).expect("asset"),
+            })
+            .collect();
+        let state = MultisampleState {
+            gain: 1.0,
+            overlap_policy: ZoneOverlapPolicy::FirstMatch,
+            voice_limit: 64,
+            zones,
+        }
+        .to_native_with_assets(refs)
+        .expect("multisample state");
+        let tuning = TuningTable::default();
+        let context = DevicePreparationContext {
+            sample_rate: SAMPLE_RATE,
+            tuning: &tuning,
+            resources: &ms_resources,
+        };
+        MULTISAMPLE_DEFINITION
+            .prepare_instrument(&state, &context)
+            .expect("prepare multisample")
+            .prepare_mutable_runtime()
+            .expect("mutable runtime")
+            .expect("some factory")
+            .create_runtime()
+    };
+    {
+        let mut rt = make_ms_runtime();
+        bench_runtime("multisample_idle", 20, 400, |buf| {
+            rt.preflight_events(&[], BLOCK_SIZE, &ms_resources).unwrap();
+            rt.process_block(&[], buf, &ms_resources);
+        });
+    }
+    {
+        let mut rt = make_ms_runtime();
+        trigger_voices(rt.as_mut(), 4, None, &ms_resources);
+        bench_runtime("multisample_4v", 20, 200, |buf| {
+            rt.preflight_events(&[], BLOCK_SIZE, &ms_resources).unwrap();
+            rt.process_block(&[], buf, &ms_resources);
+        });
+    }
+    {
+        let mut rt = make_ms_runtime();
+        trigger_voices(rt.as_mut(), 16, None, &ms_resources);
+        bench_runtime("multisample_16v", 20, 200, |buf| {
+            rt.preflight_events(&[], BLOCK_SIZE, &ms_resources).unwrap();
+            rt.process_block(&[], buf, &ms_resources);
+        });
+    }
+    {
+        let mut rt = make_ms_runtime();
+        trigger_voices(rt.as_mut(), 16, Some(4096), &ms_resources);
+        bench_runtime("multisample_16v_bend", 20, 200, |buf| {
+            rt.preflight_events(&[], BLOCK_SIZE, &ms_resources).unwrap();
+            rt.process_block(&[], buf, &ms_resources);
         });
     }
 }

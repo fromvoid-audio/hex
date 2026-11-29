@@ -489,7 +489,6 @@ fn independent_source_rate_pitch_key_boundary_and_overlap_pcm_oracle() {
         }
     }
 }
-
 #[test]
 fn simultaneous_same_note_note_off_and_voice_stealing_with_declick() {
     let pcm = [0.5_f32; 2048];
@@ -1096,4 +1095,201 @@ fn velocity_layer_boundaries_overlap_policies_disjoint_limits_and_pcm_oracle() {
             }
         }
     }
+}
+
+#[test]
+fn span_rendering_pitch_bend_cc121_and_fading_are_bit_exact_across_block_partitions() {
+    use std::num::NonZeroU64;
+
+    let sample_rate = 48_000_u32;
+    let pcm_mono: Vec<f32> = (0..4096)
+        .map(|i| (std::f64::consts::TAU * 220.0 * (i as f64) / f64::from(sample_rate)).sin() as f32)
+        .collect();
+    let pcm_stereo: Vec<[f32; 2]> = (0..4096)
+        .map(|i| {
+            let ph = std::f64::consts::TAU * 330.0 * (i as f64) / f64::from(sample_rate);
+            [ph.sin() as f32 * 0.7, ph.cos() as f32 * 0.6]
+        })
+        .collect();
+    let s1 = DeviceAssetSlot::new(1).unwrap();
+    let s2 = DeviceAssetSlot::new(2).unwrap();
+    let views = [
+        DeviceResourceView {
+            slot: s1,
+            identity: identity(21, 1),
+            sample_rate,
+            pcm: DeviceResourcePcm::Mono(&pcm_mono),
+        },
+        DeviceResourceView {
+            slot: s2,
+            identity: identity(22, 1),
+            sample_rate,
+            pcm: DeviceResourcePcm::Stereo(&pcm_stereo),
+        },
+    ];
+    let resources = BorrowedDeviceResources(&views);
+    let tuning = TuningTable::default();
+    let state = MultisampleState {
+        gain: 0.9,
+        overlap_policy: ZoneOverlapPolicy::FirstMatch,
+        voice_limit: 2,
+        zones: vec![
+            KeyZoneSpec {
+                slot: s1,
+                low_key: 0,
+                high_key: 63,
+                low_velocity: 1,
+                high_velocity: 127,
+                root_key: 60,
+                detune_cents: 0.0,
+                gain: 1.0,
+                release_seconds: 0.005,
+            },
+            KeyZoneSpec {
+                slot: s2,
+                low_key: 64,
+                high_key: 127,
+                low_velocity: 1,
+                high_velocity: 127,
+                root_key: 67,
+                detune_cents: 0.0,
+                gain: 0.85,
+                release_seconds: 0.005,
+            },
+        ],
+    }
+    .to_native_with_assets(vec![ref_for(1, 21), ref_for(2, 22)])
+    .unwrap();
+    let factory = MULTISAMPLE_DEFINITION
+        .prepare_instrument(
+            &state,
+            &DevicePreparationContext {
+                sample_rate,
+                tuning: &tuning,
+                resources: &resources,
+            },
+        )
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap();
+
+    let events = vec![
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 6,
+            occurrence_id: 1,
+            pitch: 60,
+            velocity: 112,
+        },
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 19,
+            occurrence_id: 2,
+            pitch: 67,
+            velocity: 96,
+        },
+        NativeInstrumentEvent::PitchBend {
+            frame_offset: 45,
+            value: 3500,
+        },
+        NativeInstrumentEvent::NotePitchBend {
+            frame_offset: 70,
+            occurrence_id: NonZeroU64::new(2).unwrap(),
+            cents: -175,
+        },
+        NativeInstrumentEvent::NoteOff {
+            frame_offset: 92,
+            occurrence_id: 1,
+        },
+        // Steals releasing voice 1 into fading pool while pitch-bent.
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 108,
+            occurrence_id: 3,
+            pitch: 72,
+            velocity: 104,
+        },
+        NativeInstrumentEvent::ControlChange {
+            frame_offset: 145,
+            cc: 121,
+            value: 0,
+        },
+        NativeInstrumentEvent::NoteOff {
+            frame_offset: 210,
+            occurrence_id: 2,
+        },
+    ];
+
+    let total = 320_usize;
+    let mut rt_whole = factory.create_runtime();
+    let mut whole = vec![[0.0_f32; 2]; total];
+    rt_whole
+        .preflight_events(&events, total, &resources)
+        .unwrap();
+    rt_whole.process_block(&events, &mut whole, &resources);
+
+    let mut rt_part = factory.create_runtime();
+    let mut parted = vec![[0.0_f32; 2]; total];
+    let splits = [0_usize, 13, 45, 92, 128, 177, 256, total];
+    for w in splits.windows(2) {
+        let (a, b) = (w[0], w[1]);
+        let sub_events: Vec<_> = events
+            .iter()
+            .filter(|e| (a..b).contains(&e.frame_offset()))
+            .map(|e| match *e {
+                NativeInstrumentEvent::NoteOn {
+                    frame_offset,
+                    occurrence_id,
+                    pitch,
+                    velocity,
+                } => NativeInstrumentEvent::NoteOn {
+                    frame_offset: frame_offset - a,
+                    occurrence_id,
+                    pitch,
+                    velocity,
+                },
+                NativeInstrumentEvent::NoteOff {
+                    frame_offset,
+                    occurrence_id,
+                } => NativeInstrumentEvent::NoteOff {
+                    frame_offset: frame_offset - a,
+                    occurrence_id,
+                },
+                NativeInstrumentEvent::PitchBend {
+                    frame_offset,
+                    value,
+                } => NativeInstrumentEvent::PitchBend {
+                    frame_offset: frame_offset - a,
+                    value,
+                },
+                NativeInstrumentEvent::NotePitchBend {
+                    frame_offset,
+                    occurrence_id,
+                    cents,
+                } => NativeInstrumentEvent::NotePitchBend {
+                    frame_offset: frame_offset - a,
+                    occurrence_id,
+                    cents,
+                },
+                NativeInstrumentEvent::ControlChange {
+                    frame_offset,
+                    cc,
+                    value,
+                } => NativeInstrumentEvent::ControlChange {
+                    frame_offset: frame_offset - a,
+                    cc,
+                    value,
+                },
+                other => other,
+            })
+            .collect();
+        rt_part
+            .preflight_events(&sub_events, b - a, &resources)
+            .unwrap();
+        rt_part.process_block(&sub_events, &mut parted[a..b], &resources);
+    }
+
+    assert_eq!(
+        whole, parted,
+        "multisample partitioned render must be bit-exact"
+    );
+    assert!(whole.iter().flatten().any(|&s| s.abs() > 1e-3));
 }
