@@ -69,29 +69,42 @@ impl StaticModeCache {
         let pi_over_sr = PI / sample_rate;
         let max_freq = 0.45 * sample_rate;
         let clamped_base = base_cutoff.clamp(20.0, max_freq);
-        let lp_g = if mode == 6 {
+        let (lp_g, lp_k) = if mode == 6 {
             let lp_cutoff = (clamped_base * (1.25 + 2.75 * morph_norm)).clamp(20.0, max_freq);
-            (lp_cutoff * pi_over_sr).tan()
+            (
+                (lp_cutoff * pi_over_sr).tan(),
+                1.0 / (0.707 + 2.5 * res_norm),
+            )
+        } else {
+            (0.0, 0.0)
+        };
+        let (comb_feedback, comb_polarity, comb_static_delay) = if mode == 7 {
+            (
+                (0.15 + 0.78 * res_norm).min(0.93),
+                if morph_norm < 0.5 { 1.0 } else { -1.0 },
+                (sample_rate / clamped_base.max(96.0)).clamp(2.0, (MAX_COMB_DELAY - 2) as f64),
+            )
+        } else {
+            (0.0, 1.0, 2.0)
+        };
+        let resample_static_step = if mode == 8 {
+            (clamped_base / sample_rate).clamp(0.0005, 1.0)
         } else {
             0.0
         };
-        let lp_k = 1.0 / (0.707 + 2.5 * res_norm);
-        let comb_feedback = (0.15 + 0.78 * res_norm).min(0.93);
-        let comb_polarity = if morph_norm < 0.5 { 1.0 } else { -1.0 };
-        let comb_static_delay =
-            (sample_rate / clamped_base.max(96.0)).clamp(2.0, (MAX_COMB_DELAY - 2) as f64);
-        let resample_static_step = (clamped_base / sample_rate).clamp(0.0005, 1.0);
-        let vowel_g = if mode == 9 {
+        let (vowel_g, vowel_k) = if mode == 9 {
             let formants = vowel_formants_hz(morph_norm, clamped_base);
-            [
-                (formants[0].clamp(40.0, max_freq) * pi_over_sr).tan(),
-                (formants[1].clamp(40.0, max_freq) * pi_over_sr).tan(),
-                (formants[2].clamp(40.0, max_freq) * pi_over_sr).tan(),
-            ]
+            (
+                [
+                    (formants[0].clamp(40.0, max_freq) * pi_over_sr).tan(),
+                    (formants[1].clamp(40.0, max_freq) * pi_over_sr).tan(),
+                    (formants[2].clamp(40.0, max_freq) * pi_over_sr).tan(),
+                ],
+                1.0 / (3.0 + 10.0 * res_norm),
+            )
         } else {
-            [0.0; 3]
+            ([0.0; 3], 0.0)
         };
-        let vowel_k = 1.0 / (3.0 + 10.0 * res_norm);
         Self {
             base_cutoff,
             morph_norm,
@@ -669,6 +682,66 @@ impl FilterRuntime {
         }
     }
 
+    #[inline(never)]
+    fn process_quiescent_silent_block(
+        &mut self,
+        frames: &[StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+    ) -> bool {
+        if !frames
+            .iter()
+            .all(|f| f[0].to_bits() == 0 && f[1].to_bits() == 0)
+        {
+            return false;
+        }
+        let step_l = if !self.base.lfo_sync {
+            self.phase_step
+        } else if let Some(clock) = clock {
+            let Some(u) = clock.constant_tempo_micro_bpm(0, frames.len()) else {
+                return false;
+            };
+            let bpm = f64::from(u) / 1_000_000.0;
+            let bpm = if bpm.is_finite() && (20.0..=999.0).contains(&bpm) {
+                bpm
+            } else {
+                DEFAULT_BPM
+            };
+            (bpm / 60.0) / self.base.lfo_sync_beats.max(1e-6) / f64::from(self.base.rate)
+        } else {
+            (DEFAULT_BPM / 60.0) / self.base.lfo_sync_beats.max(1e-6) / f64::from(self.base.rate)
+        };
+        if step_l == 0.0 {
+            if !self.base.lfo_spin_mode {
+                self.phase_r = if self.phase_offset == 0.0 {
+                    self.phase_l
+                } else {
+                    wrap_unit_nonneg(self.phase_l + self.phase_offset)
+                };
+            }
+            return true;
+        }
+        if !self.base.lfo_spin_mode && self.phase_offset == 0.0 && step_l < 1.0 {
+            let mut p = self.phase_l;
+            for _ in 0..frames.len() {
+                let next = p + step_l;
+                if next >= 1.0 {
+                    self.sh_value[0] = next_xorshift64(&mut self.sh_rng[0]);
+                    self.sh_value[1] = next_xorshift64(&mut self.sh_rng[1]);
+                    p = wrap_unit_nonneg(next);
+                } else {
+                    p = next;
+                }
+            }
+            self.phase_l = p;
+            self.phase_r = p;
+            return true;
+        }
+        for _ in 0..frames.len() {
+            self.advance_lfo_phases(step_l);
+        }
+        true
+    }
+
     #[inline(always)]
     fn eval_stereo_mod_oct(&mut self, envelope: f64) -> [f64; 2] {
         let (lfo0, lfo1) = if self.lfo_depth == 0.0 {
@@ -1058,6 +1131,12 @@ impl FilterRuntime {
         if frames.is_empty() {
             return;
         }
+        if self.ramp == 0
+            && self.silent_frames >= max_tail_frames_u32(self.base.rate)
+            && self.process_quiescent_silent_block(frames, clock)
+        {
+            return;
+        }
         let sample_rate = f64::from(self.base.rate);
         let cache = StaticModeCache::from_settings(
             self.controls.effective_ref(),
@@ -1210,7 +1289,8 @@ impl FilterRuntime {
                 self.base.mode,
             );
             self.dispatch_frame(&mut frames[0], clock, 0, &cache, bypassed);
-            let cache_depends_on_slot = matches!(varying_slot, CUTOFF | RESONANCE | MORPH);
+            let cache_depends_on_slot =
+                self.base.mode >= 6 && matches!(varying_slot, CUTOFF | RESONANCE | MORPH);
             for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
                 if let Some(slot_idx) = self.controls.update_initialized_single_varying(
                     &BINDINGS,
