@@ -977,3 +977,127 @@ fn undoing_device_deletion_restores_selection_and_card_focus_for_follow_up_short
         "undoing deletion while focused elsewhere must not steal focus from the editor"
     );
 }
+
+#[gpui::test]
+fn device_cmd_a_selects_all_devices_from_card_or_rail_and_preserves_nested_numeric_input(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (service, state, track, first, _, _) = actor_utility_fixture();
+    let state = apply(
+        &service,
+        Request::AddNativeDevice {
+            track,
+            class: NativeDeviceClass::Effect,
+            type_id: Box::new(state.project.device(first).unwrap().state().type_id()),
+            before: None,
+        },
+    )
+    .state;
+    let second = state.project.track(track).unwrap().devices()[1].id();
+    let instrument = state
+        .project
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let all_devices = vec![instrument, first, second];
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1800.0), px(800.0)));
+    visual.run_until_parked();
+
+    // 1. From a focused device card (`first`), `cmd-a` selects all devices in the chain
+    // and keeps `first` focused as primary so immediate `-` collapses every device.
+    click_device(&mut visual, first, Modifiers::default());
+    visual.simulate_keystrokes("cmd-a");
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(
+            view.device_panel.selected_device,
+            Some(first),
+            "cmd-a from card focus must keep the focused card as primary"
+        );
+        for id in &all_devices {
+            assert!(
+                view.device_panel.is_selected(*id),
+                "cmd-a must select every device in the chain"
+            );
+        }
+        assert_eq!(view.device_panel.selection_anchor, Some(instrument));
+    });
+    visual.simulate_keystrokes("-");
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        for id in &all_devices {
+            assert!(
+                view.device_panel.collapsed.contains(id),
+                "immediate `-` after cmd-a must collapse every selected device"
+            );
+        }
+    });
+    visual.simulate_keystrokes("-");
+    visual.run_until_parked();
+
+    // 2. From the device rail (an insertion gap), `cmd-a` selects all devices and focuses the first.
+    let gap = center(&mut visual, format!("device-insert-{}", second.value()));
+    visual.simulate_click(gap, Modifiers::default());
+    editor.read_with(cx, |view, _| {
+        assert!(view.device_panel.selected_device.is_none());
+    });
+    visual.simulate_keystrokes("cmd-a");
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.device_panel.selected_device, Some(instrument));
+        for id in &all_devices {
+            assert!(view.device_panel.is_selected(*id));
+        }
+    });
+    let first_focused = visual.update(|window, cx| {
+        editor.update(cx, |view, _| {
+            view.device_panel
+                .chain_window
+                .device_is_focused(instrument, window)
+        })
+    });
+    assert!(
+        first_focused,
+        "cmd-a from the rail must focus the primary device card for follow-up shortcuts"
+    );
+
+    // 3. Immediate `x` removes all selected devices; `cmd-a` on an empty chain is a clean no-op.
+    visual.simulate_keystrokes("x");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert!(chain(&editor, cx, track).is_empty());
+    visual.simulate_keystrokes("cmd-a");
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert!(view.device_panel.selected_device.is_none());
+        assert!(view.error.is_none());
+    });
+    visual.simulate_keystrokes("cmd-z");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_eq!(chain(&editor, cx, track), all_devices);
+
+    // 4. Inside a nested numeric parameter control, `cmd-a` selects numeric text, not devices.
+    click_device(&mut visual, first, Modifiers::default());
+    let field = visual
+        .debug_bounds(Box::leak(
+            format!("device-{}-parameter-1-value", first.value()).into_boxed_str(),
+        ))
+        .expect("utility numeric field");
+    visual.simulate_click(field.center(), Modifiers::default());
+    visual.simulate_keystrokes("cmd-a 0");
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.device_panel.selected_device, Some(first));
+        assert!(
+            !view.device_panel.is_selected(second),
+            "cmd-a inside a numeric control must not select other devices in the chain"
+        );
+        assert!(!view.device_panel.is_selected(instrument));
+    });
+}
