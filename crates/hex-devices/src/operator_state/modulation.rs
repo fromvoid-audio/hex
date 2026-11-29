@@ -230,16 +230,31 @@ impl Settings {
             }
         }
         Ok(Effective {
-            level_gain: std::array::from_fn(|i| (depths[1 + i] * 4.0).clamp(-8.0, 8.0).exp2()),
+            level_gain: std::array::from_fn(|i| {
+                let d = depths[1 + i];
+                if d == 0.0 {
+                    1.0
+                } else {
+                    (d * 4.0).clamp(-8.0, 8.0).exp2()
+                }
+            }),
             cutoff_octaves: (depths[5] * 8.0).clamp(-16.0, 16.0),
             resonance_delta: (depths[6] * 100.0).clamp(-100.0, 100.0),
             morph_delta: (depths[7] * 100.0).clamp(-100.0, 100.0),
             lfo_rate_octaves: (depths[8] * 4.0).clamp(-8.0, 8.0),
             lfo_amount_delta: (depths[9] * 100.0).clamp(-100.0, 100.0),
-            gain: 10.0_f64.powf((depths[10] * 24.0).clamp(-96.0, 48.0) / 20.0),
+            gain: if depths[10] == 0.0 {
+                1.0
+            } else {
+                10.0_f64.powf((depths[10] * 24.0).clamp(-96.0, 48.0) / 20.0)
+            },
             pan_delta: (depths[11] * 50.0).clamp(-100.0, 100.0),
             pitch_semitones: (depths[12] * 12.0).clamp(-96.0, 96.0),
-            time_rate: (depths[13] * 4.0).clamp(-2.0, 2.0).exp2(),
+            time_rate: if depths[13] == 0.0 {
+                1.0
+            } else {
+                (depths[13] * 4.0).clamp(-2.0, 2.0).exp2()
+            },
         })
     }
 }

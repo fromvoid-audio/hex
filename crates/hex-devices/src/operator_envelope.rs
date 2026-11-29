@@ -306,6 +306,28 @@ impl PreparedOperatorEnvelope {
         envelopes.map(|e| e.sustain)
     }
 
+    #[inline]
+    pub(crate) fn held_level_at(&self, age: u64) -> f64 {
+        self.held_level(age)
+    }
+
+    #[inline]
+    pub(crate) fn level_with_gate_held(
+        &self,
+        age_frames: u64,
+        gate_frames: u64,
+        gate_held: f64,
+    ) -> f64 {
+        if age_frames < gate_frames {
+            return self.held_level(age_frames);
+        }
+        let released = age_frames - gate_frames;
+        if released >= self.release {
+            return 0.0;
+        }
+        gate_held * (-(released as f64) * self.release_rate).exp()
+    }
+
     /// NoteOff at `gate_frames` releases from that instant's held level.
     /// Zero-duration stages transition immediately. A zero gate and nonzero
     /// release emits the held level at age zero, then releases; zero release
@@ -385,6 +407,50 @@ impl PreparedOperatorEnvelopes {
     #[inline]
     pub(crate) fn uniform_levels(&self, age: u64, gate: u64) -> [f64; 4] {
         [self.envelopes[0].level(age, gate); 4]
+    }
+
+    #[inline]
+    pub(crate) fn uniform_held_level(&self, age: u64) -> f64 {
+        self.envelopes[0].held_level_at(age)
+    }
+
+    #[inline]
+    pub(crate) fn uniform_level_with_gate_held(&self, age: u64, gate: u64, gate_held: f64) -> f64 {
+        self.envelopes[0].level_with_gate_held(age, gate, gate_held)
+    }
+
+    #[inline]
+    pub(crate) fn held_levels(&self, age: u64) -> [f64; OPERATOR_ENVELOPES] {
+        if self.uniform {
+            return [self.envelopes[0].held_level_at(age); OPERATOR_ENVELOPES];
+        }
+        let [a, b, c, d] = &self.envelopes;
+        [
+            a.held_level_at(age),
+            b.held_level_at(age),
+            c.held_level_at(age),
+            d.held_level_at(age),
+        ]
+    }
+
+    #[inline]
+    pub(crate) fn levels_with_gate_held(
+        &self,
+        age: u64,
+        gate: u64,
+        gate_held: [f64; OPERATOR_ENVELOPES],
+    ) -> [f64; OPERATOR_ENVELOPES] {
+        if self.uniform {
+            return [self.envelopes[0].level_with_gate_held(age, gate, gate_held[0]);
+                OPERATOR_ENVELOPES];
+        }
+        let [a, b, c, d] = &self.envelopes;
+        [
+            a.level_with_gate_held(age, gate, gate_held[0]),
+            b.level_with_gate_held(age, gate, gate_held[1]),
+            c.level_with_gate_held(age, gate, gate_held[2]),
+            d.level_with_gate_held(age, gate, gate_held[3]),
+        ]
     }
 
     pub fn new(

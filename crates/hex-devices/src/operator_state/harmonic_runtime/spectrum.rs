@@ -166,6 +166,13 @@ impl Spectrum {
         )
     }
     #[inline(always)]
+    pub(super) fn is_operator_pure_sine(&self, operator: usize) -> bool {
+        self.builtin_active[operator] == 1
+            && self.builtin[operator][0] == 1.0
+            && !self.custom_active[operator]
+    }
+
+    #[inline(always)]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn sample_policy(
         &self,
@@ -178,16 +185,14 @@ impl Spectrum {
         phase_table: &HarmonicPhaseTable,
         interpolate: bool,
     ) -> f32 {
-        if self.builtin_active[operator] == 1
-            && self.builtin[operator][0] == 1.0
-            && !self.custom_active[operator]
-        {
+        if self.is_operator_pure_sine(operator) {
             return (0.0_f64 + f64::from(sine.sample_phase_policy(phase, interpolate))) as f32;
         }
         let (step, base_step) = pitch_steps();
         let mut value = 0.0;
         // Keep the original full builtin bank, including its 512-partial caps.
         let mut active = self.builtin_active[operator];
+        let mut cached_cap: Option<u8> = None;
         while active != 0 {
             let shape = active.trailing_zeros() as usize;
             active &= active - 1;
@@ -198,9 +203,10 @@ impl Spectrum {
             let sample = if shape == 0 {
                 sine.sample_phase_policy(phase, interpolate)
             } else {
+                let cap = *cached_cap.get_or_insert_with(|| harmonic_cap_index(step).unwrap_or(0));
                 bank.sample_frame_policy(
                     OperatorWaveform::from_choice(shape as u32).unwrap_or(OperatorWaveform::Sine),
-                    harmonic_cap_index(step).unwrap_or(0),
+                    cap,
                     phase,
                     age,
                     crate::operator_waveform::noise_stream(base_step, operator),
