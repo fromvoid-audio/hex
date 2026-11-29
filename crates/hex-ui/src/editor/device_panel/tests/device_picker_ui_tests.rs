@@ -348,3 +348,199 @@ fn device_picker_hides_instruments_on_group_track_and_allows_effects(cx: &mut Te
         );
     });
 }
+
+#[gpui::test]
+fn device_picker_lists_filters_gates_and_dispatches_discovered_vst3_plugins(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    cx.update(hex_widgets::bind_text_input_keys);
+    let (service, _, track, first_effect, _, _) = actor_utility_fixture();
+    service
+        .submit(Request::Edit(Command::AddReturnTrack {
+            name: "return".into(),
+        }))
+        .unwrap();
+    let state = receive_service_event(&service).state;
+    let return_id = state.project.return_tracks()[0].id();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1440.0), px(800.0)));
+
+    let fx_cid = [0x11_u8; 16];
+    let inst_cid = [0x22_u8; 16];
+    let fx_hex = "11".repeat(16);
+    let inst_hex = "22".repeat(16);
+    let path = std::path::PathBuf::from("/Library/Audio/Plug-Ins/VST3/FixturePack.vst3");
+    let report = serde_json::from_value(serde_json::json!({
+        "profile": "explicit-user-trusted-macos-factory-only",
+        "request": 1,
+        "generation": 1,
+        "receipt_sha256": "a".repeat(64),
+        "helper_sha256": "b".repeat(64),
+        "bundle": {
+            "supplied_path": path,
+            "canonical_path": path,
+            "info_sha256": "c".repeat(64)
+        },
+        "executable": {
+            "relative_path": "Contents/MacOS/FixturePack",
+            "sha256": "d".repeat(64),
+            "image": "thin_arm64"
+        },
+        "bundle_identifier": "org.hex.fixturepack",
+        "interruption": null,
+        "error": null,
+        "stdout": "",
+        "stderr": "",
+        "cleanup": {
+            "direct_reaped": true,
+            "direct_exit_code": 0,
+            "direct_exit_signal": null,
+            "custody_lost": false,
+            "cleanup_unconfirmed": false,
+            "exit_observed_before_signals": true,
+            "original_group_term": { "status": "absent" },
+            "original_group_kill": { "status": "absent" },
+            "direct_kill": null,
+            "descendants": "unknown",
+            "pending": false
+        },
+        "discovery": {
+            "request": 1,
+            "sdk": "3cdf9ca5d1f5b1b21e0a86832aa4abe55607bd96",
+            "public_sdk": "586dc5e6c8012c3e4b01c79389375cbe96bdb1da",
+            "platform": "darwin-arm64",
+            "factory_flags": 0,
+            "vendor": "Fixture Vendor",
+            "url": "",
+            "email": "",
+            "classes": [
+                {
+                    "cid": fx_cid.to_vec(),
+                    "cardinality": 1,
+                    "category": "Audio Module Class",
+                    "name": "Fixture Reverb",
+                    "class_flags": 0,
+                    "subcategories": "Fx|Reverb",
+                    "class_vendor": "Fixture Vendor",
+                    "class_version": "1",
+                    "class_sdk_version": "3.8"
+                },
+                {
+                    "cid": inst_cid.to_vec(),
+                    "cardinality": 1,
+                    "category": "Audio Module Class",
+                    "name": "Fixture Synth",
+                    "class_flags": 0,
+                    "subcategories": "Instrument|Synth",
+                    "class_vendor": "Fixture Vendor",
+                    "class_version": "1",
+                    "class_sdk_version": "3.8"
+                }
+            ]
+        }
+    }))
+    .expect("valid fixture report");
+    let mut catalog = hex_plugin_catalog::Catalog::default();
+    catalog
+        .record(path, Ok((report, "e".repeat(40))))
+        .expect("record fixture catalog");
+    editor.update(&mut visual, |view, cx| {
+        view.apply_plugin_catalog(catalog, cx);
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    // Ordinary track shows both VST3 effect and VST3 instrument when searching.
+    let track_fx_selector: &'static str =
+        Box::leak(format!("add-vst3-track-effect-{fx_hex}").into_boxed_str());
+    let track_inst_selector: &'static str =
+        Box::leak(format!("add-vst3-track-instrument-{inst_hex}").into_boxed_str());
+    click(&mut visual, "device-add-toggle");
+    visual.simulate_input("vst3");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(track_fx_selector).is_some());
+    assert!(visual.debug_bounds(track_inst_selector).is_some());
+    visual.simulate_keystrokes("escape");
+    visual.run_until_parked();
+
+    // Main bus and Return bus show VST3 effects and hide VST3 instruments.
+    for (owner, prefix) in [
+        (DevicePanelOwner::Main, "main"),
+        (DevicePanelOwner::Return(return_id), "return"),
+    ] {
+        editor.update(&mut visual, |view, cx| {
+            view.selected_track = None;
+            view.session_grid.focused_return = match owner {
+                DevicePanelOwner::Return(id) => Some(id),
+                _ => None,
+            };
+            view.device_panel.main_selected =
+                (owner == DevicePanelOwner::Main).then_some(view.project_generation);
+            cx.notify();
+        });
+        visual.run_until_parked();
+        click(&mut visual, "device-add-toggle");
+        visual.simulate_input("Fixture");
+        visual.run_until_parked();
+        let bus_fx: &'static str =
+            Box::leak(format!("add-vst3-{prefix}-effect-{fx_hex}").into_boxed_str());
+        let bus_inst: &'static str =
+            Box::leak(format!("add-vst3-{prefix}-instrument-{inst_hex}").into_boxed_str());
+        assert!(
+            visual.debug_bounds(bus_fx).is_some(),
+            "{prefix} picker must show VST3 effects"
+        );
+        assert!(
+            visual.debug_bounds(bus_inst).is_none(),
+            "{prefix} picker must hide VST3 instruments"
+        );
+        visual.simulate_keystrokes("escape");
+        visual.run_until_parked();
+    }
+
+    // Clicking `+` under the instrument's meter on the track and activating the
+    // VST3 effect dispatches a pending plugin insertion with `before = Some(first_effect)`.
+    editor.update(&mut visual, |view, cx| {
+        view.session_grid.focused_return = None;
+        view.device_panel.main_selected = None;
+        view.selected_track = Some(track);
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let instrument_id = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .id()
+    });
+    let add_after: &'static str =
+        Box::leak(format!("device-{}-add-after", instrument_id.value()).into_boxed_str());
+    click(&mut visual, add_after);
+    visual.simulate_input("Fixture Reverb");
+    visual.run_until_parked();
+    assert!(visual.debug_bounds(track_fx_selector).is_some());
+    visual.simulate_keystrokes("enter");
+    visual.run_until_parked();
+
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.device_panel.add_menu_open);
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let pending = view
+            .device_panel
+            .pending_plugin_effect
+            .as_ref()
+            .expect("activating VST3 from under-meter `+` must enqueue plugin insertion");
+        assert_eq!(
+            pending.proposal.destination,
+            hex_session::service::PluginEffectDestination::Track(track)
+        );
+        assert_eq!(pending.proposal.before, Some(first_effect));
+    });
+}

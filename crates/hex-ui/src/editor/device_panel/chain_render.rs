@@ -972,7 +972,7 @@ pub(in crate::editor) fn render_track(
         .tooltip(|_, cx| {
             cx.new(|_| crate::editor::transport::MiniTooltip {
                 kind: crate::tooltips::Kind::Identification,
-                description: "add native device".into(),
+                description: "add device".into(),
             })
             .into()
         })
