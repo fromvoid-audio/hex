@@ -1005,6 +1005,430 @@ impl SaturatorRuntime {
         }
     }
 
+    #[inline]
+    fn shape_stereo_block(
+        channels: &mut [Oversampler; 2],
+        left: &mut [f32],
+        right: &mut [f32],
+        drive: f64,
+        kernel: &Kernel,
+        settings: SaturatorSettings,
+        ws_tag: u8,
+    ) {
+        let [left_stage, right_stage] = channels;
+        match settings.curve {
+            SaturationCurve::AnalogClip => Oversampler::process_stereo_block(
+                left_stage,
+                right_stage,
+                left,
+                right,
+                drive,
+                kernel,
+                &AnalogClip,
+            ),
+            SaturationCurve::DigitalClip => Oversampler::process_stereo_block(
+                left_stage,
+                right_stage,
+                left,
+                right,
+                drive,
+                kernel,
+                &DigitalClip,
+            ),
+            SaturationCurve::SoftSine => Oversampler::process_stereo_block(
+                left_stage,
+                right_stage,
+                left,
+                right,
+                drive,
+                kernel,
+                &SoftSine,
+            ),
+            SaturationCurve::MediumCurve => Oversampler::process_stereo_block(
+                left_stage,
+                right_stage,
+                left,
+                right,
+                drive,
+                kernel,
+                &MediumCurve,
+            ),
+            SaturationCurve::HardCurve => Oversampler::process_stereo_block(
+                left_stage,
+                right_stage,
+                left,
+                right,
+                drive,
+                kernel,
+                &HardCurve,
+            ),
+            SaturationCurve::SinoidFold => Oversampler::process_stereo_block(
+                left_stage,
+                right_stage,
+                left,
+                right,
+                drive,
+                kernel,
+                &SinoidFold,
+            ),
+            SaturationCurve::BassShaper => Oversampler::process_stereo_block(
+                left_stage,
+                right_stage,
+                left,
+                right,
+                drive,
+                kernel,
+                &BassShaper,
+            ),
+            SaturationCurve::Waveshaper => {
+                let shaper = Waveshaper::from_settings(settings, ws_tag);
+                Oversampler::process_stereo_block(
+                    left_stage,
+                    right_stage,
+                    left,
+                    right,
+                    drive,
+                    kernel,
+                    &shaper,
+                );
+            }
+        }
+    }
+
+    /// Runs pre-filters, delay-line capture, 8x SIMD oversampling, and
+    /// post-filters (Color/Base/DC) for a finite chunk of length `<= BLOCK_CHUNK`
+    /// where `silent_frames + n < tail_limit` (or no filter tail flush can occur).
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn process_chunk_core(
+        &mut self,
+        chunk: &[StereoFrame],
+        drive: f64,
+        settings: SaturatorSettings,
+        wet_l: &mut [f64; BLOCK_CHUNK],
+        wet_r: &mut [f64; BLOCK_CHUNK],
+        dry_l: &mut [f64; BLOCK_CHUNK],
+        dry_r: &mut [f64; BLOCK_CHUNK],
+    ) {
+        let n = chunk.len();
+        let base_active = settings.base_active();
+        let color_active = settings.color_active();
+        let dc_filter = settings.dc_filter;
+        let dc_pole = self.dc_pole;
+        let kernel = self.kernel;
+        let ws_tag = self.ws_tag;
+
+        let mut left = [0.0_f32; BLOCK_CHUNK];
+        let mut right = [0.0_f32; BLOCK_CHUNK];
+        for i in 0..n {
+            let in_l_f32 = chunk[i][0];
+            let in_r_f32 = chunk[i][1];
+            let in_l = f64::from(in_l_f32);
+            let in_r = f64::from(in_r_f32);
+            if in_l == 0.0 && in_r == 0.0 {
+                self.silent_frames = self.silent_frames.saturating_add(1).min(self.tail_limit);
+            } else {
+                self.silent_frames = 0;
+            }
+            let dry = std::mem::replace(&mut self.delay[self.delay_index], [in_l, in_r]);
+            self.delay_index = (self.delay_index + 1) % LATENCY_FRAMES;
+            dry_l[i] = dry[0];
+            dry_r[i] = dry[1];
+
+            if base_active || color_active {
+                let mut sl = in_l;
+                let mut sr = in_r;
+                if base_active {
+                    sl = self.pre_base[0].process_paired_flush(sl);
+                    sr = self.pre_base[1].process_paired_flush(sr);
+                }
+                if color_active {
+                    sl = self.pre_color[0].process_paired_flush(sl);
+                    sr = self.pre_color[1].process_paired_flush(sr);
+                }
+                left[i] = sl as f32;
+                right[i] = sr as f32;
+            } else {
+                left[i] = in_l_f32;
+                right[i] = in_r_f32;
+            }
+        }
+
+        Self::shape_stereo_block(
+            &mut self.channels,
+            &mut left[..n],
+            &mut right[..n],
+            drive,
+            kernel,
+            settings,
+            ws_tag,
+        );
+
+        if color_active || base_active || dc_filter {
+            for i in 0..n {
+                let mut sl = f64::from(left[i]);
+                let mut sr = f64::from(right[i]);
+                if color_active {
+                    sl = self.post_color[0].process_paired_flush(sl);
+                    sr = self.post_color[1].process_paired_flush(sr);
+                }
+                if base_active {
+                    sl = self.post_base[0].process_paired_flush(sl);
+                    sr = self.post_base[1].process_paired_flush(sr);
+                }
+                if dc_filter {
+                    let out_l = hex_dsp::flush_quiet(sl - self.dc_in[0] + dc_pole * self.dc_out[0]);
+                    self.dc_in[0] = hex_dsp::flush_quiet(sl);
+                    self.dc_out[0] = out_l;
+                    sl = out_l;
+
+                    let out_r = hex_dsp::flush_quiet(sr - self.dc_in[1] + dc_pole * self.dc_out[1]);
+                    self.dc_in[1] = hex_dsp::flush_quiet(sr);
+                    self.dc_out[1] = out_r;
+                    sr = out_r;
+                }
+                wet_l[i] = sl;
+                wet_r[i] = sr;
+            }
+        } else {
+            for i in 0..n {
+                wet_l[i] = f64::from(left[i]);
+                wet_r[i] = f64::from(right[i]);
+            }
+        }
+    }
+
+    fn process_block_settled(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
+        if self.is_quiescent()
+            && frames
+                .iter()
+                .all(|f| (f[0].to_bits() | f[1].to_bits()) == 0)
+        {
+            self.delay_index = (self.delay_index + frames.len()) % LATENCY_FRAMES;
+            self.silent_frames = self
+                .silent_frames
+                .saturating_add(frames.len().min(u32::MAX as usize) as u32)
+                .min(self.tail_limit);
+            return;
+        }
+        if !bypassed && !self.gains_settled() {
+            for frame in frames {
+                self.render_frame(frame, false);
+            }
+            return;
+        }
+        let settings = self.settings;
+        let wet = f64::from(settings.dry_wet);
+        let dry_mix = 1.0 - wet;
+        let drive = self.drive_gain();
+        let output_gain = self.output_gain();
+        let soft_clip_out = settings.soft_clip_out;
+        let has_iir_tail = settings.has_active_filters() || settings.dc_filter;
+        let mut wet_l = [0.0_f64; BLOCK_CHUNK];
+        let mut wet_r = [0.0_f64; BLOCK_CHUNK];
+        let mut dry_l = [0.0_f64; BLOCK_CHUNK];
+        let mut dry_r = [0.0_f64; BLOCK_CHUNK];
+        for chunk in frames.chunks_mut(BLOCK_CHUNK) {
+            let n = chunk.len();
+            let near_iir_flush =
+                has_iir_tail && self.silent_frames.saturating_add(n as u32) >= self.tail_limit;
+            if near_iir_flush || !chunk.iter().all(|f| f[0].is_finite() && f[1].is_finite()) {
+                for frame in chunk {
+                    self.render_frame(frame, bypassed);
+                }
+                continue;
+            }
+            self.process_chunk_core(
+                chunk, drive, settings, &mut wet_l, &mut wet_r, &mut dry_l, &mut dry_r,
+            );
+            if bypassed {
+                continue;
+            }
+            if wet == 0.0 {
+                for i in 0..n {
+                    chunk[i][0] = dry_l[i] as f32;
+                    chunk[i][1] = dry_r[i] as f32;
+                }
+            } else if wet == 1.0 {
+                for i in 0..n {
+                    let mut l = wet_l[i] * output_gain;
+                    let mut r = wet_r[i] * output_gain;
+                    if soft_clip_out {
+                        l = soft_clip(l);
+                        r = soft_clip(r);
+                    }
+                    chunk[i][0] = l as f32;
+                    chunk[i][1] = r as f32;
+                }
+            } else {
+                for i in 0..n {
+                    let mut l = wet_l[i] * output_gain;
+                    let mut r = wet_r[i] * output_gain;
+                    if soft_clip_out {
+                        l = soft_clip(l);
+                        r = soft_clip(r);
+                    }
+                    chunk[i][0] = (dry_l[i] * dry_mix + l * wet) as f32;
+                    chunk[i][1] = (dry_r[i] * dry_mix + r * wet) as f32;
+                }
+            }
+        }
+    }
+
+    fn process_post_shaper_automated_block(
+        &mut self,
+        frames: &mut [StereoFrame],
+        values: &dyn hex_lattice::NativeParameterAutomation,
+        resolved: &mut crate::parameter_binding::Resolved<PARAM_COUNT>,
+        param_id: ParameterId,
+    ) -> Result<(), DeviceContractError> {
+        self.apply_automation(values, resolved, 0)?;
+        let is_output = param_id == parameter::OUTPUT;
+        let can_fast = self.gains_settled() && (!is_output || self.controls.has_value(1));
+        if !can_fast {
+            self.render_frame(&mut frames[0], false);
+            for (idx, frame) in frames.iter_mut().enumerate().skip(1) {
+                self.apply_automation(values, resolved, idx)?;
+                self.render_frame(frame, false);
+            }
+            return Ok(());
+        }
+
+        let settings = self.settings;
+        let drive = self.drive_gain();
+        let static_output_gain = self.output_gain();
+        let static_wet = f64::from(settings.dry_wet);
+        let static_dry_mix = 1.0 - static_wet;
+        let soft_clip_out = settings.soft_clip_out;
+        let has_iir_tail = settings.has_active_filters() || settings.dc_filter;
+        let binding_idx = if is_output { 1 } else { 2 };
+
+        let mut wet_l = [0.0_f64; BLOCK_CHUNK];
+        let mut wet_r = [0.0_f64; BLOCK_CHUNK];
+        let mut dry_l = [0.0_f64; BLOCK_CHUNK];
+        let mut dry_r = [0.0_f64; BLOCK_CHUNK];
+        let mut lane_vals = [0.0_f64; BLOCK_CHUNK];
+        let mut fast_synced = true;
+
+        let mut chunk_start = 0_usize;
+        for chunk in frames.chunks_mut(BLOCK_CHUNK) {
+            let n = chunk.len();
+            let near_iir_flush =
+                has_iir_tail && self.silent_frames.saturating_add(n as u32) >= self.tail_limit;
+            let all_finite = chunk.iter().all(|f| f[0].is_finite() && f[1].is_finite());
+
+            let mut chunk_ok = !near_iir_flush && all_finite && self.gains_settled();
+            if chunk_ok {
+                for (i, dst) in lane_vals[..n].iter_mut().enumerate() {
+                    let Some(val) = values.value_at(param_id, chunk_start + i) else {
+                        chunk_ok = false;
+                        break;
+                    };
+                    if BINDINGS[binding_idx].descriptor.validate(val).is_err() {
+                        chunk_ok = false;
+                        break;
+                    }
+                    let ParameterValue::Float(v) = val else {
+                        chunk_ok = false;
+                        break;
+                    };
+                    if is_output {
+                        let Ok(gain) = amplitude_from_db(v) else {
+                            chunk_ok = false;
+                            break;
+                        };
+                        *dst = gain;
+                    } else {
+                        *dst = f64::from(v);
+                    }
+                }
+            }
+
+            if !chunk_ok {
+                if !fast_synced && chunk_start > 0 {
+                    self.apply_automation(values, resolved, chunk_start - 1)?;
+                    fast_synced = true;
+                }
+                for (j, frame) in chunk.iter_mut().enumerate() {
+                    let offset = chunk_start + j;
+                    if offset > 0 {
+                        self.apply_automation(values, resolved, offset)?;
+                    }
+                    self.render_frame(frame, false);
+                }
+                chunk_start += n;
+                continue;
+            }
+
+            self.process_chunk_core(
+                chunk, drive, settings, &mut wet_l, &mut wet_r, &mut dry_l, &mut dry_r,
+            );
+            if is_output {
+                if static_wet == 0.0 {
+                    for i in 0..n {
+                        chunk[i][0] = dry_l[i] as f32;
+                        chunk[i][1] = dry_r[i] as f32;
+                    }
+                } else if static_wet == 1.0 {
+                    for i in 0..n {
+                        let gain = lane_vals[i];
+                        let mut l = wet_l[i] * gain;
+                        let mut r = wet_r[i] * gain;
+                        if soft_clip_out {
+                            l = soft_clip(l);
+                            r = soft_clip(r);
+                        }
+                        chunk[i][0] = l as f32;
+                        chunk[i][1] = r as f32;
+                    }
+                } else {
+                    for i in 0..n {
+                        let gain = lane_vals[i];
+                        let mut l = wet_l[i] * gain;
+                        let mut r = wet_r[i] * gain;
+                        if soft_clip_out {
+                            l = soft_clip(l);
+                            r = soft_clip(r);
+                        }
+                        chunk[i][0] = (dry_l[i] * static_dry_mix + l * static_wet) as f32;
+                        chunk[i][1] = (dry_r[i] * static_dry_mix + r * static_wet) as f32;
+                    }
+                }
+            } else {
+                for i in 0..n {
+                    let wet = lane_vals[i];
+                    let mut l = wet_l[i] * static_output_gain;
+                    let mut r = wet_r[i] * static_output_gain;
+                    if soft_clip_out {
+                        l = soft_clip(l);
+                        r = soft_clip(r);
+                    }
+                    chunk[i][0] = if wet == 0.0 {
+                        dry_l[i]
+                    } else if wet == 1.0 {
+                        l
+                    } else {
+                        dry_l[i] * (1.0 - wet) + l * wet
+                    } as f32;
+                    chunk[i][1] = if wet == 0.0 {
+                        dry_r[i]
+                    } else if wet == 1.0 {
+                        r
+                    } else {
+                        dry_r[i] * (1.0 - wet) + r * wet
+                    } as f32;
+                }
+            }
+            fast_synced = false;
+            chunk_start += n;
+        }
+
+        if !fast_synced {
+            self.apply_automation(values, resolved, frames.len() - 1)?;
+        }
+        Ok(())
+    }
+
     /// Renders one frame and advances every history. Bypassed frames keep
     /// their input; an active direct-edit ramp advances only when audible.
     fn render_frame(&mut self, frame: &mut StereoFrame, bypassed: bool) {
@@ -1022,6 +1446,13 @@ impl SaturatorRuntime {
         });
         let silent_input = input[0] == 0.0 && input[1] == 0.0;
         if silent_input {
+            if self.silent_frames >= self.tail_limit && self.is_quiescent() {
+                self.delay_index = (self.delay_index + 1) % LATENCY_FRAMES;
+                if !bypassed {
+                    *frame = [0.0; 2];
+                }
+                return;
+            }
             self.silent_frames = self.silent_frames.saturating_add(1).min(self.tail_limit);
         } else {
             self.silent_frames = 0;
@@ -1189,6 +1620,12 @@ impl NativeProcessorRuntime for SaturatorRuntime {
             self.process_block(frames, resources);
             return Ok(());
         }
+        if let Some((_, param_id)) = resolved.single_varying_lane()
+            && (param_id == parameter::DRY_WET || param_id == parameter::OUTPUT)
+        {
+            self.process_post_shaper_automated_block(frames, values, &mut resolved, param_id)?;
+            return Ok(());
+        }
         for (offset, frame) in frames.iter_mut().enumerate() {
             self.apply_automation(values, &mut resolved, offset)?;
             self.render_frame(frame, false);
@@ -1200,7 +1637,7 @@ impl NativeProcessorRuntime for SaturatorRuntime {
         frames: &mut [StereoFrame],
         _clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
         values: &dyn hex_lattice::NativeParameterAutomation,
-        _resources: &dyn hex_lattice::DeviceResources,
+        resources: &dyn hex_lattice::DeviceResources,
     ) -> Result<(), DeviceContractError> {
         self.finish_gain_ramp();
         let mut resolved = self
@@ -1211,10 +1648,7 @@ impl NativeProcessorRuntime for SaturatorRuntime {
         }
         if resolved.is_constant_block() {
             self.apply_automation(values, &mut resolved, 0)?;
-            self.finish_gain_ramp();
-            for frame in frames.iter_mut() {
-                self.render_frame(frame, true);
-            }
+            self.process_bypassed_block(frames, resources);
             return Ok(());
         }
         for (offset, frame) in frames.iter_mut().enumerate() {
@@ -1230,166 +1664,7 @@ impl NativeProcessorRuntime for SaturatorRuntime {
         frames: &mut [StereoFrame],
         _resources: &dyn hex_lattice::DeviceResources,
     ) {
-        if self.gains_settled()
-            && self.is_quiescent()
-            && frames
-                .iter()
-                .all(|f| (f[0].to_bits() | f[1].to_bits()) == 0)
-        {
-            self.delay_index = (self.delay_index + frames.len()) % LATENCY_FRAMES;
-            return;
-        }
-        if !self.gains_settled() || self.settings.has_active_filters() || self.settings.dc_filter {
-            for frame in frames {
-                self.render_frame(frame, false);
-            }
-            return;
-        }
-        let settings = self.settings;
-        let wet = f64::from(settings.dry_wet);
-        let dry_mix = 1.0 - wet;
-        let drive = self.drive_gain();
-        let output_gain = self.output_gain();
-        let soft_clip_out = settings.soft_clip_out;
-        let kernel = self.kernel;
-        let ws_tag = self.ws_tag;
-        for chunk in frames.chunks_mut(BLOCK_CHUNK) {
-            let n = chunk.len();
-            if !chunk.iter().all(|f| f[0].is_finite() && f[1].is_finite()) {
-                for frame in chunk {
-                    self.render_frame(frame, false);
-                }
-                continue;
-            }
-            let mut left = [0.0_f32; BLOCK_CHUNK];
-            let mut right = [0.0_f32; BLOCK_CHUNK];
-            let mut dry_l = [0.0_f64; BLOCK_CHUNK];
-            let mut dry_r = [0.0_f64; BLOCK_CHUNK];
-            for i in 0..n {
-                let in_l = chunk[i][0];
-                let in_r = chunk[i][1];
-                if in_l == 0.0 && in_r == 0.0 {
-                    self.silent_frames = self.silent_frames.saturating_add(1).min(self.tail_limit);
-                } else {
-                    self.silent_frames = 0;
-                }
-                left[i] = in_l;
-                right[i] = in_r;
-                let dry = std::mem::replace(
-                    &mut self.delay[self.delay_index],
-                    [f64::from(in_l), f64::from(in_r)],
-                );
-                self.delay_index = (self.delay_index + 1) % LATENCY_FRAMES;
-                dry_l[i] = dry[0];
-                dry_r[i] = dry[1];
-            }
-            let [left_stage, right_stage] = &mut self.channels;
-            match settings.curve {
-                SaturationCurve::AnalogClip => Oversampler::process_stereo_block(
-                    left_stage,
-                    right_stage,
-                    &mut left[..n],
-                    &mut right[..n],
-                    drive,
-                    kernel,
-                    &AnalogClip,
-                ),
-                SaturationCurve::DigitalClip => Oversampler::process_stereo_block(
-                    left_stage,
-                    right_stage,
-                    &mut left[..n],
-                    &mut right[..n],
-                    drive,
-                    kernel,
-                    &DigitalClip,
-                ),
-                SaturationCurve::SoftSine => Oversampler::process_stereo_block(
-                    left_stage,
-                    right_stage,
-                    &mut left[..n],
-                    &mut right[..n],
-                    drive,
-                    kernel,
-                    &SoftSine,
-                ),
-                SaturationCurve::MediumCurve => Oversampler::process_stereo_block(
-                    left_stage,
-                    right_stage,
-                    &mut left[..n],
-                    &mut right[..n],
-                    drive,
-                    kernel,
-                    &MediumCurve,
-                ),
-                SaturationCurve::HardCurve => Oversampler::process_stereo_block(
-                    left_stage,
-                    right_stage,
-                    &mut left[..n],
-                    &mut right[..n],
-                    drive,
-                    kernel,
-                    &HardCurve,
-                ),
-                SaturationCurve::SinoidFold => Oversampler::process_stereo_block(
-                    left_stage,
-                    right_stage,
-                    &mut left[..n],
-                    &mut right[..n],
-                    drive,
-                    kernel,
-                    &SinoidFold,
-                ),
-                SaturationCurve::BassShaper => Oversampler::process_stereo_block(
-                    left_stage,
-                    right_stage,
-                    &mut left[..n],
-                    &mut right[..n],
-                    drive,
-                    kernel,
-                    &BassShaper,
-                ),
-                SaturationCurve::Waveshaper => {
-                    let shaper = Waveshaper::from_settings(settings, ws_tag);
-                    Oversampler::process_stereo_block(
-                        left_stage,
-                        right_stage,
-                        &mut left[..n],
-                        &mut right[..n],
-                        drive,
-                        kernel,
-                        &shaper,
-                    );
-                }
-            }
-            if wet == 0.0 {
-                for i in 0..n {
-                    chunk[i][0] = dry_l[i] as f32;
-                    chunk[i][1] = dry_r[i] as f32;
-                }
-            } else if wet == 1.0 {
-                for i in 0..n {
-                    let mut l = f64::from(left[i]) * output_gain;
-                    let mut r = f64::from(right[i]) * output_gain;
-                    if soft_clip_out {
-                        l = soft_clip(l);
-                        r = soft_clip(r);
-                    }
-                    chunk[i][0] = l as f32;
-                    chunk[i][1] = r as f32;
-                }
-            } else {
-                for i in 0..n {
-                    let mut l = f64::from(left[i]) * output_gain;
-                    let mut r = f64::from(right[i]) * output_gain;
-                    if soft_clip_out {
-                        l = soft_clip(l);
-                        r = soft_clip(r);
-                    }
-                    chunk[i][0] = (dry_l[i] * dry_mix + l * wet) as f32;
-                    chunk[i][1] = (dry_r[i] * dry_mix + r * wet) as f32;
-                }
-            }
-        }
+        self.process_block_settled(frames, false);
     }
 
     fn process_bypassed_block(
@@ -1398,9 +1673,7 @@ impl NativeProcessorRuntime for SaturatorRuntime {
         _resources: &dyn hex_lattice::DeviceResources,
     ) {
         self.finish_gain_ramp();
-        for frame in frames {
-            self.render_frame(frame, true);
-        }
+        self.process_block_settled(frames, true);
     }
 
     fn reset(&mut self) {
