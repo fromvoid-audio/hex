@@ -602,11 +602,7 @@ impl VerifiedWavReader {
                         // Preserve the verified reader's exact page/hash/metadata path;
                         // only amortize calls over a bounded group of complete frames.
                         verified.read_exact(bytes).map_err(map_io_error)?;
-                        for (destination, frame) in
-                            destinations.iter_mut().zip(bytes.chunks_exact(block_align))
-                        {
-                            *destination = wav::decode_frame(frame, wav_layout.format)?;
-                        }
+                        wav::decode_chunk_into(bytes, wav_layout.format, destinations)?;
                     }
                     decode_count
                 }
@@ -642,11 +638,7 @@ impl VerifiedWavReader {
                             .get_mut(..byte_count)
                             .ok_or(ImportError::Invalid("decoded batch exceeds scratch"))?;
                         verified.read_exact(bytes).map_err(map_io_error)?;
-                        for (destination, frame) in
-                            destinations.iter_mut().zip(bytes.chunks_exact(block_align))
-                        {
-                            *destination = aiff::decode_frame(frame, aiff_layout.format)?;
-                        }
+                        aiff::decode_chunk_into(bytes, aiff_layout.format, destinations)?;
                     }
                     decode_count
                 }

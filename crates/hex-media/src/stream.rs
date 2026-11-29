@@ -161,12 +161,18 @@ impl WavFrameReader {
         start_frame: u64,
         output: &mut [Frame],
     ) -> Result<usize, ImportError> {
-        output.fill([0.0; 2]);
-        let result = self.read_frames_inner(start_frame, output);
-        if result.is_err() {
-            output.fill([0.0; 2]);
+        match self.read_frames_inner(start_frame, output) {
+            Ok(decoded) => {
+                if decoded < output.len() {
+                    output[decoded..].fill([0.0; 2]);
+                }
+                Ok(decoded)
+            }
+            Err(err) => {
+                output.fill([0.0; 2]);
+                Err(err)
+            }
         }
-        result
     }
 
     /// Fallibly allocates a bounded window and delegates to `read_frames_into`.
@@ -227,7 +233,7 @@ impl WavFrameReader {
                     start_frame,
                     requested,
                     output,
-                    |frame| wav::decode_frame(frame, format),
+                    |bytes, dst| wav::decode_chunk_into(bytes, format, dst),
                 )?
             }
             media::MediaLayout::Aiff(aiff_layout) => {
@@ -242,7 +248,7 @@ impl WavFrameReader {
                     start_frame,
                     requested,
                     output,
-                    |frame| aiff::decode_frame(frame, format),
+                    |bytes, dst| aiff::decode_chunk_into(bytes, format, dst),
                 )?
             }
         };
@@ -263,7 +269,7 @@ fn read_pcm_window(
     start_frame: u64,
     requested: u64,
     output: &mut [Frame],
-    mut decode_frame: impl FnMut(&[u8]) -> Result<Frame, ImportError>,
+    mut decode_chunk: impl FnMut(&[u8], &mut [Frame]) -> Result<(), ImportError>,
 ) -> Result<usize, ImportError> {
     let available = total_frames - start_frame;
     let decode_count = usize::try_from(available.min(requested))
@@ -272,36 +278,37 @@ fn read_pcm_window(
     if frames_per_chunk == 0 {
         return Err(ImportError::Invalid("decoder scratch is too small"));
     }
+    if decode_count == 0 {
+        return Ok(0);
+    }
+    let start_byte = start_frame
+        .checked_mul(block_align as u64)
+        .and_then(|offset| data_offset.checked_add(offset))
+        .ok_or(ImportError::Invalid("source byte offset overflow"))?;
+    let total_bytes = u64::try_from(decode_count)
+        .ok()
+        .and_then(|frames| frames.checked_mul(block_align as u64))
+        .ok_or(ImportError::Invalid(
+            "window byte count exceeds file offsets",
+        ))?;
+    let end_byte = start_byte
+        .checked_add(total_bytes)
+        .ok_or(ImportError::Invalid("source byte range overflow"))?;
+    if end_byte > captured_len {
+        return Err(ImportError::Invalid("source data exceeds captured file"));
+    }
+    file.seek(SeekFrom::Start(start_byte))?;
     let mut decoded = 0_usize;
     while decoded < decode_count {
         let count = (decode_count - decoded).min(frames_per_chunk);
         let byte_count = count
             .checked_mul(block_align)
             .ok_or(ImportError::Invalid("window byte count overflow"))?;
-        let frame_offset = start_frame
-            .checked_add(
-                u64::try_from(decoded)
-                    .map_err(|_| ImportError::Invalid("window offset overflow"))?,
-            )
-            .ok_or(ImportError::Invalid("window frame offset overflow"))?;
-        let byte_offset = frame_offset
-            .checked_mul(block_align as u64)
-            .and_then(|offset| data_offset.checked_add(offset))
-            .ok_or(ImportError::Invalid("source byte offset overflow"))?;
-        let read_end = byte_offset
-            .checked_add(
-                u64::try_from(byte_count)
-                    .map_err(|_| ImportError::Invalid("window byte count exceeds file offsets"))?,
-            )
-            .ok_or(ImportError::Invalid("source byte range overflow"))?;
-        if read_end > captured_len {
-            return Err(ImportError::Invalid("source data exceeds captured file"));
-        }
-        file.seek(SeekFrom::Start(byte_offset))?;
         file.read_exact(&mut scratch[..byte_count])?;
-        for (index, frame) in scratch[..byte_count].chunks_exact(block_align).enumerate() {
-            output[decoded + index] = decode_frame(frame)?;
-        }
+        decode_chunk(
+            &scratch[..byte_count],
+            &mut output[decoded..decoded + count],
+        )?;
         decoded += count;
     }
     Ok(decode_count)
