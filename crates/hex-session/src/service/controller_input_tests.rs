@@ -316,3 +316,53 @@ fn verified_streaming_refuses_controller_before_success_ack_or_playback() {
         "refusal must not edit source or history"
     );
 }
+
+#[test]
+fn prepare_live_expression_on_empty_sampler_reports_note_only_without_error() {
+    let service = Service::new(48_000, 8, 8_000_000).unwrap();
+    next(&service);
+    let empty_sampler = hex_engine::default_native_device_state_for_class(
+        hex_engine::NativeDeviceClass::Instrument,
+        DeviceTypeId::from_static("hex.instrument.sampler"),
+    )
+    .unwrap();
+    service
+        .submit(Request::Edit(hex_project::Command::InsertTrackWithDevice {
+            name: "sampler".into(),
+            before_track: None,
+            slot: hex_project::TrackDeviceSlot::Instrument,
+            state: empty_sampler,
+        }))
+        .unwrap();
+    let added = next(&service);
+    assert!(added.error.is_none(), "{:?}", added.error);
+    let track = added.state.project.tracks()[0].id();
+    let instrument = added
+        .state
+        .project
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let input = Arc::new(LiveExpressionInput::new(0, track, instrument));
+    service
+        .submit(Request::PrepareLiveExpression {
+            input: Arc::clone(&input),
+            revision: added.state.revision,
+        })
+        .unwrap();
+    let result = next(&service);
+    assert!(
+        result.error.is_none(),
+        "empty sampler must report note-only without an error: {:?}",
+        result.error
+    );
+    assert!(result.live_expression_complete.is_none());
+    assert!(Arc::ptr_eq(
+        result.live_expression_note_only.as_ref().unwrap(),
+        &input
+    ));
+    assert!(result.playback.is_none());
+    assert!(Arc::ptr_eq(&result.state, &added.state));
+}

@@ -127,6 +127,8 @@ pub(super) struct RequestOutcome {
         Option<Arc<hex_engine::tuning_audition::TuningAuditionInput>>,
     pub(super) live_expression_complete:
         Option<Arc<hex_engine::live_expression::LiveExpressionInput>>,
+    pub(super) live_expression_note_only:
+        Option<Arc<hex_engine::live_expression::LiveExpressionInput>>,
     pub(super) computer_keyboard_playback: Option<Playback>,
     pub(super) tuning_input_publication: Option<TuningInputPublication>,
     pub(super) audio_batch_complete: Option<Arc<AudioBatchControl>>,

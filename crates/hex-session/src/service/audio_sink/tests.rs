@@ -1139,6 +1139,7 @@ fn stalled_event_channel_returns_within_bound_coalesces_and_flushes_on_drain() {
             device_automation_take_complete: None,
             tuning_audition_complete: None,
             live_expression_complete: None,
+            live_expression_note_only: None,
             bounce_complete: None,
             audio_batch_complete: None,
             save_complete: false,

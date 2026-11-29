@@ -92,6 +92,7 @@ impl WorkerLoop {
             mut computer_keyboard_complete,
             mut tuning_audition_complete,
             mut live_expression_complete,
+            mut live_expression_note_only,
             mut computer_keyboard_playback,
             mut tuning_input_publication,
             mut audio_batch_complete,
@@ -407,6 +408,7 @@ impl WorkerLoop {
                     computer_keyboard_complete,
                     tuning_audition_complete,
                     live_expression_complete,
+                    live_expression_note_only,
                     computer_keyboard_playback,
                     tuning_input_publication,
                     audio_batch_complete,
@@ -619,6 +621,7 @@ impl WorkerLoop {
             computer_keyboard_complete = ctx.outcome.computer_keyboard_complete;
             tuning_audition_complete = ctx.outcome.tuning_audition_complete;
             live_expression_complete = ctx.outcome.live_expression_complete;
+            live_expression_note_only = ctx.outcome.live_expression_note_only;
             computer_keyboard_playback = ctx.outcome.computer_keyboard_playback;
             tuning_input_publication = ctx.outcome.tuning_input_publication;
             audio_batch_complete = ctx.outcome.audio_batch_complete;
@@ -679,6 +682,7 @@ impl WorkerLoop {
             computer_keyboard_complete,
             tuning_audition_complete,
             live_expression_complete,
+            live_expression_note_only,
             computer_keyboard_playback,
             tuning_input_publication,
             audio_batch_complete,

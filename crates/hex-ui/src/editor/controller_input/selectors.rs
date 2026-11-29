@@ -60,7 +60,9 @@ impl EditorView {
                 });
         }
         self.save_controller_preferences(cx);
+        self.controller_input.failed_expression_revision = None;
         self.computer_keyboard.suspended = false;
+        self.computer_keyboard.hardware_retry_blocked = false;
         self.tick_controller_input(cx);
         cx.notify();
     }
@@ -204,6 +206,8 @@ impl EditorView {
                     view.controller_input.preferences.value.channel = event.index as u8;
                 }
                 view.save_controller_preferences(cx);
+                view.controller_input.failed_expression_revision = None;
+                view.computer_keyboard.hardware_retry_blocked = false;
                 view.tick_controller_input(cx);
                 cx.notify();
             });
@@ -443,16 +447,20 @@ impl EditorView {
                 None => break,
             }
         }
-        if self
-            .controller_input
-            .note_input
-            .as_ref()
-            .is_some_and(|(input, activation)| {
-                input.is_cancelled()
-                    || input
-                        .live_notes()
-                        .is_none_or(|notes| !notes.same_current_activation(*activation))
-            })
+        let target = self.controller_target();
+        let revision = self.state.as_ref().map_or(0, |state| state.revision);
+        let same_target = target == self.controller_input.target;
+        if same_target
+            && self
+                .controller_input
+                .note_input
+                .as_ref()
+                .is_some_and(|(input, activation)| {
+                    input.is_cancelled()
+                        || input
+                            .live_notes()
+                            .is_none_or(|notes| !notes.same_current_activation(*activation))
+                })
         {
             self.error = Some("controller note input stopped · reconnect the port".into());
             self.controller_input.cancel();
@@ -460,11 +468,12 @@ impl EditorView {
             self.reset_controller_selector(cx);
             return true;
         }
-        if self
-            .controller_input
-            .held_notes
-            .as_ref()
-            .is_some_and(|notes| notes.is_cancelled())
+        if same_target
+            && self
+                .controller_input
+                .held_notes
+                .as_ref()
+                .is_some_and(|notes| notes.is_cancelled())
         {
             self.error = Some("controller note input stopped · reconnect the port".into());
             self.controller_input.cancel();
@@ -479,17 +488,38 @@ impl EditorView {
             .as_ref()
             .is_some_and(|input| input.is_cancelled())
         {
+            // Suppress re-probing this exact (target, revision) until target or revision
+            // advances (e.g. while an edit that retired the lease is delivering R+1, or
+            // after an actual PrepareLiveExpression failure on this revision).
+            if same_target && let Some((generation, track, instrument)) = target {
+                self.controller_input.failed_expression_revision =
+                    Some((generation, track, instrument, revision));
+            }
             self.controller_input.cancel();
-            self.controller_input.clear_selection();
-            self.reset_controller_selector(cx);
             return true;
         }
         if !self.controller_input.has_selected_ports() {
             self.reset_controller_selector(cx);
             return changed;
         }
-        let target = self.controller_target();
-        if target != self.controller_input.target {
+        let note_only_state_changed = self.controller_input.note_only
+            && target == self.controller_input.target
+            && self
+                .selected_track
+                .zip(self.state.as_ref())
+                .and_then(|(track, state)| state.project.track(track)?.instrument())
+                .is_some_and(|instrument| {
+                    self.controller_input.note_only_state.as_ref() != Some(instrument.state())
+                });
+        if target != self.controller_input.target || note_only_state_changed {
+            let failed_same = target.is_some_and(|(generation, track, instrument)| {
+                self.controller_input.failed_expression_revision
+                    == Some((generation, track, instrument, revision))
+            });
+            if failed_same {
+                return changed;
+            }
+            self.controller_input.failed_expression_revision = None;
             self.controller_input.cancel();
             let Some((generation, track, instrument)) = target else {
                 return true;
@@ -505,15 +535,14 @@ impl EditorView {
                 return true;
             }
             let input = Arc::new(LiveExpressionInput::new(generation, track, instrument));
-            let revision = self.state.as_ref().map_or(0, |state| state.revision);
             if !self.enqueue(hex_session::service::Request::PrepareLiveExpression {
                 input: Arc::clone(&input),
                 revision,
             }) {
                 input.cancel();
                 self.controller_input.cancel();
-                self.controller_input.clear_selection();
-                self.reset_controller_selector(cx);
+                self.controller_input.failed_expression_revision =
+                    Some((generation, track, instrument, revision));
                 return true;
             }
             // Preparation must complete before opening a hardware port. The tick
@@ -540,8 +569,22 @@ impl EditorView {
             && current_target == Some((input.project_generation, input.track, input.instrument))
             && !input.is_cancelled()
     }
+    pub(in crate::editor) fn controller_note_only_matches(
+        &self,
+        input: &Arc<LiveExpressionInput>,
+    ) -> bool {
+        let current_target = self.controller_target();
+        self.audio_pub.document_audio_mode == hex_session::DocumentAudioMode::Resident
+            && self
+                .controller_input
+                .input
+                .as_ref()
+                .is_some_and(|current| Arc::ptr_eq(current, input))
+            && self.controller_input.target == current_target
+            && current_target == Some((input.project_generation, input.track, input.instrument))
+    }
     pub(in crate::editor) fn connect_prepared_controller(&mut self) {
-        let note_only = self.controller_target_uses_vst3_notes();
+        let note_only = self.controller_target_is_note_only();
         let Some((generation, track, _)) = self.controller_input.target else {
             return;
         };

@@ -50,6 +50,7 @@ fn event(project: Arc<Project>, revision: u64, replaced: bool) -> Event {
         device_automation_take_complete: None,
         tuning_audition_complete: None,
         live_expression_complete: None,
+        live_expression_note_only: None,
         bounce_complete: None,
         audio_batch_complete: None,
         audio_batch_failure: None,

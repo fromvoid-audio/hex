@@ -7,6 +7,9 @@ use hex_engine::{
     tuning_audition::TuningAuditionInput,
 };
 
+pub(in crate::service) const LIVE_EXPRESSION_UNSUPPORTED: &str =
+    "this instrument does not accept live controller input";
+
 #[derive(Clone, Copy)]
 pub(in crate::service) enum RequiredInput {
     Keyboard,
@@ -147,7 +150,7 @@ impl RuntimeInputs {
                     "controller input track has no active instrument"
                 }
                 Some(input) if !playback.live_expression_supported_on_control(input.track) => {
-                    "this instrument does not accept live controller input"
+                    LIVE_EXPRESSION_UNSUPPORTED
                 }
                 Some(_) => "controller input could not bind to the current audio",
             },

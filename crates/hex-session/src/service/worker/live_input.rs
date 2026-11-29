@@ -528,16 +528,23 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         ctx.worker.live_expression = Some(input);
                     }
                     Err(reason) => {
-                        if !ctx
-                            .worker
-                            .resident_snapshot
-                            .as_ref()
-                            .and_then(|s| s.inputs.expression.as_ref())
-                            .is_some_and(|old| Arc::ptr_eq(old, &input))
-                        {
-                            input.cancel();
+                        if matches!(
+                            reason,
+                            SessionError::Invalid(resident_audio::LIVE_EXPRESSION_UNSUPPORTED)
+                        ) {
+                            ctx.outcome.live_expression_note_only = Some(Arc::clone(&input));
+                        } else {
+                            if !ctx
+                                .worker
+                                .resident_snapshot
+                                .as_ref()
+                                .and_then(|s| s.inputs.expression.as_ref())
+                                .is_some_and(|old| Arc::ptr_eq(old, &input))
+                            {
+                                input.cancel();
+                            }
+                            ctx.outcome.error = Some(reason.to_string());
                         }
-                        ctx.outcome.error = Some(reason.to_string());
                     }
                 }
             } else if let Some((_, prepared)) = ctx
@@ -554,33 +561,48 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 let prepared =
                     source.and_then(|(source_project, source_prepared, is_preview)| {
                         let mut playback = native_playback(Arc::clone(&source_prepared));
-                        let result = playback
-                        .prepare_live_expression(&source_project, Arc::clone(&input))
-                    .and_then(|()| {
-                        if let Some((_, _, track, keyboard)) = ctx.worker.keyboard_activation
-                            .as_ref()
-                            .filter(|(generation, prepared_revision, _, keyboard)| {
-                                *generation == ctx.worker.project_generation
-                                    && *prepared_revision == ctx.worker.revision
-                                    && !keyboard.is_cancelled()
-                            })
+                        let has_active_instrument = source_project
+                            .track(input.track)
+                            .and_then(hex_project::Track::instrument)
+                            .is_some_and(|device| {
+                                device.id() == input.instrument && !device.bypassed()
+                            });
+                        if has_active_instrument
+                            && !playback.live_expression_supported_on_control(input.track)
                         {
-                            if let Some(hint) = ctx.worker.keyboard_tuning_hint.as_ref() {
-                                playback.prepare_computer_keyboard_for_controller_activation_with_tuning_hint(&source_project, *track, Arc::clone(keyboard), hint)?;
-                            } else {
-                                playback.prepare_computer_keyboard_for_controller_activation(&source_project, *track, Arc::clone(keyboard))?;
-                            }
+                            return Ok(None);
                         }
-                        Ok(())
-                    });
+                        let result = playback
+                            .prepare_live_expression(&source_project, Arc::clone(&input))
+                            .and_then(|()| {
+                                if let Some((_, _, track, keyboard)) = ctx
+                                    .worker
+                                    .keyboard_activation
+                                    .as_ref()
+                                    .filter(|(generation, prepared_revision, _, keyboard)| {
+                                        *generation == ctx.worker.project_generation
+                                            && *prepared_revision == ctx.worker.revision
+                                            && !keyboard.is_cancelled()
+                                    })
+                                {
+                                    if let Some(hint) = ctx.worker.keyboard_tuning_hint.as_ref() {
+                                        playback.prepare_computer_keyboard_for_controller_activation_with_tuning_hint(&source_project, *track, Arc::clone(keyboard), hint)?;
+                                    } else {
+                                        playback.prepare_computer_keyboard_for_controller_activation(&source_project, *track, Arc::clone(keyboard))?;
+                                    }
+                                }
+                                Ok(())
+                            });
                         if result.is_ok() && is_preview {
                             ctx.outcome.preview_prepared = Some(source_prepared);
                             ctx.outcome.preview_project = Some(source_project);
                         }
-                        result.map(|()| playback).map_err(|error| error.to_string())
+                        result
+                            .map(|()| Some(playback))
+                            .map_err(|error| error.to_string())
                     });
                 match prepared {
-                    Ok(playback) => {
+                    Ok(Some(playback)) => {
                         ctx.outcome.live_expression_complete = Some(Arc::clone(&input));
                         if let Some(previous) =
                             ctx.worker.live_expression.replace(Arc::clone(&input))
@@ -590,6 +612,9 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         }
                         ctx.worker.keyboard_tuning_hint = playback.computer_keyboard_tuning_hint();
                         ctx.outcome.computer_keyboard_playback = Some(playback);
+                    }
+                    Ok(None) => {
+                        ctx.outcome.live_expression_note_only = Some(Arc::clone(&input));
                     }
                     Err(reason) => {
                         input.cancel();

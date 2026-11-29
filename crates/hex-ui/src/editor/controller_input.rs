@@ -64,6 +64,9 @@ pub(super) struct ControllerInput {
     connected: bool,
     connecting: bool,
     expression_prepared: bool,
+    note_only: bool,
+    note_only_state: Option<hex_lattice_contract::NativeDeviceState>,
+    failed_expression_revision: Option<(u64, hex_project::TrackId, hex_project::DeviceId, u64)>,
     note_input: Option<(
         Arc<hex_engine::computer_keyboard::ComputerKeyboardInput>,
         hex_engine::computer_keyboard::LiveNoteActivation,
@@ -264,6 +267,8 @@ impl ControllerInput {
     fn cancel(&mut self) {
         self.connecting = false;
         self.expression_prepared = false;
+        self.note_only = false;
+        self.note_only_state = None;
         if let Some((input, activation)) = self.note_input.take()
             && let Some(notes) = input.live_notes()
         {
