@@ -1184,6 +1184,12 @@ impl MultisampleInstrumentRuntime {
                     Self::advance_pools(prepared, active, fading, 0);
                     return Ok(());
                 }
+                if selected
+                    .iter()
+                    .any(|&zone_idx| prepared.zones[usize::from(zone_idx)].is_none())
+                {
+                    return Err(NativeInstrumentRuntimeError::ResourceUnavailable);
+                }
                 match Self::ensure_voice_capacity(prepared, active, fading, selected.len(), gain_at)
                 {
                     StealOutcome::Ready => {}
@@ -1224,7 +1230,14 @@ impl MultisampleInstrumentRuntime {
                 }
             }
         }
-        Self::advance_pools(prepared, active, fading, 0);
+        let prune_needed = matches!(
+            event,
+            NativeInstrumentEvent::NoteOff { .. }
+                | NativeInstrumentEvent::ControlChange { cc: 64 | 121, .. }
+        ) || prepared.steal_fade_frames == 0;
+        if prune_needed {
+            Self::advance_pools(prepared, active, fading, 0);
+        }
         Ok(())
     }
 
@@ -1274,6 +1287,66 @@ impl MultisampleInstrumentRuntime {
         let step = voice.effective_step;
         let source_frames_f64 = voice.source_frames as f64;
         let release_frames = voice.release_frames;
+
+        if voice.gate_age.is_none() && gain_entry.is_none() && !acc.is_empty() {
+            let scale = ((zone_gain * vel) * master_gain) * midi_gain;
+            let n = acc.len();
+            let mut pos = voice.position;
+            let last_pos = pos + step * ((n - 1) as f64);
+            let next_pos = pos + step * (n as f64);
+            match pcm {
+                DeviceResourcePcm::Stereo(stereo)
+                    if pos >= 0.0
+                        && step >= 0.0
+                        && next_pos < source_frames_f64
+                        && last_pos < (stereo.len().saturating_sub(1)) as f64 =>
+                {
+                    let limit = ((last_pos.floor() as usize) + 2).min(stereo.len());
+                    let slice = &stereo[..limit];
+                    for dst in acc.iter_mut() {
+                        let floor = pos.floor();
+                        let idx = floor as usize;
+                        let frac = pos - floor;
+                        if let Some(&[a, b]) = slice.get(idx..idx + 2) {
+                            let s0 = f64::from(a[0]) + (f64::from(b[0]) - f64::from(a[0])) * frac;
+                            let s1 = f64::from(a[1]) + (f64::from(b[1]) - f64::from(a[1])) * frac;
+                            dst[0] += s0 * scale;
+                            dst[1] += s1 * scale;
+                        }
+                        pos += step;
+                    }
+                    voice.position = pos;
+                    voice.age = voice.age.saturating_add(n as u64);
+                    return true;
+                }
+                DeviceResourcePcm::Mono(mono)
+                    if pos >= 0.0
+                        && step >= 0.0
+                        && next_pos < source_frames_f64
+                        && last_pos < (mono.len().saturating_sub(1)) as f64 =>
+                {
+                    let limit = ((last_pos.floor() as usize) + 2).min(mono.len());
+                    let slice = &mono[..limit];
+                    for dst in acc.iter_mut() {
+                        let floor = pos.floor();
+                        let idx = floor as usize;
+                        let frac = pos - floor;
+                        if let Some(&[a, b]) = slice.get(idx..idx + 2) {
+                            let a = f64::from(a);
+                            let b = f64::from(b);
+                            let out = (a + (b - a) * frac) * scale;
+                            dst[0] += out;
+                            dst[1] += out;
+                        }
+                        pos += step;
+                    }
+                    voice.position = pos;
+                    voice.age = voice.age.saturating_add(n as u64);
+                    return true;
+                }
+                _ => {}
+            }
+        }
 
         match pcm {
             DeviceResourcePcm::Stereo(stereo) => {
@@ -1406,14 +1479,14 @@ impl MultisampleInstrumentRuntime {
         gains: &[NativeInstrumentOccurrenceGain],
         resources: &dyn DeviceResources,
     ) {
-        let Some(zone_views) = self.prepared.resolve_zone_views(resources) else {
-            frames.fill([0.0; 2]);
-            return;
-        };
         if events.is_empty() && self.is_quiescent() {
             frames.fill([0.0; 2]);
             return;
         }
+        let Some(zone_views) = self.prepared.resolve_zone_views(resources) else {
+            frames.fill([0.0; 2]);
+            return;
+        };
         let voice_limit = self.prepared.voice_limit;
         let master_gain = self.prepared.master_gain;
         let fade_len = self.prepared.steal_fade_frames;
@@ -1426,24 +1499,15 @@ impl MultisampleInstrumentRuntime {
             while let Some(&event) = events.get(cursor)
                 && event.frame_offset() == span_start
             {
-                let mut active = self.active;
-                let mut fading = self.fading;
-                let mut midi = self.midi;
                 let gain_lookup = |occ_id: u64| Self::occurrence_gain_at(gains, occ_id, span_start);
-                if Self::apply_event(
+                let _ = Self::apply_event(
                     &self.prepared,
-                    &mut active,
-                    &mut fading,
-                    &mut midi,
+                    &mut self.active,
+                    &mut self.fading,
+                    &mut self.midi,
                     event,
                     &gain_lookup,
-                )
-                .is_ok()
-                {
-                    self.active = active;
-                    self.fading = fading;
-                    self.midi = midi;
-                }
+                );
                 cursor += 1;
             }
 
