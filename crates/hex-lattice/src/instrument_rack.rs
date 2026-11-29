@@ -1058,7 +1058,10 @@ impl PreparedMutableInstrumentRuntime for PreparedInstrumentRackRuntime {
                     compensation_delay_frames: prepared.compensation_delay_frames,
                     runtime: prepared.factory.create_runtime(),
                     delay,
-                    routed_occurrences: [None; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES],
+                    routed_occurrences: [RoutedOccurrence::EMPTY;
+                        INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES],
+                    routed_len: 0,
+                    attenuated_count: 0,
                 });
             }
         }
@@ -1071,6 +1074,7 @@ impl PreparedMutableInstrumentRuntime for PreparedInstrumentRackRuntime {
             supports_active_occurrence_ids: self.supports_active_occurrence_ids,
             branches: branch_runtimes,
             branch_scratch: [[0.0; 2]; INSTRUMENT_RACK_CHUNK_FRAMES],
+            scratch_dirty: false,
         })
     }
 
@@ -1093,6 +1097,7 @@ impl PreparedMutableInstrumentRuntime for PreparedInstrumentRackRuntime {
 struct RackCompensationDelay {
     frames: Vec<StereoFrame>,
     next: usize,
+    non_zero_remaining: usize,
 }
 
 impl RackCompensationDelay {
@@ -1100,35 +1105,65 @@ impl RackCompensationDelay {
         Self {
             frames: vec![[0.0; 2]; len],
             next: 0,
+            non_zero_remaining: 0,
         }
     }
 
     fn process(&mut self, samples: &mut [StereoFrame]) {
         let len = self.frames.len();
-        if len == 0 {
+        if len == 0 || samples.is_empty() {
             return;
         }
-        for sample in samples {
-            let out = self.frames[self.next];
-            self.frames[self.next] = *sample;
-            self.next = (self.next + 1) % len;
+        let n = samples.len();
+        if self.non_zero_remaining == 0 && samples.iter().all(|s| s[0] == 0.0 && s[1] == 0.0) {
+            self.next = (self.next + n) % len;
+            return;
+        }
+        let mut next = self.next;
+        let mut last_nonzero_from_end = 0_usize;
+        for (i, sample) in samples.iter_mut().enumerate() {
+            let input = *sample;
+            if input[0] != 0.0 || input[1] != 0.0 {
+                last_nonzero_from_end = n - i;
+            }
+            let out = self.frames[next];
+            self.frames[next] = input;
+            next += 1;
+            if next == len {
+                next = 0;
+            }
             *sample = out;
+        }
+        self.next = next;
+        let decayed = self.non_zero_remaining.saturating_sub(n);
+        if last_nonzero_from_end > 0 {
+            let from_input = len.saturating_sub(last_nonzero_from_end - 1);
+            self.non_zero_remaining = decayed.max(from_input);
+        } else {
+            self.non_zero_remaining = decayed;
         }
     }
 
     fn reset(&mut self) {
-        self.frames.fill([0.0; 2]);
+        if self.non_zero_remaining > 0 {
+            self.frames.fill([0.0; 2]);
+            self.non_zero_remaining = 0;
+        }
         self.next = 0;
     }
 
+    #[inline]
     fn is_quiet(&self) -> bool {
-        self.frames.iter().all(|f| f[0] == 0.0 && f[1] == 0.0)
+        self.non_zero_remaining == 0
     }
 
     fn copy_from(&mut self, other: &Self) {
         if self.frames.len() == other.frames.len() {
-            self.frames.copy_from_slice(&other.frames);
+            if self.non_zero_remaining > 0 || other.non_zero_remaining > 0 {
+                self.frames.copy_from_slice(&other.frames);
+            }
             self.next = other.next;
+            self.non_zero_remaining = other.non_zero_remaining;
         }
     }
 
@@ -1146,6 +1181,14 @@ struct RoutedOccurrence {
     note_off_sent: bool,
 }
 
+impl RoutedOccurrence {
+    const EMPTY: Self = Self {
+        occurrence_id: 0,
+        zone_gain: 1.0,
+        note_off_sent: false,
+    };
+}
+
 struct BranchRuntime {
     branch_id: NonZeroU64,
     device_id: NonZeroU64,
@@ -1154,7 +1197,9 @@ struct BranchRuntime {
     compensation_delay_frames: u32,
     runtime: Box<dyn MutableInstrumentRuntime>,
     delay: Option<RackCompensationDelay>,
-    routed_occurrences: [Option<RoutedOccurrence>; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES],
+    routed_occurrences: [RoutedOccurrence; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES],
+    routed_len: usize,
+    attenuated_count: usize,
 }
 
 struct InstrumentRackRuntime {
@@ -1166,6 +1211,7 @@ struct InstrumentRackRuntime {
     supports_active_occurrence_ids: bool,
     branches: [Option<BranchRuntime>; INSTRUMENT_RACK_BRANCH_COUNT],
     branch_scratch: [StereoFrame; INSTRUMENT_RACK_CHUNK_FRAMES],
+    scratch_dirty: bool,
 }
 
 impl InstrumentRackRuntime {
@@ -1194,27 +1240,21 @@ impl InstrumentRackRuntime {
         [g0, g1]
     }
 
-    fn find_routed(
-        slots: &[Option<RoutedOccurrence>; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES],
-        occurrence_id: u64,
-    ) -> Option<usize> {
-        slots
+    #[inline]
+    fn find_routed(slots: &[RoutedOccurrence], len: usize, occurrence_id: u64) -> Option<usize> {
+        slots[..len]
             .iter()
-            .position(|slot| slot.is_some_and(|r| r.occurrence_id == occurrence_id))
-    }
-
-    fn find_free_routed(
-        slots: &[Option<RoutedOccurrence>; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES],
-    ) -> Option<usize> {
-        slots.iter().position(Option::is_none)
+            .position(|entry| entry.occurrence_id == occurrence_id)
     }
 
     fn filter_events_for_branch(
         &self,
         branch_index: usize,
-        routed: &mut [Option<RoutedOccurrence>; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES],
+        routed: &mut [RoutedOccurrence; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES],
+        routed_len: &mut usize,
+        attenuated_count: &mut usize,
         events: &[NativeInstrumentEvent],
-        out: &mut [NativeInstrumentEvent; INSTRUMENT_RACK_MAX_EVENTS_PER_BLOCK],
+        out: &mut [NativeInstrumentEvent],
     ) -> Result<usize, NativeInstrumentRuntimeError> {
         let mut len = 0_usize;
         for &event in events {
@@ -1227,18 +1267,25 @@ impl InstrumentRackRuntime {
                 } => {
                     let gains = self.evaluate_branch_gains(pitch, velocity);
                     if let Some(zone_gain) = gains[branch_index] {
-                        if let Some(existing) = Self::find_routed(routed, occurrence_id) {
-                            routed[existing] = Some(RoutedOccurrence {
+                        let new_attenuated = usize::from(zone_gain < 1.0);
+                        if let Some(existing) =
+                            Self::find_routed(routed, *routed_len, occurrence_id)
+                        {
+                            let old_attenuated = usize::from(routed[existing].zone_gain < 1.0);
+                            *attenuated_count = *attenuated_count + new_attenuated - old_attenuated;
+                            routed[existing] = RoutedOccurrence {
                                 occurrence_id,
                                 zone_gain,
                                 note_off_sent: false,
-                            });
-                        } else if let Some(free) = Self::find_free_routed(routed) {
-                            routed[free] = Some(RoutedOccurrence {
+                            };
+                        } else if *routed_len < routed.len() {
+                            routed[*routed_len] = RoutedOccurrence {
                                 occurrence_id,
                                 zone_gain,
                                 note_off_sent: false,
-                            });
+                            };
+                            *routed_len += 1;
+                            *attenuated_count += new_attenuated;
                         } else {
                             return Err(
                                 NativeInstrumentRuntimeError::ActiveOccurrenceCapacityExceeded,
@@ -1252,22 +1299,22 @@ impl InstrumentRackRuntime {
                     }
                 }
                 NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
-                    if let Some(slot) = Self::find_routed(routed, occurrence_id)
-                        && let Some(entry) = routed[slot].as_mut()
-                        && !entry.note_off_sent
-                    {
-                        entry.note_off_sent = true;
-                        if len >= out.len() {
-                            return Err(NativeInstrumentRuntimeError::EventCapacityExceeded);
+                    if let Some(slot) = Self::find_routed(routed, *routed_len, occurrence_id) {
+                        let entry = &mut routed[slot];
+                        if !entry.note_off_sent {
+                            entry.note_off_sent = true;
+                            if len >= out.len() {
+                                return Err(NativeInstrumentRuntimeError::EventCapacityExceeded);
+                            }
+                            out[len] = event;
+                            len += 1;
                         }
-                        out[len] = event;
-                        len += 1;
                     }
                 }
                 NativeInstrumentEvent::NotePressure { occurrence_id, .. }
                 | NativeInstrumentEvent::NotePitchBend { occurrence_id, .. }
                 | NativeInstrumentEvent::NoteTimbre { occurrence_id, .. } => {
-                    if Self::find_routed(routed, occurrence_id.get()).is_some() {
+                    if Self::find_routed(routed, *routed_len, occurrence_id.get()).is_some() {
                         if len >= out.len() {
                             return Err(NativeInstrumentRuntimeError::EventCapacityExceeded);
                         }
@@ -1290,20 +1337,23 @@ impl InstrumentRackRuntime {
     }
 
     fn build_branch_gains(
-        routed: &[Option<RoutedOccurrence>; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES],
+        routed: &[RoutedOccurrence],
+        routed_len: usize,
+        attenuated_count: usize,
         caller_gains: &[NativeInstrumentOccurrenceGain],
         chunk_len: usize,
         out: &mut [NativeInstrumentOccurrenceGain; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES],
     ) -> usize {
+        if caller_gains.is_empty() && attenuated_count == 0 {
+            return 0;
+        }
         let mut len = 0_usize;
         let span = chunk_len.max(1) as u64;
         for &g in caller_gains {
-            let Some(slot) = Self::find_routed(routed, g.occurrence_id()) else {
+            let Some(slot) = Self::find_routed(routed, routed_len, g.occurrence_id()) else {
                 continue;
             };
-            let Some(entry) = routed[slot] else {
-                continue;
-            };
+            let entry = routed[slot];
             let combined = if entry.zone_gain < 1.0 {
                 g.with_attenuation(
                     f64::from(entry.zone_gain),
@@ -1320,44 +1370,290 @@ impl InstrumentRackRuntime {
                 len += 1;
             }
         }
-        for entry in routed.iter().flatten() {
-            if entry.zone_gain < 1.0
-                && !caller_gains
-                    .iter()
-                    .any(|g| g.occurrence_id() == entry.occurrence_id)
-                && len < out.len()
-                && let Ok(gain) = NativeInstrumentOccurrenceGain::new(
-                    entry.occurrence_id,
-                    f64::from(entry.zone_gain),
-                    f64::from(entry.zone_gain),
-                    span,
-                    0,
-                )
-            {
-                out[len] = gain;
-                len += 1;
+        if attenuated_count > 0 {
+            for entry in &routed[..routed_len] {
+                if entry.zone_gain < 1.0
+                    && !caller_gains
+                        .iter()
+                        .any(|g| g.occurrence_id() == entry.occurrence_id)
+                    && len < out.len()
+                    && let Ok(gain) = NativeInstrumentOccurrenceGain::new(
+                        entry.occurrence_id,
+                        f64::from(entry.zone_gain),
+                        f64::from(entry.zone_gain),
+                        span,
+                        0,
+                    )
+                {
+                    out[len] = gain;
+                    len += 1;
+                }
             }
         }
         len
     }
 
     fn prune_finished_routed(branch: &mut BranchRuntime) {
+        if branch.routed_len == 0 {
+            return;
+        }
         if branch.runtime.is_quiescent() {
-            branch.routed_occurrences.fill(None);
+            branch.routed_len = 0;
+            branch.attenuated_count = 0;
             return;
         }
         if branch.runtime.supports_active_occurrence_ids() {
             let mut active = [0_u64; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES];
             if let Ok(n) = branch.runtime.active_occurrence_ids(&mut active) {
-                for slot in &mut branch.routed_occurrences {
-                    if let Some(entry) = *slot
-                        && entry.note_off_sent
-                        && !active[..n].contains(&entry.occurrence_id)
-                    {
-                        *slot = None;
+                let active_slice = &active[..n];
+                let mut i = 0;
+                while i < branch.routed_len {
+                    let entry = branch.routed_occurrences[i];
+                    if entry.note_off_sent && !active_slice.contains(&entry.occurrence_id) {
+                        if entry.zone_gain < 1.0 {
+                            branch.attenuated_count = branch.attenuated_count.saturating_sub(1);
+                        }
+                        branch.routed_len -= 1;
+                        branch.routed_occurrences[i] = branch.routed_occurrences[branch.routed_len];
+                    } else {
+                        i += 1;
                     }
                 }
             }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn run_branch(
+        branch: &mut BranchRuntime,
+        branch_events: &[NativeInstrumentEvent],
+        supports_occurrence_gain: bool,
+        active_gains: &[NativeInstrumentOccurrenceGain],
+        chunk_len: usize,
+        chunk_clock_ref: Option<&dyn NativeInstrumentClock>,
+        resources: &dyn crate::DeviceResources,
+        branch_scratch: &mut [StereoFrame; INSTRUMENT_RACK_CHUNK_FRAMES],
+        scratch_dirty: &mut bool,
+        out_slice: &mut [StereoFrame],
+    ) {
+        let zero_event_quiescent = branch_events.is_empty() && branch.runtime.is_quiescent();
+        let delay_quiet = branch
+            .delay
+            .as_ref()
+            .is_none_or(RackCompensationDelay::is_quiet);
+        if zero_event_quiescent && delay_quiet {
+            if *scratch_dirty {
+                branch_scratch[..chunk_len].fill([0.0; 2]);
+                *scratch_dirty = false;
+            }
+            branch
+                .runtime
+                .process_block_with_clock_and_occurrence_gains(
+                    &[],
+                    &mut branch_scratch[..chunk_len],
+                    chunk_clock_ref,
+                    &[],
+                    resources,
+                );
+            Self::prune_finished_routed(branch);
+            return;
+        }
+
+        let scratch = &mut branch_scratch[..chunk_len];
+        if *scratch_dirty {
+            scratch.fill([0.0; 2]);
+        }
+        *scratch_dirty = true;
+
+        if supports_occurrence_gain && (!active_gains.is_empty() || branch.attenuated_count > 0) {
+            if let Ok(dummy_gain) = NativeInstrumentOccurrenceGain::new(1, 1.0, 1.0, 1, 0) {
+                let mut branch_gains_buf = [dummy_gain; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES];
+                let b_gains_len = Self::build_branch_gains(
+                    &branch.routed_occurrences,
+                    branch.routed_len,
+                    branch.attenuated_count,
+                    active_gains,
+                    chunk_len,
+                    &mut branch_gains_buf,
+                );
+                branch
+                    .runtime
+                    .process_block_with_clock_and_occurrence_gains(
+                        branch_events,
+                        scratch,
+                        chunk_clock_ref,
+                        &branch_gains_buf[..b_gains_len],
+                        resources,
+                    );
+            } else {
+                return;
+            }
+        } else {
+            branch
+                .runtime
+                .process_block_with_clock_and_occurrence_gains(
+                    branch_events,
+                    scratch,
+                    chunk_clock_ref,
+                    &[],
+                    resources,
+                );
+        }
+        Self::prune_finished_routed(branch);
+        if let Some(delay) = &mut branch.delay {
+            delay.process(scratch);
+        }
+        let gain = branch.gain;
+        if gain != 0.0 {
+            for (dst, &src) in out_slice.iter_mut().zip(scratch.iter()) {
+                dst[0] += src[0] * gain;
+                dst[1] += src[1] * gain;
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn dispatch_chunk_events<const EV_CAP: usize>(
+        &mut self,
+        active_events: &[NativeInstrumentEvent],
+        chunk_len: usize,
+        out_slice: &mut [StereoFrame],
+        chunk_clock_ref: Option<&dyn NativeInstrumentClock>,
+        active_gains: &[NativeInstrumentOccurrenceGain],
+        resources: &dyn crate::DeviceResources,
+    ) {
+        // Pre-evaluate branch routing before mutating each branch runtime so
+        // ExclusiveFirstMatch inspects both branches deterministically.
+        let mut branch_events_buf = [[NativeInstrumentEvent::NoteOff {
+            frame_offset: 0,
+            occurrence_id: 1,
+        }; EV_CAP]; INSTRUMENT_RACK_BRANCH_COUNT];
+        let mut branch_event_lens = [0_usize; INSTRUMENT_RACK_BRANCH_COUNT];
+        let mut next_routed = [[RoutedOccurrence::EMPTY; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES];
+            INSTRUMENT_RACK_BRANCH_COUNT];
+        let mut next_routed_lens = [0_usize; INSTRUMENT_RACK_BRANCH_COUNT];
+        let mut next_attenuated = [0_usize; INSTRUMENT_RACK_BRANCH_COUNT];
+        for index in 0..INSTRUMENT_RACK_BRANCH_COUNT {
+            if let Some(branch) = &self.branches[index] {
+                let rlen = branch.routed_len;
+                next_routed[index][..rlen].copy_from_slice(&branch.routed_occurrences[..rlen]);
+                next_routed_lens[index] = rlen;
+                next_attenuated[index] = branch.attenuated_count;
+                if let Ok(n) = self.filter_events_for_branch(
+                    index,
+                    &mut next_routed[index],
+                    &mut next_routed_lens[index],
+                    &mut next_attenuated[index],
+                    active_events,
+                    &mut branch_events_buf[index],
+                ) {
+                    branch_event_lens[index] = n;
+                }
+            }
+        }
+
+        let supports_occurrence_gain = self.supports_occurrence_gain;
+        for index in 0..INSTRUMENT_RACK_BRANCH_COUNT {
+            let Some(branch) = self.branches[index].as_mut() else {
+                continue;
+            };
+            let rlen = next_routed_lens[index];
+            branch.routed_occurrences[..rlen].copy_from_slice(&next_routed[index][..rlen]);
+            branch.routed_len = rlen;
+            branch.attenuated_count = next_attenuated[index];
+            Self::run_branch(
+                branch,
+                &branch_events_buf[index][..branch_event_lens[index]],
+                supports_occurrence_gain,
+                active_gains,
+                chunk_len,
+                chunk_clock_ref,
+                resources,
+                &mut self.branch_scratch,
+                &mut self.scratch_dirty,
+                out_slice,
+            );
+        }
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn process_chunk_with_events(
+        &mut self,
+        events: &[NativeInstrumentEvent],
+        event_cursor: &mut usize,
+        chunk_start: usize,
+        chunk_len: usize,
+        chunk_end: usize,
+        out_slice: &mut [StereoFrame],
+        chunk_clock_ref: Option<&dyn NativeInstrumentClock>,
+        active_gains: &[NativeInstrumentOccurrenceGain],
+        resources: &dyn crate::DeviceResources,
+    ) {
+        // Common single-chunk case (`chunk_start == 0`): event frame offsets are
+        // already chunk-local, so borrow `events` directly without copying.
+        if chunk_start == 0 {
+            let start = *event_cursor;
+            while *event_cursor < events.len() && events[*event_cursor].frame_offset() < chunk_end {
+                *event_cursor += 1;
+            }
+            let active_events = &events[start..*event_cursor];
+            if active_events.len() <= 16 {
+                self.dispatch_chunk_events::<16>(
+                    active_events,
+                    chunk_len,
+                    out_slice,
+                    chunk_clock_ref,
+                    active_gains,
+                    resources,
+                );
+            } else {
+                self.dispatch_chunk_events::<INSTRUMENT_RACK_MAX_EVENTS_PER_BLOCK>(
+                    active_events,
+                    chunk_len,
+                    out_slice,
+                    chunk_clock_ref,
+                    active_gains,
+                    resources,
+                );
+            }
+            return;
+        }
+        let mut chunk_events = [NativeInstrumentEvent::NoteOff {
+            frame_offset: 0,
+            occurrence_id: 1,
+        }; INSTRUMENT_RACK_MAX_EVENTS_PER_BLOCK];
+        let mut chunk_event_len = 0_usize;
+        while *event_cursor < events.len() && events[*event_cursor].frame_offset() < chunk_end {
+            if chunk_event_len < chunk_events.len() {
+                let local_offset = events[*event_cursor]
+                    .frame_offset()
+                    .saturating_sub(chunk_start);
+                chunk_events[chunk_event_len] =
+                    shift_event_offset(events[*event_cursor], local_offset);
+                chunk_event_len += 1;
+            }
+            *event_cursor += 1;
+        }
+        let active_events = &chunk_events[..chunk_event_len];
+        if active_events.len() <= 16 {
+            self.dispatch_chunk_events::<16>(
+                active_events,
+                chunk_len,
+                out_slice,
+                chunk_clock_ref,
+                active_gains,
+                resources,
+            );
+        } else {
+            self.dispatch_chunk_events::<INSTRUMENT_RACK_MAX_EVENTS_PER_BLOCK>(
+                active_events,
+                chunk_len,
+                out_slice,
+                chunk_clock_ref,
+                active_gains,
+                resources,
+            );
         }
     }
 }
@@ -1503,16 +1799,59 @@ impl MutableInstrumentRuntime for InstrumentRackRuntime {
         if events.len() > self.max_events_per_block {
             return Err(NativeInstrumentRuntimeError::EventCapacityExceeded);
         }
+        if events.is_empty() {
+            for branch in self.branches.iter().flatten() {
+                branch
+                    .runtime
+                    .preflight_events(&[], frame_count, resources)?;
+            }
+            return Ok(());
+        }
+        if events.len() <= 16 {
+            let mut branch_events = [NativeInstrumentEvent::NoteOff {
+                frame_offset: 0,
+                occurrence_id: 1,
+            }; 16];
+            for (index, slot) in self.branches.iter().enumerate() {
+                if let Some(branch) = slot {
+                    let mut sim_routed =
+                        [RoutedOccurrence::EMPTY; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES];
+                    let mut sim_len = branch.routed_len;
+                    let mut sim_attenuated = branch.attenuated_count;
+                    sim_routed[..sim_len].copy_from_slice(&branch.routed_occurrences[..sim_len]);
+                    let len = self.filter_events_for_branch(
+                        index,
+                        &mut sim_routed,
+                        &mut sim_len,
+                        &mut sim_attenuated,
+                        events,
+                        &mut branch_events,
+                    )?;
+                    branch.runtime.preflight_events(
+                        &branch_events[..len],
+                        frame_count,
+                        resources,
+                    )?;
+                }
+            }
+            return Ok(());
+        }
         let mut branch_events = [NativeInstrumentEvent::NoteOff {
             frame_offset: 0,
             occurrence_id: 1,
         }; INSTRUMENT_RACK_MAX_EVENTS_PER_BLOCK];
         for (index, slot) in self.branches.iter().enumerate() {
             if let Some(branch) = slot {
-                let mut sim_routed = branch.routed_occurrences;
+                let mut sim_routed =
+                    [RoutedOccurrence::EMPTY; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES];
+                let mut sim_len = branch.routed_len;
+                let mut sim_attenuated = branch.attenuated_count;
+                sim_routed[..sim_len].copy_from_slice(&branch.routed_occurrences[..sim_len]);
                 let len = self.filter_events_for_branch(
                     index,
                     &mut sim_routed,
+                    &mut sim_len,
+                    &mut sim_attenuated,
                     events,
                     &mut branch_events,
                 )?;
@@ -1557,14 +1896,27 @@ impl MutableInstrumentRuntime for InstrumentRackRuntime {
         let mut branch_gains = [gains[0]; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES];
         for (index, slot) in self.branches.iter().enumerate() {
             if let Some(branch) = slot {
-                let mut sim_routed = branch.routed_occurrences;
+                let mut sim_routed =
+                    [RoutedOccurrence::EMPTY; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES];
+                let mut sim_len = branch.routed_len;
+                let mut sim_attenuated = branch.attenuated_count;
+                sim_routed[..sim_len].copy_from_slice(&branch.routed_occurrences[..sim_len]);
                 let ev_len = self.filter_events_for_branch(
                     index,
                     &mut sim_routed,
+                    &mut sim_len,
+                    &mut sim_attenuated,
                     events,
                     &mut branch_events,
                 )?;
-                let g_len = Self::build_branch_gains(&sim_routed, gains, 1, &mut branch_gains);
+                let g_len = Self::build_branch_gains(
+                    &sim_routed,
+                    sim_len,
+                    sim_attenuated,
+                    gains,
+                    1,
+                    &mut branch_gains,
+                );
                 if g_len > 0 {
                     branch.runtime.preflight_occurrence_gains(
                         &branch_events[..ev_len],
@@ -1607,10 +1959,6 @@ impl MutableInstrumentRuntime for InstrumentRackRuntime {
         if total_frames == 0 {
             return;
         }
-        let mut chunk_events = [NativeInstrumentEvent::NoteOff {
-            frame_offset: 0,
-            occurrence_id: 1,
-        }; INSTRUMENT_RACK_MAX_EVENTS_PER_BLOCK];
         let mut chunk_gains_storage = gains
             .first()
             .copied()
@@ -1621,19 +1969,6 @@ impl MutableInstrumentRuntime for InstrumentRackRuntime {
         while chunk_start < total_frames {
             let chunk_len = (total_frames - chunk_start).min(INSTRUMENT_RACK_CHUNK_FRAMES);
             let chunk_end = chunk_start + chunk_len;
-
-            let mut chunk_event_len = 0_usize;
-            while event_cursor < events.len() && events[event_cursor].frame_offset() < chunk_end {
-                if chunk_event_len < chunk_events.len() {
-                    let local_offset = events[event_cursor]
-                        .frame_offset()
-                        .saturating_sub(chunk_start);
-                    chunk_events[chunk_event_len] =
-                        shift_event_offset(events[event_cursor], local_offset);
-                    chunk_event_len += 1;
-                }
-                event_cursor += 1;
-            }
 
             let active_gains: &[NativeInstrumentOccurrenceGain] =
                 if let Some(storage) = chunk_gains_storage.as_mut() {
@@ -1653,72 +1988,38 @@ impl MutableInstrumentRuntime for InstrumentRackRuntime {
             let chunk_clock_ref: Option<&dyn NativeInstrumentClock> = offset_clock
                 .as_ref()
                 .map(|c| c as &dyn NativeInstrumentClock);
-            let active_events = &chunk_events[..chunk_event_len];
             let out_slice = &mut frames[chunk_start..chunk_end];
 
-            // Pre-evaluate branch routing before mutating each branch runtime so
-            // ExclusiveFirstMatch inspects both branches deterministically.
-            let mut branch_events_buf = [[NativeInstrumentEvent::NoteOff {
-                frame_offset: 0,
-                occurrence_id: 1,
-            }; INSTRUMENT_RACK_MAX_EVENTS_PER_BLOCK];
-                INSTRUMENT_RACK_BRANCH_COUNT];
-            let mut branch_event_lens = [0_usize; INSTRUMENT_RACK_BRANCH_COUNT];
-            let mut next_routed =
-                [[None; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES]; INSTRUMENT_RACK_BRANCH_COUNT];
-            for index in 0..INSTRUMENT_RACK_BRANCH_COUNT {
-                if let Some(branch) = &self.branches[index] {
-                    next_routed[index] = branch.routed_occurrences;
-                    if let Ok(n) = self.filter_events_for_branch(
-                        index,
-                        &mut next_routed[index],
-                        active_events,
-                        &mut branch_events_buf[index],
-                    ) {
-                        branch_event_lens[index] = n;
-                    }
-                }
-            }
-
-            let Ok(dummy_gain) = NativeInstrumentOccurrenceGain::new(1, 1.0, 1.0, 1, 0) else {
-                return;
-            };
-            let mut branch_gains_buf = [dummy_gain; INSTRUMENT_RACK_MAX_ACTIVE_OCCURRENCES];
-
-            for index in 0..INSTRUMENT_RACK_BRANCH_COUNT {
-                let Some(branch) = self.branches[index].as_mut() else {
-                    continue;
-                };
-                branch.routed_occurrences = next_routed[index];
-                let b_gains_len = if self.supports_occurrence_gain {
-                    Self::build_branch_gains(
-                        &branch.routed_occurrences,
+            if event_cursor < events.len() && events[event_cursor].frame_offset() < chunk_end {
+                self.process_chunk_with_events(
+                    events,
+                    &mut event_cursor,
+                    chunk_start,
+                    chunk_len,
+                    chunk_end,
+                    out_slice,
+                    chunk_clock_ref,
+                    active_gains,
+                    resources,
+                );
+            } else {
+                let supports_occurrence_gain = self.supports_occurrence_gain;
+                for index in 0..INSTRUMENT_RACK_BRANCH_COUNT {
+                    let Some(branch) = self.branches[index].as_mut() else {
+                        continue;
+                    };
+                    Self::run_branch(
+                        branch,
+                        &[],
+                        supports_occurrence_gain,
                         active_gains,
                         chunk_len,
-                        &mut branch_gains_buf,
-                    )
-                } else {
-                    0
-                };
-                let scratch = &mut self.branch_scratch[..chunk_len];
-                scratch.fill([0.0; 2]);
-                branch
-                    .runtime
-                    .process_block_with_clock_and_occurrence_gains(
-                        &branch_events_buf[index][..branch_event_lens[index]],
-                        scratch,
                         chunk_clock_ref,
-                        &branch_gains_buf[..b_gains_len],
                         resources,
+                        &mut self.branch_scratch,
+                        &mut self.scratch_dirty,
+                        out_slice,
                     );
-                Self::prune_finished_routed(branch);
-                if let Some(delay) = &mut branch.delay {
-                    delay.process(scratch);
-                }
-                let gain = branch.gain;
-                for (dst, &src) in out_slice.iter_mut().zip(scratch.iter()) {
-                    dst[0] += src[0] * gain;
-                    dst[1] += src[1] * gain;
                 }
             }
 
@@ -1729,11 +2030,13 @@ impl MutableInstrumentRuntime for InstrumentRackRuntime {
     fn reset(&mut self) {
         for branch in self.branches.iter_mut().flatten() {
             branch.runtime.reset();
-            branch.routed_occurrences.fill(None);
+            branch.routed_len = 0;
+            branch.attenuated_count = 0;
             if let Some(delay) = &mut branch.delay {
                 delay.reset();
             }
         }
+        self.scratch_dirty = true;
     }
 
     fn is_quiescent(&self) -> bool {
@@ -1793,7 +2096,10 @@ impl MutableInstrumentRuntime for InstrumentRackRuntime {
                     a.runtime
                         .retarget_history_from(b.runtime.as_ref(), &inner_proof);
                 }
-                a.routed_occurrences = b.routed_occurrences;
+                a.routed_occurrences[..b.routed_len]
+                    .copy_from_slice(&b.routed_occurrences[..b.routed_len]);
+                a.routed_len = b.routed_len;
+                a.attenuated_count = b.attenuated_count;
                 if let (Some(dst_delay), Some(src_delay)) = (&mut a.delay, &b.delay) {
                     dst_delay.copy_from(src_delay);
                 }
@@ -1875,7 +2181,10 @@ impl MutableInstrumentRuntime for InstrumentRackRuntime {
                     a.runtime
                         .retarget_history_from(b.runtime.as_ref(), &inner_proof);
                 }
-                a.routed_occurrences = b.routed_occurrences;
+                a.routed_occurrences[..b.routed_len]
+                    .copy_from_slice(&b.routed_occurrences[..b.routed_len]);
+                a.routed_len = b.routed_len;
+                a.attenuated_count = b.attenuated_count;
                 if let (Some(dst_delay), Some(src_delay)) = (&mut a.delay, &b.delay) {
                     dst_delay.copy_from(src_delay);
                 }

@@ -1075,9 +1075,11 @@ impl PreparedDrumRack {
             supports_active_occurrence_ids: self.supports_active_occurrence_ids,
             pads,
             note_to_pad,
-            routed: [None; DRUM_RACK_MAX_ACTIVE_OCCURRENCES],
+            routed: [RoutedPadOccurrence::EMPTY; DRUM_RACK_MAX_ACTIVE_OCCURRENCES],
+            routed_len: 0,
             chunk_events,
             pad_scratch: [[0.0; 2]; DRUM_RACK_CHUNK_FRAMES],
+            scratch_dirty: false,
         }
     }
 }
@@ -1229,6 +1231,7 @@ impl PreparedMutableInstrumentRuntime for PreparedDrumRackRuntime {
 struct DrumCompensationDelay {
     frames: Vec<StereoFrame>,
     next: usize,
+    non_zero_remaining: usize,
 }
 
 impl DrumCompensationDelay {
@@ -1236,35 +1239,65 @@ impl DrumCompensationDelay {
         Self {
             frames: vec![[0.0; 2]; len],
             next: 0,
+            non_zero_remaining: 0,
         }
     }
 
     fn process(&mut self, samples: &mut [StereoFrame]) {
         let len = self.frames.len();
-        if len == 0 {
+        if len == 0 || samples.is_empty() {
             return;
         }
-        for sample in samples {
-            let out = self.frames[self.next];
-            self.frames[self.next] = *sample;
-            self.next = (self.next + 1) % len;
+        let n = samples.len();
+        if self.non_zero_remaining == 0 && samples.iter().all(|s| s[0] == 0.0 && s[1] == 0.0) {
+            self.next = (self.next + n) % len;
+            return;
+        }
+        let mut next = self.next;
+        let mut last_nonzero_from_end = 0_usize;
+        for (i, sample) in samples.iter_mut().enumerate() {
+            let input = *sample;
+            if input[0] != 0.0 || input[1] != 0.0 {
+                last_nonzero_from_end = n - i;
+            }
+            let out = self.frames[next];
+            self.frames[next] = input;
+            next += 1;
+            if next == len {
+                next = 0;
+            }
             *sample = out;
+        }
+        self.next = next;
+        let decayed = self.non_zero_remaining.saturating_sub(n);
+        if last_nonzero_from_end > 0 {
+            let from_input = len.saturating_sub(last_nonzero_from_end - 1);
+            self.non_zero_remaining = decayed.max(from_input);
+        } else {
+            self.non_zero_remaining = decayed;
         }
     }
 
     fn reset(&mut self) {
-        self.frames.fill([0.0; 2]);
+        if self.non_zero_remaining > 0 {
+            self.frames.fill([0.0; 2]);
+            self.non_zero_remaining = 0;
+        }
         self.next = 0;
     }
 
+    #[inline]
     fn is_quiet(&self) -> bool {
-        self.frames.iter().all(|f| f[0] == 0.0 && f[1] == 0.0)
+        self.non_zero_remaining == 0
     }
 
     fn copy_from(&mut self, other: &Self) {
         if self.frames.len() == other.frames.len() {
-            self.frames.copy_from_slice(&other.frames);
+            if self.non_zero_remaining > 0 || other.non_zero_remaining > 0 {
+                self.frames.copy_from_slice(&other.frames);
+            }
             self.next = other.next;
+            self.non_zero_remaining = other.non_zero_remaining;
         }
     }
 
@@ -1280,6 +1313,14 @@ struct RoutedPadOccurrence {
     occurrence_id: u64,
     pad_index: u8,
     note_off_sent: bool,
+}
+
+impl RoutedPadOccurrence {
+    const EMPTY: Self = Self {
+        occurrence_id: 0,
+        pad_index: 0,
+        note_off_sent: false,
+    };
 }
 
 struct PadRuntime {
@@ -1313,25 +1354,123 @@ pub struct DrumRackRuntime {
     supports_active_occurrence_ids: bool,
     pads: Vec<PadRuntime>,
     note_to_pad: [Option<u8>; 128],
-    routed: [Option<RoutedPadOccurrence>; DRUM_RACK_MAX_ACTIVE_OCCURRENCES],
+    routed: [RoutedPadOccurrence; DRUM_RACK_MAX_ACTIVE_OCCURRENCES],
+    routed_len: usize,
     chunk_events: Vec<NativeInstrumentEvent>,
     pad_scratch: [StereoFrame; DRUM_RACK_CHUNK_FRAMES],
+    scratch_dirty: bool,
 }
 
 impl DrumRackRuntime {
+    #[inline]
     fn find_routed(
-        routed: &[Option<RoutedPadOccurrence>; DRUM_RACK_MAX_ACTIVE_OCCURRENCES],
+        routed: &[RoutedPadOccurrence],
+        len: usize,
         occurrence_id: u64,
     ) -> Option<usize> {
-        routed
+        routed[..len]
             .iter()
-            .position(|slot| slot.is_some_and(|r| r.occurrence_id == occurrence_id))
+            .position(|entry| entry.occurrence_id == occurrence_id)
     }
 
-    fn find_free_routed(
-        routed: &[Option<RoutedPadOccurrence>; DRUM_RACK_MAX_ACTIVE_OCCURRENCES],
-    ) -> Option<usize> {
-        routed.iter().position(Option::is_none)
+    /// Single-pass dry-run over `events` returning the bitmask of pads that
+    /// receive at least one routed event and the resulting dense routed table.
+    fn simulate_touched_pads(
+        &self,
+        events: &[NativeInstrumentEvent],
+    ) -> Result<
+        (
+            u16,
+            [RoutedPadOccurrence; DRUM_RACK_MAX_ACTIVE_OCCURRENCES],
+            usize,
+        ),
+        NativeInstrumentRuntimeError,
+    > {
+        let mut sim_routed = [RoutedPadOccurrence::EMPTY; DRUM_RACK_MAX_ACTIVE_OCCURRENCES];
+        let mut sim_len = self.routed_len;
+        sim_routed[..sim_len].copy_from_slice(&self.routed[..sim_len]);
+        let mut touched_mask = 0_u16;
+        let all_pads_mask = if self.pads.len() >= 16 {
+            u16::MAX
+        } else {
+            (1_u16 << self.pads.len()) - 1
+        };
+
+        for &event in events {
+            match event {
+                NativeInstrumentEvent::NoteOn {
+                    occurrence_id,
+                    pitch,
+                    ..
+                } => {
+                    let Some(pad_idx_u8) =
+                        self.note_to_pad.get(usize::from(pitch)).copied().flatten()
+                    else {
+                        continue;
+                    };
+                    let pad_idx = usize::from(pad_idx_u8);
+                    let Some(matched_pad) = self.pads.get(pad_idx) else {
+                        continue;
+                    };
+                    if let Some(group) = matched_pad.choke_group {
+                        for entry in &mut sim_routed[..sim_len] {
+                            let entry_pad = usize::from(entry.pad_index);
+                            if entry_pad != pad_idx
+                                && !entry.note_off_sent
+                                && self
+                                    .pads
+                                    .get(entry_pad)
+                                    .is_some_and(|other| other.choke_group == Some(group))
+                            {
+                                entry.note_off_sent = true;
+                                touched_mask |= 1_u16 << entry_pad;
+                            }
+                        }
+                    }
+
+                    if let Some(existing) = Self::find_routed(&sim_routed, sim_len, occurrence_id) {
+                        sim_routed[existing] = RoutedPadOccurrence {
+                            occurrence_id,
+                            pad_index: pad_idx_u8,
+                            note_off_sent: false,
+                        };
+                    } else if sim_len < sim_routed.len() {
+                        sim_routed[sim_len] = RoutedPadOccurrence {
+                            occurrence_id,
+                            pad_index: pad_idx_u8,
+                            note_off_sent: false,
+                        };
+                        sim_len += 1;
+                    } else {
+                        return Err(NativeInstrumentRuntimeError::ActiveOccurrenceCapacityExceeded);
+                    }
+                    touched_mask |= 1_u16 << pad_idx;
+                }
+                NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
+                    if let Some(slot) = Self::find_routed(&sim_routed, sim_len, occurrence_id) {
+                        let entry = &mut sim_routed[slot];
+                        if !entry.note_off_sent {
+                            entry.note_off_sent = true;
+                            touched_mask |= 1_u16 << usize::from(entry.pad_index);
+                        }
+                    }
+                }
+                NativeInstrumentEvent::NotePressure { occurrence_id, .. }
+                | NativeInstrumentEvent::NotePitchBend { occurrence_id, .. }
+                | NativeInstrumentEvent::NoteTimbre { occurrence_id, .. } => {
+                    if let Some(slot) = Self::find_routed(&sim_routed, sim_len, occurrence_id.get())
+                    {
+                        touched_mask |= 1_u16 << usize::from(sim_routed[slot].pad_index);
+                    }
+                }
+                NativeInstrumentEvent::Expression { .. }
+                | NativeInstrumentEvent::ControlChange { .. }
+                | NativeInstrumentEvent::PitchBend { .. } => {
+                    touched_mask |= all_pads_mask;
+                }
+            }
+        }
+        Ok((touched_mask, sim_routed, sim_len))
     }
 
     /// Extract all events destined for `target_pad` while simulating shared
@@ -1340,15 +1479,18 @@ impl DrumRackRuntime {
         &self,
         target_pad: usize,
         events: &[NativeInstrumentEvent],
-        out: &mut [NativeInstrumentEvent; DRUM_RACK_MAX_EVENTS_PER_BLOCK],
+        out: &mut [NativeInstrumentEvent],
     ) -> Result<
         (
             usize,
-            [Option<RoutedPadOccurrence>; DRUM_RACK_MAX_ACTIVE_OCCURRENCES],
+            [RoutedPadOccurrence; DRUM_RACK_MAX_ACTIVE_OCCURRENCES],
+            usize,
         ),
         NativeInstrumentRuntimeError,
     > {
-        let mut sim_routed = self.routed;
+        let mut sim_routed = [RoutedPadOccurrence::EMPTY; DRUM_RACK_MAX_ACTIVE_OCCURRENCES];
+        let mut sim_len = self.routed_len;
+        sim_routed[..sim_len].copy_from_slice(&self.routed[..sim_len]);
         let mut len = 0_usize;
         let cap = self.max_events_per_block.min(out.len());
 
@@ -1370,17 +1512,17 @@ impl DrumRackRuntime {
                         continue;
                     };
                     if let Some(group) = matched_pad.choke_group {
-                        for slot in &mut sim_routed {
-                            if let Some(entry) = slot.as_mut()
-                                && usize::from(entry.pad_index) != pad_idx
+                        for entry in &mut sim_routed[..sim_len] {
+                            let entry_pad = usize::from(entry.pad_index);
+                            if entry_pad != pad_idx
                                 && !entry.note_off_sent
                                 && self
                                     .pads
-                                    .get(usize::from(entry.pad_index))
+                                    .get(entry_pad)
                                     .is_some_and(|other| other.choke_group == Some(group))
                             {
                                 entry.note_off_sent = true;
-                                if usize::from(entry.pad_index) == target_pad {
+                                if entry_pad == target_pad {
                                     if len >= cap {
                                         return Err(
                                             NativeInstrumentRuntimeError::EventCapacityExceeded,
@@ -1396,18 +1538,19 @@ impl DrumRackRuntime {
                         }
                     }
 
-                    if let Some(existing) = Self::find_routed(&sim_routed, occurrence_id) {
-                        sim_routed[existing] = Some(RoutedPadOccurrence {
+                    if let Some(existing) = Self::find_routed(&sim_routed, sim_len, occurrence_id) {
+                        sim_routed[existing] = RoutedPadOccurrence {
                             occurrence_id,
                             pad_index: pad_idx_u8,
                             note_off_sent: false,
-                        });
-                    } else if let Some(free) = Self::find_free_routed(&sim_routed) {
-                        sim_routed[free] = Some(RoutedPadOccurrence {
+                        };
+                    } else if sim_len < sim_routed.len() {
+                        sim_routed[sim_len] = RoutedPadOccurrence {
                             occurrence_id,
                             pad_index: pad_idx_u8,
                             note_off_sent: false,
-                        });
+                        };
+                        sim_len += 1;
                     } else {
                         return Err(NativeInstrumentRuntimeError::ActiveOccurrenceCapacityExceeded);
                     }
@@ -1426,26 +1569,27 @@ impl DrumRackRuntime {
                     }
                 }
                 NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
-                    if let Some(slot) = Self::find_routed(&sim_routed, occurrence_id)
-                        && let Some(entry) = sim_routed[slot].as_mut()
-                        && !entry.note_off_sent
-                    {
-                        entry.note_off_sent = true;
-                        if usize::from(entry.pad_index) == target_pad {
-                            if len >= cap {
-                                return Err(NativeInstrumentRuntimeError::EventCapacityExceeded);
+                    if let Some(slot) = Self::find_routed(&sim_routed, sim_len, occurrence_id) {
+                        let entry = &mut sim_routed[slot];
+                        if !entry.note_off_sent {
+                            entry.note_off_sent = true;
+                            if usize::from(entry.pad_index) == target_pad {
+                                if len >= cap {
+                                    return Err(
+                                        NativeInstrumentRuntimeError::EventCapacityExceeded,
+                                    );
+                                }
+                                out[len] = event;
+                                len += 1;
                             }
-                            out[len] = event;
-                            len += 1;
                         }
                     }
                 }
                 NativeInstrumentEvent::NotePressure { occurrence_id, .. }
                 | NativeInstrumentEvent::NotePitchBend { occurrence_id, .. }
                 | NativeInstrumentEvent::NoteTimbre { occurrence_id, .. } => {
-                    if let Some(slot) = Self::find_routed(&sim_routed, occurrence_id.get())
-                        && let Some(entry) = sim_routed[slot]
-                        && usize::from(entry.pad_index) == target_pad
+                    if let Some(slot) = Self::find_routed(&sim_routed, sim_len, occurrence_id.get())
+                        && usize::from(sim_routed[slot].pad_index) == target_pad
                     {
                         if len >= cap {
                             return Err(NativeInstrumentRuntimeError::EventCapacityExceeded);
@@ -1465,20 +1609,20 @@ impl DrumRackRuntime {
                 }
             }
         }
-        Ok((len, sim_routed))
+        Ok((len, sim_routed, sim_len))
     }
 
     fn filter_gains_for_pad(
-        routed: &[Option<RoutedPadOccurrence>; DRUM_RACK_MAX_ACTIVE_OCCURRENCES],
+        routed: &[RoutedPadOccurrence],
+        routed_len: usize,
         pad_index: usize,
         caller_gains: &[NativeInstrumentOccurrenceGain],
         out: &mut [NativeInstrumentOccurrenceGain; DRUM_RACK_MAX_ACTIVE_OCCURRENCES],
     ) -> usize {
         let mut len = 0_usize;
         for &gain in caller_gains {
-            if let Some(slot) = Self::find_routed(routed, gain.occurrence_id())
-                && let Some(entry) = routed[slot]
-                && usize::from(entry.pad_index) == pad_index
+            if let Some(slot) = Self::find_routed(routed, routed_len, gain.occurrence_id())
+                && usize::from(routed[slot].pad_index) == pad_index
                 && len < out.len()
             {
                 out[len] = gain;
@@ -1489,26 +1633,45 @@ impl DrumRackRuntime {
     }
 
     fn prune_finished_routed(&mut self) {
+        if self.routed_len == 0 {
+            return;
+        }
+        let mut pad_mask = 0_u16;
+        for entry in &self.routed[..self.routed_len] {
+            pad_mask |= 1_u16 << usize::from(entry.pad_index);
+        }
         let mut active_buf = [0_u64; DRUM_RACK_MAX_ACTIVE_OCCURRENCES];
-        for (pad_idx, pad) in self.pads.iter().enumerate() {
+        while pad_mask != 0 {
+            let pad_idx = pad_mask.trailing_zeros() as usize;
+            pad_mask &= pad_mask - 1;
+            let Some(pad) = self.pads.get(pad_idx) else {
+                continue;
+            };
             if pad.runtime.is_quiescent() {
-                for slot in &mut self.routed {
-                    if let Some(entry) = *slot
-                        && usize::from(entry.pad_index) == pad_idx
-                    {
-                        *slot = None;
+                let mut i = 0;
+                while i < self.routed_len {
+                    if usize::from(self.routed[i].pad_index) == pad_idx {
+                        self.routed_len -= 1;
+                        self.routed[i] = self.routed[self.routed_len];
+                    } else {
+                        i += 1;
                     }
                 }
             } else if pad.runtime.supports_active_occurrence_ids()
                 && let Ok(n) = pad.runtime.active_occurrence_ids(&mut active_buf)
             {
-                for slot in &mut self.routed {
-                    if let Some(entry) = *slot
-                        && usize::from(entry.pad_index) == pad_idx
+                let active = &active_buf[..n];
+                let mut i = 0;
+                while i < self.routed_len {
+                    let entry = self.routed[i];
+                    if usize::from(entry.pad_index) == pad_idx
                         && entry.note_off_sent
-                        && !active_buf[..n].contains(&entry.occurrence_id)
+                        && !active.contains(&entry.occurrence_id)
                     {
-                        *slot = None;
+                        self.routed_len -= 1;
+                        self.routed[i] = self.routed[self.routed_len];
+                    } else {
+                        i += 1;
                     }
                 }
             }
@@ -1626,18 +1789,71 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
         if events.len() > self.max_events_per_block {
             return Err(NativeInstrumentRuntimeError::EventCapacityExceeded);
         }
+        if events.is_empty() {
+            for pad in &self.pads {
+                let pad_resources = PadDeviceResources {
+                    parent: resources,
+                    mappings: &pad.asset_slot_map,
+                };
+                pad.runtime
+                    .preflight_events(&[], frame_count, &pad_resources)?;
+            }
+            return Ok(());
+        }
+        let (touched_mask, _, _) = self.simulate_touched_pads(events)?;
+        if touched_mask == 0 {
+            for pad in &self.pads {
+                let pad_resources = PadDeviceResources {
+                    parent: resources,
+                    mappings: &pad.asset_slot_map,
+                };
+                pad.runtime
+                    .preflight_events(&[], frame_count, &pad_resources)?;
+            }
+            return Ok(());
+        }
+        if events.len() + self.routed_len <= 16 {
+            let mut pad_events = [NativeInstrumentEvent::NoteOff {
+                frame_offset: 0,
+                occurrence_id: 1,
+            }; 16];
+            for (pad_idx, pad) in self.pads.iter().enumerate() {
+                let pad_resources = PadDeviceResources {
+                    parent: resources,
+                    mappings: &pad.asset_slot_map,
+                };
+                if (touched_mask & (1_u16 << pad_idx)) == 0 {
+                    pad.runtime
+                        .preflight_events(&[], frame_count, &pad_resources)?;
+                } else {
+                    let (len, _, _) =
+                        self.simulate_events_for_pad(pad_idx, events, &mut pad_events)?;
+                    pad.runtime.preflight_events(
+                        &pad_events[..len],
+                        frame_count,
+                        &pad_resources,
+                    )?;
+                }
+            }
+            return Ok(());
+        }
         let mut pad_events = [NativeInstrumentEvent::NoteOff {
             frame_offset: 0,
             occurrence_id: 1,
         }; DRUM_RACK_MAX_EVENTS_PER_BLOCK];
         for (pad_idx, pad) in self.pads.iter().enumerate() {
-            let (len, _) = self.simulate_events_for_pad(pad_idx, events, &mut pad_events)?;
             let pad_resources = PadDeviceResources {
                 parent: resources,
                 mappings: &pad.asset_slot_map,
             };
-            pad.runtime
-                .preflight_events(&pad_events[..len], frame_count, &pad_resources)?;
+            if (touched_mask & (1_u16 << pad_idx)) == 0 {
+                pad.runtime
+                    .preflight_events(&[], frame_count, &pad_resources)?;
+            } else {
+                let (len, _, _) = self.simulate_events_for_pad(pad_idx, events, &mut pad_events)?;
+                pad.runtime
+                    .preflight_events(&pad_events[..len], frame_count, &pad_resources)?;
+            }
         }
         Ok(())
     }
@@ -1672,16 +1888,22 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
         if gains.len() > DRUM_RACK_MAX_ACTIVE_OCCURRENCES {
             return Err(NativeInstrumentRuntimeError::InvalidOccurrenceGain);
         }
+        let (touched_mask, sim_routed, sim_len) = self.simulate_touched_pads(events)?;
         let mut pad_events = [NativeInstrumentEvent::NoteOff {
             frame_offset: 0,
             occurrence_id: 1,
         }; DRUM_RACK_MAX_EVENTS_PER_BLOCK];
         let mut pad_gains = [gains[0]; DRUM_RACK_MAX_ACTIVE_OCCURRENCES];
         for (pad_idx, pad) in self.pads.iter().enumerate() {
-            let (ev_len, sim_routed) =
-                self.simulate_events_for_pad(pad_idx, events, &mut pad_events)?;
-            let g_len = Self::filter_gains_for_pad(&sim_routed, pad_idx, gains, &mut pad_gains);
+            let g_len =
+                Self::filter_gains_for_pad(&sim_routed, sim_len, pad_idx, gains, &mut pad_gains);
             if g_len > 0 {
+                let ev_len = if (touched_mask & (1_u16 << pad_idx)) == 0 {
+                    0
+                } else {
+                    self.simulate_events_for_pad(pad_idx, events, &mut pad_events)?
+                        .0
+                };
                 pad.runtime
                     .preflight_occurrence_gains(&pad_events[..ev_len], &pad_gains[..g_len])?;
             }
@@ -1720,14 +1942,14 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
         if total_frames == 0 || self.pads.is_empty() {
             return;
         }
-        let Ok(dummy_gain) = NativeInstrumentOccurrenceGain::new(1, 1.0, 1.0, 1, 0) else {
-            return;
-        };
         let mut chunk_gains_storage = gains
             .first()
             .copied()
             .map(|first| [first; DRUM_RACK_MAX_ACTIVE_OCCURRENCES]);
-        let mut pad_gains_buf = [dummy_gain; DRUM_RACK_MAX_ACTIVE_OCCURRENCES];
+        let mut pad_gains_storage = gains
+            .first()
+            .copied()
+            .map(|first| [first; DRUM_RACK_MAX_ACTIVE_OCCURRENCES]);
 
         let mut event_cursor = 0_usize;
         let mut chunk_start = 0_usize;
@@ -1736,25 +1958,23 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
             let chunk_end = chunk_start + chunk_len;
 
             let mut chunk_event_len = 0_usize;
-            while event_cursor < events.len() && events[event_cursor].frame_offset() < chunk_end {
-                if chunk_event_len < self.chunk_events.len() {
-                    let local_offset = events[event_cursor]
-                        .frame_offset()
-                        .saturating_sub(chunk_start);
-                    self.chunk_events[chunk_event_len] =
-                        shift_event_offset(events[event_cursor], local_offset);
-                    chunk_event_len += 1;
+            if event_cursor < events.len() {
+                while event_cursor < events.len() && events[event_cursor].frame_offset() < chunk_end
+                {
+                    if chunk_event_len < self.chunk_events.len() {
+                        let local_offset = events[event_cursor]
+                            .frame_offset()
+                            .saturating_sub(chunk_start);
+                        self.chunk_events[chunk_event_len] =
+                            shift_event_offset(events[event_cursor], local_offset);
+                        chunk_event_len += 1;
+                    }
+                    event_cursor += 1;
                 }
-                event_cursor += 1;
-            }
-
-            // Route events into each pad's control-preallocated scratch buffer.
-            for pad in &mut self.pads {
-                pad.event_len = 0;
-            }
-            for idx in 0..chunk_event_len {
-                let ev = self.chunk_events[idx];
-                self.route_single_event(ev);
+                for idx in 0..chunk_event_len {
+                    let ev = self.chunk_events[idx];
+                    self.route_single_event(ev);
+                }
             }
 
             let active_gains: &[NativeInstrumentOccurrenceGain] =
@@ -1779,37 +1999,79 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
             let rack_gain = self.gain;
 
             for pad_idx in 0..self.pads.len() {
-                let g_len = if self.supports_occurrence_gain && !active_gains.is_empty() {
-                    Self::filter_gains_for_pad(
-                        &self.routed,
-                        pad_idx,
-                        active_gains,
-                        &mut pad_gains_buf,
-                    )
-                } else {
-                    0
-                };
+                let pad_event_len = self.pads[pad_idx].event_len;
+                let zero_event_quiescent =
+                    pad_event_len == 0 && self.pads[pad_idx].runtime.is_quiescent();
+                let delay_quiet = self.pads[pad_idx]
+                    .delay
+                    .as_ref()
+                    .is_none_or(DrumCompensationDelay::is_quiet);
+
+                if zero_event_quiescent && delay_quiet {
+                    if self.scratch_dirty {
+                        self.pad_scratch[..chunk_len].fill([0.0; 2]);
+                        self.scratch_dirty = false;
+                    }
+                    let scratch = &mut self.pad_scratch[..chunk_len];
+                    let pad = &mut self.pads[pad_idx];
+                    let pad_resources = PadDeviceResources {
+                        parent: resources,
+                        mappings: &pad.asset_slot_map,
+                    };
+                    pad.runtime.process_block_with_clock_and_occurrence_gains(
+                        &[],
+                        scratch,
+                        chunk_clock_ref,
+                        &[],
+                        &pad_resources,
+                    );
+                    continue;
+                }
+
+                let g_slice: &[NativeInstrumentOccurrenceGain] =
+                    if self.supports_occurrence_gain && !active_gains.is_empty() {
+                        if let Some(buf) = pad_gains_storage.as_mut() {
+                            let g_len = Self::filter_gains_for_pad(
+                                &self.routed,
+                                self.routed_len,
+                                pad_idx,
+                                active_gains,
+                                buf,
+                            );
+                            &buf[..g_len]
+                        } else {
+                            &[]
+                        }
+                    } else {
+                        &[]
+                    };
                 let scratch = &mut self.pad_scratch[..chunk_len];
-                scratch.fill([0.0; 2]);
+                if self.scratch_dirty {
+                    scratch.fill([0.0; 2]);
+                }
+                self.scratch_dirty = true;
                 let pad = &mut self.pads[pad_idx];
                 let pad_resources = PadDeviceResources {
                     parent: resources,
                     mappings: &pad.asset_slot_map,
                 };
                 pad.runtime.process_block_with_clock_and_occurrence_gains(
-                    &pad.event_scratch[..pad.event_len],
+                    &pad.event_scratch[..pad_event_len],
                     scratch,
                     chunk_clock_ref,
-                    &pad_gains_buf[..g_len],
+                    g_slice,
                     &pad_resources,
                 );
+                pad.event_len = 0;
                 if let Some(delay) = &mut pad.delay {
                     delay.process(scratch);
                 }
                 let combined_gain = pad.gain * rack_gain;
-                for (dst, &src) in out_slice.iter_mut().zip(scratch.iter()) {
-                    dst[0] += src[0] * combined_gain;
-                    dst[1] += src[1] * combined_gain;
+                if combined_gain != 0.0 {
+                    for (dst, &src) in out_slice.iter_mut().zip(scratch.iter()) {
+                        dst[0] += src[0] * combined_gain;
+                        dst[1] += src[1] * combined_gain;
+                    }
                 }
             }
 
@@ -1826,7 +2088,8 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
                 delay.reset();
             }
         }
-        self.routed.fill(None);
+        self.routed_len = 0;
+        self.scratch_dirty = true;
     }
 
     fn is_quiescent(&self) -> bool {
@@ -1878,7 +2141,8 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
                 dst_delay.copy_from(src_delay);
             }
         }
-        self.routed = other.routed;
+        self.routed[..other.routed_len].copy_from_slice(&other.routed[..other.routed_len]);
+        self.routed_len = other.routed_len;
     }
 
     fn can_retarget_history_from(
@@ -1943,7 +2207,7 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
         let Some(other) = previous.as_any().downcast_ref::<Self>() else {
             return;
         };
-        self.routed.fill(None);
+        self.routed_len = 0;
         let mut dst_routed_cursor = 0_usize;
 
         for (src_idx, src) in other.pads.iter().enumerate() {
@@ -1960,20 +2224,21 @@ impl MutableInstrumentRuntime for DrumRackRuntime {
                 if let (Some(dst_delay), Some(src_delay)) = (&mut dst.delay, &src.delay) {
                     dst_delay.copy_from(src_delay);
                 }
-                for entry in other.routed.iter().flatten() {
+                for entry in &other.routed[..other.routed_len] {
                     if usize::from(entry.pad_index) == src_idx
                         && dst_routed_cursor < self.routed.len()
                     {
-                        self.routed[dst_routed_cursor] = Some(RoutedPadOccurrence {
+                        self.routed[dst_routed_cursor] = RoutedPadOccurrence {
                             occurrence_id: entry.occurrence_id,
                             pad_index: dst_idx as u8,
                             note_off_sent: entry.note_off_sent,
-                        });
+                        };
                         dst_routed_cursor += 1;
                     }
                 }
             }
         }
+        self.routed_len = dst_routed_cursor;
     }
 
     fn fixed_storage_bytes(&self) -> usize {
@@ -2035,11 +2300,11 @@ impl DrumRackRuntime {
                     return;
                 };
                 if let Some(group) = choke_group {
-                    for slot in &mut self.routed {
-                        if let Some(entry) = slot.as_mut()
-                            && usize::from(entry.pad_index) != pad_idx
+                    for entry in &mut self.routed[..self.routed_len] {
+                        let entry_pad = usize::from(entry.pad_index);
+                        if entry_pad != pad_idx
                             && !entry.note_off_sent
-                            && let Some(other_pad) = self.pads.get_mut(usize::from(entry.pad_index))
+                            && let Some(other_pad) = self.pads.get_mut(entry_pad)
                             && other_pad.choke_group == Some(group)
                         {
                             entry.note_off_sent = true;
@@ -2055,18 +2320,21 @@ impl DrumRackRuntime {
                     }
                 }
 
-                if let Some(existing) = Self::find_routed(&self.routed, occurrence_id) {
-                    self.routed[existing] = Some(RoutedPadOccurrence {
+                if let Some(existing) =
+                    Self::find_routed(&self.routed, self.routed_len, occurrence_id)
+                {
+                    self.routed[existing] = RoutedPadOccurrence {
                         occurrence_id,
                         pad_index: pad_idx_u8,
                         note_off_sent: false,
-                    });
-                } else if let Some(free) = Self::find_free_routed(&self.routed) {
-                    self.routed[free] = Some(RoutedPadOccurrence {
+                    };
+                } else if self.routed_len < self.routed.len() {
+                    self.routed[self.routed_len] = RoutedPadOccurrence {
                         occurrence_id,
                         pad_index: pad_idx_u8,
                         note_off_sent: false,
-                    });
+                    };
+                    self.routed_len += 1;
                 } else {
                     return;
                 }
@@ -2084,25 +2352,26 @@ impl DrumRackRuntime {
                 }
             }
             NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
-                if let Some(slot) = Self::find_routed(&self.routed, occurrence_id)
-                    && let Some(entry) = self.routed[slot].as_mut()
-                    && !entry.note_off_sent
+                if let Some(slot) = Self::find_routed(&self.routed, self.routed_len, occurrence_id)
                 {
-                    entry.note_off_sent = true;
-                    if let Some(pad) = self.pads.get_mut(usize::from(entry.pad_index))
-                        && pad.event_len < pad.event_scratch.len()
-                    {
-                        pad.event_scratch[pad.event_len] = event;
-                        pad.event_len += 1;
+                    let entry = &mut self.routed[slot];
+                    if !entry.note_off_sent {
+                        entry.note_off_sent = true;
+                        if let Some(pad) = self.pads.get_mut(usize::from(entry.pad_index))
+                            && pad.event_len < pad.event_scratch.len()
+                        {
+                            pad.event_scratch[pad.event_len] = event;
+                            pad.event_len += 1;
+                        }
                     }
                 }
             }
             NativeInstrumentEvent::NotePressure { occurrence_id, .. }
             | NativeInstrumentEvent::NotePitchBend { occurrence_id, .. }
             | NativeInstrumentEvent::NoteTimbre { occurrence_id, .. } => {
-                if let Some(slot) = Self::find_routed(&self.routed, occurrence_id.get())
-                    && let Some(entry) = self.routed[slot]
-                    && let Some(pad) = self.pads.get_mut(usize::from(entry.pad_index))
+                if let Some(slot) =
+                    Self::find_routed(&self.routed, self.routed_len, occurrence_id.get())
+                    && let Some(pad) = self.pads.get_mut(usize::from(self.routed[slot].pad_index))
                     && pad.event_len < pad.event_scratch.len()
                 {
                     pad.event_scratch[pad.event_len] = event;
@@ -2165,24 +2434,23 @@ impl MultiOutputInstrumentRuntime for DrumRackRuntime {
             let chunk_end = chunk_start + chunk_len;
 
             let mut chunk_event_len = 0_usize;
-            while event_cursor < events.len() && events[event_cursor].frame_offset() < chunk_end {
-                if chunk_event_len < self.chunk_events.len() {
-                    let local_offset = events[event_cursor]
-                        .frame_offset()
-                        .saturating_sub(chunk_start);
-                    self.chunk_events[chunk_event_len] =
-                        shift_event_offset(events[event_cursor], local_offset);
-                    chunk_event_len += 1;
+            if event_cursor < events.len() {
+                while event_cursor < events.len() && events[event_cursor].frame_offset() < chunk_end
+                {
+                    if chunk_event_len < self.chunk_events.len() {
+                        let local_offset = events[event_cursor]
+                            .frame_offset()
+                            .saturating_sub(chunk_start);
+                        self.chunk_events[chunk_event_len] =
+                            shift_event_offset(events[event_cursor], local_offset);
+                        chunk_event_len += 1;
+                    }
+                    event_cursor += 1;
                 }
-                event_cursor += 1;
-            }
-
-            for pad in &mut self.pads {
-                pad.event_len = 0;
-            }
-            for idx in 0..chunk_event_len {
-                let ev = self.chunk_events[idx];
-                self.route_single_event(ev);
+                for idx in 0..chunk_event_len {
+                    let ev = self.chunk_events[idx];
+                    self.route_single_event(ev);
+                }
             }
 
             let offset_clock = clock.map(|base| OffsetClock {
@@ -2195,24 +2463,57 @@ impl MultiOutputInstrumentRuntime for DrumRackRuntime {
             let rack_gain = self.gain;
 
             for pad in &mut self.pads {
+                let pad_event_len = pad.event_len;
+                let zero_event_quiescent = pad_event_len == 0 && pad.runtime.is_quiescent();
+                let delay_quiet = pad
+                    .delay
+                    .as_ref()
+                    .is_none_or(DrumCompensationDelay::is_quiet);
+
+                if zero_event_quiescent && delay_quiet {
+                    if self.scratch_dirty {
+                        self.pad_scratch[..chunk_len].fill([0.0; 2]);
+                        self.scratch_dirty = false;
+                    }
+                    let scratch = &mut self.pad_scratch[..chunk_len];
+                    let pad_resources = PadDeviceResources {
+                        parent: resources,
+                        mappings: &pad.asset_slot_map,
+                    };
+                    pad.runtime.process_block_with_clock_and_occurrence_gains(
+                        &[],
+                        scratch,
+                        chunk_clock_ref,
+                        &[],
+                        &pad_resources,
+                    );
+                    continue;
+                }
+
                 let scratch = &mut self.pad_scratch[..chunk_len];
-                scratch.fill([0.0; 2]);
+                if self.scratch_dirty {
+                    scratch.fill([0.0; 2]);
+                }
+                self.scratch_dirty = true;
                 let pad_resources = PadDeviceResources {
                     parent: resources,
                     mappings: &pad.asset_slot_map,
                 };
                 pad.runtime.process_block_with_clock_and_occurrence_gains(
-                    &pad.event_scratch[..pad.event_len],
+                    &pad.event_scratch[..pad_event_len],
                     scratch,
                     chunk_clock_ref,
                     &[],
                     &pad_resources,
                 );
+                pad.event_len = 0;
                 if let Some(delay) = &mut pad.delay {
                     delay.process(scratch);
                 }
                 let combined_gain = pad.gain * rack_gain;
-                if let Some(port_out) = outputs.get_mut(pad.port_index) {
+                if combined_gain != 0.0
+                    && let Some(port_out) = outputs.get_mut(pad.port_index)
+                {
                     let out_slice = &mut port_out[chunk_start..chunk_end];
                     for (dst, &src) in out_slice.iter_mut().zip(scratch.iter()) {
                         dst[0] += src[0] * combined_gain;
