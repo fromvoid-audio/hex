@@ -131,7 +131,11 @@ impl ProjectTuning {
     }
     /// Effective validated pitch table; audition controls do not affect its identity.
     pub fn table(self) -> Result<TuningTable, Invalid> {
-        TuningTable::new(self.frequencies())
+        if self.enabled {
+            TuningTable::new(self.scale.frequencies())
+        } else {
+            Ok(TuningTable::default())
+        }
     }
     /// Complete single-channel MIDI table prepared on control, never a callback lookup.
     pub fn frequencies(self) -> [f64; 128] {
@@ -142,9 +146,20 @@ impl ProjectTuning {
         }
     }
 }
+
+static EQUAL_TEMPERAMENT: std::sync::OnceLock<[f64; 128]> = std::sync::OnceLock::new();
+
+/// Borrow the exact legacy A440 12-tone frequency table without recomputing `powf`.
+#[inline]
+pub fn equal_temperament_table() -> &'static [f64; 128] {
+    EQUAL_TEMPERAMENT
+        .get_or_init(|| std::array::from_fn(|key| 440.0 * 2.0_f64.powf((key as f64 - 69.0) / 12.0)))
+}
+
 /// Exact legacy A440 12-tone formula used when project tuning is disabled.
+#[inline]
 pub fn equal_temperament() -> [f64; 128] {
-    std::array::from_fn(|key| 440.0 * 2.0_f64.powf((key as f64 - 69.0) / 12.0))
+    *equal_temperament_table()
 }
 
 #[cfg(test)]
@@ -168,6 +183,27 @@ mod tests {
                 .frequencies(),
             neutral.frequencies()
         );
+        assert_eq!(
+            ProjectTuning::new(false, scale, Audition::default())
+                .unwrap()
+                .table()
+                .unwrap(),
+            TuningTable::default()
+        );
+        assert_eq!(tuned.table().unwrap().frequencies(), &table);
+    }
+
+    #[test]
+    fn cached_equal_temperament_is_bit_exact_and_reuses_static_storage() {
+        let first = equal_temperament_table();
+        let second = equal_temperament_table();
+        assert!(std::ptr::eq(first, second));
+        let copied = equal_temperament();
+        for key in 0..128 {
+            let expected = 440.0 * 2.0_f64.powf((key as f64 - 69.0) / 12.0);
+            assert_eq!(first[key].to_bits(), expected.to_bits());
+            assert_eq!(copied[key].to_bits(), expected.to_bits());
+        }
     }
     #[test]
     fn dense_period_compression_refuses_without_breaking_order() {
