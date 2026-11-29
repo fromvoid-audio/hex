@@ -1,0 +1,319 @@
+use super::*;
+
+// ---------------------------------------------------------------------------
+// Session grid
+// ---------------------------------------------------------------------------
+
+#[derive(Serialize)]
+struct SceneSer<'a> {
+    id: u64,
+    name: &'a str,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SceneDe {
+    id: u64,
+    name: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SessionAudioLoopDto {
+    start: u64,
+    end: u64,
+}
+
+#[derive(Serialize)]
+struct SessionAudioSer<'a> {
+    active: bool,
+    flavor: ClipFlavorDto,
+    id: u64,
+    name: &'a str,
+    asset: u64,
+    source_start: u64,
+    source_end: u64,
+    loop_range: Option<SessionAudioLoopDto>,
+    gain_millidb: i32,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SessionAudioDe {
+    active: bool,
+    flavor: ClipFlavorDto,
+    id: u64,
+    name: String,
+    asset: u64,
+    source_start: u64,
+    source_end: u64,
+    #[serde(deserialize_with = "required_option")]
+    loop_range: Option<SessionAudioLoopDto>,
+    gain_millidb: i32,
+}
+
+#[derive(Serialize)]
+struct MidiSourceSer<'a> {
+    one_shot_boundary: OneShotBoundaryDto,
+    source_length_raw: u64,
+    source_start_raw: u64,
+    loop_start_raw: u64,
+    loop_end_raw: u64,
+    looping: bool,
+    notes: super::SliceSeq<'a, MidiNote, MidiNoteDto>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    expression_lanes: Vec<MidiExpressionLaneDto>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MidiSourceDe {
+    one_shot_boundary: OneShotBoundaryDto,
+    source_length_raw: u64,
+    source_start_raw: u64,
+    loop_start_raw: u64,
+    loop_end_raw: u64,
+    looping: bool,
+    #[serde(deserialize_with = "read_notes")]
+    notes: Vec<MidiNoteDto>,
+    #[serde(default, deserialize_with = "read_expression_lanes")]
+    expression_lanes: Vec<MidiExpressionLaneDto>,
+}
+
+impl<'a> MidiSourceSer<'a> {
+    fn from_model(source: &'a MidiSource, aliased: bool) -> Self {
+        Self {
+            one_shot_boundary: match source.one_shot_boundary() {
+                MidiOneShotBoundary::SourceEnd => OneShotBoundaryDto::SourceEnd,
+                MidiOneShotBoundary::LoopEnd => OneShotBoundaryDto::LoopEnd,
+            },
+            source_length_raw: source.source_length().raw(),
+            source_start_raw: source.source_start().raw(),
+            loop_start_raw: source.loop_start().raw(),
+            loop_end_raw: source.loop_end().raw(),
+            looping: source.looping(),
+            notes: super::SliceSeq(
+                if aliased { &[] } else { source.notes() },
+                MidiNoteDto::from,
+            ),
+            expression_lanes: if aliased {
+                Vec::new()
+            } else {
+                source
+                    .expression_lanes()
+                    .iter()
+                    .map(MidiExpressionLaneDto::from)
+                    .collect()
+            },
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct SessionMidiSer<'a> {
+    active: bool,
+    playback_offset_raw: u64,
+    volume: MidiVolumeDto,
+    flavor: ClipFlavorDto,
+    id: u64,
+    name: &'a str,
+    source: MidiSourceSer<'a>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SessionMidiDe {
+    active: bool,
+    playback_offset_raw: u64,
+    volume: MidiVolumeDto,
+    flavor: ClipFlavorDto,
+    id: u64,
+    name: String,
+    source: MidiSourceDe,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum SessionCellContentSer<'a> {
+    Midi(SessionMidiSer<'a>),
+    Audio(SessionAudioSer<'a>),
+    Stop,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum SessionCellContentDe {
+    Midi(SessionMidiDe),
+    Audio(SessionAudioDe),
+    Stop,
+}
+
+#[derive(Serialize)]
+struct SessionCellSer<'a> {
+    track: u64,
+    scene: u64,
+    content: SessionCellContentSer<'a>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SessionCellDe {
+    track: u64,
+    scene: u64,
+    content: SessionCellContentDe,
+}
+
+#[derive(Serialize)]
+pub(in super::super) struct SessionSer<'a> {
+    scenes: Vec<SceneSer<'a>>,
+    cells: Vec<SessionCellSer<'a>>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(in super::super) struct SessionDe {
+    #[serde(deserialize_with = "read_scenes")]
+    scenes: Vec<SceneDe>,
+    #[serde(deserialize_with = "read_cells")]
+    cells: Vec<SessionCellDe>,
+}
+
+fn read_scenes<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<SceneDe>, D::Error> {
+    bounded(d, MAX_SCENES)
+}
+
+fn read_cells<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<SessionCellDe>, D::Error> {
+    bounded(d, MAX_SESSION_CELLS)
+}
+
+impl<'a> SessionSer<'a> {
+    pub(in super::super) fn from_model(project: &'a Project) -> Self {
+        Self {
+            scenes: project
+                .scenes()
+                .iter()
+                .map(|s| SceneSer {
+                    id: s.id().value(),
+                    name: s.name(),
+                })
+                .collect(),
+            cells: project
+                .session_cells()
+                .iter()
+                .map(|cell| SessionCellSer {
+                    track: cell.track().value(),
+                    scene: cell.scene().value(),
+                    content: match cell.content() {
+                        SessionCellContent::Stop => SessionCellContentSer::Stop,
+                        SessionCellContent::Midi(clip) => {
+                            let aliased = project.clip_alias(clip.id()).is_some();
+                            SessionCellContentSer::Midi(SessionMidiSer {
+                                active: clip.active(),
+                                playback_offset_raw: clip.playback_offset().raw(),
+                                volume: clip.volume().into(),
+                                flavor: clip.flavor().into(),
+                                id: clip.id().value(),
+                                name: clip.name(),
+                                source: MidiSourceSer::from_model(clip.source(), aliased),
+                            })
+                        }
+                        SessionCellContent::Audio(clip) => {
+                            SessionCellContentSer::Audio(SessionAudioSer {
+                                active: clip.active(),
+                                flavor: clip.flavor().into(),
+                                id: clip.id().value(),
+                                name: clip.name(),
+                                asset: clip.asset().value(),
+                                source_start: clip.source_start(),
+                                source_end: clip.source_end(),
+                                loop_range: clip.loop_range().map(|l| SessionAudioLoopDto {
+                                    start: l.start(),
+                                    end: l.end(),
+                                }),
+                                gain_millidb: clip.gain().millidb(),
+                            })
+                        }
+                    },
+                })
+                .collect(),
+        }
+    }
+}
+
+impl SessionDe {
+    pub(in super::super) fn into_snapshot(self) -> Result<SessionSnapshot, StorageError> {
+        let scenes = self
+            .scenes
+            .into_iter()
+            .map(|s| SceneSnapshot {
+                id: s.id,
+                name: s.name,
+            })
+            .collect();
+        let cells = self
+            .cells
+            .into_iter()
+            .map(|cell| {
+                let content = match cell.content {
+                    SessionCellContentDe::Stop => SessionCellContentSnapshot::Stop,
+                    SessionCellContentDe::Midi(clip) => {
+                        let source_length = BeatTime::from_raw(clip.source.source_length_raw);
+                        SessionCellContentSnapshot::Midi(SessionMidiClipSnapshot {
+                            active: clip.active,
+                            playback_offset_raw: clip.playback_offset_raw,
+                            volume: clip.volume.into_model(source_length)?,
+                            flavor: clip.flavor.into(),
+                            id: clip.id,
+                            name: clip.name,
+                            source: MidiSourceSnapshot {
+                                one_shot_boundary: match clip.source.one_shot_boundary {
+                                    OneShotBoundaryDto::SourceEnd => MidiOneShotBoundary::SourceEnd,
+                                    OneShotBoundaryDto::LoopEnd => MidiOneShotBoundary::LoopEnd,
+                                },
+                                source_length_raw: clip.source.source_length_raw,
+                                source_start_raw: clip.source.source_start_raw,
+                                loop_start_raw: clip.source.loop_start_raw,
+                                loop_end_raw: clip.source.loop_end_raw,
+                                looping: clip.source.looping,
+                                notes: clip
+                                    .source
+                                    .notes
+                                    .into_iter()
+                                    .map(MidiNoteSnapshot::from)
+                                    .collect(),
+                                expression_lanes: clip
+                                    .source
+                                    .expression_lanes
+                                    .into_iter()
+                                    .map(hex_project::MidiExpressionLane::from)
+                                    .collect(),
+                            },
+                        })
+                    }
+                    SessionCellContentDe::Audio(clip) => {
+                        SessionCellContentSnapshot::Audio(SessionAudioClipSnapshot {
+                            active: clip.active,
+                            flavor: clip.flavor.into(),
+                            id: clip.id,
+                            name: clip.name,
+                            asset: clip.asset,
+                            source_start: clip.source_start,
+                            source_end: clip.source_end,
+                            loop_range: clip
+                                .loop_range
+                                .map(|l| SessionAudioLoop::new(l.start, l.end).map_err(invalid))
+                                .transpose()?,
+                            gain: ClipGain::new(clip.gain_millidb).map_err(invalid)?,
+                        })
+                    }
+                };
+                Ok(SessionCellSnapshot {
+                    track: cell.track,
+                    scene: cell.scene,
+                    content,
+                })
+            })
+            .collect::<Result<Vec<_>, StorageError>>()?;
+        Ok(SessionSnapshot { scenes, cells })
+    }
+}
