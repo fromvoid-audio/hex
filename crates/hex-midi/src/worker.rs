@@ -7,7 +7,7 @@ use crate::native;
 use crate::timebase::TimestampedNoteEvent;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc::{self, Receiver, SyncSender, TryRecvError},
 };
 use std::thread::JoinHandle;
@@ -77,6 +77,12 @@ pub enum Command {
     Disconnect {
         activation: u64,
     },
+    /// Passively observe incoming channel-voice MIDI activity on `ports` when no
+    /// instrument connection is active. Passing an empty list stops passive
+    /// monitoring. Does not emit [`Event::Connection`].
+    MonitorPorts {
+        ports: Vec<Port>,
+    },
 }
 
 #[derive(Debug)]
@@ -117,9 +123,16 @@ pub(crate) enum Request {
 pub struct Handle {
     commands: SyncSender<Request>,
     events: Arc<std::sync::Mutex<Receiver<Event>>>,
+    activity: Arc<AtomicU64>,
 }
 
 impl Handle {
+    /// Monotonic counter incremented wait-free whenever a connected or passively
+    /// monitored input port receives a channel-voice MIDI packet.
+    pub fn activity_count(&self) -> u64 {
+        self.activity.load(Ordering::Relaxed)
+    }
+
     pub fn send(&self, command: Command) -> Result<(), &'static str> {
         match self.commands.try_send(Request::Command(command)) {
             Ok(()) => Ok(()),
@@ -286,15 +299,18 @@ impl Worker {
         let (events, results) = mpsc::sync_channel(EVENT_CAPACITY);
         let stopping = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&stopping);
+        let activity = Arc::new(AtomicU64::new(0));
+        let worker_activity = Arc::clone(&activity);
         let wake_tx = commands.clone();
         let thread = std::thread::Builder::new()
             .name("hex-midi".into())
-            .spawn(move || native::run(requests, wake_tx, events, stop))
+            .spawn(move || native::run(requests, wake_tx, events, stop, worker_activity))
             .map_err(|error| error.to_string())?;
         Ok(Self {
             handle: Handle {
                 commands,
                 events: Arc::new(std::sync::Mutex::new(results)),
+                activity,
             },
             stopping,
             thread: Some(thread),
@@ -307,17 +323,27 @@ impl Worker {
         let (events, results) = mpsc::sync_channel(EVENT_CAPACITY);
         let stopping = Arc::new(AtomicBool::new(false));
         let stop = Arc::clone(&stopping);
+        let activity = Arc::new(AtomicU64::new(0));
+        let worker_activity = Arc::clone(&activity);
         let wake_tx = commands.clone();
         let thread = std::thread::Builder::new()
             .name("hex-midi".into())
             .spawn(move || {
-                native::run_with_idle_signal(requests, wake_tx, events, stop, on_idle_wait)
+                native::run_with_idle_signal(
+                    requests,
+                    wake_tx,
+                    events,
+                    stop,
+                    worker_activity,
+                    on_idle_wait,
+                )
             })
             .map_err(|error| error.to_string())?;
         Ok(Self {
             handle: Handle {
                 commands,
                 events: Arc::new(std::sync::Mutex::new(results)),
+                activity,
             },
             stopping,
             thread: Some(thread),
@@ -352,6 +378,7 @@ mod tests {
         let handle = Handle {
             commands,
             events: Arc::new(std::sync::Mutex::new(results)),
+            activity: Arc::new(AtomicU64::new(0)),
         };
         handle.send(Command::Discover { request_id: 1 }).unwrap();
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -431,7 +458,13 @@ mod tests {
                 .is_ok()
         );
         let (events, _results) = mpsc::sync_channel(4);
-        native::run(receiver, sender, events, Arc::new(AtomicBool::new(true)));
+        native::run(
+            receiver,
+            sender,
+            events,
+            Arc::new(AtomicBool::new(true)),
+            Arc::new(AtomicU64::new(0)),
+        );
         assert!(cancelled.load(Ordering::Acquire));
         assert!(notes.is_cancelled());
     }
@@ -468,7 +501,14 @@ mod tests {
         let worker = {
             let (events, stop, wake_tx) = (filler.clone(), Arc::clone(&stop), commands.clone());
             std::thread::spawn(move || {
-                native::run_with_retain_signal(requests, wake_tx, events, stop, retained_tx)
+                native::run_with_retain_signal(
+                    requests,
+                    wake_tx,
+                    events,
+                    stop,
+                    Arc::new(AtomicU64::new(0)),
+                    retained_tx,
+                )
             })
         };
         filler
@@ -615,5 +655,60 @@ mod tests {
         }
         assert!(held.is_cancelled());
         assert!(cancelled.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn packet_activity_filter_matches_channel_voice_and_ignores_realtime_and_sysex() {
+        use crate::framing::packet_has_midi_activity;
+        assert!(packet_has_midi_activity(&[0x90, 60, 100])); // Note On
+        assert!(packet_has_midi_activity(&[0x8F, 60, 0])); // Note Off ch 16
+        assert!(packet_has_midi_activity(&[0xA2, 60, 80])); // Poly Pressure
+        assert!(packet_has_midi_activity(&[0xB0, 1, 64])); // Control Change
+        assert!(packet_has_midi_activity(&[0xC3, 12])); // Program Change
+        assert!(packet_has_midi_activity(&[0xD0, 90])); // Channel Pressure
+        assert!(packet_has_midi_activity(&[0xE5, 0, 64])); // Pitch Bend
+        assert!(packet_has_midi_activity(&[0xF8, 0x90, 60, 100])); // Realtime interleaved with Note On
+        assert!(!packet_has_midi_activity(&[]));
+        assert!(!packet_has_midi_activity(&[0xF8])); // Timing Clock
+        assert!(!packet_has_midi_activity(&[0xFE])); // Active Sensing
+        assert!(!packet_has_midi_activity(&[0xFA])); // Start
+        assert!(!packet_has_midi_activity(&[0xFB])); // Continue
+        assert!(!packet_has_midi_activity(&[0xFC])); // Stop
+        assert!(!packet_has_midi_activity(&[0xFF])); // Reset
+        assert!(!packet_has_midi_activity(&[
+            0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7
+        ])); // SysEx
+        assert!(!packet_has_midi_activity(&[0x00, 0x40, 0x7F])); // Data bytes only
+    }
+
+    #[test]
+    fn worker_monitor_ports_does_not_emit_connection_events_and_starts_at_zero_activity() {
+        let worker = Worker::start().unwrap();
+        let handle = worker.handle();
+        assert_eq!(handle.activity_count(), 0);
+        handle
+            .send(Command::MonitorPorts {
+                ports: vec![Port {
+                    id: u32::MAX,
+                    name: "synthetic".into(),
+                }],
+            })
+            .unwrap();
+        handle
+            .send(Command::MonitorPorts { ports: Vec::new() })
+            .unwrap();
+        handle.send(Command::Discover { request_id: 42 }).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        let event = loop {
+            match handle.try_event() {
+                Ok(event) => break event,
+                Err(TryRecvError::Empty) if std::time::Instant::now() < deadline => {
+                    std::thread::yield_now();
+                }
+                Err(err) => panic!("expected discovery reply: {err:?}"),
+            }
+        };
+        assert!(matches!(event, Event::Ports { request_id: 42, .. }));
+        assert_eq!(handle.activity_count(), 0);
     }
 }

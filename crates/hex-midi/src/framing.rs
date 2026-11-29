@@ -69,6 +69,17 @@ pub struct Controllers {
     pub last_cc: Option<ControlChange>,
 }
 
+/// Returns true when a raw MIDI 1.0 packet contains at least one channel-voice
+/// status byte (`0x80..=0xEF`: Note Off, Note On, Poly Pressure, Control Change,
+/// Program Change, Channel Pressure, Pitch Bend).
+///
+/// System Realtime messages (Clock `0xF8`, Active Sensing `0xFE`, Start/Stop/Continue)
+/// and System Common / SysEx (`0xF0..=0xF7`) return `false` so continuous clock or
+/// keepalive streams do not hold global MIDI activity indicators permanently lit.
+pub fn packet_has_midi_activity(data: &[u8]) -> bool {
+    data.iter().any(|&byte| (0x80..=0xEF).contains(&byte))
+}
+
 /// Exact channel-voice messages only; malformed input never changes the snapshot.
 pub fn parse(message: &[u8], channel: u8, current: Controllers) -> Option<Controllers> {
     parse_filtered(message, ChannelFilter::Single(channel), current)

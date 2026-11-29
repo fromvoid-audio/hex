@@ -36,6 +36,82 @@ impl EditorView {
         self.controller_input.menu_focus = Some(focus);
         cx.notify();
     }
+    /// Ableton Live-style global MIDI input activity rect in the top-right toolbar.
+    /// Lights up on any incoming channel-voice MIDI packet from the selected port(s)
+    /// and clicks through to the MIDI controller input menu.
+    pub(in crate::editor) fn midi_activity_indicator(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let lit = self.controller_input.activity.is_lit();
+        let enabled = self.controller_input.has_selected_ports();
+        let port_summary =
+            if self.controller_input.all_ports && !self.controller_input.ports.is_empty() {
+                "all ports".to_string()
+            } else if let Some(port) = &self.controller_input.selected_port {
+                hex_session::service::text::verbatim(&port.name)
+            } else {
+                String::new()
+            };
+        let description = if !enabled {
+            theme::text("midi in off · click to choose a port")
+        } else if self.controller_input.connected {
+            theme::text(format!("midi in · {port_summary} · click to configure"))
+        } else {
+            theme::text(format!(
+                "midi in · {port_summary} · monitoring · click to configure"
+            ))
+        };
+        let accent = theme::control_style().accent;
+        let led = div()
+            .id("midi-activity-led")
+            .debug_selector(move || {
+                if lit {
+                    "midi-activity-led-lit".into()
+                } else {
+                    "midi-activity-led-idle".into()
+                }
+            })
+            .w(px(7.0))
+            .h(px(7.0))
+            .rounded(px(1.5))
+            .border_1()
+            .bg(rgb(if lit {
+                accent
+            } else {
+                theme::color(theme::PaletteRole::Surface)
+            }))
+            .border_color(rgb(if lit {
+                accent
+            } else if enabled {
+                theme::color(theme::PaletteRole::Muted)
+            } else {
+                theme::color(theme::PaletteRole::Border)
+            }))
+            .when(!enabled && !lit, |el| el.opacity(0.6));
+        div()
+            .id("midi-activity-indicator")
+            .debug_selector(|| "midi-activity-indicator".into())
+            .w(px(14.0))
+            .h(px(18.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .tooltip(move |_, cx| {
+                cx.new(|_| crate::editor::transport::MiniTooltip {
+                    kind: crate::tooltips::Kind::Identification,
+                    description: description.clone(),
+                })
+                .into()
+            })
+            .on_click(
+                cx.listener(|view, _, window, cx| view.open_controller_input_menu(window, cx)),
+            )
+            .child(led)
+    }
+
     pub(in crate::editor) fn controller_input_row(&self, cx: &mut Context<Self>) -> Div {
         let connection = if self.controller_input.connected {
             "connected"

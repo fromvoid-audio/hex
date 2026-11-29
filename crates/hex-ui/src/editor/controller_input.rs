@@ -1,6 +1,7 @@
 //! Optional controller selection and physical-note capture for step entry.
 //! Expression and ordered hardware notes use the existing prepared host leases.
 //! Held snapshots remain a separate step-entry query, never a live-note scheduler.
+mod activity;
 mod menu_ui;
 mod monitoring;
 #[cfg(all(test, feature = "ui-test-support"))]
@@ -70,6 +71,7 @@ pub(super) struct ControllerInput {
     activation: u64,
     discovery: u64,
     blocked_for_streaming: bool,
+    activity: activity::MidiActivityIndicator,
     menu_focus: Option<FocusHandle>,
     previous_focus: Option<FocusHandle>,
 }

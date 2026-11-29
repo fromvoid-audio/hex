@@ -774,3 +774,60 @@ fn mpe_settings_to_worker_activation_persists_valid_zone_rejects_invalid_and_ret
         assert_eq!(persisted.mpe_zone, None);
     });
 }
+
+#[gpui::test]
+fn global_midi_activity_indicator_renders_lights_decays_and_opens_menu(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gpui::{Modifiers, VisualTestContext, point, size};
+    let (handle, editor) = crate::editor::clip_drag_ui_test::editor_window(
+        cx,
+        hex_project::Project::new(48_000).unwrap(),
+        Arc::default(),
+    );
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1280.0), px(540.0)));
+    visual.run_until_parked();
+
+    let toolbar = visual.debug_bounds("editor-toolbar").unwrap();
+    let indicator = visual
+        .debug_bounds("midi-activity-indicator")
+        .expect("midi activity indicator renders in toolbar");
+    let cpu = visual.debug_bounds("editor-cpu-meter").unwrap();
+    assert!(indicator.top() >= toolbar.top() && indicator.bottom() <= toolbar.bottom());
+    assert!(indicator.right() <= cpu.left());
+    assert!(visual.debug_bounds("midi-activity-led-idle").is_some());
+    assert!(visual.debug_bounds("midi-activity-led-lit").is_none());
+
+    let t0 = std::time::Instant::now();
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.controller_input.activity.observe(1, t0));
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("midi-activity-led-lit").is_some());
+    assert!(visual.debug_bounds("midi-activity-led-idle").is_none());
+
+    editor.update(&mut visual, |view, cx| {
+        assert!(
+            view.controller_input
+                .activity
+                .observe(1, t0 + activity::MIDI_ACTIVITY_HOLD)
+        );
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("midi-activity-led-idle").is_some());
+    assert!(visual.debug_bounds("midi-activity-led-lit").is_none());
+
+    // Clicking the indicator opens the controller input menu.
+    assert!(visual.debug_bounds("controller-input-panel").is_none());
+    let click = point(
+        indicator.origin.x + indicator.size.width / 2.0,
+        indicator.origin.y + indicator.size.height / 2.0,
+    );
+    visual.simulate_mouse_down(click, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(click, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("controller-input-panel").is_some());
+}
