@@ -531,7 +531,7 @@ impl MutableMidiProcessorRuntime for TimedGateRuntime {
         };
         self.active_inputs = other.active_inputs;
         self.active_generated = other.active_generated;
-        self.queue = other.queue;
+        self.queue.copy_from(&other.queue);
         self.next_generated_id = other.next_generated_id;
     }
 

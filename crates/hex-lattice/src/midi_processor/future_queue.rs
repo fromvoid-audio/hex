@@ -242,14 +242,28 @@ pub fn validate_future_horizon(
     }
 }
 
+const EMPTY_SCHEDULED_EVENT: ScheduledMidiEvent = ScheduledMidiEvent {
+    due: FutureMidiTime::PerformanceFrame(0),
+    owner_generation: 0,
+    sequence: 0,
+    kind: ScheduledMidiKind::NoteOff { occurrence_id: 1 },
+};
+
 /// Fixed-capacity, allocation-free per-source future MIDI event queue.
 ///
 /// Embedded directly inside a timed processor's committed primary and
 /// speculative scratch runtime twins so preflight, rollback, commit, reset,
 /// and live history inheritance are automatically transactional.
+///
+/// Active entries are stored densely in `entries[..pending]` so idle checks,
+/// capacity accounting, resets, and [`Self::copy_from`] run in O(1) when empty
+/// and O(`pending`) when active rather than scanning or copying all
+/// [`FUTURE_MIDI_EVENT_QUEUE_CAPACITY`] slots.
 #[derive(Clone, Copy, Debug)]
 pub struct BoundedFutureMidiQueue {
-    slots: [Option<ScheduledMidiEvent>; FUTURE_MIDI_EVENT_QUEUE_CAPACITY],
+    entries: [ScheduledMidiEvent; FUTURE_MIDI_EVENT_QUEUE_CAPACITY],
+    pending: usize,
+    pending_note_offs: usize,
     capacity: usize,
     reserved_note_offs: usize,
     owner_generation: u64,
@@ -263,7 +277,9 @@ impl Default for BoundedFutureMidiQueue {
             FUTURE_MIDI_RESERVED_NOTE_OFF_SLOTS,
         )
         .unwrap_or(Self {
-            slots: [None; FUTURE_MIDI_EVENT_QUEUE_CAPACITY],
+            entries: [EMPTY_SCHEDULED_EVENT; FUTURE_MIDI_EVENT_QUEUE_CAPACITY],
+            pending: 0,
+            pending_note_offs: 0,
             capacity: FUTURE_MIDI_EVENT_QUEUE_CAPACITY,
             reserved_note_offs: FUTURE_MIDI_RESERVED_NOTE_OFF_SLOTS,
             owner_generation: 1,
@@ -284,7 +300,9 @@ impl BoundedFutureMidiQueue {
             return Err(NativeMidiProcessorError::RuntimeBudgetExceeded);
         }
         Ok(Self {
-            slots: [None; FUTURE_MIDI_EVENT_QUEUE_CAPACITY],
+            entries: [EMPTY_SCHEDULED_EVENT; FUTURE_MIDI_EVENT_QUEUE_CAPACITY],
+            pending: 0,
+            pending_note_offs: 0,
             capacity,
             reserved_note_offs,
             owner_generation: 1,
@@ -304,25 +322,37 @@ impl BoundedFutureMidiQueue {
         self.owner_generation
     }
 
-    pub fn pending_count(&self) -> usize {
-        self.slots[..self.capacity].iter().flatten().count()
+    pub const fn pending_count(&self) -> usize {
+        self.pending
     }
 
-    pub fn pending_note_off_count(&self) -> usize {
-        self.slots[..self.capacity]
-            .iter()
-            .flatten()
-            .filter(|ev| ev.kind.is_note_off())
-            .count()
+    pub const fn pending_note_off_count(&self) -> usize {
+        self.pending_note_offs
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.slots[..self.capacity].iter().all(Option::is_none)
+    pub const fn is_empty(&self) -> bool {
+        self.pending == 0
+    }
+
+    /// Copy queue state from `other`, transferring only the `other.pending`
+    /// live entries rather than the entire fixed-capacity backing array.
+    pub fn copy_from(&mut self, other: &Self) {
+        let count = other.pending;
+        if count > 0 {
+            self.entries[..count].copy_from_slice(&other.entries[..count]);
+        }
+        self.pending = count;
+        self.pending_note_offs = other.pending_note_offs;
+        self.capacity = other.capacity;
+        self.reserved_note_offs = other.reserved_note_offs;
+        self.owner_generation = other.owner_generation;
+        self.next_sequence = other.next_sequence;
     }
 
     /// Clear all queued events and advance the owner generation (Stop / Seek / hard reset).
     pub fn reset(&mut self) {
-        self.slots.fill(None);
+        self.pending = 0;
+        self.pending_note_offs = 0;
         self.owner_generation = self.owner_generation.wrapping_add(1).max(1);
         self.next_sequence = 1;
     }
@@ -332,11 +362,13 @@ impl BoundedFutureMidiQueue {
     /// `NoteOff`s so active downstream voices never stick.
     pub fn invalidate_non_terminal_events(&mut self) {
         self.owner_generation = self.owner_generation.wrapping_add(1).max(1);
-        for slot in &mut self.slots[..self.capacity] {
-            if let Some(ev) = *slot
-                && !ev.kind.is_note_off()
-            {
-                *slot = None;
+        let mut i = 0_usize;
+        while i < self.pending {
+            if self.entries[i].kind.is_note_off() {
+                i += 1;
+            } else {
+                self.pending -= 1;
+                self.entries[i] = self.entries[self.pending];
             }
         }
     }
@@ -353,33 +385,33 @@ impl BoundedFutureMidiQueue {
             return Err(NativeMidiProcessorError::InvalidEventPayload);
         }
         validate_future_horizon(due, clock)?;
-        let pending = self.pending_count();
-        if kind.is_note_off() {
-            if pending >= self.capacity {
+        let is_note_off = kind.is_note_off();
+        if is_note_off {
+            if self.pending >= self.capacity {
                 return Err(NativeMidiProcessorError::FutureQueueCapacityExceeded);
             }
         } else {
             let non_terminal_limit = self.capacity.saturating_sub(self.reserved_note_offs);
-            let non_terminal_used = pending.saturating_sub(self.pending_note_off_count());
-            if pending >= self.capacity || non_terminal_used >= non_terminal_limit {
+            let non_terminal_used = self.pending.saturating_sub(self.pending_note_offs);
+            if self.pending >= self.capacity || non_terminal_used >= non_terminal_limit {
                 return Err(NativeMidiProcessorError::FutureQueueCapacityExceeded);
             }
         }
-        let free = self.slots[..self.capacity]
-            .iter()
-            .position(Option::is_none)
-            .ok_or(NativeMidiProcessorError::FutureQueueCapacityExceeded)?;
         let sequence = self.next_sequence;
         self.next_sequence = self
             .next_sequence
             .checked_add(1)
             .ok_or(NativeMidiProcessorError::FutureQueueCapacityExceeded)?;
-        self.slots[free] = Some(ScheduledMidiEvent {
+        self.entries[self.pending] = ScheduledMidiEvent {
             due,
             owner_generation: self.owner_generation,
             sequence,
             kind,
-        });
+        };
+        self.pending += 1;
+        if is_note_off {
+            self.pending_note_offs += 1;
+        }
         Ok(())
     }
 
@@ -387,20 +419,46 @@ impl BoundedFutureMidiQueue {
     /// note is manually released or cancelled before its scheduled gate end).
     pub fn cancel_occurrence(&mut self, occurrence_id: u64) -> usize {
         let mut removed = 0_usize;
-        for slot in &mut self.slots[..self.capacity] {
-            let matches = slot.is_some_and(|ev| match ev.kind {
+        let mut i = 0_usize;
+        while i < self.pending {
+            let ev = self.entries[i];
+            let matches = match ev.kind {
                 ScheduledMidiKind::NoteOn {
                     occurrence_id: id, ..
                 }
                 | ScheduledMidiKind::NoteOff { occurrence_id: id } => id == occurrence_id,
                 ScheduledMidiKind::ControlChange { .. } => false,
-            });
+            };
             if matches {
-                *slot = None;
+                if ev.kind.is_note_off() {
+                    self.pending_note_offs = self.pending_note_offs.saturating_sub(1);
+                }
+                self.pending -= 1;
+                self.entries[i] = self.entries[self.pending];
                 removed += 1;
+            } else {
+                i += 1;
             }
         }
         removed
+    }
+
+    /// Read-only short-circuiting check for whether any queued event is due in
+    /// `[0, frame_count)`. Returns `Ok(false)` in O(1) when the queue is empty.
+    pub fn has_due_in_block(
+        &self,
+        frame_count: usize,
+        clock: Option<&dyn NativeInstrumentClock>,
+    ) -> Result<bool, NativeMidiProcessorError> {
+        if self.pending == 0 {
+            return Ok(false);
+        }
+        for ev in &self.entries[..self.pending] {
+            if resolve_future_time_in_block(ev.due, frame_count, clock)?.is_some() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Read-only count of queued events due in `[0, frame_count)`.
@@ -409,8 +467,11 @@ impl BoundedFutureMidiQueue {
         frame_count: usize,
         clock: Option<&dyn NativeInstrumentClock>,
     ) -> Result<usize, NativeMidiProcessorError> {
+        if self.pending == 0 {
+            return Ok(0);
+        }
         let mut due_count = 0_usize;
-        for ev in self.slots[..self.capacity].iter().flatten() {
+        for ev in &self.entries[..self.pending] {
             if resolve_future_time_in_block(ev.due, frame_count, clock)?.is_some() {
                 due_count += 1;
             }
@@ -427,11 +488,13 @@ impl BoundedFutureMidiQueue {
         clock: Option<&dyn NativeInstrumentClock>,
         out: &mut [DueMidiEvent],
     ) -> Result<usize, NativeMidiProcessorError> {
+        if self.pending == 0 {
+            return Ok(0);
+        }
         let mut len = 0_usize;
-        for slot in &mut self.slots[..self.capacity] {
-            let Some(ev) = *slot else {
-                continue;
-            };
+        let mut i = 0_usize;
+        while i < self.pending {
+            let ev = self.entries[i];
             if let Some(frame_offset) = resolve_future_time_in_block(ev.due, frame_count, clock)? {
                 let dst = out
                     .get_mut(len)
@@ -442,7 +505,13 @@ impl BoundedFutureMidiQueue {
                     kind: ev.kind,
                 };
                 len += 1;
-                *slot = None;
+                if ev.kind.is_note_off() {
+                    self.pending_note_offs = self.pending_note_offs.saturating_sub(1);
+                }
+                self.pending -= 1;
+                self.entries[i] = self.entries[self.pending];
+            } else {
+                i += 1;
             }
         }
         // Allocation-free insertion sort preserving exact (offset, priority, sequence) order.
@@ -665,5 +734,111 @@ mod tests {
                 "chunk size {chunk_size} must hit exact same absolute frame across tempo change"
             );
         }
+    }
+
+    #[test]
+    fn dense_copy_from_has_due_and_swap_remove_preserve_counts_and_order() {
+        let clock = TempoRampClock {
+            start_frame: 0,
+            change_frame: 100_000,
+            sample_rate: 48_000,
+            micro_bpm_1: 120_000_000,
+            micro_bpm_2: 120_000_000,
+        };
+        let mut src = BoundedFutureMidiQueue::new(6, 2).unwrap();
+        assert!(src.is_empty());
+        assert_eq!(src.pending_count(), 0);
+        assert_eq!(src.pending_note_off_count(), 0);
+        // Empty queue returns Ok(false) even without a clock.
+        assert_eq!(src.has_due_in_block(64, None), Ok(false));
+
+        src.schedule(
+            FutureMidiTime::PerformanceFrame(100),
+            ScheduledMidiKind::NoteOn {
+                occurrence_id: 10,
+                pitch: 60,
+                velocity: 90,
+            },
+            Some(&clock),
+        )
+        .unwrap();
+        src.schedule(
+            FutureMidiTime::PerformanceFrame(200),
+            ScheduledMidiKind::NoteOff { occurrence_id: 10 },
+            Some(&clock),
+        )
+        .unwrap();
+        src.schedule(
+            FutureMidiTime::PerformanceFrame(100),
+            ScheduledMidiKind::ControlChange { cc: 1, value: 64 },
+            Some(&clock),
+        )
+        .unwrap();
+        src.schedule(
+            FutureMidiTime::PerformanceFrame(150),
+            ScheduledMidiKind::NoteOff { occurrence_id: 11 },
+            Some(&clock),
+        )
+        .unwrap();
+        assert_eq!(src.pending_count(), 4);
+        assert_eq!(src.pending_note_off_count(), 2);
+        assert_eq!(src.has_due_in_block(64, Some(&clock)), Ok(false));
+        assert_eq!(src.has_due_in_block(128, Some(&clock)), Ok(true));
+        assert_eq!(
+            src.has_due_in_block(128, None),
+            Err(NativeMidiProcessorError::ClockUnavailable)
+        );
+
+        // `copy_from` clones active entries, sequence, and generation with mutation isolation.
+        let mut copy = BoundedFutureMidiQueue::default();
+        copy.copy_from(&src);
+        assert_eq!(copy.pending_count(), 4);
+        assert_eq!(copy.pending_note_off_count(), 2);
+        assert_eq!(copy.capacity(), 6);
+        assert_eq!(copy.reserved_note_offs(), 2);
+
+        // Cancelling one occurrence removes both its NoteOn and NoteOff and updates counts.
+        assert_eq!(copy.cancel_occurrence(10), 2);
+        assert_eq!(copy.pending_count(), 2);
+        assert_eq!(copy.pending_note_off_count(), 1);
+        assert_eq!(src.pending_count(), 4);
+
+        // Shrinking via `copy_from` from an empty source leaves zero live entries.
+        let empty = BoundedFutureMidiQueue::new(6, 2).unwrap();
+        copy.copy_from(&empty);
+        assert!(copy.is_empty());
+        assert_eq!(copy.pending_count(), 0);
+        assert_eq!(copy.pending_note_off_count(), 0);
+        assert_eq!(copy.has_due_in_block(512, Some(&clock)), Ok(false));
+
+        // Partial drain preserves deterministic (frame_offset, priority_rank, sequence) ordering
+        // and keeps remaining entries intact for subsequent blocks.
+        let mut due = [DueMidiEvent {
+            frame_offset: 0,
+            sequence: 0,
+            kind: ScheduledMidiKind::NoteOff { occurrence_id: 1 },
+        }; 8];
+        let n1 = src.drain_due(128, Some(&clock), &mut due).unwrap();
+        assert_eq!(n1, 2);
+        assert!(matches!(
+            due[0].kind,
+            ScheduledMidiKind::ControlChange { cc: 1, value: 64 }
+        ));
+        assert!(matches!(
+            due[1].kind,
+            ScheduledMidiKind::NoteOn {
+                occurrence_id: 10,
+                ..
+            }
+        ));
+        assert_eq!(src.pending_count(), 2);
+        assert_eq!(src.pending_note_off_count(), 2);
+
+        let n2 = src.drain_due(256, Some(&clock), &mut due).unwrap();
+        assert_eq!(n2, 2);
+        assert_eq!(due[0].frame_offset, 150);
+        assert_eq!(due[1].frame_offset, 200);
+        assert!(src.is_empty());
+        assert_eq!(src.pending_note_off_count(), 0);
     }
 }
