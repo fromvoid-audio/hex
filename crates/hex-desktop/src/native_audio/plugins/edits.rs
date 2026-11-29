@@ -527,6 +527,7 @@ impl Plugins {
         });
         let mut changed_state = false;
         let mut reintroduced = false;
+        let mut upstream_topology_changed = false;
         let mut matched_predecessor = false;
         if input.preparing_edit()
             && let Some(desired) = desired.filter(|source| {
@@ -534,6 +535,8 @@ impl Plugins {
             })
         {
             let previous = desired.effect_preparation();
+            upstream_topology_changed = input.hosted_track_effect_reorder().is_none()
+                && input.upstream_chain_topology_changed(&previous, destination, device);
             let retimed_effect = !destination.is_instrument()
                 && control
                     .status
@@ -562,7 +565,8 @@ impl Plugins {
                 Ok(())
             })?;
         }
-        let unchanged_in_predecessor = matched_predecessor && !changed_state && !reintroduced;
+        let unchanged_in_predecessor =
+            matched_predecessor && !changed_state && !reintroduced && !upstream_topology_changed;
         // The latest accepted preparation for an equal state is the current
         // device's source; older matching instances can still own old tails.
         let reload_this = input.reload_plugin_device() == Some(device);
@@ -625,12 +629,18 @@ impl Plugins {
                         gesture.is_live_override_commit(input.context(), device, source.binding)
                     }),
                 );
-            if (reintroduced || (changed_state && !retain_source))
-                && source.operation.edit_context() != Some(input.context())
-            {
+            if skips_predecessor_edit_source(
+                reintroduced,
+                upstream_topology_changed,
+                changed_state,
+                retain_source,
+                source.operation.edit_context() == Some(input.context()),
+            ) {
                 // A historical matching payload does not free its physical
-                // endpoint from the actual outgoing tail. Prepare this edit's
-                // own source instead of introducing a current/tail alias.
+                // endpoint from the actual outgoing tail, and an upstream
+                // chain topology change shifts this effect's input clock so a
+                // confirmed cut requires a fresh worker rather than reusing
+                // the predecessor's still-running binding.
                 continue;
             }
             // A fenced stopped restore, non-edit compile, or unchanged
@@ -1302,6 +1312,21 @@ pub(super) const fn allows_approved_captured_state_reuse(
         || (unchanged_in_predecessor && source_accepted)
 }
 
+/// Whether `matching_edit_source` must skip a predecessor worker binding and
+/// prepare a fresh worker for this edit context instead. Sources already
+/// prepared for the current edit context are always reused (for example on a
+/// confirmed device-insert retry).
+pub(super) const fn skips_predecessor_edit_source(
+    reintroduced: bool,
+    upstream_topology_changed: bool,
+    changed_state: bool,
+    retain_source: bool,
+    is_current_edit_context: bool,
+) -> bool {
+    (reintroduced || upstream_topology_changed || (changed_state && !retain_source))
+        && !is_current_edit_context
+}
+
 /// Sequenced parameter continuations reuse the existing worker for effects and
 /// for stopped, enabled, unlaned instruments whose idle-flushed capture already
 /// matches the live worker state.
@@ -1427,5 +1452,33 @@ mod tests {
         assert!(!retains_instrument_worker(true, false, false, false));
         // Effects never use instrument retention.
         assert!(!retains_instrument_worker(false, true, true, true));
+    }
+
+    #[test]
+    fn skips_predecessor_edit_source_forces_fresh_worker_on_upstream_topology_change_only() {
+        // Removing or inserting an upstream device forces a fresh worker instead of
+        // reusing the predecessor's binding on a shifted input clock.
+        assert!(skips_predecessor_edit_source(
+            false, true, false, false, false
+        ));
+        // Once the fresh worker is prepared for this edit context, a confirmed
+        // retry reuses that exact worker rather than spawning a duplicate.
+        assert!(!skips_predecessor_edit_source(
+            false, true, false, false, true
+        ));
+        // Trailing, bypass-only, or unrelated edits keep the predecessor worker.
+        assert!(!skips_predecessor_edit_source(
+            false, false, false, false, false
+        ));
+        // Reintroduced and non-retained state changes still skip predecessors.
+        assert!(skips_predecessor_edit_source(
+            true, false, false, false, false
+        ));
+        assert!(skips_predecessor_edit_source(
+            false, false, true, false, false
+        ));
+        assert!(!skips_predecessor_edit_source(
+            false, false, true, true, false
+        ));
     }
 }

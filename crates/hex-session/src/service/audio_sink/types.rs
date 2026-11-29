@@ -469,6 +469,85 @@ impl<'a> ResidentEffectPreparation<'a> {
             && current.eq(authored_plugin_lanes(previous.project, device))
     }
 
+    /// Whether the ordered device topology upstream of this surviving effect
+    /// changed relative to `previous`. Removing, inserting, replacing, or
+    /// reordering a preceding device shifts a surviving foreign processor's
+    /// input clock, so live host preparation must allocate a fresh worker at
+    /// the confirmed cut rather than reusing the predecessor's binding.
+    pub fn upstream_chain_topology_changed(
+        &self,
+        previous: &Self,
+        destination: PluginEffectDestination,
+        device: u64,
+    ) -> bool {
+        match destination {
+            PluginEffectDestination::Instrument(_)
+            | PluginEffectDestination::ReplaceInstrument { .. }
+            | PluginEffectDestination::NewTrack { .. } => false,
+            PluginEffectDestination::Track(track_id)
+            | PluginEffectDestination::ReplaceTrackEffect {
+                track: track_id, ..
+            } => {
+                let (Some(current), Some(old)) = (
+                    self.project.track(track_id),
+                    previous.project.track(track_id),
+                ) else {
+                    return false;
+                };
+                let (Some(current_prefix), Some(old_prefix)) = (
+                    upstream_effect_ids(current.devices(), device),
+                    upstream_effect_ids(old.devices(), device),
+                ) else {
+                    return false;
+                };
+                let current_instrument = current
+                    .instrument()
+                    .filter(|_| current.receives_source_audio())
+                    .map(hex_project::Device::id);
+                let old_instrument = old
+                    .instrument()
+                    .filter(|_| old.receives_source_audio())
+                    .map(hex_project::Device::id);
+                current_instrument != old_instrument || current_prefix.ne(old_prefix)
+            }
+            PluginEffectDestination::Return(return_id)
+            | PluginEffectDestination::ReplaceReturnEffect {
+                return_track: return_id,
+                ..
+            } => {
+                let (Some(current), Some(old)) = (
+                    self.project
+                        .return_tracks()
+                        .iter()
+                        .find(|bus| bus.id() == return_id),
+                    previous
+                        .project
+                        .return_tracks()
+                        .iter()
+                        .find(|bus| bus.id() == return_id),
+                ) else {
+                    return false;
+                };
+                let (Some(current_prefix), Some(old_prefix)) = (
+                    upstream_effect_ids(current.devices(), device),
+                    upstream_effect_ids(old.devices(), device),
+                ) else {
+                    return false;
+                };
+                current_prefix.ne(old_prefix)
+            }
+            PluginEffectDestination::Main | PluginEffectDestination::ReplaceMainEffect { .. } => {
+                let (Some(current_prefix), Some(old_prefix)) = (
+                    upstream_effect_ids(self.project.main_devices(), device),
+                    upstream_effect_ids(previous.project.main_devices(), device),
+                ) else {
+                    return false;
+                };
+                current_prefix.ne(old_prefix)
+            }
+        }
+    }
+
     pub fn visit_plugin_devices(
         &self,
         mut visit: impl FnMut(PluginEffectDestination, u64, &'a NativeDeviceState) -> Result<(), String>,
@@ -478,6 +557,16 @@ impl<'a> ResidentEffectPreparation<'a> {
         }
         Ok(())
     }
+}
+
+fn upstream_effect_ids(
+    devices: &[hex_project::Device],
+    device: u64,
+) -> Option<impl Iterator<Item = hex_project::DeviceId> + '_> {
+    let position = devices
+        .iter()
+        .position(|candidate| candidate.id().value() == device)?;
+    Some(devices[..position].iter().map(hex_project::Device::id))
 }
 
 /// One private native bounce owner. It supplies exact compile facts before
