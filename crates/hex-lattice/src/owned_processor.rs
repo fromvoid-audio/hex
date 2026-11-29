@@ -111,23 +111,30 @@ pub trait OwnedProcessorRuntime: Any + Send {
         automation: &dyn crate::NativeParameterAutomation,
         resources: &dyn crate::DeviceResources,
     ) -> Result<(), DeviceContractError> {
-        for (offset, frame) in frames.iter_mut().enumerate() {
-            let dry = *frame;
-            let shifted = clock.map(|clock| crate::OffsetClock { clock, offset });
-            let values = crate::OffsetAutomation {
-                values: automation,
-                offset,
-            };
-            let result = self.process_block_with_automation(
-                std::slice::from_mut(frame),
-                shifted
-                    .as_ref()
-                    .map(|clock| clock as &dyn NativeInstrumentClock),
-                &values,
-                resources,
-            );
-            *frame = dry;
-            result?;
+        const CHUNK_FRAMES: usize = 256;
+        let mut scratch = [[0.0_f32; 2]; CHUNK_FRAMES];
+        let mut offset = 0_usize;
+        for chunk in frames.chunks(CHUNK_FRAMES) {
+            let buf = &mut scratch[..chunk.len()];
+            buf.copy_from_slice(chunk);
+            if offset == 0 {
+                self.process_block_with_automation(buf, clock, automation, resources)?;
+            } else {
+                let shifted = clock.map(|clock| crate::OffsetClock { clock, offset });
+                let values = crate::OffsetAutomation {
+                    values: automation,
+                    offset,
+                };
+                self.process_block_with_automation(
+                    buf,
+                    shifted
+                        .as_ref()
+                        .map(|clock| clock as &dyn NativeInstrumentClock),
+                    &values,
+                    resources,
+                )?;
+            }
+            offset += chunk.len();
         }
         Ok(())
     }
@@ -154,17 +161,25 @@ pub trait OwnedProcessorRuntime: Any + Send {
         clock: Option<&dyn NativeInstrumentClock>,
         _resources: &dyn crate::DeviceResources,
     ) {
-        for (offset, frame) in frames.iter_mut().enumerate() {
-            let dry = *frame;
-            let shifted = clock.map(|clock| crate::OffsetClock { clock, offset });
-            self.process_block_with_clock(
-                std::slice::from_mut(frame),
-                shifted
-                    .as_ref()
-                    .map(|clock| clock as &dyn NativeInstrumentClock),
-                _resources,
-            );
-            *frame = dry;
+        const CHUNK_FRAMES: usize = 256;
+        let mut scratch = [[0.0_f32; 2]; CHUNK_FRAMES];
+        let mut offset = 0_usize;
+        for chunk in frames.chunks(CHUNK_FRAMES) {
+            let buf = &mut scratch[..chunk.len()];
+            buf.copy_from_slice(chunk);
+            if offset == 0 {
+                self.process_block_with_clock(buf, clock, _resources);
+            } else {
+                let shifted = clock.map(|clock| crate::OffsetClock { clock, offset });
+                self.process_block_with_clock(
+                    buf,
+                    shifted
+                        .as_ref()
+                        .map(|clock| clock as &dyn NativeInstrumentClock),
+                    _resources,
+                );
+            }
+            offset += chunk.len();
         }
     }
     fn commit_block(&mut self);

@@ -306,23 +306,30 @@ pub trait NativeProcessorRuntime: StdAny + Send {
         automation: &dyn NativeParameterAutomation,
         resources: &dyn DeviceResources,
     ) -> Result<(), DeviceContractError> {
-        for (offset, frame) in frames.iter_mut().enumerate() {
-            let dry = *frame;
-            let shifted = clock.map(|clock| OffsetClock { clock, offset });
-            let values = OffsetAutomation {
-                values: automation,
-                offset,
-            };
-            let result = self.process_block_with_automation(
-                std::slice::from_mut(frame),
-                shifted
-                    .as_ref()
-                    .map(|clock| clock as &dyn NativeInstrumentClock),
-                &values,
-                resources,
-            );
-            *frame = dry;
-            result?;
+        const CHUNK_FRAMES: usize = 256;
+        let mut scratch = [[0.0_f32; 2]; CHUNK_FRAMES];
+        let mut offset = 0_usize;
+        for chunk in frames.chunks(CHUNK_FRAMES) {
+            let buf = &mut scratch[..chunk.len()];
+            buf.copy_from_slice(chunk);
+            if offset == 0 {
+                self.process_block_with_automation(buf, clock, automation, resources)?;
+            } else {
+                let shifted = clock.map(|clock| OffsetClock { clock, offset });
+                let values = OffsetAutomation {
+                    values: automation,
+                    offset,
+                };
+                self.process_block_with_automation(
+                    buf,
+                    shifted
+                        .as_ref()
+                        .map(|clock| clock as &dyn NativeInstrumentClock),
+                    &values,
+                    resources,
+                )?;
+            }
+            offset += chunk.len();
         }
         Ok(())
     }
@@ -348,10 +355,12 @@ pub trait NativeProcessorRuntime: StdAny + Send {
         frames: &mut [StereoFrame],
         _resources: &dyn crate::DeviceResources,
     ) {
-        for frame in frames {
-            let input = *frame;
-            self.process_block(std::slice::from_mut(frame), _resources);
-            *frame = input;
+        const CHUNK_FRAMES: usize = 256;
+        let mut scratch = [[0.0_f32; 2]; CHUNK_FRAMES];
+        for chunk in frames.chunks(CHUNK_FRAMES) {
+            let buf = &mut scratch[..chunk.len()];
+            buf.copy_from_slice(chunk);
+            self.process_block(buf, _resources);
         }
     }
     /// Clock-aware counterpart preserving the existing specialized bypass
@@ -642,5 +651,201 @@ mod tests {
             definition: None,
         };
         assert_eq!(instance.algorithmic_latency_frames(), Some(0));
+    }
+
+    #[test]
+    fn default_bypass_chunks_256_frames_preserves_dry_and_shifts_multi_chunk_offsets() {
+        use crate::{
+            EMPTY_DEVICE_RESOURCES, NativeInstrumentClock, NativeParameterAutomation,
+            OwnedProcessorRuntime,
+        };
+        use hex_lattice_contract::{ParameterId, ParameterValue};
+        use std::any::Any;
+
+        struct LinearClock;
+        impl NativeInstrumentClock for LinearClock {
+            fn beat_at_offset(&self, offset: usize) -> Option<u64> {
+                Some(1000 + offset as u64)
+            }
+            fn tempo_micro_bpm_at_offset(&self, _offset: usize) -> Option<u32> {
+                Some(120_000_000)
+            }
+        }
+
+        struct LinearAuto([ParameterId; 1]);
+        impl NativeParameterAutomation for LinearAuto {
+            fn parameter_ids(&self) -> &[ParameterId] {
+                &self.0
+            }
+            fn value_at(&self, id: ParameterId, offset: usize) -> Option<ParameterValue> {
+                (id == self.0[0]).then_some(ParameterValue::Float(offset as f32))
+            }
+        }
+
+        #[derive(Default)]
+        struct Probe {
+            chunk_lens: Vec<usize>,
+            observed_beats: Vec<u64>,
+            observed_values: Vec<f32>,
+            observed_sum: f64,
+        }
+        impl NativeProcessorRuntime for Probe {
+            fn supports_parameter_automation(&self, _p: ParameterId) -> bool {
+                true
+            }
+            fn process_block_with_automation(
+                &mut self,
+                frames: &mut [StereoFrame],
+                clock: Option<&dyn NativeInstrumentClock>,
+                automation: &dyn NativeParameterAutomation,
+                _resources: &dyn crate::DeviceResources,
+            ) -> Result<(), DeviceContractError> {
+                self.chunk_lens.push(frames.len());
+                let pid = ParameterId::from_static(1);
+                for (i, frame) in frames.iter_mut().enumerate() {
+                    if let Some(c) = clock {
+                        self.observed_beats.push(c.beat_at_offset(i).unwrap());
+                    }
+                    if let Some(ParameterValue::Float(v)) = automation.value_at(pid, i) {
+                        self.observed_values.push(v);
+                    }
+                    self.observed_sum += f64::from(frame[0]);
+                    *frame = [999.0, -999.0];
+                }
+                Ok(())
+            }
+            fn process_block(
+                &mut self,
+                frames: &mut [StereoFrame],
+                _resources: &dyn crate::DeviceResources,
+            ) {
+                self.chunk_lens.push(frames.len());
+                for frame in frames.iter_mut() {
+                    self.observed_sum += f64::from(frame[0]);
+                    *frame = [999.0, -999.0];
+                }
+            }
+            fn reset(&mut self) {}
+            fn can_copy_history_from(&self, _: &dyn NativeProcessorRuntime) -> bool {
+                false
+            }
+            fn copy_history_from(&mut self, _: &dyn NativeProcessorRuntime) {}
+            fn as_any(&self) -> &dyn Any {
+                self
+            }
+        }
+        impl OwnedProcessorRuntime for Probe {
+            fn supports_parameter_automation(&self, _p: ParameterId) -> bool {
+                true
+            }
+            fn process_block_with_automation(
+                &mut self,
+                frames: &mut [StereoFrame],
+                clock: Option<&dyn NativeInstrumentClock>,
+                automation: &dyn NativeParameterAutomation,
+                resources: &dyn crate::DeviceResources,
+            ) -> Result<(), DeviceContractError> {
+                NativeProcessorRuntime::process_block_with_automation(
+                    self, frames, clock, automation, resources,
+                )
+            }
+            fn fixed_storage_pair_bytes(&self) -> Option<usize> {
+                Some(0)
+            }
+            fn begin_block(&mut self) {}
+            fn process_block(
+                &mut self,
+                frames: &mut [StereoFrame],
+                resources: &dyn crate::DeviceResources,
+            ) {
+                NativeProcessorRuntime::process_block(self, frames, resources);
+            }
+            fn process_block_with_clock(
+                &mut self,
+                frames: &mut [StereoFrame],
+                clock: Option<&dyn NativeInstrumentClock>,
+                _resources: &dyn crate::DeviceResources,
+            ) {
+                self.chunk_lens.push(frames.len());
+                for (i, frame) in frames.iter_mut().enumerate() {
+                    if let Some(c) = clock {
+                        self.observed_beats.push(c.beat_at_offset(i).unwrap());
+                    }
+                    self.observed_sum += f64::from(frame[0]);
+                    *frame = [999.0, -999.0];
+                }
+            }
+            fn commit_block(&mut self) {}
+            fn rollback_block(&mut self) {}
+            fn reset(&mut self) {}
+            fn committed_is_quiescent(&self) -> bool {
+                true
+            }
+            fn speculative_is_quiescent(&self) -> bool {
+                true
+            }
+            fn as_any(&self) -> &dyn Any {
+                self
+            }
+        }
+
+        let source: Vec<StereoFrame> = (0..300).map(|i| [i as f32, -(i as f32)]).collect();
+        let expected_sum: f64 = (0..300).map(|i| i as f64).sum();
+        let expected_beats: Vec<u64> = (0..300).map(|i| 1000 + i as u64).collect();
+        let expected_values: Vec<f32> = (0..300).map(|i| i as f32).collect();
+        let auto = LinearAuto([ParameterId::from_static(1)]);
+
+        // 1. NativeProcessorRuntime::process_bypassed_block
+        let mut p1 = Probe::default();
+        let mut buf = source.clone();
+        NativeProcessorRuntime::process_bypassed_block(&mut p1, &mut buf, &EMPTY_DEVICE_RESOURCES);
+        assert_eq!(buf, source);
+        assert_eq!(p1.chunk_lens, vec![256, 44]);
+        assert_eq!(p1.observed_sum, expected_sum);
+
+        // 2. NativeProcessorRuntime::process_bypassed_block_with_automation
+        let mut p2 = Probe::default();
+        let mut buf = source.clone();
+        NativeProcessorRuntime::process_bypassed_block_with_automation(
+            &mut p2,
+            &mut buf,
+            Some(&LinearClock),
+            &auto,
+            &EMPTY_DEVICE_RESOURCES,
+        )
+        .unwrap();
+        assert_eq!(buf, source);
+        assert_eq!(p2.chunk_lens, vec![256, 44]);
+        assert_eq!(p2.observed_beats, expected_beats);
+        assert_eq!(p2.observed_values, expected_values);
+
+        // 3. OwnedProcessorRuntime::process_bypassed_block_with_clock
+        let mut p3 = Probe::default();
+        let mut buf = source.clone();
+        OwnedProcessorRuntime::process_bypassed_block_with_clock(
+            &mut p3,
+            &mut buf,
+            Some(&LinearClock),
+            &EMPTY_DEVICE_RESOURCES,
+        );
+        assert_eq!(buf, source);
+        assert_eq!(p3.chunk_lens, vec![256, 44]);
+        assert_eq!(p3.observed_beats, expected_beats);
+
+        // 4. OwnedProcessorRuntime::process_bypassed_block_with_automation
+        let mut p4 = Probe::default();
+        let mut buf = source.clone();
+        OwnedProcessorRuntime::process_bypassed_block_with_automation(
+            &mut p4,
+            &mut buf,
+            Some(&LinearClock),
+            &auto,
+            &EMPTY_DEVICE_RESOURCES,
+        )
+        .unwrap();
+        assert_eq!(buf, source);
+        assert_eq!(p4.chunk_lens, vec![256, 44]);
+        assert_eq!(p4.observed_beats, expected_beats);
+        assert_eq!(p4.observed_values, expected_values);
     }
 }
