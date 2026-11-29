@@ -55,20 +55,43 @@ impl DeviceResourcePcm<'_> {
 #[inline]
 fn all_finite_f32(samples: &[f32]) -> bool {
     const EXP_MASK: u32 = 0x7F80_0000;
-    let mut chunks = samples.chunks_exact(32);
+    const EXP_LSB: u32 = 0x0080_0000;
+    const SIGN_BIT: u32 = 0x8000_0000;
+    // For any IEEE-754 f32 bit pattern `b`, `(b & EXP_MASK).wrapping_add(EXP_LSB)`
+    // sets bit 31 (`SIGN_BIT`) iff all 8 exponent bits are 1 (NaN or ±Inf).
+    // Accumulating across 16 independent lanes (4×128-bit SIMD vectors) keeps
+    // the inner loop branchless, comparison-free, and immune to FTZ/DAZ.
+    let mut chunks = samples.chunks_exact(512);
     for chunk in &mut chunks {
-        let mut lanes = [0_u32; 4];
-        for quad in chunk.chunks_exact(4) {
-            lanes[0] |= u32::from((quad[0].to_bits() & EXP_MASK) == EXP_MASK);
-            lanes[1] |= u32::from((quad[1].to_bits() & EXP_MASK) == EXP_MASK);
-            lanes[2] |= u32::from((quad[2].to_bits() & EXP_MASK) == EXP_MASK);
-            lanes[3] |= u32::from((quad[3].to_bits() & EXP_MASK) == EXP_MASK);
+        let mut acc = [0_u32; 16];
+        for stripe in chunk.chunks_exact(16) {
+            for (dst, &sample) in acc.iter_mut().zip(stripe) {
+                *dst |= (sample.to_bits() & EXP_MASK).wrapping_add(EXP_LSB);
+            }
         }
-        if (lanes[0] | lanes[1] | lanes[2] | lanes[3]) != 0 {
+        let mut combined = 0_u32;
+        for lane in acc {
+            combined |= lane;
+        }
+        if (combined & SIGN_BIT) != 0 {
             return false;
         }
     }
-    chunks.remainder().iter().all(|sample| sample.is_finite())
+    let mut rem_chunks = chunks.remainder().chunks_exact(16);
+    let mut rem_acc = [0_u32; 16];
+    for stripe in &mut rem_chunks {
+        for (dst, &sample) in rem_acc.iter_mut().zip(stripe) {
+            *dst |= (sample.to_bits() & EXP_MASK).wrapping_add(EXP_LSB);
+        }
+    }
+    let mut combined = 0_u32;
+    for lane in rem_acc {
+        combined |= lane;
+    }
+    for &sample in rem_chunks.remainder() {
+        combined |= (sample.to_bits() & EXP_MASK).wrapping_add(EXP_LSB);
+    }
+    (combined & SIGN_BIT) == 0
 }
 /// Immutable original-rate samples borrowed only while the corresponding host root lives.
 #[derive(Clone, Copy, Debug)]
@@ -210,5 +233,32 @@ mod tests {
         }
         assert!(DeviceResourcePcm::Mono(&[]).finite());
         assert!(DeviceResourcePcm::Stereo(&[]).finite());
+    }
+
+    #[test]
+    fn all_finite_f32_matches_is_finite_for_all_256_exponents_and_wide_chunk_boundaries() {
+        let mantissas = [0_u32, 1, 0x0040_0000, 0x007F_FFFF];
+        for sign in [0_u32, 0x8000_0000] {
+            for exp in 0_u32..=255 {
+                for mantissa in mantissas {
+                    let bits = sign | (exp << 23) | mantissa;
+                    let value = f32::from_bits(bits);
+                    assert_eq!(
+                        all_finite_f32(&[value]),
+                        value.is_finite(),
+                        "mismatch for bits 0x{bits:08x}"
+                    );
+                }
+            }
+        }
+        let mut wide = vec![0.125_f32; 1057];
+        assert!(all_finite_f32(&wide));
+        for pos in [0, 15, 16, 511, 512, 513, 1023, 1024, 1039, 1040, 1056] {
+            wide[pos] = f32::NAN;
+            assert!(!all_finite_f32(&wide), "failed to reject NaN at {pos}");
+            wide[pos] = f32::NEG_INFINITY;
+            assert!(!all_finite_f32(&wide), "failed to reject -Inf at {pos}");
+            wide[pos] = 0.125_f32;
+        }
     }
 }
