@@ -769,7 +769,7 @@ pub(in crate::editor) fn render_track(
             .is_ok()
     });
     let mut local_index = 0;
-    let mut source_housing: Option<Div> = None;
+    let mut source_housing: Option<Vec<gpui::AnyElement>> = None;
     for (physical_index, node) in nodes.into_iter().enumerate() {
         if proposed == Some(physical_index) {
             if let Some(group) = source_housing.take() {
@@ -858,8 +858,9 @@ pub(in crate::editor) fn render_track(
                 chain_window::spacer(device.id(), width)
             };
             let card = card.mr(px(DEVICE_CHAIN_PADDING));
-            if let Some(group) = source_housing.take() {
-                source_housing = Some(group.child(card));
+            if let Some(mut group) = source_housing.take() {
+                group.push(card.into_any_element());
+                source_housing = Some(group);
             } else {
                 chain = chain.child(card);
             }
@@ -877,7 +878,7 @@ pub(in crate::editor) fn render_track(
             let card = chain_window::spacer(device.id(), device_card_width(view, class, device))
                 .mr(px(DEVICE_CHAIN_PADDING));
             if class == NativeDeviceClass::Instrument && track.source_id().is_some() {
-                source_housing = Some(source_housing_element().child(card));
+                source_housing = Some(vec![card.into_any_element()]);
             } else {
                 chain = chain.child(card);
             }
@@ -930,7 +931,7 @@ pub(in crate::editor) fn render_track(
             card = card.child(line);
         }
         if class == NativeDeviceClass::Instrument && track.source_id().is_some() {
-            source_housing = Some(source_housing_element().child(card));
+            source_housing = Some(vec![card.into_any_element()]);
         } else {
             chain = chain.child(card);
         }
@@ -1040,16 +1041,27 @@ pub(in crate::editor) fn source_housing_element() -> Div {
         .flex_shrink_0()
 }
 
-pub(in crate::editor) fn finish_source_housing(group: Div) -> Div {
-    // The outline is an overlay so it does not change card offsets used by
-    // chain-window virtualization, scrolling, focus or drag geometry.
-    group.child(
-        div()
-            .absolute()
-            .inset_0()
-            .border_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border))),
-    )
+pub(in crate::editor) fn finish_source_housing(cards: Vec<gpui::AnyElement>) -> Div {
+    // Only draw a grouping outline when the source actually contains multiple
+    // cards, and paint it behind the cards (before card children) with matching
+    // corner radius so it never clips a card's selection border or wraps a
+    // lone instrument's meter strip.
+    let mut group = source_housing_element();
+    if cards.len() > 1 {
+        group = group.child(
+            div()
+                .debug_selector(|| "source-chain-housing-outline".into())
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left_0()
+                .right(px(DEVICE_CHAIN_PADDING))
+                .rounded(px(hex_widgets::DEVICE_CORNER_RADIUS))
+                .border_1()
+                .border_color(rgb(theme::color(theme::PaletteRole::Border))),
+        );
+    }
+    group.children(cards)
 }
 
 pub(in crate::editor) fn source_summary_card(

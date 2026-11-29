@@ -1283,3 +1283,69 @@ fn shared_source_channel_selector_keeps_linked_identity_and_history(cx: &mut Tes
         assert!(view.error.is_some());
     });
 }
+
+#[gpui::test]
+fn single_instrument_omits_housing_outline_while_multi_card_source_paints_outline_inset(
+    cx: &mut TestAppContext,
+) {
+    let (service, state, track, _, _, _) = actor_utility_fixture();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1440.0), px(700.0)));
+    visual.run_until_parked();
+
+    // Lone instrument on a track keeps its source-chain-housing container for
+    // layout invariants, without painting an outline overlay over its border.
+    assert!(visual.debug_bounds("source-chain-housing").is_some());
+    assert!(
+        visual
+            .debug_bounds("source-chain-housing-outline")
+            .is_none(),
+        "lone instrument must not paint a decorative housing outline over its border"
+    );
+
+    // Adding a post-instrument source effect turns the housing into a
+    // multi-card group with its rounded outline inset from trailing chain padding.
+    let effect = hex_engine::default_native_device_state(
+        hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+    )
+    .unwrap();
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Edit(Command::CreateNativeSource {
+            name: "grouped".into(),
+            devices: vec![hex_project::default_instrument_state().unwrap(), effect],
+            instrument_index: 0,
+        })));
+    });
+    pump_until(&editor, &mut visual, |view| !view.edit_pending());
+    let source = editor.read_with(&visual, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .native_sources()
+            .iter()
+            .find(|s| s.name() == "grouped")
+            .unwrap()
+            .id()
+    });
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Edit(Command::BindTrackSource {
+            track,
+            source: Some(source),
+        })));
+    });
+    pump_until(&editor, &mut visual, |view| !view.edit_pending());
+    visual.run_until_parked();
+
+    let housing = visual
+        .debug_bounds("source-chain-housing")
+        .expect("grouped source housing");
+    let outline = visual
+        .debug_bounds("source-chain-housing-outline")
+        .expect("grouped source housing outline");
+    assert_eq!(outline.left(), housing.left());
+    assert_eq!(outline.top(), housing.top());
+    assert_eq!(outline.bottom(), housing.bottom());
+    assert!((housing.right() - outline.right() - px(DEVICE_CHAIN_PADDING)).abs() < px(0.1));
+}
