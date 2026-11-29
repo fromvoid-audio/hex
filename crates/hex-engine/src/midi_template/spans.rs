@@ -1384,30 +1384,39 @@ impl PreparedMidiInstrumentTemplate {
         buffer: &MidiSpanBuffer,
         gains: Option<&[f64; MIDI_TEMPLATE_QUERY_FRAMES as usize]>,
     ) -> Result<(), MidiTemplateError> {
-        if mix.muted() {
+        if mix.muted() || output.is_empty() {
             return Ok(());
         }
+        let end_frame = start_frame + output.len() as u64;
+        let direct_gains = mix.direct_channel_gains();
 
-        for (frame_offset, output_frame) in output.iter_mut().enumerate() {
-            let frame = start_frame + frame_offset as u64;
-            let gain = gains.map_or(1.0, |gains| gains[frame_offset]);
-            for span in buffer.spans() {
-                if frame >= span.start_frame && frame < span.end_frame {
-                    let Some(voice) = span.voice else { continue };
-                    let contribution = voice
-                        .sample_at(
-                            &self.shared_contexts,
-                            &[],
-                            context.continuations,
-                            frame,
-                            frame - span.start_frame,
-                            span.gate_end_frame - span.start_frame,
-                        )
-                        .map_err(|_| {
-                            MidiTemplateError::InvalidSource(
-                                "analytic continuation sample was refused",
-                            )
-                        })?;
+        // Span-outer, frame-inner preserves the exact per-frame span addition
+        // order (0-ULP bit-exact) while borrowing each 352-byte `PreparedMidiNote`
+        // and hoisting context resolution, range clipping, and gain checks.
+        for span in buffer.spans() {
+            let s = span.start_frame.max(start_frame);
+            let e = span.end_frame.min(end_frame);
+            if s >= e {
+                continue;
+            }
+            let Some(voice) = &span.voice else { continue };
+            let resolved = voice
+                .resolve(&self.shared_contexts, &[], context.continuations)
+                .map_err(|_| {
+                    MidiTemplateError::InvalidSource("analytic continuation sample was refused")
+                })?;
+            let offset = (s - start_frame) as usize;
+            let len = (e - s) as usize;
+            let dst = &mut output[offset..offset + len];
+            let gate = span.gate_end_frame - span.start_frame;
+            let mut age = s - span.start_frame;
+            if let Some(gains) = gains {
+                let gain_slice = &gains[offset..offset + len];
+                let mut frame_num = s;
+                for (output_frame, &gain) in dst.iter_mut().zip(gain_slice) {
+                    let contribution = resolved.sample_at(frame_num, age, gate).map_err(|_| {
+                        MidiTemplateError::InvalidSource("analytic continuation sample was refused")
+                    })?;
                     let contribution = if gain == 1.0 {
                         contribution
                     } else {
@@ -1417,6 +1426,69 @@ impl PreparedMidiInstrumentTemplate {
                         ]
                     };
                     mix.add_frame(output_frame, contribution);
+                    frame_num += 1;
+                    age += 1;
+                }
+            } else {
+                match resolved {
+                    crate::midi_note_bank::ResolvedMidiNote::Inline(note) => {
+                        if let Some([gl, gr]) = direct_gains {
+                            for output_frame in dst.iter_mut() {
+                                let contribution =
+                                    note.sample(age, gate, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+                                output_frame[0] += contribution[0] * gl;
+                                output_frame[1] += contribution[1] * gr;
+                                age += 1;
+                            }
+                        } else {
+                            for output_frame in dst.iter_mut() {
+                                let contribution =
+                                    note.sample(age, gate, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+                                mix.add_frame(output_frame, contribution);
+                                age += 1;
+                            }
+                        }
+                    }
+                    crate::midi_note_bank::ResolvedMidiNote::SharedStatic { context, note } => {
+                        if let Some([gl, gr]) = direct_gains {
+                            for output_frame in dst.iter_mut() {
+                                let contribution = context.sample(
+                                    note,
+                                    age,
+                                    gate,
+                                    &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                                );
+                                output_frame[0] += contribution[0] * gl;
+                                output_frame[1] += contribution[1] * gr;
+                                age += 1;
+                            }
+                        } else {
+                            for output_frame in dst.iter_mut() {
+                                let contribution = context.sample(
+                                    note,
+                                    age,
+                                    gate,
+                                    &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                                );
+                                mix.add_frame(output_frame, contribution);
+                                age += 1;
+                            }
+                        }
+                    }
+                    crate::midi_note_bank::ResolvedMidiNote::SharedTransition { .. } => {
+                        let mut frame_num = s;
+                        for output_frame in dst.iter_mut() {
+                            let contribution =
+                                resolved.sample_at(frame_num, age, gate).map_err(|_| {
+                                    MidiTemplateError::InvalidSource(
+                                        "analytic continuation sample was refused",
+                                    )
+                                })?;
+                            mix.add_frame(output_frame, contribution);
+                            frame_num += 1;
+                            age += 1;
+                        }
+                    }
                 }
             }
         }

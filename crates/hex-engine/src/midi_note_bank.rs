@@ -152,23 +152,29 @@ impl PreparedMidiNote {
             _ => Ok(self),
         }
     }
+}
 
-    pub(crate) fn sample(
-        &self,
-        contexts: &SharedAnalyticContextTable,
-        retained: &[Option<Arc<SharedContextOwner>>],
-        age_frames: u64,
-        gate_frames: u64,
-    ) -> Option<Frame> {
-        self.sample_at(contexts, retained, &[], 0, age_frames, gate_frames)
-            .ok()
-    }
+/// Span-hoisted resolution of a [`PreparedMidiNote`] for a single render span.
+/// Resolves shared-context ownership and continuation providers once per span
+/// rather than per sample.
+pub(crate) enum ResolvedMidiNote<'a> {
+    Inline(&'a PreparedAnalyticNote),
+    SharedStatic {
+        context: &'a dyn hex_lattice::PreparedSharedAnalyticContext,
+        note: &'a PreparedSharedAnalyticNote,
+    },
+    SharedTransition {
+        provider: &'a dyn hex_lattice::PreparedAnalyticContinuation,
+        target: hex_lattice::AnalyticContinuationId,
+        transition: hex_lattice::AnalyticContinuation,
+        note: &'a PreparedSharedAnalyticNote,
+    },
+}
 
+impl ResolvedMidiNote<'_> {
+    #[inline]
     pub(crate) fn sample_at(
         &self,
-        contexts: &SharedAnalyticContextTable,
-        retained: &[Option<Arc<SharedContextOwner>>],
-        transitions: &[Option<hex_lattice::AnalyticContinuation>],
         performance_frame: u64,
         age_frames: u64,
         gate_frames: u64,
@@ -179,6 +185,46 @@ impl PreparedMidiNote {
                 gate_frames,
                 &hex_lattice::EMPTY_DEVICE_RESOURCES,
             )),
+            Self::SharedStatic { context, note } => Ok(context.sample(
+                note,
+                age_frames,
+                gate_frames,
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            )),
+            Self::SharedTransition {
+                provider,
+                target,
+                transition,
+                note,
+            } => {
+                let parameters = provider
+                    .parameters_at(*target, transition, performance_frame)
+                    .map_err(|_| Invalid("shared analytic continuation parameters were refused"))?;
+                provider
+                    .sample_with_parameters(
+                        *target,
+                        &parameters,
+                        note,
+                        age_frames,
+                        gate_frames,
+                        &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                    )
+                    .map_err(|_| Invalid("shared analytic continuation sample was refused"))
+            }
+        }
+    }
+}
+
+impl PreparedMidiNote {
+    #[inline]
+    pub(crate) fn resolve<'a>(
+        &'a self,
+        contexts: &'a SharedAnalyticContextTable,
+        retained: &'a [Option<Arc<SharedContextOwner>>],
+        transitions: &[Option<hex_lattice::AnalyticContinuation>],
+    ) -> Result<ResolvedMidiNote<'a>, Invalid> {
+        match self {
+            Self::Inline(note) => Ok(ResolvedMidiNote::Inline(note)),
             Self::Shared {
                 context,
                 note,
@@ -207,31 +253,49 @@ impl PreparedMidiNote {
                         "shared analytic continuation capability is unavailable",
                     ))?;
                     let target = owner.continuation_id()?;
-                    let parameters = provider
-                        .parameters_at(target, &transition, performance_frame)
-                        .map_err(|_| {
-                            Invalid("shared analytic continuation parameters were refused")
-                        })?;
-                    provider
-                        .sample_with_parameters(
-                            target,
-                            &parameters,
-                            note,
-                            age_frames,
-                            gate_frames,
-                            &hex_lattice::EMPTY_DEVICE_RESOURCES,
-                        )
-                        .map_err(|_| Invalid("shared analytic continuation sample was refused"))
-                } else {
-                    Ok(owner.context().sample(
+                    Ok(ResolvedMidiNote::SharedTransition {
+                        provider,
+                        target,
+                        transition,
                         note,
-                        age_frames,
-                        gate_frames,
-                        &hex_lattice::EMPTY_DEVICE_RESOURCES,
-                    ))
+                    })
+                } else {
+                    Ok(ResolvedMidiNote::SharedStatic {
+                        context: owner.context(),
+                        note,
+                    })
                 }
             }
         }
+    }
+
+    #[inline]
+    pub(crate) fn sample(
+        &self,
+        contexts: &SharedAnalyticContextTable,
+        retained: &[Option<Arc<SharedContextOwner>>],
+        age_frames: u64,
+        gate_frames: u64,
+    ) -> Option<Frame> {
+        self.sample_at(contexts, retained, &[], 0, age_frames, gate_frames)
+            .ok()
+    }
+
+    #[inline]
+    pub(crate) fn sample_at(
+        &self,
+        contexts: &SharedAnalyticContextTable,
+        retained: &[Option<Arc<SharedContextOwner>>],
+        transitions: &[Option<hex_lattice::AnalyticContinuation>],
+        performance_frame: u64,
+        age_frames: u64,
+        gate_frames: u64,
+    ) -> Result<Frame, Invalid> {
+        self.resolve(contexts, retained, transitions)?.sample_at(
+            performance_frame,
+            age_frames,
+            gate_frames,
+        )
     }
 }
 
@@ -430,10 +494,18 @@ impl PreparedMidiNoteBank {
             .and_then(|index| u16::try_from(index).ok())
     }
 
+    #[inline]
     pub(crate) fn sampler(&self, index: u16) -> Option<PreparedMidiNote> {
         self.entries
             .get(usize::from(index))
             .map(|entry| entry.sampler)
+    }
+
+    #[inline]
+    pub(crate) fn sampler_ref(&self, index: u16) -> Option<&PreparedMidiNote> {
+        self.entries
+            .get(usize::from(index))
+            .map(|entry| &entry.sampler)
     }
 
     pub(crate) fn validate_continuation_notes(
