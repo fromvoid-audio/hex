@@ -3,7 +3,7 @@
 use crate::worker::{Command, Event, Outbox, Port, Request, Sink, cancel_queued};
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc::{self, Receiver, SyncSender},
 };
 
@@ -123,12 +123,63 @@ mod platform {
         Mpe(MpeConfig),
     }
 
+    struct Monitor {
+        ports: Vec<Port>,
+        // Drop input ports before the CoreMIDI client so callbacks stop cleanly.
+        _inputs: Vec<InputPort>,
+        _client: Client,
+    }
+
+    fn monitor_ports(ports: Vec<Port>, activity: Arc<AtomicU64>) -> Option<Monitor> {
+        if ports.is_empty() || ports.len() > MAX_AGGREGATED_PORTS {
+            return None;
+        }
+        let mut seen_ids = std::collections::HashSet::with_capacity(ports.len());
+        let mut sources = Vec::with_capacity(ports.len());
+        for port in &ports {
+            if !seen_ids.insert(port.id) {
+                continue;
+            }
+            if let Some(source) = source_by_id(port.id) {
+                sources.push(source);
+            }
+        }
+        if sources.is_empty() {
+            return None;
+        }
+        let client = Client::new("hex midi activity monitor").ok()?;
+        let mut inputs = Vec::with_capacity(sources.len());
+        for (port_index, source) in sources.iter().enumerate() {
+            let counter = Arc::clone(&activity);
+            let port_name = format!("hex midi activity monitor {port_index}");
+            let input = client
+                .input_port(&port_name, move |packets| {
+                    // Wait-free CoreMIDI Mach callback: zero mutexes, zero allocations.
+                    if packets
+                        .iter()
+                        .any(|packet| crate::framing::packet_has_midi_activity(packet.data()))
+                    {
+                        counter.fetch_add(1, Ordering::Relaxed);
+                    }
+                })
+                .ok()?;
+            input.connect_source(source).ok()?;
+            inputs.push(input);
+        }
+        Some(Monitor {
+            ports,
+            _inputs: inputs,
+            _client: client,
+        })
+    }
+
     fn connect_ports(
         activation: u64,
         ports: Vec<Port>,
         mode: ConnectMode,
         sink: Sink,
         wake_tx: &SyncSender<Request>,
+        activity: &Arc<AtomicU64>,
     ) -> Result<Active, String> {
         let setup_changed = Arc::new(AtomicBool::new(false));
         let pump_stop = Arc::new(AtomicBool::new(false));
@@ -231,6 +282,7 @@ mod platform {
                 };
                 let wake = Arc::clone(&pump_wake);
                 let stop_flag = Arc::clone(&pump_stop);
+                let counter = Arc::clone(activity);
                 let port_name = format!("hex controller input {port_index}");
                 let input = client
                     .input_port(&port_name, move |packets| {
@@ -240,10 +292,18 @@ mod platform {
                             return;
                         }
                         let mut pushed = false;
+                        let mut saw_activity = false;
                         for packet in packets.iter() {
-                            if queue.enqueue_packet(packet.timestamp(), packet.data()) {
+                            let data = packet.data();
+                            if !saw_activity && crate::framing::packet_has_midi_activity(data) {
+                                saw_activity = true;
+                            }
+                            if queue.enqueue_packet(packet.timestamp(), data) {
                                 pushed = true;
                             }
+                        }
+                        if saw_activity {
+                            counter.fetch_add(1, Ordering::Relaxed);
                         }
                         if pushed {
                             wake.unpark_if_parked();
@@ -289,9 +349,11 @@ mod platform {
         wake_tx: SyncSender<Request>,
         events: SyncSender<Event>,
         stop: Arc<AtomicBool>,
+        activity: Arc<AtomicU64>,
         mut outbox: Outbox,
     ) {
         let mut active: Option<Active> = None;
+        let mut monitor: Option<Monitor> = None;
         while !stop.load(Ordering::Acquire) {
             outbox.flush(&events);
             #[cfg(test)]
@@ -318,12 +380,14 @@ mod platform {
                     sink,
                 })) => {
                     active.take();
+                    monitor.take();
                     let result = match connect_ports(
                         activation,
                         vec![port],
                         ConnectMode::Channel(ChannelFilter::Single(channel)),
                         sink,
                         &wake_tx,
+                        &activity,
                     ) {
                         Ok(connection) => {
                             active = Some(connection);
@@ -340,12 +404,14 @@ mod platform {
                     sink,
                 })) => {
                     active.take();
+                    monitor.take();
                     let result = match connect_ports(
                         activation,
                         ports,
                         ConnectMode::Channel(channel_filter),
                         sink,
                         &wake_tx,
+                        &activity,
                     ) {
                         Ok(connection) => {
                             active = Some(connection);
@@ -362,12 +428,14 @@ mod platform {
                     sink,
                 })) => {
                     active.take();
+                    monitor.take();
                     let result = match connect_ports(
                         activation,
                         ports,
                         ConnectMode::Mpe(config),
                         sink,
                         &wake_tx,
+                        &activity,
                     ) {
                         Ok(connection) => {
                             active = Some(connection);
@@ -406,6 +474,16 @@ mod platform {
                         },
                     );
                 }
+                Ok(Request::Command(Command::MonitorPorts { ports })) => {
+                    if ports.is_empty() || active.is_some() {
+                        monitor.take();
+                    } else if monitor
+                        .as_ref()
+                        .is_none_or(|current| current.ports != ports)
+                    {
+                        monitor = monitor_ports(ports, Arc::clone(&activity));
+                    }
+                }
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
             }
@@ -438,6 +516,7 @@ mod platform {
             }
         }
         active.take();
+        monitor.take();
         cancel_queued(&requests);
     }
 }
@@ -451,6 +530,7 @@ mod platform {
         _wake_tx: SyncSender<Request>,
         events: SyncSender<Event>,
         stop: Arc<AtomicBool>,
+        _activity: Arc<AtomicU64>,
         mut outbox: Outbox,
     ) {
         while !stop.load(Ordering::Acquire) {
@@ -489,7 +569,9 @@ mod platform {
                     );
                 }
                 Ok(Request::Command(
-                    Command::Disconnect { .. } | Command::SetMpePitchBendRanges { .. },
+                    Command::Disconnect { .. }
+                    | Command::SetMpePitchBendRanges { .. }
+                    | Command::MonitorPorts { .. },
                 )) => {}
                 Err(mpsc::RecvTimeoutError::Disconnected) => break,
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
@@ -504,8 +586,9 @@ pub(crate) fn run(
     wake_tx: SyncSender<Request>,
     events: SyncSender<Event>,
     stop: Arc<AtomicBool>,
+    activity: Arc<AtomicU64>,
 ) {
-    platform::run_with_outbox(requests, wake_tx, events, stop, Outbox::default());
+    platform::run_with_outbox(requests, wake_tx, events, stop, activity, Outbox::default());
 }
 
 #[cfg(test)]
@@ -514,6 +597,7 @@ pub(crate) fn run_with_retain_signal(
     wake_tx: SyncSender<Request>,
     events: SyncSender<Event>,
     stop: Arc<AtomicBool>,
+    activity: Arc<AtomicU64>,
     on_full_retain: SyncSender<()>,
 ) {
     platform::run_with_outbox(
@@ -521,6 +605,7 @@ pub(crate) fn run_with_retain_signal(
         wake_tx,
         events,
         stop,
+        activity,
         Outbox::with_full_retain(on_full_retain),
     );
 }
@@ -531,6 +616,7 @@ pub(crate) fn run_with_idle_signal(
     wake_tx: SyncSender<Request>,
     events: SyncSender<Event>,
     stop: Arc<AtomicBool>,
+    activity: Arc<AtomicU64>,
     on_idle_wait: SyncSender<()>,
 ) {
     platform::run_with_outbox(
@@ -538,6 +624,7 @@ pub(crate) fn run_with_idle_signal(
         wake_tx,
         events,
         stop,
+        activity,
         Outbox::with_idle_wait(on_idle_wait),
     );
 }

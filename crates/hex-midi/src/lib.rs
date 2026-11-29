@@ -27,8 +27,8 @@ pub use aggregator::{MAX_AGGREGATED_PORTS, MultiPortAggregator};
 pub use framing::{
     ChannelFilter, Controllers, Decoder, deliver_packets, deliver_packets_filtered,
     deliver_packets_with_mpe, deliver_packets_with_notes, deliver_packets_with_notes_filtered,
-    deliver_timed_packets_with_notes, deliver_timed_packets_with_notes_filtered, parse,
-    parse_filtered,
+    deliver_timed_packets_with_notes, deliver_timed_packets_with_notes_filtered,
+    packet_has_midi_activity, parse, parse_filtered,
 };
 pub use held_notes::{
     HELD_NOTE_COUNT, HeldNote, HeldNoteFault, HeldNoteInput, HeldNotes, HeldNotesRead,
