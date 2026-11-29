@@ -1,5 +1,5 @@
-//! Shared native catalog/search surface. Service owns insertion and history;
-//! this popup owns only its bounded query, list selection and return focus.
+//! Shared native and VST3 catalog/search surface. Service owns insertion and
+//! history; this popup owns only its bounded query, list selection and return focus.
 use super::*;
 use hex_widgets::{TextInput, TextInputChanged};
 
@@ -12,9 +12,16 @@ pub(super) struct Search {
     _subscription: Subscription,
     modal_scope: Option<(u64, DevicePanelOwner)>,
 }
+#[derive(Clone)]
+enum EntryKind {
+    Native {
+        class: NativeDeviceClass,
+        type_id: hex_lattice_contract::DeviceTypeId,
+    },
+    Vst3(std::sync::Arc<hex_plugin_catalog::PluginSelection>),
+}
 struct Entry {
-    class: NativeDeviceClass,
-    type_id: hex_lattice_contract::DeviceTypeId,
+    kind: EntryKind,
     label: String,
     selector: String,
 }
@@ -93,14 +100,14 @@ fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> (Vec<Entr
     let mut rows = Vec::new();
     let mut errors = Vec::new();
     let nested_parent = device_add::nested_parent(view, owner);
-    let is_group_track = match owner {
+    let track_ref = match owner {
         DevicePanelOwner::Track(track) => view
             .state
             .as_ref()
-            .and_then(|state| state.project.track(track))
-            .is_some_and(hex_project::Track::is_group),
-        _ => false,
+            .and_then(|state| state.project.track(track)),
+        _ => None,
     };
+    let is_group_track = track_ref.is_some_and(hex_project::Track::is_group);
     let query = query.trim().to_lowercase();
     for class in [
         NativeDeviceClass::MidiProcessor,
@@ -176,8 +183,10 @@ fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> (Vec<Entr
                         }
                     };
                     rows.push(Entry {
-                        class,
-                        type_id: entry.type_id,
+                        kind: EntryKind::Native {
+                            class,
+                            type_id: entry.type_id,
+                        },
                         label: format!(
                             "{} · {}",
                             if replacing { "replace" } else { kind },
@@ -190,22 +199,100 @@ fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> (Vec<Entr
             Err(error) => errors.push(format!("device catalog error · {error}")),
         }
     }
+    if nested_parent.is_none() {
+        let has_instrument = track_ref.is_some_and(|track| track.instrument().is_some());
+        let can_host_vst3_instrument = matches!(owner, DevicePanelOwner::Track(_))
+            && !is_group_track
+            && (!has_instrument
+                || track_ref.is_some_and(hex_project::Track::receives_source_audio));
+        let owner_prefix = match owner {
+            DevicePanelOwner::Track(_) => "track",
+            DevicePanelOwner::Main => "main",
+            DevicePanelOwner::Return(_) => "return",
+            DevicePanelOwner::Source(_) => return (rows, errors),
+        };
+        for row in view.vst3_catalog_rows() {
+            let Some(selection) = row.selection else {
+                continue;
+            };
+            if selection.role == hex_plugin_catalog::PluginRole::Instrument
+                && !can_host_vst3_instrument
+            {
+                continue;
+            }
+            let kind = match selection.role {
+                hex_plugin_catalog::PluginRole::Instrument => "instrument",
+                hex_plugin_catalog::PluginRole::Effect => "effect",
+            };
+            if !format!("{} {} vst3 {kind}", selection.class_name, row.vendor)
+                .to_lowercase()
+                .contains(&query)
+            {
+                continue;
+            }
+            let prefix_label =
+                if selection.role == hex_plugin_catalog::PluginRole::Instrument && has_instrument {
+                    "replace vst3"
+                } else {
+                    match selection.role {
+                        hex_plugin_catalog::PluginRole::Instrument => "vst3 instrument",
+                        hex_plugin_catalog::PluginRole::Effect => "vst3 effect",
+                    }
+                };
+            let mut cid_hex = String::with_capacity(selection.cid.len() * 2);
+            for byte in selection.cid {
+                use std::fmt::Write as _;
+                let _ = write!(&mut cid_hex, "{byte:02x}");
+            }
+            let label = format!(
+                "{prefix_label} · {}",
+                hex_session::service::text::verbatim(&selection.class_name)
+            );
+            rows.push(Entry {
+                kind: EntryKind::Vst3(selection),
+                label,
+                selector: format!("add-vst3-{owner_prefix}-{kind}-{cid_hex}"),
+            });
+        }
+    }
     (rows, errors)
 }
 fn activate(
     view: &mut EditorView,
     owner: DevicePanelOwner,
-    class: NativeDeviceClass,
-    type_id: hex_lattice_contract::DeviceTypeId,
+    kind: EntryKind,
     window: &mut Window,
     cx: &mut Context<EditorView>,
 ) {
-    use hex_session::service::{PluginEffectControl, TrackCatalogPlacement};
+    use hex_session::service::{
+        PluginEffectControl, PluginEffectDestination, TrackCatalogPlacement,
+    };
 
     let Some(destination) = device_add::destination(view, owner) else {
         view.device_panel.message = Some("device insertion cancelled · chain changed".into());
         close(view, window, cx);
         return;
+    };
+    let (class, type_id) = match kind {
+        EntryKind::Native { class, type_id } => (class, type_id),
+        EntryKind::Vst3(selection) => {
+            let device_add::Destination::Chain { before } = destination else {
+                return;
+            };
+            let plugin_destination = match owner {
+                DevicePanelOwner::Track(track) => PluginEffectDestination::Track(track),
+                DevicePanelOwner::Main => PluginEffectDestination::Main,
+                DevicePanelOwner::Return(id) => PluginEffectDestination::Return(id),
+                DevicePanelOwner::Source(_) => return,
+            };
+            if finalize_controls(view, cx) {
+                view.device_panel.message = None;
+                view.insert_plugin_effect(&selection, plugin_destination, before, cx);
+                close(view, window, cx);
+            }
+            cx.notify();
+            return;
+        }
     };
     let Some(state) = view.state.as_ref() else {
         return;
@@ -324,14 +411,17 @@ pub(super) fn render(
         .flex_col();
     for (index, entry) in rows.into_iter().enumerate() {
         let Entry {
-            class,
-            type_id,
+            kind,
             label,
             selector,
         } = entry;
+        let row_id = match &kind {
+            EntryKind::Native { .. } => ElementId::Name(selector.clone().into()),
+            EntryKind::Vst3(_) => ElementId::Name(format!("{selector}-{index}").into()),
+        };
         list = list.child(
             div()
-                .id(ElementId::Name(selector.clone().into()))
+                .id(row_id)
                 .debug_selector(move || selector.clone())
                 .h(px(ROW_HEIGHT))
                 .flex_shrink_0()
@@ -359,7 +449,7 @@ pub(super) fn render(
                 })
                 .child(theme::text(label))
                 .on_click(cx.listener(move |view, _, window, cx| {
-                    activate(view, owner, class, type_id, window, cx)
+                    activate(view, owner, kind.clone(), window, cx)
                 })),
         );
     }
@@ -430,7 +520,7 @@ pub(super) fn render(
             if let Some(search) = view.device_panel.add_search.as_ref() {
                 let (rows, _) = entries(view, owner, search.input.read(cx).text());
                 if let Some(entry) = rows.get(search.selected.min(rows.len().saturating_sub(1))) {
-                    activate(view, owner, entry.class, entry.type_id, window, cx);
+                    activate(view, owner, entry.kind.clone(), window, cx);
                 }
             }
             cx.stop_propagation();

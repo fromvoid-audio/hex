@@ -180,7 +180,7 @@ pub(super) fn render(
         .tooltip(|_, cx| {
             cx.new(|_| super::super::transport::MiniTooltip {
                 kind: crate::tooltips::Kind::Identification,
-                description: "add native effect".into(),
+                description: "add effect".into(),
             })
             .into()
         })

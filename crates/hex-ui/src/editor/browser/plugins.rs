@@ -179,6 +179,15 @@ impl Plugins {
 }
 
 impl EditorView {
+    /// Read-only projection of discovered VST3 catalog rows without disturbing
+    /// the browser's active query cache.
+    pub(in crate::editor) fn vst3_catalog_rows(&self) -> Vec<Row> {
+        self.browser
+            .plugins
+            .catalog
+            .rows_for(hex_plugin_catalog::PluginFormat::Vst3, "")
+    }
+
     pub(in crate::editor) fn plugin_scan_status(&self) -> Option<String> {
         let state = &self.browser.plugins;
         if !state.busy {
@@ -217,7 +226,7 @@ impl EditorView {
             .as_ref()
             .map(|path| path.with_file_name("plugin-catalog.json"))
     }
-    pub(super) fn apply_plugin_catalog(&mut self, catalog: Catalog, cx: &App) {
+    pub(in crate::editor) fn apply_plugin_catalog(&mut self, catalog: Catalog, cx: &App) {
         let selected = if matches!(
             self.browser.section,
             BrowserSection::All | BrowserSection::Plugins
