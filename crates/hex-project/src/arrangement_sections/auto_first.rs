@@ -506,4 +506,77 @@ mod tests {
         bad_active.auto_first_section = AutoFirstSectionSnapshot::Active(999_999);
         assert!(Project::from_snapshot(bad_active).is_err());
     }
+
+    #[test]
+    fn audio_clip_edits_sync_auto_first_section_when_armed_or_active() {
+        let mut editor = armed_editor();
+        let Created::Track(track) = editor
+            .execute(Command::AddTrack {
+                name: "audio".into(),
+            })
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let Created::Asset(asset) = editor
+            .execute(Command::ImportDeviceAsset {
+                path: "loop.wav".into(),
+                sample_rate: 48_000,
+                frames: 48_000 * 4,
+            })
+            .unwrap()
+        else {
+            panic!("asset");
+        };
+        // At 120 bpm and 48 kHz, 1 beat = 24,000 frames; 1 bar (4 beats) = 96,000 frames.
+        // Placing a 2-beat audio clip at beat 0 must create Section 1 ending at bar 1 (4 beats).
+        let Created::Clip(clip) = editor
+            .execute(Command::PlaceClip {
+                track,
+                asset,
+                start: 0,
+                duration: 48_000,
+                source_offset: 0,
+                source_length: 48_000,
+                looping: false,
+            })
+            .unwrap()
+        else {
+            panic!("clip");
+        };
+        assert_eq!(editor.project().arrangement_sections().len(), 1);
+        assert_eq!(editor.project().arrangement_sections()[0].end(), q(4));
+        assert!(matches!(
+            editor.project().auto_first_section(),
+            AutoFirstSection::Active(_)
+        ));
+
+        // Moving the clip to beat 4..6 grows Section 1 to bar 2 (8 beats).
+        editor
+            .execute(Command::MoveClip {
+                clip,
+                track,
+                start: 96_000,
+            })
+            .unwrap();
+        assert_eq!(editor.project().arrangement_sections()[0].end(), q(8));
+
+        // Trimming back into bar 1 shrinks Section 1 to 4 beats.
+        editor
+            .execute(Command::MoveClip {
+                clip,
+                track,
+                start: 0,
+            })
+            .unwrap();
+        assert_eq!(editor.project().arrangement_sections()[0].end(), q(4));
+
+        // Removing the clip removes Section 1 and re-arms auto_first_section.
+        editor.execute(Command::RemoveClip(clip)).unwrap();
+        assert!(editor.project().arrangement_sections().is_empty());
+        assert_eq!(
+            editor.project().auto_first_section(),
+            AutoFirstSection::Armed
+        );
+    }
 }
