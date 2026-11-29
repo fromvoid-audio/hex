@@ -1254,4 +1254,157 @@ mod tests {
             "left-keyed envelope with 60ms hold must keep right probe open longer ({probe_lkey} vs {probe_rkey})"
         );
     }
+
+    #[test]
+    fn automation_fast_paths_and_shared_mode_coeffs_match_scalar_reference() {
+        struct LaneAuto {
+            ids: Vec<ParameterId>,
+            values: Vec<Vec<Option<ParameterValue>>>,
+            advertise_constant: bool,
+            sr_mod: Vec<ParameterId>,
+        }
+        impl hex_lattice::NativeParameterAutomation for LaneAuto {
+            fn parameter_ids(&self) -> &[ParameterId] {
+                &self.ids
+            }
+            fn value_at(&self, id: ParameterId, offset: usize) -> Option<ParameterValue> {
+                let idx = self.ids.iter().position(|&p| p == id)?;
+                self.values[idx][offset]
+            }
+            fn constant_block_values(
+                &self,
+                _frames: usize,
+                output: &mut [Option<ParameterValue>],
+            ) -> Result<bool, DeviceContractError> {
+                if !self.advertise_constant {
+                    return Ok(false);
+                }
+                for (slot, lane) in output.iter_mut().zip(&self.values) {
+                    *slot = lane[0];
+                }
+                Ok(true)
+            }
+            fn has_sample_rate_modulation(&self, id: ParameterId) -> bool {
+                self.sr_mod.contains(&id)
+            }
+        }
+
+        let base = DEFINITION.default_state().unwrap();
+        let input: Vec<[f32; 2]> = (0..128)
+            .map(|i| {
+                [
+                    (i as f32 * 0.13).sin() * 0.45,
+                    (i as f32 * 0.19).cos() * 0.4,
+                ]
+            })
+            .collect();
+        let params = [parameter::CUTOFF, parameter::DRIVE];
+
+        for mode_idx in [0u32, 6, 7, 8, 9] {
+            let mut st = patch(&base, TYPE, ParameterValue::Choice(mode_idx));
+            st = patch(&st, CIRCUIT, ParameterValue::Choice(1));
+            st = patch(&st, ENV_AMOUNT, ParameterValue::Float(1.0));
+            let prep = FilterDefinition::prepare_owned(&st, 48_000, &params).unwrap();
+
+            // 1. Constant-block fast path vs scalar fallback (bit-identical).
+            let const_fast = LaneAuto {
+                ids: params.to_vec(),
+                values: vec![
+                    vec![Some(ParameterValue::Float(1_400.0)); input.len()],
+                    vec![Some(ParameterValue::Float(6.0)); input.len()],
+                ],
+                advertise_constant: true,
+                sr_mod: vec![],
+            };
+            let const_scalar = LaneAuto {
+                ids: params.to_vec(),
+                values: const_fast.values.clone(),
+                advertise_constant: false,
+                sr_mod: vec![],
+            };
+            let mut rt_fast = prep.create_runtime();
+            let mut rt_scalar = prep.create_runtime();
+            let mut out_fast = input.clone();
+            let mut out_scalar = input.clone();
+            rt_fast
+                .process_block_with_automation(
+                    &mut out_fast,
+                    None,
+                    &const_fast,
+                    &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                )
+                .unwrap();
+            rt_scalar
+                .process_block_with_automation(
+                    &mut out_scalar,
+                    None,
+                    &const_scalar,
+                    &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                )
+                .unwrap();
+            assert_eq!(out_fast, out_scalar, "mode={mode_idx} const mismatch");
+
+            // 2. Single-varying-lane on CUTOFF (with and without sr_mod) and on DRIVE.
+            for (vary_drive, sr_cutoff) in [(false, false), (false, true), (true, false)] {
+                let varying = LaneAuto {
+                    ids: params.to_vec(),
+                    values: if vary_drive {
+                        vec![
+                            vec![Some(ParameterValue::Float(1_200.0)); input.len()],
+                            (0..input.len())
+                                .map(|i| Some(ParameterValue::Float(12.0 * i as f32 / 128.0)))
+                                .collect(),
+                        ]
+                    } else {
+                        vec![
+                            (0..input.len())
+                                .map(|i| {
+                                    Some(ParameterValue::Float(400.0 + 2_000.0 * i as f32 / 128.0))
+                                })
+                                .collect(),
+                            vec![Some(ParameterValue::Float(3.0)); input.len()],
+                        ]
+                    },
+                    advertise_constant: false,
+                    sr_mod: if sr_cutoff {
+                        vec![parameter::CUTOFF]
+                    } else {
+                        vec![]
+                    },
+                };
+                let mut rt_single = prep.create_runtime();
+                let mut rt_ref = prep.create_runtime();
+                let mut out_single = input.clone();
+                let mut out_ref = input.clone();
+                rt_single
+                    .process_block_with_automation(
+                        &mut out_single,
+                        None,
+                        &varying,
+                        &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                    )
+                    .unwrap();
+                for (i, frame) in out_ref.iter_mut().enumerate() {
+                    let one = LaneAuto {
+                        ids: params.to_vec(),
+                        values: vec![vec![varying.values[0][i]], vec![varying.values[1][i]]],
+                        advertise_constant: false,
+                        sr_mod: varying.sr_mod.clone(),
+                    };
+                    rt_ref
+                        .process_block_with_automation(
+                            std::slice::from_mut(frame),
+                            None,
+                            &one,
+                            &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                        )
+                        .unwrap();
+                }
+                assert_eq!(
+                    out_single, out_ref,
+                    "mode={mode_idx} vary_drive={vary_drive} sr_cutoff={sr_cutoff}"
+                );
+            }
+        }
+    }
 }
