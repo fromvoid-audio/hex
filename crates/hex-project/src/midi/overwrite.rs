@@ -1,0 +1,160 @@
+//! MIDI Arrangement overwrite range and frame-bound materialization helpers.
+
+use super::{MidiClip, MidiNote, MidiSource};
+use crate::{BeatTime, Invalid, MAX_NOTES, NoteId};
+use std::sync::Arc;
+
+pub(crate) fn midi_overwrite_frame_bounds(
+    tempo: &crate::TempoMap,
+    start_frame: u64,
+    end_frame: u64,
+) -> Result<(BeatTime, BeatTime), Invalid> {
+    let start_bound = if start_frame == u64::MAX {
+        crate::TempoMap::BEAT_RANGE_SENTINEL
+    } else {
+        tempo.beat_lower_bound_for_frame(start_frame + 1)?
+    };
+    let left_raw = start_bound.saturating_sub(1).min(u128::from(u64::MAX)) as u64;
+    let right_raw = tempo
+        .beat_lower_bound_for_frame(end_frame)?
+        .min(u128::from(u64::MAX)) as u64;
+    Ok((BeatTime::from_raw(left_raw), BeatTime::from_raw(right_raw)))
+}
+
+pub(crate) fn overwrite_occurrence_count(clip: &MidiClip) -> Result<usize, Invalid> {
+    let playback = clip.source_playback()?;
+    clip.notes().iter().try_fold(0_usize, |total, note| {
+        let plan = playback.note_occurrences(note.start, note.duration)?;
+        let count = usize::try_from(plan.count())
+            .map_err(|_| Invalid("midi overwrite occurrence count exceeds addressable range"))?;
+        total
+            .checked_add(count)
+            .ok_or(Invalid("midi overwrite occurrence count overflow"))
+    })
+}
+
+/// Materialize all retained non-prefix ranges in one bounded occurrence pass.
+/// The caller accounts enumeration separately from notes actually retained.
+pub(crate) fn materialize_overwrite_ranges(
+    original: &MidiClip,
+    ranges: &[(u64, u64)],
+) -> Result<Vec<MidiClip>, Invalid> {
+    materialize_overwrite_ranges_inner(original, ranges, None)
+}
+
+/// Frame-based overwrite retains only the audible part of a clipped occurrence.
+/// A generated remainder with both edges in the same frame has no surviving
+/// playback. Unclipped authored notes remain intact, including invalid gates
+/// that the engine must refuse. Beat-only section edits keep their existing law.
+pub(crate) fn materialize_overwrite_frame_ranges(
+    original: &MidiClip,
+    ranges: &[(u64, u64)],
+    tempo: &crate::TempoMap,
+) -> Result<Vec<MidiClip>, Invalid> {
+    materialize_overwrite_ranges_inner(original, ranges, Some(tempo))
+}
+
+fn materialize_overwrite_ranges_inner(
+    original: &MidiClip,
+    ranges: &[(u64, u64)],
+    frame_clipping: Option<&crate::TempoMap>,
+) -> Result<Vec<MidiClip>, Invalid> {
+    let mut fragments = Vec::new();
+    fragments
+        .try_reserve_exact(ranges.len())
+        .map_err(|_| Invalid("could not reserve midi overwrite fragment storage"))?;
+    for &(start, end) in ranges {
+        let length = BeatTime::from_raw(
+            end.checked_sub(start)
+                .filter(|n| *n > 0)
+                .ok_or(Invalid("midi retained range must be positive"))?,
+        );
+        fragments.push(MidiClip {
+            content_view: None,
+            active: original.active,
+            playback_offset: crate::BeatTime::ZERO,
+            name: original.name.clone(),
+            flavor: original.flavor,
+            id: original.id,
+            start: BeatTime::from_raw(start),
+            length,
+            volume: original.volume.materialized(
+                original.source_playback()?,
+                BeatTime::from_raw(
+                    start
+                        .checked_sub(original.start.raw())
+                        .ok_or(Invalid("midi volume fragment precedes clip"))?,
+                ),
+                BeatTime::from_raw(
+                    end.checked_sub(original.start.raw())
+                        .ok_or(Invalid("midi volume fragment precedes clip"))?,
+                ),
+            )?,
+            source: Arc::new(MidiSource {
+                content: std::sync::Arc::new(crate::MidiContent {
+                    source_length: length,
+                    notes: Vec::new(),
+                    expression_lanes: Vec::new(),
+                }),
+                one_shot_boundary: crate::MidiOneShotBoundary::SourceEnd,
+                source_start: BeatTime::ZERO,
+                loop_start: BeatTime::ZERO,
+                loop_end: length,
+                looping: false,
+            }),
+        });
+    }
+    let playback = original.source_playback()?;
+    let mut generated = 0_usize;
+    for note in original.notes() {
+        for occurrence in playback.note_occurrences(note.start, note.duration)?.iter() {
+            let absolute_start = original
+                .start
+                .raw()
+                .checked_add(occurrence.timeline_start().raw())
+                .ok_or(Invalid("midi note timeline overflow"))?;
+            let absolute_end = absolute_start
+                .checked_add(occurrence.gate_duration().raw())
+                .ok_or(Invalid("midi note gate overflow"))?;
+            let first = ranges.partition_point(|(_, end)| *end <= absolute_start);
+            for (&(start, end), fragment) in ranges[first..].iter().zip(&mut fragments[first..]) {
+                if start >= absolute_end {
+                    break;
+                }
+                let kept_start = absolute_start.max(start);
+                let kept_end = absolute_end.min(end);
+                if kept_start < kept_end {
+                    if (kept_start != absolute_start || kept_end != absolute_end)
+                        && let Some(tempo) = frame_clipping
+                        && tempo.beat_to_frame(BeatTime::from_raw(kept_start))?
+                            == tempo.beat_to_frame(BeatTime::from_raw(kept_end))?
+                    {
+                        continue;
+                    }
+                    generated = generated
+                        .checked_add(1)
+                        .filter(|n| *n <= MAX_NOTES)
+                        .ok_or(Invalid("midi note limit reached"))?;
+                    let source = Arc::get_mut(&mut fragment.source)
+                        .ok_or(Invalid("midi overwrite source was unexpectedly shared"))?;
+                    source
+                        .notes
+                        .try_reserve(1)
+                        .map_err(|_| Invalid("could not reserve midi overwrite notes"))?;
+                    source.notes.push(MidiNote {
+                        id: NoteId(0),
+                        active: note.active,
+                        start: BeatTime::from_raw(kept_start - start),
+                        duration: BeatTime::from_raw(kept_end - kept_start),
+                        pitch: note.pitch,
+                        channel: note.channel,
+                        velocity: note.velocity,
+                        expression: note.expression,
+                        expression_points: Vec::new(),
+                    });
+                }
+            }
+        }
+    }
+    Ok(fragments)
+}
