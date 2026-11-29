@@ -3122,4 +3122,166 @@ fn vst3_arrangement_workflow_covers_seamless_consent_cancel_undo_save_reopen_and
     );
 }
 
+#[test]
+fn multi_device_vst3_removal_undo_and_redo_stage_with_device_insert_receipt() {
+    use hex_lattice_contract::VST3_DEVICE_TYPE_ID;
+    use hex_project::{DeviceChainOwner, DeviceSelectionIds};
+
+    let (service, fixture, _initial) = service();
+    let inst_state = NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![1]).unwrap();
+    let fx_state = NativeDeviceState::new(VST3_DEVICE_TYPE_ID, 1, vec![2]).unwrap();
+
+    service
+        .submit(Request::Edit(Command::AddMidiTrack {
+            name: "vst3-multi".into(),
+        }))
+        .unwrap();
+    let added = receive(&service);
+    let track = added.state.project.tracks()[0].id();
+
+    service
+        .submit(Request::Edit(Command::InsertInstrument {
+            track,
+            state: inst_state.clone(),
+        }))
+        .unwrap();
+    assert!(!receive(&service).request_complete);
+    let with_inst = install_candidate(&service, &fixture);
+    let inst_id = with_inst
+        .state
+        .project
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+
+    service
+        .submit(Request::Edit(Command::InsertDevice {
+            track,
+            before: None,
+            state: fx_state.clone(),
+        }))
+        .unwrap();
+    assert!(!receive(&service).request_complete);
+    let with_both = install_candidate(&service, &fixture);
+    let fx_id = with_both.state.project.track(track).unwrap().devices()[0].id();
+
+    // Remove instrument + effect together as one multi-device Command::RemoveDevices edit.
+    let selected = DeviceSelectionIds::new(&[inst_id, fx_id]).unwrap();
+    service
+        .submit(Request::Edit(Command::RemoveDevices {
+            owner: DeviceChainOwner::Track(track),
+            selected,
+        }))
+        .unwrap();
+    let remove_pending = receive(&service);
+    assert!(
+        !remove_pending.request_complete,
+        "multi-device removal must wait for exact audio install"
+    );
+    let removed = install_candidate(&service, &fixture);
+    assert!(
+        removed
+            .state
+            .project
+            .track(track)
+            .unwrap()
+            .instrument()
+            .is_none()
+    );
+    assert!(
+        removed
+            .state
+            .project
+            .track(track)
+            .unwrap()
+            .devices()
+            .is_empty()
+    );
+
+    let offer_current = |service: &Service, fixture: &Mutex<Fixture>| -> DeviceInsertConfirmation {
+        let refused = {
+            let mut guard = fixture.lock().unwrap();
+            guard.offer_deadline = Some(Instant::now() + Duration::from_secs(30));
+            guard.candidate.clone().unwrap()
+        };
+        refused.state.store(REFUSED, Ordering::Release);
+        let offered = receive(service);
+        assert!(!offered.request_complete);
+        assert!(offered.device_insert_complete.is_none());
+        let offer = offered
+            .device_insert_confirmation
+            .expect("expected confirmation offer for multi-device VST3 history");
+        assert_eq!(offer.submission(), refused.submission);
+        offer
+    };
+
+    // Undo must stage through ResidentPublicationPolicy::DeviceInsert (not unstaged history),
+    // waiting for confirmed audio installation before restoring both VST3s in canonical state.
+    service.submit(Request::Undo).unwrap();
+    let undo_pending = receive(&service);
+    assert!(
+        !undo_pending.request_complete,
+        "undoing multi-device VST3 removal must wait for DeviceInsert audio confirmation"
+    );
+    assert!(
+        undo_pending
+            .state
+            .project
+            .track(track)
+            .unwrap()
+            .instrument()
+            .is_none(),
+        "canonical state must stay at predecessor until audio confirms multi-device VST3 restore"
+    );
+    let undo_offer = offer_current(&service, &fixture);
+    assert_eq!(undo_offer.operation(), GraphEditOperation::InsertDevice);
+    let undone = confirm_and_install(&service, &fixture, &undo_offer);
+    assert_eq!(
+        undone
+            .state
+            .project
+            .track(track)
+            .unwrap()
+            .instrument()
+            .unwrap()
+            .state(),
+        &inst_state
+    );
+    assert_eq!(
+        undone.state.project.track(track).unwrap().devices()[0].state(),
+        &fx_state
+    );
+
+    // Redo must also stage through ResidentPublicationPolicy::DeviceInsert.
+    service.submit(Request::Redo).unwrap();
+    let redo_pending = receive(&service);
+    assert!(
+        !redo_pending.request_complete,
+        "redoing multi-device VST3 removal must wait for DeviceInsert audio confirmation"
+    );
+    let redo_offer = offer_current(&service, &fixture);
+    assert_eq!(redo_offer.operation(), GraphEditOperation::RemoveDevice);
+    let redone = confirm_and_install(&service, &fixture, &redo_offer);
+    assert!(
+        redone
+            .state
+            .project
+            .track(track)
+            .unwrap()
+            .instrument()
+            .is_none()
+    );
+    assert!(
+        redone
+            .state
+            .project
+            .track(track)
+            .unwrap()
+            .devices()
+            .is_empty()
+    );
+}
+
 mod track_routes;
