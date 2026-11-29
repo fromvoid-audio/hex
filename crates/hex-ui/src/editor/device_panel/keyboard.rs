@@ -217,6 +217,17 @@ impl ChainStamp {
     }
 }
 
+const MAX_DELETED_SELECTIONS: usize = 64;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct DeletedDeviceSelection {
+    generation: u64,
+    owner: DevicePanelOwner,
+    primary: DeviceId,
+    others: Vec<DeviceId>,
+    anchor: Option<DeviceId>,
+}
+
 pub(in crate::editor) struct PendingDuplicate {
     stamp: ChainStamp,
     action: DeviceClipboardAction,
@@ -430,6 +441,125 @@ impl EditorView {
             .chain_window
             .reveal_after_prepare(*primary);
         self.device_panel.chain_window.focus_after_prepare(*primary);
+    }
+
+    pub(in crate::editor) fn reconcile_deleted_device_selection(&mut self, event: &Event) {
+        if event.project_replaced {
+            self.device_panel.deleted_selections.clear();
+            return;
+        }
+        if event.error.is_some() || !event.request_complete {
+            return;
+        }
+        let Some(previous) = self.state.as_ref() else {
+            return;
+        };
+        if previous.revision == event.state.revision {
+            return;
+        }
+        let Some(owner) = self.device_panel.owner else {
+            return;
+        };
+        if selected_owner(self, previous) != Some(owner)
+            || selected_owner(self, &event.state) != Some(owner)
+        {
+            return;
+        }
+        let before_ids = chain_ids(&previous.project, owner);
+        let after_ids = chain_ids(&event.state.project, owner);
+        let removed_ids: Vec<_> = before_ids
+            .iter()
+            .copied()
+            .filter(|id| !after_ids.contains(id))
+            .collect();
+        let added_ids: Vec<_> = after_ids
+            .iter()
+            .copied()
+            .filter(|id| !before_ids.contains(id))
+            .collect();
+
+        if !removed_ids.is_empty() && added_ids.is_empty() {
+            let removed_selected: Vec<_> = removed_ids
+                .into_iter()
+                .filter(|id| self.device_panel.is_selected(*id))
+                .collect();
+            let Some(&first) = removed_selected.first() else {
+                return;
+            };
+            let primary = self
+                .device_panel
+                .selected_device
+                .filter(|id| removed_selected.contains(id))
+                .unwrap_or(first);
+            let others: Vec<_> = removed_selected
+                .into_iter()
+                .filter(|id| *id != primary)
+                .collect();
+            let anchor = self
+                .device_panel
+                .selection_anchor
+                .filter(|id| *id == primary || others.contains(id));
+            let entry = DeletedDeviceSelection {
+                generation: self.project_generation,
+                owner,
+                primary,
+                others,
+                anchor,
+            };
+            self.device_panel.deleted_selections.retain(|existing| {
+                existing.generation == self.project_generation && existing != &entry
+            });
+            if self.device_panel.deleted_selections.len() >= MAX_DELETED_SELECTIONS {
+                self.device_panel.deleted_selections.pop_front();
+            }
+            self.device_panel.deleted_selections.push_back(entry);
+            return;
+        }
+
+        if !added_ids.is_empty() && removed_ids.is_empty() {
+            if !self.device_panel.active
+                || !self.audio_detail.clip_view_open
+                || self.persistence.opening_project
+                || self.persistence.close_prompt_open
+            {
+                return;
+            }
+            let Some(index) = self
+                .device_panel
+                .deleted_selections
+                .iter()
+                .rposition(|entry| {
+                    entry.generation == self.project_generation
+                        && entry.owner == owner
+                        && added_ids.contains(&entry.primary)
+                        && entry.others.iter().all(|id| added_ids.contains(id))
+                        && added_ids.iter().all(|id| {
+                            *id == entry.primary
+                                || entry.others.contains(id)
+                                || event
+                                    .state
+                                    .project
+                                    .device(*id)
+                                    .and_then(|device| device.parent())
+                                    .is_some_and(|parent| added_ids.contains(&parent))
+                        })
+                })
+            else {
+                return;
+            };
+            let Some(entry) = self.device_panel.deleted_selections.remove(index) else {
+                return;
+            };
+            self.device_panel.select_only(Some(entry.primary));
+            self.device_panel.selected_others.extend(entry.others);
+            self.device_panel.selection_anchor = entry.anchor.or(Some(entry.primary));
+            self.device_panel
+                .chain_window
+                .reveal_after_prepare(entry.primary);
+            self.device_panel
+                .chain_window
+                .focus_after_prepare(entry.primary);
+        }
     }
 }
 

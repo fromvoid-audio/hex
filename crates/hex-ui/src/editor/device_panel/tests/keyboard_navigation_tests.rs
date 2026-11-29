@@ -841,3 +841,139 @@ fn device_x_and_backspace_remove_multiple_selected_devices_and_undo_atomically(
     visual.run_until_parked();
     assert_eq!(chain(&editor, cx, track), all_devices);
 }
+
+#[gpui::test]
+fn undoing_device_deletion_restores_selection_and_card_focus_for_follow_up_shortcuts(
+    cx: &mut TestAppContext,
+) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (service, state, track, first, _, _) = actor_utility_fixture();
+    let state = apply(
+        &service,
+        Request::AddNativeDevice {
+            track,
+            class: NativeDeviceClass::Effect,
+            type_id: Box::new(state.project.device(first).unwrap().state().type_id()),
+            before: None,
+        },
+    )
+    .state;
+    let second = state.project.track(track).unwrap().devices()[1].id();
+    let instrument = state
+        .project
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let all_devices = vec![instrument, first, second];
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1800.0), px(800.0)));
+    visual.run_until_parked();
+
+    // 1. Select [first, second] (anchor = first, primary = second), delete with `x`, then Undo.
+    click_device(&mut visual, first, Modifiers::default());
+    click_device(
+        &mut visual,
+        second,
+        Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+    );
+    visual.simulate_keystrokes("x");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_eq!(chain(&editor, cx, track), [instrument]);
+
+    visual.simulate_keystrokes("cmd-z");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_eq!(chain(&editor, cx, track), all_devices);
+    editor.read_with(cx, |view, _| {
+        assert_eq!(
+            view.device_panel.selected_device,
+            Some(second),
+            "undo must restore primary selected device"
+        );
+        assert!(
+            view.device_panel.is_selected(first),
+            "undo must restore multi-selected secondary device"
+        );
+        assert!(!view.device_panel.is_selected(instrument));
+        assert_eq!(view.device_panel.selection_anchor, Some(first));
+    });
+    let primary_focused = visual.update(|window, cx| {
+        editor.update(cx, |view, _| {
+            view.device_panel
+                .chain_window
+                .device_is_focused(second, window)
+        })
+    });
+    assert!(
+        primary_focused,
+        "undo while focus remained on the device rail must restore focus to the primary card"
+    );
+
+    // 2. Immediate follow-up `/` acts on both restored selected devices without extra clicks.
+    visual.simulate_keystrokes("/");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert!(project.device(first).unwrap().bypassed());
+        assert!(project.device(second).unwrap().bypassed());
+        assert!(!project.device(instrument).unwrap().bypassed());
+    });
+
+    // Undo the bypass, then verify Redo -> Undo of the deletion still restores selection.
+    visual.simulate_keystrokes("cmd-z");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    visual.simulate_keystrokes("x");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_eq!(chain(&editor, cx, track), [instrument]);
+    visual.simulate_keystrokes("cmd-z");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_eq!(chain(&editor, cx, track), all_devices);
+    visual.simulate_keystrokes("cmd-shift-z");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_eq!(chain(&editor, cx, track), [instrument]);
+    visual.simulate_keystrokes("cmd-z");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_eq!(chain(&editor, cx, track), all_devices);
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.device_panel.selected_device, Some(second));
+        assert!(view.device_panel.is_selected(first));
+    });
+
+    // 3. Single-device deletion where focus moves back to the arrangement before Undo:
+    // selection is restored, but arrangement focus is not stolen.
+    click_device(&mut visual, first, Modifiers::default());
+    visual.simulate_keystrokes("backspace");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_eq!(chain(&editor, cx, track), [instrument, second]);
+    visual.update(|window, cx| {
+        editor.update(cx, |view, _| view.focus.focus(window));
+    });
+    visual.simulate_keystrokes("cmd-z");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    assert_eq!(chain(&editor, cx, track), all_devices);
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.device_panel.selected_device, Some(first));
+        assert!(!view.device_panel.is_selected(second));
+    });
+    let editor_kept_focus =
+        visual.update(|window, cx| editor.update(cx, |view, _| view.focus.is_focused(window)));
+    assert!(
+        editor_kept_focus,
+        "undoing deletion while focused elsewhere must not steal focus from the editor"
+    );
+}

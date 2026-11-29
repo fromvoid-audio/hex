@@ -82,6 +82,7 @@ pub(in crate::editor) struct DevicePanelState {
     pub(super) insertion: Option<InsertionPoint>,
     pub(in crate::editor) drag_selection: Option<DeviceDragSelection>,
     pub(in crate::editor) pending_duplicate: Option<keyboard::PendingDuplicate>,
+    pub(super) deleted_selections: std::collections::VecDeque<keyboard::DeletedDeviceSelection>,
     pub(super) controls: HashMap<ParameterKey, ParameterControl>,
     pub(super) playback_values: automation_playback::Values,
     pub(super) meter_states: HashMap<DeviceId, device_meter::MeterState>,
