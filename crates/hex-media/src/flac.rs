@@ -457,31 +457,35 @@ impl FlacScratch {
     fn append_stereo_f32(&self, out: &mut Vec<Frame>, block_size: usize, channels: u16, bps: u16) {
         let scale = sample_scale(bps);
         if channels == 1 {
-            for &s in &self.ch0[..block_size] {
+            out.extend(self.ch0[..block_size].iter().map(|&s| {
                 let v = (s as f64 * scale) as f32;
-                out.push([v, v]);
-            }
+                [v, v]
+            }));
         } else {
-            for i in 0..block_size {
-                let l = (self.ch0[i] as f64 * scale) as f32;
-                let r = (self.ch1[i] as f64 * scale) as f32;
-                out.push([l, r]);
-            }
+            out.extend(
+                self.ch0[..block_size]
+                    .iter()
+                    .zip(&self.ch1[..block_size])
+                    .map(|(&l, &r)| [(l as f64 * scale) as f32, (r as f64 * scale) as f32]),
+            );
         }
     }
 
     fn write_stereo_f32(&self, out: &mut [Frame], local_start: usize, channels: u16, bps: u16) {
         let scale = sample_scale(bps);
+        let local_end = local_start + out.len();
         if channels == 1 {
-            for (dst, &s) in out.iter_mut().zip(&self.ch0[local_start..]) {
+            for (dst, &s) in out.iter_mut().zip(&self.ch0[local_start..local_end]) {
                 let v = (s as f64 * scale) as f32;
                 *dst = [v, v];
             }
         } else {
-            for (i, dst) in out.iter_mut().enumerate() {
-                let l = (self.ch0[local_start + i] as f64 * scale) as f32;
-                let r = (self.ch1[local_start + i] as f64 * scale) as f32;
-                *dst = [l, r];
+            for (dst, (&l, &r)) in out.iter_mut().zip(
+                self.ch0[local_start..local_end]
+                    .iter()
+                    .zip(&self.ch1[local_start..local_end]),
+            ) {
+                *dst = [(l as f64 * scale) as f32, (r as f64 * scale) as f32];
             }
         }
     }
@@ -506,11 +510,13 @@ trait BitSource {
         Ok(sign_extend(raw, n))
     }
     fn read_unary(&mut self) -> Result<u32, ImportError>;
+    fn decode_rice_samples(&mut self, param: u32, dst: &mut [i64]) -> Result<(), ImportError>;
     fn align_to_byte(&mut self) -> Result<(), ImportError>;
     fn crc8(&self) -> u8;
     fn crc16(&self) -> u16;
 }
 
+#[inline]
 fn sign_extend(raw: u64, bits: u32) -> i64 {
     if bits == 0 {
         return 0;
@@ -524,22 +530,24 @@ fn sign_extend(raw: u64, bits: u32) -> i64 {
 
 struct SliceBitReader<'a> {
     data: &'a [u8],
+    limit: usize,
     pos: usize,
+    /// Left-aligned bit buffer (MSB at bit 63); lower `64 - bits` bits are always zero.
     buf: u64,
     bits: u32,
+    /// Frame header CRC-8; updated only by `read_byte_raw` (header/footer bytes).
     crc8: u8,
-    crc16: u16,
 }
 
 impl<'a> SliceBitReader<'a> {
     fn new(data: &'a [u8]) -> Self {
         Self {
             data,
+            limit: data.len().min(MAX_FLAC_FRAME_BYTES),
             pos: 0,
             buf: 0,
             bits: 0,
             crc8: 0,
-            crc16: 0,
         }
     }
 
@@ -547,77 +555,235 @@ impl<'a> SliceBitReader<'a> {
         self.pos
     }
 
-    fn pull_byte(&mut self) -> Result<u8, ImportError> {
+    #[cold]
+    fn eof_or_limit_error(&self) -> ImportError {
         if self.pos >= self.data.len() {
-            return Err(ImportError::Invalid("truncated FLAC frame"));
+            ImportError::Invalid("truncated FLAC frame")
+        } else {
+            ImportError::LimitExceeded("FLAC frame bytes")
         }
-        if self.pos >= MAX_FLAC_FRAME_BYTES {
-            return Err(ImportError::LimitExceeded("FLAC frame bytes"));
-        }
-        let b = self.data[self.pos];
-        self.pos += 1;
-        self.crc8 = update_crc8(self.crc8, b);
-        self.crc16 = update_crc16(self.crc16, b);
-        Ok(b)
-    }
-}
-
-impl BitSource for SliceBitReader<'_> {
-    fn read_byte_raw(&mut self) -> Result<u8, ImportError> {
-        debug_assert_eq!(self.bits, 0);
-        self.pull_byte()
     }
 
-    fn read_bits(&mut self, mut n: u32) -> Result<u64, ImportError> {
-        if n == 0 {
-            return Ok(0);
+    #[inline]
+    fn refill(&mut self) {
+        if self.bits <= 32 && self.limit - self.pos >= 4 {
+            let word = u32::from_be_bytes([
+                self.data[self.pos],
+                self.data[self.pos + 1],
+                self.data[self.pos + 2],
+                self.data[self.pos + 3],
+            ]);
+            self.buf |= u64::from(word) << (32 - self.bits);
+            self.bits += 32;
+            self.pos += 4;
+            if self.bits <= 32 && self.limit - self.pos >= 4 {
+                let word2 = u32::from_be_bytes([
+                    self.data[self.pos],
+                    self.data[self.pos + 1],
+                    self.data[self.pos + 2],
+                    self.data[self.pos + 3],
+                ]);
+                self.buf |= u64::from(word2) << (32 - self.bits);
+                self.bits += 32;
+                self.pos += 4;
+            }
+            return;
         }
+        while self.bits <= 56 && self.pos < self.limit {
+            self.buf |= u64::from(self.data[self.pos]) << (56 - self.bits);
+            self.bits += 8;
+            self.pos += 1;
+        }
+    }
+
+    #[cold]
+    fn read_bits_slow(&mut self, mut n: u32) -> Result<u64, ImportError> {
         let mut result = 0_u64;
+        if self.bits > 0 {
+            let take = self.bits;
+            result = self.buf >> (64 - take);
+            n -= take;
+            self.buf = 0;
+            self.bits = 0;
+        }
         while n > 0 {
+            self.refill();
             if self.bits == 0 {
-                let b = self.pull_byte()?;
-                self.buf = u64::from(b);
-                self.bits = 8;
+                return Err(self.eof_or_limit_error());
             }
             let take = n.min(self.bits);
+            let chunk = self.buf >> (64 - take);
             self.bits -= take;
-            let chunk = (self.buf >> self.bits) & ((1_u64 << take) - 1);
-            result = (result << take) | chunk;
+            self.buf = if take == 64 { 0 } else { self.buf << take };
+            result = if take == 64 {
+                chunk
+            } else {
+                (result << take) | chunk
+            };
             n -= take;
         }
         Ok(result)
     }
+}
 
+impl BitSource for SliceBitReader<'_> {
+    #[inline]
+    fn read_byte_raw(&mut self) -> Result<u8, ImportError> {
+        debug_assert_eq!(self.bits, 0);
+        if self.pos >= self.limit {
+            return Err(self.eof_or_limit_error());
+        }
+        let b = self.data[self.pos];
+        self.pos += 1;
+        self.crc8 = update_crc8(self.crc8, b);
+        Ok(b)
+    }
+
+    #[inline]
+    fn read_bits(&mut self, n: u32) -> Result<u64, ImportError> {
+        if n == 0 {
+            return Ok(0);
+        }
+        if self.bits >= n {
+            let val = self.buf >> (64 - n);
+            self.bits -= n;
+            self.buf = if n == 64 { 0 } else { self.buf << n };
+            return Ok(val);
+        }
+        self.read_bits_slow(n)
+    }
+
+    #[inline]
     fn read_unary(&mut self) -> Result<u32, ImportError> {
         let mut count = 0_u32;
         loop {
-            if self.bits == 0 {
-                let b = self.pull_byte()?;
-                self.buf = u64::from(b);
-                self.bits = 8;
-            }
-            self.bits -= 1;
-            if ((self.buf >> self.bits) & 1) != 0 {
+            if self.buf != 0 {
+                let z = self.buf.leading_zeros();
+                let consume = z + 1;
+                self.bits -= consume;
+                self.buf = if consume == 64 {
+                    0
+                } else {
+                    self.buf << consume
+                };
+                count = count
+                    .checked_add(z)
+                    .ok_or(ImportError::Invalid("FLAC unary residual overflow"))?;
+                if count > 1 << 20 {
+                    return Err(ImportError::Invalid("FLAC unary residual exceeds bound"));
+                }
                 return Ok(count);
             }
             count = count
-                .checked_add(1)
+                .checked_add(self.bits)
                 .ok_or(ImportError::Invalid("FLAC unary residual overflow"))?;
             if count > 1 << 20 {
                 return Err(ImportError::Invalid("FLAC unary residual exceeds bound"));
             }
+            self.bits = 0;
+            self.refill();
+            if self.bits == 0 {
+                return Err(self.eof_or_limit_error());
+            }
         }
     }
 
+    fn decode_rice_samples(&mut self, param: u32, dst: &mut [i64]) -> Result<(), ImportError> {
+        if self.bits == 0 {
+            self.refill();
+        }
+        let mut buf = self.buf;
+        let mut bits = self.bits;
+        let mut pos = self.pos;
+        let data = &self.data[..self.limit];
+        let limit = data.len();
+
+        if param == 0 {
+            for slot in dst {
+                if bits <= 32 && pos + 4 <= limit {
+                    let word = u32::from_be_bytes([
+                        data[pos],
+                        data[pos + 1],
+                        data[pos + 2],
+                        data[pos + 3],
+                    ]);
+                    buf |= u64::from(word) << (32 - bits);
+                    bits += 32;
+                    pos += 4;
+                }
+                let z = buf.leading_zeros();
+                let total = z + 1;
+                if total <= bits {
+                    buf = if total == 64 { 0 } else { buf << total };
+                    bits -= total;
+                    let folded = u64::from(z);
+                    *slot = ((folded >> 1) as i64) ^ -((folded & 1) as i64);
+                } else {
+                    self.buf = buf;
+                    self.bits = bits;
+                    self.pos = pos;
+                    let folded = u64::from(self.read_unary()?);
+                    *slot = ((folded >> 1) as i64) ^ -((folded & 1) as i64);
+                    buf = self.buf;
+                    bits = self.bits;
+                    pos = self.pos;
+                }
+            }
+        } else {
+            let rem_shift = 64 - param;
+            for slot in dst {
+                if bits <= 32 && pos + 4 <= limit {
+                    let word = u32::from_be_bytes([
+                        data[pos],
+                        data[pos + 1],
+                        data[pos + 2],
+                        data[pos + 3],
+                    ]);
+                    buf |= u64::from(word) << (32 - bits);
+                    bits += 32;
+                    pos += 4;
+                }
+                let z = buf.leading_zeros();
+                let total = z + 1 + param;
+                if total <= bits {
+                    let r = (buf << (z + 1)) >> rem_shift;
+                    buf = if total == 64 { 0 } else { buf << total };
+                    bits -= total;
+                    let folded = (u64::from(z) << param) | r;
+                    *slot = ((folded >> 1) as i64) ^ -((folded & 1) as i64);
+                } else {
+                    self.buf = buf;
+                    self.bits = bits;
+                    self.pos = pos;
+                    let q = u64::from(self.read_unary()?);
+                    let r = self.read_bits(param)?;
+                    let folded = (q << param) | r;
+                    *slot = ((folded >> 1) as i64) ^ -((folded & 1) as i64);
+                    buf = self.buf;
+                    bits = self.bits;
+                    pos = self.pos;
+                }
+            }
+        }
+        self.buf = buf;
+        self.bits = bits;
+        self.pos = pos;
+        Ok(())
+    }
+
     fn align_to_byte(&mut self) -> Result<(), ImportError> {
-        if self.bits > 0 {
-            let mask = (1_u64 << self.bits) - 1;
-            if (self.buf & mask) != 0 {
+        let rem = self.bits & 7;
+        if rem > 0 {
+            if (self.buf >> (64 - rem)) != 0 {
                 return Err(ImportError::Invalid("non-zero FLAC frame padding bits"));
             }
-            self.bits = 0;
-            self.buf = 0;
+            self.buf <<= rem;
+            self.bits -= rem;
         }
+        let whole_bytes = (self.bits >> 3) as usize;
+        self.pos -= whole_bytes;
+        self.buf = 0;
+        self.bits = 0;
         Ok(())
     }
 
@@ -626,17 +792,22 @@ impl BitSource for SliceBitReader<'_> {
     }
 
     fn crc16(&self) -> u16 {
-        self.crc16
+        debug_assert_eq!(self.bits, 0);
+        crc16_slice(0, &self.data[..self.pos])
     }
 }
 
 struct StreamBitReader<'a, R: Read> {
     reader: &'a mut R,
     remaining: u64,
-    consumed: u64,
+    consumed_before_chunk: u64,
     chunk: [u8; 4096],
     chunk_pos: usize,
     chunk_len: usize,
+    chunk_crc_start: usize,
+    /// Left-aligned bit buffer (MSB at bit 63); lower `64 - bits` bits are always zero.
+    /// Invariant: `refill_chunk` is only called when `self.bits == 0`, so every unread
+    /// whole byte in `buf` always lives in the current `chunk[0..chunk_pos]`.
     buf: u64,
     bits: u32,
     crc8: u8,
@@ -648,10 +819,11 @@ impl<'a, R: Read> StreamBitReader<'a, R> {
         Self {
             reader,
             remaining,
-            consumed: 0,
+            consumed_before_chunk: 0,
             chunk: [0_u8; 4096],
             chunk_pos: 0,
             chunk_len: 0,
+            chunk_crc_start: 0,
             buf: 0,
             bits: 0,
             crc8: 0,
@@ -660,91 +832,282 @@ impl<'a, R: Read> StreamBitReader<'a, R> {
     }
 
     fn bytes_consumed(&self) -> u64 {
-        self.consumed
+        debug_assert_eq!(self.bits, 0);
+        self.consumed_before_chunk + self.chunk_pos as u64
     }
 
-    fn pull_byte(&mut self) -> Result<u8, ImportError> {
-        if self.consumed >= MAX_FLAC_FRAME_BYTES as u64 {
+    #[inline]
+    fn chunk_limit(&self) -> usize {
+        let cap = (MAX_FLAC_FRAME_BYTES as u64).saturating_sub(self.consumed_before_chunk);
+        self.chunk_len
+            .min(usize::try_from(cap).unwrap_or(self.chunk_len))
+    }
+
+    fn refill_chunk(&mut self) -> Result<(), ImportError> {
+        debug_assert_eq!(self.bits, 0);
+        if self.consumed_before_chunk + self.chunk_pos as u64 >= MAX_FLAC_FRAME_BYTES as u64 {
             return Err(ImportError::LimitExceeded("FLAC frame bytes"));
         }
-        if self.chunk_pos == self.chunk_len {
-            if self.remaining == 0 {
-                return Err(ImportError::Invalid("truncated FLAC frame"));
-            }
-            let to_read = usize::try_from(self.remaining.min(self.chunk.len() as u64))
-                .unwrap_or(self.chunk.len());
-            let n = self.reader.read(&mut self.chunk[..to_read])?;
-            if n == 0 {
-                return Err(ImportError::Invalid("truncated FLAC frame"));
-            }
-            self.chunk_pos = 0;
-            self.chunk_len = n;
-            self.remaining -= n as u64;
+        if self.chunk_crc_start < self.chunk_pos {
+            self.crc16 = crc16_slice(
+                self.crc16,
+                &self.chunk[self.chunk_crc_start..self.chunk_pos],
+            );
         }
-        let b = self.chunk[self.chunk_pos];
-        self.chunk_pos += 1;
-        self.consumed += 1;
-        self.crc8 = update_crc8(self.crc8, b);
-        self.crc16 = update_crc16(self.crc16, b);
-        Ok(b)
-    }
-}
-
-impl<R: Read> BitSource for StreamBitReader<'_, R> {
-    fn read_byte_raw(&mut self) -> Result<u8, ImportError> {
-        debug_assert_eq!(self.bits, 0);
-        self.pull_byte()
-    }
-
-    fn read_bits(&mut self, mut n: u32) -> Result<u64, ImportError> {
+        self.consumed_before_chunk += self.chunk_pos as u64;
+        self.chunk_pos = 0;
+        self.chunk_crc_start = 0;
+        self.chunk_len = 0;
+        if self.remaining == 0 {
+            return Err(ImportError::Invalid("truncated FLAC frame"));
+        }
+        let to_read = usize::try_from(self.remaining.min(self.chunk.len() as u64))
+            .unwrap_or(self.chunk.len());
+        let n = self.reader.read(&mut self.chunk[..to_read])?;
         if n == 0 {
-            return Ok(0);
+            return Err(ImportError::Invalid("truncated FLAC frame"));
         }
-        let mut result = 0_u64;
-        while n > 0 {
-            if self.bits == 0 {
-                let b = self.pull_byte()?;
-                self.buf = u64::from(b);
-                self.bits = 8;
+        self.chunk_len = n;
+        self.remaining -= n as u64;
+        Ok(())
+    }
+
+    #[inline]
+    fn refill_from_chunk(&mut self) {
+        let limit = self.chunk_limit();
+        if self.bits <= 32 && limit - self.chunk_pos >= 4 {
+            let word = u32::from_be_bytes([
+                self.chunk[self.chunk_pos],
+                self.chunk[self.chunk_pos + 1],
+                self.chunk[self.chunk_pos + 2],
+                self.chunk[self.chunk_pos + 3],
+            ]);
+            self.buf |= u64::from(word) << (32 - self.bits);
+            self.bits += 32;
+            self.chunk_pos += 4;
+            if self.bits <= 32 && limit - self.chunk_pos >= 4 {
+                let word2 = u32::from_be_bytes([
+                    self.chunk[self.chunk_pos],
+                    self.chunk[self.chunk_pos + 1],
+                    self.chunk[self.chunk_pos + 2],
+                    self.chunk[self.chunk_pos + 3],
+                ]);
+                self.buf |= u64::from(word2) << (32 - self.bits);
+                self.bits += 32;
+                self.chunk_pos += 4;
             }
+            return;
+        }
+        while self.bits <= 56 && self.chunk_pos < limit {
+            self.buf |= u64::from(self.chunk[self.chunk_pos]) << (56 - self.bits);
+            self.bits += 8;
+            self.chunk_pos += 1;
+        }
+    }
+
+    #[inline]
+    fn refill_empty(&mut self) -> Result<(), ImportError> {
+        debug_assert_eq!(self.bits, 0);
+        self.refill_from_chunk();
+        if self.bits == 0 {
+            self.refill_chunk()?;
+            self.refill_from_chunk();
+        }
+        Ok(())
+    }
+
+    #[cold]
+    fn read_bits_slow(&mut self, mut n: u32) -> Result<u64, ImportError> {
+        let mut result = 0_u64;
+        if self.bits > 0 {
+            let take = self.bits;
+            result = self.buf >> (64 - take);
+            n -= take;
+            self.buf = 0;
+            self.bits = 0;
+        }
+        while n > 0 {
+            self.refill_empty()?;
             let take = n.min(self.bits);
+            let chunk = self.buf >> (64 - take);
             self.bits -= take;
-            let chunk = (self.buf >> self.bits) & ((1_u64 << take) - 1);
-            result = (result << take) | chunk;
+            self.buf = if take == 64 { 0 } else { self.buf << take };
+            result = if take == 64 {
+                chunk
+            } else {
+                (result << take) | chunk
+            };
             n -= take;
         }
         Ok(result)
     }
+}
 
+impl<R: Read> BitSource for StreamBitReader<'_, R> {
+    #[inline]
+    fn read_byte_raw(&mut self) -> Result<u8, ImportError> {
+        debug_assert_eq!(self.bits, 0);
+        if self.consumed_before_chunk + self.chunk_pos as u64 >= MAX_FLAC_FRAME_BYTES as u64 {
+            return Err(ImportError::LimitExceeded("FLAC frame bytes"));
+        }
+        if self.chunk_pos == self.chunk_len {
+            self.refill_chunk()?;
+        }
+        let b = self.chunk[self.chunk_pos];
+        self.chunk_pos += 1;
+        self.crc8 = update_crc8(self.crc8, b);
+        Ok(b)
+    }
+
+    #[inline]
+    fn read_bits(&mut self, n: u32) -> Result<u64, ImportError> {
+        if n == 0 {
+            return Ok(0);
+        }
+        if self.bits >= n {
+            let val = self.buf >> (64 - n);
+            self.bits -= n;
+            self.buf = if n == 64 { 0 } else { self.buf << n };
+            return Ok(val);
+        }
+        self.read_bits_slow(n)
+    }
+
+    #[inline]
     fn read_unary(&mut self) -> Result<u32, ImportError> {
         let mut count = 0_u32;
         loop {
-            if self.bits == 0 {
-                let b = self.pull_byte()?;
-                self.buf = u64::from(b);
-                self.bits = 8;
-            }
-            self.bits -= 1;
-            if ((self.buf >> self.bits) & 1) != 0 {
+            if self.buf != 0 {
+                let z = self.buf.leading_zeros();
+                let consume = z + 1;
+                self.bits -= consume;
+                self.buf = if consume == 64 {
+                    0
+                } else {
+                    self.buf << consume
+                };
+                count = count
+                    .checked_add(z)
+                    .ok_or(ImportError::Invalid("FLAC unary residual overflow"))?;
+                if count > 1 << 20 {
+                    return Err(ImportError::Invalid("FLAC unary residual exceeds bound"));
+                }
                 return Ok(count);
             }
             count = count
-                .checked_add(1)
+                .checked_add(self.bits)
                 .ok_or(ImportError::Invalid("FLAC unary residual overflow"))?;
             if count > 1 << 20 {
                 return Err(ImportError::Invalid("FLAC unary residual exceeds bound"));
             }
+            self.bits = 0;
+            self.refill_empty()?;
         }
     }
 
+    fn decode_rice_samples(&mut self, param: u32, dst: &mut [i64]) -> Result<(), ImportError> {
+        if self.bits == 0 {
+            self.refill_from_chunk();
+        }
+        let mut buf = self.buf;
+        let mut bits = self.bits;
+        let mut pos = self.chunk_pos;
+        let mut limit = self.chunk_limit();
+
+        if param == 0 {
+            for slot in dst {
+                if bits <= 32 && pos + 4 <= limit {
+                    let word = u32::from_be_bytes([
+                        self.chunk[pos],
+                        self.chunk[pos + 1],
+                        self.chunk[pos + 2],
+                        self.chunk[pos + 3],
+                    ]);
+                    buf |= u64::from(word) << (32 - bits);
+                    bits += 32;
+                    pos += 4;
+                }
+                let z = buf.leading_zeros();
+                let total = z + 1;
+                if total <= bits {
+                    buf = if total == 64 { 0 } else { buf << total };
+                    bits -= total;
+                    let folded = u64::from(z);
+                    *slot = ((folded >> 1) as i64) ^ -((folded & 1) as i64);
+                } else {
+                    self.buf = buf;
+                    self.bits = bits;
+                    self.chunk_pos = pos;
+                    let folded = u64::from(self.read_unary()?);
+                    *slot = ((folded >> 1) as i64) ^ -((folded & 1) as i64);
+                    buf = self.buf;
+                    bits = self.bits;
+                    pos = self.chunk_pos;
+                    limit = self.chunk_limit();
+                }
+            }
+        } else {
+            let rem_shift = 64 - param;
+            for slot in dst {
+                if bits <= 32 && pos + 4 <= limit {
+                    let word = u32::from_be_bytes([
+                        self.chunk[pos],
+                        self.chunk[pos + 1],
+                        self.chunk[pos + 2],
+                        self.chunk[pos + 3],
+                    ]);
+                    buf |= u64::from(word) << (32 - bits);
+                    bits += 32;
+                    pos += 4;
+                }
+                let z = buf.leading_zeros();
+                let total = z + 1 + param;
+                if total <= bits {
+                    let r = (buf << (z + 1)) >> rem_shift;
+                    buf = if total == 64 { 0 } else { buf << total };
+                    bits -= total;
+                    let folded = (u64::from(z) << param) | r;
+                    *slot = ((folded >> 1) as i64) ^ -((folded & 1) as i64);
+                } else {
+                    self.buf = buf;
+                    self.bits = bits;
+                    self.chunk_pos = pos;
+                    let q = u64::from(self.read_unary()?);
+                    let r = self.read_bits(param)?;
+                    let folded = (q << param) | r;
+                    *slot = ((folded >> 1) as i64) ^ -((folded & 1) as i64);
+                    buf = self.buf;
+                    bits = self.bits;
+                    pos = self.chunk_pos;
+                    limit = self.chunk_limit();
+                }
+            }
+        }
+        self.buf = buf;
+        self.bits = bits;
+        self.chunk_pos = pos;
+        Ok(())
+    }
+
     fn align_to_byte(&mut self) -> Result<(), ImportError> {
-        if self.bits > 0 {
-            let mask = (1_u64 << self.bits) - 1;
-            if (self.buf & mask) != 0 {
+        let rem = self.bits & 7;
+        if rem > 0 {
+            if (self.buf >> (64 - rem)) != 0 {
                 return Err(ImportError::Invalid("non-zero FLAC frame padding bits"));
             }
-            self.bits = 0;
-            self.buf = 0;
+            self.buf <<= rem;
+            self.bits -= rem;
+        }
+        let whole_bytes = (self.bits >> 3) as usize;
+        self.chunk_pos -= whole_bytes;
+        self.buf = 0;
+        self.bits = 0;
+        if self.chunk_crc_start < self.chunk_pos {
+            self.crc16 = crc16_slice(
+                self.crc16,
+                &self.chunk[self.chunk_crc_start..self.chunk_pos],
+            );
+            self.chunk_crc_start = self.chunk_pos;
         }
         Ok(())
     }
@@ -754,6 +1117,8 @@ impl<R: Read> BitSource for StreamBitReader<'_, R> {
     }
 
     fn crc16(&self) -> u16 {
+        debug_assert_eq!(self.bits, 0);
+        debug_assert_eq!(self.chunk_crc_start, self.chunk_pos);
         self.crc16
     }
 }
@@ -873,8 +1238,11 @@ fn decode_frame_into(
                 frame_bps + 1,
                 &mut scratch.ch1[..block_size],
             )?;
-            for i in 0..block_size {
-                scratch.ch1[i] = scratch.ch0[i].wrapping_sub(scratch.ch1[i]);
+            for (l, s) in scratch.ch0[..block_size]
+                .iter()
+                .zip(&mut scratch.ch1[..block_size])
+            {
+                *s = l.wrapping_sub(*s);
             }
         }
         (2, 9) => {
@@ -886,8 +1254,11 @@ fn decode_frame_into(
                 &mut scratch.ch0[..block_size],
             )?;
             decode_subframe(bits, block_size, frame_bps, &mut scratch.ch1[..block_size])?;
-            for i in 0..block_size {
-                scratch.ch0[i] = scratch.ch0[i].wrapping_add(scratch.ch1[i]);
+            for (s, r) in scratch.ch0[..block_size]
+                .iter_mut()
+                .zip(&scratch.ch1[..block_size])
+            {
+                *s = s.wrapping_add(*r);
             }
         }
         (2, 10) => {
@@ -1061,23 +1432,17 @@ fn decode_residual(
         let param = bits.read_bits(param_bits)? as u32;
         if param == escape_code {
             let raw_bits = bits.read_bits(5)? as u32;
-            for _ in 0..count {
-                out[idx] = if raw_bits == 0 {
-                    0
-                } else {
-                    bits.read_signed_bits(raw_bits)?
-                };
-                idx += 1;
+            if raw_bits == 0 {
+                out[idx..idx + count].fill(0);
+            } else {
+                for slot in &mut out[idx..idx + count] {
+                    *slot = bits.read_signed_bits(raw_bits)?;
+                }
             }
+            idx += count;
         } else {
-            for _ in 0..count {
-                let q = u64::from(bits.read_unary()?);
-                let r = bits.read_bits(param)?;
-                let folded = (q << param) | r;
-                let signed = ((folded >> 1) as i64) ^ -((folded & 1) as i64);
-                out[idx] = signed;
-                idx += 1;
-            }
+            bits.decode_rice_samples(param, &mut out[idx..idx + count])?;
+            idx += count;
         }
     }
     Ok(())
@@ -1087,46 +1452,132 @@ fn restore_fixed(order: usize, out: &mut [i64]) {
     match order {
         0 => {}
         1 => {
-            for i in 1..out.len() {
-                out[i] = out[i].wrapping_add(out[i - 1]);
+            if out.len() <= 1 {
+                return;
+            }
+            let mut prev = out[0];
+            for slot in &mut out[1..] {
+                prev = slot.wrapping_add(prev);
+                *slot = prev;
             }
         }
         2 => {
-            for i in 2..out.len() {
-                let pred = 2_i64.wrapping_mul(out[i - 1]).wrapping_sub(out[i - 2]);
-                out[i] = out[i].wrapping_add(pred);
+            if out.len() <= 2 {
+                return;
+            }
+            let mut p2 = out[0];
+            let mut p1 = out[1];
+            for slot in &mut out[2..] {
+                let pred = 2_i64.wrapping_mul(p1).wrapping_sub(p2);
+                let cur = slot.wrapping_add(pred);
+                *slot = cur;
+                p2 = p1;
+                p1 = cur;
             }
         }
         3 => {
-            for i in 3..out.len() {
+            if out.len() <= 3 {
+                return;
+            }
+            let mut p3 = out[0];
+            let mut p2 = out[1];
+            let mut p1 = out[2];
+            for slot in &mut out[3..] {
                 let pred = 3_i64
-                    .wrapping_mul(out[i - 1])
-                    .wrapping_sub(3_i64.wrapping_mul(out[i - 2]))
-                    .wrapping_add(out[i - 3]);
-                out[i] = out[i].wrapping_add(pred);
+                    .wrapping_mul(p1)
+                    .wrapping_sub(3_i64.wrapping_mul(p2))
+                    .wrapping_add(p3);
+                let cur = slot.wrapping_add(pred);
+                *slot = cur;
+                p3 = p2;
+                p2 = p1;
+                p1 = cur;
             }
         }
         4 => {
-            for i in 4..out.len() {
+            if out.len() <= 4 {
+                return;
+            }
+            let mut p4 = out[0];
+            let mut p3 = out[1];
+            let mut p2 = out[2];
+            let mut p1 = out[3];
+            for slot in &mut out[4..] {
                 let pred = 4_i64
-                    .wrapping_mul(out[i - 1])
-                    .wrapping_sub(6_i64.wrapping_mul(out[i - 2]))
-                    .wrapping_add(4_i64.wrapping_mul(out[i - 3]))
-                    .wrapping_sub(out[i - 4]);
-                out[i] = out[i].wrapping_add(pred);
+                    .wrapping_mul(p1)
+                    .wrapping_sub(6_i64.wrapping_mul(p2))
+                    .wrapping_add(4_i64.wrapping_mul(p3))
+                    .wrapping_sub(p4);
+                let cur = slot.wrapping_add(pred);
+                *slot = cur;
+                p4 = p3;
+                p3 = p2;
+                p2 = p1;
+                p1 = cur;
             }
         }
         _ => {}
     }
 }
 
-fn restore_lpc(order: usize, coeffs: &[i64], shift: u32, out: &mut [i64]) {
-    for i in order..out.len() {
-        let mut sum = 0_i64;
-        for j in 0..order {
-            sum = sum.wrapping_add(coeffs[j].wrapping_mul(out[i - 1 - j]));
+fn restore_lpc_const<const ORDER: usize>(coeffs: &[i64], shift: u32, out: &mut [i64]) {
+    let mut rev = [0_i64; ORDER];
+    for k in 0..ORDER {
+        rev[k] = coeffs[ORDER - 1 - k];
+    }
+    for i in ORDER..out.len() {
+        let window = &out[i - ORDER..i];
+        let mut s0 = 0_i64;
+        let mut s1 = 0_i64;
+        let mut k = 0;
+        while k + 1 < ORDER {
+            s0 = s0.wrapping_add(rev[k].wrapping_mul(window[k]));
+            s1 = s1.wrapping_add(rev[k + 1].wrapping_mul(window[k + 1]));
+            k += 2;
+        }
+        let mut sum = s0.wrapping_add(s1);
+        if k < ORDER {
+            sum = sum.wrapping_add(rev[k].wrapping_mul(window[k]));
         }
         out[i] = out[i].wrapping_add(sum >> shift);
+    }
+}
+
+fn restore_lpc(order: usize, coeffs: &[i64], shift: u32, out: &mut [i64]) {
+    if order == 0 || order > out.len() || order > MAX_SUBFRAME_ORDER {
+        return;
+    }
+    match order {
+        1 => restore_lpc_const::<1>(coeffs, shift, out),
+        2 => restore_lpc_const::<2>(coeffs, shift, out),
+        3 => restore_lpc_const::<3>(coeffs, shift, out),
+        4 => restore_lpc_const::<4>(coeffs, shift, out),
+        5 => restore_lpc_const::<5>(coeffs, shift, out),
+        6 => restore_lpc_const::<6>(coeffs, shift, out),
+        7 => restore_lpc_const::<7>(coeffs, shift, out),
+        8 => restore_lpc_const::<8>(coeffs, shift, out),
+        9 => restore_lpc_const::<9>(coeffs, shift, out),
+        10 => restore_lpc_const::<10>(coeffs, shift, out),
+        11 => restore_lpc_const::<11>(coeffs, shift, out),
+        12 => restore_lpc_const::<12>(coeffs, shift, out),
+        _ => {
+            // Reverse coefficients so each dot product walks forward over a contiguous
+            // slice `out[i - order..i]`. Wrapping two's-complement addition is
+            // associative and commutative, so the sum is bit-for-bit identical.
+            let mut rev = [0_i64; MAX_SUBFRAME_ORDER];
+            for (dst, &src) in rev[..order].iter_mut().zip(coeffs[..order].iter().rev()) {
+                *dst = src;
+            }
+            let rev_coeffs = &rev[..order];
+            for i in order..out.len() {
+                let window = &out[i - order..i];
+                let mut sum = 0_i64;
+                for (&c, &s) in rev_coeffs.iter().zip(window) {
+                    sum = sum.wrapping_add(c.wrapping_mul(s));
+                }
+                out[i] = out[i].wrapping_add(sum >> shift);
+            }
+        }
     }
 }
 
@@ -1175,8 +1626,10 @@ const CRC8_TABLE: [u8; 256] = {
     table
 };
 
-const CRC16_TABLE: [u16; 256] = {
-    let mut table = [0_u16; 256];
+/// 4-way slicing-by-4 lookup tables for CRC-16/UMTS (polynomial `0x8005`, MSB-first).
+/// `CRC16_TABLES[0]` is the standard 1-byte table; `CRC16_TABLES[k]` advances by `k` zero bytes.
+const CRC16_TABLES: [[u16; 256]; 4] = {
+    let mut tables = [[0_u16; 256]; 4];
     let mut i = 0;
     while i < 256 {
         let mut crc = (i as u16) << 8;
@@ -1189,10 +1642,20 @@ const CRC16_TABLE: [u16; 256] = {
             };
             bit += 1;
         }
-        table[i] = crc;
+        tables[0][i] = crc;
         i += 1;
     }
-    table
+    let mut t = 1;
+    while t < 4 {
+        let mut idx = 0;
+        while idx < 256 {
+            let prev = tables[t - 1][idx];
+            tables[t][idx] = (prev << 8) ^ tables[0][(prev >> 8) as usize];
+            idx += 1;
+        }
+        t += 1;
+    }
+    tables
 };
 
 #[inline]
@@ -1202,7 +1665,23 @@ fn update_crc8(crc: u8, byte: u8) -> u8 {
 
 #[inline]
 fn update_crc16(crc: u16, byte: u8) -> u16 {
-    (crc << 8) ^ CRC16_TABLE[usize::from(((crc >> 8) as u8) ^ byte)]
+    (crc << 8) ^ CRC16_TABLES[0][usize::from(((crc >> 8) as u8) ^ byte)]
+}
+
+#[inline]
+fn crc16_slice(mut crc: u16, bytes: &[u8]) -> u16 {
+    let chunks = bytes.chunks_exact(4);
+    let rem = chunks.remainder();
+    for chunk in chunks {
+        crc = CRC16_TABLES[3][usize::from(((crc >> 8) as u8) ^ chunk[0])]
+            ^ CRC16_TABLES[2][usize::from((crc as u8) ^ chunk[1])]
+            ^ CRC16_TABLES[1][usize::from(chunk[2])]
+            ^ CRC16_TABLES[0][usize::from(chunk[3])];
+    }
+    for &byte in rem {
+        crc = update_crc16(crc, byte);
+    }
+    crc
 }
 
 fn read_exact_invalid<R: Read>(
@@ -1249,9 +1728,11 @@ pub struct FlacStreamWriter<W: Write + Seek> {
     seekpoints: Vec<FlacSeekPoint>,
     left: Vec<i32>,
     right: Vec<i32>,
+    folded_scratch: Vec<u64>,
     frame_buf: Vec<u8>,
 }
 
+#[inline]
 fn sample_in_range(sample: i32, bits_per_sample: u16) -> bool {
     match bits_per_sample {
         16 => (i32::from(i16::MIN)..=i32::from(i16::MAX)).contains(&sample),
@@ -1360,6 +1841,18 @@ impl<W: Write + Seek> FlacStreamWriter<W> {
                 .try_reserve_exact(block_size)
                 .map_err(|_| ImportError::AllocationFailed)?;
         }
+        let mut folded_scratch = Vec::new();
+        folded_scratch
+            .try_reserve_exact(block_size)
+            .map_err(|_| ImportError::AllocationFailed)?;
+        let frame_cap = block_size
+            .saturating_mul(usize::from(channels))
+            .saturating_mul(usize::from(bits_per_sample / 8))
+            .saturating_add(64);
+        let mut frame_buf = Vec::new();
+        frame_buf
+            .try_reserve_exact(frame_cap)
+            .map_err(|_| ImportError::AllocationFailed)?;
 
         Ok(Self {
             writer,
@@ -1379,7 +1872,8 @@ impl<W: Write + Seek> FlacStreamWriter<W> {
             seekpoints,
             left,
             right,
-            frame_buf: Vec::new(),
+            folded_scratch,
+            frame_buf,
         })
     }
 
@@ -1417,12 +1911,17 @@ impl<W: Write + Seek> FlacStreamWriter<W> {
                 ));
             }
         }
-        for &[l, r] in frames {
-            self.left.push(l);
-            self.right.push(r);
+        let mut rest = frames;
+        while !rest.is_empty() {
+            let space = self.block_size - self.left.len();
+            let take = space.min(rest.len());
+            let (chunk, tail) = rest.split_at(take);
+            self.left.extend(chunk.iter().map(|&[l, _]| l));
+            self.right.extend(chunk.iter().map(|&[_, r]| r));
             if self.left.len() == self.block_size {
                 self.flush_block()?;
             }
+            rest = tail;
         }
         Ok(())
     }
@@ -1472,6 +1971,7 @@ impl<W: Write + Seek> FlacStreamWriter<W> {
         self.frame_buf.clear();
         encode_flac_frame_into(
             &mut self.frame_buf,
+            &mut self.folded_scratch,
             self.sample_rate,
             self.channels,
             self.bits_per_sample,
@@ -1520,66 +2020,105 @@ impl<W: Write + Seek> FlacStreamWriter<W> {
 
 struct FlacBitWriter<'a> {
     bytes: &'a mut Vec<u8>,
-    cur: u8,
-    bits: u8,
+    /// Right-aligned bit accumulator (`0..64` active bits in LSBs).
+    buf: u64,
+    bits: u32,
 }
 
 impl<'a> FlacBitWriter<'a> {
     fn new(bytes: &'a mut Vec<u8>) -> Self {
         Self {
             bytes,
-            cur: 0,
+            buf: 0,
             bits: 0,
         }
     }
 
+    #[inline]
     fn push_byte(&mut self, b: u8) {
+        debug_assert_eq!(self.bits, 0);
         self.bytes.push(b);
     }
 
-    fn push_bits(&mut self, val: u64, mut n: u32) {
-        while n > 0 {
-            let space = 8 - u32::from(self.bits);
-            let take = n.min(space);
-            let shift = n - take;
-            let mask = if take == 64 {
-                u64::MAX
+    #[inline]
+    fn push_bits_clean(&mut self, val: u64, n: u32) {
+        let total = self.bits + n;
+        if total < 64 {
+            self.buf = (self.buf << n) | val;
+            self.bits = total;
+        } else {
+            let shift = total - 64;
+            let fill = 64 - self.bits;
+            let hi = if fill == 64 { 0 } else { self.buf << fill };
+            let top = hi | (val >> shift);
+            self.bytes.extend_from_slice(&top.to_be_bytes());
+            self.bits = shift;
+            self.buf = if shift == 0 {
+                0
             } else {
-                (1_u64 << take) - 1
+                val & ((1_u64 << shift) - 1)
             };
-            let chunk = ((val >> shift) & mask) as u8;
-            self.cur = if take == 8 {
-                chunk
-            } else {
-                (self.cur << take) | chunk
-            };
-            self.bits += take as u8;
-            n -= take;
-            if self.bits == 8 {
-                self.bytes.push(self.cur);
-                self.cur = 0;
-                self.bits = 0;
+        }
+    }
+
+    #[inline]
+    fn push_bits(&mut self, val: u64, n: u32) {
+        if n == 0 {
+            return;
+        }
+        debug_assert!(n <= 64);
+        let masked = if n == 64 {
+            val
+        } else {
+            val & ((1_u64 << n) - 1)
+        };
+        self.push_bits_clean(masked, n);
+    }
+
+    #[inline]
+    fn push_unary(&mut self, q: u32) {
+        let mut remaining = q;
+        while remaining >= 63 {
+            self.push_bits_clean(0, 63);
+            remaining -= 63;
+        }
+        self.push_bits_clean(1, remaining + 1);
+    }
+
+    #[inline]
+    fn push_rice(&mut self, q: u32, r: u64, param: u32) {
+        let total_bits = q.saturating_add(1).saturating_add(param);
+        if total_bits <= 64 {
+            let code = (1_u64 << param) | r;
+            self.push_bits_clean(code, total_bits);
+        } else {
+            self.push_unary(q);
+            if param > 0 {
+                self.push_bits_clean(r, param);
             }
         }
     }
 
-    fn push_unary(&mut self, q: u32) {
-        let mut remaining = q;
-        while remaining >= 32 {
-            self.push_bits(0, 32);
-            remaining -= 32;
-        }
-        if remaining > 0 {
-            self.push_bits(0, remaining);
-        }
-        self.push_bits(1, 1);
-    }
-
     fn align(&mut self) {
-        if self.bits > 0 {
-            let pad = 8 - u32::from(self.bits);
-            self.push_bits(0, pad);
+        if self.bits == 0 {
+            return;
         }
+        let rem = self.bits & 7;
+        if rem > 0 {
+            let pad = 8 - rem;
+            self.buf <<= pad;
+            self.bits += pad;
+        }
+        let byte_count = (self.bits >> 3) as usize;
+        let shifted = if self.bits == 64 {
+            self.buf
+        } else {
+            self.buf << (64 - self.bits)
+        };
+        let bytes = shifted.to_be_bytes();
+        self.bytes.extend_from_slice(&bytes[..byte_count]);
+        self.buf = 0;
+        self.bits = 0;
     }
 }
 
@@ -1627,7 +2166,13 @@ fn push_utf8_coded_number(w: &mut FlacBitWriter<'_>, num: u64) -> Result<(), Imp
     Ok(())
 }
 
-fn encode_subframe(w: &mut FlacBitWriter<'_>, slice: &[i32], bps: u32, mask: u64) {
+fn encode_subframe(
+    w: &mut FlacBitWriter<'_>,
+    folded_scratch: &mut Vec<u64>,
+    slice: &[i32],
+    bps: u32,
+    mask: u64,
+) {
     let bs = slice.len();
     if bs > 0 && slice.iter().all(|&s| s == slice[0]) {
         // CONSTANT subframe
@@ -1638,17 +2183,18 @@ fn encode_subframe(w: &mut FlacBitWriter<'_>, slice: &[i32], bps: u32, mask: u64
 
     // Evaluate FIXED order 1 with Rice2 partition order 0 against VERBATIM.
     if bs >= 2 {
-        let mut sum_folded: u128 = 0;
-        for i in 1..bs {
-            let res = i64::from(slice[i]) - i64::from(slice[i - 1]);
-            let folded = if res >= 0 {
-                (res as u64) << 1
-            } else {
-                ((-res - 1) as u64) << 1 | 1
-            };
-            sum_folded += u128::from(folded);
+        folded_scratch.clear();
+        let mut sum_folded: u64 = 0;
+        let mut prev = i64::from(slice[0]);
+        for &cur_i32 in &slice[1..] {
+            let cur = i64::from(cur_i32);
+            let res = cur - prev;
+            prev = cur;
+            let folded = ((res << 1) ^ (res >> 63)) as u64;
+            folded_scratch.push(folded);
+            sum_folded = sum_folded.saturating_add(folded);
         }
-        let avg = (sum_folded / (bs as u128 - 1)) as u64;
+        let avg = sum_folded / ((bs - 1) as u64);
         // Rice2 parameter in 0..=30 (31 is escape code).
         let param: u32 = if avg <= 1 {
             0
@@ -1656,26 +2202,20 @@ fn encode_subframe(w: &mut FlacBitWriter<'_>, slice: &[i32], bps: u32, mask: u64
             (63 - avg.leading_zeros()).min(30)
         };
         let verbatim_bits = 8_u64 + (bs as u64) * u64::from(bps);
-        let mut fixed_bits = 8_u64 + u64::from(bps) + 2 + 4 + 5;
-        let mut feasible = true;
-        for i in 1..bs {
-            let res = i64::from(slice[i]) - i64::from(slice[i - 1]);
-            let folded = if res >= 0 {
-                (res as u64) << 1
-            } else {
-                ((-res - 1) as u64) << 1 | 1
-            };
+        let header_and_base_bits = 8_u64
+            + u64::from(bps)
+            + 2
+            + 4
+            + 5
+            + ((bs - 1) as u64).saturating_mul(1_u64 + u64::from(param));
+        let mut max_q = 0_u64;
+        let mut sum_q = 0_u64;
+        for &folded in folded_scratch.iter() {
             let q = folded >> param;
-            if q > 512 {
-                feasible = false;
-                break;
-            }
-            fixed_bits = fixed_bits.saturating_add(q + 1 + u64::from(param));
-            if fixed_bits >= verbatim_bits {
-                feasible = false;
-                break;
-            }
+            max_q = max_q.max(q);
+            sum_q = sum_q.saturating_add(q);
         }
+        let feasible = max_q <= 512 && header_and_base_bits.saturating_add(sum_q) < verbatim_bits;
         if feasible {
             // FIXED order 1 (subframe type = 8 + 1 = 9) with Rice2 (coding method = 1), partition order 0
             w.push_bits(9_u64 << 1, 8);
@@ -1684,19 +2224,10 @@ fn encode_subframe(w: &mut FlacBitWriter<'_>, slice: &[i32], bps: u32, mask: u64
             w.push_bits(0, 4); // partition order 0
             w.push_bits(u64::from(param), 5);
             let rem_mask = if param == 0 { 0 } else { (1_u64 << param) - 1 };
-            for i in 1..bs {
-                let res = i64::from(slice[i]) - i64::from(slice[i - 1]);
-                let folded = if res >= 0 {
-                    (res as u64) << 1
-                } else {
-                    ((-res - 1) as u64) << 1 | 1
-                };
+            for &folded in folded_scratch.iter() {
                 let q = (folded >> param) as u32;
                 let r = folded & rem_mask;
-                w.push_unary(q);
-                if param > 0 {
-                    w.push_bits(r, param);
-                }
+                w.push_rice(q, r, param);
             }
             return;
         }
@@ -1709,8 +2240,10 @@ fn encode_subframe(w: &mut FlacBitWriter<'_>, slice: &[i32], bps: u32, mask: u64
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn encode_flac_frame_into(
     out: &mut Vec<u8>,
+    folded_scratch: &mut Vec<u64>,
     _sample_rate: u32,
     channels: u16,
     bits_per_sample: u16,
@@ -1748,16 +2281,13 @@ fn encode_flac_frame_into(
         (1_u64 << bps) - 1
     };
 
-    encode_subframe(&mut w, left, bps, mask);
+    encode_subframe(&mut w, folded_scratch, left, bps, mask);
     if let Some(right) = right {
-        encode_subframe(&mut w, right, bps, mask);
+        encode_subframe(&mut w, folded_scratch, right, bps, mask);
     }
     w.align();
 
-    let mut crc16 = 0_u16;
-    for &b in w.bytes.iter() {
-        crc16 = update_crc16(crc16, b);
-    }
+    let crc16 = crc16_slice(0, w.bytes);
     w.push_byte((crc16 >> 8) as u8);
     w.push_byte((crc16 & 0xFF) as u8);
     Ok(())
@@ -2462,5 +2992,236 @@ mod writer_tests {
             decode_audio(&storm_aiff, Limits::new(1024 * 1024, 1024)),
             Err(ImportError::LimitExceeded("chunk headers"))
         ));
+    }
+
+    #[test]
+    fn crc16_slice_matches_bytewise_across_lengths_and_seeds() {
+        let mut data = Vec::with_capacity(260);
+        let mut x = 0x9E37_79B9_u32;
+        for _ in 0..260 {
+            x ^= x << 13;
+            x ^= x >> 17;
+            x ^= x << 5;
+            data.push((x & 0xFF) as u8);
+        }
+        for seed in [0_u16, 0xFFFF, 0x1234, 0x8005] {
+            for len in 0..=67 {
+                let mut bytewise = seed;
+                for &b in &data[..len] {
+                    bytewise = update_crc16(bytewise, b);
+                }
+                assert_eq!(crc16_slice(seed, &data[..len]), bytewise, "len={len}");
+            }
+            let mut full_bytewise = seed;
+            for &b in &data {
+                full_bytewise = update_crc16(full_bytewise, b);
+            }
+            assert_eq!(crc16_slice(seed, &data), full_bytewise);
+        }
+    }
+
+    #[test]
+    fn bit_readers_and_writer_match_across_word_and_chunk_boundaries() {
+        // Build a synthetic payload > 4096 bytes exercising:
+        // - raw header bytes (CRC-8)
+        // - unary runs spanning 0, 7, 8, 31, 32, 63, 64, 65, 130 zeros
+        // - arbitrary read_bits widths 1..=33 + 64
+        // - Rice partitions with param = 0, param = 5, param = 18 (crossing 4096-byte chunk boundary)
+        // - non-zero padding rejection and trailing footer byte rewind after align_to_byte
+        let mut payload = Vec::new();
+        let header = [0xFF_u8, 0xF9, 0x70, 0x10, 0x00, 0x0F, 0xFF];
+        let mut expected_crc8 = 0_u8;
+        let unary_cases = [0_u32, 1, 7, 8, 31, 32, 63, 64, 65, 130];
+        let bit_cases: [(u32, u64); 8] = [
+            (1, 1),
+            (3, 0b101),
+            (7, 0x5A),
+            (16, 0xBEEF),
+            (24, 0xAB_CDEF),
+            (33, 0x1_55AA_33CC),
+            (64, 0x0123_4567_89AB_CDEF),
+            (5, 0b10011),
+        ];
+        let rice0: Vec<i64> = (-20..=20).collect();
+        let rice5: Vec<i64> = (0..1800)
+            .map(|i| {
+                let v = ((i * 73) % 900) as i64 - 450;
+                if i == 777 { 5000 } else { v } // forces slow-path long unary q > 64
+            })
+            .collect();
+        let rice18: Vec<i64> = (0..1200)
+            .map(|i| ((i * 19_123) % 1_200_000) as i64 - 600_000)
+            .collect();
+
+        {
+            let mut w = FlacBitWriter::new(&mut payload);
+            for &b in &header {
+                w.push_byte(b);
+                expected_crc8 = update_crc8(expected_crc8, b);
+            }
+            for &u in &unary_cases {
+                w.push_unary(u);
+            }
+            for &(n, val) in &bit_cases {
+                w.push_bits(val, n);
+            }
+            for (param, samples) in [(0_u32, &rice0), (5, &rice5), (18, &rice18)] {
+                let rem_mask = if param == 0 { 0 } else { (1_u64 << param) - 1 };
+                for &s in samples {
+                    let folded = ((s << 1) ^ (s >> 63)) as u64;
+                    w.push_rice((folded >> param) as u32, folded & rem_mask, param);
+                }
+            }
+            w.align();
+        }
+        assert!(
+            payload.len() > 4096,
+            "test stream should cross StreamBitReader's 4096-byte chunk boundary"
+        );
+        let expected_crc16 = crc16_slice(0, &payload);
+        let body_len = payload.len();
+        payload.push((expected_crc16 >> 8) as u8);
+        payload.push((expected_crc16 & 0xFF) as u8);
+        // Trailing next-frame sentinel bytes that must NOT be consumed or hashed into crc16.
+        payload.extend_from_slice(&[0xDE, 0xAD, 0xBE, 0xEF, 0x11, 0x22, 0x33, 0x44]);
+
+        let verify_reader = |r: &mut dyn BitSource| {
+            for &b in &header {
+                assert_eq!(r.read_byte_raw().unwrap(), b);
+            }
+            assert_eq!(r.crc8(), expected_crc8);
+            for &u in &unary_cases {
+                assert_eq!(r.read_unary().unwrap(), u);
+            }
+            for &(n, val) in &bit_cases {
+                assert_eq!(r.read_bits(n).unwrap(), val);
+            }
+            let mut got0 = vec![0_i64; rice0.len()];
+            let mut got5 = vec![0_i64; rice5.len()];
+            let mut got18 = vec![0_i64; rice18.len()];
+            r.decode_rice_samples(0, &mut got0).unwrap();
+            r.decode_rice_samples(5, &mut got5).unwrap();
+            r.decode_rice_samples(18, &mut got18).unwrap();
+            assert_eq!(got0, rice0);
+            assert_eq!(got5, rice5);
+            assert_eq!(got18, rice18);
+            r.align_to_byte().unwrap();
+            assert_eq!(r.crc16(), expected_crc16);
+            let hi = u16::from(r.read_byte_raw().unwrap());
+            let lo = u16::from(r.read_byte_raw().unwrap());
+            assert_eq!((hi << 8) | lo, expected_crc16);
+        };
+
+        let mut slice_reader = SliceBitReader::new(&payload);
+        verify_reader(&mut slice_reader);
+        assert_eq!(slice_reader.bytes_consumed(), body_len + 2);
+
+        let mut cursor = Cursor::new(payload.as_slice());
+        let mut stream_reader = StreamBitReader::new(&mut cursor, payload.len() as u64);
+        verify_reader(&mut stream_reader);
+        assert_eq!(stream_reader.bytes_consumed(), (body_len + 2) as u64);
+
+        // Non-zero padding bits must be rejected even when trailing full bytes are prefetched.
+        let bad_pad = [0b1010_0001_u8, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77];
+        let mut sr = SliceBitReader::new(&bad_pad);
+        assert_eq!(sr.read_bits(4).unwrap(), 0b1010);
+        assert!(matches!(
+            sr.align_to_byte(),
+            Err(ImportError::Invalid("non-zero FLAC frame padding bits"))
+        ));
+        let mut c2 = Cursor::new(bad_pad.as_slice());
+        let mut str_r = StreamBitReader::new(&mut c2, bad_pad.len() as u64);
+        assert_eq!(str_r.read_bits(4).unwrap(), 0b1010);
+        assert!(matches!(
+            str_r.align_to_byte(),
+            Err(ImportError::Invalid("non-zero FLAC frame padding bits"))
+        ));
+    }
+
+    #[test]
+    fn restore_fixed_and_lpc_match_naive_reference_including_wrapping() {
+        let base = [
+            12_i64,
+            -7,
+            305,
+            -1024,
+            55,
+            -9999,
+            42,
+            100_000,
+            i64::MAX / 4,
+            i64::MIN / 4,
+            17,
+            -33,
+            8192,
+            -4096,
+            99,
+            -1,
+            2345,
+            -6789,
+            0,
+            1,
+            -1,
+            777,
+        ];
+        for order in 0..=4 {
+            let mut got = base;
+            let mut expected = base;
+            restore_fixed(order, &mut got);
+            match order {
+                0 => {}
+                1 => {
+                    for i in 1..expected.len() {
+                        expected[i] = expected[i].wrapping_add(expected[i - 1]);
+                    }
+                }
+                2 => {
+                    for i in 2..expected.len() {
+                        let p = 2_i64
+                            .wrapping_mul(expected[i - 1])
+                            .wrapping_sub(expected[i - 2]);
+                        expected[i] = expected[i].wrapping_add(p);
+                    }
+                }
+                3 => {
+                    for i in 3..expected.len() {
+                        let p = 3_i64
+                            .wrapping_mul(expected[i - 1])
+                            .wrapping_sub(3_i64.wrapping_mul(expected[i - 2]))
+                            .wrapping_add(expected[i - 3]);
+                        expected[i] = expected[i].wrapping_add(p);
+                    }
+                }
+                4 => {
+                    for i in 4..expected.len() {
+                        let p = 4_i64
+                            .wrapping_mul(expected[i - 1])
+                            .wrapping_sub(6_i64.wrapping_mul(expected[i - 2]))
+                            .wrapping_add(4_i64.wrapping_mul(expected[i - 3]))
+                            .wrapping_sub(expected[i - 4]);
+                        expected[i] = expected[i].wrapping_add(p);
+                    }
+                }
+                _ => {}
+            }
+            assert_eq!(got, expected, "fixed order={order}");
+        }
+
+        let coeffs = [
+            1400_i64, -520, 180, -60, 32, -16, 12, -8, 6, -4, 3, -1, 5, -2, 7, -3,
+        ];
+        for order in 1..=16 {
+            let mut got = base;
+            let mut expected = base;
+            restore_lpc(order, &coeffs[..order], 10, &mut got);
+            for i in order..expected.len() {
+                let mut sum = 0_i64;
+                for j in 0..order {
+                    sum = sum.wrapping_add(coeffs[j].wrapping_mul(expected[i - 1 - j]));
+                }
+                expected[i] = expected[i].wrapping_add(sum >> 10);
+            }
+            assert_eq!(got, expected, "lpc order={order}");
+        }
     }
 }
