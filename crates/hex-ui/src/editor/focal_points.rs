@@ -402,7 +402,7 @@ impl EditorView {
             return None;
         }
         let state = self.state.as_ref()?;
-        let viewport = self.viewport?;
+        let viewport = self.visible_viewport(state.timeline_frames);
         let viewport_end = viewport.start.checked_add(viewport.length)?;
         if viewport.length == 0 {
             return None;
@@ -948,8 +948,10 @@ mod tests {
 
         // Keep an active time selection on drums so we prove hold-8 delete does
         // not accidentally toggle drums on key release, while a quick tap still does.
+        // Also leave `viewport == None` (the default fit-zoom state on real opens).
         visual.update(|window, cx| {
             editor.update(cx, |view, cx| {
+                view.viewport = None;
                 view.focus.focus(window);
                 view.selected_track = Some(drums);
                 view.interaction.time_selection = Some(TimeSelection {
