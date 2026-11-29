@@ -421,7 +421,8 @@ impl PreparedNativeMidiProcessor for PreparedPitchMidiProcessor {
     fn create_runtime(&self) -> Box<dyn MutableMidiProcessorRuntime> {
         Box::new(PitchMidiRuntime {
             config: *self,
-            active: [None; PITCH_MAX_ACTIVE_OCCURRENCES],
+            active: [EMPTY_PITCH_OCCURRENCE; PITCH_MAX_ACTIVE_OCCURRENCES],
+            active_len: 0,
         })
     }
 
@@ -437,25 +438,34 @@ struct TrackedPitchOccurrence {
     emitted: bool,
 }
 
+const EMPTY_PITCH_OCCURRENCE: TrackedPitchOccurrence = TrackedPitchOccurrence {
+    occurrence_id: 0,
+    emitted: false,
+};
+
 #[derive(Clone)]
 struct PitchMidiRuntime {
     config: PreparedPitchMidiProcessor,
-    active: [Option<TrackedPitchOccurrence>; PITCH_MAX_ACTIVE_OCCURRENCES],
+    active: [TrackedPitchOccurrence; PITCH_MAX_ACTIVE_OCCURRENCES],
+    active_len: usize,
 }
 
 impl PitchMidiRuntime {
-    fn find_slot(slots: &[Option<TrackedPitchOccurrence>], occurrence_id: u64) -> Option<usize> {
+    fn find_slot(slots: &[TrackedPitchOccurrence], occurrence_id: u64) -> Option<usize> {
         slots
             .iter()
-            .position(|slot| slot.is_some_and(|entry| entry.occurrence_id == occurrence_id))
+            .position(|entry| entry.occurrence_id == occurrence_id)
     }
 
-    fn find_free_slot(slots: &[Option<TrackedPitchOccurrence>]) -> Option<usize> {
-        slots.iter().position(Option::is_none)
-    }
-
-    fn count_active(slots: &[Option<TrackedPitchOccurrence>]) -> usize {
-        slots.iter().flatten().count()
+    fn remove_slot(
+        slots: &mut [TrackedPitchOccurrence],
+        len: &mut usize,
+        idx: usize,
+    ) -> TrackedPitchOccurrence {
+        let removed = slots[idx];
+        *len -= 1;
+        slots[idx] = slots[*len];
+        removed
     }
 }
 
@@ -470,7 +480,14 @@ impl MutableMidiProcessorRuntime for PitchMidiRuntime {
         if input.len() > self.config.max_input_events {
             return Err(NativeMidiProcessorError::InputEventCapacityExceeded);
         }
-        let mut simulated = self.active;
+        if input.is_empty() {
+            return Ok(0);
+        }
+        let mut simulated = [EMPTY_PITCH_OCCURRENCE; PITCH_MAX_ACTIVE_OCCURRENCES];
+        let mut sim_len = self.active_len;
+        if sim_len > 0 {
+            simulated[..sim_len].copy_from_slice(&self.active[..sim_len]);
+        }
         let active_cap = self.config.max_active_occurrences;
         let mut output_count = 0_usize;
         let mut work_units = 0_usize;
@@ -485,16 +502,18 @@ impl MutableMidiProcessorRuntime for PitchMidiRuntime {
                     pitch,
                     ..
                 } => {
-                    if Self::find_slot(&simulated[..active_cap], occurrence_id).is_some() {
+                    if Self::find_slot(&simulated[..sim_len], occurrence_id).is_some() {
                         return Err(NativeMidiProcessorError::DuplicateOccurrence);
                     }
-                    let free = Self::find_free_slot(&simulated[..active_cap])
-                        .ok_or(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded)?;
+                    if sim_len >= active_cap {
+                        return Err(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded);
+                    }
                     let emitted = self.config.settings.map_pitch(pitch).is_some();
-                    simulated[free] = Some(TrackedPitchOccurrence {
+                    simulated[sim_len] = TrackedPitchOccurrence {
                         occurrence_id,
                         emitted,
-                    });
+                    };
+                    sim_len += 1;
                     if emitted {
                         output_count = output_count
                             .checked_add(1)
@@ -505,11 +524,9 @@ impl MutableMidiProcessorRuntime for PitchMidiRuntime {
                     }
                 }
                 NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
-                    let slot = Self::find_slot(&simulated[..active_cap], occurrence_id)
+                    let slot = Self::find_slot(&simulated[..sim_len], occurrence_id)
                         .ok_or(NativeMidiProcessorError::OrphanedNoteOff)?;
-                    let Some(entry) = simulated[slot].take() else {
-                        return Err(NativeMidiProcessorError::OrphanedNoteOff);
-                    };
+                    let entry = Self::remove_slot(&mut simulated, &mut sim_len, slot);
                     if entry.emitted {
                         output_count = output_count
                             .checked_add(1)
@@ -522,11 +539,9 @@ impl MutableMidiProcessorRuntime for PitchMidiRuntime {
                 NativeInstrumentEvent::NotePressure { occurrence_id, .. }
                 | NativeInstrumentEvent::NotePitchBend { occurrence_id, .. }
                 | NativeInstrumentEvent::NoteTimbre { occurrence_id, .. } => {
-                    let slot = Self::find_slot(&simulated[..active_cap], occurrence_id.get())
+                    let slot = Self::find_slot(&simulated[..sim_len], occurrence_id.get())
                         .ok_or(NativeMidiProcessorError::InvalidInputEventBatch)?;
-                    let Some(entry) = simulated[slot] else {
-                        return Err(NativeMidiProcessorError::InvalidInputEventBatch);
-                    };
+                    let entry = simulated[slot];
                     if entry.emitted {
                         output_count = output_count
                             .checked_add(1)
@@ -564,6 +579,9 @@ impl MutableMidiProcessorRuntime for PitchMidiRuntime {
         output: &mut MidiProcessorOutput<'_>,
         _clock: Option<&dyn NativeInstrumentClock>,
     ) {
+        if input.is_empty() {
+            return;
+        }
         let active_cap = self.config.max_active_occurrences;
         for &event in input {
             let _ = output.charge_work(1);
@@ -575,11 +593,12 @@ impl MutableMidiProcessorRuntime for PitchMidiRuntime {
                     velocity,
                 } => {
                     let mapped = self.config.settings.map_pitch(pitch);
-                    if let Some(free) = Self::find_free_slot(&self.active[..active_cap]) {
-                        self.active[free] = Some(TrackedPitchOccurrence {
+                    if self.active_len < active_cap {
+                        self.active[self.active_len] = TrackedPitchOccurrence {
                             occurrence_id,
                             emitted: mapped.is_some(),
-                        });
+                        };
+                        self.active_len += 1;
                     }
                     if let Some(transposed) = mapped {
                         let _ = output.charge_work(1);
@@ -595,23 +614,25 @@ impl MutableMidiProcessorRuntime for PitchMidiRuntime {
                     frame_offset,
                     occurrence_id,
                 } => {
-                    if let Some(slot) = Self::find_slot(&self.active[..active_cap], occurrence_id)
-                        && let Some(entry) = self.active[slot].take()
-                        && entry.emitted
+                    if let Some(slot) =
+                        Self::find_slot(&self.active[..self.active_len], occurrence_id)
                     {
-                        let _ = output.charge_work(1);
-                        let _ = output.push(NativeInstrumentEvent::NoteOff {
-                            frame_offset,
-                            occurrence_id,
-                        });
+                        let entry = Self::remove_slot(&mut self.active, &mut self.active_len, slot);
+                        if entry.emitted {
+                            let _ = output.charge_work(1);
+                            let _ = output.push(NativeInstrumentEvent::NoteOff {
+                                frame_offset,
+                                occurrence_id,
+                            });
+                        }
                     }
                 }
                 NativeInstrumentEvent::NotePressure { occurrence_id, .. }
                 | NativeInstrumentEvent::NotePitchBend { occurrence_id, .. }
                 | NativeInstrumentEvent::NoteTimbre { occurrence_id, .. } => {
                     if let Some(slot) =
-                        Self::find_slot(&self.active[..active_cap], occurrence_id.get())
-                        && self.active[slot].is_some_and(|entry| entry.emitted)
+                        Self::find_slot(&self.active[..self.active_len], occurrence_id.get())
+                        && self.active[slot].emitted
                     {
                         let _ = output.charge_work(1);
                         let _ = output.push(event);
@@ -636,9 +657,8 @@ impl MutableMidiProcessorRuntime for PitchMidiRuntime {
         if frame_count == 0 || frame_offset >= frame_count {
             return Err(NativeMidiProcessorError::InvalidInputEventBatch);
         }
-        let emitted = self.active[..self.config.max_active_occurrences]
+        let emitted = self.active[..self.active_len]
             .iter()
-            .flatten()
             .filter(|entry| entry.emitted)
             .count();
         if emitted > output_capacity || emitted > self.config.max_output_events {
@@ -655,17 +675,15 @@ impl MutableMidiProcessorRuntime for PitchMidiRuntime {
         frame_offset: usize,
         output: &mut MidiProcessorOutput<'_>,
     ) {
-        let active_cap = self.config.max_active_occurrences;
         let mut ids = [0_u64; PITCH_MAX_ACTIVE_OCCURRENCES];
         let mut len = 0_usize;
-        for slot in &mut self.active[..active_cap] {
-            if let Some(entry) = slot.take()
-                && entry.emitted
-            {
+        for entry in &self.active[..self.active_len] {
+            if entry.emitted {
                 ids[len] = entry.occurrence_id;
                 len += 1;
             }
         }
+        self.active_len = 0;
         ids[..len].sort_unstable();
         for &occurrence_id in &ids[..len] {
             let _ = output.charge_work(1);
@@ -677,11 +695,11 @@ impl MutableMidiProcessorRuntime for PitchMidiRuntime {
     }
 
     fn active_occurrence_count(&self) -> usize {
-        Self::count_active(&self.active[..self.config.max_active_occurrences])
+        self.active_len
     }
 
     fn reset(&mut self) {
-        self.active.fill(None);
+        self.active_len = 0;
     }
 
     /// Because downstream note releases are keyed by `occurrence_id` rather
@@ -701,18 +719,11 @@ impl MutableMidiProcessorRuntime for PitchMidiRuntime {
         let Some(other) = previous.as_any().downcast_ref::<Self>() else {
             return;
         };
-        self.active.fill(None);
-        let active_cap = self.config.max_active_occurrences;
-        for (write, entry) in other.active[..other.config.max_active_occurrences]
-            .iter()
-            .flatten()
-            .enumerate()
-        {
-            if write >= active_cap {
-                break;
-            }
-            self.active[write] = Some(*entry);
+        let len = other.active_len.min(self.config.max_active_occurrences);
+        if len > 0 {
+            self.active[..len].copy_from_slice(&other.active[..len]);
         }
+        self.active_len = len;
     }
 
     fn fixed_storage_bytes(&self) -> usize {

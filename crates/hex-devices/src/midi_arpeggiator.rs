@@ -494,8 +494,10 @@ impl PreparedNativeMidiProcessor for PreparedArpeggiatorMidiProcessor {
             next_order_seq: 1,
             next_step_beat: None,
             step_index: 0,
-            held: [None; ARPEGGIATOR_MAX_ACTIVE_OCCURRENCES],
-            active_generated: [None; ARPEGGIATOR_MAX_ACTIVE_OCCURRENCES],
+            held: [EMPTY_HELD_ARP_NOTE; ARPEGGIATOR_MAX_ACTIVE_OCCURRENCES],
+            held_len: 0,
+            active_generated: [0; ARPEGGIATOR_MAX_ACTIVE_OCCURRENCES],
+            active_generated_len: 0,
         })
     }
 
@@ -512,6 +514,13 @@ struct HeldArpNote {
     order_seq: u64,
 }
 
+const EMPTY_HELD_ARP_NOTE: HeldArpNote = HeldArpNote {
+    occurrence_id: 0,
+    pitch: 0,
+    velocity: 1,
+    order_seq: 0,
+};
+
 #[derive(Clone)]
 struct ArpeggiatorMidiRuntime {
     config: PreparedArpeggiatorMidiProcessor,
@@ -520,55 +529,40 @@ struct ArpeggiatorMidiRuntime {
     next_order_seq: u64,
     next_step_beat: Option<u64>,
     step_index: u32,
-    held: [Option<HeldArpNote>; ARPEGGIATOR_MAX_ACTIVE_OCCURRENCES],
-    active_generated: [Option<u64>; ARPEGGIATOR_MAX_ACTIVE_OCCURRENCES],
+    held: [HeldArpNote; ARPEGGIATOR_MAX_ACTIVE_OCCURRENCES],
+    held_len: usize,
+    active_generated: [u64; ARPEGGIATOR_MAX_ACTIVE_OCCURRENCES],
+    active_generated_len: usize,
 }
 
 impl ArpeggiatorMidiRuntime {
-    fn find_held(slots: &[Option<HeldArpNote>], id: u64) -> Option<usize> {
-        slots
-            .iter()
-            .position(|slot| slot.is_some_and(|entry| entry.occurrence_id == id))
+    fn find_held(slots: &[HeldArpNote], id: u64) -> Option<usize> {
+        slots.iter().position(|entry| entry.occurrence_id == id)
     }
 
-    fn find_free_held(slots: &[Option<HeldArpNote>]) -> Option<usize> {
-        slots.iter().position(Option::is_none)
+    fn remove_held(&mut self, idx: usize) {
+        self.held_len -= 1;
+        self.held[idx] = self.held[self.held_len];
     }
 
-    fn count_held(slots: &[Option<HeldArpNote>]) -> usize {
-        slots.iter().flatten().count()
+    fn find_generated(slots: &[u64], id: u64) -> Option<usize> {
+        slots.iter().position(|&slot| slot == id)
     }
 
-    fn find_generated(slots: &[Option<u64>], id: u64) -> Option<usize> {
-        slots.iter().position(|slot| *slot == Some(id))
-    }
-
-    fn find_free_generated(slots: &[Option<u64>]) -> Option<usize> {
-        slots.iter().position(Option::is_none)
-    }
-
-    fn count_generated(slots: &[Option<u64>]) -> usize {
-        slots.iter().flatten().count()
+    fn remove_generated(&mut self, idx: usize) {
+        self.active_generated_len -= 1;
+        self.active_generated[idx] = self.active_generated[self.active_generated_len];
     }
 
     /// Select the `(pitch, velocity)` for `self.step_index` from currently held
     /// notes under `self.config.settings`, without heap allocation.
     fn pick_step_note(&self) -> Option<(u8, u8)> {
-        let active_cap = self.config.max_active_occurrences;
-        let mut base = [HeldArpNote {
-            occurrence_id: 0,
-            pitch: 0,
-            velocity: 1,
-            order_seq: 0,
-        }; ARPEGGIATOR_MAX_ACTIVE_OCCURRENCES];
-        let mut base_len = 0_usize;
-        for &entry in self.held[..active_cap].iter().flatten() {
-            base[base_len] = entry;
-            base_len += 1;
-        }
+        let base_len = self.held_len;
         if base_len == 0 {
             return None;
         }
+        let mut base = [EMPTY_HELD_ARP_NOTE; ARPEGGIATOR_MAX_ACTIVE_OCCURRENCES];
+        base[..base_len].copy_from_slice(&self.held[..base_len]);
         let settings = self.config.settings;
         match settings.style {
             ArpeggiatorStyle::Up | ArpeggiatorStyle::UpDown => {
@@ -610,38 +604,119 @@ impl ArpeggiatorMidiRuntime {
         Some(expanded[idx])
     }
 
-    fn simulate_block(
-        &self,
+    fn sort_and_emit(
+        merged: &mut [NativeInstrumentEvent],
+        work_units: usize,
+        sink: &mut MidiProcessorOutput<'_>,
+    ) {
+        // Allocation-free stable sort by `(frame_offset, rank)`:
+        // CC/Expr (0) < NoteOff (1) < NoteOn (2).
+        let sort_key = |ev: NativeInstrumentEvent| -> (usize, u8) {
+            let rank = match ev {
+                NativeInstrumentEvent::Expression { .. }
+                | NativeInstrumentEvent::ControlChange { .. }
+                | NativeInstrumentEvent::PitchBend { .. } => 0,
+                NativeInstrumentEvent::NoteOff { .. } => 1,
+                NativeInstrumentEvent::NoteOn { .. } => 2,
+                _ => 3,
+            };
+            (ev.frame_offset(), rank)
+        };
+        for i in 1..merged.len() {
+            let cur = merged[i];
+            let key = sort_key(cur);
+            let mut j = i;
+            while j > 0 && sort_key(merged[j - 1]) > key {
+                merged[j] = merged[j - 1];
+                j -= 1;
+            }
+            merged[j] = cur;
+        }
+        let _ = sink.charge_work(work_units);
+        for &ev in merged.iter() {
+            let _ = sink.push(ev);
+        }
+    }
+
+    fn run_block_in_place(
+        &mut self,
         input: &[NativeInstrumentEvent],
         frame_count: usize,
         output_capacity: usize,
         clock: Option<&dyn NativeInstrumentClock>,
         emit: Option<&mut MidiProcessorOutput<'_>>,
-    ) -> Result<(Self, usize), NativeMidiProcessorError> {
+    ) -> Result<usize, NativeMidiProcessorError> {
         if frame_count == 0 {
             return Err(NativeMidiProcessorError::InvalidInputEventBatch);
         }
         if input.len() > self.config.max_input_events {
             return Err(NativeMidiProcessorError::InputEventCapacityExceeded);
         }
-        let mut state = self.clone();
-        let active_cap = state.config.max_active_occurrences;
-        let out_cap = output_capacity.min(state.config.max_output_events);
+        if input.is_empty() {
+            let step_due = if self.held_len > 0
+                && let Some(step_beat) = self.next_step_beat
+            {
+                resolve_future_time_in_block(
+                    FutureMidiTime::BeatQ32(step_beat),
+                    frame_count,
+                    clock,
+                )?
+                .is_some()
+            } else {
+                false
+            };
+            if !step_due && !self.queue.has_due_in_block(frame_count, clock)? {
+                return Ok(0);
+            }
+        }
+
+        let active_cap = self.config.max_active_occurrences;
+        let out_cap = output_capacity.min(self.config.max_output_events);
         let mut work_units = 0_usize;
 
-        let mut merged = [NativeInstrumentEvent::NoteOff {
+        let default_event = NativeInstrumentEvent::NoteOff {
             frame_offset: 0,
             occurrence_id: 1,
-        }; ARPEGGIATOR_MAX_OUTPUT_EVENTS];
+        };
+        const SMALL_MERGED_CAP: usize = 32;
+        let mut small_merged = [default_event; SMALL_MERGED_CAP];
+        let mut large_merged_storage: Option<
+            [NativeInstrumentEvent; ARPEGGIATOR_MAX_OUTPUT_EVENTS],
+        > = None;
+        let record_events = emit.is_some();
         let mut merged_len = 0_usize;
+
+        let push_merged =
+            |ev: NativeInstrumentEvent,
+             len: &mut usize,
+             small: &mut [NativeInstrumentEvent; SMALL_MERGED_CAP],
+             large: &mut Option<[NativeInstrumentEvent; ARPEGGIATOR_MAX_OUTPUT_EVENTS]>|
+             -> Result<(), NativeMidiProcessorError> {
+                if *len >= out_cap {
+                    return Err(NativeMidiProcessorError::OutputEventCapacityExceeded);
+                }
+                if record_events {
+                    if let Some(buf) = large.as_mut() {
+                        buf[*len] = ev;
+                    } else if *len < SMALL_MERGED_CAP {
+                        small[*len] = ev;
+                    } else {
+                        let buf = large.insert([default_event; ARPEGGIATOR_MAX_OUTPUT_EVENTS]);
+                        buf[..SMALL_MERGED_CAP].copy_from_slice(small);
+                        buf[*len] = ev;
+                    }
+                }
+                *len += 1;
+                Ok(())
+            };
 
         let mut in_idx = 0_usize;
         let mut steps_emitted = 0_usize;
 
         loop {
             let next_in_off = input.get(in_idx).map(|e| e.frame_offset());
-            let next_step_off = if Self::count_held(&state.held[..active_cap]) > 0
-                && let Some(step_beat) = state.next_step_beat
+            let next_step_off = if self.held_len > 0
+                && let Some(step_beat) = self.next_step_beat
             {
                 resolve_future_time_in_block(
                     FutureMidiTime::BeatQ32(step_beat),
@@ -672,23 +747,25 @@ impl ArpeggiatorMidiRuntime {
                         pitch,
                         velocity,
                     } => {
-                        if Self::find_held(&state.held[..active_cap], occurrence_id).is_some() {
+                        if Self::find_held(&self.held[..self.held_len], occurrence_id).is_some() {
                             return Err(NativeMidiProcessorError::DuplicateOccurrence);
                         }
-                        let was_empty = Self::count_held(&state.held[..active_cap]) == 0;
-                        let free = Self::find_free_held(&state.held[..active_cap])
-                            .ok_or(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded)?;
-                        let order_seq = state.next_order_seq;
-                        state.next_order_seq = order_seq.wrapping_add(1);
-                        state.held[free] = Some(HeldArpNote {
+                        if self.held_len >= active_cap {
+                            return Err(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded);
+                        }
+                        let was_empty = self.held_len == 0;
+                        let order_seq = self.next_order_seq;
+                        self.next_order_seq = order_seq.wrapping_add(1);
+                        self.held[self.held_len] = HeldArpNote {
                             occurrence_id,
                             pitch,
                             velocity,
                             order_seq,
-                        });
+                        };
+                        self.held_len += 1;
                         if was_empty {
-                            if state.config.settings.retrigger == ArpeggiatorRetrigger::Note {
-                                state.step_index = 0;
+                            if self.config.settings.retrigger == ArpeggiatorRetrigger::Note {
+                                self.step_index = 0;
                             }
                             let Some(clock_ref) = clock else {
                                 return Err(NativeMidiProcessorError::ClockUnavailable);
@@ -696,21 +773,22 @@ impl ArpeggiatorMidiRuntime {
                             let now_beat = clock_ref
                                 .beat_at_offset(frame_offset)
                                 .ok_or(NativeMidiProcessorError::ClockUnavailable)?;
-                            state.next_step_beat = Some(now_beat);
+                            self.next_step_beat = Some(now_beat);
                         }
                     }
                     NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
-                        let slot = Self::find_held(&state.held[..active_cap], occurrence_id)
+                        let slot = Self::find_held(&self.held[..self.held_len], occurrence_id)
                             .ok_or(NativeMidiProcessorError::OrphanedNoteOff)?;
-                        state.held[slot] = None;
-                        if Self::count_held(&state.held[..active_cap]) == 0 {
-                            state.next_step_beat = None;
+                        self.remove_held(slot);
+                        if self.held_len == 0 {
+                            self.next_step_beat = None;
                         }
                     }
                     NativeInstrumentEvent::NotePressure { occurrence_id, .. }
                     | NativeInstrumentEvent::NotePitchBend { occurrence_id, .. }
                     | NativeInstrumentEvent::NoteTimbre { occurrence_id, .. } => {
-                        if Self::find_held(&state.held[..active_cap], occurrence_id.get()).is_none()
+                        if Self::find_held(&self.held[..self.held_len], occurrence_id.get())
+                            .is_none()
                         {
                             return Err(NativeMidiProcessorError::InvalidInputEventBatch);
                         }
@@ -718,18 +796,18 @@ impl ArpeggiatorMidiRuntime {
                     NativeInstrumentEvent::Expression { .. }
                     | NativeInstrumentEvent::ControlChange { .. }
                     | NativeInstrumentEvent::PitchBend { .. } => {
-                        if merged_len >= out_cap {
-                            return Err(NativeMidiProcessorError::OutputEventCapacityExceeded);
-                        }
-                        merged[merged_len] = event;
-                        merged_len += 1;
+                        push_merged(
+                            event,
+                            &mut merged_len,
+                            &mut small_merged,
+                            &mut large_merged_storage,
+                        )?;
                         work_units = work_units
                             .checked_add(1)
                             .ok_or(NativeMidiProcessorError::WorkBudgetExceeded)?;
                     }
                 }
-            } else if let (Some(step_off), Some(step_beat)) = (next_step_off, state.next_step_beat)
-            {
+            } else if let (Some(step_off), Some(step_beat)) = (next_step_off, self.next_step_beat) {
                 if steps_emitted >= MAX_GENERATED_STEPS_PER_BLOCK {
                     return Err(NativeMidiProcessorError::WorkBudgetExceeded);
                 }
@@ -737,109 +815,93 @@ impl ArpeggiatorMidiRuntime {
                 work_units = work_units
                     .checked_add(2)
                     .ok_or(NativeMidiProcessorError::WorkBudgetExceeded)?;
-                if let Some((pitch, velocity)) = state.pick_step_note() {
+                if let Some((pitch, velocity)) = self.pick_step_note() {
                     let gate_due = step_beat
-                        .checked_add(state.config.settings.gate_beats_q32())
+                        .checked_add(self.config.settings.gate_beats_q32())
                         .ok_or(NativeMidiProcessorError::FutureEventHorizonExceeded)?;
-                    let gen_id = state.next_generated_id;
-                    state.next_generated_id = gen_id
+                    let gen_id = self.next_generated_id;
+                    self.next_generated_id = gen_id
                         .checked_add(1)
                         .ok_or(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded)?;
-                    let free = Self::find_free_generated(&state.active_generated[..active_cap])
-                        .ok_or(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded)?;
+                    if self.active_generated_len >= active_cap {
+                        return Err(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded);
+                    }
                     if merged_len >= out_cap {
                         return Err(NativeMidiProcessorError::OutputEventCapacityExceeded);
                     }
-                    state.queue.schedule(
+                    self.queue.schedule(
                         FutureMidiTime::BeatQ32(gate_due),
                         ScheduledMidiKind::NoteOff {
                             occurrence_id: gen_id,
                         },
                         clock,
                     )?;
-                    state.active_generated[free] = Some(gen_id);
-                    merged[merged_len] = NativeInstrumentEvent::NoteOn {
-                        frame_offset: step_off,
-                        occurrence_id: gen_id,
-                        pitch,
-                        velocity,
-                    };
-                    merged_len += 1;
+                    self.active_generated[self.active_generated_len] = gen_id;
+                    self.active_generated_len += 1;
+                    push_merged(
+                        NativeInstrumentEvent::NoteOn {
+                            frame_offset: step_off,
+                            occurrence_id: gen_id,
+                            pitch,
+                            velocity,
+                        },
+                        &mut merged_len,
+                        &mut small_merged,
+                        &mut large_merged_storage,
+                    )?;
                 }
-                state.step_index = state.step_index.wrapping_add(1);
+                self.step_index = self.step_index.wrapping_add(1);
                 let next_beat = step_beat
-                    .checked_add(state.config.settings.step_beats_q32())
+                    .checked_add(self.config.settings.step_beats_q32())
                     .ok_or(NativeMidiProcessorError::FutureEventHorizonExceeded)?;
-                state.next_step_beat = Some(next_beat);
+                self.next_step_beat = Some(next_beat);
             }
 
-            if work_units > state.config.max_work_units {
+            if work_units > self.config.max_work_units {
                 return Err(NativeMidiProcessorError::WorkBudgetExceeded);
             }
         }
 
         // Drain all scheduled generated NoteOffs due inside `[0, frame_count)`.
-        let mut due_buf = [DueMidiEvent {
-            frame_offset: 0,
-            sequence: 0,
-            kind: ScheduledMidiKind::NoteOff { occurrence_id: 1 },
-        }; FUTURE_MIDI_EVENT_QUEUE_CAPACITY];
-        let due_len = if !state.queue.is_empty() {
-            state.queue.drain_due(frame_count, clock, &mut due_buf)?
-        } else {
-            0
-        };
-        for &due in &due_buf[..due_len] {
-            if let ScheduledMidiKind::NoteOff { occurrence_id } = due.kind {
-                let slot =
-                    Self::find_generated(&state.active_generated[..active_cap], occurrence_id)
-                        .ok_or(NativeMidiProcessorError::OrphanedNoteOff)?;
-                state.active_generated[slot] = None;
+        if self.queue.has_due_in_block(frame_count, clock)? {
+            let mut due_buf = [DueMidiEvent {
+                frame_offset: 0,
+                sequence: 0,
+                kind: ScheduledMidiKind::NoteOff { occurrence_id: 1 },
+            }; FUTURE_MIDI_EVENT_QUEUE_CAPACITY];
+            let due_len = self.queue.drain_due(frame_count, clock, &mut due_buf)?;
+            for &due in &due_buf[..due_len] {
+                if let ScheduledMidiKind::NoteOff { occurrence_id } = due.kind {
+                    let slot = Self::find_generated(
+                        &self.active_generated[..self.active_generated_len],
+                        occurrence_id,
+                    )
+                    .ok_or(NativeMidiProcessorError::OrphanedNoteOff)?;
+                    self.remove_generated(slot);
+                }
+                push_merged(
+                    due.into_native_event(),
+                    &mut merged_len,
+                    &mut small_merged,
+                    &mut large_merged_storage,
+                )?;
+                work_units = work_units
+                    .checked_add(1)
+                    .ok_or(NativeMidiProcessorError::WorkBudgetExceeded)?;
+                if work_units > self.config.max_work_units {
+                    return Err(NativeMidiProcessorError::WorkBudgetExceeded);
+                }
             }
-            if merged_len >= out_cap {
-                return Err(NativeMidiProcessorError::OutputEventCapacityExceeded);
-            }
-            merged[merged_len] = due.into_native_event();
-            merged_len += 1;
-            work_units = work_units
-                .checked_add(1)
-                .ok_or(NativeMidiProcessorError::WorkBudgetExceeded)?;
-            if work_units > state.config.max_work_units {
-                return Err(NativeMidiProcessorError::WorkBudgetExceeded);
-            }
-        }
-
-        // Allocation-free stable sort by `(frame_offset, rank)`:
-        // CC/Expr (0) < NoteOff (1) < NoteOn (2).
-        let sort_key = |ev: NativeInstrumentEvent| -> (usize, u8) {
-            let rank = match ev {
-                NativeInstrumentEvent::Expression { .. }
-                | NativeInstrumentEvent::ControlChange { .. }
-                | NativeInstrumentEvent::PitchBend { .. } => 0,
-                NativeInstrumentEvent::NoteOff { .. } => 1,
-                NativeInstrumentEvent::NoteOn { .. } => 2,
-                _ => 3,
-            };
-            (ev.frame_offset(), rank)
-        };
-        for i in 1..merged_len {
-            let cur = merged[i];
-            let key = sort_key(cur);
-            let mut j = i;
-            while j > 0 && sort_key(merged[j - 1]) > key {
-                merged[j] = merged[j - 1];
-                j -= 1;
-            }
-            merged[j] = cur;
         }
 
         if let Some(sink) = emit {
-            let _ = sink.charge_work(work_units);
-            for &ev in &merged[..merged_len] {
-                let _ = sink.push(ev);
+            if let Some(buf) = large_merged_storage.as_mut() {
+                Self::sort_and_emit(&mut buf[..merged_len], work_units, sink);
+            } else {
+                Self::sort_and_emit(&mut small_merged[..merged_len], work_units, sink);
             }
         }
-        Ok((state, merged_len))
+        Ok(merged_len)
     }
 }
 
@@ -851,9 +913,31 @@ impl MutableMidiProcessorRuntime for ArpeggiatorMidiRuntime {
         output_capacity: usize,
         clock: Option<&dyn NativeInstrumentClock>,
     ) -> Result<usize, NativeMidiProcessorError> {
-        let (_next, written) =
-            self.simulate_block(input, frame_count, output_capacity, clock, None)?;
-        Ok(written)
+        if frame_count == 0 {
+            return Err(NativeMidiProcessorError::InvalidInputEventBatch);
+        }
+        if input.len() > self.config.max_input_events {
+            return Err(NativeMidiProcessorError::InputEventCapacityExceeded);
+        }
+        if input.is_empty() {
+            let step_due = if self.held_len > 0
+                && let Some(step_beat) = self.next_step_beat
+            {
+                resolve_future_time_in_block(
+                    FutureMidiTime::BeatQ32(step_beat),
+                    frame_count,
+                    clock,
+                )?
+                .is_some()
+            } else {
+                false
+            };
+            if !step_due && !self.queue.has_due_in_block(frame_count, clock)? {
+                return Ok(0);
+            }
+        }
+        let mut sim = self.clone();
+        sim.run_block_in_place(input, frame_count, output_capacity, clock, None)
     }
 
     fn process_block(
@@ -864,9 +948,7 @@ impl MutableMidiProcessorRuntime for ArpeggiatorMidiRuntime {
         clock: Option<&dyn NativeInstrumentClock>,
     ) {
         let cap = output.remaining_capacity();
-        if let Ok((next, _)) = self.simulate_block(input, frame_count, cap, clock, Some(output)) {
-            *self = next;
-        }
+        let _ = self.run_block_in_place(input, frame_count, cap, clock, Some(output));
     }
 
     fn preflight_flush_active_note_offs(
@@ -878,8 +960,7 @@ impl MutableMidiProcessorRuntime for ArpeggiatorMidiRuntime {
         if frame_count == 0 || frame_offset >= frame_count {
             return Err(NativeMidiProcessorError::InvalidInputEventBatch);
         }
-        let active =
-            Self::count_generated(&self.active_generated[..self.config.max_active_occurrences]);
+        let active = self.active_generated_len;
         if active > output_capacity || active > self.config.max_output_events {
             return Err(NativeMidiProcessorError::OutputEventCapacityExceeded);
         }
@@ -894,16 +975,13 @@ impl MutableMidiProcessorRuntime for ArpeggiatorMidiRuntime {
         frame_offset: usize,
         output: &mut MidiProcessorOutput<'_>,
     ) {
-        let active_cap = self.config.max_active_occurrences;
+        let len = self.active_generated_len;
         let mut ids = [0_u64; ARPEGGIATOR_MAX_ACTIVE_OCCURRENCES];
-        let mut len = 0_usize;
-        for slot in &mut self.active_generated[..active_cap] {
-            if let Some(id) = slot.take() {
-                ids[len] = id;
-                len += 1;
-            }
+        if len > 0 {
+            ids[..len].copy_from_slice(&self.active_generated[..len]);
         }
-        self.held.fill(None);
+        self.active_generated_len = 0;
+        self.held_len = 0;
         self.next_step_beat = None;
         self.queue.reset();
         ids[..len].sort_unstable();
@@ -917,18 +995,16 @@ impl MutableMidiProcessorRuntime for ArpeggiatorMidiRuntime {
     }
 
     fn active_occurrence_count(&self) -> usize {
-        let active_cap = self.config.max_active_occurrences;
-        Self::count_held(&self.held[..active_cap])
-            .max(Self::count_generated(&self.active_generated[..active_cap]))
+        self.held_len.max(self.active_generated_len)
     }
 
     fn is_quiescent(&self) -> bool {
-        self.active_occurrence_count() == 0 && self.queue.is_empty()
+        self.held_len == 0 && self.active_generated_len == 0 && self.queue.is_empty()
     }
 
     fn reset(&mut self) {
-        self.held.fill(None);
-        self.active_generated.fill(None);
+        self.held_len = 0;
+        self.active_generated_len = 0;
         self.queue.reset();
         self.next_step_beat = None;
         self.step_index = 0;
@@ -950,9 +1026,17 @@ impl MutableMidiProcessorRuntime for ArpeggiatorMidiRuntime {
         let Some(other) = previous.as_any().downcast_ref::<Self>() else {
             return;
         };
-        self.held = other.held;
-        self.active_generated = other.active_generated;
-        self.queue = other.queue;
+        let held_len = other.held_len;
+        if held_len > 0 {
+            self.held[..held_len].copy_from_slice(&other.held[..held_len]);
+        }
+        self.held_len = held_len;
+        let gen_len = other.active_generated_len;
+        if gen_len > 0 {
+            self.active_generated[..gen_len].copy_from_slice(&other.active_generated[..gen_len]);
+        }
+        self.active_generated_len = gen_len;
+        self.queue.copy_from(&other.queue);
         self.next_step_beat = other.next_step_beat;
         self.step_index = other.step_index;
         self.next_order_seq = other.next_order_seq;
