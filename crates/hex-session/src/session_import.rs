@@ -1,0 +1,489 @@
+//! Prepared audio import transactions for Arrangement tracks/clips and Session audio slots.
+use crate::session_prepare::prepare_with_waveforms;
+use crate::*;
+
+impl Session {
+    /// Commit one prepared import. All resource checks and fallible reservations
+    /// happen before the canonical project edit, so the commit cannot orphan it.
+    pub fn import(&mut self, prepared: PreparedImport) -> Result<Created, SessionError> {
+        self.import_with_midi_preview(prepared)
+            .map(|(created, _, _)| created)
+    }
+
+    /// Prepare the candidate playback graph and MIDI preview before committing
+    /// imported metadata or adding the decoded asset to resident session state.
+    pub fn import_with_midi_preview(
+        &mut self,
+        prepared: PreparedImport,
+    ) -> Result<
+        (
+            Created,
+            PlaybackProject,
+            Arc<hex_engine::MidiArrangementPreview>,
+        ),
+        SessionError,
+    > {
+        let (created, revision) = self.import_prepared_revision(prepared, None)?;
+        Ok((
+            created,
+            revision.arrangement().as_ref().clone(),
+            Arc::clone(revision.midi_preview()),
+        ))
+    }
+
+    pub fn import_prepared_revision(
+        &mut self,
+        prepared: PreparedImport,
+        previous: Option<&hex_engine::PreparedRevision>,
+    ) -> Result<(Created, Arc<hex_engine::PreparedRevision>), SessionError> {
+        self.import_prepared_audio_track_at_revision(prepared, None, 0, previous)
+    }
+
+    /// Insert a new hybrid track before `before_track`, or append it when absent,
+    /// and import the prepared audio at `start` as one history operation.
+    pub fn import_prepared_audio_track_at_revision(
+        &mut self,
+        prepared: PreparedImport,
+        before_track: Option<hex_project::TrackId>,
+        start: u64,
+        previous: Option<&hex_engine::PreparedRevision>,
+    ) -> Result<(Created, Arc<hex_engine::PreparedRevision>), SessionError> {
+        if prepared.audio.sample_rate() != self.project().sample_rate() {
+            return Err(SessionError::Invalid(
+                "prepared audio sample rate differs from project",
+            ));
+        }
+        if let Some(asset) = self.reusable_import_asset(&prepared) {
+            return self.import_existing_revision_using(
+                asset,
+                hex_project::ExistingAudioPlacement::NewTrack {
+                    name: "imported audio".into(),
+                    before_track,
+                    start,
+                },
+                previous,
+                import_reuse::prepare_resident_revision,
+            );
+        }
+        let file_identity = prepared.file_identity;
+        if self.media.len() >= MAX_ASSETS {
+            return Err(SessionError::Invalid("resident asset limit reached"));
+        }
+        let frames = u64::try_from(prepared.waveform.source_frames())
+            .map_err(|_| SessionError::Invalid("decoded frame count exceeds project range"))?;
+        let new_resident_frames = self
+            .resident_frames
+            .checked_add(
+                prepared.additional_pcm_frames(
+                    self.media
+                        .values()
+                        .flat_map(|m| [&m.source_audio, &m.audio]),
+                )?,
+            )
+            .filter(|total| {
+                self.native_assets
+                    .capacity_frames()
+                    .ok()
+                    .and_then(|n| n.checked_add(*total))
+                    .is_some_and(|n| n <= self.max_resident_frames)
+            })
+            .ok_or(SessionError::Invalid("resident audio frame limit reached"))?;
+        self.validate_native_legacy_budget(new_resident_frames)?;
+        if self.media.try_reserve(1).is_err() {
+            return Err(SessionError::Allocation);
+        }
+        let bins = prepared.waveform.cached_bin_count();
+        let waveform_bytes = prepared
+            .waveform
+            .summary_bytes()
+            .ok_or(SessionError::Invalid("waveform memory count overflow"))?;
+        let new_resident_bins = self
+            .resident_waveform_bins
+            .checked_add(bins)
+            .ok_or(SessionError::Invalid("waveform bin count overflow"))?;
+        let new_resident_waveform_bytes = self
+            .resident_waveform_bytes
+            .checked_add(waveform_bytes)
+            .ok_or(SessionError::Invalid("waveform memory count overflow"))?;
+        let mut candidate_media = self.media_bank();
+        let staged_audio = prepared.audio.clone();
+        let staged_asset = prepared.audio.clone();
+        let sine_table = self.sine_table();
+        let (result, (asset_id, revision)) = self.editor.execute_prepared(
+            Command::ImportPreparedAudioTrackAt {
+                name: "imported audio".into(),
+                before_track,
+                start,
+                path: prepared.path,
+                source_sample_rate: prepared.source_sample_rate,
+                source_frames: prepared.source_frames,
+                playback_frames: frames,
+                conversion_version: prepared.conversion_version,
+            },
+            |candidate| {
+                let mut added_assets = candidate
+                    .assets()
+                    .filter(|asset| !candidate_media.contains_key(&asset.id()));
+                let asset_id = added_assets
+                    .next()
+                    .map(|asset| asset.id())
+                    .ok_or(SessionError::Invalid("import candidate has no new asset"))?;
+                if added_assets.next().is_some() {
+                    return Err(SessionError::Invalid(
+                        "import candidate contains multiple new assets",
+                    ));
+                }
+                candidate_media.insert(asset_id, staged_asset.clone());
+                let revision = prepare_with_waveforms(
+                    candidate,
+                    &candidate_media,
+                    Arc::clone(&sine_table),
+                    previous.map(|artifact| artifact.session().as_ref()),
+                    &self.audio_transforms,
+                    &self.audio_clip_waveforms,
+                )
+                .map(Arc::new)
+                .map_err(SessionError::from)?;
+                Ok((asset_id, revision))
+            },
+        )?;
+        let resident = ResidentAsset {
+            source_audio: prepared.source_audio,
+            audio: staged_audio,
+            waveform: Arc::new(prepared.waveform),
+            frames,
+            file_identity,
+        };
+        self.media.insert(asset_id, resident);
+        self.resident_frames = new_resident_frames;
+        self.resident_waveform_bins = new_resident_bins;
+        self.resident_waveform_bytes = new_resident_waveform_bytes;
+        Ok((result, revision))
+    }
+
+    /// Import a full-length source clip onto an existing hybrid track as one
+    /// history edit, preparing media and playback before publishing metadata.
+    pub fn import_prepared_audio_clip_revision(
+        &mut self,
+        prepared: PreparedImport,
+        track: hex_project::TrackId,
+        start: u64,
+        previous: Option<&hex_engine::PreparedRevision>,
+    ) -> Result<(Created, Arc<hex_engine::PreparedRevision>), SessionError> {
+        self.import_prepared_audio_clip_revision_mode(prepared, track, start, previous, false, None)
+    }
+
+    /// Import prepared media onto a hybrid track, cutting its destination
+    /// interval from overlapping Arrangement clips as one history edit.
+    pub fn import_prepared_audio_clip_with_overwrite_revision(
+        &mut self,
+        prepared: PreparedImport,
+        track: hex_project::TrackId,
+        start: u64,
+        previous: Option<&hex_engine::PreparedRevision>,
+    ) -> Result<(Created, Arc<hex_engine::PreparedRevision>), SessionError> {
+        self.import_prepared_audio_clip_revision_mode(prepared, track, start, previous, true, None)
+    }
+
+    pub(crate) fn import_prepared_audio_clip_revision_mode(
+        &mut self,
+        prepared: PreparedImport,
+        track: hex_project::TrackId,
+        start: u64,
+        previous: Option<&hex_engine::PreparedRevision>,
+        overwrite: bool,
+        bounce: Option<hex_project::ClipId>,
+    ) -> Result<(Created, Arc<hex_engine::PreparedRevision>), SessionError> {
+        self.import_prepared_audio_clip_revision_using(
+            prepared,
+            track,
+            start,
+            previous,
+            overwrite,
+            bounce,
+            |input| {
+                prepare_with_waveforms(
+                    input.project,
+                    input.media,
+                    input.table,
+                    input.previous.map(|artifact| artifact.session().as_ref()),
+                    input.transforms,
+                    input.waveforms,
+                )
+                .map(Arc::new)
+                .map_err(SessionError::from)
+            },
+        )
+    }
+
+    /// All media/history capacity is reserved before this final preparation hook. It may
+    /// enqueue only as its last fallible step; success is followed solely by fixed commit moves.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn import_prepared_audio_clip_revision_using<T>(
+        &mut self,
+        prepared: PreparedImport,
+        track: hex_project::TrackId,
+        start: u64,
+        previous: Option<&hex_engine::PreparedRevision>,
+        overwrite: bool,
+        bounce: Option<hex_project::ClipId>,
+        prepare: impl FnOnce(import_batch::Preparation<'_>) -> Result<T, SessionError>,
+    ) -> Result<(Created, T), SessionError> {
+        if prepared.audio.sample_rate() != self.project().sample_rate() {
+            return Err(SessionError::Invalid(
+                "prepared audio sample rate differs from project",
+            ));
+        }
+        // A bounce always commits its own rendered asset.
+        if bounce.is_none()
+            && let Some(asset) = self.reusable_import_asset(&prepared)
+        {
+            return self.import_existing_revision_using(
+                asset,
+                hex_project::ExistingAudioPlacement::Clip {
+                    track,
+                    start,
+                    overwrite,
+                },
+                previous,
+                prepare,
+            );
+        }
+        let file_identity = prepared.file_identity;
+        if self.media.len() >= MAX_ASSETS {
+            return Err(SessionError::Invalid("resident asset limit reached"));
+        }
+        let frames = u64::try_from(prepared.waveform.source_frames())
+            .map_err(|_| SessionError::Invalid("decoded frame count exceeds project range"))?;
+        let new_resident_frames = self
+            .resident_frames
+            .checked_add(
+                prepared.additional_pcm_frames(
+                    self.media
+                        .values()
+                        .flat_map(|m| [&m.source_audio, &m.audio]),
+                )?,
+            )
+            .filter(|total| {
+                self.native_assets
+                    .capacity_frames()
+                    .ok()
+                    .and_then(|n| n.checked_add(*total))
+                    .is_some_and(|n| n <= self.max_resident_frames)
+            })
+            .ok_or(SessionError::Invalid("resident audio frame limit reached"))?;
+        self.validate_native_legacy_budget(new_resident_frames)?;
+        self.media
+            .try_reserve(1)
+            .map_err(|_| SessionError::Allocation)?;
+        let (new_resident_bins, new_resident_waveform_bytes) =
+            self.reserve_waveform_accounting(&prepared.waveform)?;
+        let staged_waveform = Arc::new(prepared.waveform);
+        let mut candidate_media = self.media_bank();
+        let staged_audio = prepared.audio.clone();
+        let staged_asset = prepared.audio.clone();
+        let sine_table = self.sine_table();
+        let legacy = self
+            .media
+            .values()
+            .flat_map(|media| [&media.source_audio, &media.audio])
+            .chain([&prepared.source_audio, &prepared.audio])
+            .collect::<Vec<_>>();
+        let (created, (asset_id, revision)) = self.editor.execute_prepared(
+            if let Some(clip) = bounce {
+                Command::ConvertMidiClipToAudio {
+                    clip,
+                    path: prepared.path,
+                    frames,
+                }
+            } else if overwrite {
+                Command::ImportPreparedAudioClipWithOverwrite {
+                    track,
+                    start,
+                    path: prepared.path,
+                    source_sample_rate: prepared.source_sample_rate,
+                    source_frames: prepared.source_frames,
+                    playback_frames: frames,
+                    conversion_version: prepared.conversion_version,
+                }
+            } else {
+                Command::ImportPreparedAudioClip {
+                    track,
+                    start,
+                    path: prepared.path,
+                    source_sample_rate: prepared.source_sample_rate,
+                    source_frames: prepared.source_frames,
+                    playback_frames: frames,
+                    conversion_version: prepared.conversion_version,
+                }
+            },
+            |candidate| {
+                let mut added = candidate
+                    .assets()
+                    .filter(|asset| !candidate_media.contains_key(&asset.id()));
+                let asset_id = added
+                    .next()
+                    .map(|asset| asset.id())
+                    .ok_or(SessionError::Invalid("import candidate has no new asset"))?;
+                if added.next().is_some() {
+                    return Err(SessionError::Invalid(
+                        "import candidate contains multiple new assets",
+                    ));
+                }
+                candidate_media.insert(asset_id, staged_asset.clone());
+                let revision = prepare(import_batch::Preparation {
+                    project: candidate,
+                    media: &candidate_media,
+                    native: &self.native_assets,
+                    table: sine_table,
+                    transforms: &self.audio_transforms,
+                    waveforms: &self.audio_clip_waveforms,
+                    legacy: &legacy,
+                    limits: self.native_reservation,
+                    max_frames: self.max_resident_frames,
+                    shutdown: &self.shutdown,
+                    previous,
+                })?;
+                Ok((asset_id, revision))
+            },
+        )?;
+        self.media.insert(
+            asset_id,
+            ResidentAsset {
+                source_audio: prepared.source_audio,
+                audio: staged_audio,
+                waveform: staged_waveform,
+                frames,
+                file_identity,
+            },
+        );
+        self.resident_frames = new_resident_frames;
+        self.resident_waveform_bins = new_resident_bins;
+        self.resident_waveform_bytes = new_resident_waveform_bytes;
+        Ok((created, revision))
+    }
+
+    /// Import media and create a one-shot Session cell as one history edit.
+    /// Decoding, resampling and waveform preparation are already complete before
+    /// this method commits either metadata or resident PCM.
+    pub fn import_session_audio_clip_revision(
+        &mut self,
+        prepared: PreparedImport,
+        track: hex_project::TrackId,
+        scene: hex_project::SceneId,
+        previous: Option<&hex_engine::PreparedRevision>,
+    ) -> Result<(Created, Arc<hex_engine::PreparedRevision>), SessionError> {
+        if prepared.audio.sample_rate() != self.project().sample_rate() {
+            return Err(SessionError::Invalid(
+                "prepared audio sample rate differs from project",
+            ));
+        }
+        if let Some(asset) = self.reusable_import_asset(&prepared) {
+            let source_end = u64::try_from(prepared.audio.frames().len())
+                .map_err(|_| SessionError::Invalid("prepared frame count exceeds project range"))?;
+            return self.import_existing_revision_using(
+                asset,
+                hex_project::ExistingAudioPlacement::Session {
+                    track,
+                    scene,
+                    name: imported_clip_name(&prepared.path),
+                    source_start: 0,
+                    source_end,
+                },
+                previous,
+                import_reuse::prepare_resident_revision,
+            );
+        }
+        let file_identity = prepared.file_identity;
+        if self.media.len() >= MAX_ASSETS {
+            return Err(SessionError::Invalid("resident asset limit reached"));
+        }
+        let frames = u64::try_from(prepared.waveform.source_frames())
+            .map_err(|_| SessionError::Invalid("decoded frame count exceeds project range"))?;
+        let new_resident_frames = self
+            .resident_frames
+            .checked_add(
+                prepared.additional_pcm_frames(
+                    self.media
+                        .values()
+                        .flat_map(|m| [&m.source_audio, &m.audio]),
+                )?,
+            )
+            .filter(|total| {
+                self.native_assets
+                    .capacity_frames()
+                    .ok()
+                    .and_then(|n| n.checked_add(*total))
+                    .is_some_and(|n| n <= self.max_resident_frames)
+            })
+            .ok_or(SessionError::Invalid("resident audio frame limit reached"))?;
+        self.validate_native_legacy_budget(new_resident_frames)?;
+        self.media
+            .try_reserve(1)
+            .map_err(|_| SessionError::Allocation)?;
+        let (new_resident_bins, new_resident_waveform_bytes) =
+            self.reserve_waveform_accounting(&prepared.waveform)?;
+        let mut candidate_media = self.media_bank();
+        let staged_audio = prepared.audio.clone();
+        let staged_asset = prepared.audio.clone();
+        let sine_table = self.sine_table();
+        let source_end = u64::try_from(prepared.audio.frames().len())
+            .map_err(|_| SessionError::Invalid("prepared frame count exceeds project range"))?;
+        let (result, (asset_id, revision)) = self.editor.execute_prepared(
+            Command::ImportPreparedSessionAudioClip {
+                track,
+                scene,
+                name: imported_clip_name(&prepared.path),
+                path: prepared.path,
+                source_sample_rate: prepared.source_sample_rate,
+                source_frames: prepared.source_frames,
+                playback_frames: frames,
+                conversion_version: prepared.conversion_version,
+                source_start: 0,
+                source_end,
+            },
+            |candidate| {
+                let mut added_assets = candidate
+                    .assets()
+                    .filter(|asset| !candidate_media.contains_key(&asset.id()));
+                let asset_id = added_assets
+                    .next()
+                    .map(|asset| asset.id())
+                    .ok_or(SessionError::Invalid("import candidate has no new asset"))?;
+                if added_assets.next().is_some() {
+                    return Err(SessionError::Invalid(
+                        "import candidate contains multiple new assets",
+                    ));
+                }
+                candidate_media.insert(asset_id, staged_asset.clone());
+                let revision = prepare_with_waveforms(
+                    candidate,
+                    &candidate_media,
+                    Arc::clone(&sine_table),
+                    previous.map(|artifact| artifact.session().as_ref()),
+                    &self.audio_transforms,
+                    &self.audio_clip_waveforms,
+                )
+                .map(Arc::new)
+                .map_err(SessionError::from)?;
+                Ok((asset_id, revision))
+            },
+        )?;
+        self.commit_resident_import(
+            asset_id,
+            ResidentAsset {
+                source_audio: prepared.source_audio,
+                audio: staged_audio,
+                waveform: Arc::new(prepared.waveform),
+                frames,
+                file_identity,
+            },
+            ResidentImportAccounting {
+                total_frames: new_resident_frames,
+                total_waveform_bins: new_resident_bins,
+                total_waveform_bytes: new_resident_waveform_bytes,
+            },
+        );
+        Ok((result, revision))
+    }
+}
