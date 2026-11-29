@@ -138,8 +138,7 @@ fn check_consecutive_track_mutes(conflict: bool) {
             .unwrap()
             .muted()
     );
-    drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    shutdown_and_remove_dir(service, &directory);
 }
 
 #[test]
@@ -276,8 +275,7 @@ fn paste_does_not_wait_for_pending_track_switch_checkpoint() {
     );
     release.send(()).unwrap();
     wait_for_journal(&path, &second.state.project);
-    drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    shutdown_and_remove_dir(service, &directory);
 }
 
 #[test]
@@ -699,8 +697,7 @@ fn unread_paste_views_coalesce_while_first_checkpoint_is_held() {
     assert_eq!(first.state.revision, observation.previous_revision);
     assert_eq!(second.state.revision, state.revision);
     wait_for_journal(&path, &second.state.project);
-    drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    shutdown_and_remove_dir(service, &directory);
 }
 
 #[test]

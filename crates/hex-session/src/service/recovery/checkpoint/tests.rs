@@ -80,8 +80,15 @@ impl Fixture {
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
+        let _ = self.service.shutdown(crate::test_wait::HANG_BOUND);
         let _ = std::fs::remove_dir_all(&self.directory);
     }
+}
+
+fn shutdown_and_remove_dir(mut service: Service, directory: &Path) {
+    service.shutdown(crate::test_wait::HANG_BOUND).unwrap();
+    drop(service);
+    std::fs::remove_dir_all(directory).unwrap();
 }
 fn next(service: &Service) -> Event {
     // Blocks on the event channel; bounded only against hangs.
