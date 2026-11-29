@@ -330,7 +330,7 @@ fn save_capture_refusal_preserves_existing_file_dirty_state_and_new_destination(
     ));
     std::fs::create_dir(&folder).unwrap();
     let fail = Arc::new(AtomicBool::new(false));
-    let service =
+    let mut service =
         Service::with_audio_sink(16, 1_000_000, None, Box::new(Sink(Arc::clone(&fail)))).unwrap();
     event(&service);
     let path = folder.join("existing.hex");
@@ -424,6 +424,7 @@ fn save_capture_refusal_preserves_existing_file_dirty_state_and_new_destination(
     let saved = event(&service);
     assert!(saved.save_complete && saved.error.is_none() && !saved.state.unsaved);
     assert_ne!(std::fs::read(&path).unwrap(), before);
+    service.shutdown(crate::test_wait::HANG_BOUND).unwrap();
     drop(service);
     std::fs::remove_dir_all(folder).unwrap();
 }

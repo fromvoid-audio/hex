@@ -208,8 +208,7 @@ fn committed_time_range_view_and_ack_precede_checkpoint_completion() {
         service.try_arrangement_edit_view(),
         Err(std::sync::mpsc::TryRecvError::Empty)
     ));
-    drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    shutdown_and_remove_dir(service, &directory);
 }
 
 #[test]
@@ -277,8 +276,7 @@ fn committed_locator_views_and_acks_precede_checkpoint_completion() {
         service.try_arrangement_edit_view(),
         Err(std::sync::mpsc::TryRecvError::Empty)
     ));
-    drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    shutdown_and_remove_dir(service, &directory);
 }
 
 #[test]
@@ -410,8 +408,7 @@ fn check_consecutive_locator_adds(conflict: bool) {
             count
         );
     }
-    drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    shutdown_and_remove_dir(service, &directory);
 }
 
 fn locator_worker_fixture(
@@ -522,8 +519,7 @@ fn locator_checkpoint_coalesces_third_add_and_preserves_duplicate_noop() {
         hex_storage::load_journal(&path).unwrap(),
         *duplicate.state.project
     );
-    drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    shutdown_and_remove_dir(service, &directory);
 }
 
 #[test]
@@ -555,8 +551,7 @@ fn duplicate_locator_during_checkpoint_keeps_one_identity_and_undo() {
             .arrangement_locators()
             .is_empty()
     );
-    drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    shutdown_and_remove_dir(service, &directory);
 }
 
 #[test]
@@ -611,8 +606,7 @@ fn check_locator_custody(close_consumer: bool) {
         hex_storage::load_journal(&path).unwrap(),
         *expected.project()
     );
-    drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    shutdown_and_remove_dir(service, &directory);
 }
 
 #[test]
@@ -666,8 +660,7 @@ fn locator_checkpoint_fences_save_and_open() {
             assert!(terminal.save_complete);
             assert_eq!(hex_storage::load(&target).unwrap(), *added.state.project);
         }
-        drop(service);
-        std::fs::remove_dir_all(directory).unwrap();
+        shutdown_and_remove_dir(service, &directory);
     }
 }
 
@@ -694,8 +687,7 @@ fn locator_checkpoint_does_not_block_mixed_edits_and_coalesces_journal() {
     wait_locator_revision(&sources, initial + 2);
     release.send(()).unwrap();
     wait_for_journal(&path, &later.state.project);
-    drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    shutdown_and_remove_dir(service, &directory);
 }
 
 #[test]
@@ -825,8 +817,7 @@ fn check_consecutive_time_range_copies(conflict: bool) {
             .len(),
         3
     );
-    drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    shutdown_and_remove_dir(service, &directory);
 }
 
 #[test]
@@ -915,8 +906,7 @@ fn check_time_copy_custody_on_exit(close_consumer: bool) {
         hex_storage::load_journal(&path).unwrap(),
         *expected.project()
     );
-    drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    shutdown_and_remove_dir(service, &directory);
 }
 
 #[test]
@@ -995,8 +985,7 @@ fn check_time_copy_document_fence(open: bool) {
         assert!(terminal.save_complete);
         assert_eq!(hex_storage::load(&target).unwrap(), *expected.project());
     }
-    drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    shutdown_and_remove_dir(service, &directory);
 }
 
 #[test]
@@ -1053,8 +1042,7 @@ fn third_time_copy_coalesces_without_waiting_for_in_flight_checkpoint() {
     );
     release.send(()).unwrap();
     wait_for_journal(&path, &third.state.project);
-    drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    shutdown_and_remove_dir(service, &directory);
 }
 
 #[test]
@@ -1093,8 +1081,7 @@ fn track_switch_does_not_wait_for_pending_time_copy_checkpoint() {
     assert!(second.state.project.track(track).unwrap().muted());
     release.send(()).unwrap();
     wait_for_journal(&path, &second.state.project);
-    drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    shutdown_and_remove_dir(service, &directory);
 }
 
 #[test]
@@ -1240,6 +1227,5 @@ fn rapid_mixed_edits_coalesce_checkpoints_and_ack_without_fsync_delay() {
         hex_storage::load_journal(&path).unwrap(),
         *latest.state.project
     );
-    drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    shutdown_and_remove_dir(service, &directory);
 }
