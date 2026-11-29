@@ -75,9 +75,12 @@ impl MutableInstrumentRuntime for Runtime {
         true
     }
     fn active_occurrence_ids(&self, output: &mut [u64]) -> Result<usize, Error> {
-        let count = self.voices.iter().filter(|voice| voice.id != 0).count();
+        let count = self.active_voice_count;
         if count > output.len() {
             return Err(Error::ActiveOccurrenceCapacityExceeded);
+        }
+        if count == 0 {
+            return Ok(0);
         }
         for (slot, voice) in output
             .iter_mut()
@@ -97,6 +100,9 @@ impl MutableInstrumentRuntime for Runtime {
         if events.len() > EVENTS {
             return Err(Error::EventCapacityExceeded);
         }
+        if events.is_empty() {
+            return Ok(());
+        }
         let mut voices = self.voices;
         let mut channel_pitch_bend = self.channel_pitch_bend;
         let mut cc_timbre = self.cc_timbre;
@@ -107,7 +113,7 @@ impl MutableInstrumentRuntime for Runtime {
                 return Err(Error::InvalidEventBatch);
             }
             for voice in &mut voices {
-                voice.advance((offset - previous) as u64);
+                let _ = voice.advance((offset - previous) as u64);
             }
             Self::apply(
                 &self.config,
@@ -150,7 +156,7 @@ impl MutableInstrumentRuntime for Runtime {
         *self = Self::new(self.config);
     }
     fn is_quiescent(&self) -> bool {
-        self.voices.iter().all(|voice| voice.id == 0)
+        self.active_voice_count == 0
     }
     fn can_copy_history_from(&self, previous: &dyn MutableInstrumentRuntime) -> bool {
         previous
@@ -204,8 +210,8 @@ impl MutableInstrumentRuntime for Runtime {
             self.inherit_voices(previous);
             for voice in self.voices.iter_mut().filter(|voice| voice.id != 0) {
                 voice.release_ceiling = voice.release_ceiling.min(self.config.envelope.release);
-                voice.advance(0);
-                if voice.id == 0 {
+                if voice.advance(0) {
+                    self.active_voice_count = self.active_voice_count.saturating_sub(1);
                     continue;
                 }
                 let Some(target) = self.config.steps[usize::from(voice.pitch)] else {
