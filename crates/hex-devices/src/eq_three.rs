@@ -407,31 +407,22 @@ struct CrossoverPair {
     high_lp: [BiquadCoefficients; 4],
     high_hp: [BiquadCoefficients; 4],
     low_phase_ap: [BiquadCoefficients; 2],
-    stages: usize,
-    ap_stages: usize,
+    eff_low_hz: f64,
+    eff_high_hz: f64,
 }
 
 impl CrossoverPair {
-    fn compute(freq_low: f64, freq_high: f64, slope_48: bool, sample_rate: u32) -> Self {
-        let rate = f64::from(sample_rate);
-        let (fl, fh) = effective_frequencies(freq_low, freq_high, sample_rate);
+    fn compute_low_side(
+        fl: f64,
+        rate: f64,
+        slope_48: bool,
+    ) -> ([BiquadCoefficients; 4], [BiquadCoefficients; 4]) {
         let unity = BiquadCoefficients::IDENTITY;
         if !slope_48 {
             let q = std::f64::consts::FRAC_1_SQRT_2;
             let lp_l = BiquadCoefficients::low_pass(fl, rate, q).unwrap_or(unity);
             let hp_l = BiquadCoefficients::high_pass(fl, rate, q).unwrap_or(unity);
-            let lp_h = BiquadCoefficients::low_pass(fh, rate, q).unwrap_or(unity);
-            let hp_h = BiquadCoefficients::high_pass(fh, rate, q).unwrap_or(unity);
-            let ap_h = BiquadCoefficients::all_pass(fh, rate, q).unwrap_or(unity);
-            Self {
-                low_lp: [lp_l, lp_l, unity, unity],
-                low_hp: [hp_l, hp_l, unity, unity],
-                high_lp: [lp_h, lp_h, unity, unity],
-                high_hp: [hp_h, hp_h, unity, unity],
-                low_phase_ap: [ap_h, unity],
-                stages: 2,
-                ap_stages: 1,
-            }
+            ([lp_l, lp_l, unity, unity], [hp_l, hp_l, unity, unity])
         } else {
             let q1 = BiquadCoefficients::butterworth_section_q(2, 0).unwrap_or(0.541_196_100_146);
             let q2 = BiquadCoefficients::butterworth_section_q(2, 1).unwrap_or(1.306_562_964_876);
@@ -439,21 +430,85 @@ impl CrossoverPair {
             let lp_l2 = BiquadCoefficients::low_pass(fl, rate, q2).unwrap_or(unity);
             let hp_l1 = BiquadCoefficients::high_pass(fl, rate, q1).unwrap_or(unity);
             let hp_l2 = BiquadCoefficients::high_pass(fl, rate, q2).unwrap_or(unity);
+            ([lp_l1, lp_l2, lp_l1, lp_l2], [hp_l1, hp_l2, hp_l1, hp_l2])
+        }
+    }
+
+    fn compute_high_side(
+        fh: f64,
+        rate: f64,
+        slope_48: bool,
+    ) -> (
+        [BiquadCoefficients; 4],
+        [BiquadCoefficients; 4],
+        [BiquadCoefficients; 2],
+    ) {
+        let unity = BiquadCoefficients::IDENTITY;
+        if !slope_48 {
+            let q = std::f64::consts::FRAC_1_SQRT_2;
+            let lp_h = BiquadCoefficients::low_pass(fh, rate, q).unwrap_or(unity);
+            let hp_h = BiquadCoefficients::high_pass(fh, rate, q).unwrap_or(unity);
+            let ap_h = BiquadCoefficients::all_pass(fh, rate, q).unwrap_or(unity);
+            (
+                [lp_h, lp_h, unity, unity],
+                [hp_h, hp_h, unity, unity],
+                [ap_h, unity],
+            )
+        } else {
+            let q1 = BiquadCoefficients::butterworth_section_q(2, 0).unwrap_or(0.541_196_100_146);
+            let q2 = BiquadCoefficients::butterworth_section_q(2, 1).unwrap_or(1.306_562_964_876);
             let lp_h1 = BiquadCoefficients::low_pass(fh, rate, q1).unwrap_or(unity);
             let lp_h2 = BiquadCoefficients::low_pass(fh, rate, q2).unwrap_or(unity);
             let hp_h1 = BiquadCoefficients::high_pass(fh, rate, q1).unwrap_or(unity);
             let hp_h2 = BiquadCoefficients::high_pass(fh, rate, q2).unwrap_or(unity);
             let ap_h1 = BiquadCoefficients::all_pass(fh, rate, q1).unwrap_or(unity);
             let ap_h2 = BiquadCoefficients::all_pass(fh, rate, q2).unwrap_or(unity);
-            Self {
-                low_lp: [lp_l1, lp_l2, lp_l1, lp_l2],
-                low_hp: [hp_l1, hp_l2, hp_l1, hp_l2],
-                high_lp: [lp_h1, lp_h2, lp_h1, lp_h2],
-                high_hp: [hp_h1, hp_h2, hp_h1, hp_h2],
-                low_phase_ap: [ap_h1, ap_h2],
-                stages: 4,
-                ap_stages: 2,
-            }
+            (
+                [lp_h1, lp_h2, lp_h1, lp_h2],
+                [hp_h1, hp_h2, hp_h1, hp_h2],
+                [ap_h1, ap_h2],
+            )
+        }
+    }
+
+    fn compute(freq_low: f64, freq_high: f64, slope_48: bool, sample_rate: u32) -> Self {
+        let rate = f64::from(sample_rate);
+        let (fl, fh) = effective_frequencies(freq_low, freq_high, sample_rate);
+        let (low_lp, low_hp) = Self::compute_low_side(fl, rate, slope_48);
+        let (high_lp, high_hp, low_phase_ap) = Self::compute_high_side(fh, rate, slope_48);
+        Self {
+            low_lp,
+            low_hp,
+            high_lp,
+            high_hp,
+            low_phase_ap,
+            eff_low_hz: fl,
+            eff_high_hz: fh,
+        }
+    }
+
+    #[inline]
+    fn update_frequencies(
+        &mut self,
+        freq_low: f64,
+        freq_high: f64,
+        slope_48: bool,
+        sample_rate: u32,
+    ) {
+        let (fl, fh) = effective_frequencies(freq_low, freq_high, sample_rate);
+        let rate = f64::from(sample_rate);
+        if fl != self.eff_low_hz {
+            let (low_lp, low_hp) = Self::compute_low_side(fl, rate, slope_48);
+            self.low_lp = low_lp;
+            self.low_hp = low_hp;
+            self.eff_low_hz = fl;
+        }
+        if fh != self.eff_high_hz {
+            let (high_lp, high_hp, low_phase_ap) = Self::compute_high_side(fh, rate, slope_48);
+            self.high_lp = high_lp;
+            self.high_hp = high_hp;
+            self.low_phase_ap = low_phase_ap;
+            self.eff_high_hz = fh;
         }
     }
 }
@@ -659,6 +714,7 @@ impl crate::inline_owned::InlinePreparedProcessor for PreparedEqThree {
             crossover: self.crossover,
             channels: [ChannelState::default(); 2],
             silent_frames: 0,
+            history_clear: true,
         }
     }
 }
@@ -677,21 +733,29 @@ impl ChannelState {
         *self == Self::default()
     }
 
-    fn process(&mut self, input: f64, c: &CrossoverPair, gains: [f64; 3]) -> f64 {
+    #[inline(always)]
+    fn process<const SLOPE_48: bool>(
+        &mut self,
+        input: f64,
+        c: &CrossoverPair,
+        gains: [f64; 3],
+    ) -> f64 {
+        let stages = if SLOPE_48 { 4 } else { 2 };
+        let ap_stages = if SLOPE_48 { 2 } else { 1 };
         let mut low_raw = input;
         let mut upper = input;
-        for i in 0..c.stages {
+        for i in 0..stages {
             low_raw = c.low_lp[i].process_tdf2_paired_flush(low_raw, &mut self.low_lp[i]);
             upper = c.low_hp[i].process_tdf2_paired_flush(upper, &mut self.low_hp[i]);
         }
         let mut mid = upper;
         let mut high = upper;
-        for i in 0..c.stages {
+        for i in 0..stages {
             mid = c.high_lp[i].process_tdf2_paired_flush(mid, &mut self.high_lp[i]);
             high = c.high_hp[i].process_tdf2_paired_flush(high, &mut self.high_hp[i]);
         }
         let mut low = low_raw;
-        for i in 0..c.ap_stages {
+        for i in 0..ap_stages {
             low = c.low_phase_ap[i].process_tdf2_paired_flush(low, &mut self.low_ap[i]);
         }
         flush_quiet(low * gains[0] + mid * gains[1] + high * gains[2])
@@ -709,6 +773,7 @@ pub struct EqThreeRuntime {
     crossover: CrossoverPair,
     channels: [ChannelState; 2],
     silent_frames: u32,
+    history_clear: bool,
 }
 
 impl EqThreeRuntime {
@@ -730,6 +795,42 @@ impl EqThreeRuntime {
         }
     }
 
+    fn apply_single_target(&mut self, slot: usize, settings: Settings) {
+        match slot {
+            0 | 3 => {
+                self.gains[0].set_target(band_linear_gain(settings.gain_low_db, settings.kill_low))
+            }
+            1 | 4 => {
+                self.gains[1].set_target(band_linear_gain(settings.gain_mid_db, settings.kill_mid))
+            }
+            2 | 5 => self.gains[2]
+                .set_target(band_linear_gain(settings.gain_high_db, settings.kill_high)),
+            6 => self.freq_low.set_target(f64::from(settings.freq_low_hz)),
+            7 => self.freq_high.set_target(f64::from(settings.freq_high_hz)),
+            _ => {
+                let next_slope = settings.slope != 0;
+                if next_slope != self.slope_48 {
+                    self.slope_48 = next_slope;
+                    self.crossover = CrossoverPair::compute(
+                        self.freq_low.value(),
+                        self.freq_high.value(),
+                        self.slope_48,
+                        self.base.sample_rate,
+                    );
+                }
+            }
+        }
+    }
+
+    fn all_smoothers_settled(&self) -> bool {
+        self.gains[0].is_settled()
+            && self.gains[1].is_settled()
+            && self.gains[2].is_settled()
+            && self.freq_low.is_settled()
+            && self.freq_high.is_settled()
+    }
+
+    #[inline]
     fn advance_parameters(&mut self) -> [f64; 3] {
         let gains = [
             self.gains[0].advance(),
@@ -739,30 +840,104 @@ impl EqThreeRuntime {
         if !self.freq_low.is_settled() || !self.freq_high.is_settled() {
             let fl = self.freq_low.advance();
             let fh = self.freq_high.advance();
-            self.crossover = CrossoverPair::compute(fl, fh, self.slope_48, self.base.sample_rate);
+            self.crossover
+                .update_frequencies(fl, fh, self.slope_48, self.base.sample_rate);
         }
         gains
     }
 
-    fn process_frame(&mut self, frame: &mut StereoFrame) {
-        let gains = self.advance_parameters();
-        if !frame.iter().all(|s| s.is_finite()) {
-            *frame = [0.0; 2];
+    #[inline(always)]
+    fn process_frame_params<const SLOPE_48: bool, const BYPASSED: bool>(
+        &mut self,
+        frame: &mut StereoFrame,
+        crossover: &CrossoverPair,
+        gains: [f64; 3],
+    ) {
+        let mut sample = *frame;
+        if !sample[0].is_finite() || !sample[1].is_finite() {
+            sample = [0.0; 2];
         }
-        if *frame == [0.0; 2] {
+        if sample == [0.0; 2] {
             let limit = self.base.silence_frames;
             self.silent_frames = self.silent_frames.saturating_add(1).min(limit);
             if self.silent_frames == limit {
-                if !self.channels.iter().all(ChannelState::is_clear) {
+                if !self.history_clear {
                     self.channels = [ChannelState::default(); 2];
+                    self.history_clear = true;
+                }
+                if !BYPASSED {
+                    *frame = sample;
                 }
                 return;
             }
         } else {
             self.silent_frames = 0;
         }
-        for (sample, channel) in frame.iter_mut().zip(&mut self.channels) {
-            *sample = channel.process(f64::from(*sample), &self.crossover, gains) as f32;
+        self.history_clear = false;
+        let out0 =
+            self.channels[0].process::<SLOPE_48>(f64::from(sample[0]), crossover, gains) as f32;
+        let out1 =
+            self.channels[1].process::<SLOPE_48>(f64::from(sample[1]), crossover, gains) as f32;
+        if !BYPASSED {
+            *frame = [out0, out1];
+        }
+    }
+
+    #[inline]
+    fn process_frame(&mut self, frame: &mut StereoFrame, bypassed: bool) {
+        let gains = self.advance_parameters();
+        let crossover = self.crossover;
+        match (self.slope_48, bypassed) {
+            (false, false) => self.process_frame_params::<false, false>(frame, &crossover, gains),
+            (true, false) => self.process_frame_params::<true, false>(frame, &crossover, gains),
+            (false, true) => self.process_frame_params::<false, true>(frame, &crossover, gains),
+            (true, true) => self.process_frame_params::<true, true>(frame, &crossover, gains),
+        }
+    }
+
+    fn process_frames(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
+        if frames.is_empty() {
+            return;
+        }
+        if !self.all_smoothers_settled() {
+            for frame in frames {
+                self.process_frame(frame, bypassed);
+            }
+            return;
+        }
+        if self.history_clear
+            && self.silent_frames == self.base.silence_frames
+            && frames.iter().all(|&f| f == [0.0; 2])
+        {
+            return;
+        }
+        let crossover = self.crossover;
+        let gains = [
+            self.gains[0].value(),
+            self.gains[1].value(),
+            self.gains[2].value(),
+        ];
+        match (self.slope_48, bypassed) {
+            (false, false) => {
+                for frame in frames {
+                    self.process_frame_params::<false, false>(frame, &crossover, gains);
+                }
+            }
+            (true, false) => {
+                for frame in frames {
+                    self.process_frame_params::<true, false>(frame, &crossover, gains);
+                }
+            }
+            (false, true) => {
+                for frame in frames {
+                    self.process_frame_params::<false, true>(frame, &crossover, gains);
+                }
+            }
+            (true, true) => {
+                for frame in frames {
+                    self.process_frame_params::<true, true>(frame, &crossover, gains);
+                }
+            }
         }
     }
 
@@ -772,9 +947,63 @@ impl EqThreeRuntime {
         values: &dyn hex_lattice::NativeParameterAutomation,
         bypassed: bool,
     ) -> Result<(), DeviceContractError> {
+        if frames.is_empty() {
+            return Ok(());
+        }
         let mut resolved = self
             .controls
             .resolve_block(&BINDINGS, values, frames.len())?;
+        if resolved.is_constant_block() {
+            if let Some(next) = self.controls.sample(&BINDINGS, &mut resolved, values, 0)? {
+                self.apply_targets(next.effective());
+                self.controls.install(next);
+            }
+            self.process_frames(frames, bypassed);
+            return Ok(());
+        }
+        if let Some((varying_slot, varying_id)) = resolved.single_varying_lane()
+            && frames.len() <= 256
+        {
+            let mut lane_values = [None; 256];
+            values.fill_values(varying_id, &mut lane_values[..frames.len()])?;
+            let first = lane_values[0];
+            if lane_values[1..frames.len()].iter().all(|&v| v == first) {
+                if let Some(next) = self.controls.sample_single_varying(
+                    &BINDINGS,
+                    &mut resolved,
+                    varying_slot,
+                    first,
+                )? {
+                    self.apply_targets(next.effective());
+                    self.controls.install(next);
+                }
+                self.process_frames(frames, bypassed);
+                return Ok(());
+            }
+            if let Some(next) = self.controls.sample_single_varying(
+                &BINDINGS,
+                &mut resolved,
+                varying_slot,
+                first,
+            )? {
+                self.apply_targets(next.effective());
+                self.controls.install(next);
+            }
+            self.process_frame(&mut frames[0], bypassed);
+            for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
+                if let Some(slot_idx) = self.controls.update_initialized_single_varying(
+                    &BINDINGS,
+                    &mut resolved,
+                    varying_slot,
+                    lane_values[offset],
+                )? {
+                    let effective = *self.controls.effective_ref();
+                    self.apply_single_target(slot_idx, effective);
+                }
+                self.process_frame(frame, bypassed);
+            }
+            return Ok(());
+        }
         for (offset, frame) in frames.iter_mut().enumerate() {
             if let Some(next) = self
                 .controls
@@ -783,11 +1012,7 @@ impl EqThreeRuntime {
                 self.apply_targets(next.effective());
                 self.controls.install(next);
             }
-            let original = *frame;
-            self.process_frame(frame);
-            if bypassed {
-                *frame = original;
-            }
+            self.process_frame(frame, bypassed);
         }
         Ok(())
     }
@@ -799,19 +1024,14 @@ impl NativeProcessorRuntime for EqThreeRuntime {
     }
     crate::parameter_binding::delegate_automated_block_processing!(process_automated);
     fn process_block(&mut self, frames: &mut [StereoFrame], _: &dyn hex_lattice::DeviceResources) {
-        for frame in frames {
-            self.process_frame(frame);
-        }
+        self.process_frames(frames, false);
     }
     fn process_bypassed_block(
         &mut self,
         frames: &mut [StereoFrame],
         _: &dyn hex_lattice::DeviceResources,
     ) {
-        for frame in frames {
-            let mut scratch = *frame;
-            self.process_frame(&mut scratch);
-        }
+        self.process_frames(frames, true);
     }
     fn reset(&mut self) {
         self.controls.reset();
@@ -822,9 +1042,10 @@ impl NativeProcessorRuntime for EqThreeRuntime {
         self.crossover = self.base.crossover;
         self.channels = [ChannelState::default(); 2];
         self.silent_frames = 0;
+        self.history_clear = true;
     }
     fn is_quiescent(&self) -> bool {
-        self.channels.iter().all(ChannelState::is_clear)
+        self.history_clear || self.channels.iter().all(ChannelState::is_clear)
     }
     fn can_copy_history_from(&self, previous: &dyn NativeProcessorRuntime) -> bool {
         previous
@@ -842,6 +1063,8 @@ impl NativeProcessorRuntime for EqThreeRuntime {
         };
         self.channels = previous.channels;
         self.silent_frames = previous.silent_frames;
+        self.history_clear =
+            previous.history_clear && self.channels.iter().all(ChannelState::is_clear);
         for (dst, src) in self.gains.iter_mut().zip(&previous.gains) {
             dst.inherit_value(src);
         }
@@ -1018,5 +1241,187 @@ mod tests {
         let mut bad_bool = state.payload().to_vec();
         bad_bool[12..16].copy_from_slice(&2u32.to_le_bytes());
         assert!(decode(&NativeDeviceState::new(EQ_THREE_TYPE_ID, 1, bad_bool).unwrap()).is_err());
+    }
+
+    struct TestAutomation {
+        ids: Vec<ParameterId>,
+        values: Vec<Vec<Option<ParameterValue>>>,
+        advertise_constant: bool,
+    }
+
+    impl hex_lattice::NativeParameterAutomation for TestAutomation {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &self.ids
+        }
+        fn value_at(&self, id: ParameterId, offset: usize) -> Option<ParameterValue> {
+            let idx = self.ids.iter().position(|&p| p == id)?;
+            self.values[idx][offset]
+        }
+        fn constant_block_values(
+            &self,
+            _frames: usize,
+            output: &mut [Option<ParameterValue>],
+        ) -> Result<bool, DeviceContractError> {
+            if !self.advertise_constant {
+                return Ok(false);
+            }
+            for (slot, lane) in output.iter_mut().zip(&self.values) {
+                *slot = lane[0];
+            }
+            Ok(true)
+        }
+    }
+
+    #[test]
+    fn automation_fast_paths_partial_crossover_bypass_and_silence() {
+        let base = EQ_THREE_DEFINITION.default_state().unwrap();
+        let state = EQ_THREE_DEFINITION
+            .patch_parameter(&base, parameter::SLOPE, ParameterValue::Choice(1))
+            .unwrap();
+        let params = [
+            parameter::GAIN_LOW,
+            parameter::FREQ_LOW,
+            parameter::FREQ_HIGH,
+        ];
+        let prep = EqThreeDefinition::prepare_owned(&state, 48_000, &params).unwrap();
+        let input: Vec<StereoFrame> = (0..128)
+            .map(|i| {
+                [
+                    (i as f32 * 0.13).sin() * 0.45,
+                    (i as f32 * 0.19).cos() * 0.4,
+                ]
+            })
+            .collect();
+
+        // 1. Constant-block fast path vs scalar fallback (bit-identical).
+        let const_fast = TestAutomation {
+            ids: params.to_vec(),
+            values: vec![
+                vec![Some(ParameterValue::Float(-4.0)); input.len()],
+                vec![Some(ParameterValue::Float(220.0)); input.len()],
+                vec![Some(ParameterValue::Float(3_000.0)); input.len()],
+            ],
+            advertise_constant: true,
+        };
+        let const_scalar = TestAutomation {
+            ids: params.to_vec(),
+            values: const_fast.values.clone(),
+            advertise_constant: false,
+        };
+        let mut rt_fast =
+            crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+        let mut rt_scalar =
+            crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+        let mut out_fast = input.clone();
+        let mut out_scalar = input.clone();
+        rt_fast
+            .process_block_with_automation(
+                &mut out_fast,
+                None,
+                &const_fast,
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+        rt_scalar
+            .process_block_with_automation(
+                &mut out_scalar,
+                None,
+                &const_scalar,
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+        assert_eq!(out_fast, out_scalar);
+
+        // 2. Single-varying-lane on GAIN_LOW, FREQ_LOW, and FREQ_HIGH vs 1-frame reference.
+        for varying_lane in 0..3 {
+            let varying = TestAutomation {
+                ids: params.to_vec(),
+                values: vec![
+                    if varying_lane == 0 {
+                        (0..input.len())
+                            .map(|i| Some(ParameterValue::Float(-12.0 + 12.0 * i as f32 / 128.0)))
+                            .collect()
+                    } else {
+                        vec![Some(ParameterValue::Float(-2.0)); input.len()]
+                    },
+                    if varying_lane == 1 {
+                        (0..input.len())
+                            .map(|i| Some(ParameterValue::Float(120.0 + 400.0 * i as f32 / 128.0)))
+                            .collect()
+                    } else {
+                        vec![Some(ParameterValue::Float(250.0)); input.len()]
+                    },
+                    if varying_lane == 2 {
+                        (0..input.len())
+                            .map(|i| {
+                                Some(ParameterValue::Float(1_500.0 + 3_000.0 * i as f32 / 128.0))
+                            })
+                            .collect()
+                    } else {
+                        vec![Some(ParameterValue::Float(2_500.0)); input.len()]
+                    },
+                ],
+                advertise_constant: false,
+            };
+            let mut rt_single =
+                crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+            let mut rt_ref =
+                crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+            let mut out_single = input.clone();
+            let mut out_ref = input.clone();
+            rt_single
+                .process_block_with_automation(
+                    &mut out_single,
+                    None,
+                    &varying,
+                    &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                )
+                .unwrap();
+            for (i, frame) in out_ref.iter_mut().enumerate() {
+                let one = TestAutomation {
+                    ids: params.to_vec(),
+                    values: vec![
+                        vec![varying.values[0][i]],
+                        vec![varying.values[1][i]],
+                        vec![varying.values[2][i]],
+                    ],
+                    advertise_constant: false,
+                };
+                rt_ref
+                    .process_block_with_automation(
+                        std::slice::from_mut(frame),
+                        None,
+                        &one,
+                        &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                    )
+                    .unwrap();
+            }
+            assert_eq!(out_single, out_ref, "varying_lane={varying_lane}");
+        }
+
+        // 3. Bypass, silence quiescence, wake-up, and history copy.
+        let mut bypassed = input.clone();
+        rt_fast.process_bypassed_block(&mut bypassed, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert_eq!(bypassed, input);
+
+        let mut silence = vec![[0.0f32; 2]; 25_000];
+        rt_fast.process_block(&mut silence, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert!(rt_fast.is_quiescent());
+        let mut more_silence = vec![[0.0f32; 2]; 256];
+        rt_fast.process_block(&mut more_silence, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert!(rt_fast.is_quiescent());
+
+        let mut wake = input.clone();
+        rt_fast.process_block(&mut wake, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert!(!rt_fast.is_quiescent());
+
+        let mut copied = crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+        copied.copy_history_from(&rt_fast);
+        assert!(!copied.is_quiescent());
+        let mut a = input.clone();
+        let mut b = input;
+        rt_fast.process_block(&mut a, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        copied.process_block(&mut b, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert_eq!(a, b);
     }
 }
