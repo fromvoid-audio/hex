@@ -554,6 +554,174 @@ pub struct OverdriveRuntime {
     silent_frames: u32,
 }
 impl OverdriveRuntime {
+    #[inline]
+    fn ramps_settled(&self) -> bool {
+        self.ramps.iter().all(|r| r.is_settled())
+    }
+
+    #[inline]
+    fn pre_shaper_ramps_settled(&self) -> bool {
+        self.ramps[..4].iter().all(|r| r.is_settled())
+    }
+
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn process_chunk_core(
+        &mut self,
+        chunk: &[StereoFrame],
+        hp: f64,
+        lp: f64,
+        drive: f64,
+        tone: f64,
+        wet_l: &mut [f64; BLOCK_CHUNK],
+        wet_r: &mut [f64; BLOCK_CHUNK],
+        dry_l: &mut [f64; BLOCK_CHUNK],
+        dry_r: &mut [f64; BLOCK_CHUNK],
+        restore_out: &mut [f64; BLOCK_CHUNK],
+        compute_restore: bool,
+    ) {
+        let n = chunk.len();
+        let limit = self.rate * 4;
+        let kernel = self.kernel;
+        let dc_pole = self.dc_pole;
+        let mut band_l = [0.0_f32; BLOCK_CHUNK];
+        let mut band_r = [0.0_f32; BLOCK_CHUNK];
+        let mut delayed_peak = [0.0_f64; BLOCK_CHUNK];
+        let [left_ch, right_ch] = &mut self.channels;
+        for i in 0..n {
+            let frame = chunk[i];
+            if frame == [0.0; 2] {
+                self.silent_frames = self.silent_frames.saturating_add(1).min(limit);
+            } else {
+                self.silent_frames = 0;
+            }
+            let in_l = f64::from(frame[0]);
+            let in_r = f64::from(frame[1]);
+            let bl = left_ch.band(in_l, hp, lp);
+            let br = right_ch.band(in_r, hp, lp);
+            band_l[i] = bl as f32;
+            band_r[i] = br as f32;
+            let input_peak = bl.abs().max(br.abs());
+            let [dl, dr, bp] =
+                std::mem::replace(&mut self.delay[self.delay_index], [in_l, in_r, input_peak]);
+            self.delay_index = (self.delay_index + 1) % LATENCY_FRAMES;
+            dry_l[i] = dl;
+            dry_r[i] = dr;
+            delayed_peak[i] = bp;
+        }
+        let shaper = *AsymmetricPedal::shared();
+        Oversampler::process_stereo_block(
+            &mut left_ch.oversampler,
+            &mut right_ch.oversampler,
+            &mut band_l[..n],
+            &mut band_r[..n],
+            drive,
+            kernel,
+            &shaper,
+        );
+        for i in 0..n {
+            let cl = left_ch.block_dc(f64::from(band_l[i]), dc_pole);
+            let cr = right_ch.block_dc(f64::from(band_r[i]), dc_pole);
+            let wl = lowpass(cl, &mut left_ch.tone, tone);
+            let wr = lowpass(cr, &mut right_ch.tone, tone);
+            let wet_peak = wl.abs().max(wr.abs());
+            for (envelope, peak) in self.envelope.iter_mut().zip([delayed_peak[i], wet_peak]) {
+                let p = if peak > *envelope {
+                    self.attack
+                } else {
+                    self.release
+                };
+                *envelope = quiet(peak + p * (*envelope - peak));
+            }
+            wet_l[i] = wl;
+            wet_r[i] = wr;
+            if compute_restore {
+                restore_out[i] = if self.envelope[1] > hex_dsp::QUIET_FLOOR {
+                    (self.envelope[0] / self.envelope[1]).clamp(0.0, 4.0)
+                } else {
+                    1.0
+                };
+            }
+        }
+    }
+
+    pub(super) fn process_block_settled(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
+        let limit = self.rate * 4;
+        if self.silent_frames >= limit
+            && self.ramps_settled()
+            && frames
+                .iter()
+                .all(|f| (f[0].to_bits() | f[1].to_bits()) == 0)
+        {
+            return;
+        }
+        if !self.ramps_settled() {
+            for frame in frames {
+                let original = *frame;
+                self.frame(frame);
+                if bypassed {
+                    *frame = original;
+                }
+            }
+            return;
+        }
+        let [hp, lp, drive, tone, dynamics, mix] = self.ramps.map(hex_dsp::LinearRamp::target);
+        let dry_mix = 1.0 - mix;
+        let compute_restore = !bypassed && mix != 0.0 && dynamics != 0.0;
+        let mut wet_l = [0.0_f64; BLOCK_CHUNK];
+        let mut wet_r = [0.0_f64; BLOCK_CHUNK];
+        let mut dry_l = [0.0_f64; BLOCK_CHUNK];
+        let mut dry_r = [0.0_f64; BLOCK_CHUNK];
+        let mut restore = [1.0_f64; BLOCK_CHUNK];
+        for chunk in frames.chunks_mut(BLOCK_CHUNK) {
+            let n = chunk.len();
+            let near_flush = self.silent_frames.saturating_add(n as u32) >= limit;
+            if near_flush || !chunk.iter().all(|f| f[0].is_finite() && f[1].is_finite()) {
+                for frame in chunk {
+                    let original = *frame;
+                    self.frame(frame);
+                    if bypassed {
+                        *frame = original;
+                    }
+                }
+                continue;
+            }
+            self.process_chunk_core(
+                chunk,
+                hp,
+                lp,
+                drive,
+                tone,
+                &mut wet_l,
+                &mut wet_r,
+                &mut dry_l,
+                &mut dry_r,
+                &mut restore,
+                compute_restore,
+            );
+            if bypassed {
+                continue;
+            }
+            if mix == 0.0 {
+                for i in 0..n {
+                    chunk[i][0] = dry_l[i] as f32;
+                    chunk[i][1] = dry_r[i] as f32;
+                }
+            } else if dynamics == 0.0 {
+                for i in 0..n {
+                    chunk[i][0] = (dry_l[i] * dry_mix + wet_l[i] * mix) as f32;
+                    chunk[i][1] = (dry_r[i] * dry_mix + wet_r[i] * mix) as f32;
+                }
+            } else {
+                for i in 0..n {
+                    let gain = 1.0 + dynamics * (restore[i] - 1.0);
+                    chunk[i][0] = (dry_l[i] * dry_mix + wet_l[i] * gain * mix) as f32;
+                    chunk[i][1] = (dry_r[i] * dry_mix + wet_r[i] * gain * mix) as f32;
+                }
+            }
+        }
+    }
+
     fn clear_history(&mut self) {
         self.channels = [Channel::default(); 2];
         self.envelope = [0.0; 2];
@@ -633,88 +801,14 @@ impl NativeProcessorRuntime for OverdriveRuntime {
     }
     crate::parameter_binding::delegate_automated_block_processing!(process_automated);
     fn process_block(&mut self, frames: &mut [StereoFrame], _: &dyn hex_lattice::DeviceResources) {
-        if !self.ramps.iter().all(|r| r.is_settled()) {
-            for frame in frames {
-                self.frame(frame);
-            }
-            return;
-        }
-        let [hp, lp, drive, tone, dynamics, mix] = self.ramps.map(hex_dsp::LinearRamp::target);
-        let dry_mix = 1.0 - mix;
-        let kernel = self.kernel;
-        for chunk in frames.chunks_mut(BLOCK_CHUNK) {
-            let n = chunk.len();
-            let all_valid_and_active = chunk
-                .iter()
-                .all(|f| f[0].is_finite() && f[1].is_finite() && *f != [0.0; 2]);
-            if !all_valid_and_active {
-                for frame in chunk {
-                    self.frame(frame);
-                }
-                continue;
-            }
-            self.silent_frames = 0;
-            let mut band_l = [0.0_f32; BLOCK_CHUNK];
-            let mut band_r = [0.0_f32; BLOCK_CHUNK];
-            let mut dry_l = [0.0_f64; BLOCK_CHUNK];
-            let mut dry_r = [0.0_f64; BLOCK_CHUNK];
-            let mut delayed_peak = [0.0_f64; BLOCK_CHUNK];
-            let [left_ch, right_ch] = &mut self.channels;
-            for i in 0..n {
-                let in_l = f64::from(chunk[i][0]);
-                let in_r = f64::from(chunk[i][1]);
-                let bl = left_ch.band(in_l, hp, lp);
-                let br = right_ch.band(in_r, hp, lp);
-                band_l[i] = bl as f32;
-                band_r[i] = br as f32;
-                let input_peak = bl.abs().max(br.abs());
-                let [dl, dr, bp] =
-                    std::mem::replace(&mut self.delay[self.delay_index], [in_l, in_r, input_peak]);
-                self.delay_index = (self.delay_index + 1) % LATENCY_FRAMES;
-                dry_l[i] = dl;
-                dry_r[i] = dr;
-                delayed_peak[i] = bp;
-            }
-            let shaper = *AsymmetricPedal::shared();
-            Oversampler::process_stereo_block(
-                &mut left_ch.oversampler,
-                &mut right_ch.oversampler,
-                &mut band_l[..n],
-                &mut band_r[..n],
-                drive,
-                kernel,
-                &shaper,
-            );
-            let dc_pole = self.dc_pole;
-            for i in 0..n {
-                let cl = left_ch.block_dc(f64::from(band_l[i]), dc_pole);
-                let cr = right_ch.block_dc(f64::from(band_r[i]), dc_pole);
-                let wl = lowpass(cl, &mut left_ch.tone, tone);
-                let wr = lowpass(cr, &mut right_ch.tone, tone);
-                let wet_peak = wl.abs().max(wr.abs());
-                for (envelope, peak) in self.envelope.iter_mut().zip([delayed_peak[i], wet_peak]) {
-                    let p = if peak > *envelope {
-                        self.attack
-                    } else {
-                        self.release
-                    };
-                    *envelope = quiet(peak + p * (*envelope - peak));
-                }
-                let restore = if self.envelope[1] > hex_dsp::QUIET_FLOOR {
-                    (self.envelope[0] / self.envelope[1]).clamp(0.0, 4.0)
-                } else {
-                    1.0
-                };
-                let gain = 1.0 + dynamics * (restore - 1.0);
-                if mix == 0.0 {
-                    chunk[i][0] = dry_l[i] as f32;
-                    chunk[i][1] = dry_r[i] as f32;
-                } else {
-                    chunk[i][0] = (dry_l[i] * dry_mix + wl * gain * mix) as f32;
-                    chunk[i][1] = (dry_r[i] * dry_mix + wr * gain * mix) as f32;
-                }
-            }
-        }
+        self.process_block_settled(frames, false);
+    }
+    fn process_bypassed_block(
+        &mut self,
+        frames: &mut [StereoFrame],
+        _: &dyn hex_lattice::DeviceResources,
+    ) {
+        self.process_block_settled(frames, true);
     }
     fn reset(&mut self) {
         self.controls.reset();
