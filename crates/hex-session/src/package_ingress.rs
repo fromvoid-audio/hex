@@ -477,20 +477,9 @@ mod tests {
     };
     use std::collections::BTreeMap;
     use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
 
-    fn unique_dir(tag: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let dir = std::env::temp_dir().join(format!(
-            "hex-pkg-ingress-{tag}-{}-{nanos}",
-            std::process::id()
-        ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn unique_dir(tag: &str) -> crate::test_temp::TempDir {
+        crate::test_temp::TempDir::new(&format!("hex-pkg-ingress-{tag}"))
     }
 
     fn sha256_hex(bytes: &[u8]) -> String {
@@ -946,7 +935,5 @@ mod tests {
         fs::write(&blocked_root, b"occupied").unwrap();
         let err = discover_installed_packages(&blocked_root).unwrap_err();
         assert!(err.contains("package library unavailable"));
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }

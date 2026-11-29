@@ -1064,10 +1064,9 @@ mod tests {
                 entered_tx.send(()).unwrap();
                 wait.recv_timeout(Duration::from_secs(5)).unwrap();
             }));
-            let path = std::env::temp_dir().join(format!(
-                "hex-token-job-{}-{generation}.wav",
-                std::process::id()
-            ));
+            let path_guard =
+                crate::test_temp::TempFile::new(&format!("hex-token-job-{generation}"), "wav");
+            let path = path_guard.path().to_path_buf();
             let mut next = job(&snapshot, path.clone());
             lane.prepare_job(
                 &mut next,

@@ -1805,11 +1805,8 @@ fn save_requests_defer_during_pending_device_insert_while_a_gesture_is_active() 
     };
 
     // Save once so SaveCurrent has a backing file path.
-    let temp_dir =
-        std::env::temp_dir().join(format!("hex-save-during-insert-{}", std::process::id()));
-    let _ = std::fs::create_dir_all(&temp_dir);
+    let temp_dir = crate::test_temp::TempDir::new("hex-save-during-insert");
     let save_path = temp_dir.join("project.hex");
-    let _ = std::fs::remove_file(&save_path);
     service.submit(Request::SaveNew(save_path.clone())).unwrap();
     let saved_initial = receive(&service);
     assert!(saved_initial.save_complete);
@@ -1894,9 +1891,6 @@ fn save_requests_defer_during_pending_device_insert_while_a_gesture_is_active() 
     )
     .unwrap();
     assert_eq!(saved_gain, edited_gain);
-
-    let _ = std::fs::remove_file(&save_path);
-    let _ = std::fs::remove_dir(&temp_dir);
 }
 
 #[test]

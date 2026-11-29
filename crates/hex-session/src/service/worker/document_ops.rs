@@ -1494,14 +1494,7 @@ mod tests {
 
     #[test]
     fn tuning_library_reads_legacy_fallback_without_writing_to_legacy_directory() {
-        let root = std::env::temp_dir().join(format!(
-            "hex-tuning-fallback-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_nanos()
-        ));
+        let root = crate::test_temp::TempDir::new("hex-tuning-fallback");
         let canonical = root.join("canonical");
         let legacy = root.join("legacy");
         std::fs::create_dir_all(&legacy).unwrap();
@@ -1567,7 +1560,5 @@ mod tests {
         assert!(!legacy.join("slot-2.freqs").exists());
         assert_eq!(saved.slots[0].name.as_deref(), Some("legacy-preset"));
         assert_eq!(saved.slots[1].name.as_deref(), Some("canonical-preset"));
-
-        let _ = std::fs::remove_dir_all(&root);
     }
 }

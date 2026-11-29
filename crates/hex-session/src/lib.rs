@@ -477,4 +477,6 @@ impl Session {
 #[cfg(test)]
 mod audio_edit_tests;
 #[cfg(test)]
+pub(crate) mod test_temp;
+#[cfg(test)]
 pub(crate) mod test_wait;

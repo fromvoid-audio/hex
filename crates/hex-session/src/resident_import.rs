@@ -39,10 +39,7 @@ mod tests {
 
     #[test]
     fn cancelled_resident_decode_stops_and_limits_keep_their_explanation() {
-        let path = std::env::temp_dir().join(format!(
-            "hex-resident-import-cancel-{}.wav",
-            std::process::id()
-        ));
+        let path = crate::test_temp::TempFile::new("hex-resident-import-cancel", "wav");
         // A header that declares more frames than the resident cap.
         let frames = u32::try_from(IMPORT_FRAME_LIMIT + 1).unwrap();
         let mut bytes = b"RIFF".to_vec();
@@ -65,6 +62,5 @@ mod tests {
             decode_resident_import(&path),
             Err(hex_media::ImportError::LimitExceeded(RESIDENT_ONLY_LIMIT))
         ));
-        std::fs::remove_file(&path).unwrap();
     }
 }

@@ -284,16 +284,7 @@ fn next_event(service: &Service) -> Event {
 fn stopped_group_track_volume_drag_prunes_foreign_program_history_across_preview_commit_and_cancel()
 {
     let (project, child, group, device) = build_group_track_with_automated_vst3();
-    let dir = std::env::temp_dir().join(format!(
-        "hex-stopped-foreign-history-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_temp::TempDir::new("hex-stopped-foreign-history");
     let path = dir.join("saved.hex");
     hex_storage::save_new(&path, &project).unwrap();
 
@@ -533,6 +524,4 @@ fn stopped_group_track_volume_drag_prunes_foreign_program_history_across_preview
         sink_state.finished.load(Ordering::Acquire),
         "every acquired stopped foreign history fence must be released"
     );
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
