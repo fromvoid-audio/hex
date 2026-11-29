@@ -458,6 +458,23 @@ fn validate_samples(
     Ok(())
 }
 
+const INV_I8_SCALE: f32 = 1.0 / 128.0;
+const INV_I16_SCALE: f32 = 1.0 / 32_768.0;
+const INV_I24_SCALE: f32 = 1.0 / 8_388_608.0;
+const INV_I32_SCALE: f32 = 1.0 / 2_147_483_648.0;
+
+#[inline(always)]
+fn sign_extend_24_be(b0: u8, b1: u8, b2: u8) -> i32 {
+    let raw = (i32::from(b0) << 16) | (i32::from(b1) << 8) | i32::from(b2);
+    (raw << 8) >> 8
+}
+
+#[inline(always)]
+fn sign_extend_24_le(b0: u8, b1: u8, b2: u8) -> i32 {
+    let raw = i32::from(b0) | (i32::from(b1) << 8) | (i32::from(b2) << 16);
+    (raw << 8) >> 8
+}
+
 fn decode_samples(
     data: &[u8],
     format: AiffFormat,
@@ -468,101 +485,207 @@ fn decode_samples(
     frames
         .try_reserve_exact(frame_count)
         .map_err(|_| ImportError::AllocationFailed)?;
-    let chunk_bytes = format
-        .block_align
-        .saturating_mul(crate::CANCEL_CHECK_FRAMES);
-    for chunk in data.chunks(chunk_bytes.max(1)) {
+    frames.resize(frame_count, [0.0_f32; 2]);
+    let chunk_frames = crate::CANCEL_CHECK_FRAMES.max(1);
+    let chunk_bytes = format.block_align.saturating_mul(chunk_frames).max(1);
+    let mut decoded = 0_usize;
+    for chunk in data.chunks(chunk_bytes) {
         crate::cancelled(cancel)?;
-        for frame in chunk.chunks_exact(format.block_align) {
-            frames.push(decode_frame(frame, format)?);
-        }
+        let count = chunk.len() / format.block_align;
+        let dst = frames
+            .get_mut(decoded..decoded + count)
+            .ok_or(ImportError::Invalid("decoded frame count exceeds target"))?;
+        decode_chunk_into(&chunk[..count * format.block_align], format, dst)?;
+        decoded += count;
     }
     let audio = Audio::new(format.sample_rate, frames)
         .map_err(|_| ImportError::Invalid("decoded samples are not valid finite audio"))?;
     Ok((audio, format.sample_rate, frame_count))
 }
 
-pub(super) fn decode_frame(frame: &[u8], format: AiffFormat) -> Result<[f32; 2], ImportError> {
-    let bytes_per_sample = usize::from(format.bits_per_sample / 8);
-    let left = decode_sample(&frame[..bytes_per_sample], format)?;
-    let right = if format.channels == 1 {
-        left
-    } else {
-        decode_sample(&frame[bytes_per_sample..bytes_per_sample * 2], format)?
-    };
-    Ok([left, right])
-}
-
-fn decode_sample(sample: &[u8], format: AiffFormat) -> Result<f32, ImportError> {
-    let value = match (format.encoding, format.bits_per_sample) {
-        (AiffEncoding::PcmBe | AiffEncoding::PcmLe, 8) => (sample[0] as i8) as f32 / 128.0,
-        (AiffEncoding::PcmBe, 16) => i16::from_be_bytes([sample[0], sample[1]]) as f32 / 32_768.0,
-        (AiffEncoding::PcmLe, 16) => i16::from_le_bytes([sample[0], sample[1]]) as f32 / 32_768.0,
-        (AiffEncoding::PcmBe, 24) => {
-            let raw =
-                (i32::from(sample[0]) << 16) | (i32::from(sample[1]) << 8) | i32::from(sample[2]);
-            let signed = if raw & 0x0080_0000 != 0 {
-                raw | !0x00ff_ffff
-            } else {
-                raw
-            };
-            signed as f32 / 8_388_608.0
-        }
-        (AiffEncoding::PcmLe, 24) => {
-            let raw =
-                i32::from(sample[0]) | (i32::from(sample[1]) << 8) | (i32::from(sample[2]) << 16);
-            let signed = if raw & 0x0080_0000 != 0 {
-                raw | !0x00ff_ffff
-            } else {
-                raw
-            };
-            signed as f32 / 8_388_608.0
-        }
-        (AiffEncoding::PcmBe, 32) => {
-            i32::from_be_bytes([sample[0], sample[1], sample[2], sample[3]]) as f32
-                / 2_147_483_648.0
-        }
-        (AiffEncoding::PcmLe, 32) => {
-            i32::from_le_bytes([sample[0], sample[1], sample[2], sample[3]]) as f32
-                / 2_147_483_648.0
-        }
-        (AiffEncoding::FloatBe, 32) => {
-            f32::from_be_bytes([sample[0], sample[1], sample[2], sample[3]])
-        }
-        (AiffEncoding::FloatBe, 64) => f64::from_be_bytes([
-            sample[0], sample[1], sample[2], sample[3], sample[4], sample[5], sample[6], sample[7],
-        ]) as f32,
-        (AiffEncoding::Alaw, 8) => {
-            let code = sample[0] ^ 0x55;
-            let exponent = (code >> 4) & 7;
-            let mut magnitude = i32::from(code & 15) << 4;
-            magnitude += if exponent == 0 { 8 } else { 0x108 };
-            if exponent > 1 {
-                magnitude <<= exponent - 1;
+/// Decodes a chunk of complete AIFF/AIFC frames into `out`, dispatching once on
+/// `(encoding, bits_per_sample, channels)` for fixed-stride conversion.
+pub(super) fn decode_chunk_into(
+    bytes: &[u8],
+    format: AiffFormat,
+    out: &mut [[f32; 2]],
+) -> Result<(), ImportError> {
+    if bytes.len() != out.len().saturating_mul(format.block_align) {
+        return Err(ImportError::Invalid("decoded batch byte count mismatch"));
+    }
+    match (format.encoding, format.bits_per_sample, format.channels) {
+        (AiffEncoding::PcmBe, 16, 2) => {
+            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(4)) {
+                let l = i16::from_be_bytes([raw[0], raw[1]]) as f32 * INV_I16_SCALE;
+                let r = i16::from_be_bytes([raw[2], raw[3]]) as f32 * INV_I16_SCALE;
+                *dst = [l, r];
             }
-            (if code & 0x80 != 0 {
-                magnitude
-            } else {
-                -magnitude
-            }) as f32
-                / 32_768.0
         }
-        (AiffEncoding::Ulaw, 8) => {
-            let code = !sample[0];
-            let magnitude = ((i32::from(code & 15) << 3) + 132) << ((code >> 4) & 7);
-            (if code & 0x80 != 0 {
-                132 - magnitude
-            } else {
-                magnitude - 132
-            }) as f32
-                / 32_768.0
+        (AiffEncoding::PcmBe, 16, 1) => {
+            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(2)) {
+                let s = i16::from_be_bytes([raw[0], raw[1]]) as f32 * INV_I16_SCALE;
+                *dst = [s, s];
+            }
+        }
+        (AiffEncoding::PcmLe, 16, 2) => {
+            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(4)) {
+                let l = i16::from_le_bytes([raw[0], raw[1]]) as f32 * INV_I16_SCALE;
+                let r = i16::from_le_bytes([raw[2], raw[3]]) as f32 * INV_I16_SCALE;
+                *dst = [l, r];
+            }
+        }
+        (AiffEncoding::PcmLe, 16, 1) => {
+            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(2)) {
+                let s = i16::from_le_bytes([raw[0], raw[1]]) as f32 * INV_I16_SCALE;
+                *dst = [s, s];
+            }
+        }
+        (AiffEncoding::PcmBe, 24, 2) => {
+            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(6)) {
+                let l = sign_extend_24_be(raw[0], raw[1], raw[2]) as f32 * INV_I24_SCALE;
+                let r = sign_extend_24_be(raw[3], raw[4], raw[5]) as f32 * INV_I24_SCALE;
+                *dst = [l, r];
+            }
+        }
+        (AiffEncoding::PcmBe, 24, 1) => {
+            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(3)) {
+                let s = sign_extend_24_be(raw[0], raw[1], raw[2]) as f32 * INV_I24_SCALE;
+                *dst = [s, s];
+            }
+        }
+        (AiffEncoding::PcmLe, 24, 2) => {
+            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(6)) {
+                let l = sign_extend_24_le(raw[0], raw[1], raw[2]) as f32 * INV_I24_SCALE;
+                let r = sign_extend_24_le(raw[3], raw[4], raw[5]) as f32 * INV_I24_SCALE;
+                *dst = [l, r];
+            }
+        }
+        (AiffEncoding::PcmLe, 24, 1) => {
+            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(3)) {
+                let s = sign_extend_24_le(raw[0], raw[1], raw[2]) as f32 * INV_I24_SCALE;
+                *dst = [s, s];
+            }
+        }
+        (AiffEncoding::PcmBe, 32, 2) => {
+            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(8)) {
+                let l = i32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]]) as f32 * INV_I32_SCALE;
+                let r = i32::from_be_bytes([raw[4], raw[5], raw[6], raw[7]]) as f32 * INV_I32_SCALE;
+                *dst = [l, r];
+            }
+        }
+        (AiffEncoding::PcmBe, 32, 1) => {
+            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(4)) {
+                let s = i32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]]) as f32 * INV_I32_SCALE;
+                *dst = [s, s];
+            }
+        }
+        (AiffEncoding::PcmLe, 32, 2) => {
+            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(8)) {
+                let l = i32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) as f32 * INV_I32_SCALE;
+                let r = i32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]) as f32 * INV_I32_SCALE;
+                *dst = [l, r];
+            }
+        }
+        (AiffEncoding::PcmLe, 32, 1) => {
+            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(4)) {
+                let s = i32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) as f32 * INV_I32_SCALE;
+                *dst = [s, s];
+            }
+        }
+        (AiffEncoding::FloatBe, 32, 2) => {
+            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(8)) {
+                let l = f32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]]);
+                let r = f32::from_be_bytes([raw[4], raw[5], raw[6], raw[7]]);
+                if !l.is_finite() || !r.is_finite() {
+                    return Err(ImportError::Invalid("float samples must be finite"));
+                }
+                *dst = [l, r];
+            }
+        }
+        (AiffEncoding::FloatBe, 32, 1) => {
+            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(4)) {
+                let s = f32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]]);
+                if !s.is_finite() {
+                    return Err(ImportError::Invalid("float samples must be finite"));
+                }
+                *dst = [s, s];
+            }
+        }
+        (AiffEncoding::FloatBe, 64, 2) => {
+            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(16)) {
+                let l = f64::from_be_bytes([
+                    raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
+                ]) as f32;
+                let r = f64::from_be_bytes([
+                    raw[8], raw[9], raw[10], raw[11], raw[12], raw[13], raw[14], raw[15],
+                ]) as f32;
+                if !l.is_finite() || !r.is_finite() {
+                    return Err(ImportError::Invalid("float samples must be finite"));
+                }
+                *dst = [l, r];
+            }
+        }
+        (AiffEncoding::FloatBe, 64, 1) => {
+            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(8)) {
+                let s = f64::from_be_bytes([
+                    raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7],
+                ]) as f32;
+                if !s.is_finite() {
+                    return Err(ImportError::Invalid("float samples must be finite"));
+                }
+                *dst = [s, s];
+            }
+        }
+        (AiffEncoding::PcmBe | AiffEncoding::PcmLe, 8, 2) => {
+            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(2)) {
+                let l = f32::from(raw[0] as i8) * INV_I8_SCALE;
+                let r = f32::from(raw[1] as i8) * INV_I8_SCALE;
+                *dst = [l, r];
+            }
+        }
+        (AiffEncoding::PcmBe | AiffEncoding::PcmLe, 8, 1) => {
+            for (dst, &b) in out.iter_mut().zip(bytes.iter()) {
+                let s = f32::from(b as i8) * INV_I8_SCALE;
+                *dst = [s, s];
+            }
+        }
+        (AiffEncoding::Alaw, 8, 2) => {
+            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(2)) {
+                *dst = [
+                    wav::ALAW_LUT[usize::from(raw[0])],
+                    wav::ALAW_LUT[usize::from(raw[1])],
+                ];
+            }
+        }
+        (AiffEncoding::Alaw, 8, 1) => {
+            for (dst, &b) in out.iter_mut().zip(bytes.iter()) {
+                let s = wav::ALAW_LUT[usize::from(b)];
+                *dst = [s, s];
+            }
+        }
+        (AiffEncoding::Ulaw, 8, 2) => {
+            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(2)) {
+                *dst = [
+                    wav::ULAW_LUT[usize::from(raw[0])],
+                    wav::ULAW_LUT[usize::from(raw[1])],
+                ];
+            }
+        }
+        (AiffEncoding::Ulaw, 8, 1) => {
+            for (dst, &b) in out.iter_mut().zip(bytes.iter()) {
+                let s = wav::ULAW_LUT[usize::from(b)];
+                *dst = [s, s];
+            }
         }
         _ => return Err(ImportError::Invalid("unsupported AIFF sample encoding")),
-    };
-    if !value.is_finite() {
-        return Err(ImportError::Invalid("float samples must be finite"));
     }
-    Ok(value)
+    Ok(())
+}
+
+pub(super) fn decode_frame(frame: &[u8], format: AiffFormat) -> Result<[f32; 2], ImportError> {
+    let mut out = [[0.0_f32; 2]; 1];
+    decode_chunk_into(frame, format, &mut out)?;
+    Ok(out[0])
 }
 
 fn read_exact_invalid<R: Read>(
