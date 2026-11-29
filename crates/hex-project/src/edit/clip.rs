@@ -1220,6 +1220,11 @@ impl Project {
             } => {
                 self.track(track).ok_or(Invalid("track no longer exists"))?;
                 let media = self.asset(asset).ok_or(Invalid("media no longer exists"))?;
+                if media.original_source().is_some() {
+                    return Err(Invalid(
+                        "device-original media cannot be used as a clip derivative",
+                    ));
+                }
                 interval_valid(start, duration, source_offset, source_length, media)?;
                 let fade = ClipFade::neutral(duration)?;
                 let incoming = Clip {

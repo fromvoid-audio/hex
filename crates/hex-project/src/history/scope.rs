@@ -87,7 +87,11 @@ pub(super) fn command_validation_scope(
         | Command::SetClipLooping { .. }
         | Command::SetClipSourcePhase { .. }
         | Command::SplitClip { .. }
-        | Command::RemoveClip(_) => CommandValidationScope::ArrangementAudioClips,
+        | Command::RemoveClip(_)
+            if project.auto_first_section() == crate::AutoFirstSection::Manual =>
+        {
+            CommandValidationScope::ArrangementAudioClips
+        }
         _ => CommandValidationScope::Full,
     }
 }

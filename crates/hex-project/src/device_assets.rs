@@ -599,4 +599,56 @@ mod unassigned_instrument_asset_tests {
         assert!(editor.execute(command).is_err());
         assert_eq!(editor.project(), &bound);
     }
+
+    #[test]
+    fn place_clip_refuses_device_original_asset_on_both_apply_and_editor() {
+        let mut editor = Editor::new(Project::new(16_000).unwrap(), 8).unwrap();
+        let Created::Asset(asset) = editor
+            .execute(Command::ImportDeviceAsset {
+                path: "original.wav".into(),
+                sample_rate: 8_000,
+                frames: 4,
+            })
+            .unwrap()
+        else {
+            panic!("asset");
+        };
+        let mut snapshot = editor.project().snapshot();
+        snapshot.assets[0].original_source =
+            Some(crate::OriginalSourceFacts::new(1, [42; 32]).unwrap());
+        let project = Project::from_snapshot(snapshot).unwrap();
+        let mut editor = Editor::new(project, 8).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::AddTrack {
+                name: "audio".into(),
+            })
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let before = editor.project().clone();
+        let place = || Command::PlaceClip {
+            track,
+            asset,
+            start: 0,
+            duration: 8,
+            source_offset: 0,
+            source_length: 8,
+            looping: false,
+        };
+        let err = editor.execute(place()).unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "device-original media cannot be used as a clip derivative"
+        );
+        assert_eq!(editor.project(), &before);
+
+        let mut direct = before.clone();
+        let direct_err = direct.apply(place()).unwrap_err();
+        assert_eq!(
+            direct_err.to_string(),
+            "device-original media cannot be used as a clip derivative"
+        );
+        assert_eq!(direct, before);
+    }
 }
