@@ -10,11 +10,22 @@ const FRAMES: usize = 8192;
 struct Scratch(PathBuf);
 impl Scratch {
     fn new(kind: &str) -> Self {
-        // Each generator occurs once in this executable. create_dir refuses an
-        // existing path; cleanup only owns the successfully created directory.
+        use std::sync::{
+            OnceLock,
+            atomic::{AtomicU64, Ordering},
+        };
+        static START: OnceLock<u128> = OnceLock::new();
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let epoch = *START.get_or_init(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        });
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
         let path = std::env::temp_dir().join(format!(
-            "hex-native-tuning-export-{}-{kind}",
-            std::process::id()
+            "hex-native-tuning-export-{kind}-{}-{epoch}-{seq}",
+            std::process::id(),
         ));
         fs::create_dir(&path).unwrap();
         Self(path)
@@ -22,7 +33,7 @@ impl Scratch {
 }
 impl Drop for Scratch {
     fn drop(&mut self) {
-        fs::remove_dir_all(&self.0).unwrap();
+        let _ = fs::remove_dir_all(&self.0);
     }
 }
 fn patch(state: NativeDeviceState, id: u32, value: ParameterValue) -> NativeDeviceState {

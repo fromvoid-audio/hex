@@ -344,9 +344,6 @@ fn lock(_: &File) -> io::Result<bool> {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT: AtomicU64 = AtomicU64::new(0);
 
     #[test]
     fn sha256_matches_standard_fips_test_vector() {
@@ -365,12 +362,7 @@ mod tests {
 
     #[test]
     fn inspect_and_discard_abandoned_export_stages_preserve_unowned_and_changed_files() {
-        let dir = std::env::temp_dir().join(format!(
-            "hex-export-abandoned-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&dir).unwrap();
+        let dir = crate::test_temp::TempDir::new("hex-export-abandoned");
         let wav_stage = dir.join(".hex-export-111-1.tmp");
         let flac_stage = dir.join(".hex-export-222-2.tmp");
         let user_file = dir.join(".hex-export-333-3.tmp");
@@ -416,8 +408,6 @@ mod tests {
             discard_verified_export_stage(&link, &find(".hex-export-333-3.tmp").sha256).is_err()
         );
         assert!(user_file.exists());
-
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -445,11 +435,7 @@ mod tests {
             assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
             return;
         }
-        let path = std::env::temp_dir().join(format!(
-            "hex-export-lock-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let path = crate::test_temp::TempFile::new("hex-export-lock", "");
         let file = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -465,6 +451,5 @@ mod tests {
             "released writer must not retain the lock"
         );
         drop(other);
-        fs::remove_file(path).unwrap();
     }
 }

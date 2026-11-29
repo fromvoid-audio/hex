@@ -1532,12 +1532,7 @@ mod tests {
 
     #[test]
     fn render_prepared_with_options_preflights_collision_before_rendering() {
-        let dir = std::env::temp_dir().join(format!(
-            "hex-export-preflight-collision-{}",
-            std::process::id()
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_temp::TempDir::new("hex-export-preflight-collision");
         let existing = dir.join("already-here.wav");
         std::fs::write(&existing, b"existing-user-audio").unwrap();
 
@@ -1577,6 +1572,5 @@ mod tests {
         ));
         assert_eq!(control.progress().processed_frames, 0);
         assert_eq!(std::fs::read(&existing).unwrap(), b"existing-user-audio");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

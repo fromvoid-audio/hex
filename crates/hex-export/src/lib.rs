@@ -57,6 +57,8 @@ mod format;
 mod publication_tests;
 mod staging;
 #[cfg(test)]
+pub(crate) mod test_temp;
+#[cfg(test)]
 mod tests;
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
