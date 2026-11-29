@@ -154,15 +154,13 @@ impl OverdriveRuntime {
         }
         if resolved.is_constant_block() {
             self.apply_values(values, &mut resolved, 0)?;
-            if !bypassed {
-                self.process_block(frames, &hex_lattice::EMPTY_DEVICE_RESOURCES);
-                return Ok(());
-            }
-            for frame in frames.iter_mut() {
-                let original = *frame;
-                self.frame(frame);
-                *frame = original;
-            }
+            self.process_block_settled(frames, bypassed);
+            return Ok(());
+        }
+        if let Some((_, param_id)) = resolved.single_varying_lane()
+            && (param_id == parameter::DRY_WET || param_id == parameter::DYNAMICS)
+        {
+            self.process_post_shaper_automated(frames, values, &mut resolved, bypassed)?;
             return Ok(());
         }
         for (offset, frame) in frames.iter_mut().enumerate() {
@@ -172,6 +170,106 @@ impl OverdriveRuntime {
             if bypassed {
                 *frame = original;
             }
+        }
+        Ok(())
+    }
+
+    fn process_post_shaper_automated(
+        &mut self,
+        frames: &mut [StereoFrame],
+        values: &dyn hex_lattice::NativeParameterAutomation,
+        resolved: &mut crate::parameter_binding::Resolved<6>,
+        bypassed: bool,
+    ) -> Result<(), DeviceContractError> {
+        let limit = self.rate * 4;
+        let mut wet_l = [0.0_f64; BLOCK_CHUNK];
+        let mut wet_r = [0.0_f64; BLOCK_CHUNK];
+        let mut dry_l = [0.0_f64; BLOCK_CHUNK];
+        let mut dry_r = [0.0_f64; BLOCK_CHUNK];
+        let mut restore = [1.0_f64; BLOCK_CHUNK];
+        let mut dyn_vals = [0.0_f64; BLOCK_CHUNK];
+        let mut mix_vals = [0.0_f64; BLOCK_CHUNK];
+
+        let mut chunk_start = 0_usize;
+        for chunk in frames.chunks_mut(BLOCK_CHUNK) {
+            let n = chunk.len();
+            let near_flush = self.silent_frames.saturating_add(n as u32) >= limit;
+            let all_finite = chunk.iter().all(|f| f[0].is_finite() && f[1].is_finite());
+            if near_flush || !all_finite || !self.pre_shaper_ramps_settled() {
+                for (j, frame) in chunk.iter_mut().enumerate() {
+                    self.apply_values(values, resolved, chunk_start + j)?;
+                    let original = *frame;
+                    self.frame(frame);
+                    if bypassed {
+                        *frame = original;
+                    }
+                }
+                chunk_start += n;
+                continue;
+            }
+
+            // Apply and advance the first sample to confirm pre-shaper ramps stay settled
+            // after any constant-lane update at offset 0.
+            self.apply_values(values, resolved, chunk_start)?;
+            if !self.pre_shaper_ramps_settled() {
+                let original = chunk[0];
+                self.frame(&mut chunk[0]);
+                if bypassed {
+                    chunk[0] = original;
+                }
+                for (j, frame) in chunk.iter_mut().enumerate().skip(1) {
+                    self.apply_values(values, resolved, chunk_start + j)?;
+                    let original = *frame;
+                    self.frame(frame);
+                    if bypassed {
+                        *frame = original;
+                    }
+                }
+                chunk_start += n;
+                continue;
+            }
+
+            dyn_vals[0] = self.ramps[4].advance();
+            mix_vals[0] = self.ramps[5].advance();
+            for j in 1..n {
+                self.apply_values(values, resolved, chunk_start + j)?;
+                dyn_vals[j] = self.ramps[4].advance();
+                mix_vals[j] = self.ramps[5].advance();
+            }
+
+            let hp = self.ramps[0].target();
+            let lp = self.ramps[1].target();
+            let drive = self.ramps[2].target();
+            let tone = self.ramps[3].target();
+            self.process_chunk_core(
+                chunk,
+                hp,
+                lp,
+                drive,
+                tone,
+                &mut wet_l,
+                &mut wet_r,
+                &mut dry_l,
+                &mut dry_r,
+                &mut restore,
+                !bypassed,
+            );
+            if !bypassed {
+                for i in 0..n {
+                    let dynamics = dyn_vals[i];
+                    let mix = mix_vals[i];
+                    if mix == 0.0 {
+                        chunk[i][0] = dry_l[i] as f32;
+                        chunk[i][1] = dry_r[i] as f32;
+                    } else {
+                        let gain = 1.0 + dynamics * (restore[i] - 1.0);
+                        let dry_mix = 1.0 - mix;
+                        chunk[i][0] = (dry_l[i] * dry_mix + wet_l[i] * gain * mix) as f32;
+                        chunk[i][1] = (dry_r[i] * dry_mix + wet_r[i] * gain * mix) as f32;
+                    }
+                }
+            }
+            chunk_start += n;
         }
         Ok(())
     }
