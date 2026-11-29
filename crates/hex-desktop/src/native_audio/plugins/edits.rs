@@ -529,41 +529,45 @@ impl Plugins {
         let mut reintroduced = false;
         let mut upstream_topology_changed = false;
         let mut matched_predecessor = false;
-        if input.preparing_edit()
-            && let Some(desired) = desired.filter(|source| {
-                source.context().project_generation == input.context().project_generation
-            })
-        {
+        let ready_plugin_insert = self.device_insert_control(input.context()).is_some();
+        if let Some(desired) = desired.filter(|source| {
+            source.context().project_generation == input.context().project_generation
+        }) {
             let previous = desired.effect_preparation();
-            upstream_topology_changed = input.hosted_track_effect_reorder().is_none()
-                && input.upstream_chain_topology_changed(&previous, destination, device);
-            let retimed_effect = !destination.is_instrument()
-                && control
-                    .status
-                    .playing
-                    .load(std::sync::atomic::Ordering::Acquire)
-                && input.retimes_existing_authored_effect(&previous, device);
-            changed_state = !retimed_effect
-                && !input.same_authored_plugin_program(
-                    &previous,
-                    device,
-                    control.plugin_callback_quantum_on_control(),
-                );
-            reintroduced =
-                self.catalog.is_some() && previous.plugin_device_bypassed(device).is_none();
-            previous.visit_plugin_devices(|old_owner, old_device, old| {
-                if old_device == device {
-                    let same_processor = old_owner.owner() == owner && old.processing_eq(state);
-                    matched_predecessor |= same_processor;
-                    changed_state |= !same_processor;
-                    // Play can reach the callback after preparation has begun.
-                    // A lane-only edit can keep the existing instrument in either
-                    // transport state because its processor configuration is equal.
-                    retain_instrument |=
-                        destination.is_instrument() && old_owner == destination && same_processor;
-                }
-                Ok(())
-            })?;
+            if evaluates_upstream_topology_change(input.preparing_edit(), ready_plugin_insert) {
+                upstream_topology_changed = input.hosted_track_effect_reorder().is_none()
+                    && input.upstream_chain_topology_changed(&previous, destination, device);
+            }
+            if input.preparing_edit() {
+                let retimed_effect = !destination.is_instrument()
+                    && control
+                        .status
+                        .playing
+                        .load(std::sync::atomic::Ordering::Acquire)
+                    && input.retimes_existing_authored_effect(&previous, device);
+                changed_state = !retimed_effect
+                    && !input.same_authored_plugin_program(
+                        &previous,
+                        device,
+                        control.plugin_callback_quantum_on_control(),
+                    );
+                reintroduced =
+                    self.catalog.is_some() && previous.plugin_device_bypassed(device).is_none();
+                previous.visit_plugin_devices(|old_owner, old_device, old| {
+                    if old_device == device {
+                        let same_processor = old_owner.owner() == owner && old.processing_eq(state);
+                        matched_predecessor |= same_processor;
+                        changed_state |= !same_processor;
+                        // Play can reach the callback after preparation has begun.
+                        // A lane-only edit can keep the existing instrument in either
+                        // transport state because its processor configuration is equal.
+                        retain_instrument |= destination.is_instrument()
+                            && old_owner == destination
+                            && same_processor;
+                    }
+                    Ok(())
+                })?;
+            }
         }
         let unchanged_in_predecessor =
             matched_predecessor && !changed_state && !reintroduced && !upstream_topology_changed;
@@ -806,7 +810,13 @@ impl Plugins {
             };
             reopen::catalog_selection(&catalog)
         };
-        if self.pending.is_some() || self.restore.is_some() || self.reopen.is_some() {
+        if blocks_edit_source_for_pending_insert(
+            self.pending.is_some(),
+            input.preparing_edit(),
+            self.device_insert_control(context).is_some(),
+        ) || self.restore.is_some()
+            || self.reopen.is_some()
+        {
             return Err("another vst3 source operation is pending".into());
         }
         if !self.configured {
@@ -1312,6 +1322,29 @@ pub(super) const fn allows_approved_captured_state_reuse(
         || (unchanged_in_predecessor && source_accepted)
 }
 
+/// Whether upstream chain topology changes must be evaluated for surviving
+/// downstream VST3 effects. Both ordinary edits (`preparing_edit`) and a ready
+/// hosted VST3 insertion (`ready_plugin_insert`) can insert a device upstream of
+/// an existing VST3 effect on the same project generation.
+pub(super) const fn evaluates_upstream_topology_change(
+    preparing_edit: bool,
+    ready_plugin_insert: bool,
+) -> bool {
+    preparing_edit || ready_plugin_insert
+}
+
+/// Whether `prepare_edit_source` must refuse due to an active `self.pending`
+/// insertion. Ordinary edits still reject any concurrent pending insertion,
+/// whereas companion downstream re-preparation for the exact ready insertion
+/// context is allowed.
+pub(super) const fn blocks_edit_source_for_pending_insert(
+    has_pending_insert: bool,
+    preparing_edit: bool,
+    matches_ready_insert: bool,
+) -> bool {
+    has_pending_insert && (preparing_edit || !matches_ready_insert)
+}
+
 /// Whether `matching_edit_source` must skip a predecessor worker binding and
 /// prepare a fresh worker for this edit context instead. Sources already
 /// prepared for the current edit context are always reused (for example on a
@@ -1480,5 +1513,26 @@ mod tests {
         assert!(!skips_predecessor_edit_source(
             false, false, true, true, false
         ));
+    }
+
+    #[test]
+    fn upstream_topology_and_pending_insert_guards_cover_ready_plugin_inserts() {
+        // Both ordinary edits and a ready hosted VST3 insertion evaluate upstream
+        // topology changes for surviving downstream VST3 effects; unrelated
+        // non-edit compiles (e.g. project open or transport) do not.
+        assert!(evaluates_upstream_topology_change(true, false));
+        assert!(evaluates_upstream_topology_change(false, true));
+        assert!(evaluates_upstream_topology_change(true, true));
+        assert!(!evaluates_upstream_topology_change(false, false));
+
+        // Companion downstream re-preparation for the exact ready insertion
+        // context is allowed while self.pending holds that insertion; ordinary
+        // edits or mismatched pending insertions remain blocked.
+        assert!(!blocks_edit_source_for_pending_insert(false, true, false));
+        assert!(!blocks_edit_source_for_pending_insert(false, false, false));
+        assert!(!blocks_edit_source_for_pending_insert(true, false, true));
+        assert!(blocks_edit_source_for_pending_insert(true, true, true));
+        assert!(blocks_edit_source_for_pending_insert(true, true, false));
+        assert!(blocks_edit_source_for_pending_insert(true, false, false));
     }
 }

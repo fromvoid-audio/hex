@@ -584,6 +584,82 @@ mod pool_reclamation_tests {
     }
 
     #[test]
+    fn finish_commits_or_retires_companion_downstream_edit_sources_for_upstream_plugin_insert() {
+        let before = AudioSourceContext {
+            project_generation: 1,
+            editor_revision: 5,
+        };
+        let after = AudioSourceContext {
+            project_generation: 1,
+            editor_revision: 6,
+        };
+        let track = ProcessorChainOwner::Track(19);
+
+        for accepted in [true, false] {
+            let mut plugins = Plugins::default();
+            // Surviving upstream instrument stays untouched across the cut.
+            plugins.sources.push(source_record(track, 1, 1, 1, 1));
+            // Existing downstream VST3 effect before insertion.
+            plugins.sources.push(source_record(track, 2, 2, 1, 1));
+
+            let op = Arc::new(PluginEffectControl::default());
+            let mut inserted = source_record(track, 3, 3, 1, 1);
+            inserted.accepted = false;
+            inserted.operation = SourceOperation::Insertion(Arc::clone(&op));
+            let inserted_binding = inserted.binding;
+            plugins.sources.push(inserted);
+
+            // Companion fresh worker prepared for downstream device 2 because
+            // device 3 was inserted upstream of it.
+            let mut companion = source_record(track, 2, 4, 1, 2);
+            companion.accepted = false;
+            companion.operation = SourceOperation::Edit {
+                context: after,
+                predecessor: None,
+            };
+            let companion_binding = companion.binding;
+            plugins.sources.push(companion);
+            plugins.edit = Some(after);
+            plugins.pending = Some(Pending {
+                operation: Arc::clone(&op),
+                binding: inserted_binding,
+                context: before,
+                canonical_context: before,
+                result: Some(Ok(vst3_state(3))),
+                facts_ready_for_session: true,
+                facts_observed: true,
+                #[cfg(feature = "allocation-probe")]
+                facts_attempt_from_session: false,
+            });
+
+            plugins.finish(&op, accepted);
+
+            assert!(plugins.pending.is_none());
+            assert!(plugins.edit.is_none());
+            // Upstream instrument is never retired by downstream re-preparation.
+            assert!(plugins.sources[0].accepted && !plugins.sources[0].retiring);
+            if accepted {
+                assert!(plugins.sources[1].retiring && !plugins.sources[1].accepted);
+                assert_eq!(
+                    plugins.sources[1]
+                        .editor_retirement
+                        .successor
+                        .map(|s| s.binding),
+                    Some(companion_binding)
+                );
+                assert!(plugins.sources[2].accepted && !plugins.sources[2].retiring);
+                assert!(plugins.sources[3].accepted && !plugins.sources[3].retiring);
+            } else {
+                // Refusal leaves the existing downstream worker running and
+                // retires both the inserted worker and companion worker.
+                assert!(plugins.sources[1].accepted && !plugins.sources[1].retiring);
+                assert!(plugins.sources[2].retiring && !plugins.sources[2].accepted);
+                assert!(plugins.sources[3].retiring && !plugins.sources[3].accepted);
+            }
+        }
+    }
+
+    #[test]
     fn has_reclaimable_retiring_source_honors_editor_transfer_and_hold_custody() {
         let mut plugins = Plugins::default();
         plugins
