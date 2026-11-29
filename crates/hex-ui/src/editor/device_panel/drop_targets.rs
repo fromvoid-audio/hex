@@ -402,6 +402,8 @@ pub(in crate::editor) fn select_insertion(
             .chain_window
             .selection_focus(cx)
             .focus(window);
+        window.prevent_default();
+        cx.stop_propagation();
         cx.notify();
     })
 }

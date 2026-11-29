@@ -22,6 +22,7 @@ gpui::actions!(
         DuplicateDevices,
         CollapseSelectedDevices,
         ExpandSelectedDevices,
+        SelectAllDevices,
         SelectPreviousDevice,
         SelectNextDevice
     ]
@@ -107,6 +108,13 @@ pub(in crate::editor) fn bind_keys(cx: &mut App) {
             "+",
             ExpandSelectedDevices,
             Some("hex_device_selection && !hex_text_editing && !hex_text_input"),
+        ),
+        KeyBinding::new(
+            "cmd-a",
+            SelectAllDevices,
+            Some(
+                "hex_device_selection && !hex_text_editing && !hex_text_input && !hex_numeric_control",
+            ),
         ),
         // Deeper than the editor's clip/session arrows; nested controls that
         // own focus receive them through propagation.
@@ -563,6 +571,46 @@ impl EditorView {
     }
 }
 
+/// Select every device in the active chain and keep/move focus on the primary card.
+/// Selection is view state; no parameter draft is finalized or dispatched.
+fn select_all_devices(
+    view: &mut EditorView,
+    primary_hint: Option<DeviceId>,
+    window: &mut Window,
+    cx: &mut Context<EditorView>,
+) {
+    let Some(owner) = view.device_panel.owner else {
+        return;
+    };
+    let Some(state) = view.state.as_ref() else {
+        return;
+    };
+    if !view.audio_detail.clip_view_open
+        || !view.device_panel.active
+        || selected_owner(view, state) != Some(owner)
+    {
+        return;
+    }
+    let order = chain_ids(&state.project, owner);
+    let Some(&first) = order.first() else {
+        return;
+    };
+    let primary = primary_hint
+        .or(view.device_panel.selected_device)
+        .filter(|id| order.contains(id))
+        .unwrap_or(first);
+    view.device_panel.select_only(Some(primary));
+    view.device_panel
+        .selected_others
+        .extend(order.iter().copied().filter(|id| *id != primary));
+    view.device_panel.selection_anchor = Some(first);
+    view.device_panel
+        .chain_window
+        .focus(primary, cx)
+        .focus(window);
+    cx.notify();
+}
+
 /// Select the neighboring device and move keyboard focus to its card.
 /// Selection is view state; no parameter draft is finalized or dispatched.
 fn step(view: &mut EditorView, forward: bool, window: &mut Window, cx: &mut Context<EditorView>) {
@@ -648,6 +696,18 @@ pub(super) fn rail(view: &mut EditorView, cx: &Context<EditorView>, rail: Div) -
         .on_action(
             cx.trace(|view, _: &SelectNextDevice, window, cx| rail_step(view, true, window, cx)),
         )
+        .on_action(cx.trace(|view, _: &SelectAllDevices, window, cx| {
+            if view
+                .device_panel
+                .chain_window
+                .selection_focus(cx)
+                .is_focused(window)
+            {
+                select_all_devices(view, None, window, cx);
+            } else {
+                cx.propagate();
+            }
+        }))
 }
 
 fn rail_step(
@@ -978,8 +1038,18 @@ pub(super) fn card(
     let next_focus = focus.clone();
     let collapse_focus = focus.clone();
     let expand_focus = focus.clone();
+    let select_all_focus = focus.clone();
     activation_card(view, cx, device, class, focus.clone(), card)
         .key_context("hex_device_selection")
+        .on_action(cx.trace(move |view, _: &SelectAllDevices, window, cx| {
+            if select_all_focus.is_focused(window) {
+                if generation == view.project_generation && owner == view.device_panel.owner {
+                    select_all_devices(view, Some(device), window, cx);
+                }
+            } else {
+                cx.propagate();
+            }
+        }))
         .on_action(
             cx.trace(move |view, _: &CollapseSelectedDevices, window, cx| {
                 if collapse_focus.is_focused(window) {

@@ -1019,7 +1019,8 @@ selected devices. hold **option** while dropping to copy them.
 
 select one or more effects in a device chain and press **d** to duplicate them
 after the selection. the copies keep their settings and become the selection.
-press **cmd-z** to undo the duplication.
+press **cmd-z** to undo the duplication. with a device header or chain rail
+focused, press **cmd-a** to select every device in that chain.
 
 during playback, track gain, eq edits and supported device bypass changes apply
 to the running audio. supported latency-bearing effects keep the dry signal
