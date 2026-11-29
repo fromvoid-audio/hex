@@ -49,21 +49,11 @@ impl BlockRenderer for ResidentSource<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        fs,
-        sync::atomic::{AtomicU64, Ordering},
-    };
-
-    static NEXT: AtomicU64 = AtomicU64::new(0);
+    use std::fs;
 
     #[test]
     fn published_source_round_trips_exactly_and_never_replaces_existing_data() {
-        let dir = std::env::temp_dir().join(format!(
-            "hex-source-export-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&dir).unwrap();
+        let dir = crate::test_temp::TempDir::new("hex-source-export");
         let path = dir.join("source.wav");
         let frames: Vec<Frame> = (0..513)
             .map(|i| [i as f32 / 128.0, -(i as f32) / 64.0])
@@ -111,6 +101,5 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), published);
         assert!(publish_resident_source_new(&dir.join("missing/source.wav"), &audio).is_err());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
-        fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -719,12 +719,7 @@ mod tests {
 
     #[test]
     fn every_stem_file_uses_the_selected_export_format() {
-        let parent = std::env::temp_dir().join(format!(
-            "hex-stems-format-{}-{}",
-            std::process::id(),
-            NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&parent).unwrap();
+        let parent = crate::test_temp::TempDir::new("hex-stems-format");
         let (revision, stems) = fixture();
         for (format, tag, bits) in [
             (ExportFormat::Pcm16, 1_u16, 16_u16),
@@ -762,17 +757,11 @@ mod tests {
                 );
             }
         }
-        fs::remove_dir_all(parent).unwrap();
     }
 
     #[test]
     fn cancelled_complete_staging_and_late_batch_collision_leave_no_partial_output() {
-        let parent = std::env::temp_dir().join(format!(
-            "hex-stems-failure-{}-{}",
-            std::process::id(),
-            NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&parent).unwrap();
+        let parent = crate::test_temp::TempDir::new("hex-stems-failure");
         let path = parent.join("batch");
         let neighbor = parent.join("unrelated");
         fs::write(&neighbor, b"preserve").unwrap();
@@ -835,7 +824,6 @@ mod tests {
         assert_eq!(fs::read_dir(&parent).unwrap().count(), 2);
         assert_eq!(fs::read(path.join("unrelated")).unwrap(), b"preserve");
         assert_eq!(fs::read(&neighbor).unwrap(), b"preserve");
-        fs::remove_dir_all(parent).unwrap();
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -843,12 +831,7 @@ mod tests {
     fn file_size_limit_cleans_all_staged_stems_without_publishing_a_batch() {
         const CHILD: &str = "HEX_STEMS_FILE_LIMIT_CHILD";
         if std::env::var_os(CHILD).is_some() {
-            let parent = std::env::temp_dir().join(format!(
-                "hex-stems-limit-{}-{}",
-                std::process::id(),
-                NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir(&parent).unwrap();
+            let parent = crate::test_temp::TempDir::new("hex-stems-limit");
             let neighbor = parent.join("unrelated");
             fs::write(&neighbor, b"preserve").unwrap();
             let path = parent.join("batch");
@@ -885,8 +868,6 @@ mod tests {
             assert!(!path.exists());
             assert_eq!(fs::read(&neighbor).unwrap(), b"preserve");
             assert_eq!(fs::read_dir(&parent).unwrap().count(), 1);
-            fs::remove_file(neighbor).unwrap();
-            fs::remove_dir(parent).unwrap();
             return;
         }
 
@@ -913,12 +894,7 @@ mod tests {
 
     #[test]
     fn stem_file_pool_caps_open_handles_and_preserves_random_access_seeks() {
-        let parent = std::env::temp_dir().join(format!(
-            "hex-stems-pool-{}-{}",
-            std::process::id(),
-            NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&parent).unwrap();
+        let parent = crate::test_temp::TempDir::new("hex-stems-pool");
         let pool = Rc::new(RefCell::new(StemFilePool::new(4)));
         let mut writers = Vec::new();
         let mut paths = Vec::new();
@@ -955,17 +931,11 @@ mod tests {
             }
             assert_eq!(bytes, expected);
         }
-        fs::remove_dir_all(parent).unwrap();
     }
 
     #[test]
     fn zero_frame_flac_stem_export_is_refused_before_creating_staging() {
-        let parent = std::env::temp_dir().join(format!(
-            "hex-stems-empty-flac-{}-{}",
-            std::process::id(),
-            NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&parent).unwrap();
+        let parent = crate::test_temp::TempDir::new("hex-stems-empty-flac");
         let (revision, stems) = fixture();
         let error = crate::render_prepared_with_policy(crate::ExportJobSpec {
             path: &parent.join("empty-flac-stems"),
@@ -981,18 +951,12 @@ mod tests {
         .unwrap_err();
         assert!(matches!(error, ExportError::Invalid(_)));
         assert_eq!(fs::read_dir(&parent).unwrap().count(), 0);
-        fs::remove_dir_all(parent).unwrap();
     }
 
     #[test]
     fn multi_stem_export_above_fd_cap_succeeds_for_wav_and_flac() {
         const { assert!(MAX_OPEN_STEM_FILES <= 64) };
-        let parent = std::env::temp_dir().join(format!(
-            "hex-stems-fdcap-{}-{}",
-            std::process::id(),
-            NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&parent).unwrap();
+        let parent = crate::test_temp::TempDir::new("hex-stems-fdcap");
         let mut editor = Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
         let stem_count = 16;
         let mut stems = Vec::with_capacity(stem_count);
@@ -1053,6 +1017,5 @@ mod tests {
                 }
             }
         }
-        fs::remove_dir_all(parent).unwrap();
     }
 }

@@ -75,8 +75,7 @@ fn foreign_bounce_requires_completed_provider_before_wav_publication() {
         )
         .unwrap(),
     );
-    let directory = std::env::temp_dir().join(format!("hex-foreign-bounce-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-foreign-bounce");
     let path = directory.join("bounce.wav");
     for fail_finish in [true, false] {
         let report = render_arrangement_bounce_with_foreign(
@@ -114,14 +113,11 @@ fn foreign_bounce_requires_completed_provider_before_wav_publication() {
             );
         }
     }
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
 fn latent_bounce_matches_reference_across_render_partitions() {
-    let directory =
-        std::env::temp_dir().join(format!("hex-bounce-partitions-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-bounce-partitions");
     let samples: Vec<_> = (0..557)
         .map(|frame| {
             let value = ((frame % 41) as f32 - 20.0) / 64.0;
@@ -229,5 +225,4 @@ fn latent_bounce_matches_reference_across_render_partitions() {
             }
         }
     }
-    std::fs::remove_dir_all(directory).unwrap();
 }

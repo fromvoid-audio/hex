@@ -9,11 +9,54 @@ use hex_project::{Command, Created, Editor, Project};
 use latency_fixture::Definition;
 use std::{
     collections::BTreeMap,
+    ops::Deref,
+    path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicU64, Ordering},
     },
+    time::{SystemTime, UNIX_EPOCH},
 };
+
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new(tag: &str) -> Self {
+        static START: OnceLock<u128> = OnceLock::new();
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let epoch = *START.get_or_init(|| {
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        });
+        let seq = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path =
+            std::env::temp_dir().join(format!("{tag}-{}-{epoch}-{seq}", std::process::id(),));
+        std::fs::create_dir_all(&path).unwrap();
+        Self(path)
+    }
+}
+
+impl Deref for TempDir {
+    type Target = Path;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for TempDir {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
 #[test]
 fn compensated_export_skips_startup_and_publishes_exact_first_and_final_source_frames() {
     for (track_delay, main_delay) in [(false, false), (true, false), (false, true), (true, true)] {
@@ -61,12 +104,7 @@ fn arrangement_bounce_aligns_short_and_long_latency_for_ranges_and_tails() {
             [value, -value]
         })
         .collect();
-    let directory = std::env::temp_dir().join(format!(
-        "hex-latency-bounce-{}-{}",
-        std::process::id(),
-        NEXT_RETURN.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = TempDir::new("hex-latency-bounce");
     for devices in [0, 1, 40] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 128).unwrap();
         let Created::Imported { track, asset, .. } = editor
@@ -156,18 +194,12 @@ fn arrangement_bounce_aligns_short_and_long_latency_for_ranges_and_tails() {
             assert!(!path.exists());
         }
     }
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
 fn latent_bounce_keeps_the_same_musical_tail_as_the_uncompensated_path() {
     use hex_lattice::conformance::owned_delay;
-    let directory = std::env::temp_dir().join(format!(
-        "hex-latency-bounce-tail-{}-{}",
-        std::process::id(),
-        NEXT_RETURN.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = TempDir::new("hex-latency-bounce-tail");
     let mut outputs = Vec::new();
     for mode in ["reference", "serial", "parallel"] {
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
@@ -266,7 +298,6 @@ fn latent_bounce_keeps_the_same_musical_tail_as_the_uncompensated_path() {
         assert_eq!(outputs[0].0, output.0);
         assert_eq!(outputs[0].1, output.1);
     }
-    std::fs::remove_dir_all(directory).unwrap();
 }
 fn assert_default_export_final_frame(track_delay: bool, main_delay: bool) {
     let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
@@ -339,13 +370,7 @@ fn assert_default_export_final_frame(track_delay: bool, main_delay: bool) {
         prepared.arrangement().audible_end_frame(),
         Some(default_end)
     );
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let directory = std::env::temp_dir().join(format!(
-        "hex-compensated-export-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = TempDir::new("hex-compensated-export");
     let bounce_path = directory.join("latency-bounce.wav");
     let bounce = hex_export::render_arrangement_bounce_new(hex_export::BounceSpec {
         path: &bounce_path,
@@ -476,7 +501,6 @@ fn assert_default_export_final_frame(track_delay: bool, main_delay: bool) {
         assert_eq!(report.frames, span);
         assert_pcm_bytes_near(&std::fs::read(path).unwrap()[44..], &expected, label);
     }
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
@@ -545,12 +569,7 @@ fn automatic_return_and_stems_include_pre_main_latency_but_not_main_latency() {
     let signal = ExportSignal::CapturedMix(vec![OutputCaptureId::Return(bus)]);
     let frames = controlled_frame_count(prepared.arrangement(), 0, None, &signal).unwrap();
     assert_eq!(frames, 24);
-    let directory = std::env::temp_dir().join(format!(
-        "hex-return-capture-{}-{}",
-        std::process::id(),
-        NEXT_RETURN.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = TempDir::new("hex-return-capture");
     let path = directory.join("return.wav");
     hex_export::render_prepared_controlled(
         &path,
@@ -608,7 +627,6 @@ fn automatic_return_and_stems_include_pre_main_latency_but_not_main_latency() {
         &expected,
         "return stem",
     );
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
 /// Time-selection Main export with track and Main latency (7 + 7 frames): file
@@ -673,12 +691,7 @@ fn main_selection_export_is_latency_compensated_to_the_selection_start() {
         .unwrap(),
     );
     assert_eq!(prepared.arrangement().main_latency_frames(), 14);
-    let directory = std::env::temp_dir().join(format!(
-        "hex-selection-latency-{}-{}",
-        std::process::id(),
-        NEXT_RETURN.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = TempDir::new("hex-selection-latency");
     let main = ExportSignal::Main;
     for (start, requested) in [
         (0, Some(17)),
@@ -709,10 +722,8 @@ fn main_selection_export_is_latency_compensated_to_the_selection_start() {
             &format!("start {start}, span {span}"),
         );
     }
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
-static NEXT_RETURN: AtomicU64 = AtomicU64::new(0);
 // Only the effect fixture is used; the empty instrument registry is truthful.
 fn hex_engine_instruments() -> hex_lattice::NativeInstrumentRegistry<'static> {
     hex_lattice::NativeInstrumentRegistry::new(&[]).unwrap()
@@ -852,12 +863,7 @@ fn automatic_ranges_include_finite_serial_and_routed_return_tails() {
         .unwrap(),
         13
     );
-    let directory = std::env::temp_dir().join(format!(
-        "hex-finite-tail-{}-{}",
-        std::process::id(),
-        NEXT_RETURN.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = TempDir::new("hex-finite-tail");
     let main_path = directory.join("main.wav");
     hex_export::render_prepared_controlled(
         &main_path,
@@ -896,7 +902,6 @@ fn automatic_ranges_include_finite_serial_and_routed_return_tails() {
             "last stem sample {index}"
         );
     }
-    std::fs::remove_dir_all(directory).unwrap();
 }
 
 /// PCM16 export applies ±1 LSB TPDF dither, so each decoded sample lands

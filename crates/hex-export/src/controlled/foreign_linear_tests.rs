@@ -130,8 +130,7 @@ fn linear_foreign_export_verifies_pages_and_provider_before_publication() {
         )
         .unwrap(),
     );
-    let dir = std::env::temp_dir().join(format!("hex-linear-foreign-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = crate::test_temp::TempDir::new("hex-linear-foreign");
     let path = dir.join("mix.wav");
     for (page_read_fail, page_fail, render_fail, cancel, provider_fail, long_range) in [
         (true, false, false, false, false, false),
@@ -228,7 +227,6 @@ fn linear_foreign_export_verifies_pages_and_provider_before_publication() {
         ))
     ));
     assert_eq!(provider.frames, 0);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 struct CapturedForeignProvider {
@@ -399,10 +397,7 @@ fn foreign_export_supports_captured_mix_stems_and_realtime_fallback_refusal() {
         .unwrap(),
     );
 
-    let dir =
-        std::env::temp_dir().join(format!("hex-foreign-captured-stems-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_temp::TempDir::new("hex-foreign-captured-stems");
 
     // 1. Truthful real-time fallback refusal before touching any file.
     let rt_path = dir.join("realtime.wav");
@@ -567,6 +562,4 @@ fn foreign_export_supports_captured_mix_stems_and_realtime_fallback_refusal() {
     );
     assert!(failing_provider.finished);
     assert!(!failed_stems_dir.exists());
-
-    std::fs::remove_dir_all(dir).unwrap();
 }
