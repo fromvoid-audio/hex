@@ -19,7 +19,8 @@
 //! channel sample; float output never clips.
 
 use crate::dither::Pcm16Quantiser;
-use crate::{FLOAT32_WAV_HEADER_BYTES, PCM16_WAV_HEADER_BYTES};
+use crate::{ExportError, FLOAT32_WAV_HEADER_BYTES, PCM16_WAV_HEADER_BYTES};
+use hex_engine::Frame;
 
 /// Full-scale PCM24 magnitude used by the symmetric quantiser.
 const PCM24_FULL_SCALE: f64 = 8_388_607.0;
@@ -116,9 +117,110 @@ impl ExportFormat {
     }
 }
 
+/// Encode a block of stereo frames into packed WAV bytes (`out.len() == frames.len() * format.frame_bytes()`),
+/// returning the clipped channel-sample count or `ExportError::Invalid` on any non-finite sample.
+/// Format dispatch is hoisted outside the inner frame loop for fixed-width chunk encoding.
+pub(crate) fn encode_wav_block(
+    format: ExportFormat,
+    dither: Pcm16Quantiser,
+    frames: &[Frame],
+    start: u64,
+    out: &mut [u8],
+) -> Result<u64, ExportError> {
+    let mut non_finite = false;
+    for &[left, right] in frames {
+        non_finite |= !left.is_finite() | !right.is_finite();
+    }
+    if non_finite {
+        return Err(ExportError::Invalid("render produced a non-finite sample"));
+    }
+    match format {
+        ExportFormat::Float32 => {
+            let (chunks, _) = out.as_chunks_mut::<8>();
+            for (&[left, right], dst) in frames.iter().zip(chunks) {
+                let l = left.to_le_bytes();
+                let r = right.to_le_bytes();
+                *dst = [l[0], l[1], l[2], l[3], r[0], r[1], r[2], r[3]];
+            }
+            Ok(0)
+        }
+        ExportFormat::Pcm16 | ExportFormat::Flac16 => {
+            let mut clipped = 0_u64;
+            let (chunks, _) = out.as_chunks_mut::<4>();
+            for ((&[left, right], dst), at) in frames.iter().zip(chunks).zip(start..) {
+                let (ql, ol) = dither.quantise(left, at, 0);
+                let (qr, or) = dither.quantise(right, at, 1);
+                clipped += u64::from(ol) + u64::from(or);
+                let l = ql.to_le_bytes();
+                let r = qr.to_le_bytes();
+                *dst = [l[0], l[1], r[0], r[1]];
+            }
+            Ok(clipped)
+        }
+        ExportFormat::Pcm24 | ExportFormat::Flac24 => {
+            let mut clipped = 0_u64;
+            let (chunks, _) = out.as_chunks_mut::<6>();
+            for (&[left, right], dst) in frames.iter().zip(chunks) {
+                let (ql, ol) = quantise_pcm24(left);
+                let (qr, or) = quantise_pcm24(right);
+                clipped += u64::from(ol) + u64::from(or);
+                let l = ql.to_le_bytes();
+                let r = qr.to_le_bytes();
+                *dst = [l[0], l[1], l[2], r[0], r[1], r[2]];
+            }
+            Ok(clipped)
+        }
+    }
+}
+
+/// Quantise a block of stereo frames to signed `i32` integer PCM for streaming FLAC,
+/// returning the clipped channel-sample count or `ExportError::Invalid` on any non-finite sample.
+pub(crate) fn quantise_integer_block(
+    format: ExportFormat,
+    dither: Pcm16Quantiser,
+    frames: &[Frame],
+    start: u64,
+    out: &mut [[i32; 2]],
+) -> Result<u64, ExportError> {
+    let mut non_finite = false;
+    for &[left, right] in frames {
+        non_finite |= !left.is_finite() | !right.is_finite();
+    }
+    if non_finite {
+        return Err(ExportError::Invalid("render produced a non-finite sample"));
+    }
+    match format {
+        ExportFormat::Pcm16 | ExportFormat::Flac16 => {
+            let mut clipped = 0_u64;
+            for ((&[left, right], dst), at) in frames.iter().zip(out).zip(start..) {
+                let (ql, ol) = dither.quantise(left, at, 0);
+                let (qr, or) = dither.quantise(right, at, 1);
+                clipped += u64::from(ol) + u64::from(or);
+                *dst = [i32::from(ql), i32::from(qr)];
+            }
+            Ok(clipped)
+        }
+        ExportFormat::Pcm24 | ExportFormat::Flac24 => {
+            let mut clipped = 0_u64;
+            for (&[left, right], dst) in frames.iter().zip(out) {
+                let (ql, ol) = quantise_pcm24(left);
+                let (qr, or) = quantise_pcm24(right);
+                clipped += u64::from(ol) + u64::from(or);
+                *dst = [ql, qr];
+            }
+            Ok(clipped)
+        }
+        ExportFormat::Float32 => {
+            out.fill([0, 0]);
+            Ok(0)
+        }
+    }
+}
+
 /// Quantise one finite sample to signed integer PCM (`i32`) for any integer
 /// format (`Pcm16`, `Pcm24`, `Flac16`, `Flac24`), returning `(sample, clipped)`.
 /// `frame` is the absolute timeline frame that anchors 16-bit TPDF dither.
+#[cfg(test)]
 pub(crate) fn quantise_integer_sample(
     format: ExportFormat,
     dither: Pcm16Quantiser,
@@ -139,6 +241,7 @@ pub(crate) fn quantise_integer_sample(
 /// Encode one finite WAV sample into `out` (exactly [`ExportFormat::sample_bytes`]
 /// long), returning whether an integer format clamped an over. `frame` is the
 /// absolute timeline frame that anchors PCM16 dither.
+#[cfg(test)]
 pub(crate) fn encode_sample(
     format: ExportFormat,
     dither: Pcm16Quantiser,
@@ -166,6 +269,7 @@ pub(crate) fn encode_sample(
 }
 
 /// Round one finite sample to symmetric 24-bit PCM, reporting a clamped over.
+#[inline]
 fn quantise_pcm24(sample: f32) -> (i32, bool) {
     let over = sample.abs() > 1.0;
     let scaled = (f64::from(sample.clamp(-1.0, 1.0)) * PCM24_FULL_SCALE).round();

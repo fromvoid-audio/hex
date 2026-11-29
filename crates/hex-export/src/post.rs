@@ -213,6 +213,170 @@ fn measure_true_peak_4x(
     measure_true_peak_4x_with_hook(frames, sample_peak, control, |_| {})
 }
 
+/// Register-resident 16-frame 3-phase `f32` FIR over `win: &[f32; 27]`.
+/// Keeps all 3 phases x 16 lanes (12 NEON `f32x4` registers) live in registers
+/// across all 12 taps with zero intermediate memory traffic or bounds checks.
+#[inline(always)]
+fn screen_true_peak_block16_f32(
+    win: &[f32; 27],
+    p0: &[f32; 12],
+    p1: &[f32; 12],
+    p2: &[f32; 12],
+    out_max: &mut [f32; 16],
+) -> f32 {
+    let mut o0 = [0.0_f32; 16];
+    let mut o1 = [0.0_f32; 16];
+    let mut o2 = [0.0_f32; 16];
+    for j in 0..12 {
+        let (c0, c1, c2) = (p0[j], p1[j], p2[j]);
+        let src = &win[j..j + 16];
+        for i in 0..16 {
+            let x = src[i];
+            o0[i] += x * c0;
+            o1[i] += x * c1;
+            o2[i] += x * c2;
+        }
+    }
+    let mut peak = 0.0_f32;
+    for i in 0..16 {
+        let m = o0[i].abs().max(o1[i].abs()).max(o2[i].abs());
+        out_max[i] = m;
+        peak = peak.max(m);
+    }
+    peak
+}
+
+/// Loop-inverted 3-phase `f32` FIR over one channel of a tile (`tile_len <= 64`).
+/// Processes 16-frame register-resident SIMD blocks (`fmul.4s`/`fadd.4s`), then
+/// handles any final `< 16`-frame remainder cleanly. Returns the tile maximum;
+/// candidate frames exceeding `thresh` are then verified in exact `f64`.
+fn screen_true_peak_channel_f32(
+    buf: &[f32],
+    tile_len: usize,
+    p0: &[f32; 12],
+    p1: &[f32; 12],
+    p2: &[f32; 12],
+    out_max: &mut [f32; 64],
+) -> f32 {
+    let mut peak = 0.0_f32;
+    let mut k = 0;
+    while k + 16 <= tile_len {
+        if let Some(win) = buf[k..].first_chunk::<27>()
+            && let Some(dst) = out_max[k..].first_chunk_mut::<16>()
+        {
+            peak = peak.max(screen_true_peak_block16_f32(win, p0, p1, p2, dst));
+        }
+        k += 16;
+    }
+    if k < tile_len {
+        let rem = tile_len - k;
+        let mut o0 = [0.0_f32; 16];
+        let mut o1 = [0.0_f32; 16];
+        let mut o2 = [0.0_f32; 16];
+        for j in 0..12 {
+            let src = &buf[k + j..k + j + rem];
+            let (c0, c1, c2) = (p0[j], p1[j], p2[j]);
+            for i in 0..rem {
+                let x = src[i];
+                o0[i] += x * c0;
+                o1[i] += x * c1;
+                o2[i] += x * c2;
+            }
+        }
+        for i in 0..rem {
+            let m = o0[i].abs().max(o1[i].abs()).max(o2[i].abs());
+            out_max[k + i] = m;
+            peak = peak.max(m);
+        }
+    }
+    peak
+}
+
+#[inline(never)]
+fn verify_true_peak_candidates_f64(
+    window: &[Frame],
+    tile_len: usize,
+    est: &[f32],
+    margin: f32,
+    phases: &[[f64; 12]; 3],
+    mut true_peak: f64,
+) -> f64 {
+    let [p0, p1, p2] = phases;
+    let mut thresh = (true_peak as f32) - margin;
+    for (k, &e) in est[..tile_len].iter().enumerate() {
+        if e > thresh
+            && let Some(win) = window[k..].first_chunk::<12>()
+        {
+            let next = eval_true_peak_window_f32(win, p0, p1, p2, true_peak);
+            if next > true_peak {
+                true_peak = next;
+                thresh = (true_peak as f32) - margin;
+            }
+        }
+    }
+    true_peak
+}
+
+#[inline(always)]
+fn eval_true_peak_window_f32(
+    win: &[[f32; 2]; 12],
+    p0: &[f64; 12],
+    p1: &[f64; 12],
+    p2: &[f64; 12],
+    true_peak: f64,
+) -> f64 {
+    let mut a0_l = 0.0_f64;
+    let mut a0_r = 0.0_f64;
+    let mut a1_l = 0.0_f64;
+    let mut a1_r = 0.0_f64;
+    let mut a2_l = 0.0_f64;
+    let mut a2_r = 0.0_f64;
+    for j in 0..12 {
+        let fl = f64::from(win[j][0]);
+        let fr = f64::from(win[j][1]);
+        let c0 = p0[j];
+        let c1 = p1[j];
+        let c2 = p2[j];
+        a0_l += fl * c0;
+        a0_r += fr * c0;
+        a1_l += fl * c1;
+        a1_r += fr * c1;
+        a2_l += fl * c2;
+        a2_r += fr * c2;
+    }
+    true_peak
+        .max(a0_l.abs())
+        .max(a0_r.abs())
+        .max(a1_l.abs())
+        .max(a1_r.abs())
+        .max(a2_l.abs())
+        .max(a2_r.abs())
+}
+
+fn eval_true_peak_boundary(
+    frames: &[Frame],
+    i: usize,
+    phases: &[[f64; 12]; 3],
+    mut true_peak: f64,
+) -> f64 {
+    let len = frames.len();
+    for taps in phases {
+        let mut acc_l = 0.0_f64;
+        let mut acc_r = 0.0_f64;
+        for (j, &coeff) in taps.iter().enumerate() {
+            let offset = j as isize - 5;
+            let idx = i as isize + offset;
+            if idx >= 0 && (idx as usize) < len {
+                let [l, r] = frames[idx as usize];
+                acc_l += f64::from(l) * coeff;
+                acc_r += f64::from(r) * coeff;
+            }
+        }
+        true_peak = true_peak.max(acc_l.abs()).max(acc_r.abs());
+    }
+    true_peak
+}
+
 fn measure_true_peak_4x_with_hook(
     frames: &[Frame],
     sample_peak: f64,
@@ -243,29 +407,105 @@ fn measure_true_peak_4x_with_hook(
         }
         taps
     });
+    // Conservative Hölder L1 envelope bound:
+    // `|sum_j h[j] * x[j]| <= tile_max * max_phase_l1`.
+    // The 1e-12 margin covers IEEE-754 rounding so skipping a tile is bit-exact.
+    let max_phase_l1 = phases
+        .iter()
+        .map(|taps| taps.iter().map(|c| c.abs()).sum::<f64>())
+        .fold(0.0_f64, f64::max)
+        * (1.0 + 1.0e-12);
+    let p0 = phases[0];
+    let p1 = phases[1];
+    let p2 = phases[2];
+    let p0_f32: [f32; 12] = std::array::from_fn(|j| p0[j] as f32);
+    let p1_f32: [f32; 12] = std::array::from_fn(|j| p1[j] as f32);
+    let p2_f32: [f32; 12] = std::array::from_fn(|j| p2[j] as f32);
+
+    const TILE: usize = 64;
+    let mut buf = [0.0_f32; TILE + 11];
+    let mut out_max = [0.0_f32; TILE];
 
     let len = frames.len();
+    let interior_limit = len.saturating_sub(6);
     control.add_total(len as u64);
     let mut true_peak = sample_peak;
     for (chunk_index, chunk_start) in (0..len).step_by(POST_CANCEL_CHUNK_FRAMES).enumerate() {
         control.check()?;
         let chunk_end = (chunk_start + POST_CANCEL_CHUNK_FRAMES).min(len);
-        for i in chunk_start..chunk_end {
-            for taps in &phases {
-                let mut acc_l = 0.0_f64;
-                let mut acc_r = 0.0_f64;
-                for (j, &coeff) in taps.iter().enumerate() {
-                    let offset = j as isize - 5;
-                    let idx = i as isize + offset;
-                    if idx >= 0 && (idx as usize) < len {
-                        let [l, r] = frames[idx as usize];
-                        acc_l += f64::from(l) * coeff;
-                        acc_r += f64::from(r) * coeff;
-                    }
-                }
-                true_peak = true_peak.max(acc_l.abs()).max(acc_r.abs());
-            }
+
+        // Leading boundary frames (indices 0..5).
+        let lead_end = chunk_end.min(5);
+        for i in chunk_start..lead_end {
+            true_peak = eval_true_peak_boundary(frames, i, &phases, true_peak);
         }
+
+        // Interior frames (indices 5..len-6):
+        // 1. 64-frame Hölder L1 tile skip (skips quiet/body tiles in O(1) NEON scan).
+        // 2. Active tiles run a register-resident SIMD `f32` screening pass with a
+        //    1e-4*tile_max conservative margin (~25x the rigorous worst-case f32
+        //    FIR rounding error), verifying only candidate peak frames in exact `f64`.
+        let int_start = chunk_start.max(5);
+        let int_end = chunk_end.min(interior_limit);
+        let mut tile_start = int_start;
+        while tile_start < int_end {
+            let tile_end = (tile_start + TILE).min(int_end);
+            let window = &frames[tile_start - 5..tile_end + 6];
+            let mut tile_max_l = 0.0_f32;
+            let mut tile_max_r = 0.0_f32;
+            for &[l, r] in window {
+                tile_max_l = tile_max_l.max(l.abs());
+                tile_max_r = tile_max_r.max(r.abs());
+            }
+            let win_len = window.len();
+            let tile_len = tile_end - tile_start;
+            if f64::from(tile_max_l) * max_phase_l1 > true_peak {
+                for (dst, &[l, _]) in buf[..win_len].iter_mut().zip(window) {
+                    *dst = l;
+                }
+                let margin = (tile_max_l * 1.0e-4).max(f32::MIN_POSITIVE);
+                let est = screen_true_peak_channel_f32(
+                    &buf[..win_len],
+                    tile_len,
+                    &p0_f32,
+                    &p1_f32,
+                    &p2_f32,
+                    &mut out_max,
+                );
+                if est > (true_peak as f32) - margin {
+                    true_peak = verify_true_peak_candidates_f64(
+                        window, tile_len, &out_max, margin, &phases, true_peak,
+                    );
+                }
+            }
+            if f64::from(tile_max_r) * max_phase_l1 > true_peak {
+                for (dst, &[_, r]) in buf[..win_len].iter_mut().zip(window) {
+                    *dst = r;
+                }
+                let margin = (tile_max_r * 1.0e-4).max(f32::MIN_POSITIVE);
+                let est = screen_true_peak_channel_f32(
+                    &buf[..win_len],
+                    tile_len,
+                    &p0_f32,
+                    &p1_f32,
+                    &p2_f32,
+                    &mut out_max,
+                );
+                if est > (true_peak as f32) - margin {
+                    true_peak = verify_true_peak_candidates_f64(
+                        window, tile_len, &out_max, margin, &phases, true_peak,
+                    );
+                }
+            }
+            tile_start = tile_end;
+        }
+
+        // Trailing boundary frames (indices len-6..len).
+        let trail_start = chunk_start.max(int_end.max(lead_end));
+        for i in trail_start..chunk_end {
+            true_peak = eval_true_peak_boundary(frames, i, &phases, true_peak);
+        }
+
         control.advance(chunk_end - chunk_start);
         after_chunk(chunk_index);
     }
@@ -288,17 +528,20 @@ pub(crate) fn apply_normalization(
     }
 
     control.add_total(frames.len() as u64);
-    let mut peak = 0.0_f64;
+    let mut peak_f32 = 0.0_f32;
     for chunk in frames.chunks(POST_CANCEL_CHUNK_FRAMES) {
         control.check()?;
+        let mut non_finite = false;
         for &[left, right] in chunk {
-            if !left.is_finite() || !right.is_finite() {
-                return Err(ExportError::Invalid("render produced a non-finite sample"));
-            }
-            peak = peak.max(f64::from(left).abs()).max(f64::from(right).abs());
+            non_finite |= !left.is_finite() | !right.is_finite();
+            peak_f32 = peak_f32.max(left.abs()).max(right.abs());
+        }
+        if non_finite {
+            return Err(ExportError::Invalid("render produced a non-finite sample"));
         }
         control.advance(chunk.len());
     }
+    let peak = f64::from(peak_f32);
     if peak == 0.0 {
         return Ok(AppliedGain::UNITY);
     }
@@ -330,12 +573,13 @@ pub(crate) fn apply_normalization(
         return Ok(AppliedGain::UNITY);
     }
     let applied = AppliedGain::from_linear(gain);
+    let linear = applied.linear;
     control.add_total(frames.len() as u64);
     for chunk in frames.chunks_mut(POST_CANCEL_CHUNK_FRAMES) {
         control.check()?;
         for frame in chunk.iter_mut() {
-            frame[0] = (f64::from(frame[0]) * applied.linear) as f32;
-            frame[1] = (f64::from(frame[1]) * applied.linear) as f32;
+            frame[0] = (f64::from(frame[0]) * linear) as f32;
+            frame[1] = (f64::from(frame[1]) * linear) as f32;
         }
         control.advance(chunk.len());
     }
@@ -347,19 +591,21 @@ fn db_to_linear(db: f64) -> f64 {
     10.0_f64.powf(db / 20.0)
 }
 
-/// Direct Form II transposed biquad filter in `f64` for K-weighting.
+/// Stereo Direct Form II transposed biquad filter in `f64` for K-weighting.
+/// Sharing coefficients across both channels lets LLVM emit 128-bit `f64x2`
+/// instructions while preserving exact IEEE-754 operation order per channel.
 #[derive(Clone, Copy)]
-struct Biquad {
+struct StereoBiquad {
     b0: f64,
     b1: f64,
     b2: f64,
     a1: f64,
     a2: f64,
-    z1: f64,
-    z2: f64,
+    z1: [f64; 2],
+    z2: [f64; 2],
 }
 
-impl Biquad {
+impl StereoBiquad {
     fn new(b0: f64, b1: f64, b2: f64, a1: f64, a2: f64) -> Self {
         Self {
             b0,
@@ -367,23 +613,26 @@ impl Biquad {
             b2,
             a1,
             a2,
-            z1: 0.0,
-            z2: 0.0,
+            z1: [0.0; 2],
+            z2: [0.0; 2],
         }
     }
 
-    #[inline]
-    fn process(&mut self, x: f64) -> f64 {
-        let y = self.b0 * x + self.z1;
-        self.z1 = self.b1 * x - self.a1 * y + self.z2;
-        self.z2 = self.b2 * x - self.a2 * y;
-        y
+    #[inline(always)]
+    fn process(&mut self, x: [f64; 2]) -> [f64; 2] {
+        let y0 = self.b0 * x[0] + self.z1[0];
+        let y1 = self.b0 * x[1] + self.z1[1];
+        self.z1[0] = self.b1 * x[0] - self.a1 * y0 + self.z2[0];
+        self.z1[1] = self.b1 * x[1] - self.a1 * y1 + self.z2[1];
+        self.z2[0] = self.b2 * x[0] - self.a2 * y0;
+        self.z2[1] = self.b2 * x[1] - self.a2 * y1;
+        [y0, y1]
     }
 }
 
 /// ITU-R BS.1770-4 Stage 1 (pre-filter high-shelf) and Stage 2 (RLB high-pass)
 /// computed via exact bilinear transform for any sample rate.
-fn k_weighting_filters(sample_rate: u32) -> (Biquad, Biquad) {
+fn k_weighting_filters(sample_rate: u32) -> (StereoBiquad, StereoBiquad) {
     let fs = f64::from(sample_rate);
     // Stage 1: +3.999843853973347 dB high-shelf at 1681.974450955533 Hz, Q = 0.7071752369554196
     let f0_shelf = 1_681.974_450_955_533_f64;
@@ -393,7 +642,7 @@ fn k_weighting_filters(sample_rate: u32) -> (Biquad, Biquad) {
     let vh = 10.0_f64.powf(db_shelf / 20.0);
     let vb = vh.powf(0.499_666_774_154_541_6);
     let a0 = 1.0 + k / q_shelf + k * k;
-    let shelf = Biquad::new(
+    let shelf = StereoBiquad::new(
         (vh + vb * k / q_shelf + k * k) / a0,
         2.0 * (k * k - vh) / a0,
         (vh - vb * k / q_shelf + k * k) / a0,
@@ -406,7 +655,7 @@ fn k_weighting_filters(sample_rate: u32) -> (Biquad, Biquad) {
     let q_hp = 0.500_327_037_323_877_3_f64;
     let k_hp = (PI * f0_hp / fs).tan();
     let a0_hp = 1.0 + k_hp / q_hp + k_hp * k_hp;
-    let highpass = Biquad::new(
+    let highpass = StereoBiquad::new(
         1.0 / a0_hp,
         -2.0 / a0_hp,
         1.0 / a0_hp,
@@ -437,8 +686,7 @@ fn measure_integrated_lufs_with_hook(
     if frames.is_empty() || sample_rate == 0 {
         return Ok(None);
     }
-    let (mut shelf_l, mut hp_l) = k_weighting_filters(sample_rate);
-    let (mut shelf_r, mut hp_r) = k_weighting_filters(sample_rate);
+    let (mut shelf, mut hp) = k_weighting_filters(sample_rate);
 
     let block_frames = ((u64::from(sample_rate) * 400) / 1000).max(1) as usize;
     let hop_frames = ((u64::from(sample_rate) * 100) / 1000).max(1) as usize;
@@ -452,9 +700,8 @@ fn measure_integrated_lufs_with_hook(
         for (chunk_index, chunk) in frames.chunks(POST_CANCEL_CHUNK_FRAMES).enumerate() {
             control.check()?;
             for &[l, r] in chunk {
-                let kl = hp_l.process(shelf_l.process(f64::from(l)));
-                let kr = hp_r.process(shelf_r.process(f64::from(r)));
-                sum_sq += kl * kl + kr * kr;
+                let k = hp.process(shelf.process([f64::from(l), f64::from(r)]));
+                sum_sq += k[0] * k[0] + k[1] * k[1];
             }
             control.advance(chunk.len());
             after_chunk(chunk_index);
@@ -469,17 +716,23 @@ fn measure_integrated_lufs_with_hook(
     }
 
     // Stream K-weighted squared power in 100 ms sub-blocks so memory stays
-    // bounded to O(duration / 100ms) instead of storing full-length f64 copies.
-    let mut hop_sums: Vec<f64> = Vec::new();
+    // bounded to O(duration / 100ms). Slicing each chunk at hop boundaries
+    // removes per-sample hop-counter branches from the inner biquad loop.
+    let mut hop_sums: Vec<f64> = Vec::with_capacity(frames.len() / hop_frames);
     let mut current_sum = 0.0_f64;
     let mut in_hop = 0_usize;
     for (chunk_index, chunk) in frames.chunks(POST_CANCEL_CHUNK_FRAMES).enumerate() {
         control.check()?;
-        for &[l, r] in chunk {
-            let kl = hp_l.process(shelf_l.process(f64::from(l)));
-            let kr = hp_r.process(shelf_r.process(f64::from(r)));
-            current_sum += kl * kl + kr * kr;
-            in_hop += 1;
+        let mut rest = chunk;
+        while !rest.is_empty() {
+            let take = rest.len().min(hop_frames - in_hop);
+            let (seg, tail) = rest.split_at(take);
+            rest = tail;
+            for &[l, r] in seg {
+                let k = hp.process(shelf.process([f64::from(l), f64::from(r)]));
+                current_sum += k[0] * k[0] + k[1] * k[1];
+            }
+            in_hop += take;
             if in_hop == hop_frames {
                 hop_sums.push(current_sum);
                 current_sum = 0.0;
@@ -495,18 +748,14 @@ fn measure_integrated_lufs_with_hook(
         return Ok(None);
     }
     let inv_block = 1.0 / (4 * hop_frames) as f64;
-    let mut block_powers: Vec<f64> = Vec::with_capacity(hop_sums.len() - 3);
-    for window in hop_sums.windows(4) {
-        let power = (window[0] + window[1] + window[2] + window[3]) * inv_block;
-        block_powers.push(power);
-    }
 
     // Step 1: Absolute gate at -70 LUFS.
     control.check()?;
     let abs_threshold = 10.0_f64.powf((-70.0 + 0.691) / 10.0);
     let mut abs_sum = 0.0_f64;
     let mut abs_count = 0_usize;
-    for &p in &block_powers {
+    for window in hop_sums.windows(4) {
+        let p = (window[0] + window[1] + window[2] + window[3]) * inv_block;
         if p > abs_threshold {
             abs_sum += p;
             abs_count += 1;
@@ -520,10 +769,12 @@ fn measure_integrated_lufs_with_hook(
     // Step 2: Relative gate at ungated_lufs - 10 LU.
     control.check()?;
     let rel_threshold = 10.0_f64.powf((ungated_lufs - 10.0 + 0.691) / 10.0);
+    let gate_threshold = abs_threshold.max(rel_threshold);
     let mut rel_sum = 0.0_f64;
     let mut rel_count = 0_usize;
-    for &p in &block_powers {
-        if p > abs_threshold && p > rel_threshold {
+    for window in hop_sums.windows(4) {
+        let p = (window[0] + window[1] + window[2] + window[3]) * inv_block;
+        if p > gate_threshold {
             rel_sum += p;
             rel_count += 1;
         }
@@ -774,5 +1025,126 @@ mod tests {
         );
         assert!(matches!(norm_result, Err(ExportError::Cancelled)));
         assert_eq!(untouched, frames);
+    }
+
+    fn naive_true_peak_4x(frames: &[Frame], sample_peak: f64) -> f64 {
+        if frames.len() < 2 {
+            return sample_peak;
+        }
+        let phases: [[f64; 12]; 3] = std::array::from_fn(|p| {
+            let frac = (p + 1) as f64 * 0.25;
+            let mut taps = [0.0_f64; 12];
+            let mut sum = 0.0_f64;
+            for (j, tap) in taps.iter_mut().enumerate() {
+                let t = (j as i32 - 5) as f64 - frac;
+                let u = (t + 6.0) / 12.0;
+                let window = 0.42 - 0.5 * (2.0 * PI * u).cos() + 0.08 * (4.0 * PI * u).cos();
+                let sinc = (PI * t).sin() / (PI * t);
+                let value = sinc * window;
+                *tap = value;
+                sum += value;
+            }
+            if sum != 0.0 {
+                for tap in &mut taps {
+                    *tap /= sum;
+                }
+            }
+            taps
+        });
+        let len = frames.len();
+        let mut true_peak = sample_peak;
+        for i in 0..len {
+            for taps in &phases {
+                let mut acc_l = 0.0_f64;
+                let mut acc_r = 0.0_f64;
+                for (j, &coeff) in taps.iter().enumerate() {
+                    let offset = j as isize - 5;
+                    let idx = i as isize + offset;
+                    if idx >= 0 && (idx as usize) < len {
+                        let [l, r] = frames[idx as usize];
+                        acc_l += f64::from(l) * coeff;
+                        acc_r += f64::from(r) * coeff;
+                    }
+                }
+                true_peak = true_peak.max(acc_l.abs()).max(acc_r.abs());
+            }
+        }
+        true_peak
+    }
+
+    #[test]
+    fn true_peak_4x_matches_naive_reference_bit_for_bit_across_edges_and_signals() {
+        let cases: Vec<Vec<Frame>> = vec![
+            // Short / edge-only buffers (len < 12, peaks at leading and trailing edges)
+            vec![[0.9, -0.9], [0.9, 0.9]],
+            vec![
+                [0.1, -0.8],
+                [0.9, 0.9],
+                [-0.9, 0.2],
+                [0.4, -0.4],
+                [0.95, 0.95],
+            ],
+            (0..15)
+                .map(|i| {
+                    let s = if i == 2 || i == 3 || i == 12 || i == 13 {
+                        0.95
+                    } else {
+                        -0.15
+                    };
+                    [s, -s * 0.7]
+                })
+                .collect(),
+            // Dense inter-sample-overshooting multi-tone spanning multiple tiles & chunks
+            (0..POST_CANCEL_CHUNK_FRAMES + 137)
+                .map(|i| {
+                    let t = i as f64 / 48_000.0;
+                    let l = 0.52 * (2.0 * PI * 997.0 * t).sin()
+                        + 0.44 * (2.0 * PI * 11_800.0 * t + 0.7).sin();
+                    let r = 0.48 * (2.0 * PI * 1_231.0 * t + 0.4).sin()
+                        + 0.48 * (2.0 * PI * 12_000.0 * t + 0.8).sin();
+                    [l as f32, r as f32]
+                })
+                .collect(),
+            // Dynamic sparse-transient signal exercising tile skips + channel-asymmetric peaks
+            (0..POST_CANCEL_CHUNK_FRAMES + 211)
+                .map(|i| {
+                    let t = i as f64 / 48_000.0;
+                    let body = 0.05 * (2.0 * PI * 310.0 * t).sin();
+                    let burst_l = if (1020..1030).contains(&i) {
+                        if i % 2 == 0 { 0.85 } else { -0.85 }
+                    } else {
+                        0.0
+                    };
+                    let burst_r = if (3500..3512).contains(&i) {
+                        if i % 4 < 2 { 0.92 } else { -0.92 }
+                    } else {
+                        0.0
+                    };
+                    [(body + burst_l) as f32, (body + burst_r) as f32]
+                })
+                .collect(),
+            // Tiny near-subnormal signal verifying margin scaling
+            (0..256)
+                .map(|i| {
+                    let s = 1.0e-12 * ((i as f64) * 1.1).sin();
+                    [s as f32, -s as f32]
+                })
+                .collect(),
+        ];
+
+        for (case_idx, frames) in cases.iter().enumerate() {
+            let sample_peak = frames
+                .iter()
+                .flat_map(|&[l, r]| [f64::from(l).abs(), f64::from(r).abs()])
+                .fold(0.0_f64, f64::max);
+            let expected = naive_true_peak_4x(frames, sample_peak);
+            let actual =
+                measure_true_peak_4x(frames, sample_peak, &ExportControl::default()).unwrap();
+            assert_eq!(
+                actual.to_bits(),
+                expected.to_bits(),
+                "case {case_idx}: actual={actual} expected={expected}"
+            );
+        }
     }
 }

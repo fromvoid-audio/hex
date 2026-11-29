@@ -62,6 +62,7 @@ impl Pcm16Quantiser {
 
     /// Quantise one finite sample at an absolute timeline frame and channel,
     /// reporting whether the input exceeded full scale.
+    #[inline]
     pub(crate) fn quantise(self, sample: f32, frame: u64, channel: usize) -> (i16, bool) {
         let over = sample.abs() > 1.0;
         if sample == 0.0 {
@@ -77,6 +78,7 @@ impl Pcm16Quantiser {
 }
 
 /// splitmix64 finaliser: a bijective, well-distributed 64-bit mix.
+#[inline]
 fn mix(mut x: u64) -> u64 {
     x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
     x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);

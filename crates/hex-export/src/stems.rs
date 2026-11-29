@@ -467,7 +467,8 @@ fn render_stems_with_resources_and_hook(
         .map(|stem| dither::Pcm16Quantiser::stem(stem.id))
         .collect();
     let frame_bytes = frame_bytes as usize;
-    let sample_bytes = frame_bytes / 2;
+    let mut encoded = [0_u8; FRAMES_PER_BLOCK * crate::format::MAX_FRAME_BYTES];
+    let mut pcm = [[0_i32; 2]; FRAMES_PER_BLOCK];
     let mut position = start;
     let mut remaining = frames;
     while remaining > 0 {
@@ -520,49 +521,20 @@ fn render_stems_with_resources_and_hook(
                 .ok_or(ExportError::Invalid("stem capture was not committed"))?;
             match writer {
                 StemWriter::Wav(wav_writer) => {
-                    let mut encoded = [0_u8; FRAMES_PER_BLOCK * crate::format::MAX_FRAME_BYTES];
-                    let frames = output.iter().zip(position..);
-                    for ((frame, at), bytes) in
-                        frames.zip(encoded[..count * frame_bytes].chunks_exact_mut(frame_bytes))
-                    {
-                        for ((channel, sample), out) in frame
-                            .iter()
-                            .enumerate()
-                            .zip(bytes.chunks_exact_mut(sample_bytes))
-                        {
-                            if !sample.is_finite() {
-                                return Err(ExportError::Invalid(
-                                    "render produced a non-finite sample",
-                                ));
-                            }
-                            let over = crate::format::encode_sample(
-                                format, *quantiser, *sample, at, channel, out,
-                            );
-                            clipped_samples += u64::from(over);
-                        }
-                    }
-                    write_all(
-                        wav_writer,
-                        &encoded[..count * frame_bytes],
-                        "write staged stem samples",
+                    let bytes = &mut encoded[..count * frame_bytes];
+                    clipped_samples += crate::format::encode_wav_block(
+                        format, *quantiser, output, position, bytes,
                     )?;
+                    write_all(wav_writer, bytes, "write staged stem samples")?;
                 }
                 StemWriter::Flac(flac_writer) => {
-                    let mut pcm = [[0_i32; 2]; FRAMES_PER_BLOCK];
-                    for ((frame, dst), at) in output.iter().zip(&mut pcm[..count]).zip(position..) {
-                        for (channel, &sample) in frame.iter().enumerate() {
-                            if !sample.is_finite() {
-                                return Err(ExportError::Invalid(
-                                    "render produced a non-finite sample",
-                                ));
-                            }
-                            let (value, over) = crate::format::quantise_integer_sample(
-                                format, *quantiser, sample, at, channel,
-                            );
-                            dst[channel] = value;
-                            clipped_samples += u64::from(over);
-                        }
-                    }
+                    clipped_samples += crate::format::quantise_integer_block(
+                        format,
+                        *quantiser,
+                        output,
+                        position,
+                        &mut pcm[..count],
+                    )?;
                     flac_writer
                         .write_stereo_frames(&pcm[..count])
                         .map_err(map_flac_encode_error)?;

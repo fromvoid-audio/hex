@@ -39,7 +39,7 @@ pub(crate) fn write_wav(
     write_header_encoded(&mut writer, sample_rate, data_bytes, byte_rate, encoding)?;
     let mut clipped = 0_u64;
     let quantiser = dither::Pcm16Quantiser::main();
-    const FLOAT32_FRAME_BYTES: usize = ExportFormat::Float32.frame_bytes() as usize;
+    let frame_bytes = encoding.frame_bytes() as usize;
     let mut encoded_block = [0_u8; FRAMES_PER_BLOCK * format::MAX_FRAME_BYTES];
     let mut position = start;
 
@@ -48,46 +48,9 @@ pub(crate) fn write_wav(
     while remaining > 0 {
         let count = remaining.min(FRAMES_PER_BLOCK as u64) as usize;
         renderer.render_block(&mut block[..count])?;
-        if encoding == ExportFormat::Float32 {
-            // Encode one block into contiguous bytes, preserving the original
-            // IEEE bits and checking finiteness before staging it.
-            let bytes = &mut encoded_block[..count * FLOAT32_FRAME_BYTES];
-            let (encoded, _) = bytes.as_chunks_mut::<FLOAT32_FRAME_BYTES>();
-            for (&[left, right], frame) in block[..count].iter().zip(encoded) {
-                if !left.is_finite() || !right.is_finite() {
-                    return Err(ExportError::Invalid("render produced a non-finite sample"));
-                }
-                frame[..4].copy_from_slice(&left.to_le_bytes());
-                frame[4..].copy_from_slice(&right.to_le_bytes());
-            }
-            write_all(&mut writer, bytes, "write samples")?;
-        } else {
-            let sample_bytes = encoding.sample_bytes() as usize;
-            let frame_bytes = encoding.frame_bytes() as usize;
-            let bytes = &mut encoded_block[..count * frame_bytes];
-            for ((frame, at), dst) in block[..count]
-                .iter()
-                .zip(position..)
-                .zip(bytes.chunks_exact_mut(frame_bytes))
-            {
-                for (channel, sample) in frame.iter().enumerate() {
-                    if !sample.is_finite() {
-                        return Err(ExportError::Invalid("render produced a non-finite sample"));
-                    }
-                    let start_byte = channel * sample_bytes;
-                    let over = format::encode_sample(
-                        encoding,
-                        quantiser,
-                        *sample,
-                        at,
-                        channel,
-                        &mut dst[start_byte..start_byte + sample_bytes],
-                    );
-                    clipped += u64::from(over);
-                }
-            }
-            write_all(&mut writer, bytes, "write samples")?;
-        }
+        let bytes = &mut encoded_block[..count * frame_bytes];
+        clipped += format::encode_wav_block(encoding, quantiser, &block[..count], position, bytes)?;
+        write_all(&mut writer, bytes, "write samples")?;
         remaining -= count as u64;
         position = position.wrapping_add(count as u64);
     }
@@ -136,21 +99,13 @@ pub(crate) fn write_flac(
     while remaining > 0 {
         let count = remaining.min(FRAMES_PER_BLOCK as u64) as usize;
         renderer.render_block(&mut block[..count])?;
-        for ((frame, dst), at) in block[..count]
-            .iter()
-            .zip(&mut pcm_block[..count])
-            .zip(position..)
-        {
-            for (channel, &sample) in frame.iter().enumerate() {
-                if !sample.is_finite() {
-                    return Err(ExportError::Invalid("render produced a non-finite sample"));
-                }
-                let (pcm, over) =
-                    format::quantise_integer_sample(encoding, quantiser, sample, at, channel);
-                dst[channel] = pcm;
-                clipped += u64::from(over);
-            }
-        }
+        clipped += format::quantise_integer_block(
+            encoding,
+            quantiser,
+            &block[..count],
+            position,
+            &mut pcm_block[..count],
+        )?;
         flac.write_stereo_frames(&pcm_block[..count])
             .map_err(map_flac_encode_error)?;
         remaining -= count as u64;
