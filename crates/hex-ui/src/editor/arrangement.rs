@@ -610,6 +610,14 @@ impl EditorView {
                             {
                                 return false;
                             }
+                            if view.is_focal_delete_mode() {
+                                let deleted = view.delete_focal_range_at(x, y);
+                                if deleted {
+                                    view.focus.focus(window);
+                                    cx.notify();
+                                }
+                                return deleted;
+                            }
                             // The body still handles a click. Only a drag takes
                             // over the selection, using the full painted tail.
                             if let Some(lane) = view.painted_arrangement_tail(x, y) {
@@ -728,6 +736,12 @@ impl EditorView {
                         let x = f32::from(event.position.x);
                         let y = f32::from(event.position.y);
                         let changed = cursor_move_entity.update(cx, |view, cx| {
+                            if view.is_focal_delete_mode() {
+                                if view.update_focal_delete_hover(x, y) {
+                                    cx.notify();
+                                }
+                                return false;
+                            }
                             if view.sections.held() {
                                 let changed = if event.pressed_button == Some(MouseButton::Left) {
                                     view.update_section_pointer(x, y, event.modifiers)
@@ -772,6 +786,10 @@ impl EditorView {
                             return;
                         }
                         cursor_up_entity.update(cx, |view, cx| {
+                            if view.finish_focal_delete_mouse_up() {
+                                cx.stop_propagation();
+                                return;
+                            }
                             let x = f32::from(event.position.x);
                             let y = f32::from(event.position.y);
                             if view.finish_section_pointer(x, y, event.modifiers) {
