@@ -785,6 +785,9 @@ fn prepare_envelopes_with_registry(
     points
         .try_reserve_exact(count)
         .map_err(|_| Invalid("could not reserve device automation points"))?;
+    let mut cached_descriptors: Option<
+        std::borrow::Cow<'static, [hex_lattice_contract::ParameterDescriptor]>,
+    > = None;
     for lane in device.automation().iter().filter(local) {
         if !target_supported(registry, device.state(), lane.target) {
             return Err(Invalid(DEVICE_AUTOMATION_PLAYBACK_UNSUPPORTED));
@@ -804,9 +807,31 @@ fn prepare_envelopes_with_registry(
                 }),
         );
         if let Some(parameter) = lane.target.provider_parameter() {
-            let descriptors =
-                hex_lattice_contract::validated_state_descriptors(definition, device.state())
-                    .map_err(|_| Invalid("automation parameter metadata is invalid"))?;
+            if cached_descriptors.is_none() {
+                let resolved = match definition
+                    .static_descriptors_for_state(device.state())
+                    .map_err(|_| Invalid("automation parameter metadata is invalid"))?
+                {
+                    Some(slice) => {
+                        if !slice.is_empty() && !std::ptr::eq(slice, definition.descriptors()) {
+                            hex_lattice_contract::validate_parameter_descriptors(slice)
+                                .map_err(|_| Invalid("automation parameter metadata is invalid"))?;
+                        }
+                        std::borrow::Cow::Borrowed(slice)
+                    }
+                    None => std::borrow::Cow::Owned(
+                        hex_lattice_contract::validated_state_descriptors(
+                            definition,
+                            device.state(),
+                        )
+                        .map_err(|_| Invalid("automation parameter metadata is invalid"))?,
+                    ),
+                };
+                cached_descriptors = Some(resolved);
+            }
+            let descriptors = cached_descriptors
+                .as_deref()
+                .ok_or(Invalid("automation parameter metadata is invalid"))?;
             let descriptor = *descriptors
                 .iter()
                 .find(|d| d.id == parameter)
