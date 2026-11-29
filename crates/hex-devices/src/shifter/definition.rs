@@ -49,6 +49,15 @@ impl NativeDeviceMetadata for ShifterDefinition {
     fn descriptors(&self) -> &'static [ParameterDescriptor] {
         DESCRIPTORS
     }
+    fn static_descriptors_for_state(
+        &self,
+        _: &hex_lattice_contract::NativeDeviceState,
+    ) -> Result<
+        Option<&'static [hex_lattice_contract::ParameterDescriptor]>,
+        hex_lattice_contract::DeviceContractError,
+    > {
+        Ok(Some(self.descriptors()))
+    }
     fn parameter_semantics_for_state(
         &self,
         state: &NativeDeviceState,

@@ -288,6 +288,15 @@ impl NativeDeviceMetadata for SineInstrumentDefinition {
     fn descriptors(&self) -> &'static [ParameterDescriptor] {
         &[]
     }
+    fn static_descriptors_for_state(
+        &self,
+        _: &hex_lattice_contract::NativeDeviceState,
+    ) -> Result<
+        Option<&'static [hex_lattice_contract::ParameterDescriptor]>,
+        hex_lattice_contract::DeviceContractError,
+    > {
+        Ok(Some(self.descriptors()))
+    }
     fn ports(&self) -> &'static [hex_lattice_contract::DevicePortDescriptor] {
         hex_lattice_contract::STEREO_INSTRUMENT_PORTS
     }
@@ -809,6 +818,55 @@ mod tests {
         let midi_b = native_midi_processor_registry().unwrap();
         assert!(std::ptr::eq(midi_a.definitions(), midi_copy.definitions()));
         assert!(std::ptr::eq(midi_a.definitions(), midi_b.definitions()));
+    }
+
+    #[test]
+    fn static_descriptors_hook_matches_descriptors_for_state_across_all_builtins() {
+        let mut static_count = 0usize;
+        for def in native_registry().unwrap().definitions() {
+            let state = def.default_state().unwrap();
+            if let Some(static_slice) = def.static_descriptors_for_state(&state).unwrap() {
+                assert_eq!(static_slice, def.descriptors_for_state(&state).unwrap());
+                static_count += 1;
+            }
+        }
+        for def in native_instrument_registry().unwrap().definitions() {
+            let state = def.default_state().unwrap();
+            if let Some(static_slice) = def.static_descriptors_for_state(&state).unwrap() {
+                assert_eq!(static_slice, def.descriptors_for_state(&state).unwrap());
+                static_count += 1;
+            }
+        }
+        for def in native_midi_processor_registry().unwrap().definitions() {
+            let state = def.default_state().unwrap();
+            if let Some(static_slice) = def.static_descriptors_for_state(&state).unwrap() {
+                assert_eq!(static_slice, def.descriptors_for_state(&state).unwrap());
+                static_count += 1;
+            }
+        }
+        assert!(static_count >= 30, "expected built-in static hooks");
+
+        // Sampler: empty -> &[], loaded -> self.descriptors(), malformed -> Err
+        let sampler_def = native_instrument_registry()
+            .unwrap()
+            .definition(sampler::state::TYPE_ID)
+            .unwrap();
+        let empty = sampler_def.default_state().unwrap();
+        assert_eq!(
+            sampler_def.static_descriptors_for_state(&empty).unwrap(),
+            Some(&[][..])
+        );
+        let malformed = NativeDeviceState::new(
+            sampler::state::TYPE_ID,
+            sampler_def.state_version(),
+            vec![0xFF],
+        )
+        .unwrap();
+        assert!(
+            sampler_def
+                .static_descriptors_for_state(&malformed)
+                .is_err()
+        );
     }
 }
 

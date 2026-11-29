@@ -299,6 +299,15 @@ impl NativeDeviceMetadata for ArpeggiatorMidiProcessorDefinition {
     fn descriptors(&self) -> &'static [ParameterDescriptor] {
         &DESCRIPTORS
     }
+    fn static_descriptors_for_state(
+        &self,
+        _: &hex_lattice_contract::NativeDeviceState,
+    ) -> Result<
+        Option<&'static [hex_lattice_contract::ParameterDescriptor]>,
+        hex_lattice_contract::DeviceContractError,
+    > {
+        Ok(Some(self.descriptors()))
+    }
 
     fn ports(&self) -> &'static [hex_lattice_contract::DevicePortDescriptor] {
         hex_lattice_contract::MIDI_EFFECT_PORTS
