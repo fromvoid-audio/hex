@@ -1,13 +1,13 @@
 use super::*;
 use crate::{
-    DevicePreparationContext, NativeDeviceDefinition, NativeProcessorRuntime, OutputTail,
-    PreparedNativeProcessor, StereoMatrix,
+    DevicePreparationContext, NativeDeviceDefinition, NativeDeviceRegistry, NativeProcessorRuntime,
+    OutputTail, PreparedNativeProcessor, ProcessorChainOwner, StereoFrame, StereoMatrix,
 };
 use hex_lattice_contract::{
-    NativeDeviceMetadata, ParameterDescriptor, ParameterId, ParameterKind, ParameterPresentation,
-    ParameterValue,
+    NativeDeviceMetadata, NativeDeviceState, ParameterDescriptor, ParameterId, ParameterKind,
+    ParameterPresentation, ParameterValue,
 };
-use std::any::Any;
+use std::{any::Any, num::NonZeroU64};
 
 const LATENCY_TYPE: DeviceTypeId = DeviceTypeId::from_static("test.rack.latency");
 const GAIN_TYPE: DeviceTypeId = DeviceTypeId::from_static("test.rack.gain");
