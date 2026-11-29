@@ -1010,9 +1010,9 @@ hear settings b. press **option-,** to copy a to b or **option-.** to copy b
 to a. copying keeps the current slot selected and can be undone with **cmd-z**.
 
 double-click a device title to collapse its body or expand it again. with a
-device header focused, press **-** to collapse the selected devices and **+**
-to expand them. collapsed devices keep their header controls and continue
-processing audio.
+device header focused, press **-** to toggle collapse on the selected devices
+and **+** to expand them. collapsed devices keep their header controls and
+continue processing audio.
 
 drag a device title onto another track's arrangement lane or header to move the
 selected devices. hold **option** while dropping to copy them.
