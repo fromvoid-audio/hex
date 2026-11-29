@@ -642,7 +642,7 @@ fn bind_editor_keys(cx: &mut App) {
             "8",
             ToggleFocalPoint,
             Some(
-                "hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection",
+                "hex_editor && !hex_text_editing && !hex_text_input && !hex_midi && !hex_audio_events && !hex_device_selection && !hex_focal_ranges",
             ),
         ),
         KeyBinding::new("cmd-d", DuplicateAliasClip, Some("hex_editor")),
@@ -902,6 +902,7 @@ pub(super) struct EditorView {
     locators: arrangement_locators::Locators,
     section_autoplay: bool,
     section_loop_key: section_launch::SectionLoopKey,
+    focal_delete: focal_points::FocalDeleteState,
     track_name: track_name::TrackNameState,
     track_tags: track_tags::State,
     pub(in crate::editor) mode: EditorMode,
@@ -1475,7 +1476,10 @@ impl EditorView {
             view.blur_computer_keyboard(window);
             view.midi_editor.step.cancel_pending();
             view.invalidate_hardware_step();
-            if view.cancel_loop_rail_gesture() | view.cancel_locked_play_start_drag() {
+            if view.cancel_loop_rail_gesture()
+                | view.cancel_locked_play_start_drag()
+                | view.cancel_focal_delete()
+            {
                 cx.defer_in(window, |_, _, cx| cx.notify());
             }
             if view.cancel_scrub() | view.cancel_clip_paint() | view.cancel_section_pointer() {
@@ -1507,6 +1511,7 @@ impl EditorView {
             if !window.is_window_active() {
                 view.interaction.time_selection_key_held = false;
                 view.section_loop_key = Default::default();
+                let focal_delete_cancelled = view.cancel_focal_delete();
                 let boundary_cancelled = device_panel::cancel_sampler_boundary(view);
                 let browser_cancelled = view.cancel_active_browser_audio_drag();
                 view.cancel_tuning_audition();
@@ -1538,6 +1543,7 @@ impl EditorView {
                 device_panel::clear_eq8_audition_gesture_flags(view);
                 if boundary_cancelled
                     || browser_cancelled
+                    || focal_delete_cancelled
                     || midi_cancelled
                     || scrub_cancelled
                     || paint_cancelled
@@ -1566,6 +1572,7 @@ impl EditorView {
                 | view.cancel_locked_play_start_drag()
                 | view.cancel_clip_paint()
                 | view.cancel_section_pointer()
+                | view.cancel_focal_delete()
             {
                 cx.notify();
             }
@@ -1635,6 +1642,7 @@ impl EditorView {
             locators: arrangement_locators::Locators::new(cx),
             section_autoplay: false,
             section_loop_key: Default::default(),
+            focal_delete: Default::default(),
             track_name: track_name::TrackNameState::default(),
             track_tags: track_tags::State::default(),
             mode: EditorMode::Arrangement,

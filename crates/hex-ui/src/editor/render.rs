@@ -745,6 +745,9 @@ impl Render for EditorView {
         if self.has_arrangement_sections() {
             key_context.add("hex_arrangement_sections");
         }
+        if self.has_any_focal_ranges() || self.focal_delete.is_active() {
+            key_context.add("hex_focal_ranges");
+        }
         let root = div()
             // Pointer presses leave the idle poll cadence before any handler runs.
             .capture_any_mouse_down(cx.listener(|view, _, _, _| view.wake_poll()))
@@ -1057,6 +1060,11 @@ impl Render for EditorView {
                     cx.stop_propagation();
                     return;
                 }
+                if view.focal_delete_key_down(event, window, cx) {
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
                 if !view.time_selection_key_down(event, window, cx)
                     && !view.tuning_audition_down(event, window, cx)
                     && !view.clip_gain_key_down(event, cx)
@@ -1067,6 +1075,11 @@ impl Render for EditorView {
             }))
             .capture_key_up(cx.listener(|view, event: &gpui::KeyUpEvent, window, cx| {
                 if view.section_loop_key_up(event, window, cx) {
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                if view.focal_delete_key_up(event, window) {
                     cx.stop_propagation();
                     cx.notify();
                     return;
@@ -1320,6 +1333,11 @@ impl Render for EditorView {
                 cx.notify();
             }))
             .on_action(cx.trace(|view, _: &CancelDragOrStop, window, cx| {
+                if view.cancel_focal_delete() {
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
                 if view.cancel_modulation_target_drag() {
                     cx.stop_propagation();
                     cx.notify();

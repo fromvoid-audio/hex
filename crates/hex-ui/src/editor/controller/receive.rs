@@ -38,6 +38,7 @@ impl EditorView {
             self.track_switch_observation = None;
         }
         if event.request_complete && event.error.is_some() {
+            self.clear_focal_delete_submitted();
             self.cancel_new_preparation();
         }
         let clip_cut_completed = self.observe_clip_cuts(&event);
@@ -127,6 +128,7 @@ impl EditorView {
         if event.project_replaced {
             self.interaction.time_selection_key_held = false;
             self.section_loop_key = Default::default();
+            self.cancel_focal_delete();
             self.clear_device_confirmation_on_project_replace();
             self.device_panel.pending_plugin_effect.take();
             self.device_panel.failed_plugin_proposal.take();

@@ -322,12 +322,13 @@ section when needed).
 
 select a time range across one or more tracks (or select clips, or a section
 with tracks selected) and press **8** to mark or unmark that span as a track
-focal point. marked spans highlight both clips and empty track time with a
-translucent accent overlay and border lines in the theme's secondary color so
-the primary elements at each moment stand out during mixing. track headers also
-spotlight in real time whenever the playhead or stopped play mark sits inside a
-focal point on that track. focal ranges are saved with the project and follow
-song-wide section and time edits.
+focal point. hold **8** and hover over any marked span to light it up, then
+click it to delete that focal mark directly. marked spans highlight both clips
+and empty track time with a translucent accent overlay and border lines in the
+theme's secondary color so the primary elements at each moment stand out during
+mixing. track headers also spotlight in real time whenever the playhead or
+stopped play mark sits inside a focal point on that track. focal ranges are
+saved with the project and follow song-wide section and time edits.
 
 section edits apply while playing. when an edit changes the tempo, a sampler's held
 notes or a device's latency, audio briefly restarts at the playhead: effect tails
