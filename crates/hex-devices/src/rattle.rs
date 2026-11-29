@@ -601,10 +601,13 @@ impl RattleRuntime {
         }
         if *frame == [0.0; 2] {
             let limit = self.base.coefficients.silence_frames;
+            let was_at_limit = limit > 0 && self.silent_frames == limit;
             self.silent_frames = self.silent_frames.saturating_add(1).min(limit);
             if self.silent_frames == limit {
-                // Explicit finite tail: every history returns to its initial state.
-                if !self.channels.iter().all(Channel::is_clear) {
+                // Explicit finite tail: every history returns to its initial state
+                // once on entering the silence ceiling rather than re-comparing
+                // both ~500-byte channel histories on every subsequent silent frame.
+                if !was_at_limit && !self.channels.iter().all(Channel::is_clear) {
                     self.clear_history();
                 }
                 return;
@@ -622,6 +625,197 @@ impl RattleRuntime {
             } else {
                 (dry + (wet - dry) * wet_mix) as f32
             };
+        }
+    }
+
+    /// Scans a chunk to check whether all frames are finite and `silent_frames`
+    /// stays strictly below `limit` throughout the chunk. Returns the updated
+    /// `silent_frames` value after the chunk when chunked processing is exact.
+    #[inline]
+    fn chunk_silent_after(chunk: &[StereoFrame], initial_silent: u32, limit: u32) -> Option<u32> {
+        let mut silent = initial_silent;
+        for frame in chunk {
+            if !frame[0].is_finite() || !frame[1].is_finite() {
+                return None;
+            }
+            if *frame == [0.0; 2] {
+                silent = silent.saturating_add(1);
+                if silent >= limit {
+                    return None;
+                }
+            } else {
+                silent = 0;
+            }
+        }
+        Some(silent)
+    }
+
+    #[inline]
+    fn process_settled_chunk(
+        &mut self,
+        chunk: &mut [StereoFrame],
+        next_silent: u32,
+        bypassed: bool,
+    ) {
+        let n = chunk.len();
+        self.silent_frames = next_silent;
+        let shape = self.shape;
+        let wet_mix = shape.wet;
+        let coeffs = self.base.coefficients;
+        let mut in_buf = [[0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK]; 2];
+        let mut dry = [[0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK]; 2];
+        let mut up0 = [[0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK]; 2];
+        let mut up1 = [[0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK]; 2];
+        let mut wet = [[0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK]; 2];
+
+        for i in 0..n {
+            in_buf[0][i] = f64::from(chunk[i][0]);
+            in_buf[1][i] = f64::from(chunk[i][1]);
+        }
+        for (ch, channel) in self.channels.iter_mut().enumerate() {
+            channel.halfband.upsample_chunk_f64(
+                &in_buf[ch][..n],
+                &mut dry[ch][..n],
+                &mut up0[ch][..n],
+                &mut up1[ch][..n],
+                coeffs.halfband,
+            );
+        }
+        // Interleave left and right shaper steps to expose cross-channel ILP
+        // across the serial tanh/sqrt/IIR chains while remaining bit-exact.
+        let [left, right] = &mut self.channels;
+        for i in 0..n {
+            up0[0][i] = left.shape(up0[0][i], &shape, &coeffs);
+            up0[1][i] = right.shape(up0[1][i], &shape, &coeffs);
+            up1[0][i] = left.shape(up1[0][i], &shape, &coeffs);
+            up1[1][i] = right.shape(up1[1][i], &shape, &coeffs);
+        }
+        for (ch, channel) in self.channels.iter_mut().enumerate() {
+            channel.halfband.downsample_chunk_f64(
+                &up0[ch][..n],
+                &up1[ch][..n],
+                &mut wet[ch][..n],
+                coeffs.halfband,
+            );
+        }
+        if !bypassed {
+            if wet_mix == 0.0 {
+                for i in 0..n {
+                    chunk[i][0] = dry[0][i] as f32;
+                    chunk[i][1] = dry[1][i] as f32;
+                }
+            } else {
+                for i in 0..n {
+                    chunk[i][0] = (dry[0][i] + (wet[0][i] - dry[0][i]) * wet_mix) as f32;
+                    chunk[i][1] = (dry[1][i] + (wet[1][i] - dry[1][i]) * wet_mix) as f32;
+                }
+            }
+        }
+    }
+
+    fn process_block_inner(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
+        if frames.is_empty() {
+            return;
+        }
+        let limit = self.base.coefficients.silence_frames;
+        if self.drive.is_settled()
+            && limit > 0
+            && self.silent_frames == limit
+            && frames.iter().all(|f| *f == [0.0; 2])
+        {
+            return;
+        }
+        if !self.drive.is_settled() {
+            let coeffs = self.base.coefficients;
+            for chunk in frames.chunks_mut(hex_dsp::HALFBAND_BLOCK_CHUNK) {
+                let Some(next_silent) = Self::chunk_silent_after(chunk, self.silent_frames, limit)
+                else {
+                    if bypassed {
+                        for frame in chunk {
+                            let mut scratch = *frame;
+                            self.process_frame(&mut scratch);
+                        }
+                    } else {
+                        for frame in chunk {
+                            self.process_frame(frame);
+                        }
+                    }
+                    continue;
+                };
+                if self.drive.is_settled() {
+                    self.process_settled_chunk(chunk, next_silent, bypassed);
+                    continue;
+                }
+                let n = chunk.len();
+                self.silent_frames = next_silent;
+                let mut in_buf = [[0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK]; 2];
+                let mut dry = [[0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK]; 2];
+                let mut up0 = [[0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK]; 2];
+                let mut up1 = [[0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK]; 2];
+                let mut wet = [[0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK]; 2];
+                let mut wet_mixes = [0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK];
+                for i in 0..n {
+                    in_buf[0][i] = f64::from(chunk[i][0]);
+                    in_buf[1][i] = f64::from(chunk[i][1]);
+                }
+                for (ch, channel) in self.channels.iter_mut().enumerate() {
+                    channel.halfband.upsample_chunk_f64(
+                        &in_buf[ch][..n],
+                        &mut dry[ch][..n],
+                        &mut up0[ch][..n],
+                        &mut up1[ch][..n],
+                        coeffs.halfband,
+                    );
+                }
+                for i in 0..n {
+                    self.advance_drive();
+                    let shape = self.shape;
+                    wet_mixes[i] = shape.wet;
+                    let [left, right] = &mut self.channels;
+                    up0[0][i] = left.shape(up0[0][i], &shape, &coeffs);
+                    up0[1][i] = right.shape(up0[1][i], &shape, &coeffs);
+                    up1[0][i] = left.shape(up1[0][i], &shape, &coeffs);
+                    up1[1][i] = right.shape(up1[1][i], &shape, &coeffs);
+                }
+                for (ch, channel) in self.channels.iter_mut().enumerate() {
+                    channel.halfband.downsample_chunk_f64(
+                        &up0[ch][..n],
+                        &up1[ch][..n],
+                        &mut wet[ch][..n],
+                        coeffs.halfband,
+                    );
+                }
+                if !bypassed {
+                    for i in 0..n {
+                        let wet_mix = wet_mixes[i];
+                        if wet_mix == 0.0 {
+                            chunk[i][0] = dry[0][i] as f32;
+                            chunk[i][1] = dry[1][i] as f32;
+                        } else {
+                            chunk[i][0] = (dry[0][i] + (wet[0][i] - dry[0][i]) * wet_mix) as f32;
+                            chunk[i][1] = (dry[1][i] + (wet[1][i] - dry[1][i]) * wet_mix) as f32;
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        for chunk in frames.chunks_mut(hex_dsp::HALFBAND_BLOCK_CHUNK) {
+            let Some(next_silent) = Self::chunk_silent_after(chunk, self.silent_frames, limit)
+            else {
+                if bypassed {
+                    for frame in chunk {
+                        let mut scratch = *frame;
+                        self.process_frame(&mut scratch);
+                    }
+                } else {
+                    for frame in chunk {
+                        self.process_frame(frame);
+                    }
+                }
+                continue;
+            };
+            self.process_settled_chunk(chunk, next_silent, bypassed);
         }
     }
 
@@ -643,12 +837,144 @@ impl RattleRuntime {
                 self.drive.set_target(f64::from(next.effective().drive));
                 self.controls.install(next);
             }
-            if bypassed {
-                self.process_bypassed_block(frames, &hex_lattice::EMPTY_DEVICE_RESOURCES);
-            } else {
-                self.process_block(frames, &hex_lattice::EMPTY_DEVICE_RESOURCES);
-            }
+            self.process_block_inner(frames, bypassed);
             return Ok(());
+        }
+        if let Some((varying_slot, varying_id)) = resolved.single_varying_lane()
+            && frames.len() <= 256
+        {
+            let mut lane_values = [None; 256];
+            values.fill_values(varying_id, &mut lane_values[..frames.len()])?;
+            let all_valid = lane_values[..frames.len()].iter().all(|v| match v {
+                None => true,
+                Some(ParameterValue::Float(x)) => x.is_finite() && (0.0..=1.0).contains(x),
+                Some(_) => false,
+            });
+            if all_valid {
+                let limit = self.base.coefficients.silence_frames;
+                let coeffs = self.base.coefficients;
+                let mut offset = 0;
+                for chunk in frames.chunks_mut(hex_dsp::HALFBAND_BLOCK_CHUNK) {
+                    let n = chunk.len();
+                    let Some(next_silent) =
+                        Self::chunk_silent_after(chunk, self.silent_frames, limit)
+                    else {
+                        for (i, frame) in chunk.iter_mut().enumerate() {
+                            let idx = offset + i;
+                            if idx == 0 {
+                                if let Some(next) = self.controls.sample_single_varying(
+                                    &BINDINGS,
+                                    &mut resolved,
+                                    varying_slot,
+                                    lane_values[0],
+                                )? {
+                                    self.drive.set_target(f64::from(next.effective().drive));
+                                    self.controls.install(next);
+                                }
+                            } else if self
+                                .controls
+                                .update_initialized_single_varying(
+                                    &BINDINGS,
+                                    &mut resolved,
+                                    varying_slot,
+                                    lane_values[idx],
+                                )?
+                                .is_some()
+                            {
+                                let drive = self.controls.effective_ref().drive;
+                                self.drive.set_target(f64::from(drive));
+                            }
+                            if bypassed {
+                                let mut scratch = *frame;
+                                self.process_frame(&mut scratch);
+                            } else {
+                                self.process_frame(frame);
+                            }
+                        }
+                        offset += n;
+                        continue;
+                    };
+
+                    self.silent_frames = next_silent;
+                    let mut in_buf = [[0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK]; 2];
+                    let mut dry = [[0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK]; 2];
+                    let mut up0 = [[0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK]; 2];
+                    let mut up1 = [[0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK]; 2];
+                    let mut wet = [[0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK]; 2];
+                    let mut wet_mixes = [0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK];
+                    for i in 0..n {
+                        in_buf[0][i] = f64::from(chunk[i][0]);
+                        in_buf[1][i] = f64::from(chunk[i][1]);
+                    }
+                    for (ch, channel) in self.channels.iter_mut().enumerate() {
+                        channel.halfband.upsample_chunk_f64(
+                            &in_buf[ch][..n],
+                            &mut dry[ch][..n],
+                            &mut up0[ch][..n],
+                            &mut up1[ch][..n],
+                            coeffs.halfband,
+                        );
+                    }
+                    for i in 0..n {
+                        let idx = offset + i;
+                        if idx == 0 {
+                            if let Some(next) = self.controls.sample_single_varying(
+                                &BINDINGS,
+                                &mut resolved,
+                                varying_slot,
+                                lane_values[0],
+                            )? {
+                                self.drive.set_target(f64::from(next.effective().drive));
+                                self.controls.install(next);
+                            }
+                        } else if self
+                            .controls
+                            .update_initialized_single_varying(
+                                &BINDINGS,
+                                &mut resolved,
+                                varying_slot,
+                                lane_values[idx],
+                            )?
+                            .is_some()
+                        {
+                            let drive = self.controls.effective_ref().drive;
+                            self.drive.set_target(f64::from(drive));
+                        }
+                        self.advance_drive();
+                        let shape = self.shape;
+                        wet_mixes[i] = shape.wet;
+                        let [left, right] = &mut self.channels;
+                        up0[0][i] = left.shape(up0[0][i], &shape, &coeffs);
+                        up0[1][i] = right.shape(up0[1][i], &shape, &coeffs);
+                        up1[0][i] = left.shape(up1[0][i], &shape, &coeffs);
+                        up1[1][i] = right.shape(up1[1][i], &shape, &coeffs);
+                    }
+                    for (ch, channel) in self.channels.iter_mut().enumerate() {
+                        channel.halfband.downsample_chunk_f64(
+                            &up0[ch][..n],
+                            &up1[ch][..n],
+                            &mut wet[ch][..n],
+                            coeffs.halfband,
+                        );
+                    }
+                    if !bypassed {
+                        for i in 0..n {
+                            let wet_mix = wet_mixes[i];
+                            if wet_mix == 0.0 {
+                                chunk[i][0] = dry[0][i] as f32;
+                                chunk[i][1] = dry[1][i] as f32;
+                            } else {
+                                chunk[i][0] =
+                                    (dry[0][i] + (wet[0][i] - dry[0][i]) * wet_mix) as f32;
+                                chunk[i][1] =
+                                    (dry[1][i] + (wet[1][i] - dry[1][i]) * wet_mix) as f32;
+                            }
+                        }
+                    }
+                    offset += n;
+                }
+                return Ok(());
+            }
         }
         for (offset, frame) in frames.iter_mut().enumerate() {
             if let Some(next) = self
@@ -675,64 +1001,7 @@ impl NativeProcessorRuntime for RattleRuntime {
     }
     crate::parameter_binding::delegate_automated_block_processing!(process_automated);
     fn process_block(&mut self, frames: &mut [StereoFrame], _: &dyn hex_lattice::DeviceResources) {
-        if !self.drive.is_settled() {
-            for frame in frames {
-                self.process_frame(frame);
-            }
-            return;
-        }
-        let shape = self.shape;
-        let wet_mix = shape.wet;
-        let coeffs = self.base.coefficients;
-        for chunk in frames.chunks_mut(hex_dsp::HALFBAND_BLOCK_CHUNK) {
-            let n = chunk.len();
-            if !chunk
-                .iter()
-                .all(|f| f[0].is_finite() && f[1].is_finite() && *f != [0.0; 2])
-            {
-                for frame in chunk {
-                    self.process_frame(frame);
-                }
-                continue;
-            }
-            self.silent_frames = 0;
-            let mut in_buf = [0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK];
-            let mut dry = [0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK];
-            let mut up0 = [0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK];
-            let mut up1 = [0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK];
-            let mut wet = [0.0_f64; hex_dsp::HALFBAND_BLOCK_CHUNK];
-            for (ch, channel) in self.channels.iter_mut().enumerate() {
-                for i in 0..n {
-                    in_buf[i] = f64::from(chunk[i][ch]);
-                }
-                channel.halfband.upsample_chunk_f64(
-                    &in_buf[..n],
-                    &mut dry[..n],
-                    &mut up0[..n],
-                    &mut up1[..n],
-                    coeffs.halfband,
-                );
-                for i in 0..n {
-                    up0[i] = channel.shape(up0[i], &shape, &coeffs);
-                    up1[i] = channel.shape(up1[i], &shape, &coeffs);
-                }
-                channel.halfband.downsample_chunk_f64(
-                    &up0[..n],
-                    &up1[..n],
-                    &mut wet[..n],
-                    coeffs.halfband,
-                );
-                if wet_mix == 0.0 {
-                    for i in 0..n {
-                        chunk[i][ch] = dry[i] as f32;
-                    }
-                } else {
-                    for i in 0..n {
-                        chunk[i][ch] = (dry[i] + (wet[i] - dry[i]) * wet_mix) as f32;
-                    }
-                }
-            }
-        }
+        self.process_block_inner(frames, false);
     }
     /// Bypass passes input through untouched while history keeps advancing,
     /// so re-enabling resumes without a stale oversampler or envelope.
@@ -741,10 +1010,7 @@ impl NativeProcessorRuntime for RattleRuntime {
         frames: &mut [StereoFrame],
         _: &dyn hex_lattice::DeviceResources,
     ) {
-        for frame in frames {
-            let mut scratch = *frame;
-            self.process_frame(&mut scratch);
-        }
+        self.process_block_inner(frames, true);
     }
     fn reset(&mut self) {
         self.controls.reset();

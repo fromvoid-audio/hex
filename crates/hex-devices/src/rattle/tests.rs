@@ -314,3 +314,167 @@ fn pink_noise_poles_scale_with_oversampled_rate_and_preserve_dc_gain() {
         assert!((dc_lo - dc_hi).abs() < 1e-12);
     }
 }
+
+struct SweepValues {
+    ids: Vec<ParameterId>,
+    values: Vec<Option<ParameterValue>>,
+    offset_base: usize,
+}
+
+impl NativeParameterAutomation for SweepValues {
+    fn parameter_ids(&self) -> &[ParameterId] {
+        &self.ids
+    }
+    fn value_at(&self, parameter: ParameterId, offset: usize) -> Option<ParameterValue> {
+        (self.ids.first() == Some(&parameter))
+            .then(|| {
+                self.values
+                    .get(self.offset_base + offset)
+                    .copied()
+                    .flatten()
+            })
+            .flatten()
+    }
+}
+
+#[test]
+fn chunked_bypass_zero_crossings_quiescence_and_varying_automation_match_scalar() {
+    // 1. Active signal with embedded zero frames, followed by silence crossing the
+    //    quiescence ceiling, followed by post-quiescence silence and re-excitation.
+    let mut input = sine(330.0, 0.5, 512);
+    for i in (0..input.len()).step_by(29) {
+        input[i] = [0.0; 2];
+    }
+    input.extend(vec![[0.0; 2]; RATE as usize / 2 + 512]);
+    input.extend(sine(440.0, 0.4, 300));
+
+    let mut scalar_rt = runtime(0.85);
+    let mut scalar_out = input.clone();
+    for frame in &mut scalar_out {
+        scalar_rt.process_block(std::slice::from_mut(frame), &EMPTY_DEVICE_RESOURCES);
+    }
+    let mut block_rt = runtime(0.85);
+    let mut block_out = input.clone();
+    for chunk in block_out.chunks_mut(256) {
+        block_rt.process_block(chunk, &EMPTY_DEVICE_RESOURCES);
+    }
+    assert_eq!(block_out, scalar_out);
+    assert_eq!(block_rt.is_quiescent(), scalar_rt.is_quiescent());
+
+    // 2. Bypassed active + zero-crossing + silent blocks preserve dry input and
+    //    produce bit-exact post-unbypass continuation compared with 1-frame scalar.
+    let mut bypass_input = sine(220.0, 0.6, 400);
+    for i in (0..bypass_input.len()).step_by(37) {
+        bypass_input[i] = [0.0; 2];
+    }
+    let follow = sine(550.0, 0.3, 256);
+
+    let mut scalar_byp = runtime(0.9);
+    let mut scalar_dry = bypass_input.clone();
+    for frame in &mut scalar_dry {
+        scalar_byp.process_bypassed_block(std::slice::from_mut(frame), &EMPTY_DEVICE_RESOURCES);
+    }
+    assert_eq!(scalar_dry, bypass_input);
+    let mut scalar_after = follow.clone();
+    for frame in &mut scalar_after {
+        scalar_byp.process_block(std::slice::from_mut(frame), &EMPTY_DEVICE_RESOURCES);
+    }
+
+    let mut block_byp = runtime(0.9);
+    let mut block_dry = bypass_input.clone();
+    block_byp.process_bypassed_block(&mut block_dry, &EMPTY_DEVICE_RESOURCES);
+    assert_eq!(block_dry, bypass_input);
+    let mut block_after = follow.clone();
+    block_byp.process_block(&mut block_after, &EMPTY_DEVICE_RESOURCES);
+    assert_eq!(block_after, scalar_after);
+
+    // 3. Single-varying-lane DRIVE automation matches 1-frame scalar both active
+    //    and bypassed (including >256-frame fallback and <=256-frame batched path).
+    let ids = vec![parameter::DRIVE];
+    let prepared = RattleDefinition::prepare_owned(&state(0.2), RATE, &ids).unwrap();
+    let total = 320;
+    let sweep_input = sine(261.63, 0.4, total);
+    let sweep_vals: Vec<Option<ParameterValue>> = (0..total)
+        .map(|i| Some(ParameterValue::Float(i as f32 / (total - 1) as f32)))
+        .collect();
+
+    for bypassed in [false, true] {
+        let mut s_rt = prepared.create_runtime();
+        let mut s_buf = sweep_input.clone();
+        for (i, frame) in s_buf.iter_mut().enumerate() {
+            let auto = SweepValues {
+                ids: ids.clone(),
+                values: sweep_vals.clone(),
+                offset_base: i,
+            };
+            if bypassed {
+                s_rt.process_bypassed_block_with_automation(
+                    std::slice::from_mut(frame),
+                    None,
+                    &auto,
+                    &EMPTY_DEVICE_RESOURCES,
+                )
+                .unwrap();
+            } else {
+                s_rt.process_block_with_automation(
+                    std::slice::from_mut(frame),
+                    None,
+                    &auto,
+                    &EMPTY_DEVICE_RESOURCES,
+                )
+                .unwrap();
+            }
+        }
+        let mut s_follow = follow.clone();
+        s_rt.process_block(&mut s_follow, &EMPTY_DEVICE_RESOURCES);
+
+        let mut b_rt = prepared.create_runtime();
+        let mut b_buf = sweep_input.clone();
+        let mut pos = 0;
+        for len in [192, total - 192] {
+            let auto = SweepValues {
+                ids: ids.clone(),
+                values: sweep_vals.clone(),
+                offset_base: pos,
+            };
+            if bypassed {
+                b_rt.process_bypassed_block_with_automation(
+                    &mut b_buf[pos..pos + len],
+                    None,
+                    &auto,
+                    &EMPTY_DEVICE_RESOURCES,
+                )
+                .unwrap();
+            } else {
+                b_rt.process_block_with_automation(
+                    &mut b_buf[pos..pos + len],
+                    None,
+                    &auto,
+                    &EMPTY_DEVICE_RESOURCES,
+                )
+                .unwrap();
+            }
+            pos += len;
+        }
+        assert_eq!(b_buf, s_buf);
+        let mut b_follow = follow.clone();
+        b_rt.process_block(&mut b_follow, &EMPTY_DEVICE_RESOURCES);
+        assert_eq!(b_follow, s_follow);
+    }
+
+    // 4. Invalid automation value is still rejected explicitly.
+    let mut bad_rt = prepared.create_runtime();
+    let mut bad_buf = sine(220.0, 0.2, 64);
+    let mut bad_vals = vec![Some(ParameterValue::Float(0.5)); 64];
+    bad_vals[17] = Some(ParameterValue::Float(1.5));
+    let bad_auto = SweepValues {
+        ids,
+        values: bad_vals,
+        offset_base: 0,
+    };
+    assert!(
+        bad_rt
+            .process_block_with_automation(&mut bad_buf, None, &bad_auto, &EMPTY_DEVICE_RESOURCES)
+            .is_err()
+    );
+}
