@@ -320,11 +320,7 @@ impl EditorView {
                                 routes_ready,
                                 transport_playing,
                             ))
-                            .children([self.focal_header_slot_or_inline(
-                                track_id,
-                                TRACK_COLUMN_WIDTH,
-                                24.0,
-                            )]);
+                            .children([self.focal_header_slot_or_inline(track_id)]);
                         let header = self.device_drop_header(track_id, header, cx);
                         header.child(self.console_column_edge(
                             Some(track_id),
