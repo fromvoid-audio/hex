@@ -652,11 +652,13 @@ impl PreparedNativeMidiProcessor for PreparedMidiRack {
             max_branch_active: self.max_active_occurrences / MIDI_RACK_BRANCH_COUNT,
             max_work_units: self.max_work_units,
             branch_runtimes,
-            active_inputs: [None; MIDI_RACK_MAX_ACTIVE_OCCURRENCES],
-            branch_routed_inputs: [[None; MIDI_RACK_MAX_ACTIVE_OCCURRENCES];
+            active_inputs: [0; MIDI_RACK_MAX_ACTIVE_OCCURRENCES],
+            active_input_len: 0,
+            branch_routed_inputs: [[0; MIDI_RACK_MAX_ACTIVE_OCCURRENCES]; MIDI_RACK_BRANCH_COUNT],
+            branch_routed_len: [0; MIDI_RACK_BRANCH_COUNT],
+            branch_out_map: [[EMPTY_BRANCH_MAP; MIDI_RACK_MAX_BRANCH_ACTIVE_OCCURRENCES];
                 MIDI_RACK_BRANCH_COUNT],
-            branch_out_map: [[None; MIDI_RACK_MAX_BRANCH_ACTIVE_OCCURRENCES];
-                MIDI_RACK_BRANCH_COUNT],
+            branch_out_len: [0; MIDI_RACK_BRANCH_COUNT],
             next_rack_id: GENERATED_OCCURRENCE_ID_BASE,
             branch_in_scratch: [default_event; MIDI_RACK_MAX_INPUT_EVENTS],
             branch_out_scratch: [default_event; MIDI_RACK_MAX_OUTPUT_EVENTS],
@@ -675,6 +677,11 @@ struct BranchOccurrenceMapping {
     rack_id: u64,
 }
 
+const EMPTY_BRANCH_MAP: BranchOccurrenceMapping = BranchOccurrenceMapping {
+    branch_id: 0,
+    rack_id: 0,
+};
+
 struct MidiRackRuntime {
     rack_id: NonZeroU64,
     branch_ids: [NonZeroU64; MIDI_RACK_BRANCH_COUNT],
@@ -685,10 +692,13 @@ struct MidiRackRuntime {
     max_branch_active: usize,
     max_work_units: usize,
     branch_runtimes: [Option<Box<dyn MutableMidiProcessorRuntime>>; MIDI_RACK_BRANCH_COUNT],
-    active_inputs: [Option<u64>; MIDI_RACK_MAX_ACTIVE_OCCURRENCES],
-    branch_routed_inputs: [[Option<u64>; MIDI_RACK_MAX_ACTIVE_OCCURRENCES]; MIDI_RACK_BRANCH_COUNT],
-    branch_out_map: [[Option<BranchOccurrenceMapping>; MIDI_RACK_MAX_BRANCH_ACTIVE_OCCURRENCES];
+    active_inputs: [u64; MIDI_RACK_MAX_ACTIVE_OCCURRENCES],
+    active_input_len: usize,
+    branch_routed_inputs: [[u64; MIDI_RACK_MAX_ACTIVE_OCCURRENCES]; MIDI_RACK_BRANCH_COUNT],
+    branch_routed_len: [usize; MIDI_RACK_BRANCH_COUNT],
+    branch_out_map: [[BranchOccurrenceMapping; MIDI_RACK_MAX_BRANCH_ACTIVE_OCCURRENCES];
         MIDI_RACK_BRANCH_COUNT],
+    branch_out_len: [usize; MIDI_RACK_BRANCH_COUNT],
     next_rack_id: u64,
     branch_in_scratch: [NativeInstrumentEvent; MIDI_RACK_MAX_INPUT_EVENTS],
     branch_out_scratch: [NativeInstrumentEvent; MIDI_RACK_MAX_OUTPUT_EVENTS],
@@ -696,58 +706,57 @@ struct MidiRackRuntime {
 }
 
 impl MidiRackRuntime {
-    fn find_u64(slots: &[Option<u64>], id: u64) -> Option<usize> {
-        slots.iter().position(|slot| *slot == Some(id))
+    fn find_u64(slots: &[u64], id: u64) -> Option<usize> {
+        slots.iter().position(|&slot| slot == id)
     }
 
-    fn find_free_u64(slots: &[Option<u64>]) -> Option<usize> {
-        slots.iter().position(Option::is_none)
+    fn remove_u64(slots: &mut [u64], len: &mut usize, idx: usize) {
+        *len -= 1;
+        slots[idx] = slots[*len];
     }
 
-    fn count_u64(slots: &[Option<u64>]) -> usize {
-        slots.iter().flatten().count()
+    fn find_map(slots: &[BranchOccurrenceMapping], branch_id: u64) -> Option<usize> {
+        slots.iter().position(|m| m.branch_id == branch_id)
     }
 
-    fn find_map(slots: &[Option<BranchOccurrenceMapping>], branch_id: u64) -> Option<usize> {
-        slots
-            .iter()
-            .position(|slot| slot.is_some_and(|m| m.branch_id == branch_id))
+    fn remove_map(
+        slots: &mut [BranchOccurrenceMapping],
+        len: &mut usize,
+        idx: usize,
+    ) -> BranchOccurrenceMapping {
+        let removed = slots[idx];
+        *len -= 1;
+        slots[idx] = slots[*len];
+        removed
     }
 
-    fn find_free_map(slots: &[Option<BranchOccurrenceMapping>]) -> Option<usize> {
-        slots.iter().position(Option::is_none)
-    }
-
-    fn count_map(slots: &[Option<BranchOccurrenceMapping>]) -> usize {
-        slots.iter().flatten().count()
-    }
-
-    /// Build the filtered input batch for branch `b` into `dst` without
-    /// modifying `self`. Returns `(len, next_routed_inputs)`.
-    fn build_branch_input(
+    /// Build the filtered input batch for branch `b` into `dst`, updating
+    /// `routed_in[..*routed_len]` in place.
+    fn build_branch_input_in_place(
         bypassed: bool,
-        routed_in: &[Option<u64>; MIDI_RACK_MAX_ACTIVE_OCCURRENCES],
+        routed_in: &mut [u64; MIDI_RACK_MAX_ACTIVE_OCCURRENCES],
+        routed_len: &mut usize,
         input_cap: usize,
         input: &[NativeInstrumentEvent],
-        dst: &mut [NativeInstrumentEvent; MIDI_RACK_MAX_INPUT_EVENTS],
-    ) -> Result<(usize, [Option<u64>; MIDI_RACK_MAX_ACTIVE_OCCURRENCES]), NativeMidiProcessorError>
-    {
-        let mut next_routed = *routed_in;
+        dst: &mut [NativeInstrumentEvent],
+    ) -> Result<usize, NativeMidiProcessorError> {
         let mut len = 0_usize;
         for &event in input {
             match event {
                 NativeInstrumentEvent::NoteOn { occurrence_id, .. } => {
                     if !bypassed {
-                        let free = Self::find_free_u64(&next_routed[..input_cap])
-                            .ok_or(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded)?;
-                        next_routed[free] = Some(occurrence_id);
+                        if *routed_len >= input_cap {
+                            return Err(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded);
+                        }
+                        routed_in[*routed_len] = occurrence_id;
+                        *routed_len += 1;
                         dst[len] = event;
                         len += 1;
                     }
                 }
                 NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
-                    if let Some(slot) = Self::find_u64(&next_routed[..input_cap], occurrence_id) {
-                        next_routed[slot] = None;
+                    if let Some(slot) = Self::find_u64(&routed_in[..*routed_len], occurrence_id) {
+                        Self::remove_u64(routed_in, routed_len, slot);
                         dst[len] = event;
                         len += 1;
                     }
@@ -755,7 +764,7 @@ impl MidiRackRuntime {
                 NativeInstrumentEvent::NotePressure { occurrence_id, .. }
                 | NativeInstrumentEvent::NotePitchBend { occurrence_id, .. }
                 | NativeInstrumentEvent::NoteTimbre { occurrence_id, .. } => {
-                    if Self::find_u64(&next_routed[..input_cap], occurrence_id.get()).is_some() {
+                    if Self::find_u64(&routed_in[..*routed_len], occurrence_id.get()).is_some() {
                         dst[len] = event;
                         len += 1;
                     }
@@ -770,7 +779,7 @@ impl MidiRackRuntime {
                 }
             }
         }
-        Ok((len, next_routed))
+        Ok(len)
     }
 
     fn sort_merged(events: &mut [NativeInstrumentEvent]) {
@@ -814,27 +823,63 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
         if input.len() > self.max_input_events {
             return Err(NativeMidiProcessorError::InputEventCapacityExceeded);
         }
-        let mut sim_inputs = self.active_inputs;
+
+        let effective_cap = output_capacity.min(self.max_output_events);
+        if input.is_empty() {
+            let mut total_predicted = 0_usize;
+            let mut work_units = 0_usize;
+            for b in 0..MIDI_RACK_BRANCH_COUNT {
+                let Some(runtime) = self.branch_runtimes[b].as_deref() else {
+                    continue;
+                };
+                if runtime.is_quiescent() {
+                    continue;
+                }
+                let remaining_cap = effective_cap.saturating_sub(total_predicted);
+                let predicted = runtime.preflight_block(&[], frame_count, remaining_cap, clock)?;
+                total_predicted = total_predicted
+                    .checked_add(predicted)
+                    .ok_or(NativeMidiProcessorError::OutputEventCapacityExceeded)?;
+                work_units = work_units
+                    .checked_add(predicted)
+                    .ok_or(NativeMidiProcessorError::WorkBudgetExceeded)?;
+                if total_predicted > effective_cap {
+                    return Err(NativeMidiProcessorError::OutputEventCapacityExceeded);
+                }
+                if work_units > self.max_work_units {
+                    return Err(NativeMidiProcessorError::WorkBudgetExceeded);
+                }
+            }
+            return Ok(total_predicted);
+        }
+
         let in_cap = self.max_active_occurrences;
+        let mut sim_inputs = [0_u64; MIDI_RACK_MAX_ACTIVE_OCCURRENCES];
+        let mut sim_input_len = self.active_input_len;
+        if sim_input_len > 0 {
+            sim_inputs[..sim_input_len].copy_from_slice(&self.active_inputs[..sim_input_len]);
+        }
         for &event in input {
             match event {
                 NativeInstrumentEvent::NoteOn { occurrence_id, .. } => {
-                    if Self::find_u64(&sim_inputs[..in_cap], occurrence_id).is_some() {
+                    if Self::find_u64(&sim_inputs[..sim_input_len], occurrence_id).is_some() {
                         return Err(NativeMidiProcessorError::DuplicateOccurrence);
                     }
-                    let free = Self::find_free_u64(&sim_inputs[..in_cap])
-                        .ok_or(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded)?;
-                    sim_inputs[free] = Some(occurrence_id);
+                    if sim_input_len >= in_cap {
+                        return Err(NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded);
+                    }
+                    sim_inputs[sim_input_len] = occurrence_id;
+                    sim_input_len += 1;
                 }
                 NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
-                    let slot = Self::find_u64(&sim_inputs[..in_cap], occurrence_id)
+                    let slot = Self::find_u64(&sim_inputs[..sim_input_len], occurrence_id)
                         .ok_or(NativeMidiProcessorError::OrphanedNoteOff)?;
-                    sim_inputs[slot] = None;
+                    Self::remove_u64(&mut sim_inputs, &mut sim_input_len, slot);
                 }
                 NativeInstrumentEvent::NotePressure { occurrence_id, .. }
                 | NativeInstrumentEvent::NotePitchBend { occurrence_id, .. }
                 | NativeInstrumentEvent::NoteTimbre { occurrence_id, .. } => {
-                    if Self::find_u64(&sim_inputs[..in_cap], occurrence_id.get()).is_none() {
+                    if Self::find_u64(&sim_inputs[..sim_input_len], occurrence_id.get()).is_none() {
                         return Err(NativeMidiProcessorError::InvalidInputEventBatch);
                     }
                 }
@@ -844,22 +889,35 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
             }
         }
 
-        let effective_cap = output_capacity.min(self.max_output_events);
         let mut total_predicted = 0_usize;
         let mut work_units = input.len();
         let default_event = NativeInstrumentEvent::NoteOff {
             frame_offset: 0,
             occurrence_id: 1,
         };
-        let mut branch_in = [default_event; MIDI_RACK_MAX_INPUT_EVENTS];
+        const SMALL_BRANCH_BATCH: usize = 16;
+        let mut small_branch_in = [default_event; SMALL_BRANCH_BATCH];
+        let mut large_branch_in_storage = None;
+        let branch_in: &mut [NativeInstrumentEvent] = if input.len() <= SMALL_BRANCH_BATCH {
+            &mut small_branch_in[..input.len()]
+        } else {
+            large_branch_in_storage.insert([default_event; MIDI_RACK_MAX_INPUT_EVENTS])
+        };
+        let mut sim_routed = [0_u64; MIDI_RACK_MAX_ACTIVE_OCCURRENCES];
 
         for b in 0..MIDI_RACK_BRANCH_COUNT {
-            let (b_len, _) = Self::build_branch_input(
+            let mut sim_routed_len = self.branch_routed_len[b];
+            if sim_routed_len > 0 {
+                sim_routed[..sim_routed_len]
+                    .copy_from_slice(&self.branch_routed_inputs[b][..sim_routed_len]);
+            }
+            let b_len = Self::build_branch_input_in_place(
                 self.branch_bypassed[b],
-                &self.branch_routed_inputs[b],
+                &mut sim_routed,
+                &mut sim_routed_len,
                 self.max_branch_active,
                 input,
-                &mut branch_in,
+                branch_in,
             )?;
             let remaining_cap = effective_cap.saturating_sub(total_predicted);
             let predicted = if let Some(runtime) = self.branch_runtimes[b].as_deref() {
@@ -873,27 +931,34 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
                 } else {
                     0
                 }
+            } else if b_len == 0 {
+                0
             } else {
                 // Dry pass-through branch emits exactly its filtered input events;
                 // verify active downstream occurrence count stays within per-branch cap.
-                let mut sim_map = self.branch_out_map[b];
+                let mut sim_map = [EMPTY_BRANCH_MAP; MIDI_RACK_MAX_BRANCH_ACTIVE_OCCURRENCES];
+                let mut sim_map_len = self.branch_out_len[b];
+                if sim_map_len > 0 {
+                    sim_map[..sim_map_len].copy_from_slice(&self.branch_out_map[b][..sim_map_len]);
+                }
                 for &ev in &branch_in[..b_len] {
                     match ev {
                         NativeInstrumentEvent::NoteOn { occurrence_id, .. } => {
-                            let free = Self::find_free_map(&sim_map[..self.max_branch_active])
-                                .ok_or(
+                            if sim_map_len >= self.max_branch_active {
+                                return Err(
                                     NativeMidiProcessorError::ActiveOccurrenceCapacityExceeded,
-                                )?;
-                            sim_map[free] = Some(BranchOccurrenceMapping {
+                                );
+                            }
+                            sim_map[sim_map_len] = BranchOccurrenceMapping {
                                 branch_id: occurrence_id,
                                 rack_id: 1,
-                            });
+                            };
+                            sim_map_len += 1;
                         }
                         NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
-                            let slot =
-                                Self::find_map(&sim_map[..self.max_branch_active], occurrence_id)
-                                    .ok_or(NativeMidiProcessorError::OrphanedNoteOff)?;
-                            sim_map[slot] = None;
+                            let slot = Self::find_map(&sim_map[..sim_map_len], occurrence_id)
+                                .ok_or(NativeMidiProcessorError::OrphanedNoteOff)?;
+                            let _ = Self::remove_map(&mut sim_map, &mut sim_map_len, slot);
                         }
                         _ => {}
                     }
@@ -925,21 +990,30 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
         clock: Option<&dyn NativeInstrumentClock>,
     ) {
         let in_cap = self.max_active_occurrences;
-        let _ = output.charge_work(input.len());
-        for &event in input {
-            match event {
-                NativeInstrumentEvent::NoteOn { occurrence_id, .. } => {
-                    if let Some(free) = Self::find_free_u64(&self.active_inputs[..in_cap]) {
-                        self.active_inputs[free] = Some(occurrence_id);
+        if !input.is_empty() {
+            let _ = output.charge_work(input.len());
+            for &event in input {
+                match event {
+                    NativeInstrumentEvent::NoteOn { occurrence_id, .. } => {
+                        if self.active_input_len < in_cap {
+                            self.active_inputs[self.active_input_len] = occurrence_id;
+                            self.active_input_len += 1;
+                        }
                     }
-                }
-                NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
-                    if let Some(slot) = Self::find_u64(&self.active_inputs[..in_cap], occurrence_id)
-                    {
-                        self.active_inputs[slot] = None;
+                    NativeInstrumentEvent::NoteOff { occurrence_id, .. } => {
+                        if let Some(slot) = Self::find_u64(
+                            &self.active_inputs[..self.active_input_len],
+                            occurrence_id,
+                        ) {
+                            Self::remove_u64(
+                                &mut self.active_inputs,
+                                &mut self.active_input_len,
+                                slot,
+                            );
+                        }
                     }
+                    _ => {}
                 }
-                _ => {}
             }
         }
 
@@ -947,17 +1021,24 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
         let mut merged_len = 0_usize;
 
         for b in 0..MIDI_RACK_BRANCH_COUNT {
-            let Ok((b_len, next_routed)) = Self::build_branch_input(
-                self.branch_bypassed[b],
-                &self.branch_routed_inputs[b],
-                self.max_branch_active,
-                input,
-                &mut self.branch_in_scratch,
-            ) else {
-                return;
+            let b_len = if input.is_empty() {
+                0
+            } else {
+                let Ok(len) = Self::build_branch_input_in_place(
+                    self.branch_bypassed[b],
+                    &mut self.branch_routed_inputs[b],
+                    &mut self.branch_routed_len[b],
+                    self.max_branch_active,
+                    input,
+                    &mut self.branch_in_scratch,
+                ) else {
+                    return;
+                };
+                if len > 0 {
+                    let _ = output.charge_work(len);
+                }
+                len
             };
-            self.branch_routed_inputs[b] = next_routed;
-            let _ = output.charge_work(b_len);
 
             let remaining = out_cap.saturating_sub(merged_len);
             let b_out_len = if let Some(runtime) = self.branch_runtimes[b].as_deref_mut() {
@@ -977,11 +1058,17 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
                 } else {
                     0
                 }
+            } else if b_len == 0 {
+                0
             } else {
                 let n = b_len.min(remaining);
                 self.branch_out_scratch[..n].copy_from_slice(&self.branch_in_scratch[..n]);
                 n
             };
+
+            if b_out_len == 0 {
+                continue;
+            }
 
             // Translate branch-local occurrence IDs into disjoint rack-owned IDs.
             let b_cap = self.max_branch_active;
@@ -994,14 +1081,16 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
                         pitch,
                         velocity,
                     } => {
-                        if let Some(free) = Self::find_free_map(&self.branch_out_map[b][..b_cap]) {
+                        if self.branch_out_len[b] < b_cap {
                             let rack_id = self.next_rack_id;
                             self.next_rack_id =
                                 rack_id.wrapping_add(1).max(GENERATED_OCCURRENCE_ID_BASE);
-                            self.branch_out_map[b][free] = Some(BranchOccurrenceMapping {
-                                branch_id: occurrence_id,
-                                rack_id,
-                            });
+                            self.branch_out_map[b][self.branch_out_len[b]] =
+                                BranchOccurrenceMapping {
+                                    branch_id: occurrence_id,
+                                    rack_id,
+                                };
+                            self.branch_out_len[b] += 1;
                             Some(NativeInstrumentEvent::NoteOn {
                                 frame_offset,
                                 occurrence_id: rack_id,
@@ -1015,48 +1104,63 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
                     NativeInstrumentEvent::NoteOff {
                         frame_offset,
                         occurrence_id,
-                    } => Self::find_map(&self.branch_out_map[b][..b_cap], occurrence_id)
-                        .and_then(|slot| self.branch_out_map[b][slot].take())
-                        .map(|m| NativeInstrumentEvent::NoteOff {
+                    } => Self::find_map(
+                        &self.branch_out_map[b][..self.branch_out_len[b]],
+                        occurrence_id,
+                    )
+                    .map(|slot| {
+                        let m = Self::remove_map(
+                            &mut self.branch_out_map[b],
+                            &mut self.branch_out_len[b],
+                            slot,
+                        );
+                        NativeInstrumentEvent::NoteOff {
                             frame_offset,
                             occurrence_id: m.rack_id,
-                        }),
+                        }
+                    }),
                     NativeInstrumentEvent::NotePressure {
                         frame_offset,
                         occurrence_id,
                         value,
-                    } => Self::find_map(&self.branch_out_map[b][..b_cap], occurrence_id.get())
-                        .and_then(|slot| self.branch_out_map[b][slot])
-                        .and_then(|m| NonZeroU64::new(m.rack_id))
-                        .map(|rack_id| NativeInstrumentEvent::NotePressure {
-                            frame_offset,
-                            occurrence_id: rack_id,
-                            value,
-                        }),
+                    } => Self::find_map(
+                        &self.branch_out_map[b][..self.branch_out_len[b]],
+                        occurrence_id.get(),
+                    )
+                    .and_then(|slot| NonZeroU64::new(self.branch_out_map[b][slot].rack_id))
+                    .map(|rack_id| NativeInstrumentEvent::NotePressure {
+                        frame_offset,
+                        occurrence_id: rack_id,
+                        value,
+                    }),
                     NativeInstrumentEvent::NotePitchBend {
                         frame_offset,
                         occurrence_id,
                         cents,
-                    } => Self::find_map(&self.branch_out_map[b][..b_cap], occurrence_id.get())
-                        .and_then(|slot| self.branch_out_map[b][slot])
-                        .and_then(|m| NonZeroU64::new(m.rack_id))
-                        .map(|rack_id| NativeInstrumentEvent::NotePitchBend {
-                            frame_offset,
-                            occurrence_id: rack_id,
-                            cents,
-                        }),
+                    } => Self::find_map(
+                        &self.branch_out_map[b][..self.branch_out_len[b]],
+                        occurrence_id.get(),
+                    )
+                    .and_then(|slot| NonZeroU64::new(self.branch_out_map[b][slot].rack_id))
+                    .map(|rack_id| NativeInstrumentEvent::NotePitchBend {
+                        frame_offset,
+                        occurrence_id: rack_id,
+                        cents,
+                    }),
                     NativeInstrumentEvent::NoteTimbre {
                         frame_offset,
                         occurrence_id,
                         value,
-                    } => Self::find_map(&self.branch_out_map[b][..b_cap], occurrence_id.get())
-                        .and_then(|slot| self.branch_out_map[b][slot])
-                        .and_then(|m| NonZeroU64::new(m.rack_id))
-                        .map(|rack_id| NativeInstrumentEvent::NoteTimbre {
-                            frame_offset,
-                            occurrence_id: rack_id,
-                            value,
-                        }),
+                    } => Self::find_map(
+                        &self.branch_out_map[b][..self.branch_out_len[b]],
+                        occurrence_id.get(),
+                    )
+                    .and_then(|slot| NonZeroU64::new(self.branch_out_map[b][slot].rack_id))
+                    .map(|rack_id| NativeInstrumentEvent::NoteTimbre {
+                        frame_offset,
+                        occurrence_id: rack_id,
+                        value,
+                    }),
                     other => Some(other),
                 };
                 if let Some(ev) = translated
@@ -1068,6 +1172,9 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
             }
         }
 
+        if merged_len == 0 {
+            return;
+        }
         Self::sort_merged(&mut self.merged_scratch[..merged_len]);
         let _ = output.charge_work(merged_len);
         for idx in 0..merged_len {
@@ -1084,9 +1191,7 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
         if frame_count == 0 || frame_offset >= frame_count {
             return Err(NativeMidiProcessorError::InvalidInputEventBatch);
         }
-        let active: usize = (0..MIDI_RACK_BRANCH_COUNT)
-            .map(|b| Self::count_map(&self.branch_out_map[b][..self.max_branch_active]))
-            .sum();
+        let active: usize = self.branch_out_len.iter().sum();
         if active > output_capacity || active > self.max_output_events {
             return Err(NativeMidiProcessorError::OutputEventCapacityExceeded);
         }
@@ -1104,20 +1209,19 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
         let mut ids = [0_u64; MIDI_RACK_MAX_ACTIVE_OCCURRENCES];
         let mut len = 0_usize;
         for b in 0..MIDI_RACK_BRANCH_COUNT {
-            for slot in &mut self.branch_out_map[b][..self.max_branch_active] {
-                if let Some(m) = slot.take()
-                    && len < ids.len()
-                {
-                    ids[len] = m.rack_id;
+            for idx in 0..self.branch_out_len[b] {
+                if len < ids.len() {
+                    ids[len] = self.branch_out_map[b][idx].rack_id;
                     len += 1;
                 }
             }
-            self.branch_routed_inputs[b].fill(None);
+            self.branch_out_len[b] = 0;
+            self.branch_routed_len[b] = 0;
             if let Some(runtime) = self.branch_runtimes[b].as_deref_mut() {
                 runtime.reset();
             }
         }
-        self.active_inputs.fill(None);
+        self.active_input_len = 0;
         ids[..len].sort_unstable();
         for &occurrence_id in &ids[..len] {
             let _ = output.charge_work(1);
@@ -1129,11 +1233,8 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
     }
 
     fn active_occurrence_count(&self) -> usize {
-        let downstream: usize = (0..MIDI_RACK_BRANCH_COUNT)
-            .map(|b| Self::count_map(&self.branch_out_map[b][..self.max_branch_active]))
-            .sum();
-        let inputs = Self::count_u64(&self.active_inputs[..self.max_active_occurrences]);
-        downstream.max(inputs)
+        let downstream: usize = self.branch_out_len.iter().sum();
+        downstream.max(self.active_input_len)
     }
 
     fn is_quiescent(&self) -> bool {
@@ -1146,10 +1247,10 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
     }
 
     fn reset(&mut self) {
-        self.active_inputs.fill(None);
+        self.active_input_len = 0;
         for b in 0..MIDI_RACK_BRANCH_COUNT {
-            self.branch_routed_inputs[b].fill(None);
-            self.branch_out_map[b].fill(None);
+            self.branch_routed_len[b] = 0;
+            self.branch_out_len[b] = 0;
             if let Some(runtime) = self.branch_runtimes[b].as_deref_mut() {
                 runtime.reset();
             }
@@ -1185,11 +1286,24 @@ impl MutableMidiProcessorRuntime for MidiRackRuntime {
         let Some(other) = previous.as_any().downcast_ref::<Self>() else {
             return;
         };
-        self.active_inputs = other.active_inputs;
-        self.branch_routed_inputs = other.branch_routed_inputs;
-        self.branch_out_map = other.branch_out_map;
+        let in_len = other.active_input_len;
+        if in_len > 0 {
+            self.active_inputs[..in_len].copy_from_slice(&other.active_inputs[..in_len]);
+        }
+        self.active_input_len = in_len;
         self.next_rack_id = other.next_rack_id;
         for b in 0..MIDI_RACK_BRANCH_COUNT {
+            let r_len = other.branch_routed_len[b];
+            if r_len > 0 {
+                self.branch_routed_inputs[b][..r_len]
+                    .copy_from_slice(&other.branch_routed_inputs[b][..r_len]);
+            }
+            self.branch_routed_len[b] = r_len;
+            let o_len = other.branch_out_len[b];
+            if o_len > 0 {
+                self.branch_out_map[b][..o_len].copy_from_slice(&other.branch_out_map[b][..o_len]);
+            }
+            self.branch_out_len[b] = o_len;
             if let (Some(dst), Some(src)) = (
                 self.branch_runtimes[b].as_deref_mut(),
                 other.branch_runtimes[b].as_deref(),
