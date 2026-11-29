@@ -5,10 +5,23 @@ use hex_devices::filter::{DEFINITION, parameter};
 use hex_lattice::{
     DevicePreparationContext, EMPTY_DEVICE_RESOURCES, NativeDeviceDefinition,
     NativeParameterAutomation, OwnedProcessorRuntime, PreparedProcessorFactory,
-    ProcessorChainOwner, ProcessorInstanceIdentity, TuningTable,
+    ProcessorChainOwner, ProcessorInstanceIdentity, StereoFrame, TuningTable,
 };
 use hex_lattice_contract::{NativeDeviceMetadata, ParameterId, ParameterValue};
 use std::{hint::black_box, time::Instant};
+
+fn fnv1a_frames(frames: &[StereoFrame]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for frame in frames {
+        for sample in frame {
+            for byte in sample.to_bits().to_le_bytes() {
+                hash ^= u64::from(byte);
+                hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+            }
+        }
+    }
+    hash
+}
 
 struct ConstantAutomation {
     ids: [ParameterId; 1],
@@ -73,8 +86,15 @@ fn bench_steady(
     source: &[[f32; 2]],
     warmup: usize,
     iters: usize,
-) -> Result<f64, Box<dyn std::error::Error>> {
+) -> Result<(f64, u64), Box<dyn std::error::Error>> {
     let mut output = source.to_vec();
+    for _ in 0..8 {
+        output.copy_from_slice(source);
+        runtime.begin_block();
+        runtime.process_block(&mut output, &EMPTY_DEVICE_RESOURCES);
+        runtime.commit_block();
+    }
+    let hash = fnv1a_frames(&output);
     for _ in 0..warmup {
         output.copy_from_slice(source);
         runtime.begin_block();
@@ -93,7 +113,7 @@ fn bench_steady(
     if !output.iter().flatten().all(|v| v.is_finite()) {
         return Err("non-finite steady output".into());
     }
-    Ok(ns_per_block)
+    Ok((ns_per_block, hash))
 }
 
 fn bench_automated(
@@ -102,8 +122,20 @@ fn bench_automated(
     values: &dyn NativeParameterAutomation,
     warmup: usize,
     iters: usize,
-) -> Result<f64, Box<dyn std::error::Error>> {
+) -> Result<(f64, u64), Box<dyn std::error::Error>> {
     let mut output = source.to_vec();
+    for _ in 0..8 {
+        output.copy_from_slice(source);
+        runtime.begin_block();
+        runtime.process_block_with_automation(
+            &mut output,
+            None,
+            values,
+            &EMPTY_DEVICE_RESOURCES,
+        )?;
+        runtime.commit_block();
+    }
+    let hash = fnv1a_frames(&output);
     for _ in 0..warmup {
         output.copy_from_slice(source);
         runtime.begin_block();
@@ -132,7 +164,7 @@ fn bench_automated(
     if !output.iter().flatten().all(|v| v.is_finite()) {
         return Err("non-finite automated output".into());
     }
-    Ok(ns_per_block)
+    Ok((ns_per_block, hash))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -187,17 +219,51 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         block_len: block,
     };
 
-    let svf_ns = bench_steady(rt_svf.as_mut(), &source, 1_000, 10_000)?;
-    let svf_env_ns = bench_steady(rt_svf_env.as_mut(), &source, 1_000, 10_000)?;
-    let notch_lp_ns = bench_steady(rt_notch_lp.as_mut(), &source, 1_000, 10_000)?;
-    let comb_ns = bench_steady(rt_comb.as_mut(), &source, 1_000, 10_000)?;
-    let vowel_ns = bench_steady(rt_vowel.as_mut(), &source, 500, 5_000)?;
-    let vowel_env_ns = bench_steady(rt_vowel_env.as_mut(), &source, 500, 5_000)?;
-    let auto_const_ns = bench_automated(rt_auto.as_mut(), &source, &auto_const, 1_000, 10_000)?;
-    let auto_vary_ns = bench_automated(rt_auto.as_mut(), &source, &auto_ramp, 500, 5_000)?;
+    let (svf_ns, svf_h) = bench_steady(rt_svf.as_mut(), &source, 1_000, 10_000)?;
+    let (svf_env_ns, svf_env_h) = bench_steady(rt_svf_env.as_mut(), &source, 1_000, 10_000)?;
+    let (notch_lp_ns, notch_lp_h) = bench_steady(rt_notch_lp.as_mut(), &source, 1_000, 10_000)?;
+    let (comb_ns, comb_h) = bench_steady(rt_comb.as_mut(), &source, 1_000, 10_000)?;
+    let (vowel_ns, vowel_h) = bench_steady(rt_vowel.as_mut(), &source, 500, 5_000)?;
+    let (vowel_env_ns, vowel_env_h) = bench_steady(rt_vowel_env.as_mut(), &source, 500, 5_000)?;
+    let (auto_const_ns, auto_const_h) =
+        bench_automated(rt_auto.as_mut(), &source, &auto_const, 1_000, 10_000)?;
+    let (auto_vary_ns, auto_vary_h) =
+        bench_automated(rt_auto.as_mut(), &source, &auto_ramp, 500, 5_000)?;
+
+    let silent = vec![[0.0_f32; 2]; block];
+    let mut rt_silent = build_owned(8, &svf_state, &ctx, &[])?;
+    let (silent_ns, silent_h) = bench_steady(rt_silent.as_mut(), &silent, 1_000, 10_000)?;
+    let mut rt_byp_silent = build_owned(9, &svf_state, &ctx, &[])?;
+    let mut buf = silent.clone();
+    for _ in 0..1_000 {
+        buf.copy_from_slice(&silent);
+        rt_byp_silent.begin_block();
+        rt_byp_silent.process_bypassed_block_with_clock(
+            black_box(&mut buf),
+            None,
+            &EMPTY_DEVICE_RESOURCES,
+        );
+        rt_byp_silent.commit_block();
+    }
+    let start = Instant::now();
+    for _ in 0..10_000 {
+        buf.copy_from_slice(&silent);
+        rt_byp_silent.begin_block();
+        rt_byp_silent.process_bypassed_block_with_clock(
+            black_box(&mut buf),
+            None,
+            &EMPTY_DEVICE_RESOURCES,
+        );
+        rt_byp_silent.commit_block();
+        black_box(&buf);
+    }
+    let byp_silent_ns = start.elapsed().as_nanos() as f64 / 10_000.0;
 
     println!(
-        "filter rate={rate} block={block} svf={svf_ns:.1}ns svf_env={svf_env_ns:.1}ns notch_lp={notch_lp_ns:.1}ns comb={comb_ns:.1}ns vowel={vowel_ns:.1}ns vowel_env={vowel_env_ns:.1}ns auto_const={auto_const_ns:.1}ns auto_vary={auto_vary_ns:.1}ns"
+        "filter rate={rate} block={block} svf={svf_ns:.1}ns svf_env={svf_env_ns:.1}ns notch_lp={notch_lp_ns:.1}ns comb={comb_ns:.1}ns vowel={vowel_ns:.1}ns vowel_env={vowel_env_ns:.1}ns auto_const={auto_const_ns:.1}ns auto_vary={auto_vary_ns:.1}ns silent={silent_ns:.1}ns byp_silent={byp_silent_ns:.1}ns"
+    );
+    println!(
+        "hashes svf=0x{svf_h:016x} svf_env=0x{svf_env_h:016x} notch_lp=0x{notch_lp_h:016x} comb=0x{comb_h:016x} vowel=0x{vowel_h:016x} vowel_env=0x{vowel_env_h:016x} auto_const=0x{auto_const_h:016x} auto_vary=0x{auto_vary_h:016x} silent=0x{silent_h:016x}"
     );
     Ok(())
 }

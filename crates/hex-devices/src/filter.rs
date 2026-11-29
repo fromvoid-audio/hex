@@ -1407,4 +1407,125 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn quiescent_silent_block_fast_path_preserves_lfo_and_sh_state_bit_for_bit() {
+        struct FixedClock(u32);
+        impl hex_lattice::NativeInstrumentClock for FixedClock {
+            fn beat_at_offset(&self, _offset: usize) -> Option<u64> {
+                None
+            }
+            fn tempo_micro_bpm_at_offset(&self, _offset: usize) -> Option<u32> {
+                Some(self.0)
+            }
+            fn constant_tempo_micro_bpm(&self, _start: usize, _len: usize) -> Option<u32> {
+                Some(self.0)
+            }
+        }
+
+        let base = DEFINITION.default_state().unwrap();
+        // Cover S&H Phase (offset 0), S&H Phase (offset 90 deg), Spin mode, and beat-synced LFO.
+        let sh_phase0 = patch(
+            &patch(
+                &patch(&base, LFO_AMOUNT, ParameterValue::Float(1.0)),
+                LFO_RATE,
+                ParameterValue::Float(25.0),
+            ),
+            LFO_SHAPE,
+            ParameterValue::Choice(5),
+        );
+        let sh_phase90 = patch(&sh_phase0, LFO_PHASE, ParameterValue::Float(90.0));
+        let sh_spin = patch(
+            &patch(&sh_phase0, LFO_STEREO_MODE, ParameterValue::Choice(1)),
+            LFO_SPIN,
+            ParameterValue::Float(35.0),
+        );
+        let sh_sync = patch(&sh_phase0, LFO_SYNC, ParameterValue::Choice(1));
+
+        let clock = FixedClock(140_000_000);
+        let silent = vec![[0.0_f32; 2]; 2_048];
+        let probe: Vec<[f32; 2]> = (0..256)
+            .map(|i| {
+                [
+                    (i as f32 * 0.13).sin() * 0.4,
+                    (i as f32 * 0.19).cos() * 0.35,
+                ]
+            })
+            .collect();
+
+        for (label, state) in [
+            ("sh_phase0", &sh_phase0),
+            ("sh_phase90", &sh_phase90),
+            ("sh_spin", &sh_spin),
+            ("sh_sync", &sh_sync),
+        ] {
+            let prep = FilterDefinition::prepare_owned(state, 48_000, &[]).unwrap();
+            for bypassed in [false, true] {
+                let mut rt_block = prep.create_runtime();
+                let mut rt_scalar = prep.create_runtime();
+
+                let mut s_sil = silent.clone();
+                for f in &mut s_sil {
+                    if bypassed {
+                        rt_scalar.process_bypassed_block_with_clock(
+                            std::slice::from_mut(f),
+                            Some(&clock),
+                            &EMPTY_DEVICE_RESOURCES,
+                        );
+                    } else {
+                        rt_scalar.process_block_with_clock(
+                            std::slice::from_mut(f),
+                            Some(&clock),
+                            &EMPTY_DEVICE_RESOURCES,
+                        );
+                    }
+                }
+                let mut b_sil = silent.clone();
+                for chunk in b_sil.chunks_mut(256) {
+                    if bypassed {
+                        rt_block.process_bypassed_block_with_clock(
+                            chunk,
+                            Some(&clock),
+                            &EMPTY_DEVICE_RESOURCES,
+                        );
+                    } else {
+                        rt_block.process_block_with_clock(
+                            chunk,
+                            Some(&clock),
+                            &EMPTY_DEVICE_RESOURCES,
+                        );
+                    }
+                }
+                assert_eq!(b_sil, s_sil, "{label} bypassed={bypassed}: silent mismatch");
+                assert!(rt_block.is_quiescent());
+
+                // Verify post-silence audio matches 0-ULP bit-for-bit (proving exact LFO & S&H state).
+                let mut s_out = probe.clone();
+                for f in &mut s_out {
+                    rt_scalar.process_block_with_clock(
+                        std::slice::from_mut(f),
+                        Some(&clock),
+                        &EMPTY_DEVICE_RESOURCES,
+                    );
+                }
+                let mut b_out = probe.clone();
+                rt_block.process_block_with_clock(
+                    &mut b_out,
+                    Some(&clock),
+                    &EMPTY_DEVICE_RESOURCES,
+                );
+                assert_eq!(
+                    b_out
+                        .iter()
+                        .map(|f| f.map(f32::to_bits))
+                        .collect::<Vec<_>>(),
+                    s_out
+                        .iter()
+                        .map(|f| f.map(f32::to_bits))
+                        .collect::<Vec<_>>(),
+                    "{label} bypassed={bypassed}: post-silence LFO/S&H state diverged"
+                );
+            }
+        }
+    }
 }
