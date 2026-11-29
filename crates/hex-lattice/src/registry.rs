@@ -9,6 +9,33 @@ use hex_lattice_contract::{
     NativeDeviceState,
 };
 
+/// Registry-validated canonical instance state bound to the registry borrow
+/// that validated it. Carries no PCM or resource ownership; callers still pass
+/// the exact [`DevicePreparationContext`] when preparing the runtime device.
+pub struct PreparedInstanceState<'a> {
+    identity: ProcessorInstanceIdentity,
+    state: NativeDeviceState,
+    definition: &'a dyn NativeDeviceDefinition,
+}
+
+impl<'a> PreparedInstanceState<'a> {
+    pub fn identity(&self) -> ProcessorInstanceIdentity {
+        self.identity
+    }
+
+    pub fn state(&self) -> &NativeDeviceState {
+        &self.state
+    }
+
+    pub fn into_state(self) -> NativeDeviceState {
+        self.state
+    }
+
+    pub fn definition(&self) -> &'a dyn NativeDeviceDefinition {
+        self.definition
+    }
+}
+
 /// Borrowed immutable device registry. Duplicate type IDs are rejected at
 /// construction so resolution remains a bounded linear scan over built-ins.
 #[derive(Clone, Copy)]
@@ -104,17 +131,36 @@ impl<'a> NativeDeviceRegistry<'a> {
         state: &NativeDeviceState,
         context: &DevicePreparationContext<'_>,
     ) -> Result<NativeDeviceState, DeviceContractError> {
+        Ok(self
+            .prepare_instance_state_for_runtime(identity, state, context)?
+            .state)
+    }
+
+    /// Validate instance-bound runtime state once and return a sealed token
+    /// that can be passed directly to [`Self::prepare_runtime_from_prepared`]
+    /// without repeating state migration, re-encoding, or descriptor checks.
+    pub fn prepare_instance_state_for_runtime(
+        &self,
+        identity: ProcessorInstanceIdentity,
+        state: &NativeDeviceState,
+        context: &DevicePreparationContext<'_>,
+    ) -> Result<PreparedInstanceState<'a>, DeviceContractError> {
         state.require_asset_free_processing()?;
         context.validate_for(state)?;
         let definition = self
             .definition(state.type_id())
             .ok_or(DeviceContractError::WrongDeviceType)?;
-        self.validate_current(
+        let state = self.validate_current(
             definition,
             definition
                 .prepare_instance_state(identity, state, context)?
                 .with_host_metadata_from(state)?,
-        )
+        )?;
+        Ok(PreparedInstanceState {
+            identity,
+            state,
+            definition,
+        })
     }
     pub fn patch_parameters(
         &self,
@@ -282,6 +328,75 @@ impl<'a> NativeDeviceRegistry<'a> {
         }
         let result = definition
             .prepare_automated_runtime_instance(identity, &current, context, parameters)?;
+        if !result.matrix.is_identity()
+            || result.processor.as_ref().is_none_or(|factory| {
+                parameters
+                    .iter()
+                    .any(|id| !factory.supports_parameter_automation(*id))
+            })
+        {
+            return Err(DeviceContractError::UnsupportedProcessingClass);
+        }
+        Ok(result)
+    }
+
+    /// Prepare a runtime device directly from a registry-validated
+    /// [`PreparedInstanceState`], avoiding duplicate state migration,
+    /// re-encoding, and descriptor validation.
+    pub fn prepare_runtime_from_prepared(
+        &self,
+        prepared: &PreparedInstanceState<'a>,
+        context: &DevicePreparationContext<'_>,
+        parameters: &[hex_lattice_contract::ParameterId],
+    ) -> Result<PreparedRuntimeDevice, DeviceContractError> {
+        let registered = self
+            .definition(prepared.state.type_id())
+            .ok_or(DeviceContractError::WrongDeviceType)?;
+        if !std::ptr::eq(
+            registered as *const dyn NativeDeviceDefinition as *const (),
+            prepared.definition as *const dyn NativeDeviceDefinition as *const (),
+        ) {
+            return Err(DeviceContractError::WrongDeviceType);
+        }
+        context.validate_for(&prepared.state)?;
+        let definition = prepared.definition;
+        let current = &prepared.state;
+        if parameters.is_empty() {
+            return Ok(PreparedRuntimeDevice {
+                matrix: definition.prepare_effect_matrix(current)?,
+                processor: definition.prepare_instance_runtime_factory(
+                    prepared.identity,
+                    current,
+                    context,
+                )?,
+            });
+        }
+        if parameters.len() > parameter_automation::MAX_AUTOMATION_LANES
+            || parameters.windows(2).any(|pair| pair[0] >= pair[1])
+        {
+            return Err(DeviceContractError::InvalidDescriptor);
+        }
+        for &parameter in parameters {
+            parameter.validate()?;
+            if !definition.supports_parameter_automation(current, parameter)?
+                || !hex_lattice_contract::validated_parameter_semantics(
+                    definition, current, parameter,
+                )?
+                .is_some_and(|semantics| {
+                    semantics.access == hex_lattice_contract::ParameterAccess::ReadWrite
+                        && semantics.automation
+                            == hex_lattice_contract::ParameterAutomation::DeviceArrangementEnvelope
+                })
+            {
+                return Err(DeviceContractError::UnsupportedProcessingClass);
+            }
+        }
+        let result = definition.prepare_automated_runtime_instance(
+            prepared.identity,
+            current,
+            context,
+            parameters,
+        )?;
         if !result.matrix.is_identity()
             || result.processor.as_ref().is_none_or(|factory| {
                 parameters
@@ -461,5 +576,129 @@ mod tests {
             registry.migrate_state(&NativeDeviceState::new(tid, 1, vec![3]).unwrap()),
             Err(DeviceContractError::MalformedState)
         );
+    }
+
+    #[test]
+    fn prepared_instance_state_prepares_once_and_refuses_foreign_registry_or_bad_params() {
+        use hex_lattice_contract::{
+            NativeDeviceMetadata, ParameterDescriptor, ParameterId, ParameterKind,
+            ParameterPresentation, ParameterValue,
+        };
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        const DESCRIPTORS: &[ParameterDescriptor] = &[ParameterDescriptor {
+            id: ParameterId::from_static(1),
+            label: "gain",
+            kind: ParameterKind::Float {
+                min: 0.0,
+                max: 1.0,
+                unit: None,
+            },
+            default: ParameterValue::Float(0.5),
+            presentation: ParameterPresentation::Linear,
+        }];
+        struct CountingDevice(AtomicUsize);
+        impl NativeDeviceMetadata for CountingDevice {
+            fn type_id(&self) -> DeviceTypeId {
+                DeviceTypeId::from_static("hex.test.counting-prepare-once")
+            }
+            fn state_version(&self) -> u32 {
+                1
+            }
+            fn descriptors(&self) -> &'static [ParameterDescriptor] {
+                DESCRIPTORS
+            }
+            fn static_descriptors_for_state(
+                &self,
+                _: &NativeDeviceState,
+            ) -> Result<Option<&'static [ParameterDescriptor]>, DeviceContractError> {
+                Ok(Some(DESCRIPTORS))
+            }
+            fn default_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
+                NativeDeviceState::new(self.type_id(), 1, vec![0])
+            }
+            fn migrate_state(
+                &self,
+                state: &NativeDeviceState,
+            ) -> Result<NativeDeviceState, DeviceContractError> {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                Ok(state.clone())
+            }
+            fn read_parameter(
+                &self,
+                _: &NativeDeviceState,
+                _: ParameterId,
+            ) -> Result<ParameterValue, DeviceContractError> {
+                Ok(ParameterValue::Float(0.5))
+            }
+            fn patch_parameter(
+                &self,
+                state: &NativeDeviceState,
+                _: ParameterId,
+                _: ParameterValue,
+            ) -> Result<NativeDeviceState, DeviceContractError> {
+                Ok(state.clone())
+            }
+        }
+        impl NativeDeviceDefinition for CountingDevice {
+            fn prepare_matrix(
+                &self,
+                _: &NativeDeviceState,
+            ) -> Result<StereoMatrix, DeviceContractError> {
+                Ok(StereoMatrix::identity())
+            }
+        }
+
+        let dev_a = CountingDevice(AtomicUsize::new(0));
+        let dev_b = CountingDevice(AtomicUsize::new(0));
+        let defs_a: [&dyn NativeDeviceDefinition; 1] = [&dev_a];
+        let defs_b: [&dyn NativeDeviceDefinition; 1] = [&dev_b];
+        let reg_a = NativeDeviceRegistry::new(&defs_a).unwrap();
+        let reg_b = NativeDeviceRegistry::new(&defs_b).unwrap();
+        let identity = ProcessorInstanceIdentity::new(crate::ProcessorChainOwner::Main, 7).unwrap();
+        let state = NativeDeviceState::new(dev_a.type_id(), 1, vec![0]).unwrap();
+        let context = DevicePreparationContext {
+            sample_rate: 48_000,
+            resources: &crate::EMPTY_DEVICE_RESOURCES,
+            tuning: crate::TuningTable::neutral(),
+        };
+
+        let prepared = reg_a
+            .prepare_instance_state_for_runtime(identity, &state, &context)
+            .unwrap();
+        assert_eq!(dev_a.0.load(Ordering::Relaxed), 1);
+        assert_eq!(prepared.identity(), identity);
+        assert_eq!(prepared.state(), &state);
+
+        // Runtime creation from the sealed token must not invoke prepare_instance_state/migrate_state again.
+        let runtime = reg_a
+            .prepare_runtime_from_prepared(&prepared, &context, &[])
+            .unwrap();
+        assert!(runtime.matrix.is_identity());
+        assert_eq!(dev_a.0.load(Ordering::Relaxed), 1);
+
+        // Cross-registry use must be refused.
+        assert_eq!(
+            reg_b
+                .prepare_runtime_from_prepared(&prepared, &context, &[])
+                .err(),
+            Some(DeviceContractError::WrongDeviceType)
+        );
+
+        // Unsorted / duplicate or unsupported parameter lists must be rejected identically.
+        let p1 = ParameterId::from_static(1);
+        assert_eq!(
+            reg_a
+                .prepare_runtime_from_prepared(&prepared, &context, &[p1, p1])
+                .err(),
+            Some(DeviceContractError::InvalidDescriptor)
+        );
+        assert_eq!(
+            reg_a
+                .prepare_runtime_from_prepared(&prepared, &context, &[p1])
+                .err(),
+            Some(DeviceContractError::UnsupportedProcessingClass)
+        );
+        assert_eq!(dev_a.0.load(Ordering::Relaxed), 1);
     }
 }

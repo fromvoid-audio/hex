@@ -121,12 +121,13 @@ pub(super) fn prepare_foreign_instrument(
     let owner = hex_lattice::ProcessorChainOwner::Track(track.id().value());
     let identity = hex_lattice::ProcessorInstanceIdentity::new(owner, device.id().value())
         .map_err(|_| Invalid("invalid vst3 instrument identity"))?;
-    let migrated = registry
-        .prepare_instance_state(identity, device.state(), context)
+    let prepared_state = registry
+        .prepare_instance_state_for_runtime(identity, device.state(), context)
         .map_err(|_| Invalid("vst3 instrument state is unsupported or malformed"))?;
     let prepared = registry
-        .prepare_runtime_instance(identity, &migrated, context)
+        .prepare_runtime_from_prepared(&prepared_state, context, &[])
         .map_err(|_| Invalid("vst3 instrument source could not be prepared"))?;
+    let migrated = prepared_state.into_state();
     let facts = match prepared.processor {
         Some(hex_lattice::PreparedProcessorFactory::Foreign(facts)) => facts,
         None if prepared.matrix.is_identity() => return Ok(None),

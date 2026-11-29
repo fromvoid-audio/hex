@@ -258,8 +258,8 @@ pub(crate) fn compile_effect_devices(
                 "foreign effect route differs from its prepared source",
             ));
         }
-        let migrated = registry
-            .prepare_instance_state(identity, device.state(), context)
+        let prepared_state = registry
+            .prepare_instance_state_for_runtime(identity, device.state(), context)
             .map_err(|_| Invalid("native device state is unsupported or malformed"))?;
         let has_vst3_lane = device.automation().iter().any(|lane| {
             matches!(
@@ -295,7 +295,7 @@ pub(crate) fn compile_effect_devices(
             .as_ref()
             .map_or_else(|| automation.parameter_ids(), |plan| plan.parameter_ids());
         let prepared_device = registry
-            .prepare_runtime_instance_with_automation(identity, &migrated, context, parameters)
+            .prepare_runtime_from_prepared(&prepared_state, context, parameters)
             .map_err(|_| Invalid("native device state or automation could not be prepared"))?;
         let processor = prepared_device.processor;
         if retained
@@ -309,19 +309,22 @@ pub(crate) fn compile_effect_devices(
             (Some(plan), Some(hex_lattice::PreparedProcessorFactory::Foreign(facts))) => {
                 plan.prepare_foreign(device, identity, registry, *facts, sample_rate)?
             }
-            (Some(_), None) if migrated.type_id() == hex_lattice_contract::VST3_DEVICE_TYPE_ID => {
+            (Some(_), None)
+                if prepared_state.state().type_id()
+                    == hex_lattice_contract::VST3_DEVICE_TYPE_ID =>
+            {
                 // Unavailable admitted VST3 metadata keeps its authored bank in
                 // the document for later restoration without a runtime lane.
                 None
             }
-            (Some(plan), _) => {
-                let definition = registry
-                    .definition(migrated.type_id())
-                    .ok_or(Invalid("modulation requires a native effect provider"))?;
-                Some(plan.prepare(&migrated, definition, processor.as_ref())?)
-            }
+            (Some(plan), _) => Some(plan.prepare(
+                prepared_state.state(),
+                prepared_state.definition(),
+                processor.as_ref(),
+            )?),
             (None, _) => None,
         };
+        let migrated = prepared_state.into_state();
         // An explicitly admitted unavailable effect has no factory. Keep its
         // canonical lanes through document staging; the restored foreign
         // worker must still prove its exact metadata before any playback.

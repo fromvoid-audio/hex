@@ -214,7 +214,7 @@ pub use adapters::{
     NativeTransientApplication, NativeTransientInput, NativeTransientProcessing,
 };
 pub(crate) use adapters::{OffsetAutomation, OffsetClock};
-pub use registry::NativeDeviceRegistry;
+pub use registry::{NativeDeviceRegistry, PreparedInstanceState};
 pub(crate) use runtime_chain::{EntryProcessContext, RuntimeEntry};
 pub use runtime_chain::{
     NativeInsertTransition, NativeRemovalTransition, NativeRuntimeChain, NativeRuntimeEntryStorage,
