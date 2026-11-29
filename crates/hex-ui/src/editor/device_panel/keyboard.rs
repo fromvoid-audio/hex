@@ -748,11 +748,6 @@ pub(super) fn activation_card(
                 {
                     return;
                 }
-                if !view.device_panel.selected_others.is_empty() {
-                    view.error = Some("select one device to toggle it".into());
-                    cx.notify();
-                    return;
-                }
                 if view.persistence.opening_project
                     || view.persistence.close_prompt_open
                     || view.gain_recorder.blocks_edits()
@@ -768,7 +763,7 @@ pub(super) fn activation_card(
                     cx.notify();
                     return;
                 }
-                let valid = view.state.as_ref().and_then(|state| {
+                let targets = view.state.as_ref().and_then(|state| {
                     let owner = owner?;
                     if selected_owner(view, state) != Some(owner) {
                         return None;
@@ -779,10 +774,35 @@ pub(super) fn activation_card(
                         device,
                         class,
                     )?;
-                    (Some(item.state().type_id()) == type_id).then_some(())
+                    if Some(item.state().type_id()) != type_id {
+                        return None;
+                    }
+                    if view.device_panel.selected_others.is_empty() {
+                        let bypassed = view.device_panel.bypass.displayed(device, item.bypassed());
+                        return Some(vec![(device, bypassed)]);
+                    }
+                    let selected: Vec<_> = chain_ids(&state.project, owner)
+                        .into_iter()
+                        .filter(|id| view.device_panel.is_selected(*id))
+                        .filter_map(|id| {
+                            let dev = state.project.device(id)?;
+                            let bypassed = view.device_panel.bypass.displayed(id, dev.bypassed());
+                            Some((id, bypassed))
+                        })
+                        .collect();
+                    (selected.iter().any(|(id, _)| *id == device)
+                        && selected.len() == 1 + view.device_panel.selected_others.len())
+                    .then_some(selected)
                 });
-                if valid.is_some() && finalize_controls(view, cx) {
-                    view.toggle_device_bypass(device);
+                if let Some(targets) = targets
+                    && finalize_controls(view, cx)
+                {
+                    let target_bypassed = targets.iter().any(|(_, bypassed)| !*bypassed);
+                    for (id, bypassed) in targets {
+                        if bypassed != target_bypassed {
+                            view.toggle_device_bypass(id);
+                        }
+                    }
                     cx.notify();
                 }
             }),

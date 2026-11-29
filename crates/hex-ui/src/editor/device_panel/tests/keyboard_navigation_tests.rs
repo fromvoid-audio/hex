@@ -656,3 +656,108 @@ fn device_d_preserves_explicit_focus_moved_elsewhere_during_prepare(cx: &mut Tes
     );
     assert!(!copy_focused);
 }
+
+#[gpui::test]
+fn device_slash_toggles_multiple_selected_devices_uniformly_and_back_on(cx: &mut TestAppContext) {
+    cx.update(crate::editor::bind_editor_keys);
+    let (service, state, track, first, _, _) = actor_utility_fixture();
+    let state = apply(
+        &service,
+        Request::AddNativeDevice {
+            track,
+            class: NativeDeviceClass::Effect,
+            type_id: Box::new(state.project.device(first).unwrap().state().type_id()),
+            before: None,
+        },
+    )
+    .state;
+    let second = state.project.track(track).unwrap().devices()[1].id();
+    let instrument = state
+        .project
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let (handle, editor) = actor_editor_window(cx, service, state, track);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1800.0), px(800.0)));
+    visual.run_until_parked();
+
+    // Pre-bypass `first` so the multi-selection [instrument, first, second] is mixed (on, off, on).
+    click_device(&mut visual, first, Modifiers::default());
+    visual.simulate_keystrokes("/");
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        assert!(project.device(first).unwrap().bypassed());
+        assert!(!project.device(instrument).unwrap().bypassed());
+        assert!(!project.device(second).unwrap().bypassed());
+    });
+
+    // Select all three devices (instrument + first + second) via Shift-click.
+    click_device(&mut visual, instrument, Modifiers::default());
+    click_device(
+        &mut visual,
+        second,
+        Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+    );
+
+    // 1. Pressing `/` on a mixed selection must bypass every enabled selected device
+    //    (leaving already-bypassed `first` bypassed) and show all three bypassed immediately.
+    visual.simulate_keystrokes("/");
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.error, None, "multi-device `/` must not set an error");
+        let project = &view.state.as_ref().unwrap().project;
+        for id in [instrument, first, second] {
+            assert!(
+                view.device_panel
+                    .displayed_bypass(id, project.device(id).unwrap().bypassed()),
+                "device {id:?} must display bypassed immediately before worker ACK"
+            );
+        }
+    });
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.error, None);
+        let project = &view.state.as_ref().unwrap().project;
+        for id in [instrument, first, second] {
+            assert!(
+                project.device(id).unwrap().bypassed(),
+                "device {id:?} must be canonically bypassed"
+            );
+        }
+    });
+
+    // 2. Pressing `/` again when all selected devices are bypassed must re-enable all of them.
+    visual.simulate_keystrokes("/");
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.error, None);
+        let project = &view.state.as_ref().unwrap().project;
+        for id in [instrument, first, second] {
+            assert!(
+                !view
+                    .device_panel
+                    .displayed_bypass(id, project.device(id).unwrap().bypassed()),
+                "device {id:?} must display enabled immediately before worker ACK"
+            );
+        }
+    });
+    pump_until(&editor, cx, settled);
+    visual.run_until_parked();
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.error, None);
+        let project = &view.state.as_ref().unwrap().project;
+        for id in [instrument, first, second] {
+            assert!(
+                !project.device(id).unwrap().bypassed(),
+                "device {id:?} must be canonically re-enabled"
+            );
+        }
+    });
+}
