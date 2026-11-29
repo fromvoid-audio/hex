@@ -12,9 +12,7 @@ fn consecutive_track_mutes_preserve_conflicting_recovery_bytes() {
 
 fn check_consecutive_track_mutes(conflict: bool) {
     use std::time::{Duration, Instant};
-    let directory =
-        std::env::temp_dir().join(format!("hex-mute-queue-{}-{conflict}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new(&format!("hex-mute-queue-{conflict}"));
     let path = directory.join("untitled.hex-journal");
     type SwitchStates = Vec<(hex_engine::AudioSourceContext, Vec<bool>)>;
     struct SwitchSink(Arc<std::sync::Mutex<SwitchStates>>);
@@ -153,11 +151,7 @@ fn committed_second_mute_survives_shutdown() {
 
 fn check_mute_custody_on_exit(close_consumer: bool) {
     use std::time::{Duration, Instant};
-    let directory = std::env::temp_dir().join(format!(
-        "hex-mute-exit-{}-{close_consumer}",
-        std::process::id()
-    ));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new(&format!("hex-mute-exit-{close_consumer}"));
     let path = directory.join("untitled.hex-journal");
     let sources = Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut service = Service::with_audio_sink(
@@ -231,15 +225,13 @@ fn check_mute_custody_on_exit(close_consumer: bool) {
     service.shutdown(Duration::from_secs(2)).unwrap();
     assert_eq!(hex_storage::load_journal(&path).unwrap(), *initial);
     drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]
 fn paste_does_not_wait_for_pending_track_switch_checkpoint() {
     use std::time::Duration;
-    let directory =
-        std::env::temp_dir().join(format!("hex-mute-paste-fence-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-mute-paste-fence");
     let path = directory.join("untitled.hex-journal");
     let service = Service::with_recovery(48_000, 16, 8_000_000, path.clone()).unwrap();
     let track = prepare_paste(&service, &path);
@@ -280,9 +272,7 @@ fn paste_does_not_wait_for_pending_track_switch_checkpoint() {
 
 #[test]
 fn track_switch_view_and_ack_precede_checkpoint_without_blocking() {
-    let directory =
-        std::env::temp_dir().join(format!("hex-track-switch-recovery-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-track-switch-recovery");
     let path = directory.join("untitled.hex-journal");
     let mut service = Service::with_recovery(48_000, 16, 8_000_000, path.clone()).unwrap();
     let diagnostics = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -388,7 +378,7 @@ fn track_switch_view_and_ack_precede_checkpoint_without_blocking() {
     drop(rows);
     service.shutdown(std::time::Duration::from_secs(2)).unwrap();
     drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]
@@ -405,11 +395,8 @@ fn consecutive_section_copies_preserve_conflicting_recovery_bytes() {
 
 fn check_consecutive_section_copies(conflict: bool, variant: u8) {
     use std::time::Duration;
-    let directory = std::env::temp_dir().join(format!(
-        "hex-section-copy-stage-{}-{conflict}-{variant}",
-        std::process::id()
-    ));
-    std::fs::create_dir(&directory).unwrap();
+    let directory =
+        crate::test_temp::TempDir::new(&format!("hex-section-copy-stage-{conflict}-{variant}"));
     let path = directory.join("untitled.hex-journal");
     let mut service = Service::with_recovery(48_000, 16, 8_000_000, path.clone()).unwrap();
     let initial = next(&service);
@@ -539,16 +526,12 @@ fn check_consecutive_section_copies(conflict: bool, variant: u8) {
     );
     service.shutdown(Duration::from_secs(2)).unwrap();
     drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]
 fn section_copy_and_undo_ack_immediately_and_coalesce_journal() {
-    let directory = std::env::temp_dir().join(format!(
-        "hex-section-copy-checkpoint-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-section-copy-checkpoint");
     let path = directory.join("untitled.hex-journal");
     let mut service = Service::with_recovery(48_000, 16, 8_000_000, path.clone()).unwrap();
     let initial = next(&service);
@@ -616,7 +599,7 @@ fn section_copy_and_undo_ack_immediately_and_coalesce_journal() {
     assert_eq!(next(&service).state.project, committed.state.project);
     assert!(service.try_arrangement_edit_view().is_err());
     service.shutdown(std::time::Duration::from_secs(2)).unwrap();
-    std::fs::remove_dir_all(directory).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]
@@ -629,11 +612,7 @@ fn unread_paste_views_coalesce_while_first_checkpoint_is_held() {
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
-    let directory = std::env::temp_dir().join(format!(
-        "hex-unread-paste-checkpoint-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-unread-paste-checkpoint");
     let path = directory.join("untitled.hex-journal");
     let sources = Arc::new(std::sync::Mutex::new(Vec::new()));
     let service = Service::with_audio_sink(
@@ -709,13 +688,7 @@ fn consecutive_pastes_with_checkpoint_conflict(conflict: bool) {
     use std::sync::mpsc;
     use std::time::{Duration, Instant};
 
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let directory = std::env::temp_dir().join(format!(
-        "hex-paste-queue-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-paste-queue");
     let path = directory.join("untitled.hex-journal");
     let sources = Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut service = Service::with_audio_sink(
@@ -855,13 +828,12 @@ fn consecutive_pastes_with_checkpoint_conflict(conflict: bool) {
     }
     service.shutdown(Duration::from_secs(2)).unwrap();
     drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]
 fn new_project_waits_for_an_in_flight_paste_checkpoint() {
-    let directory = std::env::temp_dir().join(format!("hex-paste-new-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-paste-new");
     let path = directory.join("untitled.hex-journal");
     let mut service = Service::with_recovery(48_000, 16, 8_000_000, path.clone()).unwrap();
     let track = prepare_paste(&service, &path);
@@ -912,14 +884,13 @@ fn new_project_waits_for_an_in_flight_paste_checkpoint() {
     assert_eq!(hex_storage::load_journal(&path).unwrap(), *pasted.project);
     service.shutdown(std::time::Duration::from_secs(2)).unwrap();
     drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]
 fn project_replacement_follows_both_committed_pastes_without_stale_source() {
     use std::time::{Duration, Instant};
-    let directory = std::env::temp_dir().join(format!("hex-paste-replace-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-paste-replace");
     let path = directory.join("untitled.hex-journal");
     let sources = Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut service = Service::with_audio_sink(
@@ -1001,14 +972,13 @@ fn project_replacement_follows_both_committed_pastes_without_stale_source() {
     );
     service.shutdown(Duration::from_secs(2)).unwrap();
     drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]
 fn third_paste_coalesces_without_waiting_for_in_flight_checkpoint() {
     use std::time::Duration;
-    let directory = std::env::temp_dir().join(format!("hex-paste-full-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-paste-full");
     let path = directory.join("untitled.hex-journal");
     let mut service = Service::with_recovery(48_000, 16, 8_000_000, path.clone()).unwrap();
     let track = prepare_paste(&service, &path);
@@ -1069,15 +1039,14 @@ fn third_paste_coalesces_without_waiting_for_in_flight_checkpoint() {
     }
     service.shutdown(Duration::from_secs(2)).unwrap();
     drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]
 fn retained_paste_terminals_survive_a_full_event_queue() {
     use crate::service::diagnostics::{DiagnosticObserver, DiagnosticStage};
     use std::time::{Duration, Instant};
-    let directory = std::env::temp_dir().join(format!("hex-paste-events-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-paste-events");
     let path = directory.join("untitled.hex-journal");
     let mut service = Service::with_recovery(48_000, 16, 8_000_000, path.clone()).unwrap();
     let track = prepare_paste(&service, &path);
@@ -1143,7 +1112,7 @@ fn retained_paste_terminals_survive_a_full_event_queue() {
     wait_for_journal(&path, &second.state.project);
     service.shutdown(Duration::from_secs(2)).unwrap();
     drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]
@@ -1158,13 +1127,7 @@ fn committed_second_paste_is_checkpointed_when_shutdown_begins() {
 
 fn check_second_paste_custody_on_exit(close_consumer: bool) {
     use std::time::{Duration, Instant};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let directory = std::env::temp_dir().join(format!(
-        "hex-paste-exit-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-paste-exit");
     let path = directory.join("untitled.hex-journal");
     let sources = Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut service = Service::with_audio_sink(
@@ -1236,7 +1199,7 @@ fn check_second_paste_custody_on_exit(close_consumer: bool) {
     service.shutdown(Duration::from_secs(2)).unwrap();
     assert_eq!(hex_storage::load_journal(&path).unwrap(), *second.project);
     drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[derive(Clone, Copy)]
@@ -1263,13 +1226,7 @@ fn stale_recovery_restart_waits_for_an_in_flight_paste_checkpoint() {
 
 fn check_paste_fence(fence: PasteFence) {
     use std::time::{Duration, Instant};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let directory = std::env::temp_dir().join(format!(
-        "hex-paste-fence-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-paste-fence");
     let journal = directory.join("untitled.hex-journal");
     let target = directory.join("other.hex");
     let other = Project::new(48_000).unwrap();
@@ -1344,13 +1301,12 @@ fn check_paste_fence(fence: PasteFence) {
     }
     service.shutdown(Duration::from_secs(2)).unwrap();
     drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]
 fn shutdown_retains_an_in_flight_paste_checkpoint_until_publication() {
-    let directory = std::env::temp_dir().join(format!("hex-paste-shutdown-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-paste-shutdown");
     let path = directory.join("untitled.hex-journal");
     let mut service = Service::with_recovery(48_000, 16, 8_000_000, path.clone()).unwrap();
     let track = prepare_paste(&service, &path);
@@ -1380,7 +1336,7 @@ fn shutdown_retains_an_in_flight_paste_checkpoint_until_publication() {
     service.shutdown(std::time::Duration::from_secs(2)).unwrap();
     assert_eq!(hex_storage::load_journal(&path).unwrap(), *pasted.project);
     drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]
@@ -1389,9 +1345,7 @@ fn paste_view_and_ack_precede_checkpoint_for_single_clip_and_multi_clip_insert()
     use std::sync::mpsc::{self, TryRecvError};
     use std::time::Duration;
 
-    let directory =
-        std::env::temp_dir().join(format!("hex-paste-checkpoint-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-paste-checkpoint");
     let path = directory.join("untitled.hex-journal");
     let mut service = Service::with_recovery(48_000, 16, 8_000_000, path.clone()).unwrap();
     let diagnostics = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1537,7 +1491,7 @@ fn paste_view_and_ack_precede_checkpoint_for_single_clip_and_multi_clip_insert()
     drop(rows);
     service.shutdown(Duration::from_secs(2)).unwrap();
     drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]
@@ -1545,8 +1499,7 @@ fn midi_note_update_reports_only_its_recovery_maintenance() {
     use hex_project::{BeatTime, MidiNoteUpdate};
     use std::time::Duration;
 
-    let directory = std::env::temp_dir().join(format!("hex-midi-timing-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-midi-timing");
     let path = directory.join("untitled.hex-journal");
     let mut service = Service::with_recovery(48_000, 16, 8_000_000, path.clone()).unwrap();
     let rows = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1691,14 +1644,12 @@ fn midi_note_update_reports_only_its_recovery_maintenance() {
     drop(rows);
     service.shutdown(Duration::from_secs(2)).unwrap();
     drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]
 fn duplicate_view_and_ack_precede_checkpoint_while_preserving_journal_custody() {
-    let directory =
-        std::env::temp_dir().join(format!("hex-duplicate-checkpoint-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-duplicate-checkpoint");
     let path = directory.join("untitled.hex-journal");
     let mut service = Service::with_recovery(48_000, 16, 8_000_000, path.clone()).unwrap();
     let diagnostic_rows = Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -1854,5 +1805,5 @@ fn duplicate_view_and_ack_precede_checkpoint_while_preserving_journal_custody() 
     drop(rows);
     service.shutdown(std::time::Duration::from_secs(2)).unwrap();
     drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
 }

@@ -5,8 +5,7 @@ fn staged_edit_keeps_audio_control_polling_during_checkpoint() {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::{Duration, Instant};
 
-    let directory = std::env::temp_dir().join(format!("hex-recovery-poll-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-recovery-poll");
     let path = directory.join("untitled.hex-journal");
     let requested = Arc::new(AtomicBool::new(false));
     let revision = Arc::new(AtomicU64::new(0));
@@ -61,7 +60,7 @@ fn staged_edit_keeps_audio_control_polling_during_checkpoint() {
     wait_for_journal(&path, &second.state.project);
     service.shutdown(Duration::from_secs(2)).unwrap();
     drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]
@@ -69,8 +68,7 @@ fn locator_recovery_timing_records_scheduling_without_blocking_on_held_checkpoin
     use crate::service::diagnostics::{DiagnosticObserver, DiagnosticStage};
     use std::time::Duration;
 
-    let directory = std::env::temp_dir().join(format!("hex-locator-timing-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-locator-timing");
     let path = directory.join("untitled.hex-journal");
     let mut service = Service::with_recovery(48_000, 16, 8_000_000, path.clone()).unwrap();
     next(&service);
@@ -120,7 +118,7 @@ fn locator_recovery_timing_records_scheduling_without_blocking_on_held_checkpoin
     wait_for_journal(&path, &outcome.state.project);
     service.shutdown(Duration::from_secs(2)).unwrap();
     drop(service);
-    std::fs::remove_dir_all(directory).unwrap();
+    std::fs::remove_dir_all(&directory).unwrap();
 }
 
 #[test]
@@ -158,9 +156,7 @@ fn unread_track_switch_view_retains_latest_consecutive_commit() {
 #[test]
 fn committed_time_range_view_and_ack_precede_checkpoint_completion() {
     use std::time::Duration;
-    let directory =
-        std::env::temp_dir().join(format!("hex-time-copy-display-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-time-copy-display");
     let path = directory.join("untitled.hex-journal");
     let service = Service::with_recovery(48_000, 16, 8_000_000, path.clone()).unwrap();
     let track = prepare_paste(&service, &path);
@@ -291,11 +287,7 @@ fn consecutive_locator_adds_preserve_conflicting_recovery_bytes() {
 
 fn check_consecutive_locator_adds(conflict: bool) {
     use std::time::{Duration, Instant};
-    let directory = std::env::temp_dir().join(format!(
-        "hex-locator-queue-{}-{conflict}",
-        std::process::id()
-    ));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new(&format!("hex-locator-queue-{conflict}"));
     let path = directory.join("untitled.hex-journal");
     let sources = Arc::new(std::sync::Mutex::new(Vec::new()));
     let service = Service::with_audio_sink(
@@ -415,14 +407,12 @@ fn locator_worker_fixture(
     label: &str,
 ) -> (
     Service,
-    PathBuf,
+    crate::test_temp::TempDir,
     PathBuf,
     Arc<std::sync::Mutex<Vec<hex_engine::AudioSourceContext>>>,
     u64,
 ) {
-    let directory =
-        std::env::temp_dir().join(format!("hex-locator-{label}-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new(&format!("hex-locator-{label}"));
     let path = directory.join("untitled.hex-journal");
     let sources = Arc::new(std::sync::Mutex::new(Vec::new()));
     let service = Service::with_audio_sink(
@@ -702,11 +692,7 @@ fn consecutive_time_range_copies_preserve_conflicting_recovery_bytes() {
 
 fn check_consecutive_time_range_copies(conflict: bool) {
     use std::time::Duration;
-    let directory = std::env::temp_dir().join(format!(
-        "hex-range-copy-queue-{}-{conflict}",
-        std::process::id()
-    ));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new(&format!("hex-range-copy-queue-{conflict}"));
     let path = directory.join("untitled.hex-journal");
     let sources = Arc::new(std::sync::Mutex::new(Vec::new()));
     let service = Service::with_audio_sink(
@@ -832,11 +818,7 @@ fn committed_second_time_copy_survives_shutdown() {
 
 fn check_time_copy_custody_on_exit(close_consumer: bool) {
     use std::time::{Duration, Instant};
-    let directory = std::env::temp_dir().join(format!(
-        "hex-time-copy-exit-{}-{close_consumer}",
-        std::process::id()
-    ));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new(&format!("hex-time-copy-exit-{close_consumer}"));
     let path = directory.join("untitled.hex-journal");
     let sources = Arc::new(std::sync::Mutex::new(Vec::new()));
     let mut service = Service::with_audio_sink(
@@ -921,11 +903,7 @@ fn time_range_copy_checkpoint_fences_open() {
 
 fn check_time_copy_document_fence(open: bool) {
     use std::time::{Duration, Instant};
-    let directory = std::env::temp_dir().join(format!(
-        "hex-time-copy-document-{}-{open}",
-        std::process::id()
-    ));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new(&format!("hex-time-copy-document-{open}"));
     let journal = directory.join("untitled.hex-journal");
     let target = directory.join("other.hex");
     let other = Project::new(48_000).unwrap();
@@ -991,8 +969,7 @@ fn check_time_copy_document_fence(open: bool) {
 #[test]
 fn third_time_copy_coalesces_without_waiting_for_in_flight_checkpoint() {
     use std::time::Duration;
-    let directory = std::env::temp_dir().join(format!("hex-time-copy-full-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-time-copy-full");
     let path = directory.join("untitled.hex-journal");
     let sources = Arc::new(std::sync::Mutex::new(Vec::new()));
     let service = Service::with_audio_sink(
@@ -1048,9 +1025,7 @@ fn third_time_copy_coalesces_without_waiting_for_in_flight_checkpoint() {
 #[test]
 fn track_switch_does_not_wait_for_pending_time_copy_checkpoint() {
     use std::time::Duration;
-    let directory =
-        std::env::temp_dir().join(format!("hex-time-copy-mute-fence-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-time-copy-mute-fence");
     let path = directory.join("untitled.hex-journal");
     let service = Service::with_recovery(48_000, 16, 8_000_000, path.clone()).unwrap();
     let track = prepare_paste(&service, &path);
@@ -1089,9 +1064,7 @@ fn rapid_mixed_edits_coalesce_checkpoints_and_ack_without_fsync_delay() {
     use hex_project::BeatTime;
     use std::time::{Duration, Instant};
 
-    let directory =
-        std::env::temp_dir().join(format!("hex-coalesce-latency-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::test_temp::TempDir::new("hex-coalesce-latency");
     let path = directory.join("untitled.hex-journal");
     let mut service = Service::with_recovery(48_000, 64, 8_000_000, path.clone()).unwrap();
     next(&service);

@@ -6,19 +6,12 @@ use std::{num::NonZeroU64, sync::atomic::AtomicBool};
 
 const RATE: u32 = 48_000;
 
-struct TempDir(PathBuf);
+struct TempDir(crate::test_temp::TempDir);
 impl TempDir {
     fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "hex_drum_drop_{tag}_{}_{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
+        Self(crate::test_temp::TempDir::new(&format!(
+            "hex_drum_drop_{tag}"
+        )))
     }
     fn write_wav(&self, name: &str, samples: &[f32]) -> PathBuf {
         let path = self.0.join(name);
@@ -49,11 +42,6 @@ impl TempDir {
         let path = self.0.join(name);
         std::fs::write(&path, bytes).unwrap();
         path
-    }
-}
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

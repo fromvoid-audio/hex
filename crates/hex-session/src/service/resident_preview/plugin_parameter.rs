@@ -515,17 +515,8 @@ mod tests {
         assert!(session.editor.redo());
         assert_eq!(session.project(), &overridden);
 
-        let directory =
-            std::env::temp_dir().join(format!("hex-vst3-override-{}", std::process::id()));
-        std::fs::create_dir(&directory).unwrap();
-        struct Cleanup(std::path::PathBuf);
-        impl Drop for Cleanup {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let cleanup = Cleanup(directory);
-        let path = cleanup.0.join("override.hex");
+        let cleanup = crate::test_temp::TempDir::new("hex-vst3-override");
+        let path = cleanup.join("override.hex");
         hex_storage::save_new(&path, &overridden).unwrap();
         assert_eq!(hex_storage::load(&path).unwrap(), overridden);
     }

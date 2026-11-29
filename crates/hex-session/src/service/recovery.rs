@@ -1332,7 +1332,7 @@ mod tests {
             .unwrap();
         let session = Session::from_loaded(project, 8, 1024, Vec::new()).unwrap();
         assert!(SaveImage::capture(&session, None).is_err());
-        let base = std::env::temp_dir().join("hex-save-image-test");
+        let base = crate::test_temp::unique_path("hex-save-image-test");
         let image = SaveImage::capture(&session, Some(&base)).unwrap();
         let mut snapshot = session.project().snapshot();
         snapshot.assets[0].path = base.join("samples/source.wav");
