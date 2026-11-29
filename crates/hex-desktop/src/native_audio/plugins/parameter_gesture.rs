@@ -77,23 +77,47 @@ fn lost() -> Error {
     Error::SourceLost("vst3 parameter source changed".into())
 }
 
-/// Stopped unlaned instruments retain full-state capture. Running instruments
-/// need isolation even before their first lane, to preserve the original MIDI
-/// worker. Explicitly recorded effects also isolate their live worker.
+/// Stopped unlaned instruments retain full-state capture only while their live
+/// worker has no armed authored targets. Running instruments—and paused
+/// instruments whose live worker was already extended with authored targets
+/// during playback—need isolation so commits use `ManualBaseCapture` rather
+/// than unlaned continuation (which requires `node.automation.is_empty()`).
+/// Explicitly recorded effects also isolate their live worker.
 /// Saved identity chooses the mode; SDK/Root still admit the target.
-fn isolation_class(
-    input: &PluginParameterGestureInput<'_>,
+fn resolve_isolation_class(
+    isolated_class: Option<[u8; 16]>,
+    is_instrument: bool,
+    records_touch: bool,
     playing: bool,
+    source_has_authored: bool,
+    saved_class: impl FnOnce() -> Result<[u8; 16], Error>,
 ) -> Result<Option<[u8; 16]>, Error> {
-    if let Some(class) = input.isolated_class() {
+    if let Some(class) = isolated_class {
         Ok(Some(class))
-    } else if (input.is_instrument() || input.records_touch()) && playing {
-        Hosting::saved_identity_on_control(input.canonical_state())
-            .map(|identity| Some(identity.class.bytes()))
-            .map_err(refused)
+    } else if (is_instrument && (playing || source_has_authored)) || (records_touch && playing) {
+        saved_class().map(Some)
     } else {
         Ok(None)
     }
+}
+
+fn isolation_class(
+    input: &PluginParameterGestureInput<'_>,
+    playing: bool,
+    source_has_authored: bool,
+) -> Result<Option<[u8; 16]>, Error> {
+    resolve_isolation_class(
+        input.isolated_class(),
+        input.is_instrument(),
+        input.records_touch(),
+        playing,
+        source_has_authored,
+        || {
+            Hosting::saved_identity_on_control(input.canonical_state())
+                .map(|identity| identity.class.bytes())
+                .map_err(refused)
+        },
+    )
 }
 
 fn admit<T>(
@@ -154,6 +178,8 @@ impl Plugins {
         }
         let Some(node) = playback.foreign_nodes_on_control().find(|node| {
             node.device_id == gesture.origin.device.value()
+                && node.automation.is_empty()
+                && node.modulation.is_none()
                 && node.configuration.as_deref().is_some_and(|state| {
                     state.shares_payload_storage_with(fact.state()) && *state == *fact.state()
                 })
@@ -382,8 +408,9 @@ impl Plugins {
                 .is_some_and(|armed| {
                     automation_class.is_some_and(|class| armed.contains(class, origin.parameter))
                 });
+            let source_has_authored = self.source_has_authored(binding);
             let playing = control.status.playing.load(Acquire);
-            let isolated_class = isolation_class(&input, playing)?;
+            let isolated_class = isolation_class(&input, playing, source_has_authored)?;
             if (input.is_instrument() || input.records_touch()) && playing && !uses_hold {
                 let class = isolated_class
                     .filter(|class| automation_class == Some(*class))
@@ -501,6 +528,7 @@ impl Plugins {
             return Ok(Prepared::Applied);
         }
         let mut gesture = self.parameter_gesture.take().ok_or_else(lost)?;
+        let source_has_authored = self.source_has_authored(gesture.binding);
         let result = if !gesture.current(self, control, input.context()) {
             Err(lost())
         } else {
@@ -509,6 +537,7 @@ impl Plugins {
                 self.host.as_ref(),
                 self.diagnostics.as_ref(),
                 &input,
+                source_has_authored,
                 cancellation,
                 clock,
             )
@@ -528,6 +557,13 @@ impl Plugins {
             self.parameter_gesture = Some(gesture);
         }
         result
+    }
+
+    fn source_has_authored(&self, binding: Binding) -> bool {
+        self.sources
+            .iter()
+            .find(|source| source.binding == binding)
+            .is_some_and(|source| source.authored.is_some())
     }
 
     /// Release a completed accepted commit override before checking controller
@@ -720,12 +756,14 @@ impl Gesture {
                 .is_some_and(|source| source.binding == self.binding)
     }
 
+    #[allow(clippy::too_many_arguments)] // Control handles, gesture input, armed class, cancellation, and loop clock.
     fn apply(
         &mut self,
         control: &mut PublicationControl,
         host: Option<&Hosting>,
         diagnostics: Option<&hex_diagnostics::DiagnosticsHandle>,
         input: &PluginParameterGestureInput<'_>,
+        source_has_authored: bool,
         cancellation: Option<&RequestCancellation>,
         clock: Option<(u32, hex_session::service::ResidentRuntimeLoop)>,
     ) -> Result<Prepared, Error> {
@@ -760,7 +798,7 @@ impl Gesture {
             }
             let live = self.live.as_ref().ok_or_else(lost)?;
             if live.invalidated
-                || isolation_class(input, live.playing)? != Some(live.class)
+                || isolation_class(input, live.playing, source_has_authored)? != Some(live.class)
                 || input.reading_class().is_some() != live.reading
                 || control.status.native_parameter_source(live.playing)
                     != Some((live.source, live.transport_epoch))
@@ -1330,5 +1368,46 @@ mod tests {
             },
             origin,
         ));
+    }
+
+    #[test]
+    fn isolation_class_keeps_paused_armed_instruments_on_isolated_override() {
+        let class = [7u8; 16];
+        let project_class = [9u8; 16];
+        let saved = || Ok(class);
+        let unexpected = || -> Result<[u8; 16], Error> { panic!("saved_class should not run") };
+
+        // Paused instrument whose live worker was already armed during playback
+        // must stay on isolated manual base capture instead of unlaned continuation.
+        assert_eq!(
+            resolve_isolation_class(None, true, false, false, true, saved).unwrap(),
+            Some(class),
+        );
+        // Stopped instrument with no armed worker targets keeps ordinary stopped capture.
+        assert_eq!(
+            resolve_isolation_class(None, true, false, false, false, unexpected).unwrap(),
+            None,
+        );
+        // Playing unlaned instrument isolates via saved identity.
+        assert_eq!(
+            resolve_isolation_class(None, true, false, true, false, saved).unwrap(),
+            Some(class),
+        );
+        // Project-level isolated_class takes precedence in all transport states.
+        assert_eq!(
+            resolve_isolation_class(Some(project_class), true, false, false, true, unexpected)
+                .unwrap(),
+            Some(project_class),
+        );
+        // Stopped unlaned effect does not force instrument-only isolation.
+        assert_eq!(
+            resolve_isolation_class(None, false, false, false, true, unexpected).unwrap(),
+            None,
+        );
+        // Playing recorded effect isolates via saved identity.
+        assert_eq!(
+            resolve_isolation_class(None, false, true, true, false, saved).unwrap(),
+            Some(class),
+        );
     }
 }
