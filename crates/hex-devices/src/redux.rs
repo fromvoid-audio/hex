@@ -336,22 +336,79 @@ fn tracking_low_pass(rate_hz: f64, sample_rate: u32) -> BiquadCoefficients {
     BiquadCoefficients::butterworth_low_pass(cutoff, sr).unwrap_or(BiquadCoefficients::IDENTITY)
 }
 
-/// Quantize a sample to `bits` (`1..=16`) with optional mu-law-style companding `shape`.
-fn quantize_sample(sample: f64, bits: f64, shape: f64) -> f64 {
-    if bits >= 16.0 {
-        return sample;
+/// Precomputed derived constants for `bits` (`1..=16`) and mu-law companding `shape`.
+///
+/// Recomputed only on prepare, reset, history copy, or while `bits`/`shape` smoothers move.
+#[derive(Clone, Copy, Debug)]
+struct QuantizerParams {
+    bypass_quantize: bool,
+    levels: f64,
+    inv_levels: f64,
+    use_compand: bool,
+    mu: f64,
+    ln_1p_mu: f64,
+    inv_ln_1p_mu: f64,
+    inv_mu: f64,
+}
+
+impl QuantizerParams {
+    fn from_bits_shape(bits: f64, shape: f64) -> Self {
+        if bits >= 16.0 {
+            return Self {
+                bypass_quantize: true,
+                levels: 32_768.0,
+                inv_levels: 1.0 / 32_768.0,
+                use_compand: false,
+                mu: 0.0,
+                ln_1p_mu: 0.0,
+                inv_ln_1p_mu: 0.0,
+                inv_mu: 0.0,
+            };
+        }
+        let levels = 2.0_f64.powf((bits - 1.0).clamp(0.0, 15.0));
+        let inv_levels = 1.0 / levels;
+        let mu = 15.0 * shape.clamp(0.0, 1.0);
+        if mu <= 1.0e-6 {
+            Self {
+                bypass_quantize: false,
+                levels,
+                inv_levels,
+                use_compand: false,
+                mu: 0.0,
+                ln_1p_mu: 0.0,
+                inv_ln_1p_mu: 0.0,
+                inv_mu: 0.0,
+            }
+        } else {
+            let ln_1p_mu = mu.ln_1p();
+            Self {
+                bypass_quantize: false,
+                levels,
+                inv_levels,
+                use_compand: true,
+                mu,
+                ln_1p_mu,
+                inv_ln_1p_mu: 1.0 / ln_1p_mu,
+                inv_mu: 1.0 / mu,
+            }
+        }
     }
-    let levels = 2.0_f64.powf((bits - 1.0).clamp(0.0, 15.0));
-    let mu = 15.0 * shape.clamp(0.0, 1.0);
-    if mu <= 1.0e-6 {
-        (sample * levels).round() / levels
-    } else {
-        let sign = sample.signum();
-        let mag = sample.abs().min(1.0);
-        let compressed = (1.0 + mu * mag).ln() / (1.0 + mu).ln();
-        let stepped = (compressed * levels).round() / levels;
-        let expanded = ((1.0 + mu).powf(stepped) - 1.0) / mu;
-        sign * expanded
+
+    #[inline]
+    fn quantize(&self, sample: f64) -> f64 {
+        if self.bypass_quantize {
+            return sample;
+        }
+        if !self.use_compand {
+            (sample * self.levels).round() * self.inv_levels
+        } else {
+            let sign = sample.signum();
+            let mag = sample.abs().min(1.0);
+            let compressed = (self.mu * mag).ln_1p() * self.inv_ln_1p_mu;
+            let stepped = (compressed * self.levels).round() * self.inv_levels;
+            let expanded = (stepped * self.ln_1p_mu).exp_m1() * self.inv_mu;
+            sign * expanded
+        }
     }
 }
 
@@ -387,6 +444,8 @@ impl ReduxDefinition {
                 .map_err(|_| DeviceContractError::InvalidParameterValue)
         };
         let filter = tracking_low_pass(f64::from(settings.rate_hz), sample_rate);
+        let quantizer =
+            QuantizerParams::from_bits_shape(f64::from(settings.bits), f64::from(settings.shape));
         Ok(PreparedRedux {
             settings,
             sample_rate,
@@ -399,6 +458,7 @@ impl ReduxDefinition {
             post_mix: make_smoother(if settings.post_filter { 1.0 } else { 0.0 })?,
             dry_wet: make_smoother(f64::from(settings.dry_wet))?,
             filter,
+            quantizer,
             silence_frames: sample_rate / 2,
         })
     }
@@ -477,6 +537,7 @@ pub struct PreparedRedux {
     post_mix: OnePoleSmoother,
     dry_wet: OnePoleSmoother,
     filter: BiquadCoefficients,
+    quantizer: QuantizerParams,
     silence_frames: u32,
 }
 
@@ -553,11 +614,14 @@ impl crate::inline_owned::InlinePreparedProcessor for PreparedRedux {
             post_mix: self.post_mix,
             dry_wet: self.dry_wet,
             filter: self.filter,
+            quantizer: self.quantizer,
+            rate_ratio: (self.rate.value() / f64::from(self.sample_rate)).clamp(1.0e-5, 1.0),
             channels: [
                 ChannelState::new(JITTER_SEEDS[0]),
                 ChannelState::new(JITTER_SEEDS[1]),
             ],
             silent_frames: 0,
+            history_clear: true,
         }
     }
 }
@@ -600,25 +664,29 @@ impl ChannelState {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[inline]
     fn process(
         &mut self,
         input: f64,
         filter: &BiquadCoefficients,
         rate_ratio: f64,
         jitter: f64,
-        bits: f64,
-        shape: f64,
+        quantizer: &QuantizerParams,
         pre_mix: f64,
         post_mix: f64,
+        cached_crushed: &mut Option<f64>,
+        can_use_cache: bool,
     ) -> f64 {
         let pre_filtered = filter.process_tdf2_paired_flush(input, &mut self.pre_lpf);
         let pre = input + (pre_filtered - input) * pre_mix;
 
-        if rate_ratio >= 1.0 && jitter <= 1.0e-6 {
+        let held_updated = if rate_ratio >= 1.0 && jitter <= 1.0e-6 {
             self.held = pre;
             self.phase = 1.0;
             self.threshold = 1.0;
+            true
         } else {
+            let mut updated = false;
             if self.phase >= self.threshold {
                 self.phase -= self.threshold;
                 if self.phase >= 1.0 {
@@ -631,11 +699,27 @@ impl ChannelState {
                     0.0
                 };
                 self.threshold = (1.0 + jitter_offset).clamp(0.25, 1.75);
+                updated = true;
             }
             self.phase += rate_ratio;
-        }
+            updated
+        };
 
-        let crushed = quantize_sample(self.held, bits, shape);
+        let crushed = if !held_updated && can_use_cache {
+            if let Some(cached) = *cached_crushed {
+                cached
+            } else {
+                let c = quantizer.quantize(self.held);
+                *cached_crushed = Some(c);
+                c
+            }
+        } else {
+            let c = quantizer.quantize(self.held);
+            if can_use_cache {
+                *cached_crushed = Some(c);
+            }
+            c
+        };
         let post_filtered = filter.process_tdf2_paired_flush(crushed, &mut self.post_lpf);
         flush_quiet(crushed + (post_filtered - crushed) * post_mix)
     }
@@ -653,8 +737,11 @@ pub struct ReduxRuntime {
     post_mix: OnePoleSmoother,
     dry_wet: OnePoleSmoother,
     filter: BiquadCoefficients,
+    quantizer: QuantizerParams,
+    rate_ratio: f64,
     channels: [ChannelState; 2],
     silent_frames: u32,
+    history_clear: bool,
 }
 
 impl ReduxRuntime {
@@ -663,6 +750,7 @@ impl ReduxRuntime {
             ChannelState::new(JITTER_SEEDS[0]),
             ChannelState::new(JITTER_SEEDS[1]),
         ];
+        self.history_clear = true;
     }
 
     fn apply_targets(&mut self, settings: Settings) {
@@ -677,28 +765,62 @@ impl ReduxRuntime {
         self.dry_wet.set_target(f64::from(settings.dry_wet));
     }
 
-    fn process_frame(&mut self, frame: &mut StereoFrame) {
-        let rate_moving = !self.rate.is_settled();
-        let rate_hz = self.rate.advance();
-        if rate_moving {
-            self.filter = tracking_low_pass(rate_hz, self.base.sample_rate);
+    fn apply_single_target(&mut self, slot: usize, settings: Settings) {
+        match slot {
+            0 => self.rate.set_target(f64::from(settings.rate_hz)),
+            1 => self.jitter.set_target(f64::from(settings.jitter)),
+            2 => self.bits.set_target(f64::from(settings.bits)),
+            3 => self.shape.set_target(f64::from(settings.shape)),
+            4 => self
+                .pre_mix
+                .set_target(if settings.pre_filter { 1.0 } else { 0.0 }),
+            5 => self
+                .post_mix
+                .set_target(if settings.post_filter { 1.0 } else { 0.0 }),
+            _ => self.dry_wet.set_target(f64::from(settings.dry_wet)),
         }
-        let jitter = self.jitter.advance();
-        let bits = self.bits.advance();
-        let shape = self.shape.advance();
-        let pre_mix = self.pre_mix.advance();
-        let post_mix = self.post_mix.advance();
-        let wet_mix = self.dry_wet.advance();
+    }
 
-        if !frame.iter().all(|s| s.is_finite()) {
-            *frame = [0.0; 2];
+    fn all_smoothers_settled(&self) -> bool {
+        self.rate.is_settled()
+            && self.jitter.is_settled()
+            && self.bits.is_settled()
+            && self.shape.is_settled()
+            && self.pre_mix.is_settled()
+            && self.post_mix.is_settled()
+            && self.dry_wet.is_settled()
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    #[inline]
+    fn process_frame_params(
+        &mut self,
+        frame: &mut StereoFrame,
+        bypassed: bool,
+        filter: &BiquadCoefficients,
+        quantizer: &QuantizerParams,
+        rate_ratio: f64,
+        jitter: f64,
+        pre_mix: f64,
+        post_mix: f64,
+        wet_mix: f64,
+        cached_crushed: &mut [Option<f64>; 2],
+        can_use_cache: bool,
+    ) {
+        let mut sample = *frame;
+        if !sample.iter().all(|s| s.is_finite()) {
+            sample = [0.0; 2];
         }
-        if *frame == [0.0; 2] {
+        if sample == [0.0; 2] {
             let limit = self.base.silence_frames;
             self.silent_frames = self.silent_frames.saturating_add(1).min(limit);
             if self.silent_frames == limit {
-                if !self.channels.iter().all(ChannelState::is_clear) {
+                if !self.history_clear {
                     self.clear_history();
+                    *cached_crushed = [None, None];
+                }
+                if !bypassed {
+                    *frame = sample;
                 }
                 return;
             }
@@ -706,24 +828,123 @@ impl ReduxRuntime {
             self.silent_frames = 0;
         }
 
-        let rate_ratio = (rate_hz / f64::from(self.base.sample_rate)).clamp(1.0e-5, 1.0);
-        for (sample, channel) in frame.iter_mut().zip(&mut self.channels) {
-            let dry = f64::from(*sample);
-            let wet = channel.process(
-                dry,
-                &self.filter,
+        self.history_clear = false;
+
+        let dry0 = f64::from(sample[0]);
+        let dry1 = f64::from(sample[1]);
+        let wet0 = self.channels[0].process(
+            dry0,
+            filter,
+            rate_ratio,
+            jitter,
+            quantizer,
+            pre_mix,
+            post_mix,
+            &mut cached_crushed[0],
+            can_use_cache,
+        );
+        let wet1 = self.channels[1].process(
+            dry1,
+            filter,
+            rate_ratio,
+            jitter,
+            quantizer,
+            pre_mix,
+            post_mix,
+            &mut cached_crushed[1],
+            can_use_cache,
+        );
+        if !bypassed {
+            if wet_mix == 0.0 {
+                *frame = [dry0 as f32, dry1 as f32];
+            } else {
+                *frame = [
+                    (dry0 + (wet0 - dry0) * wet_mix) as f32,
+                    (dry1 + (wet1 - dry1) * wet_mix) as f32,
+                ];
+            }
+        }
+    }
+
+    fn process_frame(
+        &mut self,
+        frame: &mut StereoFrame,
+        bypassed: bool,
+        cached_crushed: &mut [Option<f64>; 2],
+    ) {
+        let rate_moving = !self.rate.is_settled();
+        let rate_hz = self.rate.advance();
+        if rate_moving {
+            self.filter = tracking_low_pass(rate_hz, self.base.sample_rate);
+            self.rate_ratio = (rate_hz / f64::from(self.base.sample_rate)).clamp(1.0e-5, 1.0);
+        }
+        let jitter = self.jitter.advance();
+        let quantizer_moving = !self.bits.is_settled() || !self.shape.is_settled();
+        let bits = self.bits.advance();
+        let shape = self.shape.advance();
+        if quantizer_moving {
+            self.quantizer = QuantizerParams::from_bits_shape(bits, shape);
+            *cached_crushed = [None, None];
+        }
+        let pre_mix = self.pre_mix.advance();
+        let post_mix = self.post_mix.advance();
+        let wet_mix = self.dry_wet.advance();
+        let rate_ratio = self.rate_ratio;
+        let filter = self.filter;
+        let quantizer = self.quantizer;
+        self.process_frame_params(
+            frame,
+            bypassed,
+            &filter,
+            &quantizer,
+            rate_ratio,
+            jitter,
+            pre_mix,
+            post_mix,
+            wet_mix,
+            cached_crushed,
+            !quantizer_moving,
+        );
+    }
+
+    fn process_frames(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
+        if frames.is_empty() {
+            return;
+        }
+        let mut cached_crushed = [None, None];
+        if !self.all_smoothers_settled() {
+            for frame in frames {
+                self.process_frame(frame, bypassed, &mut cached_crushed);
+            }
+            return;
+        }
+        if self.history_clear
+            && self.silent_frames == self.base.silence_frames
+            && frames.iter().all(|&f| f == [0.0; 2])
+        {
+            return;
+        }
+        let filter = self.filter;
+        let quantizer = self.quantizer;
+        let rate_ratio = self.rate_ratio;
+        let jitter = self.jitter.value();
+        let pre_mix = self.pre_mix.value();
+        let post_mix = self.post_mix.value();
+        let wet_mix = self.dry_wet.value();
+        for frame in frames {
+            self.process_frame_params(
+                frame,
+                bypassed,
+                &filter,
+                &quantizer,
                 rate_ratio,
                 jitter,
-                bits,
-                shape,
                 pre_mix,
                 post_mix,
+                wet_mix,
+                &mut cached_crushed,
+                true,
             );
-            *sample = if wet_mix == 0.0 {
-                dry as f32
-            } else {
-                (dry + (wet - dry) * wet_mix) as f32
-            };
         }
     }
 
@@ -733,9 +954,65 @@ impl ReduxRuntime {
         values: &dyn hex_lattice::NativeParameterAutomation,
         bypassed: bool,
     ) -> Result<(), DeviceContractError> {
+        if frames.is_empty() {
+            return Ok(());
+        }
         let mut resolved = self
             .controls
             .resolve_block(&BINDINGS, values, frames.len())?;
+        if resolved.is_constant_block() {
+            if let Some(next) = self.controls.sample(&BINDINGS, &mut resolved, values, 0)? {
+                self.apply_targets(next.effective());
+                self.controls.install(next);
+            }
+            self.process_frames(frames, bypassed);
+            return Ok(());
+        }
+        if let Some((varying_slot, varying_id)) = resolved.single_varying_lane()
+            && frames.len() <= 256
+        {
+            let mut lane_values = [None; 256];
+            values.fill_values(varying_id, &mut lane_values[..frames.len()])?;
+            let first = lane_values[0];
+            if lane_values[1..frames.len()].iter().all(|&v| v == first) {
+                if let Some(next) = self.controls.sample_single_varying(
+                    &BINDINGS,
+                    &mut resolved,
+                    varying_slot,
+                    first,
+                )? {
+                    self.apply_targets(next.effective());
+                    self.controls.install(next);
+                }
+                self.process_frames(frames, bypassed);
+                return Ok(());
+            }
+            let mut cached_crushed = [None, None];
+            if let Some(next) = self.controls.sample_single_varying(
+                &BINDINGS,
+                &mut resolved,
+                varying_slot,
+                first,
+            )? {
+                self.apply_targets(next.effective());
+                self.controls.install(next);
+            }
+            self.process_frame(&mut frames[0], bypassed, &mut cached_crushed);
+            for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
+                if let Some(slot_idx) = self.controls.update_initialized_single_varying(
+                    &BINDINGS,
+                    &mut resolved,
+                    varying_slot,
+                    lane_values[offset],
+                )? {
+                    let effective = *self.controls.effective_ref();
+                    self.apply_single_target(slot_idx, effective);
+                }
+                self.process_frame(frame, bypassed, &mut cached_crushed);
+            }
+            return Ok(());
+        }
+        let mut cached_crushed = [None, None];
         for (offset, frame) in frames.iter_mut().enumerate() {
             if let Some(next) = self
                 .controls
@@ -744,11 +1021,7 @@ impl ReduxRuntime {
                 self.apply_targets(next.effective());
                 self.controls.install(next);
             }
-            let original = *frame;
-            self.process_frame(frame);
-            if bypassed {
-                *frame = original;
-            }
+            self.process_frame(frame, bypassed, &mut cached_crushed);
         }
         Ok(())
     }
@@ -760,19 +1033,14 @@ impl NativeProcessorRuntime for ReduxRuntime {
     }
     crate::parameter_binding::delegate_automated_block_processing!(process_automated);
     fn process_block(&mut self, frames: &mut [StereoFrame], _: &dyn hex_lattice::DeviceResources) {
-        for frame in frames {
-            self.process_frame(frame);
-        }
+        self.process_frames(frames, false);
     }
     fn process_bypassed_block(
         &mut self,
         frames: &mut [StereoFrame],
         _: &dyn hex_lattice::DeviceResources,
     ) {
-        for frame in frames {
-            let mut scratch = *frame;
-            self.process_frame(&mut scratch);
-        }
+        self.process_frames(frames, true);
     }
     fn reset(&mut self) {
         self.controls.reset();
@@ -784,11 +1052,13 @@ impl NativeProcessorRuntime for ReduxRuntime {
         self.post_mix = self.base.post_mix;
         self.dry_wet = self.base.dry_wet;
         self.filter = self.base.filter;
+        self.quantizer = self.base.quantizer;
+        self.rate_ratio = (self.rate.value() / f64::from(self.base.sample_rate)).clamp(1.0e-5, 1.0);
         self.clear_history();
         self.silent_frames = 0;
     }
     fn is_quiescent(&self) -> bool {
-        self.channels.iter().all(ChannelState::is_clear)
+        self.history_clear || self.channels.iter().all(ChannelState::is_clear)
     }
     fn can_copy_history_from(&self, previous: &dyn NativeProcessorRuntime) -> bool {
         previous
@@ -806,6 +1076,8 @@ impl NativeProcessorRuntime for ReduxRuntime {
         };
         self.channels = previous.channels;
         self.silent_frames = previous.silent_frames;
+        self.history_clear =
+            previous.history_clear && self.channels.iter().all(ChannelState::is_clear);
         self.rate.inherit_value(&previous.rate);
         self.jitter.inherit_value(&previous.jitter);
         self.bits.inherit_value(&previous.bits);
@@ -814,6 +1086,8 @@ impl NativeProcessorRuntime for ReduxRuntime {
         self.post_mix.inherit_value(&previous.post_mix);
         self.dry_wet.inherit_value(&previous.dry_wet);
         self.filter = tracking_low_pass(self.rate.value(), self.base.sample_rate);
+        self.quantizer = QuantizerParams::from_bits_shape(self.bits.value(), self.shape.value());
+        self.rate_ratio = (self.rate.value() / f64::from(self.base.sample_rate)).clamp(1.0e-5, 1.0);
         if self.base.admitted == previous.base.admitted && self.base.admitted.iter().any(|&a| a) {
             self.controls.inherit(&previous.controls);
             self.rate.set_target(previous.rate.target());
@@ -953,5 +1227,251 @@ mod tests {
                 .is_err()
         );
         assert!(decode(&NativeDeviceState::new(REDUX_TYPE_ID, 1, vec![0; 4]).unwrap()).is_err());
+    }
+
+    struct TestAutomation {
+        ids: Vec<ParameterId>,
+        values: Vec<Vec<Option<ParameterValue>>>,
+        advertise_constant: bool,
+    }
+
+    impl hex_lattice::NativeParameterAutomation for TestAutomation {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            &self.ids
+        }
+        fn value_at(&self, id: ParameterId, offset: usize) -> Option<ParameterValue> {
+            let idx = self.ids.iter().position(|&p| p == id)?;
+            self.values[idx][offset]
+        }
+        fn constant_block_values(
+            &self,
+            _frames: usize,
+            output: &mut [Option<ParameterValue>],
+        ) -> Result<bool, DeviceContractError> {
+            if !self.advertise_constant {
+                return Ok(false);
+            }
+            for (slot, lane) in output.iter_mut().zip(&self.values) {
+                *slot = lane[0];
+            }
+            Ok(true)
+        }
+    }
+
+    #[test]
+    fn companded_quantizer_matches_reference_and_is_partition_invariant() {
+        let reference = |sample: f64, bits: f64, shape: f64| -> f64 {
+            if bits >= 16.0 {
+                return sample;
+            }
+            let levels = 2.0_f64.powf((bits - 1.0).clamp(0.0, 15.0));
+            let mu = 15.0 * shape.clamp(0.0, 1.0);
+            if mu <= 1.0e-6 {
+                (sample * levels).round() / levels
+            } else {
+                let sign = sample.signum();
+                let mag = sample.abs().min(1.0);
+                let compressed = (1.0 + mu * mag).ln() / (1.0 + mu).ln();
+                let stepped = (compressed * levels).round() / levels;
+                let expanded = ((1.0 + mu).powf(stepped) - 1.0) / mu;
+                sign * expanded
+            }
+        };
+
+        for bits in [2.0, 4.5, 8.0, 12.0, 16.0] {
+            for shape in [0.0, 0.25, 0.75, 1.0] {
+                let q = QuantizerParams::from_bits_shape(bits, shape);
+                for i in -100..=100 {
+                    let s = i as f64 / 100.0;
+                    let got = q.quantize(s);
+                    let want = reference(s, bits, shape);
+                    assert!(
+                        (got - want).abs() <= 1.0e-12,
+                        "bits={bits} shape={shape} s={s}: got={got} want={want}"
+                    );
+                }
+            }
+        }
+
+        // Partition invariance with companding + downsampling + jitter (exercises held-sample cache).
+        let base = REDUX_DEFINITION.default_state().unwrap();
+        let state = REDUX_DEFINITION
+            .patch_parameter(&base, parameter::RATE, ParameterValue::Float(6_000.0))
+            .and_then(|s| {
+                REDUX_DEFINITION.patch_parameter(&s, parameter::BITS, ParameterValue::Float(6.0))
+            })
+            .and_then(|s| {
+                REDUX_DEFINITION.patch_parameter(&s, parameter::SHAPE, ParameterValue::Float(0.75))
+            })
+            .and_then(|s| {
+                REDUX_DEFINITION.patch_parameter(&s, parameter::JITTER, ParameterValue::Float(0.4))
+            })
+            .unwrap();
+        let prep = ReduxDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
+        let input: Vec<StereoFrame> = (0..512)
+            .map(|i| {
+                [
+                    (i as f32 * 0.13).sin() * 0.7,
+                    (i as f32 * 0.17).cos() * 0.65,
+                ]
+            })
+            .collect();
+        let mut single = crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+        let mut chunked =
+            crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+        let mut out_single = input.clone();
+        single.process_block(&mut out_single, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        let mut out_chunked = input;
+        let mut pos = 0;
+        for size in [1, 3, 7, 17, 64, 191, 229] {
+            let end = (pos + size).min(out_chunked.len());
+            chunked.process_block(
+                &mut out_chunked[pos..end],
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            );
+            pos = end;
+        }
+        assert_eq!(out_single, out_chunked);
+    }
+
+    #[test]
+    fn automation_fast_paths_bypass_silence_wakeup_and_history_copy() {
+        let base = REDUX_DEFINITION.default_state().unwrap();
+        let state = REDUX_DEFINITION
+            .patch_parameter(&base, parameter::RATE, ParameterValue::Float(6_000.0))
+            .and_then(|s| {
+                REDUX_DEFINITION.patch_parameter(&s, parameter::BITS, ParameterValue::Float(6.0))
+            })
+            .and_then(|s| {
+                REDUX_DEFINITION.patch_parameter(&s, parameter::SHAPE, ParameterValue::Float(0.75))
+            })
+            .unwrap();
+        let params = [parameter::BITS, parameter::DRY_WET];
+        let prep = ReduxDefinition::prepare_owned(&state, 48_000, &params).unwrap();
+        let input: Vec<StereoFrame> = (0..128)
+            .map(|i| {
+                [
+                    (i as f32 * 0.13).sin() * 0.5,
+                    (i as f32 * 0.19).cos() * 0.45,
+                ]
+            })
+            .collect();
+
+        // 1. Constant-block fast path vs scalar fallback (bit-identical).
+        let const_fast = TestAutomation {
+            ids: params.to_vec(),
+            values: vec![
+                vec![Some(ParameterValue::Float(5.0)); input.len()],
+                vec![Some(ParameterValue::Float(0.75)); input.len()],
+            ],
+            advertise_constant: true,
+        };
+        let const_scalar = TestAutomation {
+            ids: params.to_vec(),
+            values: const_fast.values.clone(),
+            advertise_constant: false,
+        };
+        let mut rt_fast =
+            crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+        let mut rt_scalar =
+            crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+        let mut out_fast = input.clone();
+        let mut out_scalar = input.clone();
+        rt_fast
+            .process_block_with_automation(
+                &mut out_fast,
+                None,
+                &const_fast,
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+        rt_scalar
+            .process_block_with_automation(
+                &mut out_scalar,
+                None,
+                &const_scalar,
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            )
+            .unwrap();
+        assert_eq!(out_fast, out_scalar);
+
+        // 2. Single-varying-lane on DRY_WET (quantizer fixed) and on BITS (quantizer moving).
+        for vary_bits in [false, true] {
+            let varying = TestAutomation {
+                ids: params.to_vec(),
+                values: if vary_bits {
+                    vec![
+                        (0..input.len())
+                            .map(|i| Some(ParameterValue::Float(3.0 + 8.0 * i as f32 / 128.0)))
+                            .collect(),
+                        vec![Some(ParameterValue::Float(0.8)); input.len()],
+                    ]
+                } else {
+                    vec![
+                        vec![Some(ParameterValue::Float(6.0)); input.len()],
+                        (0..input.len())
+                            .map(|i| Some(ParameterValue::Float(0.2 + 0.6 * i as f32 / 128.0)))
+                            .collect(),
+                    ]
+                },
+                advertise_constant: false,
+            };
+            let mut rt_single =
+                crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+            let mut rt_ref =
+                crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+            let mut out_single = input.clone();
+            let mut out_ref = input.clone();
+            rt_single
+                .process_block_with_automation(
+                    &mut out_single,
+                    None,
+                    &varying,
+                    &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                )
+                .unwrap();
+            for (i, frame) in out_ref.iter_mut().enumerate() {
+                let one = TestAutomation {
+                    ids: params.to_vec(),
+                    values: vec![vec![varying.values[0][i]], vec![varying.values[1][i]]],
+                    advertise_constant: false,
+                };
+                rt_ref
+                    .process_block_with_automation(
+                        std::slice::from_mut(frame),
+                        None,
+                        &one,
+                        &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                    )
+                    .unwrap();
+            }
+            assert_eq!(out_single, out_ref, "vary_bits={vary_bits}");
+        }
+
+        // 3. Bypass preserves input bit-identically.
+        let mut bypassed = input.clone();
+        rt_fast.process_bypassed_block(&mut bypassed, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert_eq!(bypassed, input);
+
+        // 4. Quiescence via silence, repeated silent blocks, wake-up, and copy_history_from.
+        let mut silence = vec![[0.0f32; 2]; 25_000];
+        rt_fast.process_block(&mut silence, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert!(rt_fast.is_quiescent());
+        let mut more_silence = vec![[0.0f32; 2]; 256];
+        rt_fast.process_block(&mut more_silence, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert!(rt_fast.is_quiescent());
+
+        let mut wake = input.clone();
+        rt_fast.process_block(&mut wake, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert!(!rt_fast.is_quiescent());
+
+        let mut copied = crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+        copied.copy_history_from(&rt_fast);
+        assert!(!copied.is_quiescent());
+        let mut a = input.clone();
+        let mut b = input;
+        rt_fast.process_block(&mut a, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        copied.process_block(&mut b, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        assert_eq!(a, b);
     }
 }
