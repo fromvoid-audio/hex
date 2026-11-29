@@ -226,8 +226,18 @@ impl SignalGraph {
         if nodes > MAX_COMPENSATION_NODES || edges > MAX_COMPENSATION_EDGES {
             return Err(error(CompensationError::GraphLimit));
         }
-        let mut builder = Builder::default();
+        let canonical_track = |index: usize, id: TrackId| {
+            canonical
+                .tracks()
+                .get(index)
+                .filter(|track| track.id() == id)
+                .or_else(|| canonical.track(id))
+        };
+        let mut builder = Builder::try_with_capacity(nodes, edges)?;
         let mut tracks = Vec::new();
+        tracks
+            .try_reserve_exact(project.tracks.len())
+            .map_err(|_| Invalid("could not reserve prepared track plans"))?;
         for (index, track) in project.tracks.iter().enumerate() {
             if track.instrument_runtime_latency != track.instrument_latency {
                 return Err(Invalid(
@@ -281,7 +291,7 @@ impl SignalGraph {
             let mut group_output_mutes = Vec::new();
             if let Some(owner) = track
                 .canonical_track_id()
-                .and_then(|id| canonical.track(id))
+                .and_then(|id| canonical_track(index, id))
             {
                 let ranges = owner.group_output_mutes();
                 group_output_mutes
@@ -306,7 +316,13 @@ impl SignalGraph {
             });
         }
         let mut returns = Vec::new();
+        returns
+            .try_reserve_exact(project.return_buses.len())
+            .map_err(|_| Invalid("could not reserve prepared return plans"))?;
         let mut inputs = Vec::new();
+        inputs
+            .try_reserve_exact(project.return_buses.len())
+            .map_err(|_| Invalid("could not reserve prepared return inputs"))?;
         for bus in &project.return_buses {
             let input = builder.node(NodeId::ReturnInput(bus.id.value()), Some(0));
             inputs.push(input);
@@ -339,9 +355,8 @@ impl SignalGraph {
         for index in 0..tracks.len() {
             let (parent, explicit_output) = match tracks[index].id {
                 Some(id) => {
-                    let canonical_track = canonical
-                        .track(id)
-                        .ok_or(Invalid("canonical track is missing"))?;
+                    let canonical_track =
+                        canonical_track(index, id).ok_or(Invalid("canonical track is missing"))?;
                     (
                         canonical_track.parent_group(),
                         canonical_track.output_destination(),
@@ -505,77 +520,150 @@ impl SignalGraph {
             ));
         }
         // Typed identities assign stable generic keys, independent of traversal order.
-        let keys: BTreeMap<_, _> = builder
-            .nodes
-            .iter()
-            .map(|(id, _)| *id)
-            .collect::<std::collections::BTreeSet<_>>()
-            .into_iter()
-            .enumerate()
-            .map(|(index, id)| (id, index as u64 + 1))
-            .collect();
-        if keys.len() != builder.nodes.len() {
+        let node_count = builder.nodes.len();
+        let mut sorted_nodes = Vec::new();
+        sorted_nodes
+            .try_reserve_exact(node_count)
+            .map_err(|_| Invalid("could not reserve signal graph node keys"))?;
+        sorted_nodes.extend(
+            builder
+                .nodes
+                .iter()
+                .enumerate()
+                .map(|(old_index, &(id, _))| (id, old_index)),
+        );
+        sorted_nodes.sort_unstable_by_key(|&(id, _)| id);
+        if sorted_nodes.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(Invalid("signal graph has duplicate typed nodes"));
         }
-        let nodes: Vec<_> = builder
-            .nodes
-            .iter()
-            .map(|(id, latency)| LatencyNode {
-                key: keys[id],
-                latency_frames: *latency,
-            })
-            .collect();
-        let mut edge_order: Vec<_> = (0..builder.edges.len()).collect();
-        edge_order.sort_by_key(|&i| {
-            let (from, to) = builder.edges[i];
-            (keys[&builder.nodes[from].0], keys[&builder.nodes[to].0])
-        });
-        let mut edge_keys = vec![0; builder.edges.len()];
-        for (key, &index) in edge_order.iter().enumerate() {
+        let mut node_keys = Vec::new();
+        node_keys
+            .try_reserve_exact(node_count)
+            .map_err(|_| Invalid("could not reserve signal graph node keys"))?;
+        node_keys.resize(node_count, 0_u64);
+        let mut typed = Vec::new();
+        typed
+            .try_reserve_exact(node_count)
+            .map_err(|_| Invalid("could not reserve signal graph typed nodes"))?;
+        for (rank, &(id, old_index)) in sorted_nodes.iter().enumerate() {
+            node_keys[old_index] = rank as u64 + 1;
+            typed.push(id);
+        }
+        let mut nodes = Vec::new();
+        nodes
+            .try_reserve_exact(node_count)
+            .map_err(|_| Invalid("could not reserve signal graph latency nodes"))?;
+        for (old_index, &(_, latency)) in builder.nodes.iter().enumerate() {
+            nodes.push(LatencyNode {
+                key: node_keys[old_index],
+                latency_frames: latency,
+            });
+        }
+        let edge_count = builder.edges.len();
+        let mut edge_sort = Vec::new();
+        edge_sort
+            .try_reserve_exact(edge_count)
+            .map_err(|_| Invalid("could not reserve signal graph edge sort"))?;
+        for (i, &(from, to)) in builder.edges.iter().enumerate() {
+            edge_sort.push((node_keys[from], node_keys[to], i));
+        }
+        edge_sort.sort_unstable();
+        let mut edge_keys = Vec::new();
+        edge_keys
+            .try_reserve_exact(edge_count)
+            .map_err(|_| Invalid("could not reserve signal graph edge keys"))?;
+        edge_keys.resize(edge_count, 0_u64);
+        for (key, &(_, _, index)) in edge_sort.iter().enumerate() {
             edge_keys[index] = key as u64 + 1;
         }
-        let edges: Vec<_> = builder
-            .edges
-            .iter()
-            .enumerate()
-            .map(|(i, &(from, to))| LatencyEdge {
+        let mut edges = Vec::new();
+        edges
+            .try_reserve_exact(edge_count)
+            .map_err(|_| Invalid("could not reserve signal graph latency edges"))?;
+        for (i, &(from, to)) in builder.edges.iter().enumerate() {
+            edges.push(LatencyEdge {
                 key: edge_keys[i],
-                from: keys[&builder.nodes[from].0],
-                to: keys[&builder.nodes[to].0],
-            })
-            .collect();
+                from: node_keys[from],
+                to: node_keys[to],
+            });
+        }
         let plan =
             LatencyPlan::build(&nodes, &edges, CompensationLimits::default()).map_err(error)?;
-        let node_index = |old: usize| {
-            plan.node_index(nodes[old].key)
-                .ok_or(Invalid("signal graph node mapping is missing"))
+        let node_index = |old: usize| -> Result<usize, Invalid> {
+            let key = nodes[old].key;
+            let direct = (key - 1) as usize;
+            if plan.nodes().get(direct).is_some_and(|node| node.key == key) {
+                Ok(direct)
+            } else {
+                plan.node_index(key)
+                    .ok_or(Invalid("signal graph node mapping is missing"))
+            }
         };
-        let is_main_node = |index: usize| {
-            main_devices
-                .iter()
-                .any(|old| nodes[*old].key == plan.nodes()[index].key)
-        };
-        // A Main Compressor's two stage inputs also need their existing
-        // transactional delay histories, unlike ordinary serial Main edges.
-        let main_key_edges: std::collections::BTreeSet<_> = authored_keys
-            .iter()
-            .filter(|(node, _)| main_devices.contains(node))
-            .flat_map(|(_, stage)| [edge_keys[stage.key_edge], edge_keys[stage.main_edge]])
-            .collect();
-        let pre_main_edges: Vec<_> = plan
-            .edges()
-            .iter()
-            .enumerate()
-            .filter(|(_, edge)| {
-                (!is_main_node(edge.from_index) && !is_main_node(edge.to_index))
-                    || main_key_edges.contains(&edge.key)
-            })
-            .map(|(index, _)| index)
-            .collect();
-        let edge_index = |old: usize| {
-            plan.edge_index(edge_keys[old])
-                .and_then(|index| pre_main_edges.iter().position(|edge| *edge == index))
-                .ok_or(Invalid("signal graph edge mapping is missing"))
+        let mut pre_main_edges = Vec::new();
+        let mut edge_to_pre_main = Vec::new();
+        if main_devices.is_empty() {
+            pre_main_edges
+                .try_reserve_exact(plan.edges().len())
+                .map_err(|_| Invalid("could not reserve pre-main edges"))?;
+            pre_main_edges.extend(0..plan.edges().len());
+        } else {
+            let mut is_main_node = Vec::new();
+            is_main_node
+                .try_reserve_exact(plan.nodes().len())
+                .map_err(|_| Invalid("could not reserve main node mask"))?;
+            is_main_node.resize(plan.nodes().len(), false);
+            for &old in &main_devices {
+                is_main_node[node_index(old)?] = true;
+            }
+            // A Main Compressor's two stage inputs also need their existing
+            // transactional delay histories, unlike ordinary serial Main edges.
+            let main_key_edges: Vec<u64> = if authored_keys.is_empty() {
+                Vec::new()
+            } else {
+                let mut keys: Vec<u64> = authored_keys
+                    .iter()
+                    .filter(|(node, _)| main_devices.contains(node))
+                    .flat_map(|(_, stage)| [edge_keys[stage.key_edge], edge_keys[stage.main_edge]])
+                    .collect();
+                keys.sort_unstable();
+                keys.dedup();
+                keys
+            };
+            edge_to_pre_main
+                .try_reserve_exact(plan.edges().len())
+                .map_err(|_| Invalid("could not reserve pre-main edge map"))?;
+            edge_to_pre_main.resize(plan.edges().len(), None);
+            pre_main_edges
+                .try_reserve_exact(plan.edges().len())
+                .map_err(|_| Invalid("could not reserve pre-main edges"))?;
+            for (index, edge) in plan.edges().iter().enumerate() {
+                if (!is_main_node[edge.from_index] && !is_main_node[edge.to_index])
+                    || main_key_edges.binary_search(&edge.key).is_ok()
+                {
+                    let slot = pre_main_edges.len();
+                    pre_main_edges.push(index);
+                    edge_to_pre_main[index] = Some(slot);
+                }
+            }
+        }
+        let edge_index = |old: usize| -> Result<usize, Invalid> {
+            let key = edge_keys[old];
+            let direct = (key - 1) as usize;
+            let plan_idx = if plan.edges().get(direct).is_some_and(|edge| edge.key == key) {
+                direct
+            } else {
+                plan.edge_index(key)
+                    .ok_or(Invalid("signal graph edge mapping is missing"))?
+            };
+            if edge_to_pre_main.is_empty() {
+                Ok(plan_idx)
+            } else {
+                edge_to_pre_main
+                    .get(plan_idx)
+                    .copied()
+                    .flatten()
+                    .ok_or(Invalid("signal graph edge mapping is missing"))
+            }
         };
         let mut key_stages = Vec::new();
         if !authored_keys.is_empty() {
@@ -772,7 +860,7 @@ impl SignalGraph {
             returns,
             owner_order,
             owner_waves,
-            typed: keys.into_keys().collect(),
+            typed,
         };
         // Charge actual prepared table capacity before admitting runtime owners.
         if graph

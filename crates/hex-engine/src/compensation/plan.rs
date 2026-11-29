@@ -92,6 +92,13 @@ impl LatencyPlan {
         let mut planned_edges = reserved(edges.len())?;
         let mut indegree = reserved(nodes.len())?;
         indegree.resize(nodes.len(), 0_usize);
+        let mut out_start = reserved(
+            nodes
+                .len()
+                .checked_add(1)
+                .ok_or(CompensationError::ArithmeticOverflow)?,
+        )?;
+        out_start.resize(nodes.len() + 1, 0_usize);
         for edge in edges {
             let from_index = planned_nodes
                 .binary_search_by_key(&edge.from, |node| node.key)
@@ -100,6 +107,9 @@ impl LatencyPlan {
                 .binary_search_by_key(&edge.to, |node| node.key)
                 .map_err(|_| CompensationError::MissingNode)?;
             indegree[to_index] = indegree[to_index]
+                .checked_add(1)
+                .ok_or(CompensationError::ArithmeticOverflow)?;
+            out_start[from_index + 1] = out_start[from_index + 1]
                 .checked_add(1)
                 .ok_or(CompensationError::ArithmeticOverflow)?;
             planned_edges.push(PlannedEdge {
@@ -116,15 +126,33 @@ impl LatencyPlan {
         {
             return Err(CompensationError::DuplicateEdge);
         }
+        // Build CSR outgoing adjacency so topological traversal visits each edge
+        // once in O(N + E) instead of scanning all edges per node in O(N * E).
+        for idx in 1..out_start.len() {
+            out_start[idx] += out_start[idx - 1];
+        }
+        let mut out_targets = reserved(planned_edges.len())?;
+        out_targets.resize(planned_edges.len(), 0_usize);
+        let mut out_cursor = reserved(nodes.len())?;
+        out_cursor.extend_from_slice(&out_start[..nodes.len()]);
+        for edge in &planned_edges {
+            let slot = out_cursor[edge.from_index];
+            out_targets[slot] = edge.to_index;
+            out_cursor[edge.from_index] = slot + 1;
+        }
+        // Min-heap of ready node indices preserves the exact smallest-index-first
+        // tie-breaking order of linear `indegree` scanning in O((N + E) log N).
+        let mut ready = std::collections::BinaryHeap::new();
+        ready
+            .try_reserve_exact(nodes.len())
+            .map_err(|_| CompensationError::Allocation)?;
+        for (idx, &count) in indegree.iter().enumerate() {
+            if count == 0 {
+                ready.push(std::cmp::Reverse(idx));
+            }
+        }
         let mut order = reserved(nodes.len())?;
-        while order.len() < planned_nodes.len() {
-            // usize::MAX marks an already visited node. Stable-key scanning makes
-            // ties deterministic without another heap or callback-side schedule.
-            let next = indegree
-                .iter()
-                .position(|&count| count == 0)
-                .ok_or(CompensationError::Cycle)?;
-            indegree[next] = usize::MAX;
+        while let Some(std::cmp::Reverse(next)) = ready.pop() {
             let input_arrival_frames = planned_nodes[next].input_arrival_frames;
             let output_arrival_frames = input_arrival_frames
                 .checked_add(planned_nodes[next].latency_frames)
@@ -134,16 +162,20 @@ impl LatencyPlan {
             }
             planned_nodes[next].output_arrival_frames = output_arrival_frames;
             order.push(next);
-            for edge in &planned_edges {
-                if edge.from_index == next {
-                    let node = &mut planned_nodes[edge.to_index];
-                    node.input_arrival_frames =
-                        node.input_arrival_frames.max(output_arrival_frames);
-                    indegree[edge.to_index] = indegree[edge.to_index]
-                        .checked_sub(1)
-                        .ok_or(CompensationError::Cycle)?;
+            for &to_index in &out_targets[out_start[next]..out_start[next + 1]] {
+                let node = &mut planned_nodes[to_index];
+                node.input_arrival_frames = node.input_arrival_frames.max(output_arrival_frames);
+                let next_indegree = indegree[to_index]
+                    .checked_sub(1)
+                    .ok_or(CompensationError::Cycle)?;
+                indegree[to_index] = next_indegree;
+                if next_indegree == 0 {
+                    ready.push(std::cmp::Reverse(to_index));
                 }
             }
+        }
+        if order.len() != planned_nodes.len() {
+            return Err(CompensationError::Cycle);
         }
         for edge in &mut planned_edges {
             edge.delay_frames = planned_nodes[edge.to_index]
