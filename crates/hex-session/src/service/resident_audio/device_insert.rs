@@ -2,6 +2,7 @@
 use super::*;
 mod detached_history;
 mod group_history;
+mod hosted_batch_history;
 mod hosted_effect_history;
 mod hosted_effect_reorder;
 mod hosted_instrument_move;
@@ -1852,7 +1853,10 @@ impl Session {
                 }
                 let hosted = match detached_history::stage(&mut session.editor, redo)? {
                     Some(edge) => Some(edge),
-                    None => hosted_effect_history::stage(&mut session.editor, redo)?,
+                    None => match hosted_effect_history::stage(&mut session.editor, redo)? {
+                        Some(edge) => Some(edge),
+                        None => hosted_batch_history::stage(&mut session.editor, redo)?,
+                    },
                 };
                 if let Some((edge, operation)) = hosted {
                     return Ok(Some(StagedResidentChange {
