@@ -277,9 +277,7 @@ mod tests {
                 project.tracks()[0].midi_clips()[0].notes()[0].start(),
                 b(10)
             );
-            let dir = std::env::temp_dir()
-                .join(format!("hex-policy39-{}-{boundary:?}", std::process::id()));
-            std::fs::create_dir(&dir).unwrap();
+            let dir = crate::test_temp::TempDir::new(&format!("hex-policy39-{boundary:?}"));
             let path = dir.join("retained.hex");
             crate::save_new(&path, &project).unwrap();
             assert_eq!(crate::load(&path).unwrap(), project);
@@ -287,7 +285,6 @@ mod tests {
                 std::fs::read(&path).unwrap(),
                 crate::encode(&project).unwrap()
             );
-            std::fs::remove_dir_all(dir).unwrap();
         }
     }
     #[test]
@@ -297,15 +294,13 @@ mod tests {
             crate::encode_document(&super::super::fade_curve_positions::encode(&project).unwrap())
                 .unwrap();
         assert_eq!(crate::decode(&old).unwrap(), project);
-        let dir = std::env::temp_dir().join(format!("hex-policy38-{}", std::process::id()));
-        std::fs::create_dir(&dir).unwrap();
+        let dir = crate::test_temp::TempDir::new("hex-policy38");
         let path = dir.join("original.hex");
         std::fs::write(&path, &old).unwrap();
         let (loaded, token) = crate::load_with_token(&path).unwrap();
         assert_eq!(loaded, project);
         assert!(token.requires_format_upgrade());
         assert_eq!(std::fs::read(&path).unwrap(), old);
-        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn legacy20_and22_writers_refuse_loop_end_without_restricting_source_end() {

@@ -215,16 +215,14 @@ mod tests {
             *expected
         );
 
-        let folder =
-            std::env::temp_dir().join(format!("hex-coincident-automation-{}", std::process::id()));
-        std::fs::create_dir(&folder).unwrap();
+        let folder = crate::test_temp::TempDir::new("hex-coincident-automation");
         let old_path = folder.join("prior.hex");
         std::fs::write(&old_path, &prior_bytes).unwrap();
         let (_, token) = crate::load_with_token(&old_path).unwrap();
         assert!(token.requires_save_confirmation(expected).unwrap());
         let new_path = folder.join("vertical.hex");
         let loaded = crate::save_new(&new_path, expected).and_then(|()| crate::load(&new_path));
-        std::fs::remove_dir_all(&folder).unwrap();
+        drop(folder);
         assert_eq!(loaded.unwrap(), *expected);
 
         let mut invalid: serde_json::Value = serde_json::from_slice(&bytes).unwrap();

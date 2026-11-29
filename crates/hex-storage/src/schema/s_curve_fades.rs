@@ -337,8 +337,7 @@ mod tests {
         );
         assert!(crate::encode_schema22(expected).is_err());
 
-        let folder = std::env::temp_dir().join(format!("hex-s-curve-{}", std::process::id()));
-        std::fs::create_dir(&folder).unwrap();
+        let folder = crate::test_temp::TempDir::new("hex-s-curve");
         let old_path = folder.join("linear.hex");
         std::fs::write(&old_path, &prior).unwrap();
         let (_, token) = crate::load_with_token(&old_path).unwrap();
@@ -346,7 +345,7 @@ mod tests {
         assert_eq!(std::fs::read(&old_path).unwrap(), prior);
         let path = folder.join("curves.hex");
         let saved = crate::save_new(&path, expected).and_then(|()| crate::load(&path));
-        std::fs::remove_dir_all(&folder).unwrap();
+        drop(folder);
         assert_eq!(saved.unwrap().snapshot(), expected.snapshot());
 
         let mut value: Value = serde_json::from_slice(&bytes).unwrap();

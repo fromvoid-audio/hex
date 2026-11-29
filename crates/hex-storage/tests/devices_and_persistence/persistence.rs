@@ -1042,8 +1042,7 @@ fn current_session_midi_and_stop_cells_roundtrip() {
 
 #[test]
 fn new_file_is_complete_and_old_file_survives_failures() {
-    let directory = std::env::temp_dir().join(format!("hex-storage-{}", std::process::id()));
-    fs::create_dir(&directory).unwrap();
+    let directory = crate::common::TempDir::new("hex-storage");
     let path = directory.join("Project.hex");
     let project = project();
     save_new(&path, &project).unwrap();
@@ -1053,7 +1052,6 @@ fn new_file_is_complete_and_old_file_survives_failures() {
     assert_eq!(fs::read(&path).unwrap(), old);
     assert!(save_new(directory.join("missing/sub.hex"), &project).is_err());
     assert_eq!(fs::read_dir(&directory).unwrap().count(), 1);
-    fs::remove_dir_all(directory).unwrap();
 }
 #[cfg(unix)]
 #[test]
@@ -1316,8 +1314,7 @@ fn compressor_sidechain_roundtrips_and_requires_schema_upgrade_consent() {
         panic!("compressor")
     };
     let original = editor.project().clone();
-    let dir = std::env::temp_dir().join(format!("hex-sidechain-schema-{}", std::process::id()));
-    fs::create_dir(&dir).unwrap();
+    let dir = crate::common::TempDir::new("hex-sidechain-schema");
     let legacy = dir.join("legacy.hex");
     save_new(&legacy, &original).unwrap();
     let (reopened, token) = hex_storage::load_with_token(&legacy).unwrap();
@@ -1351,7 +1348,6 @@ fn compressor_sidechain_roundtrips_and_requires_schema_upgrade_consent() {
     let repeated = invalid["sidechains"][0].clone();
     invalid["sidechains"].as_array_mut().unwrap().push(repeated);
     assert!(decode(&serde_json::to_vec(&invalid).unwrap()).is_err());
-    fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -1379,15 +1375,7 @@ fn track_tags_upgrade_schema69_preserve_complete_state_and_original_bytes() {
         })
         .unwrap();
     let original = editor.project().clone();
-    let dir = std::env::temp_dir().join(format!(
-        "hex-track-tags-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    fs::create_dir(&dir).unwrap();
+    let dir = crate::common::TempDir::new("hex-track-tags");
     let old = dir.join("schema69.hex");
     save_new(&old, &original).unwrap();
     let bytes = fs::read(&old).unwrap();
@@ -1409,7 +1397,4 @@ fn track_tags_upgrade_schema69_preserve_complete_state_and_original_bytes() {
     assert_eq!(load(&new).unwrap(), *editor.project());
     assert_eq!(fs::read(&old).unwrap(), bytes);
     assert_eq!(load(&old).unwrap(), original);
-    fs::remove_file(new).unwrap();
-    fs::remove_file(old).unwrap();
-    fs::remove_dir(dir).unwrap();
 }

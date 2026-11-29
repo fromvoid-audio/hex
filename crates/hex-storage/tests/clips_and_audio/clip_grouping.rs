@@ -273,20 +273,11 @@ fn nested_audio_aliases_roundtrip_and_reject_conflicting_member_projection() {
         &members[0].audio_edit().unwrap().domain.content,
         &members[1].audio_edit().unwrap().domain.content
     ));
-    let dir = std::env::temp_dir().join(format!(
-        "hex-nested-alias-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::common::TempDir::new("hex-nested-alias");
     let path = dir.join("group.hex");
     hex_storage::save_new(&path, &loaded).unwrap();
     assert_eq!(hex_storage::load(&path).unwrap().snapshot(), original);
-    std::fs::remove_file(path).unwrap();
-    std::fs::remove_dir(dir).unwrap();
+    drop(dir);
     let mut value: Value = serde_json::from_slice(&encoded).unwrap();
     assert_eq!(value["alias_sources"].as_array().unwrap().len(), 1);
     assert_eq!(value["audio_event_gains"].as_array().unwrap().len(), 1);
@@ -351,22 +342,10 @@ fn grouped_sources_roundtrip_complete_original_state_and_missing_media_paths() {
     assert_eq!(roots[0].clip.retained_snapshot(), original);
     assert_eq!(reopened.assets().count(), 2);
     assert!(hex_storage::encode_schema22(&reopened).is_err());
-    let dir = std::env::temp_dir().join(format!(
-        "hex-grouping-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::common::TempDir::new("hex-grouping");
     let path = dir.join("group.hex");
-    {
-        hex_storage::save_new(&path, &reopened).unwrap();
-        assert_eq!(hex_storage::load(&path).unwrap(), reopened);
-        std::fs::remove_file(path).unwrap();
-    }
-    std::fs::remove_dir(dir).unwrap();
+    hex_storage::save_new(&path, &reopened).unwrap();
+    assert_eq!(hex_storage::load(&path).unwrap(), reopened);
 }
 #[test]
 fn schema40_migrates_in_memory_with_single_root_defaults() {

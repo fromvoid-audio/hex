@@ -275,15 +275,7 @@ fn migration_never_defaults_missing_required_fields_or_discards_unknown_data() {
 
 #[test]
 fn open_and_save_as_preserve_original_and_migration_token_custody() {
-    let dir = std::env::temp_dir().join(format!(
-        "hex-migrations-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = crate::common::TempDir::new("hex-migrations");
     let original = dir.join("original.hex");
     let destination = dir.join("new-version.hex");
     std::fs::write(&original, V34).unwrap();
@@ -307,7 +299,6 @@ fn open_and_save_as_preserve_original_and_migration_token_custody() {
     assert!(token.check_unchanged(&original).is_err());
     assert!(load_with_token(&original).is_err());
     assert_eq!(std::fs::read(&original).unwrap(), b"external edit");
-    std::fs::remove_dir_all(&dir).unwrap();
 }
 
 #[test]

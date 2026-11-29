@@ -89,13 +89,11 @@ fn group_output_mutes_round_trip_with_tags_and_a_leading_musical_clip() {
         hex_storage::schema_version_for(&project),
         hex_storage::GROUP_OUTPUT_MUTE_SCHEMA_VERSION
     );
-    let directory = std::env::temp_dir().join(format!("hex-group-mute-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::common::TempDir::new("hex-group-mute");
     let path = directory.join("group.hex");
     hex_storage::save_new(&path, &project).unwrap();
     let reopened = hex_storage::load(&path).unwrap();
-    std::fs::remove_file(path).unwrap();
-    std::fs::remove_dir(directory).unwrap();
+    drop(directory);
     assert_eq!(reopened, project);
 }
 
@@ -146,8 +144,7 @@ fn larger_inactive_vst3_state_selects_schema75_and_preserves_group_mutes() {
     older["version"] = 75.into();
     assert!(hex_storage::decode(&serde_json::to_vec(&older).unwrap()).is_err());
 
-    let directory = std::env::temp_dir().join(format!("hex-large-vst3-{}", std::process::id()));
-    std::fs::create_dir(&directory).unwrap();
+    let directory = crate::common::TempDir::new("hex-large-vst3");
     let previous_path = directory.join("schema74.hex");
     hex_storage::save_new(&previous_path, &project).unwrap();
     let (_, token) = hex_storage::load_with_token(&previous_path).unwrap();
@@ -179,7 +176,7 @@ fn larger_inactive_vst3_state_selects_schema75_and_preserves_group_mutes() {
     let current_path = directory.join("schema75.hex");
     hex_storage::save_new(&current_path, project).unwrap();
     let saved = std::fs::read(current_path).unwrap();
-    std::fs::remove_dir_all(directory).unwrap();
+    drop(directory);
     assert_eq!(
         hex_storage::decode(&saved).unwrap().snapshot(),
         project.snapshot()

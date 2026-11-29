@@ -193,8 +193,7 @@ mod tests {
         assert_prior_document_bytes(expected, &bytes);
         assert!(crate::encode_schema22(expected).is_err());
 
-        let folder = std::env::temp_dir().join(format!("hex-locators-{}", std::process::id()));
-        std::fs::create_dir(&folder).unwrap();
+        let folder = crate::test_temp::TempDir::new("hex-locators");
         let path = folder.join("arrangement.hex");
         std::fs::write(&path, &prior).unwrap();
         let (_, token) = crate::load_with_token(&path).unwrap();
@@ -202,7 +201,7 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), prior);
         let new_path = folder.join("locators.hex");
         let loaded = crate::save_new(&new_path, expected).and_then(|()| crate::load(&new_path));
-        std::fs::remove_dir_all(&folder).unwrap();
+        drop(folder);
         assert_eq!(loaded.unwrap(), *expected);
 
         let value: Value = serde_json::from_slice(&bytes).unwrap();

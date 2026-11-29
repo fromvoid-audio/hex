@@ -47,14 +47,12 @@ fn schema47_migrates_every_field_and_preserves_original_document_and_media() {
         "every schema47 field must survive"
     );
     assert_eq!(decode(&encode(&project).unwrap()).unwrap(), project);
-    let folder = std::env::temp_dir().join(format!("hex-cycle-migration-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
+    let folder = crate::common::TempDir::new("hex-cycle-migration");
     let path = folder.join("old.hex");
     std::fs::write(&path, OLD).unwrap();
     let (loaded, _) = load_with_token(&path).unwrap();
     assert_eq!(loaded, project);
     assert_eq!(std::fs::read(&path).unwrap(), OLD);
-    std::fs::remove_dir_all(folder).unwrap();
 }
 #[test]
 fn looping_audio_roundtrips_complete_state_and_history_without_losing_tail() {
@@ -92,10 +90,9 @@ fn looping_audio_roundtrips_complete_state_and_history_without_losing_tail() {
     assert_eq!(editor.project(), &original);
     assert!(editor.redo());
     assert_eq!(editor.project(), &changed);
-    let path = std::env::temp_dir().join(format!("hex-cycle-roundtrip-{}.hex", std::process::id()));
+    let path = crate::common::TempFile::new("hex-cycle-roundtrip", "hex");
     save_new(&path, &changed).unwrap();
     assert_eq!(load_with_token(&path).unwrap().0, changed);
-    std::fs::remove_file(path).unwrap();
 }
 #[test]
 fn current_cycle_inventory_is_mandatory_ordered_complete_and_bounded_by_source() {
@@ -193,10 +190,7 @@ fn authentic_schema48_migrates_complete_loop_and_singleton_source_without_rewrit
     );
     assert_eq!(decode(&encode(&project).unwrap()).unwrap(), project);
 
-    let folder = std::env::temp_dir().join(format!(
-        "hex-schema48-cycle-migration-{}",
-        std::process::id()
-    ));
+    let folder = crate::common::TempDir::new("hex-schema48-cycle-migration");
     std::fs::create_dir_all(folder.join("Media")).unwrap();
     let path = folder.join("old.hex");
     let media = folder.join("Media/metadata-only.wav");
@@ -212,7 +206,7 @@ fn authentic_schema48_migrates_complete_loop_and_singleton_source_without_rewrit
     save_new(&reopened, &loaded).unwrap();
     assert_eq!(load_with_token(&reopened).unwrap().0, project);
     assert_eq!(std::fs::read(&path).unwrap(), OLD48);
-    std::fs::remove_dir_all(folder).unwrap();
+    drop(folder);
 
     let mut receiver_forgery = old.clone();
     receiver_forgery["native_sources"][0]["receiver"] = Value::Null;

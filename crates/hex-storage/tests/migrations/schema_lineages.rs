@@ -161,22 +161,13 @@ fn current_opaque_host_gains_roundtrip_preserving_history_and_destination() {
         decode(&encode(editor.project()).unwrap()).unwrap(),
         *editor.project()
     );
-    let dir = std::env::temp_dir().join(format!(
-        "hex-schema-lineage-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = crate::common::TempDir::new("hex-schema-lineage");
     let path = dir.join("project.hex");
     hex_storage::save_new(&path, &project).unwrap();
     let saved = std::fs::read(&path).unwrap();
     assert!(hex_storage::save_new(&path, &Project::new(48000).unwrap()).is_err());
     assert_eq!(std::fs::read(&path).unwrap(), saved);
     assert_eq!(hex_storage::load(&path).unwrap(), project);
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

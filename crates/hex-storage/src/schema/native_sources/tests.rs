@@ -249,14 +249,13 @@ fn schema44_promotes_legacy_instrument_and_preserves_original_bytes() {
     assert_eq!(migrated45.native_sources().len(), 1);
     assert!(migrated45.tracks()[0].source_id().is_some());
 
-    let path = std::env::temp_dir().join(format!("hex-schema44-upgrade-{}", std::process::id()));
+    let path = crate::test_temp::TempFile::new("hex-schema44-upgrade", "hex");
     std::fs::write(&path, &bytes).unwrap();
     let (loaded, token) = load_with_token(&path).unwrap();
     assert_eq!(loaded, migrated);
     assert!(token.requires_format_upgrade());
     assert!(token.requires_save_confirmation(&loaded).unwrap());
     assert_eq!(std::fs::read(&path).unwrap(), bytes);
-    std::fs::remove_file(path).unwrap();
 }
 
 #[test]
@@ -737,8 +736,7 @@ fn current_midi_routes_validate_after_bound_instruments_are_hydrated() {
 #[test]
 fn saved_unassigned_source_reopens_without_history_and_failed_publication_preserves_original() {
     let project = fixture();
-    let dir = std::env::temp_dir().join(format!("hex-native-sources-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_temp::TempDir::new("hex-native-sources");
     let path = dir.join("retained.hex");
     save_new(&path, &project).unwrap();
     let bytes = std::fs::read(&path).unwrap();
@@ -792,7 +790,6 @@ fn saved_unassigned_source_reopens_without_history_and_failed_publication_preser
     let copy = dir.join("edited.hex");
     save_new(&copy, editor.project()).unwrap();
     assert_eq!(&load(&copy).unwrap(), editor.project());
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]
@@ -869,12 +866,11 @@ fn authentic_schema47_audio_and_source_migration_preserves_complete_state_and_by
     assert_eq!(decode(&encode(&migrated).unwrap()).unwrap(), migrated);
     assert_eq!(bytes, original.as_slice());
 
-    let path = std::env::temp_dir().join(format!("hex-schema47-upgrade-{}", std::process::id()));
+    let path = crate::test_temp::TempFile::new("hex-schema47-upgrade", "hex");
     std::fs::write(&path, bytes).unwrap();
     let (loaded, token) = load_with_token(&path).unwrap();
     assert_eq!(loaded, migrated);
     assert!(token.requires_format_upgrade());
     assert!(token.requires_save_confirmation(&loaded).unwrap());
     assert_eq!(std::fs::read(&path).unwrap(), original);
-    std::fs::remove_file(path).unwrap();
 }

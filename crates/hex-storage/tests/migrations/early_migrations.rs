@@ -315,15 +315,7 @@ fn historical_files_refuse_unknown_duplicate_missing_and_partial_inventories() {
 }
 #[test]
 fn historical_load_and_save_as_keep_original_bytes_and_tokens() {
-    let dir = std::env::temp_dir().join(format!(
-        "hex-early-migrations-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = crate::common::TempDir::new("hex-early-migrations");
     for (i, fixture) in WRITERS
         .iter()
         .copied()
@@ -342,7 +334,6 @@ fn historical_load_and_save_as_keep_original_bytes_and_tokens() {
         assert!(hex_storage::save_new(&path, &project).is_err());
         assert_eq!(std::fs::read(&path).unwrap(), fixture);
     }
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[test]

@@ -184,20 +184,12 @@ fn current_volume_roundtrips_both_owners_unity_discontinuities_history_and_file_
     }
     assert!(hex_storage::encode_schema20(editor.project()).is_err());
     assert!(hex_storage::encode_schema22(editor.project()).is_err());
-    let dir = std::env::temp_dir().join(format!(
-        "hex-midi-volume-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = crate::common::TempDir::new("hex-midi-volume");
     let path = dir.join("saved.hex");
     hex_storage::save_new(&path, editor.project()).unwrap();
     assert_eq!(hex_storage::load(&path).unwrap(), reopened);
     assert_eq!(std::fs::read(&path).unwrap(), encoded);
-    std::fs::remove_dir_all(dir).unwrap();
+    drop(dir);
     assert_eq!(
         baseline.midi_clip(arrangement).unwrap().volume(),
         &MidiClipVolume::default()

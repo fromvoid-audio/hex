@@ -106,8 +106,7 @@ fn versioned_outer_fade_preserves_exact_state() {
     assert!(crate::encode_schema20(&project).is_err());
 
     let legacy_bytes = encode(plain).unwrap();
-    let dir = std::env::temp_dir().join(format!("hex-schema122-{}", std::process::id()));
-    std::fs::create_dir(&dir).unwrap();
+    let dir = crate::test_temp::TempDir::new("hex-schema122");
     let old_path = dir.join("original.hex");
     let new_path = dir.join("save-as.hex");
     std::fs::write(&old_path, &legacy_bytes).unwrap();
@@ -128,7 +127,7 @@ fn versioned_outer_fade_preserves_exact_state() {
     assert_eq!(reopened, project);
     assert!(!new_token.requires_save_confirmation(&project).unwrap());
     assert_eq!(std::fs::read(&old_path).unwrap(), legacy_bytes);
-    std::fs::remove_dir_all(&dir).unwrap();
+    drop(dir);
 
     let saved: serde_json::Value = serde_json::from_slice(&legacy_outer_bytes).unwrap();
     let mut malformed = saved.clone();

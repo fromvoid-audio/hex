@@ -647,7 +647,6 @@ mod tests {
     use super::*;
     use hex_lattice_contract::{DeviceTypeId, NativeDeviceState};
     use hex_project::{Command, Created, Editor};
-    use std::sync::atomic::{AtomicU64, Ordering};
 
     #[test]
     fn source_effect_touch_uses_a_distinct_schema_and_preserves_other_lanes() {
@@ -778,8 +777,7 @@ mod tests {
             crate::NOTE_COUNTER_MODULATOR_SCHEMA_VERSION,
         );
         assert_eq!(crate::decode(&with_counter).unwrap(), *editor.project());
-        let prior =
-            std::env::temp_dir().join(format!("hex-ramp-source-touch-{}.hex", std::process::id()));
+        let prior = crate::test_temp::TempFile::new("hex-ramp-source-touch", "hex");
         crate::save_new(&prior, editor.project()).unwrap();
         let (_, token) = crate::load_with_token(&prior).unwrap();
         let mut slots = editor
@@ -817,7 +815,7 @@ mod tests {
         let bytes = crate::encode(combined).unwrap();
         assert_eq!(crate::decode(&bytes).unwrap(), *combined);
         assert_eq!(std::fs::read(&prior).unwrap(), with_counter);
-        std::fs::remove_file(prior).unwrap();
+        drop(prior);
         let mut downgraded: Value = serde_json::from_slice(&bytes).unwrap();
         assert_eq!(
             downgraded["native_source_effect_touch_base_version"],
@@ -1249,7 +1247,6 @@ mod tests {
 
     #[test]
     fn touch_only_lane_round_trips_and_older_project_keeps_original_layout() {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
         let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
         let Created::Device(device) = editor
             .execute(Command::InsertMainDevice {
@@ -1287,14 +1284,10 @@ mod tests {
                 }],
             })
             .unwrap();
-        let path = std::env::temp_dir().join(format!(
-            "hex-touch-roundtrip-{}-{}.hex",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let path = crate::test_temp::TempFile::new("hex-touch-roundtrip", "hex");
         crate::files::save_new(&path, editor.project()).unwrap();
         let reopened = crate::files::load(&path);
-        std::fs::remove_file(path).unwrap();
+        drop(path);
         let reopened = reopened.unwrap();
         assert_eq!(&reopened, editor.project());
         assert_eq!(
@@ -1566,13 +1559,11 @@ mod tests {
                 crate::VST3_AUTOMATION_TOUCH_SCHEMA_VERSION
             );
             assert_eq!(crate::decode(&bytes).unwrap(), *editor.project());
-            let path = std::env::temp_dir().join(format!(
-                "hex-vst3-touch-{}-{with_base}.hex",
-                std::process::id()
-            ));
+            let path =
+                crate::test_temp::TempFile::new(&format!("hex-vst3-touch-{with_base}"), "hex");
             crate::files::save_new(&path, editor.project()).unwrap();
             let loaded = crate::files::load(&path);
-            std::fs::remove_file(path).unwrap();
+            drop(path);
             assert_eq!(loaded.unwrap(), *editor.project());
             let original: Value = serde_json::from_slice(&bytes).unwrap();
             for version in [

@@ -192,11 +192,9 @@ mod tests {
             let mut historical = canonical.clone();
             historical["serial_base_version"] = BOUND_SOURCE_EFFECT_SCHEMA_VERSION.into();
             let historical_bytes = serde_json::to_vec(&historical).unwrap();
-            let path = std::env::temp_dir().join(format!(
-                "hex-bound-touch-{}-{wrapper}-{leaf}.hex",
-                std::process::id()
-            ));
-            let saved_as = path.with_extension("new.hex");
+            let dir = crate::test_temp::TempDir::new(&format!("hex-bound-touch-{wrapper}-{leaf}"));
+            let path = dir.join("historical.hex");
+            let saved_as = dir.join("saved.new.hex");
             std::fs::write(&path, &historical_bytes).unwrap();
             let opened = crate::load(&path).unwrap();
             assert_eq!(opened, project);
@@ -206,8 +204,7 @@ mod tests {
                 serde_json::from_slice(&std::fs::read(&saved_as).unwrap()).unwrap();
             assert_eq!(normalized, canonical);
             assert_eq!(std::fs::read(&path).unwrap(), historical_bytes);
-            std::fs::remove_file(path).unwrap();
-            std::fs::remove_file(saved_as).unwrap();
+            drop(dir);
 
             let mut forged = historical.clone();
             if foreign {
