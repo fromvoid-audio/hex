@@ -41,6 +41,7 @@ impl EditorView {
             self.cancel_midi_audition();
             self.midi_editor.step.cancel_pending();
             if self.midi_editor.step.enabled {
+                self.reprepare_controller_for_recording();
                 self.cancel_computer_keyboard();
             }
             let initial_end = state
@@ -1584,6 +1585,7 @@ impl EditorView {
                     v.midi_editor.step.enabled = !v.midi_editor.step.enabled;
                     v.midi_editor.step.cancel_pending();
                     v.cancel_midi_note_gesture();
+                    v.reprepare_controller_for_recording();
                     v.cancel_computer_keyboard();
                     v.midi_editor.focus.focus(window);
                     cx.notify();

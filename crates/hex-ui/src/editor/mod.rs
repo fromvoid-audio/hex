@@ -1523,8 +1523,7 @@ impl EditorView {
                     cx.stop_active_drag(window);
                 }
                 view.cancel_track_resize(cx);
-                view.cancel_computer_keyboard();
-                view.computer_keyboard.suspended = true;
+                view.release_computer_keyboard_on_deactivate();
                 view.midi_editor.step.cancel_pending();
                 view.invalidate_hardware_step();
                 view.audio_detail.event.gesture = None;

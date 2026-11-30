@@ -306,6 +306,7 @@ impl EditorView {
             .tuning
             .midi_spans
             .get_or_insert_with(|| Box::new(hex_engine::MidiSpanBuffer::default()));
+        self.reprepare_controller_for_recording();
         self.cancel_computer_keyboard();
         self.settings.tuning.audition_keyboard.enabled = true;
         self.settings.tuning.shift = window.modifiers().shift;
