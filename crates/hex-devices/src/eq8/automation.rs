@@ -215,30 +215,43 @@ fn redesign_changed(
 
 impl Eq8Runtime {
     pub(super) fn current_target(&self) -> [&CoefficientBank; 2] {
-        self.routing
-            .effective_target(self.automated_target.as_ref(), self.canonical_mode)
+        self.effective_target()
     }
     fn enable_admitted(&self, bank: usize, band: usize) -> bool {
-        slot(parameter::enabled(bank, band)).is_some_and(|i| self.controls.admitted(i))
+        slot(parameter::enabled(bank, band)).is_some_and(|i| self.control_admitted(i))
     }
     pub(super) fn enabled_layout_compatible(&self, previous: &Self, mode: ChannelMode) -> bool {
-        let base = self.controls.base();
-        let old = previous.controls.base();
         selected(mode).into_iter().all(|bank| {
             (0..BAND_COUNT).all(|band| {
-                base.banks[bank][band].enabled == old.banks[bank][band].enabled
+                self.base_enabled_banks[bank][band] == previous.base_enabled_banks[bank][band]
                     || self.enable_admitted(bank, band)
                     || previous.enable_admitted(bank, band)
             })
         })
     }
     pub(super) fn inherit_enabled_bands(&mut self, previous: &Self) {
+        if self.automation.is_none() && previous.automation.is_none() {
+            return;
+        }
         for (channel, bank) in selected(self.mode).into_iter().enumerate() {
             for band in 0..BAND_COUNT {
                 if self.enable_admitted(bank, band) || previous.enable_admitted(bank, band) {
                     self.enabled_bands[channel][band] = previous.enabled_bands[channel][band];
                 }
             }
+        }
+    }
+    pub(super) fn install_enabled_band_flags(&mut self, banks: &[[bool; BAND_COUNT]; 5]) {
+        for (channel, bank) in selected(self.mode).into_iter().enumerate() {
+            self.enabled_bands[channel] = banks[bank];
+        }
+        if self
+            .audition_request
+            .is_some_and(|s| !self.selection_is_enabled(s))
+        {
+            // Keep the existing outgoing audition and its history until its
+            // ordinary fade reaches zero. New auditions validate the new mask.
+            self.audition_request = None;
         }
     }
     pub(super) fn install_enabled_bands(&mut self, banks: &[[Band; BAND_COUNT]; 5]) {
@@ -255,12 +268,17 @@ impl Eq8Runtime {
         }
     }
     pub(super) fn set_automation_target(&mut self, target: Option<[[BandStages; BAND_COUNT]; 2]>) {
-        let changed = self
+        let Some(auto) = self.automation.as_deref_mut() else {
+            return;
+        };
+        let changed = auto
             .routing
             .effective_target(target.as_ref(), self.canonical_mode)
-            != self.current_target();
-        let replaced = target.is_some() || self.automated_target.is_some();
-        self.automated_target = target;
+            != auto
+                .routing
+                .effective_target(auto.automated_target.as_ref(), self.canonical_mode);
+        let replaced = target.is_some() || auto.automated_target.is_some();
+        auto.automated_target = target;
         if changed {
             self.smooth_remaining = coefficient_smooth_frames(self.sample_rate);
         }
@@ -269,17 +287,37 @@ impl Eq8Runtime {
         }
     }
     pub(super) fn restore_canonical_controls(&mut self) {
+        if self.automation.is_none() {
+            if self.enabled_bands != self.canonical_enabled_bands {
+                self.snapshot_scalars();
+                self.snapshot_audition();
+                self.enabled_bands = self.canonical_enabled_bands;
+                if self
+                    .audition_request
+                    .is_some_and(|s| !self.selection_is_enabled(s))
+                {
+                    self.audition_request = None;
+                }
+            }
+            return;
+        }
         self.snapshot_controls();
         self.snapshot_pending_routing();
         self.snapshot_scalars();
         self.snapshot_audition();
         self.snapshot_automated_target();
-        self.controls.reset();
-        let base = self.controls.base();
-        let target = if self.controls.admitted(MODE_SLOT) {
-            self.routing.restore_canonical(base, self.mode)
-        } else {
-            None
+        let (base, target) = {
+            let Some(auto) = self.automation.as_deref_mut() else {
+                return;
+            };
+            auto.controls.reset();
+            let base = auto.controls.base();
+            let target = if auto.controls.admitted(MODE_SLOT) {
+                auto.routing.restore_canonical(base, self.mode)
+            } else {
+                None
+            };
+            (base, target)
         };
         self.install_enabled_bands(&base.banks);
         self.set_automation_target(target);
@@ -297,7 +335,15 @@ impl Eq8Runtime {
         next: crate::parameter_binding::Pending<'_, ControlValues, COUNT>,
     ) -> Result<(), DeviceContractError> {
         let next_values = *next.effective_ref();
-        let old = *self.controls.effective_ref();
+        let (old, mode_admitted) = {
+            let Some(auto) = self.automation.as_deref() else {
+                return Ok(());
+            };
+            (
+                *auto.controls.effective_ref(),
+                auto.controls.admitted(MODE_SLOT),
+            )
+        };
         let banks = selected(self.mode);
         let changed = banks
             .into_iter()
@@ -315,18 +361,25 @@ impl Eq8Runtime {
         } else {
             None
         };
-        if self.controls.admitted(MODE_SLOT) {
+        if mode_admitted {
             let previous = (!self.band_targets_pending).then_some(&old);
             let pending = self
+                .automation
+                .as_deref()
+                .ok_or(DeviceContractError::UnknownParameter)?
                 .routing
                 .stage(next_values, previous, self.mode, self.sample_rate)?;
             self.snapshot_pending_routing();
-            self.routing.install(pending);
+            if let Some(auto) = self.automation.as_deref_mut() {
+                auto.routing.install(pending);
+            }
         }
         self.snapshot_controls();
         self.snapshot_scalars();
         self.snapshot_audition();
-        self.controls.install(next);
+        if let Some(auto) = self.automation.as_deref_mut() {
+            auto.controls.install(next);
+        }
         self.install_enabled_bands(&next_values.banks);
         if let Some(target) = target {
             self.snapshot_automated_target();
@@ -354,14 +407,32 @@ impl Eq8Runtime {
         values: &dyn hex_lattice::NativeParameterAutomation,
         bypassed: bool,
     ) -> Result<(), DeviceContractError> {
+        if self.automation.is_none() {
+            if !values.parameter_ids().is_empty() {
+                return Err(DeviceContractError::UnknownParameter);
+            }
+            if !frames.is_empty() {
+                self.process_block_maybe_bypassed(frames, bypassed);
+            }
+            return Ok(());
+        }
         let mut resolved = self
+            .automation
+            .as_deref()
+            .ok_or(DeviceContractError::UnknownParameter)?
             .controls
             .resolve_block(&BINDINGS, values, frames.len())?;
         if frames.is_empty() {
             return Ok(());
         }
         if resolved.is_constant_block() {
-            if let Some(next) = self.controls.sample(&BINDINGS, &mut resolved, values, 0)? {
+            let next = self
+                .automation
+                .as_deref()
+                .ok_or(DeviceContractError::UnknownParameter)?
+                .controls
+                .sample(&BINDINGS, &mut resolved, values, 0)?;
+            if let Some(next) = next {
                 self.apply_sampled_controls(next)?;
             }
             self.process_block_maybe_bypassed(frames, bypassed);
@@ -372,12 +443,13 @@ impl Eq8Runtime {
         {
             let mut lane_values = [None; 256];
             values.fill_values(varying_id, &mut lane_values[..frames.len()])?;
-            if let Some(next) = self.controls.sample_single_varying(
-                &BINDINGS,
-                &mut resolved,
-                varying_slot,
-                lane_values[0],
-            )? {
+            let next = self
+                .automation
+                .as_deref()
+                .ok_or(DeviceContractError::UnknownParameter)?
+                .controls
+                .sample_single_varying(&BINDINGS, &mut resolved, varying_slot, lane_values[0])?;
+            if let Some(next) = next {
                 self.apply_sampled_controls(next)?;
             }
             if lane_values[1..frames.len()]
@@ -396,17 +468,21 @@ impl Eq8Runtime {
             if varying_binding == GAIN_SLOT {
                 for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
                     self.snapshot_controls();
-                    if self
-                        .controls
-                        .update_initialized_single_varying(
-                            &BINDINGS,
-                            &mut resolved,
-                            varying_slot,
-                            lane_values[offset],
-                        )?
-                        .is_some()
-                    {
-                        let gain = f64::from(self.controls.effective_ref().gain);
+                    let updated_gain = {
+                        let auto = self
+                            .automation
+                            .as_deref_mut()
+                            .ok_or(DeviceContractError::UnknownParameter)?;
+                        auto.controls
+                            .update_initialized_single_varying(
+                                &BINDINGS,
+                                &mut resolved,
+                                varying_slot,
+                                lane_values[offset],
+                            )?
+                            .map(|_| f64::from(auto.controls.effective_ref().gain))
+                    };
+                    if let Some(gain) = updated_gain {
                         self.snapshot_scalars();
                         self.retarget_gain(gain);
                     }
@@ -419,7 +495,7 @@ impl Eq8Runtime {
                 return Ok(());
             }
             if varying_binding < MODE_SLOT
-                && !self.controls.admitted(MODE_SLOT)
+                && !self.control_admitted(MODE_SLOT)
                 && !self.band_targets_pending
             {
                 let bank = varying_binding / 40;
@@ -428,53 +504,69 @@ impl Eq8Runtime {
                 let banks = selected(self.mode);
                 let active_bank = banks[0] == bank || banks[1] == bank;
                 for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
-                    let prev_band = self.controls.effective_ref().banks[bank][band_idx];
-                    self.snapshot_controls();
-                    if self
+                    let prev_band = self
+                        .automation
+                        .as_deref()
+                        .ok_or(DeviceContractError::UnknownParameter)?
                         .controls
-                        .update_initialized_single_varying(
-                            &BINDINGS,
-                            &mut resolved,
-                            varying_slot,
-                            lane_values[offset],
-                        )?
-                        .is_some()
-                        && active_bank
+                        .effective_ref()
+                        .banks[bank][band_idx];
+                    self.snapshot_controls();
+                    let next_band = {
+                        let auto = self
+                            .automation
+                            .as_deref_mut()
+                            .ok_or(DeviceContractError::UnknownParameter)?;
+                        if auto
+                            .controls
+                            .update_initialized_single_varying(
+                                &BINDINGS,
+                                &mut resolved,
+                                varying_slot,
+                                lane_values[offset],
+                            )?
+                            .is_some()
+                            && active_bank
+                        {
+                            Some(auto.controls.effective_ref().banks[bank][band_idx])
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(next_band) = next_band
+                        && next_band != prev_band
                     {
-                        let next_band = self.controls.effective_ref().banks[bank][band_idx];
-                        if next_band != prev_band {
-                            let stages = if next_band.enabled {
-                                design_band(next_band, self.sample_rate)?
-                            } else {
-                                [Coefficients::IDENTITY; 4]
-                            };
-                            let current = self.current_target();
-                            let mut target = [*current[0], *current[1]];
+                        let stages = if next_band.enabled {
+                            design_band(next_band, self.sample_rate)?
+                        } else {
+                            [Coefficients::IDENTITY; 4]
+                        };
+                        let current = self.current_target();
+                        let mut target = [*current[0], *current[1]];
+                        if banks[0] == bank {
+                            target[0][band_idx] = stages;
+                        }
+                        if banks[1] == bank {
+                            target[1][band_idx] = stages;
+                        }
+                        self.snapshot_scalars();
+                        if is_enable {
+                            self.snapshot_audition();
                             if banks[0] == bank {
-                                target[0][band_idx] = stages;
+                                self.enabled_bands[0][band_idx] = next_band.enabled;
                             }
                             if banks[1] == bank {
-                                target[1][band_idx] = stages;
+                                self.enabled_bands[1][band_idx] = next_band.enabled;
                             }
-                            self.snapshot_scalars();
-                            if is_enable {
-                                self.snapshot_audition();
-                                if banks[0] == bank {
-                                    self.enabled_bands[0][band_idx] = next_band.enabled;
-                                }
-                                if banks[1] == bank {
-                                    self.enabled_bands[1][band_idx] = next_band.enabled;
-                                }
-                                if self
-                                    .audition_request
-                                    .is_some_and(|s| !self.selection_is_enabled(s))
-                                {
-                                    self.audition_request = None;
-                                }
+                            if self
+                                .audition_request
+                                .is_some_and(|s| !self.selection_is_enabled(s))
+                            {
+                                self.audition_request = None;
                             }
-                            self.snapshot_automated_target();
-                            self.set_automation_target(Some(target));
                         }
+                        self.snapshot_automated_target();
+                        self.set_automation_target(Some(target));
                     }
                     let input = *frame;
                     let output = self.process_frame(input);
@@ -485,12 +577,18 @@ impl Eq8Runtime {
                 return Ok(());
             }
             for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
-                if let Some(next) = self.controls.sample_single_varying(
-                    &BINDINGS,
-                    &mut resolved,
-                    varying_slot,
-                    lane_values[offset],
-                )? {
+                let next = self
+                    .automation
+                    .as_deref()
+                    .ok_or(DeviceContractError::UnknownParameter)?
+                    .controls
+                    .sample_single_varying(
+                        &BINDINGS,
+                        &mut resolved,
+                        varying_slot,
+                        lane_values[offset],
+                    )?;
+                if let Some(next) = next {
                     self.apply_sampled_controls(next)?;
                 }
                 let input = *frame;
@@ -502,10 +600,13 @@ impl Eq8Runtime {
             return Ok(());
         }
         for (offset, frame) in frames.iter_mut().enumerate() {
-            if let Some(next) = self
+            let next = self
+                .automation
+                .as_deref()
+                .ok_or(DeviceContractError::UnknownParameter)?
                 .controls
-                .sample(&BINDINGS, &mut resolved, values, offset)?
-            {
+                .sample(&BINDINGS, &mut resolved, values, offset)?;
+            if let Some(next) = next {
                 self.apply_sampled_controls(next)?;
             }
             let input = *frame;

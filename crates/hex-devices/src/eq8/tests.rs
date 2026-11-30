@@ -1140,3 +1140,145 @@ fn handoff_smoothing_time_is_rate_independent_with_bounded_gain_steps() {
     assert_eq!(coefficient_smooth_frames(48_000), 256);
     assert_eq!(coefficient_smooth_frames(192_000), 1_024);
 }
+
+#[test]
+fn non_automated_runtime_omits_automation_storage_and_matches_exact_accounting() {
+    use hex_lattice::{
+        EMPTY_DEVICE_RESOURCES, NativeParameterAutomation, PreparedOwnedProcessorRuntime,
+    };
+
+    struct StaticIds(&'static [ParameterId]);
+    impl NativeParameterAutomation for StaticIds {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            self.0
+        }
+        fn value_at(&self, _: ParameterId, _: usize) -> Option<ParameterValue> {
+            Some(ParameterValue::Float(1.0))
+        }
+    }
+
+    let state = EQ8_DEFINITION.default_state().unwrap();
+    let plain_prepared = PreparedEq8::new(decode(&state).unwrap(), 48_000).unwrap();
+    let plain_boxed = plain_prepared.create_runtime().unwrap();
+    let plain = plain_boxed.as_any().downcast_ref::<Eq8Runtime>().unwrap();
+    let (plain_inline, [plain_heap, plain_scratch]) = plain.control_storage().unwrap();
+    assert_eq!(plain_scratch, 0);
+    assert!(plain.automation.is_none());
+    assert_eq!(
+        plain_prepared.declared_pair_bytes(),
+        plain_inline + plain_heap
+    );
+    assert_eq!(
+        plain_boxed.fixed_storage_pair_bytes(),
+        Some(plain_prepared.declared_pair_bytes())
+    );
+    assert!(
+        plain_prepared.declared_pair_bytes() < 24_000,
+        "non-automated eq8 pair should stay compact without automation state: {}",
+        plain_prepared.declared_pair_bytes()
+    );
+
+    let auto_prepared =
+        Eq8Definition::prepare_owned(&state, 48_000, &[parameter::OUTPUT_GAIN]).unwrap();
+    let auto_boxed = auto_prepared.create_runtime().unwrap();
+    let auto = auto_boxed.as_any().downcast_ref::<Eq8Runtime>().unwrap();
+    let (auto_inline, [auto_heap, auto_scratch]) = auto.control_storage().unwrap();
+    assert_eq!(auto_scratch, 0);
+    assert!(auto.automation.is_some());
+    assert_eq!(auto_inline, plain_inline);
+    assert!(auto_heap > plain_heap);
+    assert_eq!(auto_prepared.declared_pair_bytes(), auto_inline + auto_heap);
+    assert_eq!(
+        auto_boxed.fixed_storage_pair_bytes(),
+        Some(auto_prepared.declared_pair_bytes())
+    );
+
+    // Non-automated runtime rejects non-empty parameter automation with UnknownParameter
+    // and processes empty parameter views identically to process_block.
+    let mut plain_auto_check = plain_prepared.create_runtime().unwrap();
+    let mut frames = [[0.25_f32, -0.5]; 16];
+    let untouched = frames;
+    assert_eq!(
+        plain_auto_check.process_block_with_automation(
+            &mut frames,
+            None,
+            &StaticIds(&[parameter::OUTPUT_GAIN]),
+            &EMPTY_DEVICE_RESOURCES,
+        ),
+        Err(DeviceContractError::UnknownParameter)
+    );
+    assert_eq!(frames, untouched);
+    plain_auto_check
+        .process_block_with_automation(&mut frames, None, &StaticIds(&[]), &EMPTY_DEVICE_RESOURCES)
+        .unwrap();
+    let mut reference = untouched;
+    plain_prepared
+        .create_runtime()
+        .unwrap()
+        .process_block(&mut reference, &EMPTY_DEVICE_RESOURCES);
+    assert_eq!(frames, reference);
+}
+
+#[test]
+fn automated_and_non_automated_handoff_and_rollback_preserve_enabled_and_audio() {
+    use hex_lattice::{
+        EMPTY_DEVICE_RESOURCES, NativeParameterAutomation, PreparedOwnedProcessorRuntime,
+    };
+
+    struct EnableBandZero(bool);
+    impl NativeParameterAutomation for EnableBandZero {
+        fn parameter_ids(&self) -> &[ParameterId] {
+            const IDS: [ParameterId; 1] = [parameter::enabled(0, 0)];
+            &IDS
+        }
+        fn value_at(&self, _: ParameterId, _: usize) -> Option<ParameterValue> {
+            Some(ParameterValue::Bool(self.0))
+        }
+    }
+
+    let mut state = EQ8_DEFINITION.default_state().unwrap();
+    state = EQ8_DEFINITION
+        .patch_parameter(
+            &state,
+            parameter::enabled(0, 0),
+            ParameterValue::Bool(false),
+        )
+        .unwrap();
+    state = EQ8_DEFINITION
+        .patch_parameter(&state, parameter::gain(0, 0), ParameterValue::Float(9.0))
+        .unwrap();
+
+    let auto_prepared =
+        Eq8Definition::prepare_owned(&state, 48_000, &[parameter::enabled(0, 0)]).unwrap();
+    let plain_prepared = PreparedEq8::new(decode(&state).unwrap(), 48_000).unwrap();
+
+    let mut auto_rt = auto_prepared.create_runtime().unwrap();
+    let mut warmup = [[0.2_f32, -0.15]; 64];
+    auto_rt.begin_block();
+    auto_rt
+        .process_block_with_automation(
+            &mut warmup,
+            None,
+            &EnableBandZero(true),
+            &EMPTY_DEVICE_RESOURCES,
+        )
+        .unwrap();
+    auto_rt.commit_block();
+
+    // Automated -> non-automated handoff preserves compatibility and rolls back cleanly.
+    let mut plain_rt = plain_prepared.create_runtime().unwrap();
+    assert!(plain_rt.can_retarget_parameters_from(auto_rt.as_ref()));
+    plain_rt.inherit_from(auto_rt.as_ref());
+
+    let input = [[0.3_f32, -0.25]; 32];
+    let mut first = input;
+    plain_rt.begin_block();
+    plain_rt.process_block(&mut first, &EMPTY_DEVICE_RESOURCES);
+    plain_rt.rollback_block();
+
+    let mut second = input;
+    plain_rt.begin_block();
+    plain_rt.process_block(&mut second, &EMPTY_DEVICE_RESOURCES);
+    plain_rt.commit_block();
+    assert_eq!(first, second);
+}
