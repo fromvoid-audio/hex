@@ -189,23 +189,11 @@ pub fn enumerate_for(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    struct Fixture(PathBuf);
+    use crate::test_temp::TestTempDir;
+    struct Fixture(TestTempDir);
     impl Fixture {
         fn new() -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "hex-plugin-roots-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir(&path).unwrap();
-            Self(path.canonicalize().unwrap())
-        }
-    }
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            Self(TestTempDir::new_canonical("hex-plugin-roots"))
         }
     }
     #[test]
@@ -218,12 +206,12 @@ mod tests {
         fs::write(f.0.join("file.vst3"), b"not a bundle directory").unwrap();
         #[cfg(unix)]
         std::os::unix::fs::symlink(&first, f.0.join("alias.vst3")).unwrap();
-        let found = enumerate(&[f.0.clone(), f.0.join("missing")], || false).unwrap();
+        let found = enumerate(&[f.0.to_path_buf(), f.0.join("missing")], || false).unwrap();
         assert_eq!(found.bundles, vec![second, first]);
         #[cfg(unix)]
         assert_eq!(found.skipped_links, 1);
         assert!(
-            enumerate(std::slice::from_ref(&f.0), || true)
+            enumerate(std::slice::from_ref(f.0.path_buf()), || true)
                 .unwrap_err()
                 .contains("cancelled")
         );
@@ -321,14 +309,22 @@ mod tests {
         #[cfg(unix)]
         std::os::unix::fs::symlink(&clap_a, f.0.join("Link.clap")).unwrap();
 
-        let clap_found =
-            enumerate_for(PluginFormat::Clap, std::slice::from_ref(&f.0), || false).unwrap();
+        let clap_found = enumerate_for(
+            PluginFormat::Clap,
+            std::slice::from_ref(f.0.path_buf()),
+            || false,
+        )
+        .unwrap();
         assert_eq!(clap_found.bundles, vec![clap_a, clap_b]);
         #[cfg(unix)]
         assert_eq!(clap_found.skipped_links, 1);
 
-        let vst3_found =
-            enumerate_for(PluginFormat::Vst3, std::slice::from_ref(&f.0), || false).unwrap();
+        let vst3_found = enumerate_for(
+            PluginFormat::Vst3,
+            std::slice::from_ref(f.0.path_buf()),
+            || false,
+        )
+        .unwrap();
         assert_eq!(vst3_found.bundles, vec![vst3]);
     }
 }
