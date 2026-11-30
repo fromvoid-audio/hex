@@ -248,14 +248,8 @@ fn eq_remove_key_history(cx: &mut TestAppContext, key: &str) {
     });
     let removed = editor.read_with(cx, |view, _| read(view, device));
     assert_eq!(removed.next_node_id, original.next_node_id);
-    let path = std::env::temp_dir().join(format!(
-        "hex-eq-backspace-{}-{}.hex",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let _temp_file = crate::test_temp::TestTempFile::new("hex-eq-backspace", "hex");
+    let path = _temp_file.path().to_path_buf();
     editor.update(cx, |view, _| {
         assert!(view.enqueue(Request::SaveNew(path.clone())))
     });
@@ -731,14 +725,8 @@ fn creation_history_and_round_trip(cx: &mut TestAppContext, owner: CreationOwner
             .windows(2)
             .all(|pair| pair[0].id < pair[1].id)
     );
-    let path = std::env::temp_dir().join(format!(
-        "hex-eq-gesture-{}-{}.hex",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let _temp_file = crate::test_temp::TestTempFile::new("hex-eq-gesture", "hex");
+    let path = _temp_file.path().to_path_buf();
     editor.update(cx, |v, _| {
         assert!(v.enqueue(Request::SaveNew(path.clone())))
     });

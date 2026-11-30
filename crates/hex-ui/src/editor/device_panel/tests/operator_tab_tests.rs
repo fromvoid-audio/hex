@@ -886,14 +886,8 @@ fn operator_filter_shared_controls_focus_commit_undo_and_redo(cx: &mut TestAppCo
         );
         project
     });
-    let path = std::env::temp_dir().join(format!(
-        "hex-filter-{}-{}.hex",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let _temp_file = crate::test_temp::TestTempFile::new("hex-filter", "hex");
+    let path = _temp_file.path().to_path_buf();
     editor.update(cx, |v, _| {
         assert!(v.enqueue(Request::SaveNew(path.clone())))
     });

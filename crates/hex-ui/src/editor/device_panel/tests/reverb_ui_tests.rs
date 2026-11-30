@@ -384,14 +384,8 @@ fn reverb_compact_controls_fit_track_and_return_and_share_edit_lifecycle(cx: &mu
         });
     }
     let expected = editor.read_with(cx, |view, _| view.state.as_ref().unwrap().project.clone());
-    let path = std::env::temp_dir().join(format!(
-        "hex-reverb-controls-{}-{}.hex",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let _temp_file = crate::test_temp::TestTempFile::new("hex-reverb-controls", "hex");
+    let path = _temp_file.path().to_path_buf();
     assert!(!path.exists());
     editor.update(cx, |view, _| {
         assert!(view.enqueue(Request::SaveNew(path.clone())))

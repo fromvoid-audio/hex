@@ -282,11 +282,9 @@ fn every_bank_slot_field_host_metadata_touch_and_history_converts_atomically() {
         }
     }
     let after = e.project().snapshot();
-    let path =
-        std::env::temp_dir().join(format!("hex-eq8-shared-upgrade-{}.hex", std::process::id()));
-    hex_storage::save_new(&path, e.project()).unwrap();
-    let loaded = hex_storage::load(&path);
-    std::fs::remove_file(path).unwrap();
+    let temp = crate::test_temp::TestTempFile::new("hex-eq8-shared-upgrade", "hex");
+    hex_storage::save_new(temp.path(), e.project()).unwrap();
+    let loaded = hex_storage::load(temp.path());
     assert_eq!(&loaded.unwrap(), e.project());
     assert!(e.undo());
     let mut restored = before;

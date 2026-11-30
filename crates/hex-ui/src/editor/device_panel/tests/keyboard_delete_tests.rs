@@ -1,18 +1,11 @@
 use super::*;
 
-struct BrowserDirectory(std::path::PathBuf);
+struct BrowserDirectory(crate::test_temp::TestTempDir);
 impl BrowserDirectory {
     fn new() -> Self {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "hex-device-keys-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&path).unwrap();
-        std::fs::create_dir(path.join("samples")).unwrap();
-        Self(path)
+        let dir = crate::test_temp::TestTempDir::new("hex-device-keys");
+        std::fs::create_dir(dir.join("samples")).unwrap();
+        Self(dir)
     }
     fn window(
         &self,
@@ -25,7 +18,12 @@ impl BrowserDirectory {
         let editor = cx
             .update_window(handle, |_, window, cx| {
                 let editor = window.replace_root(cx, |window, cx| {
-                    EditorView::new_for_test_with_browser_directory(window, cx, service, &self.0)
+                    EditorView::new_for_test_with_browser_directory(
+                        window,
+                        cx,
+                        service,
+                        self.0.path(),
+                    )
                 });
                 editor.update(cx, |view, cx| {
                     assert_eq!(view.browser.directory, self.0.join("samples"));
@@ -41,11 +39,6 @@ impl BrowserDirectory {
             })
             .unwrap();
         (handle, editor)
-    }
-}
-impl Drop for BrowserDirectory {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 

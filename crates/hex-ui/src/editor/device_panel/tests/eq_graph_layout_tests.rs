@@ -1,11 +1,6 @@
 use super::*;
 
-pub(super) struct BrowserRoot(std::path::PathBuf);
-impl Drop for BrowserRoot {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
+pub(super) struct BrowserRoot(crate::test_temp::TestTempDir);
 // Match the existing exclusive output lease for these private headless fixtures.
 // No global environment/settings mutation, backend redesign or lease bypass.
 /// The process-wide headless output's single test serializer. A second,
@@ -42,21 +37,7 @@ pub(super) fn bounded_window(
     state: Arc<ViewState>,
     track: TrackId,
 ) -> (gpui::AnyWindowHandle, gpui::Entity<EditorView>, BrowserRoot) {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    // A reused PID can meet a leftover directory; take the next free name.
-    let root = loop {
-        let path = std::env::temp_dir().join(format!(
-            "hex-eq-layout-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        match std::fs::create_dir(&path) {
-            Ok(()) => break BrowserRoot(path),
-            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
-            Err(error) => panic!("create eq layout root: {error}"),
-        }
-    };
+    let root = BrowserRoot(crate::test_temp::TestTempDir::new("hex-eq-layout"));
     std::fs::create_dir(root.0.join("samples")).unwrap();
     #[cfg(target_os = "macos")]
     cx.use_native_text_system()
@@ -72,7 +53,7 @@ pub(super) fn bounded_window(
                 eprintln!("UNSUPPORTED real-font metrics on headless GPUI text system: {error}; geometry assertions still run");
             }
             let editor = window.replace_root(cx, |window, cx| {
-                EditorView::new_for_test_with_browser_directory(window, cx, service, &root.0)
+                EditorView::new_for_test_with_browser_directory(window, cx, service, root.0.path())
             });
             editor.update(cx, |view, cx| {
                 assert_eq!(view.browser.directory, root.0.join("samples"));

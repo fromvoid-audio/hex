@@ -237,18 +237,12 @@ fn compressor_generic_ab_return_mix_banks_copy_and_persistence(cx: &mut TestAppC
     compressor_banks_roundtrip(cx, true);
 }
 
-pub(super) struct Directory(pub(super) std::path::PathBuf);
+pub(super) struct Directory(pub(super) crate::test_temp::TestTempDir);
 impl Directory {
     pub(super) fn new() -> Self {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "hex-device-ab-ui-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&path).unwrap();
-        std::fs::create_dir(path.join("samples")).unwrap();
-        Self(path)
+        let dir = crate::test_temp::TestTempDir::new("hex-device-ab-ui");
+        std::fs::create_dir(dir.join("samples")).unwrap();
+        Self(dir)
     }
     pub(super) fn window(
         &self,
@@ -263,7 +257,12 @@ impl Directory {
         let editor = cx
             .update_window(handle, |_, window, cx| {
                 let editor = window.replace_root(cx, |window, cx| {
-                    EditorView::new_for_test_with_browser_directory(window, cx, service, &self.0)
+                    EditorView::new_for_test_with_browser_directory(
+                        window,
+                        cx,
+                        service,
+                        self.0.path(),
+                    )
                 });
                 editor.update(cx, |view, cx| {
                     assert_eq!(view.browser.directory, self.0.join("samples"));
@@ -279,11 +278,6 @@ impl Directory {
             })
             .unwrap();
         (handle, editor)
-    }
-}
-impl Drop for Directory {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 fn settled(view: &EditorView) -> bool {
