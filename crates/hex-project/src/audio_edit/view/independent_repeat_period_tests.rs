@@ -1,0 +1,221 @@
+use super::*;
+use crate::{Command, Created, Editor, Project};
+
+#[test]
+fn frame_occurrences_keep_source_separate_from_a_silent_repeat_gap() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Imported { clip, .. } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "source".into(),
+            path: "source.wav".into(),
+            sample_rate: 48_000,
+            frames: 10,
+        })
+        .unwrap()
+    else {
+        panic!("audio fixture")
+    };
+    let clip = editor.project().clip(clip).unwrap();
+    for (phase, expected) in [
+        (
+            0,
+            vec![(100, 106, 0, 6), (110, 116, 0, 6), (120, 123, 0, 3)],
+        ),
+        (
+            3,
+            vec![(100, 103, 3, 6), (107, 113, 0, 6), (117, 123, 0, 6)],
+        ),
+        (
+            8,
+            vec![(102, 108, 0, 6), (112, 118, 0, 6), (122, 123, 0, 1)],
+        ),
+    ] {
+        let placement = AudioViewPlacement {
+            mode: AudioViewMode::Repeat,
+            outer_length: AudioDomainClock::Frames(23),
+            cycle_phase: phase,
+        };
+        let projection = AudioViewProjection::from_parts_with_period(
+            clip,
+            editor.project().tempo_map(),
+            AudioDomainClock::Frames(10),
+            0..6,
+            100,
+            Some(placement),
+            0,
+            Some(10),
+        )
+        .unwrap();
+        let actual: Vec<_> = (0..projection.occurrence_count())
+            .map(|index| {
+                let occurrence = projection.occurrence(index).unwrap();
+                (
+                    occurrence.destination_start,
+                    occurrence.destination_end,
+                    occurrence.root_start,
+                    occurrence.root_end,
+                )
+            })
+            .collect();
+        assert_eq!(actual, expected);
+        assert_eq!(projection.outer_frame_bounds(), (100, 123));
+        assert_eq!(
+            projection.play_start_position().unwrap(),
+            (phase < 6).then_some(phase)
+        );
+        for frame in 100..123 {
+            let p = (phase + frame - 100) % 10;
+            assert_eq!(
+                projection.root_position_for_frame(frame).unwrap(),
+                (p < 6).then_some(p)
+            );
+        }
+        for start in 100..=123 {
+            for end in start..=123 {
+                let mut expected = [false; 6];
+                for frame in start..end {
+                    let p = (phase + frame - 100) % 10;
+                    if p < 6 {
+                        expected[p as usize] = true;
+                    }
+                }
+                let mut actual = [false; 6];
+                for range in projection
+                    .root_ranges_for_frames(start..end)
+                    .unwrap()
+                    .into_iter()
+                    .flatten()
+                {
+                    for pos in range {
+                        actual[pos as usize] = true;
+                    }
+                }
+                assert_eq!(actual, expected, "phase={phase} range={start}..{end}");
+            }
+        }
+        let seams = projection.repeat_boundaries().unwrap().unwrap();
+        let expected_seams: Vec<u64> = (1..23)
+            .filter(|elapsed| (phase + elapsed) % 10 == 0)
+            .collect();
+        assert_eq!(seams.count(), expected_seams.len() as u64);
+        for (index, elapsed) in expected_seams.into_iter().enumerate() {
+            assert_eq!(seams.boundary(index as u64), Some(elapsed));
+            assert_eq!(projection.frame_at_elapsed(elapsed).unwrap(), 100 + elapsed);
+        }
+        let cycles = projection.retained_repeat_cycles().unwrap().unwrap();
+        for index in 0..cycles.count() {
+            let start = i128::from(index * 10) - i128::from(phase);
+            assert_eq!(cycles.full_bounds(index), Some((start, start + 10)));
+        }
+    }
+    let silent = AudioViewProjection::from_parts_with_period(
+        clip,
+        editor.project().tempo_map(),
+        AudioDomainClock::Frames(10),
+        0..6,
+        100,
+        Some(AudioViewPlacement {
+            mode: AudioViewMode::Repeat,
+            outer_length: AudioDomainClock::Frames(1),
+            cycle_phase: 8,
+        }),
+        0,
+        Some(10),
+    )
+    .unwrap();
+    assert_eq!(silent.occurrence_count(), 0);
+    assert_eq!(silent.repeat_boundaries().unwrap(), None);
+    let endpoint = AudioViewProjection::from_parts_with_period(
+        clip,
+        editor.project().tempo_map(),
+        AudioDomainClock::Frames(10),
+        0..6,
+        100,
+        Some(AudioViewPlacement {
+            mode: AudioViewMode::Repeat,
+            outer_length: AudioDomainClock::Frames(2),
+            cycle_phase: 8,
+        }),
+        0,
+        Some(10),
+    )
+    .unwrap();
+    assert_eq!(endpoint.repeat_boundaries().unwrap(), None);
+    let offset = AudioViewProjection::from_parts_with_period(
+        clip,
+        editor.project().tempo_map(),
+        AudioDomainClock::Frames(10),
+        2..8,
+        100,
+        Some(AudioViewPlacement {
+            mode: AudioViewMode::Repeat,
+            outer_length: AudioDomainClock::Frames(23),
+            cycle_phase: 8,
+        }),
+        0,
+        Some(10),
+    )
+    .unwrap();
+    assert_eq!(offset.play_start_position().unwrap(), None);
+    assert_eq!(offset.root_position_for_frame(102).unwrap(), Some(2));
+    assert_eq!(offset.root_position_for_frame(108).unwrap(), None);
+    assert_eq!(
+        offset.root_ranges_for_frames(0..u64::MAX).unwrap(),
+        [Some(2..8), None]
+    );
+    assert_eq!(
+        offset.root_ranges_for_frames(108..112).unwrap(),
+        [None, None]
+    );
+    assert!(
+        offset
+            .root_ranges_for_frames(std::ops::Range {
+                start: 112,
+                end: 108
+            })
+            .is_err()
+    );
+    let large = AudioViewProjection::from_parts_with_period(
+        clip,
+        editor.project().tempo_map(),
+        AudioDomainClock::Frames(10),
+        2..8,
+        100,
+        Some(AudioViewPlacement {
+            mode: AudioViewMode::Repeat,
+            outer_length: AudioDomainClock::Frames(1_000_000_000_000),
+            cycle_phase: 8,
+        }),
+        0,
+        Some(10),
+    )
+    .unwrap();
+    assert_eq!(
+        large.root_ranges_for_frames(0..u64::MAX).unwrap(),
+        [Some(2..8), None]
+    );
+    let seams = large.repeat_boundaries().unwrap().unwrap();
+    assert_eq!(seams.count(), 100_000_000_000);
+    assert_eq!(seams.boundary(0), Some(2));
+    assert_eq!(seams.boundary(seams.count() - 1), Some(999_999_999_992));
+    assert_eq!(seams.boundary(seams.count()), None);
+    for period in [0, 5] {
+        assert!(
+            AudioViewProjection::from_parts_with_period(
+                clip,
+                editor.project().tempo_map(),
+                AudioDomainClock::Frames(10),
+                0..6,
+                100,
+                Some(AudioViewPlacement {
+                    mode: AudioViewMode::Repeat,
+                    outer_length: AudioDomainClock::Frames(23),
+                    cycle_phase: 0
+                }),
+                0,
+                Some(period),
+            )
+            .is_err()
+        );
+    }
+}
