@@ -1010,6 +1010,63 @@ pub struct CompressorRuntime {
     lookahead_buf: [StereoFrame; MAX_LOOKAHEAD_FRAMES],
 }
 
+impl crate::inline_owned::InlineRuntimeState for CompressorRuntime {
+    #[inline]
+    fn copy_state_from(&mut self, source: &Self) {
+        let Self {
+            base,
+            controls,
+            settings,
+            sample_rate,
+            attack_alpha,
+            release_alpha,
+            gain_alpha,
+            rms_alpha,
+            auto_release_alpha,
+            sidechain_gain_linear,
+            lookahead_frames,
+            energy,
+            detector_ramp,
+            envelope,
+            log_envelope_db,
+            auto_release_env_db,
+            gain_db,
+            reduction_db,
+            meter,
+            mix_ramp,
+            sidechain_eq,
+            lookahead_pos,
+            lookahead_buf,
+        } = source;
+        let len = (self.lookahead_frames.max(*lookahead_frames) as usize).min(MAX_LOOKAHEAD_FRAMES);
+        self.base = *base;
+        self.controls = *controls;
+        self.settings = *settings;
+        self.sample_rate = *sample_rate;
+        self.attack_alpha = *attack_alpha;
+        self.release_alpha = *release_alpha;
+        self.gain_alpha = *gain_alpha;
+        self.rms_alpha = *rms_alpha;
+        self.auto_release_alpha = *auto_release_alpha;
+        self.sidechain_gain_linear = *sidechain_gain_linear;
+        self.lookahead_frames = *lookahead_frames;
+        self.energy = *energy;
+        self.detector_ramp = *detector_ramp;
+        self.envelope = *envelope;
+        self.log_envelope_db = *log_envelope_db;
+        self.auto_release_env_db = *auto_release_env_db;
+        self.gain_db = *gain_db;
+        self.reduction_db = *reduction_db;
+        self.meter = *meter;
+        self.mix_ramp = *mix_ramp;
+        self.sidechain_eq = *sidechain_eq;
+        self.lookahead_pos = *lookahead_pos;
+        if len > 0 {
+            self.lookahead_buf[..len].copy_from_slice(&lookahead_buf[..len]);
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct CompressorBlockMeter {
     has_frames: bool,

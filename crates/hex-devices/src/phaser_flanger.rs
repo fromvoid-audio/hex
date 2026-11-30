@@ -820,6 +820,84 @@ pub struct PhaserFlangerRuntime {
     history_clear: bool,
 }
 
+impl crate::inline_owned::InlineRuntimeState for PhaserFlangerRuntime {
+    #[inline]
+    fn copy_state_from(&mut self, source: &Self) {
+        let Self {
+            base,
+            controls,
+            mode,
+            notches,
+            lfo_shape,
+            center_freq,
+            delay_ms,
+            feedback,
+            lfo_rate,
+            lfo_amount,
+            lfo_phase,
+            dry_wet,
+            lfo_inc,
+            lfo_phase_cycles,
+            phase_offset_sin,
+            phase_offset_cos,
+            static_coeff,
+            lfo_cycle,
+            channels,
+            silent_frames,
+            history_clear,
+        } = source;
+        let skip_ring = (self.history_clear && *history_clear)
+            || (self.history_clear == *history_clear
+                && self.mode == 0
+                && *mode == 0
+                && !self.controls.supports(&BINDINGS, parameter::MODE)
+                && !controls.supports(&BINDINGS, parameter::MODE));
+        self.base = *base;
+        self.controls = *controls;
+        self.mode = *mode;
+        self.notches = *notches;
+        self.lfo_shape = *lfo_shape;
+        self.center_freq = *center_freq;
+        self.delay_ms = *delay_ms;
+        self.feedback = *feedback;
+        self.lfo_rate = *lfo_rate;
+        self.lfo_amount = *lfo_amount;
+        self.lfo_phase = *lfo_phase;
+        self.dry_wet = *dry_wet;
+        self.lfo_inc = *lfo_inc;
+        self.lfo_phase_cycles = *lfo_phase_cycles;
+        self.phase_offset_sin = *phase_offset_sin;
+        self.phase_offset_cos = *phase_offset_cos;
+        self.static_coeff = *static_coeff;
+        self.lfo_cycle = *lfo_cycle;
+        if skip_ring {
+            for (dst, src) in self.channels.iter_mut().zip(channels.iter()) {
+                let ChannelState {
+                    allpass_z,
+                    feedback_sample,
+                    ring: _,
+                    write_pos,
+                    sh_value,
+                    sh_last_phase,
+                    rng,
+                    seed,
+                } = src;
+                dst.allpass_z = *allpass_z;
+                dst.feedback_sample = *feedback_sample;
+                dst.write_pos = *write_pos;
+                dst.sh_value = *sh_value;
+                dst.sh_last_phase = *sh_last_phase;
+                dst.rng = *rng;
+                dst.seed = *seed;
+            }
+        } else {
+            self.channels = *channels;
+        }
+        self.silent_frames = *silent_frames;
+        self.history_clear = *history_clear;
+    }
+}
+
 impl PhaserFlangerRuntime {
     fn clear_history(&mut self) {
         self.lfo_cycle = 0.0;

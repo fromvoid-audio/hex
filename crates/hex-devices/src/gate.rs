@@ -808,6 +808,55 @@ pub struct GateRuntime {
     lookahead_buf: [StereoFrame; MAX_LOOKAHEAD_FRAMES],
 }
 
+impl crate::inline_owned::InlineRuntimeState for GateRuntime {
+    #[inline]
+    fn copy_state_from(&mut self, source: &Self) {
+        let Self {
+            base,
+            controls,
+            settings,
+            sample_rate,
+            threshold,
+            return_level,
+            floor_gain,
+            attack_frames,
+            hold_frames,
+            release_frames,
+            sidechain_gain_linear,
+            lookahead_frames,
+            open,
+            hold_elapsed,
+            gain_ramp,
+            meter,
+            sidechain_eq,
+            lookahead_pos,
+            lookahead_buf,
+        } = source;
+        let len = (self.lookahead_frames.max(*lookahead_frames) as usize).min(MAX_LOOKAHEAD_FRAMES);
+        self.base = *base;
+        self.controls = *controls;
+        self.settings = *settings;
+        self.sample_rate = *sample_rate;
+        self.threshold = *threshold;
+        self.return_level = *return_level;
+        self.floor_gain = *floor_gain;
+        self.attack_frames = *attack_frames;
+        self.hold_frames = *hold_frames;
+        self.release_frames = *release_frames;
+        self.sidechain_gain_linear = *sidechain_gain_linear;
+        self.lookahead_frames = *lookahead_frames;
+        self.open = *open;
+        self.hold_elapsed = *hold_elapsed;
+        self.gain_ramp = *gain_ramp;
+        self.meter = *meter;
+        self.sidechain_eq = *sidechain_eq;
+        self.lookahead_pos = *lookahead_pos;
+        if len > 0 {
+            self.lookahead_buf[..len].copy_from_slice(&lookahead_buf[..len]);
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) struct GateBlockMeter {
     min_gain: f64,
