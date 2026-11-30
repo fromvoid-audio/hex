@@ -79,20 +79,23 @@ impl EditorView {
         self.controller_input.expression_prepared = false;
         self.controller_input.note_only = true;
         self.controller_input.note_only_state = self
-            .selected_track
-            .zip(self.state.as_ref())
-            .and_then(|(track, state)| state.project.track(track)?.instrument())
+            .state
+            .as_ref()
+            .and_then(|state| {
+                let track = self.live_midi_target_track(&state.project)?;
+                state.project.track(track)?.instrument()
+            })
             .map(|instrument| instrument.state().clone());
         self.connect_prepared_controller();
     }
     pub(super) fn controller_target_is_note_only(&self) -> bool {
         self.controller_target_uses_vst3_notes() || self.controller_input.note_only
     }
-    pub(super) fn controller_target(
+    pub(in crate::editor) fn controller_target(
         &self,
     ) -> Option<(u64, hex_project::TrackId, hex_project::DeviceId)> {
         let state = self.state.as_ref()?;
-        let track = self.selected_track?;
+        let track = self.live_midi_target_track(&state.project)?;
         let instrument = state
             .project
             .track(track)?
@@ -101,15 +104,21 @@ impl EditorView {
         Some((self.project_generation, track, instrument.id()))
     }
     pub(super) fn controller_target_uses_vst3_notes(&self) -> bool {
-        self.selected_track
-            .zip(self.state.as_ref())
-            .and_then(|(track, state)| state.project.track(track)?.instrument())
+        self.state
+            .as_ref()
+            .and_then(|state| {
+                let track = self.live_midi_target_track(&state.project)?;
+                state.project.track(track)?.instrument()
+            })
             .is_some_and(|instrument| instrument.state().type_id().as_str() == Ok("hex.vst3"))
     }
     pub(super) fn controller_target_supports_mpe_pitch(&self) -> bool {
-        self.selected_track
-            .zip(self.state.as_ref())
-            .and_then(|(track, state)| state.project.track(track)?.instrument())
+        self.state
+            .as_ref()
+            .and_then(|state| {
+                let track = self.live_midi_target_track(&state.project)?;
+                state.project.track(track)?.instrument()
+            })
             .filter(|instrument| !instrument.bypassed())
             .is_some_and(|instrument| {
                 instrument.state().type_id().as_str() == Ok("hex.instrument.fm4")

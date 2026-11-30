@@ -52,6 +52,10 @@ impl Recorder {
     pub(super) fn preparing(&self) -> bool {
         self.mode == Mode::Preparing
     }
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn set_test_preparing(&mut self) {
+        self.mode = Mode::Preparing;
+    }
     pub(super) fn target_track(&self) -> Option<hex_project::TrackId> {
         self.binding.as_ref().map(|binding| binding.track())
     }
@@ -131,7 +135,9 @@ impl EditorView {
     }
     pub(super) fn midi_recording_preparation_failed(&mut self) {
         if self.midi_editor.recorder.preparing() {
-            self.midi_editor.recorder.mode = Mode::Interrupted;
+            // Preparation failed before any take or note was captured; return
+            // to idle rather than locking the editor in Interrupted custody.
+            self.midi_editor.recorder.clear();
         }
     }
     /// Decide before priority Stop cancels its own input prefix. A known
@@ -186,6 +192,20 @@ impl EditorView {
             }
             Mode::Ready => {
                 self.commit_midi_take();
+                return;
+            }
+            Mode::Interrupted => {
+                if self.midi_editor.recorder.take.is_none()
+                    && self.midi_editor.recorder.notes.is_none()
+                {
+                    self.midi_editor.recorder.clear();
+                    self.status = "midi recording cleared".into();
+                } else {
+                    self.error = Some(
+                        "interrupted midi take retained · click × to discard before recording"
+                            .into(),
+                    );
+                }
                 return;
             }
             Mode::Idle => {}
@@ -565,9 +585,8 @@ impl EditorView {
         }
         if self.midi_editor.recorder.preparing() {
             if self.computer_keyboard.suspended {
-                self.midi_editor.recorder.mode = Mode::Interrupted;
-                self.error =
-                    Some("midi recording input preparation refused · discard to retry".into());
+                self.midi_editor.recorder.clear();
+                self.error = Some("midi recording input preparation refused".into());
                 return true;
             }
             match self.arm_prepared_midi_take() {
@@ -577,7 +596,7 @@ impl EditorView {
                     }
                 }
                 Err(reason) => {
-                    self.midi_editor.recorder.mode = Mode::Interrupted;
+                    self.midi_editor.recorder.clear();
                     self.error = Some(reason.into());
                     return true;
                 }
