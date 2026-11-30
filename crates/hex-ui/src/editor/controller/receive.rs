@@ -564,7 +564,11 @@ impl EditorView {
         if loop_complete {
             self.loop_state_installed(event.error.is_none());
         }
+        if event.error.is_some() {
+            self.capture_midi.cancel_pending();
+        }
         if event.project_replaced {
+            self.capture_midi.reset();
             self.settings.playback.pending = None;
             self.interaction.loop_rail_gesture = None;
             self.cancel_midi_note_gesture();
@@ -932,6 +936,7 @@ impl EditorView {
             if let Some((track, scene, is_midi)) = owner {
                 if is_midi {
                     self.select_session_midi(track, scene, clip);
+                    self.observe_capture_midi_session_clip(track, scene, clip);
                 } else {
                     self.select_session_cell(track, scene);
                 }

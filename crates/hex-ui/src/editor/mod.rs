@@ -121,6 +121,7 @@ mod device_comparison;
 mod device_gesture;
 mod device_panel;
 pub use device_panel::package_panel::parse_package_ui_json;
+mod capture_midi;
 mod device_preset;
 mod dialogs;
 mod disk_overload;
@@ -512,6 +513,7 @@ actions!(
         RemoveHeaderTracks,
         SelectAllMidiNotes,
         ToggleMidiDrawMode,
+        CaptureMidi,
         MidiOctaveUp,
         MidiOctaveDown,
         Quit
@@ -627,6 +629,11 @@ fn bind_editor_keys(cx: &mut App) {
         ),
         KeyBinding::new("cmd-c", CopyTimeSelection, Some("hex_editor")),
         KeyBinding::new("cmd-shift-c", CopyArrangementTime, Some("hex_editor")),
+        KeyBinding::new(
+            "cmd-alt-c",
+            CaptureMidi,
+            Some("hex_editor && !hex_text_editing && !hex_text_input"),
+        ),
         KeyBinding::new("cmd-x", CutTimeSelection, Some("hex_editor")),
         KeyBinding::new("cmd-shift-x", CutArrangementTime, Some("hex_editor")),
         KeyBinding::new("cmd-v", PasteTimeSelection, Some("hex_editor")),
@@ -921,6 +928,7 @@ pub(super) struct EditorView {
     pending_requests: VecDeque<Request>,
     audio_recorder: audio_recording::Recorder,
     record_mode: record_mode::RecordMode,
+    capture_midi: capture_midi::CaptureMidiState,
     worker_requests_pending: usize,
     viewport: Option<Viewport>,
     arranger_navigation: arranger_navigation::Extent,
@@ -1685,6 +1693,7 @@ impl EditorView {
             pending_requests: VecDeque::new(),
             audio_recorder: Default::default(),
             record_mode: Default::default(),
+            capture_midi: capture_midi::CaptureMidiState::new(),
             worker_requests_pending: 0,
             viewport: None,
             arranger_navigation: arranger_navigation::Extent::default(),
@@ -1828,7 +1837,7 @@ impl EditorView {
         self.toggle_play_with_clip_cursor(None);
     }
 
-    fn toggle_play_with_clip_cursor(&mut self, clip_cursor: Option<u64>) {
+    pub(super) fn toggle_play_with_clip_cursor(&mut self, clip_cursor: Option<u64>) {
         self.interaction.escape_stop_armed = false;
         if self.persistence.opening_project || self.persistence.close_prompt_open {
             self.error = Some("project change pending · playback is paused".into());
@@ -1964,7 +1973,7 @@ impl EditorView {
     /// intent or project replacement. It leaves the edit cursor, ranges, clip
     /// selection, play-start lock and loop intact. The reset wins over all of
     /// those sources, including a loop whose start is later in the song.
-    fn playback_start_frame(&self) -> u64 {
+    pub(super) fn playback_start_frame(&self) -> u64 {
         self.playback_start_frame_with_section_override(None)
     }
 

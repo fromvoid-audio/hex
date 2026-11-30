@@ -2,11 +2,22 @@
 //! root. No preparation, scheduling, project mutation or audio work lives here.
 use super::*;
 
+#[cfg(test)]
 pub(super) fn sink(
     input: Option<Arc<LiveExpressionInput>>,
     notes: Arc<hex_midi::HeldNoteInput>,
     note_input: Arc<hex_engine::computer_keyboard::ComputerKeyboardInput>,
     activation: hex_engine::computer_keyboard::LiveNoteActivation,
+) -> hex_midi::Sink {
+    sink_with_capture(input, notes, note_input, activation, None)
+}
+
+pub(super) fn sink_with_capture(
+    input: Option<Arc<LiveExpressionInput>>,
+    notes: Arc<hex_midi::HeldNoteInput>,
+    note_input: Arc<hex_engine::computer_keyboard::ComputerKeyboardInput>,
+    activation: hex_engine::computer_keyboard::LiveNoteActivation,
+    capture: Option<Arc<super::super::capture_midi::CaptureMidiIngress>>,
 ) -> hex_midi::Sink {
     let notes_cancel = Arc::clone(&notes);
     let notes_cancelled = Arc::clone(&notes);
@@ -23,6 +34,9 @@ pub(super) fn sink(
             let Some(input) = note_writer.live_notes() else {
                 return;
             };
+            if let Some(capture) = &capture {
+                capture.push_hardware_note_event(timed.event);
+            }
             let event = match timed.event {
                 hex_midi::NoteEvent::On {
                     channel,

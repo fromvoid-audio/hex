@@ -246,6 +246,7 @@ impl EditorView {
             || self.play_intent.desired_playing(actual_playing)
             || self.audio_recorder.needs_poll()
             || self.midi_editor.recorder.needs_poll()
+            || self.capture_midi.needs_poll()
             || self.audio_pub.stopped_playback_restore.is_some()
             || self.edit_pending()
             || !self.browser.pending_insertions.is_empty()

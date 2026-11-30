@@ -661,7 +661,13 @@ impl EditorView {
         };
         let held = Arc::clone(notes);
         self.controller_input.note_input = Some((Arc::clone(&note_input), activation));
-        let sink = monitoring::sink(expression, held, note_input, activation);
+        let sink = monitoring::sink_with_capture(
+            expression,
+            held,
+            note_input,
+            activation,
+            Some(self.capture_midi.ingress()),
+        );
         self.controller_input.connecting = true;
         let command = if let Some(config) = mpe_config {
             hex_midi::Command::ConnectMpe {
