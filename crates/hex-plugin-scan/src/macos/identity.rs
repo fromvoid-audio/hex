@@ -398,16 +398,7 @@ mod tests {
     struct Directory(PathBuf);
     impl Directory {
         fn new() -> Self {
-            let unique = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
-            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!(
-                "hex-native-snapshot-{}-{unique}-{sequence}",
-                std::process::id()
-            ));
+            let path = crate::test_temp::unique_path("hex-native-snapshot", "");
             fs::create_dir(&path).unwrap();
             Self(path)
         }

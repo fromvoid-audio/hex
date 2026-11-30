@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 //! Must explicitly run --ignored with an independently built controlled receipt.
+mod common;
+
 use hex_plugin_scan::offline_protocol::{Block, Point, Request};
 use std::{
     io::Write,
@@ -30,12 +32,7 @@ fn request() -> Request {
     }
 }
 fn run(name: &str, q: &Request, deadline: u64, cancel: bool) -> (bool, serde_json::Value) {
-    let folder = std::env::temp_dir().join(format!(
-        "hex-offline-{}-{}",
-        std::process::id(),
-        std::thread::current().name().unwrap_or("test")
-    ));
-    std::fs::create_dir_all(&folder).unwrap();
+    let folder = common::TestTempDir::new("hex-offline");
     let input = folder.join("request.json");
     std::fs::write(&input, serde_json::to_vec(q).unwrap()).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_hex-vst3-offline"))
@@ -63,7 +60,6 @@ fn run(name: &str, q: &Request, deadline: u64, cancel: bool) -> (bool, serde_jso
             String::from_utf8_lossy(&output.stderr)
         )
     });
-    std::fs::remove_dir_all(folder).unwrap();
     (output.status.success(), report)
 }
 fn clean(r: &serde_json::Value) {
@@ -350,8 +346,7 @@ fn actual_capacity_preflight_and_arbitrary_module_refuse_before_spawn() {
 #[ignore = "requires explicit pinned SDK offline receipt"]
 fn actual_changed_request_refuses_after_owned_cleanup() {
     use std::io::{BufRead, BufReader};
-    let folder = std::env::temp_dir().join(format!("hex-offline-change-{}", std::process::id()));
-    std::fs::create_dir_all(&folder).unwrap();
+    let folder = common::TestTempDir::new("hex-offline-change");
     let input = folder.join("request.json");
     std::fs::write(&input, serde_json::to_vec(&request()).unwrap()).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_hex-vst3-offline"))
@@ -386,7 +381,6 @@ fn actual_changed_request_refuses_after_owned_cleanup() {
     );
     clean(&r);
     assert!(r["result"].is_null());
-    std::fs::remove_dir_all(folder).unwrap();
 }
 #[test]
 #[ignore = "requires explicit pinned SDK offline receipt"]

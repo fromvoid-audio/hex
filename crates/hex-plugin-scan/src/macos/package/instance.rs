@@ -172,19 +172,11 @@ fn verify_launch_signature(package: &InstancePackage) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        fs,
-        sync::atomic::{AtomicU64, Ordering},
-    };
-    static NEXT: AtomicU64 = AtomicU64::new(0);
+    use std::fs;
     struct Fixture(PathBuf);
     impl Fixture {
         fn new() -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "hex-instance-package-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
+            let path = crate::test_temp::unique_path("hex-instance-package", "");
             fs::create_dir(&path).unwrap();
             Self(path.canonicalize().unwrap())
         }

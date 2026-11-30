@@ -1,12 +1,13 @@
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 //! Actual original Mac fixtures only. Explicit receipt required; never installed plugins.
+mod common;
+
 use std::{
     fs,
     io::{BufRead, BufReader, Read, Write},
     os::{fd::OwnedFd, unix::net::UnixStream},
     path::{Path, PathBuf},
     process::{Command, Output, Stdio},
-    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
@@ -53,7 +54,6 @@ fn refused(output: &Output) -> serde_json::Value {
     value
 }
 
-static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 struct OwnedCopy(PathBuf);
 struct Sentinel(std::process::Child);
 impl Drop for Sentinel {
@@ -84,11 +84,7 @@ fn copy_tree(source: &Path, destination: &Path) {
     }
 }
 fn copy_build(original: &Path) -> (OwnedCopy, PathBuf) {
-    let root = std::env::temp_dir().join(format!(
-        "hex-mac-factory-{}-{}",
-        std::process::id(),
-        TEMP_ID.fetch_add(1, Ordering::Relaxed)
-    ));
+    let root = common::unique_path("hex-mac-factory", "");
     fs::create_dir(&root).expect("unique owned test root");
     copy_tree(
         &original
@@ -415,11 +411,7 @@ fn helper_content_change_refuses_before_spawn_and_module_changes_refuse_before_l
 
     let build = Build::inspect(&original).expect("original trusted helper build");
     for metadata_change in [false, true] {
-        let root = std::env::temp_dir().join(format!(
-            "hex-mac-input-{}-{}",
-            std::process::id(),
-            TEMP_ID.fetch_add(1, Ordering::Relaxed)
-        ));
+        let root = common::unique_path("hex-mac-input", "");
         fs::create_dir(&root).expect("unique owned module root");
         let _owned = OwnedCopy(root.clone());
         let module = root.join("selected.vst3");
@@ -505,11 +497,7 @@ fn interactive_scan_waits_for_native_completion_and_cancels_on_disconnect() {
     use hex_plugin_scan::macos::protocol::WAIT_FOR_PLUGIN_ARG;
 
     let receipt = receipt();
-    let root = std::env::temp_dir().join(format!(
-        "hex-mac-interactive-{}-{}",
-        std::process::id(),
-        TEMP_ID.fetch_add(1, Ordering::Relaxed)
-    ));
+    let root = common::unique_path("hex-mac-interactive", "");
     fs::create_dir(&root).unwrap();
     let owned = OwnedCopy(root);
     let delayed = owned.0.join("delayed.vst3");

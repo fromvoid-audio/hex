@@ -3,16 +3,7 @@ use super::*;
 struct Directory(PathBuf);
 impl Directory {
     fn new() -> Self {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "hex-helper-inventory-{}-{stamp}-{sequence}",
-            std::process::id()
-        ));
+        let path = crate::test_temp::unique_path("hex-helper-inventory", "");
         fs::create_dir(&path).unwrap();
         fs::create_dir(path.join("helper")).unwrap();
         Self(path)

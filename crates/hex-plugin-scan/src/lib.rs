@@ -19,6 +19,8 @@
 //! helper/artifact identity and bounded protocol validation remain required.
 pub mod macos;
 pub mod offline_protocol;
+#[cfg(test)]
+pub(crate) mod test_temp;
 pub use hex_scan_supervisor::common::{
     License, MAX_BINARY, Module, binary_identity, controlled_path, digest_hex, file_bytes, hash,
     hex_digest,

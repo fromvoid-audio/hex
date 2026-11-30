@@ -431,30 +431,16 @@ mod tests {
 
     #[test]
     fn positioned_file_inspection_reads_fat_slices_and_refuses_truncated_files() {
-        struct TempFile(std::path::PathBuf);
-        impl Drop for TempFile {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_file(&self.0);
-            }
-        }
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let temp = TempFile(std::env::temp_dir().join(format!(
-            "hex-macho-file-{}-{unique}.bin",
-            std::process::id()
-        )));
         let bytes = fat();
-        std::fs::write(&temp.0, &bytes).unwrap();
-        let file = File::open(&temp.0).unwrap();
+        let temp = crate::test_temp::TestTempFile::write("hex-macho-file", ".bin", &bytes);
+        let file = File::open(&*temp).unwrap();
         assert_eq!(
             inspect_file(&file, bytes.len() as u64),
             Ok(Image::UniversalArm64)
         );
         drop(file);
-        std::fs::write(&temp.0, &bytes[..bytes.len() - 4]).unwrap();
-        let truncated = File::open(&temp.0).unwrap();
+        std::fs::write(&*temp, &bytes[..bytes.len() - 4]).unwrap();
+        let truncated = File::open(&*temp).unwrap();
         assert_eq!(
             inspect_file(&truncated, bytes.len() as u64),
             Err("mach-o file read failed")
@@ -524,12 +510,6 @@ mod tests {
 
     #[test]
     fn buffered_load_command_validation_checks_multi_command_file_slices() {
-        struct TempFile(std::path::PathBuf);
-        impl Drop for TempFile {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_file(&self.0);
-            }
-        }
         // Build a thin arm64 module with 64 valid 16-byte load commands.
         let command_count = 64_u32;
         let command_size = 16_u32;
@@ -552,16 +532,8 @@ mod tests {
             bytes.extend(command_size.to_le_bytes());
             bytes.extend([0_u8; 8]);
         }
-        let unique = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let temp = TempFile(std::env::temp_dir().join(format!(
-            "hex-macho-multi-cmd-{}-{unique}.bin",
-            std::process::id()
-        )));
-        std::fs::write(&temp.0, &bytes).unwrap();
-        let file = File::open(&temp.0).unwrap();
+        let temp = crate::test_temp::TestTempFile::write("hex-macho-multi-cmd", ".bin", &bytes);
+        let file = File::open(&*temp).unwrap();
         assert_eq!(
             inspect_file(&file, bytes.len() as u64),
             Ok(Image::ThinArm64)
