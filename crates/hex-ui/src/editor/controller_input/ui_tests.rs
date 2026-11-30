@@ -975,3 +975,109 @@ fn empty_sampler_stop_and_instrument_removal_preserve_midi_port_without_errors(
         assert!(view.controller_input.target.is_none());
     });
 }
+
+#[gpui::test]
+fn window_deactivation_and_audio_root_retirement_preserve_midi_all_ports(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::editor::midi_canvas::creation_tests::{fixture, pump};
+
+    let (mut visual, editor, _environment, _) = fixture(cx);
+    editor.update(&mut visual, |view, _| {
+        let track = view.selected_track.unwrap();
+        let fm4 = hex_engine::default_native_device_state_for_class(
+            hex_engine::NativeDeviceClass::Instrument,
+            hex_engine::DeviceTypeId::from_static("hex.instrument.fm4"),
+        )
+        .unwrap();
+        assert!(view.enqueue(hex_session::service::Request::Edit(
+            hex_project::Command::InsertInstrument { track, state: fm4 }
+        )));
+    });
+    pump(&editor, &mut visual);
+
+    // Select "all ports" and establish an active hardware MIDI note_input + held QWERTY key.
+    let (live_root, token, held) = editor.update(&mut visual, |view, cx| {
+        view.controller_input.ports = vec![hex_midi::Port {
+            id: 55,
+            name: "keystep".into(),
+        }];
+        view.controller_input.all_ports = true;
+        view.computer_keyboard.enabled = true;
+        let root = Arc::new(
+            hex_engine::computer_keyboard::ComputerKeyboardInput::default()
+                .with_live_notes()
+                .unwrap(),
+        );
+        let token = root.begin_live_notes_activation_on_control().unwrap();
+        let held = Arc::new(hex_midi::HeldNoteInput::default());
+        let track = view.selected_track.unwrap();
+        let revision = view.state.as_ref().unwrap().revision;
+        view.computer_keyboard.target = Some((view.project_generation, revision, track));
+        view.computer_keyboard.input = Some(Arc::clone(&root));
+        view.computer_keyboard.prepared = true;
+        assert!(view.computer_keyboard.key_down("a", false));
+        view.publish_computer_keyboard();
+        assert_ne!(root.key_word(0), Some(0));
+        view.controller_input.target = view.controller_target();
+        view.controller_input.note_input = Some((Arc::clone(&root), token));
+        view.controller_input.held_notes = Some(Arc::clone(&held));
+        view.controller_input.connected = true;
+        view.controller_input.expression_prepared = true;
+
+        // 1. Window deactivation (e.g. focusing a VST3 editor window or another app)
+        // must release & suspend QWERTY keys while keeping hardware MIDI live & connected.
+        view.release_computer_keyboard_on_deactivate();
+        assert!(view.computer_keyboard.suspended);
+        assert!(view.computer_keyboard.held().iter().all(Option::is_none));
+        assert_eq!(root.key_word(0), Some(0));
+        assert!(!root.is_cancelled());
+        assert!(view.controller_input.all_ports);
+        assert!(view.controller_input.connected);
+        assert!(view.error.is_none());
+
+        view.tick_controller_input(cx);
+        assert!(view.controller_input.all_ports);
+        assert!(view.controller_input.connected);
+        assert!(view.error.is_none());
+        (root, token, held)
+    });
+
+    // 2. Audio-graph root retirement (e.g. fresh VST3 runtime publication cancelling the old
+    // keyboard root while held_notes stays uncancelled) must preserve all_ports without error.
+    live_root.cancel();
+    editor.update(&mut visual, |view, cx| {
+        view.tick_controller_input(cx);
+        assert!(view.error.is_none(), "{:?}", view.error);
+        assert!(
+            view.controller_input.all_ports,
+            "audio root retirement must not reset all_ports to off"
+        );
+        assert!(!view.controller_input.connected);
+        assert!(view.controller_input.note_input.is_none());
+    });
+
+    // 3. Genuine activation cancellation (as triggered by a CoreMIDI sink fault) still
+    // faults honestly and asks the user to reconnect.
+    editor.update(&mut visual, |view, cx| {
+        let root2 = Arc::new(
+            hex_engine::computer_keyboard::ComputerKeyboardInput::default()
+                .with_live_notes()
+                .unwrap(),
+        );
+        let token2 = root2.begin_live_notes_activation_on_control().unwrap();
+        root2
+            .live_notes()
+            .unwrap()
+            .cancel_activation(token2)
+            .unwrap();
+        view.controller_input.target = view.controller_target();
+        view.controller_input.note_input = Some((root2, token2));
+        view.controller_input.held_notes = Some(Arc::clone(&held));
+        view.controller_input.connected = true;
+        view.tick_controller_input(cx);
+        assert!(view.error.is_some());
+        assert!(!view.controller_input.all_ports);
+        let _ = token;
+    });
+}

@@ -19,6 +19,26 @@ impl super::EditorView {
         self.computer_keyboard.release_all();
     }
 
+    /// Releases physical computer-keyboard keys when Hex loses window activation
+    /// (for example when focusing a VST3 plugin window or another app) without
+    /// cancelling an active hardware MIDI `live_notes` route.
+    pub(super) fn release_computer_keyboard_on_deactivate(&mut self) {
+        if self.controller_wants_live_notes()
+            && let Some(input) = self
+                .computer_keyboard
+                .input
+                .as_ref()
+                .filter(|input| input.live_notes().is_some() && !input.is_cancelled())
+        {
+            input.clear_keys_on_control();
+            self.computer_keyboard.release_all();
+            self.midi_editor.audition.clear();
+        } else {
+            self.cancel_computer_keyboard();
+        }
+        self.computer_keyboard.suspended = true;
+    }
+
     /// Priority Stop retains only a still-valid ordinary output-bound input root. The output
     /// endpoint revokes its active prefix; fresh physical input can reuse the already admitted
     /// graph without waiting for a publication slot. Other lifecycle cancellation stays terminal.
@@ -176,6 +196,7 @@ impl super::EditorView {
         {
             // Recovery installs a new endpoint clock. End the old physical root before
             // preparing against that output, even when the canonical track/revision is equal.
+            self.reprepare_controller_for_recording();
             self.cancel_computer_keyboard();
         }
         // The resident worker orders a fresh physical activation after Stop restoration.
@@ -186,6 +207,7 @@ impl super::EditorView {
             || (self.audio_pub.stopped_playback_restore.is_some() && !worker_owned))
             && !retain_input
         {
+            self.reprepare_controller_for_recording();
             self.cancel_computer_keyboard();
             self.computer_keyboard.suspended = true;
             return true;

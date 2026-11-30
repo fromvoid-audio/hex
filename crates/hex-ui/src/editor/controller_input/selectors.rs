@@ -450,31 +450,34 @@ impl EditorView {
         let target = self.controller_target();
         let revision = self.state.as_ref().map_or(0, |state| state.revision);
         let same_target = target == self.controller_input.target;
-        if same_target
-            && self
-                .controller_input
-                .note_input
-                .as_ref()
-                .is_some_and(|(input, activation)| {
-                    input.is_cancelled()
-                        || input
-                            .live_notes()
-                            .is_none_or(|notes| !notes.same_current_activation(*activation))
-                })
+        let held_cancelled = self
+            .controller_input
+            .held_notes
+            .as_ref()
+            .is_some_and(|notes| notes.is_cancelled());
+        if same_target && let Some((input, activation)) = self.controller_input.note_input.as_ref()
         {
-            self.error = Some("controller note input stopped · reconnect the port".into());
-            self.controller_input.cancel();
-            self.controller_input.clear_selection();
-            self.reset_controller_selector(cx);
-            return true;
+            if input.is_cancelled() && !input.rejected() && !held_cancelled {
+                // Audio-graph root retirement (for example fresh VST3 runtime
+                // publication or output restart) is not a CoreMIDI port fault.
+                // Cancel the old sink while preserving the user's configured port(s)
+                // so the next prepared root reconnects automatically.
+                self.controller_input.cancel();
+                return true;
+            }
+            if input.is_cancelled()
+                || input
+                    .live_notes()
+                    .is_none_or(|notes| !notes.same_current_activation(*activation))
+            {
+                self.error = Some("controller note input stopped · reconnect the port".into());
+                self.controller_input.cancel();
+                self.controller_input.clear_selection();
+                self.reset_controller_selector(cx);
+                return true;
+            }
         }
-        if same_target
-            && self
-                .controller_input
-                .held_notes
-                .as_ref()
-                .is_some_and(|notes| notes.is_cancelled())
-        {
+        if same_target && held_cancelled {
             self.error = Some("controller note input stopped · reconnect the port".into());
             self.controller_input.cancel();
             self.controller_input.step_faulted = true;
