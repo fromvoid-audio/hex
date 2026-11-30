@@ -230,6 +230,25 @@ impl EditorView {
                     theme::PaletteRole::Muted
                 }))),
             )
+            .child(
+                self.control_icon_description(
+                    "[]",
+                    "capture-midi-toggle",
+                    self.capture_midi_label().into(),
+                    theme::action_style(),
+                    |view, _, cx| {
+                        view.capture_midi();
+                        cx.notify();
+                    },
+                    cx,
+                )
+                .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
+                .text_color(rgb(theme::color(if self.has_capturable_midi() {
+                    theme::PaletteRole::Primary
+                } else {
+                    theme::PaletteRole::Muted
+                }))),
+            )
             .children(self.midi_editor.recorder.blocks_edits().then(|| {
                 self.control_icon(
                     "×",

@@ -1,17 +1,17 @@
 use super::device_automation::RangeEdit;
 use super::{
-    AddMidiClip, AddMidiTrack, AddTrack, AdditiveSolo, CancelDragOrStop, CopyArrangementTime,
-    CopyTimeSelection, CutArrangementTime, CutTimeSelection, DeleteArrangementTime, DeleteClip,
-    DeleteSectionMarker, DuplicateArrangementTime, DuplicateClip, EditorView, ExportProject,
-    FitTimeline, GroupSelection, ImportAudio, InsertArrangementTime, InsertTimeSelection,
-    KeepRollingAudioCapture, LoopSelection, MidiOctaveDown, MidiOctaveUp, MoveLeft, MoveRight,
-    NewProject, NewStreamingProject, NextTrack, OpenAutomationRecovery, OpenProject,
-    OpenRecentProject, OpenRelinkedProject, OpenStreamingProject, PanTimelineLeft,
-    PanTimelineRight, PasteTimeSelection, PreviousTrack, Quit, RecoverKeptSession,
-    RecoverPreviousSave, RecoverSavedProject, RecoverUntitledProject, Redo, RemoveTrack,
-    SaveAsProject, SaveProject, SelectAllMidiNotes, SplitClip, Stop, ToggleFocalPoint, ToggleLoop,
-    ToggleMidiDrawMode, TogglePlay, ToggleRollingRecorderIsolation, ToggleSolo, TrimLeft,
-    TrimRight, Undo, ZoomIn, ZoomOut,
+    AddMidiClip, AddMidiTrack, AddTrack, AdditiveSolo, CancelDragOrStop, CaptureMidi,
+    CopyArrangementTime, CopyTimeSelection, CutArrangementTime, CutTimeSelection,
+    DeleteArrangementTime, DeleteClip, DeleteSectionMarker, DuplicateArrangementTime,
+    DuplicateClip, EditorView, ExportProject, FitTimeline, GroupSelection, ImportAudio,
+    InsertArrangementTime, InsertTimeSelection, KeepRollingAudioCapture, LoopSelection,
+    MidiOctaveDown, MidiOctaveUp, MoveLeft, MoveRight, NewProject, NewStreamingProject, NextTrack,
+    OpenAutomationRecovery, OpenProject, OpenRecentProject, OpenRelinkedProject,
+    OpenStreamingProject, PanTimelineLeft, PanTimelineRight, PasteTimeSelection, PreviousTrack,
+    Quit, RecoverKeptSession, RecoverPreviousSave, RecoverSavedProject, RecoverUntitledProject,
+    Redo, RemoveTrack, SaveAsProject, SaveProject, SelectAllMidiNotes, SplitClip, Stop,
+    ToggleFocalPoint, ToggleLoop, ToggleMidiDrawMode, TogglePlay, ToggleRollingRecorderIsolation,
+    ToggleSolo, TrimLeft, TrimRight, Undo, ZoomIn, ZoomOut,
 };
 use crate::diagnostics::ActionTraceContext as _;
 use crate::theme;
@@ -1674,6 +1674,10 @@ impl Render for EditorView {
                 if !view.edit_automation_range(RangeEdit::Copy, window, cx) {
                     view.copy_arrangement_time(window);
                 }
+                cx.notify();
+            }))
+            .on_action(cx.trace(|view, _: &CaptureMidi, _, cx| {
+                view.capture_midi();
                 cx.notify();
             }))
             .on_action(cx.trace(|view, _: &CutArrangementTime, window, cx| {

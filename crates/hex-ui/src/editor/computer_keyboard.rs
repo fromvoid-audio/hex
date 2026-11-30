@@ -422,7 +422,21 @@ impl super::EditorView {
             }
             self.computer_keyboard.suspended = false;
             self.tick_computer_keyboard();
+            let before = self.computer_keyboard.held;
             if self.computer_keyboard.key_down(key, event.is_held) {
+                for (prev, next) in before.iter().zip(self.computer_keyboard.held.iter()) {
+                    if prev.is_none()
+                        && let Some(held) = next
+                    {
+                        self.record_capture_midi_event(
+                            hex_session::capture_midi::CaptureMidiEventKind::NoteOn {
+                                channel: 0,
+                                pitch: held.pitch,
+                                velocity: held.velocity,
+                            },
+                        );
+                    }
+                }
                 self.publish_computer_keyboard();
             }
             self.defer_paused_midi_audition(deferred_audition);
@@ -432,8 +446,21 @@ impl super::EditorView {
     }
 
     pub(super) fn computer_keyboard_up(&mut self, key: &str) -> bool {
+        let before = self.computer_keyboard.held;
         let released = self.computer_keyboard.key_up(key);
         if released {
+            for (prev, next) in before.iter().zip(self.computer_keyboard.held.iter()) {
+                if let Some(prev) = prev
+                    && next.is_none()
+                {
+                    self.record_capture_midi_event(
+                        hex_session::capture_midi::CaptureMidiEventKind::NoteOff {
+                            channel: 0,
+                            pitch: prev.pitch,
+                        },
+                    );
+                }
+            }
             self.publish_computer_keyboard();
         }
         released
