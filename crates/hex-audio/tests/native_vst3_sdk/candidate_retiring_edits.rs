@@ -256,9 +256,8 @@ fn shutdown_retains_every_pending_page_and_honors_only_exact_disposition() {
                 "stale_ack",
                 "active",
             ] {
-                let path = std::env::temp_dir()
-                    .join(format!("hex-editor-shutdown-{}-{mode}", std::process::id()));
-                std::fs::create_dir(&path).unwrap();
+                let temp_dir =
+                    crate::test_temp::TestTempDir::new(&format!("hex-editor-shutdown-{mode}"));
                 let output = std::process::Command::new(std::env::current_exe().unwrap())
                     .args([
                         "--exact",
@@ -271,12 +270,12 @@ fn shutdown_retains_every_pending_page_and_honors_only_exact_disposition() {
                         "HEX_ORIGINAL_INSTANCE_VARIANT",
                         if mode == "active" { "147" } else { "116" },
                     )
-                    .env("HEX_ORIGINAL_INSTANCE_RELEASE", path.join("release"))
-                    .env("HEX_ORIGINAL_INSTANCE_TRACE", path.join("trace"))
-                    .env("HEX_ORIGINAL_EDITOR_END_RELEASE", path.join("end"))
+                    .env("HEX_ORIGINAL_INSTANCE_RELEASE", temp_dir.join("release"))
+                    .env("HEX_ORIGINAL_INSTANCE_TRACE", temp_dir.join("trace"))
+                    .env("HEX_ORIGINAL_EDITOR_END_RELEASE", temp_dir.join("end"))
                     .output()
                     .unwrap();
-                std::fs::remove_dir_all(path).unwrap();
+                drop(temp_dir);
                 assert!(
                     output.status.success()
                         && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
@@ -552,9 +551,7 @@ fn grouped_editor_receipts_survive_live_detach_and_multiple_batches() {
 fn acknowledged_live_latency_remains_pending_without_blocking_the_reader() {
     const CHILD: &str = "HEX_RETIRING_LATENCY_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        let path =
-            std::env::temp_dir().join(format!("hex-retiring-latency-{}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
+        let temp_dir = crate::test_temp::TestTempDir::new("hex-retiring-latency");
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -564,11 +561,11 @@ fn acknowledged_live_latency_remains_pending_without_blocking_the_reader() {
             ])
             .env(CHILD, "1")
             .env("HEX_ORIGINAL_INSTANCE_VARIANT", "105")
-            .env("HEX_ORIGINAL_INSTANCE_RELEASE", path.join("release"))
-            .env("HEX_ORIGINAL_INSTANCE_TRACE", path.join("trace"))
+            .env("HEX_ORIGINAL_INSTANCE_RELEASE", temp_dir.join("release"))
+            .env("HEX_ORIGINAL_INSTANCE_TRACE", temp_dir.join("trace"))
             .output()
             .unwrap();
-        let _ = std::fs::remove_dir_all(path);
+        drop(temp_dir);
         assert!(
             output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
             "{}\n{}",
@@ -711,8 +708,7 @@ fn retirement_case(
 ) {
     const CHILD: &str = "HEX_RETIRING_EDITOR_DRAIN_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        let path = std::env::temp_dir().join(format!("hex-retiring-editor-{}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
+        let temp_dir = crate::test_temp::TestTempDir::new("hex-retiring-editor");
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -732,12 +728,12 @@ fn retirement_case(
                 },
             )
             .env("HEX_ORIGINAL_GROUPED_EDITOR_PATTERN", "repeat")
-            .env("HEX_ORIGINAL_INSTANCE_RELEASE", path.join("release"))
-            .env("HEX_ORIGINAL_INSTANCE_TRACE", path.join("trace"))
-            .env("HEX_ORIGINAL_EDITOR_END_RELEASE", path.join("end"))
+            .env("HEX_ORIGINAL_INSTANCE_RELEASE", temp_dir.join("release"))
+            .env("HEX_ORIGINAL_INSTANCE_TRACE", temp_dir.join("trace"))
+            .env("HEX_ORIGINAL_EDITOR_END_RELEASE", temp_dir.join("end"))
             .output()
             .unwrap();
-        let _ = std::fs::remove_dir_all(path);
+        drop(temp_dir);
         assert!(
             output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
             "{}\n{}",

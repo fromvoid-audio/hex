@@ -142,4 +142,5 @@ pub mod processor_audition;
 pub mod spectrum;
 pub mod spectrum_target;
 pub mod spectrum_worker;
+pub(crate) mod test_temp;
 pub mod worker_fixture;

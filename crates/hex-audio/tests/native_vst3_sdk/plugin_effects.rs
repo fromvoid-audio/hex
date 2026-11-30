@@ -1675,13 +1675,10 @@ fn actual_arrangement_instrument_renders_authored_notes_at_compensated_offsets()
                 })
                 .unwrap();
         }
-        let path = std::env::temp_dir().join(format!(
-            "hex-authored-instrument-{}.hex",
-            std::process::id()
-        ));
-        hex_storage::save_new(&path, editor.project()).unwrap();
-        let reopened = hex_storage::load(&path).unwrap();
-        std::fs::remove_file(path).unwrap();
+        let temp_file = crate::test_temp::TestTempFile::new("hex-authored-instrument", "hex");
+        hex_storage::save_new(temp_file.path(), editor.project()).unwrap();
+        let reopened = hex_storage::load(temp_file.path()).unwrap();
+        drop(temp_file);
         reopened
     } else {
         editor.project().clone()
@@ -1968,13 +1965,10 @@ fn actual_arrangement_renderer_clock_drives_the_signed_authored_effect() {
             .unwrap(),
         );
     }
-    let path = std::env::temp_dir().join(format!(
-        "hex-authored-arrangement-{}.hex",
-        std::process::id()
-    ));
-    hex_storage::save_new(&path, fixture.editor.project()).unwrap();
-    let reopened = hex_storage::load(&path).unwrap();
-    std::fs::remove_file(path).unwrap();
+    let temp_file = crate::test_temp::TestTempFile::new("hex-authored-arrangement", "hex");
+    hex_storage::save_new(temp_file.path(), fixture.editor.project()).unwrap();
+    let reopened = hex_storage::load(temp_file.path()).unwrap();
+    drop(temp_file);
     let (mut runtime, anchor) = prepare_candidate(&reopened, effects.last().unwrap(), 11);
     let (mut workers, mut endpoints) =
         NativeEffectCallbacks::from_effects_on_control(effects).unwrap();
@@ -2182,11 +2176,10 @@ fn ordinary_resident_compiler_drives_signed_vst3_automation() {
             })
             .unwrap();
     }
-    let path = std::env::temp_dir().join(format!("hex-ordinary-vst3-{}.hex", std::process::id()));
-    hex_storage::save_new(&path, fixture.editor.project()).unwrap();
-    let reopened = hex_storage::load(&path);
-    std::fs::remove_file(path).unwrap();
-    let project = reopened.unwrap();
+    let temp_file = crate::test_temp::TestTempFile::new("hex-ordinary-vst3", "hex");
+    hex_storage::save_new(temp_file.path(), fixture.editor.project()).unwrap();
+    let project = hex_storage::load(temp_file.path()).unwrap();
+    drop(temp_file);
     assert_eq!(&project, fixture.editor.project());
     let cancel = std::sync::atomic::AtomicBool::new(false);
     let store = hex_engine::native_device_resources::ResidentDeviceAssets::default();

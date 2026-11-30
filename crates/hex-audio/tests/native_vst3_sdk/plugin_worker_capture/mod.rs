@@ -11,13 +11,7 @@ fn fixture_child(fault: u32, name: &str) -> bool {
     if std::env::var_os("HEX_WORKER_CAPTURE_CHILD").is_some() {
         return false;
     }
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let root = std::env::temp_dir().join(format!(
-        "hex-worker-capture-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    fs::create_dir(&root).unwrap();
+    let root = crate::test_temp::TestTempDir::new("hex-worker-capture");
     let output = Command::new(std::env::current_exe().unwrap())
         .args([
             "--exact",
@@ -32,7 +26,7 @@ fn fixture_child(fault: u32, name: &str) -> bool {
         .env("HEX_ORIGINAL_INSTANCE_RELEASE", root.join("release"))
         .output()
         .unwrap();
-    fs::remove_dir_all(root).unwrap();
+    drop(root);
     assert!(
         output.status.success(),
         "child: {}\n{}",

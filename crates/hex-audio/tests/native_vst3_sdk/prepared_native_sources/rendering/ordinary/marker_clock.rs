@@ -2,7 +2,6 @@
 //! output timestamp is injected; no physical-route prediction is established.
 use super::*;
 use crate::sample_recording::{End, OutputClock, OutputClockOrigin, Source};
-use std::path::PathBuf;
 
 const CALLBACK_NS: u128 = 2_000_000_000_000_000_000;
 const EXPECTED: Binding = Binding {
@@ -12,12 +11,6 @@ const EXPECTED: Binding = Binding {
     epoch: 1,
 };
 
-struct Directory(PathBuf);
-impl Drop for Directory {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
 fn frame_ns(frames: u64, rate: u32) -> u128 {
     u128::from(frames) * 1_000_000_000 / u128::from(rate)
 }
@@ -104,18 +97,8 @@ fn installed_sdk_marker_uses_subsliced_512_frame_44100_hz_callbacks_at_256_frame
 
 fn verify_installed_marker<const QUANTUM: usize>(rate: u32, host_buffer_frames: usize) {
     const CHILD: &str = "HEX_INSTALLED_SDK_MARKER_CLOCK_CHILD";
-    static NEXT_DIR_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     if std::env::var_os(CHILD).is_none() {
-        let seq = NEXT_DIR_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let directory = Directory(std::env::temp_dir().join(format!(
-            "hex-installed-sdk-marker-{}-{}-{seq}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        )));
-        std::fs::create_dir(&directory.0).unwrap();
+        let directory = crate::test_temp::TestTempDir::new("hex-installed-sdk-marker");
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -128,7 +111,7 @@ fn verify_installed_marker<const QUANTUM: usize>(rate: u32, host_buffer_frames: 
             .env("RUST_MIN_STACK", "16777216")
             .env("HEX_ORIGINAL_INSTANCE_VARIANT", "127")
             .env("HEX_ORIGINAL_SLICE_CLOCK_TARGET", "1,2,12,1,0,0")
-            .env("HEX_ORIGINAL_SLICE_CLOCK_PATH", directory.0.join("clock"))
+            .env("HEX_ORIGINAL_SLICE_CLOCK_PATH", directory.join("clock"))
             .env_remove("HEX_ORIGINAL_SDK_TIMING_GATE")
             .env_remove("HEX_ORIGINAL_INSTRUMENT_LIVE_PRESET")
             .output()

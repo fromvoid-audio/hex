@@ -677,9 +677,7 @@ fn refused_seal_does_not_make_worker_permanently_sealed() {
     use hex_plugin_host::protocol::{ControllerRequest, EditorSealState};
     const CHILD: &str = "HEX_REFUSED_EDITOR_SEAL_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        let root =
-            std::env::temp_dir().join(format!("hex-refused-editor-seal-{}", std::process::id()));
-        fs::create_dir_all(&root).unwrap();
+        let root = crate::test_temp::TestTempDir::new("hex-refused-editor-seal");
         let output = Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -694,7 +692,7 @@ fn refused_seal_does_not_make_worker_permanently_sealed() {
             .env("HEX_ORIGINAL_EDITOR_END_RELEASE", root.join("end"))
             .output()
             .unwrap();
-        let _ = fs::remove_dir_all(root);
+        drop(root);
         assert!(
             output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
             "{}\n{}",
