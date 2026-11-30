@@ -12,7 +12,7 @@ use std::sync::{Arc, atomic::Ordering::Acquire};
 #[path = "midi_recording_pressure_fixture.rs"]
 pub(crate) mod pressure_fixture;
 
-#[derive(Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum Mode {
     #[default]
     Idle,
@@ -41,10 +41,17 @@ pub(super) struct Recorder {
     notes: Option<Arc<[RecordedMidiNote]>>,
     expressions: Option<Arc<[RecordedNoteExpression]>>,
     stop_frame: Option<u64>,
+    commit_deferred_for_restore: bool,
 }
 impl Recorder {
     pub(super) fn blocks_edits(&self) -> bool {
         self.mode != Mode::Idle
+    }
+    pub(super) fn needs_poll(&self) -> bool {
+        matches!(
+            self.mode,
+            Mode::Preparing | Mode::Capturing | Mode::Finishing | Mode::Committing
+        ) || (self.mode == Mode::Ready && self.commit_deferred_for_restore)
     }
     pub(super) fn accepts_commit(&self, id: u64) -> bool {
         self.mode == Mode::Ready && self.pending_commit == Some(id)
@@ -388,6 +395,7 @@ impl EditorView {
         self.cancel_computer_keyboard();
         self.computer_keyboard.suspended = false;
         self.tick_computer_keyboard();
+        self.error = None;
         self.status = "preparing midi recording · waiting for admitted input".into();
     }
     pub(super) fn discard_midi_take(&mut self) {
@@ -427,6 +435,17 @@ impl EditorView {
         if self.midi_editor.recorder.mode != Mode::Ready {
             return;
         }
+        // Stopping a VST3 track revokes its native endpoint until
+        // RestoreStoppedPlayback or output recovery finishes. Defer submitting
+        // CommitMidiTake until restoration completes so the graph source is live.
+        if self.audio_pub.stopped_playback_restore.is_some()
+            || self.audio_pub.recovery.generation().is_some()
+        {
+            self.midi_editor.recorder.commit_deferred_for_restore = true;
+            self.status = "restoring audio · committing midi take next".into();
+            return;
+        }
+        self.midi_editor.recorder.commit_deferred_for_restore = false;
         let Some(request_id) = self.midi_editor.recorder.commit_serial.checked_add(1) else {
             self.error = Some("midi commit identity exhausted".into());
             return;
@@ -601,6 +620,17 @@ impl EditorView {
                     return true;
                 }
             }
+        }
+        if self.midi_editor.recorder.mode == Mode::Ready
+            && self.midi_editor.recorder.commit_deferred_for_restore
+            && self.midi_editor.recorder.pending_commit.is_none()
+            && self.audio_pub.stopped_playback_restore.is_none()
+            && self.audio_pub.recovery.generation().is_none()
+            && !self.has_output_fault_requiring_recovery()
+        {
+            self.midi_editor.recorder.commit_deferred_for_restore = false;
+            self.commit_midi_take();
+            return true;
         }
         let mut changed = false;
         // The callback's bounded ring is drained on control, without taking any
@@ -1300,5 +1330,80 @@ fn midi_recording_worker_closure_distinguishes_unsubmitted_from_unknown_commit(
         assert!(view.midi_editor.recorder.mode == Mode::Interrupted);
         view.discard_midi_take();
         assert!(!view.midi_editor.recorder.blocks_edits());
+    });
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+#[gpui::test]
+fn stopped_vst3_restore_is_admitted_and_defers_midi_take_commit_until_restored(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::midi_canvas::creation_tests::{fixture, pump};
+    let (mut visual, editor, _environment, clip) = fixture(cx);
+    editor.update(&mut visual, |view, _| {
+        let track = view.selected_track.unwrap();
+        assert!(view.enqueue(Request::Edit(Command::InsertInstrument {
+            track,
+            state: hex_project::default_instrument_state().unwrap(),
+        })));
+    });
+    pump(&editor, &mut visual);
+
+    editor.update(&mut visual, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        let track = view.selected_track.unwrap();
+        let binding = Arc::new(MidiTakeBinding::capture(&state.project, track, clip).unwrap());
+        let notes: Arc<[RecordedMidiNote]> = Arc::from([RecordedMidiNote {
+            start_frame: 4_800,
+            end_frame: 9_600,
+            pitch: 64,
+            channel: 0,
+            velocity: 100,
+        }]);
+        view.midi_editor.recorder.binding = Some(binding);
+        view.midi_editor.recorder.notes = Some(notes);
+        view.midi_editor.recorder.stop_frame = Some(12_000);
+        view.midi_editor.recorder.generation = view.project_generation;
+        view.midi_editor.recorder.revision = state.revision;
+        view.midi_editor.recorder.mode = Mode::Finishing;
+
+        // While MIDI recording blocks ordinary project edits, RestoreStoppedPlayback
+        // must still be admitted (and not treated as blocked by an in-flight
+        // edit) so stop-revoked VST3 plugins can recover.
+        assert!(view.midi_editor.recorder.blocks_edits());
+        assert!(view.edit_pending());
+        assert!(!view.edit_pending_for_stopped_restore());
+        assert!(!view.enqueue(Request::Edit(Command::AddMidiTrack {
+            name: "blocked".into(),
+        })));
+        assert!(view.enqueue(Request::RestoreStoppedPlayback));
+        view.audio_pub.stopped_playback_restore =
+            Some(super::audio_admission::StoppedPlaybackRestore::Preparing);
+
+        // When the audio callback finishes the take while restoration is still
+        // in flight, CommitMidiTake must defer instead of hitting an unavailable
+        // stop-revoked native source.
+        view.midi_editor.recorder.mode = Mode::Ready;
+        view.commit_midi_take();
+        assert_eq!(view.midi_editor.recorder.mode, Mode::Ready);
+        assert!(view.midi_editor.recorder.pending_commit.is_none());
+        assert!(view.midi_editor.recorder.commit_deferred_for_restore);
+        assert!(view.midi_editor.recorder.needs_poll());
+
+        // Once stopped restoration clears, the next tick automatically commits
+        // the retained MIDI take.
+        view.audio_pub.stopped_playback_restore = None;
+        assert!(view.tick_midi_recording());
+        assert_eq!(view.midi_editor.recorder.mode, Mode::Committing);
+        assert!(view.midi_editor.recorder.pending_commit.is_some());
+    });
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |view, _| {
+        assert_eq!(view.midi_editor.recorder.mode, Mode::Idle);
+        assert!(!view.midi_editor.recorder.blocks_edits());
+        let state = view.state.as_ref().unwrap();
+        let committed = state.project.midi_clip(clip).unwrap();
+        assert_eq!(committed.notes().len(), 1);
+        assert_eq!(committed.notes()[0].pitch(), 64);
     });
 }

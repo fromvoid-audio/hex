@@ -815,7 +815,7 @@ impl EditorView {
             self.audio_pub.stopped_playback_restore = None;
             return true;
         }
-        if self.edit_pending()
+        if self.edit_pending_for_stopped_restore()
             || self.settings.tuning.client.snapshot().is_some()
             || self.update_preparing()
         {
