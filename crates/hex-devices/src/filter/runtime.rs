@@ -16,6 +16,8 @@ use std::{
     f64::consts::{PI, TAU},
 };
 
+mod settled;
+
 /// Worst-case resonant filter/comb tail ceiling in seconds.
 const MAX_TAIL_SECONDS: u32 = 6;
 /// Fixed inline comb delay line capacity per channel (zero heap allocation).
@@ -1222,6 +1224,26 @@ impl FilterRuntime {
             sample_rate,
             self.base.mode,
         );
+        if self.ramp == 0
+            && self.lfo_depth == 0.0
+            && let Some(step_l) = self.constant_lfo_step_for_block(clock, frames.len())
+            && frames
+                .iter()
+                .all(|f| f[0].is_finite() && f[1].is_finite() && (f[0] != 0.0 || f[1] != 0.0))
+        {
+            if self.envelope_depth == 0.0
+                && self.modulation[0].value() == 0.0
+                && self.modulation[1].value() == 0.0
+            {
+                self.process_settled_unmodulated_block(frames, &cache, step_l, bypassed);
+                return;
+            }
+            if self.modulation[0] == self.modulation[1]
+                && self.process_settled_env_modulated_block(frames, &cache, step_l, bypassed)
+            {
+                return;
+            }
+        }
         match (ModeKind::from_mode(self.base.mode), bypassed) {
             (ModeKind::Svf, false) => {
                 for (offset, frame) in frames.iter_mut().enumerate() {
@@ -1283,6 +1305,26 @@ impl FilterRuntime {
                     self.process_frame_with_cache::<5, true>(frame, clock, offset, &cache);
                 }
             }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn process_frames_scalar_oracle(
+        &mut self,
+        frames: &mut [StereoFrame],
+        bypassed: bool,
+    ) {
+        if frames.is_empty() {
+            return;
+        }
+        let sample_rate = f64::from(self.base.rate);
+        let cache = StaticModeCache::from_settings(
+            self.controls.effective_ref(),
+            sample_rate,
+            self.base.mode,
+        );
+        for (offset, frame) in frames.iter_mut().enumerate() {
+            self.dispatch_frame(frame, None, offset, &cache, bypassed);
         }
     }
 

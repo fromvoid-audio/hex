@@ -1537,4 +1537,118 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn settled_block_fast_paths_match_scalar_oracle_bit_for_bit() {
+        let base = DEFINITION.default_state().unwrap();
+        let cases = [
+            ("svf_default", base.clone(), false),
+            (
+                "svf_osr_drive",
+                patch(
+                    &patch(&base, CIRCUIT, ParameterValue::Choice(1)),
+                    DRIVE,
+                    ParameterValue::Float(6.0),
+                ),
+                false,
+            ),
+            ("svf_bypassed", base.clone(), true),
+            (
+                "svf_env",
+                patch(&base, ENV_AMOUNT, ParameterValue::Float(1.5)),
+                false,
+            ),
+            (
+                "notch_lp",
+                patch(&base, TYPE, ParameterValue::Choice(6)),
+                false,
+            ),
+            (
+                "notch_lp_env",
+                patch(
+                    &patch(&base, TYPE, ParameterValue::Choice(6)),
+                    ENV_AMOUNT,
+                    ParameterValue::Float(-1.25),
+                ),
+                false,
+            ),
+            ("comb", patch(&base, TYPE, ParameterValue::Choice(7)), false),
+            (
+                "resample",
+                patch(&base, TYPE, ParameterValue::Choice(8)),
+                false,
+            ),
+            (
+                "vowel",
+                patch(&base, TYPE, ParameterValue::Choice(9)),
+                false,
+            ),
+            (
+                "vowel_env",
+                patch(
+                    &patch(&base, TYPE, ParameterValue::Choice(9)),
+                    ENV_AMOUNT,
+                    ParameterValue::Float(1.0),
+                ),
+                false,
+            ),
+        ];
+
+        let input: Vec<[f32; 2]> = (0..512)
+            .map(|i| {
+                let l = (i as f32 * 0.13 + 0.1).sin() * 0.45;
+                let r = (i as f32 * 0.17 + 0.2).cos() * 0.40;
+                [if l == 0.0 { 0.01 } else { l }, r]
+            })
+            .collect();
+        let chunks = [64, 257, 13, 178];
+
+        for (label, state, bypassed) in cases {
+            let prepared = FilterDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
+            let mut fast = prepared.create_runtime();
+            let oracle_box = prepared.create_runtime();
+            let oracle = oracle_box
+                .as_any()
+                .downcast_ref::<FilterRuntime>()
+                .copied()
+                .unwrap();
+            let mut oracle = oracle;
+
+            let mut fast_out = input.clone();
+            let mut oracle_out = input.clone();
+            let mut pos = 0;
+            for &n in &chunks {
+                if bypassed {
+                    fast.process_bypassed_block_with_clock(
+                        &mut fast_out[pos..pos + n],
+                        None,
+                        &EMPTY_DEVICE_RESOURCES,
+                    );
+                } else {
+                    fast.process_block(&mut fast_out[pos..pos + n], &EMPTY_DEVICE_RESOURCES);
+                }
+                oracle.process_frames_scalar_oracle(&mut oracle_out[pos..pos + n], bypassed);
+                pos += n;
+            }
+            for i in 0..input.len() {
+                assert_eq!(
+                    fast_out[i].map(f32::to_bits),
+                    oracle_out[i].map(f32::to_bits),
+                    "case {label} diverged at frame {i}"
+                );
+            }
+            // Verify post-block internal state (env/LFO/S&H/comb_write) matches by running one more active frame.
+            let mut tail_fast = [[0.25_f32, -0.35_f32]; 16];
+            let mut tail_oracle = tail_fast;
+            fast.process_block(&mut tail_fast, &EMPTY_DEVICE_RESOURCES);
+            oracle.process_frames_scalar_oracle(&mut tail_oracle, false);
+            for i in 0..tail_fast.len() {
+                assert_eq!(
+                    tail_fast[i].map(f32::to_bits),
+                    tail_oracle[i].map(f32::to_bits),
+                    "case {label} post-block state diverged at frame {i}"
+                );
+            }
+        }
+    }
 }
