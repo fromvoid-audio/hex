@@ -1,12 +1,12 @@
 # engineering health
 
-Snapshot: 30 November 2026 (`main` `f5b9b9ace`, macOS arm64). The runtime goal
+Snapshot: 1 December 2026 (`main` `26c7c0510`, macOS arm64). The runtime goal
 remains active; no scheduled task was created. Reconcile [state](state.json),
 Git and live Pulse on recovery.
 
-## verified continuous-improvement merges (28–30 november 2026)
+## verified continuous-improvement merges (28 november–1 december 2026)
 
-One hundred and seventy-seven boundary-scoped cycles merged sequentially on `fromvoid-audio/hex` `main`
+One hundred and eighty-four boundary-scoped cycles merged sequentially on `fromvoid-audio/hex` `main`
 (plus targeted user-requested VST3/MIDI recording, overdub & Capture MIDI workflow fixes `#5200`–`#5203`, `#5270`–`#5284`, `#5303`–`#5313`, and `#5362`–`#5378`)
 with strictly no new features during the continuous-improvement loop, preserving bit-exact/ULP-exact
 DSP/PCM contracts, callback allocation probes, architecture policy (34 crates),
@@ -197,6 +197,13 @@ and clean workspace-wide formatting:
 | 175 | `hex-ui` | [#13938](https://pulse.iocore.dev/#/issues/13938) | [#5380](https://github.com/fromvoid-audio/hex/pull/5380) | `006a88c4f` | added `AsRef<Path>` to `TestTempDir`/`TestTempFile` and hardened all 21 `temp_dir()` sites across all 18 files under `crates/hex-ui/src/editor/device_panel/` (0 remaining under `device_panel/`); 3× parallel 205/205 lib + 1/1 `operator_focus` (`0.72s`, 0 flakes) |
 | 176 | `hex-devices` | [#13939](https://pulse.iocore.dev/#/issues/13939) | [#5381](https://github.com/fromvoid-audio/hex/pull/5381) | `2cac24204` | decomposed `crates/hex-devices/src/phaser_flanger.rs` (1,855 -> 63 lines, -96.6%) into `settings`, `definition`, `channel`, `runtime`, `tests`; `phaser_flanger::` 4/4 (`0.02s`) |
 | 177 | `hex-dsp` | [#13940](https://pulse.iocore.dev/#/issues/13940) | [#5382](https://github.com/fromvoid-audio/hex/pull/5382) | `f5b9b9ace` | replaced `decimate_8x_chunk`'s `ld4.4s` + scalar-reduction AoS loop with 8-phase SoA transpose and 8-frame register-resident NEON lockstep (`ld4` count `5 -> 0`, 0 allocs, bit-exact): `profile_realistic_device_export` `main` median `2,334.6 -> 2,051.25 ms` (**51.40× -> 58.50× realtime, -283.4 ms / -12.1%, +13.8% throughput; -39.0% / -1,313 ms / 1.64× cumulative** since Cycle 137's `35.67×`), `stems` `2,440.8 -> 2,178.4 ms` (`55.09×`, -10.8%), bit-exact digest `20efc1cde80df610`; `hex-dsp` 56/56 (`oversampling::` 6/6 `0.00s`), full `hex-audio --features allocation-probe` pass |
+| 178 | `.engineering/` | [#13941](https://pulse.iocore.dev/#/issues/13941) | [#5383](https://github.com/fromvoid-audio/hex/pull/5383) | `d398c48d4` | refreshed `.engineering/` checkpoint through Cycle 177 (`f5b9b9ace`) |
+| 179 | `hex-ui` | [#13942](https://pulse.iocore.dev/#/issues/13942) | [#5384](https://github.com/fromvoid-audio/hex/pull/5384) | `a316a6905` | hardened Batch 1 (20 files, 27 sites) under `crates/hex-ui/src/editor/` onto `crate::test_temp::{TestTempDir, TestTempFile, unique_path, unique_file_path}`; 3× parallel 166/166 affected tests (`3.43s`/run, 0 flakes) |
+| 180 | `hex-devices` | [#13943](https://pulse.iocore.dev/#/issues/13943) | [#5385](https://github.com/fromvoid-audio/hex/pull/5385) | `3258ae8a1` | outlined call-free 64-frame chunked `ReverbRuntime::process_settled_mature_block` with precomputed `spin_sc`/`chorus_sc` and 8-wide `u32` modulated delay math (`pair_bytes=503872` unchanged, 0 `bl` in fused tank loop, 0 allocs, bit-exact): `profile_reverb` 48k `-6.4%` to `-9.1%` (p95 `-7.6%` to `-11.5%`); `profile_realistic_device_export` `main` median `2,051.25 -> 2,017.35 ms` (`59.48×`, best `59.77×`, `-33.9 ms`), `stems` `2,178.4 -> 2,144.5 ms` (`55.96×`), bit-exact digest `20efc1cde80df610`; `reverb::` 43/43 (`0.33s`), alloc probes 6/6 (`0.13s`) |
+| 181 | `hex-ui` | [#13944](https://pulse.iocore.dev/#/issues/13944) | [#5386](https://github.com/fromvoid-audio/hex/pull/5386) | `6f55ac075` | hardened final 18 `crates/hex-ui/src/editor/` test files (batch 2, `+75/-248` lines) onto `crate::test_temp`, completing **100% `hex-ui` test temp-dir hardening** (**16 crates 100% hardened**); 3× parallel 127/127 passing affected tests (`3.95s`/run, 0 flakes, 0 compiler warnings) |
+| 182 | `hex-devices` | [#13945](https://pulse.iocore.dev/#/issues/13945) | [#5387](https://github.com/fromvoid-audio/hex/pull/5387) | `79b0eeef0` | `CompressorRuntime::settled` bit-exact chunk no-flush fast paths (`2 * floor / alpha^64` + Pass 2 `(min_red, max_red)` sign-constancy), speculative parallel attack/release (Pass 1 `18 -> 8` cyc/sample, Pass 3 `13 -> 6` cyc/sample), and contiguous `as_flattened()` finite scan (0 `ld2`, 0 allocs, bit-exact): `profile_dynamics` `lin` `2,296.1 -> 1,587.1 ns` (**-30.9%**), `log` `-20.3%`, `auto_const` `-22.4%`; `profile_realistic_device_export` `main` median `1,967.54 -> 1,911.29 ms` (**62.78× median / 63.12× best realtime**, `-56.25 ms / -2.9%`, bit-exact digest `20efc1cde80df610`); `compressor::` 49/49 (`0.25s`), alloc probes 4/4 (`0.04s`) |
+| 183 | `hex-devices` | [#13946](https://pulse.iocore.dev/#/issues/13946) | [#5388](https://github.com/fromvoid-audio/hex/pull/5388) | `3adf26b9f` | decomposed `crates/hex-devices/src/wavetable/instrument.rs` (`1,898 -> 38` lines, `-98.0%`) into `state` (284L), `definition` (364L), `tables` (418L), `runtime` (840L); `wavetable::` 8/8 (`0.01s`) |
+| 184 | `hex-ui` | [#13947](https://pulse.iocore.dev/#/issues/13947) | [#5389](https://github.com/fromvoid-audio/hex/pull/5389) | `26c7c0510` | fixed `EditorView::toggle_normal_record` to disarm and report `"audio output is unavailable"` when armed with `start_playback_on_record` and `audio.is_none()`, and removed `clippy::let_and_return` in `record_mode.rs:716`: 3× parallel `record_mode::tests` + `audio_recording::tests` 19/19 (`0.46s`/run, 0 flakes), `hex-ui --features ui-test-support` Clippy & workspace Clippy green |
 
 ## current measured unit-suite health (macOS arm64)
 
