@@ -342,6 +342,7 @@ impl Track {
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn with_audio_instrument_and_effects(
         clips: Vec<Clip>,
+        has_streamed_clips: bool,
         gain: f32,
         muted: bool,
         balance: f32,
@@ -366,7 +367,7 @@ impl Track {
         Ok(Self {
             track_id: None,
             clip_index: clip_index::build(&clips, Clip::index_bounds),
-            has_streamed_clips: clips.iter().any(Clip::is_streamed),
+            has_streamed_clips,
             clips,
             mix,
             source_mix,
@@ -402,6 +403,14 @@ impl Track {
             mutable_looping_source: false,
             midi_source_index: None,
         })
+    }
+
+    pub(crate) fn max_clip_end(&self) -> Option<u64> {
+        if self.clips.is_empty() {
+            return None;
+        }
+        clip_index::max_end(&self.clip_index, self.clips.len())
+            .or_else(|| self.clips.iter().map(|clip| clip.end).max())
     }
 
     pub(crate) fn with_instrument_config(

@@ -549,10 +549,131 @@ impl Clip {
 }
 
 impl Clip {
+    #[inline]
     pub(crate) fn is_streamed(&self) -> bool {
         self.metadata
             .as_deref()
             .is_some_and(|metadata| metadata.streamed.is_some())
+    }
+
+    #[inline]
+    pub(crate) fn matches_sample_rate(&self, sample_rate: u32) -> bool {
+        self.audio
+            .as_ref()
+            .is_none_or(|audio| audio.sample_rate == sample_rate)
+            && self
+                .metadata
+                .as_deref()
+                .and_then(|metadata| metadata.streamed.as_deref())
+                .is_none_or(|source| source.project_rate() == sample_rate)
+    }
+
+    /// Single-pass direct clip compilation for canonical clips without audio edits.
+    /// Preserves the exact validation and compact metadata layout of
+    /// `region_with_fade` + `with_gain` + `with_source_phase` in one pass.
+    #[inline]
+    pub(crate) fn direct_resident(audio: Audio, clip: &hex_project::Clip) -> Result<Self, Invalid> {
+        let duration = clip.duration();
+        let source_length = clip.source_length();
+        if duration == 0 || source_length == 0 {
+            return Err(Invalid("clip and source lengths must be positive"));
+        }
+        let start = clip.start();
+        let end = start
+            .checked_add(duration)
+            .ok_or(Invalid("clip end overflow"))?;
+        let source_offset = clip.source_offset();
+        let source_end = source_offset
+            .checked_add(source_length)
+            .ok_or(Invalid("source end overflow"))?;
+        if source_end > audio.frames.len() as u64 {
+            return Err(Invalid("clip region exceeds audio"));
+        }
+        let fade = clip.fade();
+        fade.validate_segment(duration)
+            .map_err(|error| Invalid(error.0))?;
+        let looping = clip.looping();
+        let source_phase = clip.source_phase();
+        if (!looping && source_phase != 0) || (looping && source_phase >= source_length) {
+            return Err(Invalid("clip source phase is outside its source interval"));
+        }
+        let gain_linear = clip.gain().linear();
+        let fade_opt = (!fade.is_neutral()).then_some(fade);
+        let metadata = if fade_opt.is_none() && gain_linear == 1.0 && source_phase == 0 {
+            None
+        } else {
+            Some(Box::new(ClipMetadata {
+                gain: gain_linear,
+                source_phase,
+                reversed: false,
+                fade: fade_opt,
+                streamed: None,
+                sparse: None,
+            }))
+        };
+        Ok(Self {
+            active: clip.active(),
+            audio: Some(audio),
+            start,
+            end,
+            looping,
+            source_offset: source_offset as usize,
+            source_length: source_length as usize,
+            metadata,
+        })
+    }
+
+    /// Single-pass direct streamed clip compilation for canonical clips without audio edits.
+    #[inline]
+    pub(crate) fn direct_streamed(
+        source: Arc<StreamedSourceMetadata>,
+        clip: &hex_project::Clip,
+    ) -> Result<Self, Invalid> {
+        let duration = clip.duration();
+        let source_length = clip.source_length();
+        if duration == 0 || source_length == 0 {
+            return Err(Invalid("clip and source lengths must be positive"));
+        }
+        let start = clip.start();
+        let end = start
+            .checked_add(duration)
+            .ok_or(Invalid("clip end overflow"))?;
+        let source_offset = clip.source_offset();
+        let source_end = source_offset
+            .checked_add(source_length)
+            .ok_or(Invalid("source end overflow"))?;
+        if source_end > source.playback_frames() {
+            return Err(Invalid("clip region exceeds streamed source"));
+        }
+        let fade = clip.fade();
+        fade.validate_segment(duration)
+            .map_err(|error| Invalid(error.0))?;
+        let looping = clip.looping();
+        let source_phase = clip.source_phase();
+        if (!looping && source_phase != 0) || (looping && source_phase >= source_length) {
+            return Err(Invalid("clip source phase is outside its source interval"));
+        }
+        let source_offset_usize = usize::try_from(source_offset)
+            .map_err(|_| Invalid("source offset exceeds addressable range"))?;
+        let source_length_usize = usize::try_from(source_length)
+            .map_err(|_| Invalid("source length exceeds addressable range"))?;
+        Ok(Self {
+            active: clip.active(),
+            audio: None,
+            start,
+            end,
+            looping,
+            source_offset: source_offset_usize,
+            source_length: source_length_usize,
+            metadata: Some(Box::new(ClipMetadata {
+                gain: clip.gain().linear(),
+                source_phase,
+                reversed: false,
+                fade: (!fade.is_neutral()).then_some(fade),
+                streamed: Some(source),
+                sparse: None,
+            })),
+        })
     }
 }
 
@@ -630,5 +751,81 @@ mod tests {
         assert!(Audio::new(48_000, vec![[f32::INFINITY; 2]]).is_err());
         let a = Audio::new(44_100, vec![[0.0; 2]]).unwrap();
         assert!(Clip::new(a, u64::MAX, 1, false).is_err());
+    }
+
+    #[test]
+    fn direct_resident_matches_chained_builders_and_preserves_compact_metadata() {
+        let mut editor =
+            hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 8).unwrap();
+        let hex_project::Created::Imported { track, .. } = editor
+            .execute(hex_project::Command::ImportAudioTrack {
+                name: "a".into(),
+                path: "a.wav".into(),
+                sample_rate: 48_000,
+                frames: 64,
+            })
+            .unwrap()
+        else {
+            panic!("expected imported track");
+        };
+        let audio = Audio::new(48_000, vec![[0.25, -0.25]; 64]).unwrap();
+        let plain_clip = &editor.project().track(track).unwrap().clips()[0];
+        let direct = Clip::direct_resident(audio.clone(), plain_clip).unwrap();
+        assert!(direct.metadata.is_none());
+        assert_eq!(direct.active, plain_clip.active());
+        assert_eq!(direct.start, plain_clip.start());
+        assert_eq!(direct.end, plain_clip.start() + plain_clip.duration());
+        assert!(direct.matches_sample_rate(48_000));
+        assert!(!direct.matches_sample_rate(44_100));
+
+        // Non-unity gain and non-zero fade allocate compact metadata matching the chained builders.
+        let clip_id = plain_clip.id();
+        editor
+            .execute(hex_project::Command::SetAudioClipGain {
+                clip: clip_id,
+                millidb: -6000,
+            })
+            .unwrap();
+        editor
+            .execute(hex_project::Command::SetClipFades {
+                clip: clip_id,
+                fade_in: 8,
+                fade_out: 8,
+            })
+            .unwrap();
+        editor
+            .execute(hex_project::Command::SetClipActive {
+                clip: clip_id,
+                active: false,
+            })
+            .unwrap();
+        let edited = &editor.project().track(track).unwrap().clips()[0];
+        let direct = Clip::direct_resident(audio.clone(), edited).unwrap();
+        let mut chained = Clip::region_with_fade(
+            audio.clone(),
+            edited.start(),
+            edited.duration(),
+            edited.source_offset(),
+            edited.source_length(),
+            edited.looping(),
+            edited.fade(),
+        )
+        .unwrap()
+        .with_gain(edited.gain())
+        .with_source_phase(edited.source_phase())
+        .unwrap();
+        chained.active = edited.active();
+        assert_eq!(direct.active, chained.active);
+        assert_eq!(direct.start, chained.start);
+        assert_eq!(direct.end, chained.end);
+        let dm = direct.metadata.as_deref().unwrap();
+        let cm = chained.metadata.as_deref().unwrap();
+        assert_eq!(dm.gain, cm.gain);
+        assert_eq!(dm.source_phase, cm.source_phase);
+        assert_eq!(dm.fade, cm.fade);
+
+        // Reject audio shorter than clip source region.
+        let short_audio = Audio::new(48_000, vec![[0.0; 2]; 16]).unwrap();
+        assert!(Clip::direct_resident(short_audio, edited).is_err());
     }
 }
