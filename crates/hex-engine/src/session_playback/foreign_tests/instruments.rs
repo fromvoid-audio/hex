@@ -4787,3 +4787,182 @@ fn live_and_paused_vst3_instrument_remove_and_undo_with_active_downstream_vst3_e
     assert_eq!(paused_restored.arrangement_frame(), 32);
     assert!(!paused_restored.playing());
 }
+
+#[test]
+fn vst3_instrument_records_hardware_and_computer_keyboard_midi_excluding_pre_arm_notes() {
+    use crate::computer_keyboard::{ComputerKeyboardInput, KeyboardActivationClock, LiveNoteEvent};
+    use crate::midi_capture::{
+        MidiCaptureBinding, MidiCaptureEvent, MidiCaptureRoute, MidiCaptureSource,
+        OPEN_ENDED_CAPTURE_END_FRAME,
+    };
+
+    let (editor, identity) = fixture();
+    let track = editor.project().tracks()[0].id();
+    let device = editor
+        .project()
+        .track(track)
+        .unwrap()
+        .instrument()
+        .unwrap()
+        .id();
+    let revision = prepare(&editor, identity, true).unwrap();
+    let mut playback = SessionPlayback::new(revision).unwrap();
+    let clock = Arc::new(KeyboardActivationClock::default());
+    let input = Arc::new(
+        ComputerKeyboardInput::with_output_activation(Arc::clone(&clock))
+            .unwrap()
+            .with_live_notes()
+            .unwrap()
+            .with_recording_support()
+            .unwrap(),
+    );
+    playback
+        .prepare_foreign_keyboard(track, Arc::clone(&input))
+        .expect("vst3 keyboard with recording support must prepare cleanly");
+    let output_epoch = input.output_epoch_on_control().unwrap();
+    let live_queue = input.live_notes().unwrap();
+    let hw_token = input.begin_live_notes_activation_on_control().unwrap();
+
+    let mut endpoint = MultiEndpoint::default();
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+
+    // Play a pre-Arm note that stays held across Arm — its release must reach
+    // the VST3 plugin without inventing a recorded onset or release event.
+    live_queue
+        .publish(
+            hw_token,
+            LiveNoteEvent::NoteOn {
+                channel: 0,
+                pitch: 48,
+                velocity: 80,
+            },
+        )
+        .unwrap();
+    let mut out = [[0.0; 2]; 16];
+    endpoint.render(&mut playback, &mut out).unwrap();
+
+    // Arm MIDI capture on the VST3 instrument track.
+    let keys_token = input.begin_ordered_keys_on_control().unwrap();
+    let binding = MidiCaptureBinding {
+        take_id: 1,
+        track,
+        device,
+        sample_rate: 48_000,
+        output_epoch,
+        keys: keys_token,
+        hardware: Some(hw_token),
+        first_frame: 0,
+        end_frame: OPEN_ENDED_CAPTURE_END_FRAME,
+        loop_region: None,
+        route: MidiCaptureRoute::Arrangement,
+    };
+    playback.arm_midi_capture(binding, &clock).unwrap();
+    assert!(playback.midi_capture_active());
+
+    // Release pre-Arm pitch 48, play hardware pitch 64 + sustain + expression + release,
+    // and play a QWERTY key press + release.
+    live_queue
+        .publish(
+            hw_token,
+            LiveNoteEvent::NoteOff {
+                channel: 0,
+                pitch: 48,
+                velocity: 0,
+            },
+        )
+        .unwrap();
+    live_queue
+        .publish(
+            hw_token,
+            LiveNoteEvent::NoteOn {
+                channel: 1,
+                pitch: 64,
+                velocity: 110,
+            },
+        )
+        .unwrap();
+    live_queue
+        .publish(
+            hw_token,
+            LiveNoteEvent::NotePitchBend {
+                channel: 1,
+                pitch: 64,
+                cents: 200,
+            },
+        )
+        .unwrap();
+    live_queue
+        .publish(
+            hw_token,
+            LiveNoteEvent::NoteOff {
+                channel: 1,
+                pitch: 64,
+                velocity: 0,
+            },
+        )
+        .unwrap();
+    input.set_key(0, Some((72, 100, 1))).unwrap();
+    input.set_key(0, None).unwrap();
+
+    endpoint.render(&mut playback, &mut out).unwrap();
+    let render = playback
+        .midi_capture_render(1)
+        .unwrap()
+        .expect("committed VST3 render must expose captured MIDI events");
+    let events = render.events;
+    // Pre-Arm pitch 48 release must NOT appear in captured events.
+    assert!(
+        events
+            .iter()
+            .all(|e| !matches!(e.event, MidiCaptureEvent::On { pitch: 48, .. }))
+    );
+    let hw_on = events
+        .iter()
+        .find(|e| {
+            e.source
+                == MidiCaptureSource::Hardware {
+                    activation: hw_token,
+                    channel: 1,
+                }
+                && e.event
+                    == MidiCaptureEvent::On {
+                        pitch: 64,
+                        velocity: 110,
+                    }
+        })
+        .expect("hardware NoteOn must be captured");
+    assert!(events.iter().any(|e| {
+        e.occurrence_id == hw_on.occurrence_id
+            && e.event == MidiCaptureEvent::PitchBend { cents: 200 }
+    }));
+    assert!(
+        events.iter().any(|e| {
+            e.occurrence_id == hw_on.occurrence_id && e.event == MidiCaptureEvent::Off
+        })
+    );
+    let key_on = events
+        .iter()
+        .find(|e| {
+            matches!(
+                e.source,
+                MidiCaptureSource::Computer {
+                    activation,
+                    key: 0,
+                    ..
+                } if activation == keys_token
+            ) && e.event
+                == MidiCaptureEvent::On {
+                    pitch: 72,
+                    velocity: 100,
+                }
+        })
+        .expect("ordered computer-keyboard NoteOn must be captured");
+    assert!(
+        events.iter().any(|e| {
+            e.occurrence_id == key_on.occurrence_id && e.event == MidiCaptureEvent::Off
+        })
+    );
+    assert_eq!(playback.midi_capture_fault(1), None);
+    playback.finish_midi_capture(1).unwrap();
+    assert!(!playback.midi_capture_active());
+}

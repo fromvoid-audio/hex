@@ -41,6 +41,38 @@ impl Default for ComputerKeyboardInput {
     }
 }
 impl ComputerKeyboardInput {
+    pub(crate) fn validate_output_and_hardware_for_capture(
+        &self,
+        output_epoch: u64,
+        hardware: Option<LiveNoteActivation>,
+        clock: Option<&KeyboardActivationClock>,
+    ) -> bool {
+        let Some(output) = self.output_activation.as_ref() else {
+            return false;
+        };
+        if self.is_cancelled()
+            || self.is_note_audition()
+            || self.native_activation.is_some()
+            || output.epoch.load(Acquire) != output_epoch
+            || !output.clock.permits(output_epoch)
+            || clock.is_some_and(|clock| !self.bound_to_clock(clock))
+        {
+            return false;
+        }
+        match hardware {
+            Some(token) => {
+                self.live_notes
+                    .as_ref()
+                    .is_some_and(|live| live.same_current_activation(token))
+                    && self.live_output_epoch.load(Acquire) == output_epoch
+            }
+            None => self
+                .live_notes
+                .as_ref()
+                .is_none_or(|live| live.is_cancelled()),
+        }
+    }
+
     /// Opt a fresh ordinary input into ordered hardware notes before admission.
     /// Native input opens only after this exact root's preparation succeeds.
     pub fn with_live_notes(mut self) -> Result<Self, Invalid> {

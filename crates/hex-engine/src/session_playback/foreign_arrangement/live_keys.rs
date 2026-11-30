@@ -4,6 +4,7 @@
 use crate::computer_keyboard::{
     COMPUTER_KEY_COUNT, ComputerKeyboardInput, NoteSnapshot, note_audition::AuditionGate,
 };
+use crate::midi_capture::{AcceptedMidiNote, CaptureStorage, MidiCaptureEvent, MidiCaptureSource};
 use crate::mutable_instrument::MutableInstrumentRuntimeError;
 use hex_lattice::{ForeignNote, ForeignNoteKind};
 use hex_project::TrackId;
@@ -54,7 +55,97 @@ impl Gates {
         input: Option<&Input>,
         next_id: &mut u64,
         events: &mut Vec<ForeignNote>,
+        capture: Option<(&mut CaptureStorage, u64)>,
     ) -> Result<(), MutableInstrumentRuntimeError> {
+        if let Some((capture, performance_frame)) = capture
+            && capture.is_active()
+            && let Some(binding) = capture.binding
+            && let Some(batch) = capture.key_batch
+        {
+            self.epoch = Some(binding.output_epoch);
+            let mut budget = 2 * COMPUTER_KEY_COUNT;
+            while capture.keys_consumed < batch.len && budget > 0 {
+                let Some(event) = batch.events[capture.keys_consumed] else {
+                    capture.keys_consumed += 1;
+                    continue;
+                };
+                if event.key >= COMPUTER_KEY_COUNT {
+                    capture.keys_consumed += 1;
+                    continue;
+                }
+                if event.on {
+                    let cost = 1 + usize::from(self.keys[event.key].is_some());
+                    if cost > budget {
+                        break;
+                    }
+                    if let Some(old) = self.keys[event.key].take() {
+                        events.push(old.event(false));
+                        budget -= 1;
+                        let occurrence_id = u64::from(old.id.get());
+                        if occurrence_id > capture.first_occurrence {
+                            let _ = capture.push(AcceptedMidiNote {
+                                source: MidiCaptureSource::Computer {
+                                    activation: binding.keys,
+                                    key: event.key as u8,
+                                    press_token: old.word >> 16,
+                                },
+                                occurrence_id,
+                                performance_frame,
+                                event: MidiCaptureEvent::Off,
+                            });
+                        }
+                    }
+                    let id = super::next_note_id(next_id)?;
+                    let key = Key {
+                        word: event.word,
+                        id,
+                        audition: false,
+                    };
+                    events.push(key.event(true));
+                    budget -= 1;
+                    self.keys[event.key] = Some(key);
+                    let occurrence_id = u64::from(id.get());
+                    if occurrence_id > capture.first_occurrence {
+                        let _ = capture.push(AcceptedMidiNote {
+                            source: MidiCaptureSource::Computer {
+                                activation: binding.keys,
+                                key: event.key as u8,
+                                press_token: event.word >> 16,
+                            },
+                            occurrence_id,
+                            performance_frame,
+                            event: MidiCaptureEvent::On {
+                                pitch: (event.word as u8).saturating_sub(1),
+                                velocity: (event.word >> 8) as u8,
+                            },
+                        });
+                    }
+                } else {
+                    let token = event.word >> 16;
+                    if self.keys[event.key].is_some_and(|held| (held.word >> 16) == token)
+                        && let Some(old) = self.keys[event.key].take()
+                    {
+                        events.push(old.event(false));
+                        budget -= 1;
+                        let occurrence_id = u64::from(old.id.get());
+                        if occurrence_id > capture.first_occurrence {
+                            let _ = capture.push(AcceptedMidiNote {
+                                source: MidiCaptureSource::Computer {
+                                    activation: binding.keys,
+                                    key: event.key as u8,
+                                    press_token: token,
+                                },
+                                occurrence_id,
+                                performance_frame,
+                                event: MidiCaptureEvent::Off,
+                            });
+                        }
+                    }
+                }
+                capture.keys_consumed += 1;
+            }
+            return Ok(());
+        }
         let snapshot = input.map_or(NoteSnapshot::Inactive, |input| input.root.note_snapshot());
         let (epoch, mut words) = match snapshot {
             NoteSnapshot::Active(epoch, words, request) => {
@@ -141,7 +232,8 @@ mod tests {
         let mut next_id = 0;
 
         input.root.set_key(0, Some((60, 100, 1))).unwrap();
-        keys.stage(Some(&input), &mut next_id, &mut events).unwrap();
+        keys.stage(Some(&input), &mut next_id, &mut events, None)
+            .unwrap();
         assert_eq!(events.len(), 1);
         assert!(
             events[0].kind == ForeignNoteKind::On && events[0].is_live && events[0].pitch == 60
@@ -150,7 +242,8 @@ mod tests {
 
         events.clear();
         input.root.set_key(0, None).unwrap();
-        keys.stage(Some(&input), &mut next_id, &mut events).unwrap();
+        keys.stage(Some(&input), &mut next_id, &mut events, None)
+            .unwrap();
         assert_eq!(events.len(), 1);
         assert!(
             events[0].kind == ForeignNoteKind::Off && events[0].is_live && events[0].pitch == 60
