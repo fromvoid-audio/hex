@@ -49,6 +49,22 @@ pub trait AdaaShaper {
     fn value(&self, x: f64) -> f64;
     /// Must be continuous and satisfy `antiderivative(0) == 0`.
     fn antiderivative(&self, x: f64) -> f64;
+    /// Vectorizable 8-lane batch antiderivative matching [`Self::antiderivative`]
+    /// lane-for-lane. Override with branchless SIMD math (`fast_ln_f64_8`,
+    /// `fast_ln_cosh_f64_8`) for hot nonlinear shapers.
+    #[inline(always)]
+    fn antiderivative_8(&self, x: &[f64; OVERSAMPLE_8X_FACTOR]) -> [f64; OVERSAMPLE_8X_FACTOR] {
+        [
+            self.antiderivative(x[0]),
+            self.antiderivative(x[1]),
+            self.antiderivative(x[2]),
+            self.antiderivative(x[3]),
+            self.antiderivative(x[4]),
+            self.antiderivative(x[5]),
+            self.antiderivative(x[6]),
+            self.antiderivative(x[7]),
+        ]
+    }
     /// Optional exact identity-region threshold `L >= 0.0`.
     ///
     /// When `L > 0.0`, the shaper guarantees `value(x) == x` and
@@ -97,6 +113,228 @@ fn shape_linear_frame_8_cold(
     let last = driven[OVERSAMPLE_8X_FACTOR - 1];
     *prev = last;
     *prev_ad = 0.5 * last * last;
+}
+
+/// Outlined fallback when any oversampled step in an 8-sample base frame falls
+/// below `ADAA_EPSILON`, keeping `shaper.value()` (`tanh`/`sin` libm calls) out
+/// of the hot vectorized ADAA loop so callee-saved NEON registers never spill.
+#[cold]
+#[inline(never)]
+fn shape_adaa_fallback_8_cold<S: AdaaShaper>(
+    shaper: &S,
+    driven: &[f64; OVERSAMPLE_8X_FACTOR],
+    ad: &[f64; OVERSAMPLE_8X_FACTOR],
+    prev: f64,
+    prev_ad: f64,
+    dst: &mut [f32],
+) {
+    let prev_d = [
+        prev, driven[0], driven[1], driven[2], driven[3], driven[4], driven[5], driven[6],
+    ];
+    let prev_a = [prev_ad, ad[0], ad[1], ad[2], ad[3], ad[4], ad[5], ad[6]];
+    for p in 0..OVERSAMPLE_8X_FACTOR {
+        let out = flush_quiet(adaa_step(shaper, driven[p], ad[p], prev_d[p], prev_a[p]));
+        dst[p] = out as f32;
+    }
+}
+
+/// Shared monomorphic 8x lag-major polyphase interpolator (4-frame lockstep).
+/// Outlined once for all shaper types to keep I-cache compact and registers free.
+#[inline(never)]
+fn interpolate_8x_chunk(
+    in_buf: &[f32; PHASE_HIST + OVERSAMPLE_BLOCK_CHUNK],
+    n: usize,
+    interp_table: &[[f32; OVERSAMPLE_8X_FACTOR]; OVERSAMPLE_8X_PHASE_TAPS],
+    up_buf: &mut [[f32; OVERSAMPLE_8X_FACTOR]; OVERSAMPLE_BLOCK_CHUNK],
+) {
+    let mut i = 0;
+    while i + 4 <= n {
+        let s0 = &in_buf[i..i + OVERSAMPLE_8X_PHASE_TAPS + 3];
+        let r0 = &interp_table[0];
+        let x0 = s0[0];
+        let x1 = s0[1];
+        let x2 = s0[2];
+        let x3 = s0[3];
+        let mut up0 = [
+            x0 * r0[0],
+            x0 * r0[1],
+            x0 * r0[2],
+            x0 * r0[3],
+            x0 * r0[4],
+            x0 * r0[5],
+            x0 * r0[6],
+            x0 * r0[7],
+        ];
+        let mut up1 = [
+            x1 * r0[0],
+            x1 * r0[1],
+            x1 * r0[2],
+            x1 * r0[3],
+            x1 * r0[4],
+            x1 * r0[5],
+            x1 * r0[6],
+            x1 * r0[7],
+        ];
+        let mut up2 = [
+            x2 * r0[0],
+            x2 * r0[1],
+            x2 * r0[2],
+            x2 * r0[3],
+            x2 * r0[4],
+            x2 * r0[5],
+            x2 * r0[6],
+            x2 * r0[7],
+        ];
+        let mut up3 = [
+            x3 * r0[0],
+            x3 * r0[1],
+            x3 * r0[2],
+            x3 * r0[3],
+            x3 * r0[4],
+            x3 * r0[5],
+            x3 * r0[6],
+            x3 * r0[7],
+        ];
+        for lag in 1..OVERSAMPLE_8X_PHASE_TAPS {
+            let row = &interp_table[lag];
+            let a0 = s0[lag];
+            let a1 = s0[lag + 1];
+            let a2 = s0[lag + 2];
+            let a3 = s0[lag + 3];
+            for p in 0..OVERSAMPLE_8X_FACTOR {
+                let t = row[p];
+                up0[p] += a0 * t;
+                up1[p] += a1 * t;
+                up2[p] += a2 * t;
+                up3[p] += a3 * t;
+            }
+        }
+        up_buf[i] = up0;
+        up_buf[i + 1] = up1;
+        up_buf[i + 2] = up2;
+        up_buf[i + 3] = up3;
+        i += 4;
+    }
+    while i < n {
+        let src = &in_buf[i..i + OVERSAMPLE_8X_PHASE_TAPS];
+        let s0 = src[0];
+        let r0 = &interp_table[0];
+        let mut up = [
+            s0 * r0[0],
+            s0 * r0[1],
+            s0 * r0[2],
+            s0 * r0[3],
+            s0 * r0[4],
+            s0 * r0[5],
+            s0 * r0[6],
+            s0 * r0[7],
+        ];
+        for lag in 1..OVERSAMPLE_8X_PHASE_TAPS {
+            let s = src[lag];
+            let row = &interp_table[lag];
+            for p in 0..OVERSAMPLE_8X_FACTOR {
+                up[p] += s * row[p];
+            }
+        }
+        up_buf[i] = up;
+        i += 1;
+    }
+}
+
+/// Shared monomorphic 8x symmetric linear-phase decimator (4-frame lockstep).
+/// Outlined once for all shaper types to keep I-cache compact and registers free.
+///
+/// Unrolling the 12 4-tap steps in 2-frame lockstep keeps every 4-lane vector
+/// accumulator live in NEON registers (no `ld4` interleave spills) while
+/// preserving the exact per-frame `(acc[0] + acc[1]) + (acc[2] + acc[3])` order.
+#[inline(never)]
+fn decimate_8x_chunk(
+    shaped_buf: &[f32; SHAPED_HIST + OVERSAMPLE_8X_FACTOR * OVERSAMPLE_BLOCK_CHUNK],
+    half_taps: &[f32; HALF_TAPS],
+    samples: &mut [f32],
+) {
+    #[inline(always)]
+    fn decimate_pair(
+        w0: &[f32; OVERSAMPLE_8X_TAPS],
+        w1: &[f32; OVERSAMPLE_8X_TAPS],
+        half_taps: &[f32; HALF_TAPS],
+    ) -> (f32, f32) {
+        let mut acc0 = [0.0_f32; 4];
+        let mut acc1 = [0.0_f32; 4];
+        for step in 0..(HALF_TAPS / 4) {
+            let k = step * 4;
+            let r = OVERSAMPLE_8X_TAPS - 4 - k;
+            let t = [
+                half_taps[k],
+                half_taps[k + 1],
+                half_taps[k + 2],
+                half_taps[k + 3],
+            ];
+            let s0 = [
+                w0[k] + w0[r + 3],
+                w0[k + 1] + w0[r + 2],
+                w0[k + 2] + w0[r + 1],
+                w0[k + 3] + w0[r],
+            ];
+            let s1 = [
+                w1[k] + w1[r + 3],
+                w1[k + 1] + w1[r + 2],
+                w1[k + 2] + w1[r + 1],
+                w1[k + 3] + w1[r],
+            ];
+            for j in 0..4 {
+                acc0[j] += s0[j] * t[j];
+                acc1[j] += s1[j] * t[j];
+            }
+        }
+        (
+            (acc0[0] + acc0[1]) + (acc0[2] + acc0[3]),
+            (acc1[0] + acc1[1]) + (acc1[2] + acc1[3]),
+        )
+    }
+
+    let n = samples.len();
+    let mut i = 0;
+    while i + 2 <= n {
+        let b0 = i * OVERSAMPLE_8X_FACTOR + (OVERSAMPLE_8X_FACTOR - 1);
+        let b1 = b0 + OVERSAMPLE_8X_FACTOR;
+        let w0: &[f32; OVERSAMPLE_8X_TAPS] = shaped_buf[b0..b0 + OVERSAMPLE_8X_TAPS]
+            .try_into()
+            .unwrap_or(&[0.0; OVERSAMPLE_8X_TAPS]);
+        let w1: &[f32; OVERSAMPLE_8X_TAPS] = shaped_buf[b1..b1 + OVERSAMPLE_8X_TAPS]
+            .try_into()
+            .unwrap_or(&[0.0; OVERSAMPLE_8X_TAPS]);
+        let (y0, y1) = decimate_pair(w0, w1, half_taps);
+        samples[i] = y0;
+        samples[i + 1] = y1;
+        i += 2;
+    }
+    while i < n {
+        let base = i * OVERSAMPLE_8X_FACTOR + (OVERSAMPLE_8X_FACTOR - 1);
+        let w = &shaped_buf[base..base + OVERSAMPLE_8X_TAPS];
+        let mut acc = [0.0_f32; 4];
+        for step in 0..(HALF_TAPS / 4) {
+            let k = step * 4;
+            let r = OVERSAMPLE_8X_TAPS - 4 - k;
+            let t = [
+                half_taps[k],
+                half_taps[k + 1],
+                half_taps[k + 2],
+                half_taps[k + 3],
+            ];
+            let s = [
+                w[k] + w[r + 3],
+                w[k + 1] + w[r + 2],
+                w[k + 2] + w[r + 1],
+                w[k + 3] + w[r],
+            ];
+            for j in 0..4 {
+                acc[j] += s[j] * t[j];
+            }
+        }
+        samples[i] = (acc[0] + acc[1]) + (acc[2] + acc[3]);
+        i += 1;
+    }
 }
 
 /// Shared 96-tap 8x Kaiser-sinc kernel normalized to unity DC gain per polyphase
@@ -371,7 +609,7 @@ impl Oversampler8x {
 
     /// Process a contiguous single-channel `f32` slice in place using stack chunks
     /// (`<= 64` frames) with zero heap allocations.
-    #[inline(always)]
+    #[inline]
     pub fn process_block(
         &mut self,
         samples: &mut [f32],
@@ -392,7 +630,7 @@ impl Oversampler8x {
 
     /// Process deinterleaved stereo SoA `&mut [f32]` L/R slices in place through
     /// two independent `Oversampler8x` channel states.
-    #[inline(always)]
+    #[inline]
     pub fn process_stereo_block(
         left_stage: &mut Self,
         right_stage: &mut Self,
@@ -407,7 +645,7 @@ impl Oversampler8x {
         right_stage.process_block(&mut right[..n], drive, kernel, shaper);
     }
 
-    #[inline(always)]
+    #[inline(never)]
     fn process_chunk(
         &mut self,
         samples: &mut [f32],
@@ -454,112 +692,16 @@ impl Oversampler8x {
         shaped_buf[..SHAPED_HIST].copy_from_slice(&self.shaped_hist);
 
         let scale = OVERSAMPLE_8X_FACTOR as f64 * drive;
-        let interp_table = &kernel.interp_by_lag_f32;
         let mut up_buf = [[0.0_f32; OVERSAMPLE_8X_FACTOR]; OVERSAMPLE_BLOCK_CHUNK];
 
-        // 2a. Vectorized 8-wide lag-major interpolation in 4-frame lockstep so
-        //     four independent accumulators share each kernel row load while
-        //     preserving the exact lag 0..12 accumulation order.
-        let mut i = 0;
-        while i + 4 <= n {
-            let s0 = &in_buf[i..i + OVERSAMPLE_8X_PHASE_TAPS + 3];
-            let r0 = &interp_table[0];
-            let x0 = s0[0];
-            let x1 = s0[1];
-            let x2 = s0[2];
-            let x3 = s0[3];
-            let mut up0 = [
-                x0 * r0[0],
-                x0 * r0[1],
-                x0 * r0[2],
-                x0 * r0[3],
-                x0 * r0[4],
-                x0 * r0[5],
-                x0 * r0[6],
-                x0 * r0[7],
-            ];
-            let mut up1 = [
-                x1 * r0[0],
-                x1 * r0[1],
-                x1 * r0[2],
-                x1 * r0[3],
-                x1 * r0[4],
-                x1 * r0[5],
-                x1 * r0[6],
-                x1 * r0[7],
-            ];
-            let mut up2 = [
-                x2 * r0[0],
-                x2 * r0[1],
-                x2 * r0[2],
-                x2 * r0[3],
-                x2 * r0[4],
-                x2 * r0[5],
-                x2 * r0[6],
-                x2 * r0[7],
-            ];
-            let mut up3 = [
-                x3 * r0[0],
-                x3 * r0[1],
-                x3 * r0[2],
-                x3 * r0[3],
-                x3 * r0[4],
-                x3 * r0[5],
-                x3 * r0[6],
-                x3 * r0[7],
-            ];
-            for lag in 1..OVERSAMPLE_8X_PHASE_TAPS {
-                let row = &interp_table[lag];
-                let a0 = s0[lag];
-                let a1 = s0[lag + 1];
-                let a2 = s0[lag + 2];
-                let a3 = s0[lag + 3];
-                for p in 0..OVERSAMPLE_8X_FACTOR {
-                    let t = row[p];
-                    up0[p] += a0 * t;
-                    up1[p] += a1 * t;
-                    up2[p] += a2 * t;
-                    up3[p] += a3 * t;
-                }
-            }
-            up_buf[i] = up0;
-            up_buf[i + 1] = up1;
-            up_buf[i + 2] = up2;
-            up_buf[i + 3] = up3;
-            i += 4;
-        }
-        while i < n {
-            let src = &in_buf[i..i + OVERSAMPLE_8X_PHASE_TAPS];
-            let s0 = src[0];
-            let r0 = &interp_table[0];
-            let mut up = [
-                s0 * r0[0],
-                s0 * r0[1],
-                s0 * r0[2],
-                s0 * r0[3],
-                s0 * r0[4],
-                s0 * r0[5],
-                s0 * r0[6],
-                s0 * r0[7],
-            ];
-            for lag in 1..OVERSAMPLE_8X_PHASE_TAPS {
-                let s = src[lag];
-                let row = &interp_table[lag];
-                for p in 0..OVERSAMPLE_8X_FACTOR {
-                    up[p] += s * row[p];
-                }
-            }
-            up_buf[i] = up;
-            i += 1;
-        }
+        // 2a. Outlined shared 8-wide lag-major interpolation (4-frame lockstep).
+        interpolate_8x_chunk(&in_buf, n, &kernel.interp_by_lag_f32, &mut up_buf);
 
         // 2b. Decoupled 8-wide ADAA shaping: if the entire chunk stays inside
         //     the shaper's exact linear region `|x| <= linear_limit`, evaluate
         //     the exact ADAA identity `(d + prev) * 0.5` without divisions or
-        //     antiderivative calls. Otherwise compute `driven` and `antiderivative`
-        //     without loop-carried dependencies, then evaluate the 8 finite
-        //     differences in a straight-line vectorizable pass when all deltas
-        //     exceed `ADAA_EPSILON` (exact bit-identical fallback otherwise).
+        //     antiderivative calls. Otherwise evaluate `antiderivative_8` and
+        //     the 8 finite differences in a straight-line vectorizable pass.
         let linear_limit = shaper.linear_limit();
         let mut prev = self.previous;
         let mut prev_ad = self.previous_antiderivative;
@@ -635,16 +777,7 @@ impl Oversampler8x {
                     shape_linear_frame_8_cold(&driven, dst, &mut prev, &mut prev_ad);
                     continue;
                 }
-                let ad: [f64; OVERSAMPLE_8X_FACTOR] = [
-                    shaper.antiderivative(driven[0]),
-                    shaper.antiderivative(driven[1]),
-                    shaper.antiderivative(driven[2]),
-                    shaper.antiderivative(driven[3]),
-                    shaper.antiderivative(driven[4]),
-                    shaper.antiderivative(driven[5]),
-                    shaper.antiderivative(driven[6]),
-                    shaper.antiderivative(driven[7]),
-                ];
+                let ad = shaper.antiderivative_8(&driven);
                 let deltas = [
                     driven[0] - prev,
                     driven[1] - driven[0],
@@ -655,15 +788,17 @@ impl Oversampler8x {
                     driven[6] - driven[5],
                     driven[7] - driven[6],
                 ];
-                if deltas[0].abs() >= ADAA_EPSILON
-                    && deltas[1].abs() >= ADAA_EPSILON
-                    && deltas[2].abs() >= ADAA_EPSILON
-                    && deltas[3].abs() >= ADAA_EPSILON
-                    && deltas[4].abs() >= ADAA_EPSILON
-                    && deltas[5].abs() >= ADAA_EPSILON
-                    && deltas[6].abs() >= ADAA_EPSILON
-                    && deltas[7].abs() >= ADAA_EPSILON
-                {
+                let min_delta = deltas[0]
+                    .abs()
+                    .min(deltas[1].abs())
+                    .min(deltas[2].abs().min(deltas[3].abs()))
+                    .min(
+                        deltas[4]
+                            .abs()
+                            .min(deltas[5].abs())
+                            .min(deltas[6].abs().min(deltas[7].abs())),
+                    );
+                if min_delta >= ADAA_EPSILON {
                     let diffs = [
                         ad[0] - prev_ad,
                         ad[1] - ad[0],
@@ -678,16 +813,7 @@ impl Oversampler8x {
                         dst[p] = flush_quiet(diffs[p] / deltas[p]) as f32;
                     }
                 } else {
-                    let prev_d = [
-                        prev, driven[0], driven[1], driven[2], driven[3], driven[4], driven[5],
-                        driven[6],
-                    ];
-                    let prev_a = [prev_ad, ad[0], ad[1], ad[2], ad[3], ad[4], ad[5], ad[6]];
-                    for p in 0..OVERSAMPLE_8X_FACTOR {
-                        let out =
-                            flush_quiet(adaa_step(shaper, driven[p], ad[p], prev_d[p], prev_a[p]));
-                        dst[p] = out as f32;
-                    }
+                    shape_adaa_fallback_8_cold(shaper, &driven, &ad, prev, prev_ad, dst);
                 }
                 prev = driven[OVERSAMPLE_8X_FACTOR - 1];
                 prev_ad = ad[OVERSAMPLE_8X_FACTOR - 1];
@@ -699,75 +825,8 @@ impl Oversampler8x {
             &shaped_buf[n * OVERSAMPLE_8X_FACTOR..n * OVERSAMPLE_8X_FACTOR + SHAPED_HIST],
         );
 
-        // 3. Symmetric 4-wide vector decimation (48 taps instead of 96) in
-        //    4-frame lockstep sharing `half_taps` loads and hiding FMA latency
-        //    while preserving the exact per-frame accumulation order.
-        let half_taps = &kernel.half_taps_f32;
-        let mut i = 0;
-        while i + 4 <= n {
-            let b0 = i * OVERSAMPLE_8X_FACTOR + (OVERSAMPLE_8X_FACTOR - 1);
-            let w0 = &shaped_buf[b0..b0 + OVERSAMPLE_8X_TAPS];
-            let w1 = &shaped_buf
-                [b0 + OVERSAMPLE_8X_FACTOR..b0 + OVERSAMPLE_8X_FACTOR + OVERSAMPLE_8X_TAPS];
-            let w2 = &shaped_buf
-                [b0 + 2 * OVERSAMPLE_8X_FACTOR..b0 + 2 * OVERSAMPLE_8X_FACTOR + OVERSAMPLE_8X_TAPS];
-            let w3 = &shaped_buf
-                [b0 + 3 * OVERSAMPLE_8X_FACTOR..b0 + 3 * OVERSAMPLE_8X_FACTOR + OVERSAMPLE_8X_TAPS];
-            let mut acc0 = [0.0_f32; 4];
-            let mut acc1 = [0.0_f32; 4];
-            let mut acc2 = [0.0_f32; 4];
-            let mut acc3 = [0.0_f32; 4];
-            let mut k = 0;
-            while k < HALF_TAPS {
-                let r = OVERSAMPLE_8X_TAPS - 4 - k;
-                let t = &half_taps[k..k + 4];
-                let (f0, rev0) = (&w0[k..k + 4], &w0[r..r + 4]);
-                let (f1, rev1) = (&w1[k..k + 4], &w1[r..r + 4]);
-                let (f2, rev2) = (&w2[k..k + 4], &w2[r..r + 4]);
-                let (f3, rev3) = (&w3[k..k + 4], &w3[r..r + 4]);
-                acc0[0] += (f0[0] + rev0[3]) * t[0];
-                acc0[1] += (f0[1] + rev0[2]) * t[1];
-                acc0[2] += (f0[2] + rev0[1]) * t[2];
-                acc0[3] += (f0[3] + rev0[0]) * t[3];
-                acc1[0] += (f1[0] + rev1[3]) * t[0];
-                acc1[1] += (f1[1] + rev1[2]) * t[1];
-                acc1[2] += (f1[2] + rev1[1]) * t[2];
-                acc1[3] += (f1[3] + rev1[0]) * t[3];
-                acc2[0] += (f2[0] + rev2[3]) * t[0];
-                acc2[1] += (f2[1] + rev2[2]) * t[1];
-                acc2[2] += (f2[2] + rev2[1]) * t[2];
-                acc2[3] += (f2[3] + rev2[0]) * t[3];
-                acc3[0] += (f3[0] + rev3[3]) * t[0];
-                acc3[1] += (f3[1] + rev3[2]) * t[1];
-                acc3[2] += (f3[2] + rev3[1]) * t[2];
-                acc3[3] += (f3[3] + rev3[0]) * t[3];
-                k += 4;
-            }
-            samples[i] = (acc0[0] + acc0[1]) + (acc0[2] + acc0[3]);
-            samples[i + 1] = (acc1[0] + acc1[1]) + (acc1[2] + acc1[3]);
-            samples[i + 2] = (acc2[0] + acc2[1]) + (acc2[2] + acc2[3]);
-            samples[i + 3] = (acc3[0] + acc3[1]) + (acc3[2] + acc3[3]);
-            i += 4;
-        }
-        while i < n {
-            let base = i * OVERSAMPLE_8X_FACTOR + (OVERSAMPLE_8X_FACTOR - 1);
-            let w = &shaped_buf[base..base + OVERSAMPLE_8X_TAPS];
-            let mut acc = [0.0_f32; 4];
-            let mut k = 0;
-            while k < HALF_TAPS {
-                let r = OVERSAMPLE_8X_TAPS - 4 - k;
-                let f = &w[k..k + 4];
-                let b = &w[r..r + 4];
-                let t = &half_taps[k..k + 4];
-                acc[0] += (f[0] + b[3]) * t[0];
-                acc[1] += (f[1] + b[2]) * t[1];
-                acc[2] += (f[2] + b[1]) * t[2];
-                acc[3] += (f[3] + b[0]) * t[3];
-                k += 4;
-            }
-            samples[i] = (acc[0] + acc[1]) + (acc[2] + acc[3]);
-            i += 1;
-        }
+        // 3. Outlined shared 4-wide symmetric decimation (4-frame lockstep).
+        decimate_8x_chunk(&shaped_buf, &kernel.half_taps_f32, samples);
 
         if self.zero_run >= OVERSAMPLE_8X_DRAIN_FRAMES {
             self.in_hist = [0.0; PHASE_HIST];

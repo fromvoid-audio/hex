@@ -20,6 +20,37 @@ impl Shaper for AnalogClip {
         }
     }
     #[inline(always)]
+    fn antiderivative_8(&self, x: &[f64; 8]) -> [f64; 8] {
+        let mag = [
+            x[0].abs(),
+            x[1].abs(),
+            x[2].abs(),
+            x[3].abs(),
+            x[4].abs(),
+            x[5].abs(),
+            x[6].abs(),
+            x[7].abs(),
+        ];
+        let clamped = [
+            mag[0].max(0.5),
+            mag[1].max(0.5),
+            mag[2].max(0.5),
+            mag[3].max(0.5),
+            mag[4].max(0.5),
+            mag[5].max(0.5),
+            mag[6].max(0.5),
+            mag[7].max(0.5),
+        ];
+        let ln_mag = hex_dsp::fast_ln_f64_8(&clamped);
+        let mut out = [0.0_f64; 8];
+        for i in 0..8 {
+            let lin = 0.5 * x[i] * x[i];
+            let clip = mag[i] - 0.25 * ln_mag[i] - 0.375 - 0.25 * LN_2;
+            out[i] = if mag[i] <= 0.5 { lin } else { clip };
+        }
+        out
+    }
+    #[inline(always)]
     fn linear_limit(&self) -> f64 {
         0.5
     }
@@ -84,6 +115,10 @@ impl Shaper for MediumCurve {
     fn antiderivative(&self, x: f64) -> f64 {
         hex_dsp::fast_ln_cosh_f64(x)
     }
+    #[inline(always)]
+    fn antiderivative_8(&self, x: &[f64; 8]) -> [f64; 8] {
+        hex_dsp::fast_ln_cosh_f64_8(x)
+    }
 }
 
 /// Curve 4 (`hard curve`): linear inside `|x| <= 0.75`, tight hyperbolic knee
@@ -110,6 +145,37 @@ impl Shaper for HardCurve {
         }
     }
     #[inline(always)]
+    fn antiderivative_8(&self, x: &[f64; 8]) -> [f64; 8] {
+        let mag = [
+            x[0].abs(),
+            x[1].abs(),
+            x[2].abs(),
+            x[3].abs(),
+            x[4].abs(),
+            x[5].abs(),
+            x[6].abs(),
+            x[7].abs(),
+        ];
+        let arg = [
+            (mag[0] - 0.5).max(0.25),
+            (mag[1] - 0.5).max(0.25),
+            (mag[2] - 0.5).max(0.25),
+            (mag[3] - 0.5).max(0.25),
+            (mag[4] - 0.5).max(0.25),
+            (mag[5] - 0.5).max(0.25),
+            (mag[6] - 0.5).max(0.25),
+            (mag[7] - 0.5).max(0.25),
+        ];
+        let ln_arg = hex_dsp::fast_ln_f64_8(&arg);
+        let mut out = [0.0_f64; 8];
+        for i in 0..8 {
+            let lin = 0.5 * x[i] * x[i];
+            let clip = mag[i] - 0.0625 * ln_arg[i] - 0.46875 - 0.125 * LN_2;
+            out[i] = if mag[i] <= 0.75 { lin } else { clip };
+        }
+        out
+    }
+    #[inline(always)]
     fn linear_limit(&self) -> f64 {
         0.75
     }
@@ -130,6 +196,15 @@ impl Shaper for SinoidFold {
     }
 }
 
+/// Precomputed `tanh(BASS_SHAPER_BIAS)` for `BASS_SHAPER_BIAS = 0.14`.
+const BASS_SHAPER_TB: f64 = 0.139_092_447_878_458_04;
+const BASS_SHAPER_INV_SECH2: f64 = 1.0 / (1.0 - BASS_SHAPER_TB * BASS_SHAPER_TB);
+const BASS_SHAPER_F0: f64 = {
+    let x2 = BASS_SHAPER_BIAS * BASS_SHAPER_BIAS;
+    x2 * (0.5
+        + x2 * (-1.0 / 12.0 + x2 * (1.0 / 45.0 + x2 * (-17.0 / 2520.0 + x2 * (31.0 / 14175.0)))))
+};
+
 /// Curve 6 (`bass shaper`): asymmetric warm saturation generating rich 2nd and
 /// 3rd harmonics with unit small-signal gain and `f(0) = F(0) = 0`.
 pub(super) struct BassShaper;
@@ -137,16 +212,38 @@ impl Shaper for BassShaper {
     fn tag(&self) -> u8 {
         7
     }
+    #[inline(always)]
     fn value(&self, x: f64) -> f64 {
-        let tb = BASS_SHAPER_BIAS.tanh();
-        let inv_sech2 = 1.0 / (1.0 - tb * tb);
-        ((x + BASS_SHAPER_BIAS).tanh() - tb) * inv_sech2
+        ((x + BASS_SHAPER_BIAS).tanh() - BASS_SHAPER_TB) * BASS_SHAPER_INV_SECH2
     }
+    #[inline(always)]
     fn antiderivative(&self, x: f64) -> f64 {
-        let tb = BASS_SHAPER_BIAS.tanh();
-        let inv_sech2 = 1.0 / (1.0 - tb * tb);
-        let f0 = hex_dsp::fast_ln_cosh_f64(BASS_SHAPER_BIAS);
-        (hex_dsp::fast_ln_cosh_f64(x + BASS_SHAPER_BIAS) - f0 - x * tb) * inv_sech2
+        (hex_dsp::fast_ln_cosh_f64(x + BASS_SHAPER_BIAS) - BASS_SHAPER_F0 - x * BASS_SHAPER_TB)
+            * BASS_SHAPER_INV_SECH2
+    }
+    #[inline(always)]
+    fn antiderivative_8(&self, x: &[f64; 8]) -> [f64; 8] {
+        let shifted = [
+            x[0] + BASS_SHAPER_BIAS,
+            x[1] + BASS_SHAPER_BIAS,
+            x[2] + BASS_SHAPER_BIAS,
+            x[3] + BASS_SHAPER_BIAS,
+            x[4] + BASS_SHAPER_BIAS,
+            x[5] + BASS_SHAPER_BIAS,
+            x[6] + BASS_SHAPER_BIAS,
+            x[7] + BASS_SHAPER_BIAS,
+        ];
+        let lc = hex_dsp::fast_ln_cosh_f64_8(&shifted);
+        [
+            (lc[0] - BASS_SHAPER_F0 - x[0] * BASS_SHAPER_TB) * BASS_SHAPER_INV_SECH2,
+            (lc[1] - BASS_SHAPER_F0 - x[1] * BASS_SHAPER_TB) * BASS_SHAPER_INV_SECH2,
+            (lc[2] - BASS_SHAPER_F0 - x[2] * BASS_SHAPER_TB) * BASS_SHAPER_INV_SECH2,
+            (lc[3] - BASS_SHAPER_F0 - x[3] * BASS_SHAPER_TB) * BASS_SHAPER_INV_SECH2,
+            (lc[4] - BASS_SHAPER_F0 - x[4] * BASS_SHAPER_TB) * BASS_SHAPER_INV_SECH2,
+            (lc[5] - BASS_SHAPER_F0 - x[5] * BASS_SHAPER_TB) * BASS_SHAPER_INV_SECH2,
+            (lc[6] - BASS_SHAPER_F0 - x[6] * BASS_SHAPER_TB) * BASS_SHAPER_INV_SECH2,
+            (lc[7] - BASS_SHAPER_F0 - x[7] * BASS_SHAPER_TB) * BASS_SHAPER_INV_SECH2,
+        ]
     }
 }
 

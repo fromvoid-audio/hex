@@ -1418,3 +1418,45 @@ fn filtered_and_waveshaper_modes_are_block_partition_invariant() {
     }
     assert_eq!(whole, chunked);
 }
+
+#[test]
+fn vectorized_shaper_antiderivative_8_matches_scalar_bitwise() {
+    let batches: [[f64; 8]; 3] = [
+        [-20.0, -2.5, -0.76, -0.5, -0.14, 0.0, 0.49, 0.51],
+        [0.5, 0.74, 0.75, 0.76, 1.25, 3.5, 18.0, 25.0],
+        [-0.25, -0.1, -0.01, 0.0, 0.01, 0.1, 0.2, 0.25],
+    ];
+    for batch in batches {
+        for (i, &x) in batch.iter().enumerate() {
+            assert_eq!(
+                AnalogClip.antiderivative_8(&batch)[i].to_bits(),
+                AnalogClip.antiderivative(x).to_bits()
+            );
+            assert_eq!(
+                MediumCurve.antiderivative_8(&batch)[i].to_bits(),
+                MediumCurve.antiderivative(x).to_bits()
+            );
+            assert_eq!(
+                HardCurve.antiderivative_8(&batch)[i].to_bits(),
+                HardCurve.antiderivative(x).to_bits()
+            );
+            assert_eq!(
+                BassShaper.antiderivative_8(&batch)[i].to_bits(),
+                BassShaper.antiderivative(x).to_bits()
+            );
+        }
+    }
+    // Verify precomputed BassShaper constants match runtime tanh and fast_ln_cosh_f64 bit-for-bit.
+    let tb = BASS_SHAPER_BIAS.tanh();
+    let inv = 1.0 / (1.0 - tb * tb);
+    let f0 = hex_dsp::fast_ln_cosh_f64(BASS_SHAPER_BIAS);
+    for x in [-4.0, -0.14, 0.0, 0.5, 3.0] {
+        let expected_v = ((x + BASS_SHAPER_BIAS).tanh() - tb) * inv;
+        let expected_ad = (hex_dsp::fast_ln_cosh_f64(x + BASS_SHAPER_BIAS) - f0 - x * tb) * inv;
+        assert_eq!(BassShaper.value(x).to_bits(), expected_v.to_bits());
+        assert_eq!(
+            BassShaper.antiderivative(x).to_bits(),
+            expected_ad.to_bits()
+        );
+    }
+}
