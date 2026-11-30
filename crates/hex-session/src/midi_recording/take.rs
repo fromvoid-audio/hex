@@ -375,6 +375,16 @@ impl MidiTake {
     pub fn notes(&self) -> &[RecordedMidiNote] {
         &self.notes
     }
+    /// Borrow currently held (not-yet-released) notes for live recording preview.
+    /// Each note's `start_frame` is latency-compensated; callers render its live
+    /// right edge at the current playhead frame (`>= start_frame`).
+    pub fn held_notes(&self) -> impl Iterator<Item = RecordedMidiNote> + '_ {
+        self.held.iter().map(|entry| entry.note)
+    }
+    /// Take origin frame bound when capture armed.
+    pub fn first_frame(&self) -> u64 {
+        self.first
+    }
     /// Borrow captured per-note expression index-aligned with `notes()`.
     pub fn note_expressions(&self) -> &[RecordedNoteExpression] {
         &self.expressions
@@ -438,4 +448,69 @@ fn finalize_held_expression(
         })
         .unwrap_or_default();
     RecordedNoteExpression { initial, points }
+}
+
+#[cfg(test)]
+mod preview_tests {
+    use super::*;
+
+    #[test]
+    fn held_notes_exposes_live_notes_before_release_and_moves_to_notes_on_release() {
+        let input = hex_engine::computer_keyboard::ComputerKeyboardInput::with_output_activation(
+            std::sync::Arc::new(Default::default()),
+        )
+        .unwrap()
+        .with_recording_support()
+        .unwrap();
+        let source = MidiCaptureSource::Computer {
+            activation: input.begin_ordered_keys_on_control().unwrap(),
+            key: 0,
+            press_token: 1,
+        };
+        let origin = MidiCaptureClock {
+            content_frame: 4_800,
+            performance_frame: 100,
+            loop_pass: 0,
+        };
+        let mut take = MidiTake::new(4_800, 96_000, origin).unwrap();
+        assert_eq!(take.first_frame(), 4_800);
+        assert_eq!(take.held_notes().count(), 0);
+
+        take.push(
+            AcceptedMidiNote {
+                source,
+                occurrence_id: 1,
+                performance_frame: 100 + 240,
+                event: MidiCaptureEvent::On {
+                    pitch: 60,
+                    velocity: 100,
+                },
+            },
+            4_800 + 240,
+        )
+        .unwrap();
+
+        let held: Vec<_> = take.held_notes().collect();
+        assert_eq!(held.len(), 1);
+        assert_eq!(held[0].pitch, 60);
+        assert_eq!(held[0].start_frame, 4_800 + 240);
+        assert!(take.notes().is_empty());
+
+        take.push(
+            AcceptedMidiNote {
+                source,
+                occurrence_id: 1,
+                performance_frame: 100 + 1_240,
+                event: MidiCaptureEvent::Off,
+            },
+            4_800 + 1_240,
+        )
+        .unwrap();
+
+        assert_eq!(take.held_notes().count(), 0);
+        assert_eq!(take.notes().len(), 1);
+        assert_eq!(take.notes()[0].pitch, 60);
+        assert_eq!(take.notes()[0].start_frame, 4_800 + 240);
+        assert_eq!(take.notes()[0].end_frame, 4_800 + 1_240);
+    }
 }

@@ -177,6 +177,43 @@ impl EditorView {
         let draw_groups = self.displayed_midi_group_previews();
         let draw_stroke = self.displayed_midi_stroke_preview();
         let draw_creation = self.displayed_midi_creation();
+        let draw_live_recorded: Vec<(hex_project::MidiNoteInsert, bool)> = arrangement
+            .and_then(|clip_ref| {
+                let preview = self.live_midi_recording_preview()?;
+                (preview.clip == Some(clip_id)).then_some((clip_ref, preview))
+            })
+            .map(|(clip_ref, preview)| {
+                let tempo = state.project.tempo_map();
+                let clip_start_raw = i128::from(clip_ref.start().raw());
+                preview
+                    .notes
+                    .into_iter()
+                    .filter_map(|(n_start, n_end, pitch, held)| {
+                        let start_beat = tempo.frame_to_beat(n_start).ok()?;
+                        let end_beat = tempo.frame_to_beat(n_end).ok()?;
+                        let rel_start = i128::from(start_beat.raw()).checked_sub(clip_start_raw)?;
+                        let rel_end = i128::from(end_beat.raw()).checked_sub(clip_start_raw)?;
+                        if rel_start < 0 || rel_end <= rel_start {
+                            return None;
+                        }
+                        let start = BeatTime::from_raw(u64::try_from(rel_start).ok()?);
+                        let duration =
+                            BeatTime::from_raw(u64::try_from(rel_end - rel_start).ok()?.max(1));
+                        Some((
+                            hex_project::MidiNoteInsert {
+                                active: true,
+                                start,
+                                duration,
+                                pitch,
+                                channel: 0,
+                                velocity: 100,
+                            },
+                            held,
+                        ))
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         let draw_marquee = self.midi_editor.marquee.clone();
         let draw_marker = self.midi_editor.marker;
         let draw_step = self.midi_step_preview();
@@ -626,6 +663,26 @@ impl EditorView {
                             let color = rgb(theme::color(theme::PaletteRole::Primary));
                             if let Some(body) =
                                 note_quad(x, y, right - x, note_height, ends, color.into())
+                            {
+                                window.paint_quad(body);
+                            }
+                        }
+                    }
+                    for &(note, held) in &draw_live_recorded {
+                        if let Some(rect) = canvas_scene.insert_geometry(note) {
+                            let x = rect.x * width;
+                            let right = (rect.x + rect.width) * width;
+                            let (y, note_height) = note_band(rect.y);
+                            let start = i128::from(note.start.raw());
+                            let end = start + i128::from(note.duration.raw());
+                            let ends = (
+                                start >= beat_start,
+                                end <= beat_start + i128::from(raw_span),
+                            );
+                            let color =
+                                gpui::Hsla::from(rgb(theme::color(theme::PaletteRole::Recording)))
+                                    .opacity(if held { 1.0 } else { 0.8 });
+                            if let Some(body) = note_quad(x, y, right - x, note_height, ends, color)
                             {
                                 window.paint_quad(body);
                             }
