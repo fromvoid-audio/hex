@@ -105,6 +105,14 @@ pub(crate) fn all_end_by(index: &[ClipIndexEntry], count: usize, frame: u64) -> 
     index.len() == count && index.last().is_none_or(|entry| entry.cluster_end <= frame)
 }
 
+/// Exact greatest clip end from a complete index in O(1), or `None` when the
+/// index is incomplete or empty.
+pub(crate) fn max_end(index: &[ClipIndexEntry], count: usize) -> Option<u64> {
+    (index.len() == count)
+        .then(|| index.last().map(|entry| entry.cluster_end))
+        .flatten()
+}
+
 /// Visit every item whose cluster reaches `[start, end)`: a superset of the
 /// items intersecting it, never missing one. An index that does not cover
 /// `items` falls back to the full stored-order scan.
@@ -164,6 +172,9 @@ mod tests {
         assert!(all_end_by(&index, clips.len(), 80));
         assert!(!all_end_by(&index[..2], clips.len(), 80));
         assert!(all_end_by(&[], 0, 0));
+        assert_eq!(max_end(&index, clips.len()), Some(80));
+        assert_eq!(max_end(&index[..2], clips.len()), None);
+        assert_eq!(max_end(&[], 0), None);
     }
 
     #[test]

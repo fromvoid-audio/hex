@@ -73,9 +73,13 @@ pub(super) fn compile_project_inner<'a>(
     };
     let source_instruments =
         prepare_source_instruments(snapshot, instrument_registry, &shared_contexts, samplers)?;
+    let project_rate = snapshot.sample_rate();
+    let any_offline_assets = snapshot.offline_assets().next().is_some();
     let mut audio_clip_views = Vec::new();
     // At most 4 MiB of neutral leaf bins per Arrangement revision. Allocate
     // them evenly among candidates, including clips before their first fade.
+    // Computed lazily on the first clip with an `audio_edit()` so plain
+    // arrangements skip an extra full-project clip scan.
     let musical_peak_candidate = |clip: &hex_project::Clip| {
         clip.audio_edit().is_some_and(|edit| {
             matches!(edit.domain.clock, hex_project::AudioDomainClock::Beats(_))
@@ -83,13 +87,7 @@ pub(super) fn compile_project_inner<'a>(
                     || edit.domain.fade.is_neutral())
         })
     };
-    let musical_peak_candidates = snapshot
-        .tracks()
-        .iter()
-        .flat_map(|track| track.clips())
-        .filter(|clip| musical_peak_candidate(clip))
-        .count();
-    let musical_peak_limit = (262_144 / musical_peak_candidates.max(1)).min(1_024);
+    let mut musical_peak_limit: Option<usize> = None;
     // The bake already visits every sample. Bound the additional optional read
     // for unfaded candidates across the entire revision, including repeats.
     let mut neutral_peak_budget = hex_project::MAX_AUDIO_DOMAIN_FRAMES;
@@ -178,25 +176,28 @@ pub(super) fn compile_project_inner<'a>(
         };
         let mutable_instrument = built_in_limits.is_some();
         let is_frozen = track.frozen().is_some();
-        let clips = if let Some(freeze) = track.frozen() {
+        let (clips, has_streamed_clips) = if let Some(freeze) = track.frozen() {
             let asset = snapshot
                 .asset(freeze.asset)
                 .ok_or(Invalid("frozen track asset missing"))?;
-            if snapshot.asset_offline(asset.id()) {
-                Vec::new()
+            if any_offline_assets && snapshot.asset_offline(asset.id()) {
+                (Vec::new(), false)
             } else {
-                let source = resolve_source(asset, snapshot.sample_rate())?;
-                let clip = match source {
-                    PreparedAudioSourceRef::Resident(audio) => crate::Clip::region(
-                        audio.clone(),
-                        freeze.start,
-                        freeze.duration,
-                        0,
-                        freeze.source_frames,
+                let source = resolve_source(asset, project_rate)?;
+                let (clip, streamed) = match source {
+                    PreparedAudioSourceRef::Resident(audio) => (
+                        crate::Clip::region(
+                            audio.clone(),
+                            freeze.start,
+                            freeze.duration,
+                            0,
+                            freeze.source_frames,
+                            false,
+                        )?,
                         false,
-                    )?,
+                    ),
                     PreparedAudioSourceRef::Streamed(stream)
-                    | PreparedAudioSourceRef::StreamedWithPitch(stream, _) => {
+                    | PreparedAudioSourceRef::StreamedWithPitch(stream, _) => (
                         crate::Clip::streamed_region(
                             Arc::clone(stream),
                             freeze.start,
@@ -204,16 +205,23 @@ pub(super) fn compile_project_inner<'a>(
                             0,
                             freeze.source_frames,
                             false,
-                        )?
-                    }
+                        )?,
+                        true,
+                    ),
                 };
-                vec![clip]
+                if !clip.matches_sample_rate(project_rate) {
+                    return Err(Invalid(
+                        "prepared audio sources must match the project rate",
+                    ));
+                }
+                (vec![clip], streamed)
             }
         } else {
             let mut compiled_clips = Vec::new();
             compiled_clips
                 .try_reserve_exact(track.clips().len())
                 .map_err(|_| Invalid("could not reserve compiled clips"))?;
+            let mut track_has_streamed = false;
             for clip in track.clips() {
                 let asset_id = clip.asset();
                 let (asset, asset_offline, cached_source) = match cached_asset {
@@ -224,20 +232,81 @@ pub(super) fn compile_project_inner<'a>(
                         let asset = snapshot
                             .asset(asset_id)
                             .ok_or(Invalid("project asset missing"))?;
-                        let offline = snapshot.asset_offline(asset_id);
+                        let offline = any_offline_assets && snapshot.asset_offline(asset_id);
                         cached_asset = Some((asset_id, asset, offline, None));
                         (asset, offline, None)
                     }
                 };
+                if clip.audio_edit().is_none() {
+                    if asset_offline {
+                        continue;
+                    }
+                    let source = match cached_source {
+                        Some(source) => source,
+                        None => {
+                            let resolved = resolve_source(asset, project_rate)?;
+                            cached_asset = Some((asset_id, asset, false, Some(resolved)));
+                            resolved
+                        }
+                    };
+                    let compiled = match source {
+                        PreparedAudioSourceRef::Resident(audio) => {
+                            crate::Clip::direct_resident(audio.clone(), clip)?
+                        }
+                        PreparedAudioSourceRef::Streamed(stream)
+                        | PreparedAudioSourceRef::StreamedWithPitch(stream, _) => {
+                            track_has_streamed = true;
+                            crate::Clip::direct_streamed(Arc::clone(stream), clip)?
+                        }
+                    };
+                    if !compiled.matches_sample_rate(project_rate) {
+                        return Err(Invalid(
+                            "prepared audio sources must match the project rate",
+                        ));
+                    }
+                    if let Some(audio) = &compiled.audio
+                        && audio.frames._derived.is_some()
+                    {
+                        audio_clip_views
+                            .try_reserve(1)
+                            .map_err(|_| Invalid("audio waveform sidecar allocation failed"))?;
+                        audio_clip_views.push(crate::PreparedAudioClipView {
+                            clip: clip.id(),
+                            audio: audio.clone(),
+                            offset: compiled.source_offset as u64,
+                            length: compiled.end - compiled.start,
+                            sparse: compiled.metadata.as_deref().and_then(|m| m.sparse.clone()),
+                            neutral_musical_peaks: Vec::new(),
+                            event_source_peaks: None,
+                            event_source_repeat: None,
+                            event_source_occurrences: None,
+                            event_sources: None,
+                            repeat: crate::PreparedAudioRepeat::from_clip(&compiled),
+                        });
+                    }
+                    compiled_clips.push(compiled);
+                    continue;
+                }
                 // Offline media (missing at open) compiles to no playback: the clip
                 // stays in the project and renders silence with no callback work.
                 if asset_offline
-                    || clip
-                        .retained_audio_roots()
-                        .any(|root| snapshot.asset_offline(root.clip.asset()))
+                    || (any_offline_assets
+                        && clip.has_retained_audio_roots()
+                        && clip
+                            .retained_audio_roots()
+                            .any(|root| snapshot.asset_offline(root.clip.asset())))
                 {
                     continue;
                 }
+                let musical_peak_limit = *musical_peak_limit.get_or_insert_with(|| {
+                    let candidates = snapshot
+                        .tracks()
+                        .iter()
+                        .flat_map(|track| track.clips())
+                        .filter(|clip| musical_peak_candidate(clip))
+                        .count();
+                    (262_144 / candidates.max(1)).min(1_024)
+                });
                 let bakes_musical_fade = clip
                     .audio_edit()
                     .is_some_and(materializes_musical_outer_fade);
@@ -258,7 +327,7 @@ pub(super) fn compile_project_inner<'a>(
                             .asset(root.clip.asset())
                             .ok_or(Invalid("grouped audio source asset missing"))?;
                         let PreparedAudioSourceRef::Resident(audio) =
-                            resolve_source(asset, snapshot.sample_rate())?
+                            resolve_source(asset, project_rate)?
                         else {
                             return Err(Invalid(
                                 "grouped audio preparation requires resident sources; source changes were not committed",
@@ -274,7 +343,7 @@ pub(super) fn compile_project_inner<'a>(
                     let source = match cached_source {
                         Some(source) => source,
                         None => {
-                            let resolved = resolve_source(asset, snapshot.sample_rate())?;
+                            let resolved = resolve_source(asset, project_rate)?;
                             cached_asset = Some((asset_id, asset, false, Some(resolved)));
                             resolved
                         }
@@ -354,10 +423,16 @@ pub(super) fn compile_project_inner<'a>(
                     });
                 }
                 if let Some(compiled) = compiled {
+                    if !compiled.matches_sample_rate(project_rate) {
+                        return Err(Invalid(
+                            "prepared audio sources must match the project rate",
+                        ));
+                    }
+                    track_has_streamed |= compiled.is_streamed();
                     compiled_clips.push(compiled);
                 }
             }
-            compiled_clips
+            (compiled_clips, track_has_streamed)
         };
         let input_muted = solo.muted(track_index, track)?;
         let shared_source = track.source_id().filter(|source| {
@@ -526,6 +601,7 @@ pub(super) fn compile_project_inner<'a>(
         tracks.push(
             Track::with_audio_instrument_and_effects(
                 clips,
+                has_streamed_clips,
                 track.gain(),
                 muted,
                 track.balance(),

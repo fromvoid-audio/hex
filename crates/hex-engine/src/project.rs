@@ -108,23 +108,12 @@ impl Project {
             return Err(Invalid("sample rate must be positive"));
         }
         let master_gain = PreparedMasterGain::new(master_gain)?;
-        let has_streamed_sources = tracks.iter().any(|track| {
-            track.clips.iter().any(|clip| {
-                clip.metadata
-                    .as_deref()
-                    .is_some_and(|metadata| metadata.streamed.is_some())
-            })
-        });
-        if tracks.iter().flat_map(|t| &t.clips).any(|clip| {
-            clip.audio
-                .as_ref()
-                .is_some_and(|audio| audio.sample_rate != sample_rate)
-                || clip
-                    .metadata
-                    .as_deref()
-                    .and_then(|metadata| metadata.streamed.as_deref())
-                    .is_some_and(|source| source.project_rate() != sample_rate)
-        }) {
+        let has_streamed_sources = tracks.iter().any(|track| track.has_streamed_clips);
+        if tracks
+            .iter()
+            .flat_map(|t| &t.clips)
+            .any(|clip| !clip.matches_sample_rate(sample_rate))
+        {
             return Err(Invalid(
                 "prepared audio sources must match the project rate",
             ));
@@ -133,10 +122,7 @@ impl Project {
             project_track_ids: project_output::ProjectTrackIds::prepare(&tracks),
             audio_clip_views: Vec::new(),
             source_effects: Vec::new(),
-            audible_end_frame: tracks
-                .iter()
-                .flat_map(|track| track.clips.iter().map(|clip| clip.end))
-                .max(),
+            audible_end_frame: tracks.iter().filter_map(Track::max_clip_end).max(),
             sample_rate,
             tracks,
             return_buses: Vec::new(),
@@ -165,26 +151,51 @@ impl Project {
         master_gain: f32,
         shared_contexts: Arc<shared_analytic::SharedAnalyticContextTable>,
     ) -> Result<Self, Invalid> {
-        let mut project = Self::with_master_gain(sample_rate, tracks, loop_region, master_gain)?;
-        project.return_buses = return_buses;
-        project.shared_contexts = owned_shared::OwnedShared::untracked(shared_contexts);
-        project.audible_end_frame = project
-            .tracks
+        if sample_rate == 0 {
+            return Err(Invalid("sample rate must be positive"));
+        }
+        let master_gain = PreparedMasterGain::new(master_gain)?;
+        let has_streamed_sources = tracks.iter().any(|track| track.has_streamed_clips);
+        let audible_end_frame = tracks
             .iter()
-            .flat_map(|track| {
-                track
-                    .clips
-                    .iter()
-                    .map(|clip| clip.end)
-                    .chain(track.instrument.iter().flat_map(|instrument| {
-                        instrument
-                            .timeline_end
-                            .into_iter()
-                            .chain(instrument.spans.iter().map(|span| span.end))
-                    }))
+            .filter_map(|track| {
+                let clip_end = track.max_clip_end();
+                let inst_end = track.instrument.as_ref().and_then(|instrument| {
+                    instrument
+                        .timeline_end
+                        .into_iter()
+                        .chain(instrument.spans.iter().map(|span| span.end))
+                        .max()
+                });
+                match (clip_end, inst_end) {
+                    (Some(a), Some(b)) => Some(a.max(b)),
+                    (Some(a), None) => Some(a),
+                    (None, Some(b)) => Some(b),
+                    (None, None) => None,
+                }
             })
             .max();
-        Ok(project)
+        Ok(Self {
+            project_track_ids: project_output::ProjectTrackIds::prepare(&tracks),
+            audio_clip_views: Vec::new(),
+            source_effects: Vec::new(),
+            audible_end_frame,
+            sample_rate,
+            tracks,
+            return_buses,
+            return_feed_plan: return_feed_plan::ReturnFeedPlan::default(),
+            signal_graph: None,
+            tempo_map: None,
+            tempo_max_micro_bpm: 0,
+            midi_routing: Vec::new(),
+            loop_region,
+            master_gain,
+            main_device_chain: Arc::from([]),
+            main_output_latency_frames: 0,
+            has_streamed_sources,
+            requires_scalar_automation: false,
+            shared_contexts: owned_shared::OwnedShared::untracked(shared_contexts),
+        })
     }
 
     pub(crate) fn shared_contexts(&self) -> &Arc<shared_analytic::SharedAnalyticContextTable> {
