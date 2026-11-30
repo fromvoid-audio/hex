@@ -15,6 +15,12 @@ pub(crate) const MAX_SHARED_CONTEXT_BYTES_PER_REVISION: usize = 2 * 1024 * 1024;
 pub(crate) const MAX_RETAINED_SHARED_CONTEXTS: usize = 16_384;
 pub(crate) const MAX_RETAINED_SHARED_CONTEXT_BYTES: usize = 2 * 1024 * 1024;
 
+/// Control-only map of instruments already prepared during a single revision
+/// pass so shared-context, Arrangement, and Session stages never re-prepare
+/// or re-scan the same instrument. Never enters callback ownership.
+pub(crate) type PrePreparedInstruments =
+    std::collections::BTreeMap<DeviceId, Arc<dyn hex_lattice::PreparedNativeInstrument>>;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ContextLeaseSource {
     Revision(u16),
@@ -341,6 +347,17 @@ impl SharedAnalyticContextTable {
         previous: Option<&Self>,
         samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
     ) -> Result<Arc<Self>, Invalid> {
+        Self::prepare_scoped_with_instruments(project, registry, previous, samplers)
+            .map(|(table, _)| table)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn prepare_scoped_with_instruments(
+        project: &Project,
+        registry: &NativeInstrumentRegistry<'_>,
+        previous: Option<&Self>,
+        samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
+    ) -> Result<(Arc<Self>, PrePreparedInstruments), Invalid> {
         let tuning = project.tuning().table().map_err(|e| Invalid(e.0))?;
         let tuning_identity = if tuning.is_neutral() {
             TuningIdentity::default()
@@ -362,6 +379,7 @@ impl SharedAnalyticContextTable {
         mutable_continuations
             .try_reserve_exact(project.tracks().len())
             .map_err(|_| Invalid("could not reserve instrument continuation identities"))?;
+        let mut prepared_instruments = PrePreparedInstruments::new();
 
         for track in project
             .tracks()
@@ -374,18 +392,21 @@ impl SharedAnalyticContextTable {
             if crate::compile::is_vst3_instrument(device) {
                 continue;
             }
-            let prepared = crate::native_device_resources::prepare_instrument(
-                registry,
-                device.id(),
-                device.state(),
-                &hex_lattice::DevicePreparationContext {
-                    sample_rate: project.sample_rate(),
-                    tuning: &tuning,
-                    resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
-                },
-                samplers,
-            )
-            .map_err(|_| Invalid("track instrument state is unsupported"))?;
+            let prepared: Arc<dyn hex_lattice::PreparedNativeInstrument> = Arc::from(
+                crate::native_device_resources::prepare_instrument(
+                    registry,
+                    device.id(),
+                    device.state(),
+                    &hex_lattice::DevicePreparationContext {
+                        sample_rate: project.sample_rate(),
+                        tuning: &tuning,
+                        resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                    },
+                    samplers,
+                )
+                .map_err(|_| Invalid("track instrument state is unsupported"))?,
+            );
+            prepared_instruments.insert(device.id(), Arc::clone(&prepared));
             if prepared.prefers_mutable_continuation()
                 || !device.automation().is_empty()
                 || !device.modulation().is_empty()
@@ -493,15 +514,18 @@ impl SharedAnalyticContextTable {
             ));
         }
         ids.sort_unstable_by_key(|(id, _)| *id);
-        Ok(Arc::new(Self {
-            tuning,
-            tuning_identity,
-            owners,
-            ids,
-            payload_bytes,
-            mutable_continuations,
-            receivers,
-        }))
+        Ok((
+            Arc::new(Self {
+                tuning,
+                tuning_identity,
+                owners,
+                ids,
+                payload_bytes,
+                mutable_continuations,
+                receivers,
+            }),
+            prepared_instruments,
+        ))
     }
 
     pub(crate) fn tuning(&self) -> &hex_lattice::TuningTable {

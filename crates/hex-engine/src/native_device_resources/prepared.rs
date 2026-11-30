@@ -410,8 +410,9 @@ impl PreparedDeviceResources {
             })
     }
     /// Quote aggregate PCM-frame visits for the actual bounded compiler factory sites. This is
-    /// work, not source extent/storage: enabled instruments currently prepare three times and
-    /// bypassed instruments twice, with two source scans per call. No PCM scan occurs here.
+    /// work, not source extent/storage: each configured instrument (enabled or bypassed) prepares
+    /// once per revision and shares that immutable preparation across shared-context, Arrangement,
+    /// and Session stages, with two source scans per call. No PCM scan occurs here.
     pub fn compiler_scan_work_on_control(
         &self,
         project: &Project,
@@ -421,16 +422,15 @@ impl PreparedDeviceResources {
         self.configurations
             .iter()
             .try_fold(0u64, |frames, configuration| {
-                let device = project
+                let _device = project
                     .track(configuration.track)
                     .and_then(|track| track.instrument())
                     .ok_or(ResourcePreparationError::InvalidScope)?;
-                let calls = if device.bypassed() { 2 } else { 3 };
                 frames
                     .checked_add(
                         configuration
                             .scan_frames()?
-                            .checked_mul(2 * calls)
+                            .checked_mul(2)
                             .ok_or(AudioStorageError::Overflow)?,
                     )
                     .ok_or(AudioStorageError::Overflow.into())

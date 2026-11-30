@@ -16,12 +16,27 @@ pub(crate) struct PreparedSourceInstrument {
     pub(super) runtime_latency: Option<u32>,
 }
 
+/// Control-only map of prepared source instruments indexed by device ID for one
+/// compilation pass. Never enters callback ownership.
+pub(crate) type PreparedSourceInstruments = BTreeMap<DeviceId, PreparedSourceInstrument>;
+
+#[cfg(test)]
 pub(crate) fn prepare_source_instruments(
     project: &hex_project::Project,
     registry: &hex_lattice::NativeInstrumentRegistry<'_>,
     contexts: &crate::shared_analytic::SharedAnalyticContextTable,
     samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
-) -> Result<BTreeMap<DeviceId, PreparedSourceInstrument>, Invalid> {
+) -> Result<PreparedSourceInstruments, Invalid> {
+    prepare_source_instruments_with_cache(project, registry, contexts, samplers, None)
+}
+
+pub(crate) fn prepare_source_instruments_with_cache(
+    project: &hex_project::Project,
+    registry: &hex_lattice::NativeInstrumentRegistry<'_>,
+    contexts: &crate::shared_analytic::SharedAnalyticContextTable,
+    samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
+    mut preprepared: Option<&mut crate::shared_analytic::PrePreparedInstruments>,
+) -> Result<PreparedSourceInstruments, Invalid> {
     let mut instruments = BTreeMap::new();
     for track in project.tracks() {
         let Some(device) = track.instrument() else {
@@ -45,8 +60,12 @@ pub(crate) fn prepare_source_instruments(
                 .map_err(|_| Invalid("disconnected native source state is invalid"))?;
             continue;
         }
-        let config: Arc<dyn hex_lattice::PreparedNativeInstrument> =
-            Arc::from(crate::native_device_resources::prepare_instrument(
+        let config: Arc<dyn hex_lattice::PreparedNativeInstrument> = match preprepared
+            .as_deref_mut()
+            .and_then(|cache| cache.remove(&device.id()))
+        {
+            Some(existing) => existing,
+            None => Arc::from(crate::native_device_resources::prepare_instrument(
                 registry,
                 device.id(),
                 device.state(),
@@ -56,7 +75,8 @@ pub(crate) fn prepare_source_instruments(
                     resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
                 },
                 samplers,
-            )?);
+            )?),
+        };
         let enabled = !device.bypassed();
         let latency = if enabled {
             config.algorithmic_latency_frames()

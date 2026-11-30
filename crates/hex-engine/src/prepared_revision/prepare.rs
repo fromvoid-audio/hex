@@ -568,8 +568,8 @@ impl PreparedRevision {
         transforms.compile_transaction(|| {
             crate::gain_envelope::validate_project(project)?;
             crate::return_feed_plan::ReturnFeedPlan::validate_admission(project)?;
-            let shared_contexts =
-                crate::shared_analytic::SharedAnalyticContextTable::prepare_scoped(
+            let (shared_contexts, mut preprepared_instruments) =
+                crate::shared_analytic::SharedAnalyticContextTable::prepare_scoped_with_instruments(
                     project,
                     instruments,
                     previous_session.map(|previous| previous.shared_contexts().as_ref()),
@@ -582,25 +582,29 @@ impl PreparedRevision {
                     "shared instrument context revision budget exceeded",
                 ));
             }
-            let (mut arrangement, midi_preview) = crate::compile::project_with_source_bank(
-                project,
-                sources,
-                Some(Arc::clone(&sine_table)),
-                effects,
-                instruments,
-                Some(Arc::clone(&shared_contexts)),
-                Some(transforms),
-                samplers,
-                native_input,
-                external_inputs,
-            )?;
-            let session = PreparedSessionInventory::prepare_with_source_bank(
+            let (mut arrangement, midi_preview, source_instruments) =
+                crate::compile::project_with_source_bank_and_instruments(
+                    project,
+                    sources,
+                    Some(Arc::clone(&sine_table)),
+                    effects,
+                    instruments,
+                    Arc::clone(&shared_contexts),
+                    &mut preprepared_instruments,
+                    true,
+                    Some(transforms),
+                    samplers,
+                    native_input,
+                    external_inputs,
+                )?;
+            let session = PreparedSessionInventory::prepare_with_source_bank_and_instruments(
                 project,
                 sources,
                 sine_table,
                 previous_session,
                 instruments,
                 shared_contexts,
+                source_instruments,
                 samplers,
                 native_input,
             )?;
