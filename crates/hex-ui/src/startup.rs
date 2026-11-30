@@ -103,11 +103,9 @@ mod tests {
 
     #[gpui::test]
     fn failed_startup_is_logged_alerted_and_quits_after_dismissal(cx: &mut gpui::TestAppContext) {
-        let directory = std::env::temp_dir().join(format!(
-            "hex-ui-startup-failure-test-{}",
-            std::process::id()
-        ));
-        let mut log = hex_diagnostics::SessionLog::start(directory.clone()).expect("test log");
+        let directory = crate::test_temp::TestTempDir::uncreated("hex-ui-startup-failure-test");
+        let mut log =
+            hex_diagnostics::SessionLog::start(directory.path().to_path_buf()).expect("test log");
         let quit = Rc::new(Cell::new(false));
         cx.update(|cx| {
             crate::install_session_log(cx, Ok(log.handle()));
@@ -126,7 +124,6 @@ mod tests {
         let contents = std::fs::read_to_string(log.path()).expect("read log");
         assert!(contents.contains("startup failed"));
         assert!(contents.contains("embedded icon"));
-        std::fs::remove_dir_all(directory).expect("remove fixture");
     }
 
     #[gpui::test]

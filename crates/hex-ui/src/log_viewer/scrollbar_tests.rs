@@ -8,8 +8,7 @@ fn native_scrollbar_tracks_wheel_outside_release_escape_and_preserves_selection_
     cx: &mut gpui::TestAppContext,
 ) {
     use gpui::{Modifiers, ScrollDelta, ScrollWheelEvent};
-    let dir = std::env::temp_dir().join(format!("hex-log-scroll-input-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_temp::TestTempDir::new("hex-log-scroll-input");
     let path = dir.join("session-600-1.log");
     let mut content = "session_started log_schema=3 segment=0\n".to_owned();
     for sequence in 1..=400 {
@@ -132,14 +131,13 @@ fn native_scrollbar_tracks_wheel_outside_release_escape_and_preserves_selection_
         assert_eq!(view.scrollbar.geometry.get().unwrap().maximum, 0.0);
     });
     visual.simulate_mouse_up(top, MouseButton::Left, Modifiers::default());
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[cfg(feature = "ui-test-support")]
 #[gpui::test]
 fn page_refresh_resize_and_deactivation_retire_old_scroll_captures(cx: &mut gpui::TestAppContext) {
     use gpui::Modifiers;
-    let (dir, path) = super::super::tests::paged_fixture("scroll-pages");
+    let (_dir, path) = super::super::tests::paged_fixture("scroll-pages");
     let handle = cx.add_window(|_, cx| Viewer::new(path.clone(), cx));
     cx.run_until_parked();
     let viewer = handle.root(cx).unwrap();
@@ -211,5 +209,4 @@ fn page_refresh_resize_and_deactivation_retire_old_scroll_captures(cx: &mut gpui
         assert!(view.rows.is_empty());
         assert!(view.scrollbar.geometry.get().is_none());
     });
-    std::fs::remove_dir_all(dir).unwrap();
 }

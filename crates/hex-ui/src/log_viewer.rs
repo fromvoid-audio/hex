@@ -818,9 +818,7 @@ mod tests {
     #[cfg(feature = "ui-test-support")]
     #[gpui::test]
     fn long_log_rows_stay_within_their_visual_bounds(cx: &mut gpui::TestAppContext) {
-        let dir =
-            std::env::temp_dir().join(format!("hex-viewer-row-geometry-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_temp::TestTempDir::new("hex-viewer-row-geometry");
         let path = dir.join("session-300-1.log");
         let long = format!(
             "event level=info category=ui unix_nanos=1 elapsed_nanos=1 sequence=1 truncated=false message=\"{}\"",
@@ -870,27 +868,23 @@ mod tests {
                 "copy preserves the complete record"
             );
         });
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn sessions_are_ordered_and_archives_are_not_listed_as_sessions() {
-        let dir = std::env::temp_dir().join(format!("hex-viewer-sessions-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_temp::TestTempDir::new("hex-viewer-sessions");
         let older = dir.join("session-100-7.log");
         let active = dir.join("session-200-8.log");
         std::fs::write(&older, "").unwrap();
         std::fs::write(&active, "").unwrap();
         std::fs::write(dir.join("session-100-7.1.log"), "").unwrap();
         assert_eq!(list_sessions(&active).unwrap(), vec![older, active]);
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(feature = "ui-test-support")]
     #[gpui::test]
     fn rapid_filter_changes_install_only_the_latest_result(cx: &mut gpui::TestAppContext) {
-        let dir = std::env::temp_dir().join(format!("hex-viewer-filter-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_temp::TestTempDir::new("hex-viewer-filter");
         let path = dir.join("session-100-1.log");
         std::fs::write(&path, concat!(
             "session_started log_schema=3 segment=0\n",
@@ -924,13 +918,11 @@ mod tests {
             assert_eq!(selected, ["ui"]);
             assert!(!view.filtering);
         });
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(feature = "ui-test-support")]
-    pub(super) fn paged_fixture(name: &str) -> (PathBuf, PathBuf) {
-        let dir = std::env::temp_dir().join(format!("hex-viewer-{name}-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+    pub(super) fn paged_fixture(name: &str) -> (crate::test_temp::TestTempDir, PathBuf) {
+        let dir = crate::test_temp::TestTempDir::new(&format!("hex-viewer-{name}"));
         let path = dir.join("session-200-1.log");
         let mut content =
             "session_started log_schema=3 segment=0 build=fixture\noldest\n".to_owned();
@@ -942,7 +934,7 @@ mod tests {
     #[cfg(feature = "ui-test-support")]
     #[gpui::test]
     fn viewer_navigates_older_and_newer_pages(cx: &mut gpui::TestAppContext) {
-        let (dir, path) = paged_fixture("pages");
+        let (_dir, path) = paged_fixture("pages");
         let handle = cx.add_window(|_, cx| Viewer::new(path.clone(), cx));
         cx.run_until_parked();
         let viewer = handle.root(cx).unwrap();
@@ -969,14 +961,12 @@ mod tests {
             assert_eq!(view.page, 0);
             assert!(view.has_older);
         });
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[cfg(feature = "ui-test-support")]
     #[gpui::test]
     fn severity_badges_keep_rows_readable_and_copy_original_records(cx: &mut gpui::TestAppContext) {
-        let dir = std::env::temp_dir().join(format!("hex-viewer-levels-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_temp::TestTempDir::new("hex-viewer-levels");
         let path = dir.join("session-400-1.log");
         let mut content = "session_started log_schema=3 segment=0 build=fixture\n".to_owned();
         for (index, level) in ["error", "warn", "info", "debug", "trace", "future"]
@@ -1027,7 +1017,6 @@ mod tests {
                 });
             }
         }
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }
 

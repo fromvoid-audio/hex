@@ -1,15 +1,10 @@
 #![cfg(feature = "ui-test-support")]
+mod common;
 use gpui::TestAppContext;
 
 #[gpui::test]
 fn delivered_receipt_pressure_retains_the_take_until_discard(cx: &mut TestAppContext) {
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let root =
-        std::env::temp_dir().join(format!("hex-midi-pressure-{}-{stamp}", std::process::id()));
-    std::fs::create_dir(&root).unwrap();
+    let root = common::TestTempDir::new("hex-midi-pressure");
     let reservation = hex_session::SourcePlanReservation {
         reader: hex_media::VerifiedWavReaderLimits::new(
             hex_media::WavReaderLimits::new(64 * 1024 * 1024, 8_000_000, 32, 4096),
@@ -36,11 +31,10 @@ fn delivered_receipt_pressure_retains_the_take_until_discard(cx: &mut TestAppCon
         .unwrap();
     hex_ui::exercise_midi_receipt_pressure(
         cx,
-        root.clone(),
+        root.path().to_path_buf(),
         reservation,
         output,
         |frames, host| backend.render_direct(frames, host),
     );
     backend.close();
-    std::fs::remove_dir_all(root).unwrap();
 }
