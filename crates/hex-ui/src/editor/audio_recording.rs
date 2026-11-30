@@ -183,6 +183,24 @@ impl Recorder {
         self.armed_track == Some((generation, track))
     }
 
+    pub(super) fn armed_track_for(&self, generation: u64) -> Option<hex_project::TrackId> {
+        self.armed_track
+            .filter(|(owner, _)| *owner == generation)
+            .map(|(_, track)| track)
+    }
+
+    pub(super) fn set_armed_track(&mut self, armed: Option<(u64, hex_project::TrackId)>) {
+        self.armed_track = armed;
+    }
+
+    pub(super) fn mark_paused_input_target_changed(&mut self) {
+        self.paused_input.user_changed_target();
+    }
+
+    pub(super) fn waiting_for_monitor_retirement(&self) -> bool {
+        self.retiring_monitor_output.is_some() && !self.paused_input.pending()
+    }
+
     pub(super) fn reconcile_audio_arm(&mut self, project: &hex_project::Project, replaced: bool) {
         if replaced
             || self
@@ -281,41 +299,9 @@ fn open_selected_take(
 }
 
 impl EditorView {
+    #[cfg(all(test, feature = "ui-test-support"))]
     pub(super) fn toggle_audio_arm(&mut self, track: hex_project::TrackId, generation: u64) {
-        if generation != self.project_generation {
-            return;
-        }
-        if self.audio_recorder.blocks_edits() {
-            self.error = Some("finish the audio recording before changing its armed track".into());
-            return;
-        }
-        if self.audio_pub.document_audio_mode != hex_session::DocumentAudioMode::Resident
-            || self
-                .state
-                .as_ref()
-                .and_then(|state| state.project.track(track))
-                .is_none_or(|track| track.is_group())
-        {
-            self.error =
-                Some("audio recording requires an ordinary resident arrangement track".into());
-            return;
-        }
-        self.audio_recorder.armed_track = if self
-            .audio_recorder
-            .is_audio_armed(self.project_generation, track)
-        {
-            None
-        } else {
-            Some((self.project_generation, track))
-        };
-        self.audio_recorder.paused_input.user_changed_target();
-        self.status = if self.audio_recorder.armed_track.is_some() {
-            "track armed for audio recording"
-        } else {
-            "track disarmed for audio recording"
-        }
-        .into();
-        self.wake_poll();
+        self.toggle_track_arm(track, generation, false);
     }
 
     pub(super) fn open_audio_input_menu(
@@ -1821,9 +1807,10 @@ mod tests {
         editor.update(&mut visual, |view, _| {
             view.mode = EditorMode::Arrangement;
             view.selected_track = Some(track);
+            view.toggle_track_arm(track, view.project_generation, false);
         });
         visual.run_until_parked();
-        let button = visual.debug_bounds("audio-record-toggle").unwrap().center();
+        let button = visual.debug_bounds("record-toggle").unwrap().center();
         visual.simulate_mouse_down(button, MouseButton::Left, Modifiers::default());
         visual.simulate_mouse_up(button, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();

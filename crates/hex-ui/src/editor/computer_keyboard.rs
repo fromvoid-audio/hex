@@ -116,7 +116,8 @@ impl super::EditorView {
                 self.computer_keyboard
                     .target
                     .is_some_and(|(generation, revision, track)| {
-                        let track_matches = self.selected_track == Some(track)
+                        let live_target = self.live_midi_target_track(&state.project);
+                        let track_matches = live_target == Some(track)
                             || (self.midi_editor.audition.enabled
                                 && self.audio_detail.clip_view_open
                                 && self.detail_midi_clip_owner_track() == Some(track)
@@ -149,7 +150,7 @@ impl super::EditorView {
 
     fn tick_computer_keyboard_with_policy(&mut self, worker_owned: bool) -> bool {
         let target = self.state.as_ref().and_then(|state| {
-            self.selected_track
+            self.live_midi_target_track(&state.project)
                 .map(|track| (self.project_generation, state.revision, track))
         });
         if target != self.computer_keyboard.target {

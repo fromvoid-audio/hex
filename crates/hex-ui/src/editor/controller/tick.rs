@@ -132,6 +132,7 @@ impl EditorView {
         visible_change |= self.tick_gain_recording();
         visible_change |= self.tick_native_automation_recording();
         visible_change |= self.tick_automation_take_recovery();
+        visible_change |= self.tick_record_mode();
         visible_change |= self.tick_midi_recording();
         visible_change |= self.tick_audio_recording();
         visible_change |= self.tick_sampler_parameter();

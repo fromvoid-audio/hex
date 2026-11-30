@@ -9,9 +9,7 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
         let generation = self.project_generation;
-        let armed = self
-            .audio_recorder
-            .is_audio_armed(self.project_generation, track);
+        let armed = self.is_track_armed(track);
         let (background, text) = if armed {
             (
                 theme::color(theme::PaletteRole::Recording),
@@ -23,11 +21,11 @@ impl EditorView {
         toggle_button_with_style(
             "○",
             if !eligible {
-                "audio recording unavailable on this track"
+                "recording unavailable on this track"
             } else if armed {
-                "disarm track for audio recording"
+                "disarm track for recording · cmd+click to arm multiple"
             } else {
-                "arm track for audio recording"
+                "arm track for recording · cmd+click to arm multiple"
             },
             ("track-audio-arm", track.value()),
             theme::action_style().with_state_colors(background, text),
@@ -42,10 +40,10 @@ impl EditorView {
         .when(!eligible, |button| {
             button.opacity(0.45).cursor(gpui::CursorStyle::Arrow)
         })
-        .on_click(cx.listener(move |view, _, _, cx| {
+        .on_click(cx.listener(move |view, event: &gpui::ClickEvent, _, cx| {
             if eligible {
                 cx.stop_propagation();
-                view.toggle_audio_arm(track, generation);
+                view.toggle_track_arm(track, generation, event.modifiers().platform);
                 cx.notify();
             }
         }))

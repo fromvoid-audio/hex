@@ -221,6 +221,7 @@ mod project_rate_settings;
 mod project_recovery;
 mod project_spectrum;
 mod recent_projects;
+mod record_mode;
 mod recovery;
 mod recovery_state;
 #[cfg(all(test, feature = "ui-test-support"))]
@@ -919,6 +920,7 @@ pub(super) struct EditorView {
     poll_cadence: poll_cadence::PollCadence,
     pending_requests: VecDeque<Request>,
     audio_recorder: audio_recording::Recorder,
+    record_mode: record_mode::RecordMode,
     worker_requests_pending: usize,
     viewport: Option<Viewport>,
     arranger_navigation: arranger_navigation::Extent,
@@ -1682,6 +1684,7 @@ impl EditorView {
             poll_cadence,
             pending_requests: VecDeque::new(),
             audio_recorder: Default::default(),
+            record_mode: Default::default(),
             worker_requests_pending: 0,
             viewport: None,
             arranger_navigation: arranger_navigation::Extent::default(),
