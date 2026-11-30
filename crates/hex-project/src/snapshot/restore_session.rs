@@ -1,0 +1,219 @@
+//! Restore and validate Session grid scenes, follow actions, and cells.
+
+use super::restore::RestoreCtx;
+use super::*;
+use crate::edit::name_valid;
+use crate::{AssetId, ClipId, Invalid, MAX_CLIPS, MidiNote, NoteId, Track, TrackId};
+use std::collections::BTreeSet;
+
+pub(super) fn restore_session(
+    session: SessionSnapshot,
+    scene_follow_actions: Vec<crate::SceneFollowActionSnapshot>,
+    tracks: &[Track],
+    ctx: &mut RestoreCtx<'_>,
+) -> Result<crate::SessionGrid, Invalid> {
+    let ids = &mut *ctx.ids;
+    let max_id = &mut *ctx.max_id;
+    let total_clips = &mut *ctx.total_clips;
+    let total_notes = &mut *ctx.total_notes;
+    let assets = ctx.assets;
+    let project = ctx.project;
+
+    let mut scenes = Vec::with_capacity(session.scenes.len());
+    let mut scene_ids = BTreeSet::new();
+    for scene in session.scenes {
+        insert_id(scene.id, ids, max_id)?;
+        name_valid(&scene.name)?;
+        scene_ids.insert(scene.id);
+        scenes.push(crate::Scene {
+            id: crate::SceneId(scene.id),
+            name: scene.name,
+            follow_action: crate::SceneFollowAction::None,
+        });
+    }
+    if scene_follow_actions.len() > crate::MAX_SCENES {
+        return Err(Invalid("scene follow action count exceeds limit"));
+    }
+    if scene_follow_actions
+        .windows(2)
+        .any(|pair| pair[0].scene >= pair[1].scene)
+    {
+        return Err(Invalid(
+            "scene follow actions must have unique ascending scene ids",
+        ));
+    }
+    for entry in scene_follow_actions {
+        let action = crate::SceneFollowAction::NextScene {
+            after_bars: entry.after_bars,
+        };
+        action.validate()?;
+        let Some(scene) = scenes.iter_mut().find(|s| s.id.value() == entry.scene) else {
+            return Err(Invalid("scene follow action references unknown scene"));
+        };
+        scene.follow_action = action;
+    }
+    for section in &project.arrangement_sections {
+        if let Some(scene_id) = section.linked_scene
+            && !scene_ids.contains(&scene_id.value())
+        {
+            return Err(Invalid("arrangement section references missing scene"));
+        }
+    }
+    let mut cell_keys = BTreeSet::new();
+    let mut cells = Vec::with_capacity(session.cells.len());
+    for cell in session.cells {
+        if !cell_keys.insert((cell.track, cell.scene)) {
+            return Err(Invalid("session cell keys must be unique"));
+        }
+        if !tracks.iter().any(|track| track.id.value() == cell.track) {
+            return Err(Invalid("session cell track is missing"));
+        }
+        if !scene_ids.contains(&cell.scene) {
+            return Err(Invalid("session cell scene is missing"));
+        }
+        let content = match cell.content {
+            SessionCellContentSnapshot::Stop => crate::SessionCellContent::Stop,
+            SessionCellContentSnapshot::Midi(clip) => {
+                if clip.playback_offset_raw == u64::MAX {
+                    return Err(Invalid("session midi playback window exhausted"));
+                }
+                if !tracks.iter().any(|track| track.id.value() == cell.track) {
+                    return Err(Invalid("session cell track is missing"));
+                }
+                insert_id(clip.id, ids, max_id)?;
+                name_valid(&clip.name)?;
+                *total_clips = (*total_clips)
+                    .checked_add(1)
+                    .ok_or(Invalid("clip count overflow"))?;
+                if *total_clips > MAX_CLIPS {
+                    return Err(Invalid("clip limit reached"));
+                }
+                let source_length = crate::BeatTime::from_raw(clip.source.source_length_raw);
+                let source_start = crate::BeatTime::from_raw(clip.source.source_start_raw);
+                let loop_start = crate::BeatTime::from_raw(clip.source.loop_start_raw);
+                let loop_end = crate::BeatTime::from_raw(clip.source.loop_end_raw);
+                crate::midi::validate_source_boundary(
+                    source_length,
+                    source_start,
+                    loop_start,
+                    loop_end,
+                    clip.source.looping,
+                    clip.source.one_shot_boundary,
+                )?;
+                let alias_content = project.aliases.midi_content(ClipId(clip.id))?;
+                if let Some(content) = &alias_content
+                    && (!clip.source.notes.is_empty() || content.source_length != source_length)
+                {
+                    return Err(Invalid(
+                        "alias midi member contains inline notes or wrong extent",
+                    ));
+                }
+                *total_notes = (*total_notes)
+                    .checked_add(clip.source.notes.len())
+                    .ok_or(Invalid("note count overflow"))?;
+                if *total_notes > crate::MAX_NOTES {
+                    return Err(Invalid("note limit reached"));
+                }
+                let mut notes = Vec::with_capacity(clip.source.notes.len());
+                for note in clip.source.notes {
+                    insert_id(note.id, ids, max_id)?;
+                    let start = crate::BeatTime::from_raw(note.start_raw);
+                    let duration = crate::BeatTime::from_raw(note.duration_raw);
+                    crate::midi::validate_note(
+                        start,
+                        duration,
+                        source_length,
+                        note.pitch,
+                        note.channel,
+                        note.velocity,
+                    )?;
+                    note.expression.validate()?;
+                    crate::midi::validate_note_expression_points(
+                        &note.expression_points,
+                        duration,
+                    )?;
+                    notes.push(MidiNote {
+                        id: NoteId(note.id),
+                        active: note.active,
+                        start,
+                        duration,
+                        pitch: note.pitch,
+                        channel: note.channel,
+                        velocity: note.velocity,
+                        expression: note.expression,
+                        expression_points: note.expression_points,
+                    });
+                }
+                crate::midi_note_overwrite::validate_occupancy(&notes)?;
+                crate::midi::validate_expression_lanes(
+                    &clip.source.expression_lanes,
+                    source_length,
+                )?;
+                clip.volume.validate_source_length(source_length)?;
+                crate::SessionCellContent::Midi(crate::SessionMidiClip {
+                    active: clip.active,
+                    playback_offset: crate::BeatTime::from_raw(clip.playback_offset_raw),
+                    volume: clip.volume,
+                    flavor: clip.flavor,
+                    id: ClipId(clip.id),
+                    name: clip.name,
+                    source: std::sync::Arc::new(crate::MidiSource {
+                        content: alias_content.unwrap_or_else(|| {
+                            std::sync::Arc::new(crate::MidiContent {
+                                source_length,
+                                notes,
+                                expression_lanes: clip.source.expression_lanes,
+                            })
+                        }),
+                        one_shot_boundary: clip.source.one_shot_boundary,
+                        source_start,
+                        loop_start,
+                        loop_end,
+                        looping: clip.source.looping,
+                    }),
+                })
+            }
+            SessionCellContentSnapshot::Audio(clip) => {
+                if !tracks.iter().any(|track| track.id.value() == cell.track) {
+                    return Err(Invalid("session cell track is missing"));
+                }
+                let media = assets
+                    .get(&AssetId(clip.asset))
+                    .ok_or(Invalid("session audio media reference is missing"))?;
+                if clip.source_start >= clip.source_end || clip.source_end > media.playback_frames()
+                {
+                    return Err(Invalid("session audio source interval is outside media"));
+                }
+                insert_id(clip.id, ids, max_id)?;
+                name_valid(&clip.name)?;
+                *total_clips = (*total_clips)
+                    .checked_add(1)
+                    .ok_or(Invalid("clip count overflow"))?;
+                if *total_clips > MAX_CLIPS {
+                    return Err(Invalid("clip limit reached"));
+                }
+                if let Some(range) = clip.loop_range {
+                    range.validate_source(clip.source_start, clip.source_end)?;
+                }
+                crate::SessionCellContent::Audio(crate::SessionAudioClip {
+                    active: clip.active,
+                    flavor: clip.flavor,
+                    id: ClipId(clip.id),
+                    name: clip.name,
+                    asset: AssetId(clip.asset),
+                    source_start: clip.source_start,
+                    source_end: clip.source_end,
+                    loop_range: clip.loop_range,
+                    gain: clip.gain,
+                })
+            }
+        };
+        cells.push(crate::SessionCell {
+            track: TrackId(cell.track),
+            scene: crate::SceneId(cell.scene),
+            content,
+        });
+    }
+
+    Ok(crate::SessionGrid { scenes, cells })
+}
