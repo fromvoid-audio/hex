@@ -19,6 +19,7 @@
 //! and uses integer taps to preserve a cycle without interpolation decay.
 use super::*;
 use super::{filter::BandPass, lfo::Lfo};
+mod settled;
 pub(super) const MAX_SECONDS: usize = 16;
 
 /// Minimum assumed host tempo (BPM) when sizing static sync delay ring tiers.
@@ -505,6 +506,36 @@ impl Runtime {
     pub(super) fn committed_frequency_and_feedback(&self) -> (f64, f64) {
         (self.primary.frequency, self.primary.feedback)
     }
+    #[cfg(test)]
+    pub(super) fn process_block_per_frame_oracle(
+        &mut self,
+        frames: &mut [StereoFrame],
+        bypassed: bool,
+    ) {
+        if !self.open {
+            self.begin_block();
+        }
+        if !frames.is_empty() && !self.releasing {
+            self.restore_controls();
+        }
+        let block = self.block_settings();
+        if frames.is_empty() {
+            return;
+        }
+        let rate = self.rate;
+        let max_time = self.max_delay_frames();
+        let targets = *self.speculative.controls.effective_ref();
+        let lfo_inc = lfo_increment(targets.lfo, rate, self.speculative.tempo);
+        let base_times = timing_times(
+            self.speculative.timing,
+            rate,
+            self.speculative.tempo,
+            max_time,
+        );
+        for frame in frames.iter_mut() {
+            self.process_frame_cached(frame, bypassed, block, lfo_inc, base_times);
+        }
+    }
     fn copy_interval(
         source: &[StereoFrame],
         destination: &mut [StereoFrame],
@@ -591,29 +622,56 @@ impl Runtime {
             Some(self.speculative.tempo)
         };
         if let Some(tempo) = constant_tempo {
-            if tempo > 0 {
-                self.speculative.tempo = tempo;
-            }
-            let rate = self.rate;
-            let max_time = self.max_delay_frames();
-            let targets = *self.speculative.controls.effective_ref();
-            let lfo_inc = lfo_increment(targets.lfo, rate, self.speculative.tempo);
-            let base_times = timing_times(
-                self.speculative.timing,
-                rate,
-                self.speculative.tempo,
-                max_time,
+            self.process_constant_block(frames, bypassed, block, tempo);
+            return;
+        }
+        for (offset, frame) in frames.iter_mut().enumerate() {
+            self.process_frame(
+                frame,
+                clock.and_then(|c| c.tempo_micro_bpm_at_offset(offset)),
+                bypassed,
+                block,
             );
-            let min_time = f64::from(rate) / 1000.0;
-            let clamped_times = [
-                base_times[0].clamp(min_time, max_time),
-                base_times[1].clamp(min_time, max_time),
-            ];
-            let s = &mut self.speculative;
+        }
+    }
+    fn process_constant_block(
+        &mut self,
+        frames: &mut [StereoFrame],
+        bypassed: bool,
+        block: BlockSettings,
+        tempo: u32,
+    ) {
+        if tempo > 0 {
+            self.speculative.tempo = tempo;
+        }
+        let rate = self.rate;
+        let max_time = self.max_delay_frames();
+        let targets = *self.speculative.controls.effective_ref();
+        let lfo_inc = lfo_increment(targets.lfo, rate, self.speculative.tempo);
+        let base_times = timing_times(
+            self.speculative.timing,
+            rate,
+            self.speculative.tempo,
+            max_time,
+        );
+        let min_time = f64::from(rate) / 1000.0;
+        let clamped_times = [
+            base_times[0].clamp(min_time, max_time),
+            base_times[1].clamp(min_time, max_time),
+        ];
+        let ring_len = self.scratch.len();
+        let s = &mut self.speculative;
+        if s.ramps_left == [0; 5] {
+            if block.immediate.feedback {
+                s.feedback = f64::from(targets.feedback);
+            }
+            if block.immediate.mix && s.mix != f64::from(targets.mix) {
+                s.mix = f64::from(targets.mix);
+                (s.dry_gain, s.wet_gain) = mix_gains(s.mix, targets.flags.equal_loudness);
+            }
             if !block.freeze
                 && s.nonzero == 0
                 && !s.stale_slots
-                && s.ramps_left == [0; 5]
                 && s.fade_left == 0
                 && s.filters[0].quiet()
                 && s.filters[1].quiet()
@@ -631,17 +689,17 @@ impl Runtime {
                 let frequency = s.frequency.clamp(20.0, 20000.0);
                 let hits_tick = s.filter_tick == 0 || (s.filter_tick as usize + frames.len()) > 16;
                 if hits_tick && (frequency != s.tuned_frequency || s.width != s.tuned_width) {
-                    for filter in &mut s.filters {
-                        filter.tune(frequency, s.width, rate);
-                    }
+                    let coeffs = BandPass::design(frequency, s.width, rate);
+                    s.filters[0].set_coefficients(coeffs);
+                    s.filters[1].set_coefficients(coeffs);
                     s.tuned_frequency = frequency;
                     s.tuned_width = s.width;
                 }
-                s.filter_tick = ((s.filter_tick as usize + frames.len()) % 16) as u32;
+                s.filter_tick = ((s.filter_tick as usize + frames.len()) & 15) as u32;
+                let clamped_inc = lfo_inc.clamp(0.0, 0.49);
                 for _ in 0..frames.len() {
-                    s.lfo.advance_only(lfo_inc);
+                    s.lfo.advance_only_clamped(clamped_inc);
                 }
-                let ring_len = self.scratch.len();
                 s.valid = s.valid.saturating_add(frames.len()).min(ring_len);
                 s.next = (s.next + frames.len()) % ring_len;
                 if self.dirty_len == 0 {
@@ -651,20 +709,53 @@ impl Runtime {
                 }
                 return;
             }
-            for frame in frames.iter_mut() {
-                self.process_frame_cached(frame, bypassed, block, lfo_inc, base_times);
+            if !block.freeze
+                && s.fade_left == 0
+                && s.valid == ring_len
+                && !s.stale_slots
+                && s.nonzero > 0
+                && min_time >= 2.0
+            {
+                if targets.lfo.delay == 0.0
+                    && targets.lfo.filter == 0.0
+                    && s.times == clamped_times
+                    && clamped_times[0] >= 2.0
+                    && clamped_times[1] >= 2.0
+                    && clamped_times[0] <= max_time
+                    && clamped_times[1] <= max_time
+                    && s.frequency.clamp(20.0, 20000.0) == s.tuned_frequency
+                    && s.width == s.tuned_width
+                {
+                    self.process_settled_unmodulated_block(
+                        frames,
+                        bypassed,
+                        block.hq,
+                        targets.flags.ping_pong,
+                        lfo_inc,
+                        clamped_times,
+                    );
+                    return;
+                }
+                if !bypassed
+                    && (targets.lfo.delay != 0.0 || targets.lfo.filter != 0.0)
+                    && targets.flags.smoothing == 0
+                    && s.times[0] >= 2.0
+                    && s.times[1] >= 2.0
+                    && s.times[0] <= max_time
+                    && s.times[1] <= max_time
+                {
+                    self.process_settled_modulated_block(
+                        frames, block, targets, lfo_inc, base_times, min_time, max_time,
+                    );
+                    return;
+                }
             }
-            return;
         }
-        for (offset, frame) in frames.iter_mut().enumerate() {
-            self.process_frame(
-                frame,
-                clock.and_then(|c| c.tempo_micro_bpm_at_offset(offset)),
-                bypassed,
-                block,
-            );
+        for frame in frames.iter_mut() {
+            self.process_frame_cached(frame, bypassed, block, lfo_inc, base_times);
         }
     }
+
     fn process_automation(
         &mut self,
         frames: &mut [StereoFrame],
@@ -732,22 +823,7 @@ impl Runtime {
                 }
             }
             if let Some(tempo) = constant_tempo {
-                if tempo > 0 {
-                    self.speculative.tempo = tempo;
-                }
-                let rate = self.rate;
-                let max_time = self.max_delay_frames();
-                let targets = *self.speculative.controls.effective_ref();
-                let lfo_inc = lfo_increment(targets.lfo, rate, self.speculative.tempo);
-                let base_times = timing_times(
-                    self.speculative.timing,
-                    rate,
-                    self.speculative.tempo,
-                    max_time,
-                );
-                for frame in frames.iter_mut() {
-                    self.process_frame_cached(frame, bypassed, block, lfo_inc, base_times);
-                }
+                self.process_constant_block(frames, bypassed, block, tempo);
                 return Ok(());
             }
             for (offset, frame) in frames.iter_mut().enumerate() {

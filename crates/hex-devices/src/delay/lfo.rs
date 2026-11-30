@@ -19,9 +19,14 @@ impl Default for Lfo {
     }
 }
 impl Lfo {
-    #[inline]
+    #[inline(always)]
     pub(super) fn advance_only(&mut self, increment: f64) {
-        self.phase += increment.clamp(0.0, 0.49);
+        self.advance_only_clamped(increment.clamp(0.0, 0.49));
+    }
+
+    #[inline(always)]
+    pub(super) fn advance_only_clamped(&mut self, inc: f64) {
+        self.phase += inc;
         if self.phase >= 1.0 {
             self.phase -= 1.0;
             self.previous = self.next;
@@ -32,19 +37,40 @@ impl Lfo {
         }
     }
 
-    pub(super) fn process(&mut self, wave: u32, morph: f64, increment: f64) -> f64 {
+    #[inline(always)]
+    pub(super) fn process_prepared(
+        &mut self,
+        wave: u32,
+        morph: f64,
+        skew: f64,
+        one_minus_skew: f64,
+        ramp_exp: f64,
+        inc: f64,
+    ) -> f64 {
         let p = self.phase;
-        let skew = 0.01 + 0.98 * morph;
-        let warped = if p < skew {
-            p / skew * 0.5
-        } else {
-            0.5 + (p - skew) / (1.0 - skew) * 0.5
-        };
         let v = match wave {
-            0 => (std::f64::consts::TAU * warped).sin(),
-            1 => 1.0 - 4.0 * (warped - 0.5).abs(),
-            2 => 2.0 * p.powf(2.0_f64.powf((morph - 0.5) * 4.0)) - 1.0,
-            3 => 1.0 - 2.0 * p.powf(2.0_f64.powf((morph - 0.5) * 4.0)),
+            0 => {
+                let warped = if morph == 0.5 {
+                    p
+                } else if p < skew {
+                    p / skew * 0.5
+                } else {
+                    0.5 + (p - skew) / one_minus_skew * 0.5
+                };
+                (std::f64::consts::TAU * warped).sin()
+            }
+            1 => {
+                let warped = if morph == 0.5 {
+                    p
+                } else if p < skew {
+                    p / skew * 0.5
+                } else {
+                    0.5 + (p - skew) / one_minus_skew * 0.5
+                };
+                1.0 - 4.0 * (warped - 0.5).abs()
+            }
+            2 => 2.0 * p.powf(ramp_exp) - 1.0,
+            3 => 1.0 - 2.0 * p.powf(ramp_exp),
             4 => {
                 if p < skew {
                     1.0
@@ -65,15 +91,25 @@ impl Lfo {
                 self.previous + (self.next - self.previous) * ((1.0 - morph) * p + morph * blend)
             }
         };
-        self.phase += increment.clamp(0.0, 0.49);
-        if self.phase >= 1.0 {
-            self.phase -= 1.0;
-            self.previous = self.next;
-            self.random ^= self.random << 13;
-            self.random ^= self.random >> 7;
-            self.random ^= self.random << 17;
-            self.next = (self.random >> 11) as f64 / ((1_u64 << 53) - 1) as f64 * 2.0 - 1.0;
-        }
+        self.advance_only_clamped(inc);
         v
+    }
+
+    #[inline(always)]
+    pub(super) fn process(&mut self, wave: u32, morph: f64, increment: f64) -> f64 {
+        let skew = 0.01 + 0.98 * morph;
+        let ramp_exp = if matches!(wave, 2 | 3) {
+            2.0_f64.powf((morph - 0.5) * 4.0)
+        } else {
+            1.0
+        };
+        self.process_prepared(
+            wave,
+            morph,
+            skew,
+            1.0 - skew,
+            ramp_exp,
+            increment.clamp(0.0, 0.49),
+        )
     }
 }
