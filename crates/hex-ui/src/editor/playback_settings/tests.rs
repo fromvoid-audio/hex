@@ -1036,6 +1036,7 @@ fn automation_record_with_record_settings_toggle_persists_and_reloads(cx: &mut T
 
     editor.update(&mut visual, |view, cx| {
         assert!(view.automation_record_with_record_enabled());
+        assert!(view.start_playback_on_record_enabled());
         view.settings.playback.path = Some(prefs_path.clone());
         view.settings.playback.loading = false;
         view.settings.playback.saving = false;
@@ -1045,6 +1046,7 @@ fn automation_record_with_record_settings_toggle_persists_and_reloads(cx: &mut T
             note_chase: false,
             live_mode: false,
             automation_record_with_record: true,
+            start_playback_on_record: true,
         };
         cx.notify();
     });
@@ -1064,12 +1066,24 @@ fn automation_record_with_record_settings_toggle_persists_and_reloads(cx: &mut T
     }
     visual.run_until_parked();
 
+    let play_on_record_bounds = visual
+        .debug_bounds("start playback on record settings")
+        .expect("start playback on record toggle must render in settings");
+    visual.simulate_click(play_on_record_bounds.center(), gpui::Modifiers::default());
+    while editor.read_with(&visual, |view, _| view.settings.playback.saving) {
+        assert!(std::time::Instant::now() < deadline);
+        visual.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    visual.run_until_parked();
+
     let saved = hex_preferences::load_playback_preferences(&prefs_path).unwrap();
     assert!(!saved.automation_record_with_record);
+    assert!(!saved.start_playback_on_record);
     assert!(!saved.note_chase);
     assert!(!saved.live_mode);
     assert!(editor.read_with(&visual, |view, _| {
-        !view.automation_record_with_record_enabled()
+        !view.automation_record_with_record_enabled() && !view.start_playback_on_record_enabled()
     }));
 
     // Reload from disk and verify persisted false survives.
@@ -1084,6 +1098,6 @@ fn automation_record_with_record_settings_toggle_persists_and_reloads(cx: &mut T
         std::thread::sleep(std::time::Duration::from_millis(2));
     }
     assert!(editor.read_with(&visual, |view, _| {
-        !view.automation_record_with_record_enabled()
+        !view.automation_record_with_record_enabled() && !view.start_playback_on_record_enabled()
     }));
 }

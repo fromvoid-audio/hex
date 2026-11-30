@@ -1946,6 +1946,11 @@ impl EditorView {
     }
 
     fn pause_from_play_toggle(&mut self) {
+        if self.midi_editor.recorder.blocks_edits() || self.audio_recorder.blocks_edits() {
+            self.stop();
+            return;
+        }
+        self.record_mode.disarm_normal_record();
         self.audio_pub.deferred_toggle_play = None;
         self.audio_pub.deferred_metadata_seek = None;
         #[cfg(test)]

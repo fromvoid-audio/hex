@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// Application playback and recording policy choices, including held-MIDI note chase,
-/// Live Mode, and whether enabling normal record also enables automation record.
+/// Live Mode, automatic automation record with normal record, and whether enabling
+/// normal record starts playback automatically.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PlaybackPreferences {
@@ -19,6 +20,9 @@ pub struct PlaybackPreferences {
     /// When enabled, turning on normal record also turns on automation record
     /// automatically; when disabled, automation record is only turned on manually.
     pub automation_record_with_record: bool,
+    /// When enabled, turning on normal record starts playback automatically if
+    /// stopped; when disabled, record mode arms without starting playback.
+    pub start_playback_on_record: bool,
 }
 
 impl Default for PlaybackPreferences {
@@ -27,6 +31,7 @@ impl Default for PlaybackPreferences {
             note_chase: true,
             live_mode: true,
             automation_record_with_record: true,
+            start_playback_on_record: true,
         }
     }
 }
@@ -87,12 +92,14 @@ mod tests {
         assert!(PlaybackPreferences::default().note_chase);
         assert!(PlaybackPreferences::default().live_mode);
         assert!(PlaybackPreferences::default().automation_record_with_record);
+        assert!(PlaybackPreferences::default().start_playback_on_record);
         assert_eq!(
             load_playback_preferences(&path).unwrap(),
             PlaybackPreferences {
                 note_chase: true,
                 live_mode: true,
                 automation_record_with_record: true,
+                start_playback_on_record: true,
             }
         );
         assert!(!app_support_dir_from(&dir.0).exists());
@@ -105,6 +112,7 @@ mod tests {
                     note_chase: true,
                     live_mode: true,
                     automation_record_with_record: true,
+                    start_playback_on_record: true,
                 },
             ),
             (
@@ -113,6 +121,7 @@ mod tests {
                     note_chase: false,
                     live_mode: true,
                     automation_record_with_record: true,
+                    start_playback_on_record: true,
                 },
             ),
             (
@@ -121,6 +130,7 @@ mod tests {
                     note_chase: true,
                     live_mode: false,
                     automation_record_with_record: true,
+                    start_playback_on_record: true,
                 },
             ),
             (
@@ -130,6 +140,16 @@ mod tests {
                     note_chase: true,
                     live_mode: true,
                     automation_record_with_record: false,
+                    start_playback_on_record: true,
+                },
+            ),
+            (
+                br#"{"version":1,"preferences":{"start_playback_on_record":false}}"#.as_slice(),
+                PlaybackPreferences {
+                    note_chase: true,
+                    live_mode: true,
+                    automation_record_with_record: true,
+                    start_playback_on_record: false,
                 },
             ),
         ] {
@@ -149,14 +169,17 @@ mod tests {
         for note_chase in [false, true] {
             for live_mode in [false, true] {
                 for automation_record_with_record in [false, true] {
-                    let preferences = PlaybackPreferences {
-                        note_chase,
-                        live_mode,
-                        automation_record_with_record,
-                    };
-                    save_playback_preferences(&path, preferences).unwrap();
-                    assert_eq!(load_playback_preferences(&path).unwrap(), preferences);
-                    assert_eq!(fs::read(&unrelated).unwrap(), b"preserved");
+                    for start_playback_on_record in [false, true] {
+                        let preferences = PlaybackPreferences {
+                            note_chase,
+                            live_mode,
+                            automation_record_with_record,
+                            start_playback_on_record,
+                        };
+                        save_playback_preferences(&path, preferences).unwrap();
+                        assert_eq!(load_playback_preferences(&path).unwrap(), preferences);
+                        assert_eq!(fs::read(&unrelated).unwrap(), b"preserved");
+                    }
                 }
             }
         }
@@ -177,6 +200,8 @@ mod tests {
             br#"{"version":1,"preferences":{"live_mode":null}}"#,
             br#"{"version":1,"preferences":{"automation_record_with_record":"off"}}"#,
             br#"{"version":1,"preferences":{"automation_record_with_record":null}}"#,
+            br#"{"version":1,"preferences":{"start_playback_on_record":"off"}}"#,
+            br#"{"version":1,"preferences":{"start_playback_on_record":null}}"#,
         ] {
             fs::write(&path, bytes).unwrap();
             assert!(matches!(

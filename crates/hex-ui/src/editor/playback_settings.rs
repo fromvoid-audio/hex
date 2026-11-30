@@ -401,6 +401,10 @@ impl EditorView {
             .automation_record_with_record
     }
 
+    pub(super) fn start_playback_on_record_enabled(&self) -> bool {
+        self.settings.playback.preferences.start_playback_on_record
+    }
+
     /// Serialize an explicit preference edit; the active policy changes only on success.
     pub(super) fn save_note_chase(&mut self, enabled: bool, cx: &mut Context<Self>) {
         let preferences = PlaybackPreferences {
@@ -425,6 +429,14 @@ impl EditorView {
                 .playback
                 .preferences
                 .automation_record_with_record,
+            ..self.settings.playback.preferences
+        };
+        self.save_playback_preferences_change(preferences, cx);
+    }
+
+    pub(super) fn toggle_start_playback_on_record(&mut self, cx: &mut Context<Self>) {
+        let preferences = PlaybackPreferences {
+            start_playback_on_record: !self.settings.playback.preferences.start_playback_on_record,
             ..self.settings.playback.preferences
         };
         self.save_playback_preferences_change(preferences, cx);
@@ -575,6 +587,51 @@ impl EditorView {
                     .child(theme::text(
                         "when on, enabling record automatically turns on automation record; \
                          turn off to enable automation record only manually.",
+                    )),
+            )
+    }
+
+    pub(super) fn start_playback_on_record_settings_row(&self, cx: &mut Context<Self>) -> Div {
+        let state = &self.settings.playback;
+        let style = super::device_panel::control_style();
+        let enabled = !state.loading && !state.saving && state.writable;
+        let label = if state.loading {
+            "start playback on record · loading…"
+        } else if state.saving {
+            "start playback on record · saving…"
+        } else if state.preferences.start_playback_on_record {
+            "start playback on record · on"
+        } else {
+            "start playback on record · off"
+        };
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(3.0))
+            .child(
+                div()
+                    .id("start playback on record settings")
+                    .debug_selector(|| "start playback on record settings".into())
+                    .text_xs()
+                    .px(px(4.0))
+                    .py(px(3.0))
+                    .border_1()
+                    .border_color(rgb(style.border))
+                    .opacity(if enabled { 1.0 } else { 0.45 })
+                    .when(enabled, |row| {
+                        row.cursor_pointer().on_click(
+                            cx.listener(|view, _, _, cx| view.toggle_start_playback_on_record(cx)),
+                        )
+                    })
+                    .child(theme::text(label)),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(style.muted))
+                    .child(theme::text(
+                        "when on, enabling record starts playback automatically if stopped; \
+                         turn off to arm record mode without starting playback.",
                     )),
             )
     }
