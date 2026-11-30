@@ -593,7 +593,7 @@ impl EditorView {
         // an incompatible preview's history. Keep construction on the worker.
         let can_restore = stop_output
             && self.audio_pub.stopped_playback_restore.is_none()
-            && !self.edit_pending()
+            && !self.edit_pending_for_stopped_restore()
             && self.device_panel.gesture.snapshot().is_none()
             && self.settings.tuning.client.snapshot().is_none()
             && self.audio_pub.recovery.generation().is_none();

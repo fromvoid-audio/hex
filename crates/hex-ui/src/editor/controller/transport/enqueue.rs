@@ -271,6 +271,15 @@ impl EditorView {
             self.error = Some("finish the automation touch before another project action".into());
             return false;
         }
+        let audio_lifecycle_restore = matches!(
+            &request,
+            Request::RestoreStoppedPlayback
+                | Request::ContinueStoppedPlaybackRestore
+                | Request::RestartAudio { .. }
+                | Request::RestartRecovery(_)
+                | Request::RestorePlayback { .. }
+                | Request::RepublishPausedPlayback
+        );
         let own_midi_request = match &request {
             Request::CommitMidiTake { request_id, .. } => {
                 self.midi_editor.recorder.accepts_commit(*request_id)
@@ -278,7 +287,7 @@ impl EditorView {
             Request::PrepareComputerKeyboard { .. } | Request::PrepareLiveExpression { .. } => {
                 self.midi_editor.recorder.preparing()
             }
-            _ => false,
+            _ => audio_lifecycle_restore,
         };
         if self.midi_editor.recorder.blocks_edits() && !own_midi_request {
             self.error = Some(
@@ -286,12 +295,12 @@ impl EditorView {
             );
             return false;
         }
-        if self.audio_recorder.blocks_edits() {
+        if self.audio_recorder.blocks_edits() && !audio_lifecycle_restore {
             self.error = Some("finish the audio recording before another project action".into());
             return false;
         }
         let own_gain_take = self.pending_gain_take_matches(&request);
-        if self.gain_recorder.blocks_edits() && !own_gain_take {
+        if self.gain_recorder.blocks_edits() && !own_gain_take && !audio_lifecycle_restore {
             self.error = Some(if self.gain_recorder.has_retained_take() {
                 "retry or explicitly discard the retained gain take before another project action"
                     .into()

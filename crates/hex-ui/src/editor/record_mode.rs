@@ -249,6 +249,7 @@ impl EditorView {
             "track disarmed"
         }
         .into();
+        self.error = None;
         self.wake_poll();
     }
 

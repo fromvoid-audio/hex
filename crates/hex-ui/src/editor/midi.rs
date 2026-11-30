@@ -625,6 +625,21 @@ impl EditorView {
             || !self.pending_requests.is_empty()
     }
 
+    /// Whether an active edit or modal boundary blocks queuing a non-mutating
+    /// stopped-playback VST3 restore. Active recorders block project edits,
+    /// but their post-stop take commits require stopped VST3 restoration to
+    /// run first; any in-flight take commit is already tracked by
+    /// `worker_requests_pending` / `pending_requests`.
+    pub(super) fn edit_pending_for_stopped_restore(&self) -> bool {
+        self.automation_view.devices.pointer_active()
+            || self.sampler_parameter_pending()
+            || self.persistence.opening_project
+            || self.persistence.close_prompt_open
+            || self.device_gesture_pending()
+            || self.worker_requests_pending != 0
+            || !self.pending_requests.is_empty()
+    }
+
     pub(super) fn edit_pending_excluding_device_gesture(&self) -> bool {
         self.edit_blocked_outside_request_queue_except_device_gesture()
             || self.worker_requests_pending != 0
