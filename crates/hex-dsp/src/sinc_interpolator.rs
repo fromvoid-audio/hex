@@ -657,6 +657,110 @@ impl BlackmanSincBank<32, 32> {
         )
     }
 
+    /// Division-free quadratic curvature upper-bound test for whether an interior
+    /// point on `[a, b]` with curvature budget `c_bound > 0` can exceed `best`.
+    #[inline(always)]
+    fn interval_can_exceed_f64(a: f64, b: f64, c_bound: f64, best: f64) -> bool {
+        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+        let diff = hi - lo;
+        diff < c_bound && c_bound * (2.0 * (lo + hi) + c_bound - 4.0 * best) + diff * diff > 0.0
+    }
+
+    #[inline(never)]
+    fn refine_true_peak_f64(
+        &self,
+        x: &[f64; 32],
+        vs: [f64; 5],
+        c_bound: f64,
+        mut best: f64,
+        mask: u8,
+    ) -> f64 {
+        let phases = &self.phases_f64;
+        let mut mids = [0.0_f64; 4];
+        if mask == 0b1111 {
+            let (r4, r12, r20, r28) =
+                Self::dot4_f64(x, &phases[4], &phases[12], &phases[20], &phases[28]);
+            mids = [r4.abs(), r12.abs(), r20.abs(), r28.abs()];
+            best = best.max(mids[0]).max(mids[1]).max(mids[2]).max(mids[3]);
+        } else {
+            for (k, mid) in mids.iter_mut().enumerate() {
+                if (mask & (1 << k)) != 0 {
+                    let v = Self::dot1_f64(x, &phases[k * 8 + 4]).abs();
+                    *mid = v;
+                    if v > best {
+                        best = v;
+                    }
+                }
+            }
+        }
+        let c_sub = 0.35 * c_bound;
+        let c_sub1 = 0.35 * c_sub;
+        for k in 0..4usize {
+            if (mask & (1 << k)) == 0 {
+                continue;
+            }
+            let p_mid = k * 8 + 4;
+            let vl = vs[k];
+            let vm = mids[k];
+            let vr = vs[k + 1];
+            let need_lo = Self::interval_can_exceed_f64(vl, vm, c_sub, best);
+            let need_hi = Self::interval_can_exceed_f64(vm, vr, c_sub, best);
+            let (v_lo, v_hi) = match (need_lo, need_hi) {
+                (true, true) => {
+                    let (rl, rh) = Self::dot2_f64(x, &phases[p_mid - 2], &phases[p_mid + 2]);
+                    let al = rl.abs();
+                    let ah = rh.abs();
+                    best = best.max(al).max(ah);
+                    (al, ah)
+                }
+                (true, false) => {
+                    let al = Self::dot1_f64(x, &phases[p_mid - 2]).abs();
+                    if al > best {
+                        best = al;
+                    }
+                    (al, 0.0)
+                }
+                (false, true) => {
+                    let ah = Self::dot1_f64(x, &phases[p_mid + 2]).abs();
+                    if ah > best {
+                        best = ah;
+                    }
+                    (0.0, ah)
+                }
+                (false, false) => continue,
+            };
+            if need_lo {
+                let pc = p_mid - 2;
+                let n1 = Self::interval_can_exceed_f64(vl, v_lo, c_sub1, best);
+                let n2 = Self::interval_can_exceed_f64(v_lo, vm, c_sub1, best);
+                match (n1, n2) {
+                    (true, true) => {
+                        let (r1, r2) = Self::dot2_f64(x, &phases[pc - 1], &phases[pc + 1]);
+                        best = best.max(r1.abs()).max(r2.abs());
+                    }
+                    (true, false) => best = best.max(Self::dot1_f64(x, &phases[pc - 1]).abs()),
+                    (false, true) => best = best.max(Self::dot1_f64(x, &phases[pc + 1]).abs()),
+                    (false, false) => {}
+                }
+            }
+            if need_hi {
+                let pc = p_mid + 2;
+                let n1 = Self::interval_can_exceed_f64(vm, v_hi, c_sub1, best);
+                let n2 = Self::interval_can_exceed_f64(v_hi, vr, c_sub1, best);
+                match (n1, n2) {
+                    (true, true) => {
+                        let (r1, r2) = Self::dot2_f64(x, &phases[pc - 1], &phases[pc + 1]);
+                        best = best.max(r1.abs()).max(r2.abs());
+                    }
+                    (true, false) => best = best.max(Self::dot1_f64(x, &phases[pc - 1]).abs()),
+                    (false, true) => best = best.max(Self::dot1_f64(x, &phases[pc + 1]).abs()),
+                    (false, false) => {}
+                }
+            }
+        }
+        best
+    }
+
     /// Coarse-to-fine peak search over the exact 32-phase, 32-tap Blackman-windowed
     /// sinc reconstruction for one `f64` lane (`x.len() >= 32`). Returns `0.0` if `x.len() < 32`.
     #[inline(always)]
@@ -665,95 +769,140 @@ impl BlackmanSincBank<32, 32> {
             return 0.0;
         };
         let phases = &self.phases_f64;
-        let v0 = x[15].abs();
-        let (r8, r16, r24) = Self::dot3_f64(x, &phases[8], &phases[16], &phases[24]);
-        let v8 = r8.abs();
-        let v16 = r16.abs();
-        let v24 = r24.abs();
-        let v32 = x[16].abs();
-        let mut best = v0.max(v8).max(v16).max(v24).max(v32);
+        let y0 = x[15];
+        let y32 = x[16];
+        let (y8, y16, y24) = Self::dot3_f64(x, &phases[8], &phases[16], &phases[24]);
+        let v0 = y0.abs();
+        let v8 = y8.abs();
+        let v16 = y16.abs();
+        let v24 = y24.abs();
+        let v32 = y32.abs();
+        let best = v0.max(v8).max(v16).max(v24).max(v32);
         if best == 0.0 {
             return 0.0;
         }
-        let mut grid = [v0, 0.0, v8, 0.0, v16, 0.0, v24, 0.0, v32];
-        let mut seen: u32 = (1 << 0) | (1 << 8) | (1 << 16) | (1 << 24);
-        let coarse_threshold = best * 0.85;
-        let need4 = v0.max(v8) >= coarse_threshold;
-        let need12 = v8.max(v16) >= coarse_threshold;
-        let need20 = v16.max(v24) >= coarse_threshold;
-        let need28 = v24.max(v32) >= coarse_threshold;
-        if need4 && need12 && need20 && need28 {
+        let d2_1 = y0 - 2.0 * y8 + y16;
+        let d2_2 = y8 - 2.0 * y16 + y24;
+        let d2_3 = y16 - 2.0 * y24 + y32;
+        let d2_l = 0.0625 * (x[14] - 2.0 * y0 + y32).abs();
+        let d2_r = 0.0625 * (y0 - 2.0 * y32 + x[17]).abs();
+        let d3_max = (d2_1 - d2_2).abs().max((d2_2 - d2_3).abs());
+        let c_bound = 1.25
+            * d2_1
+                .abs()
+                .max(d2_2.abs())
+                .max(d2_3.abs())
+                .max(d2_l)
+                .max(d2_r)
+            + d3_max
+            + 1.0e-5 * best;
+        let mask = u8::from(Self::interval_can_exceed_f64(v0, v8, c_bound, best))
+            | (u8::from(Self::interval_can_exceed_f64(v8, v16, c_bound, best)) << 1)
+            | (u8::from(Self::interval_can_exceed_f64(v16, v24, c_bound, best)) << 2)
+            | (u8::from(Self::interval_can_exceed_f64(v24, v32, c_bound, best)) << 3);
+        if mask == 0 {
+            return best;
+        }
+        self.refine_true_peak_f64(x, [v0, v8, v16, v24, v32], c_bound, best, mask)
+    }
+
+    #[inline(always)]
+    fn interval_can_exceed_f32(a: f32, b: f32, c_bound: f32, best: f32) -> bool {
+        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+        let diff = hi - lo;
+        diff < c_bound && c_bound * (2.0 * (lo + hi) + c_bound - 4.0 * best) + diff * diff > 0.0
+    }
+
+    #[inline(never)]
+    fn refine_true_peak_f32(
+        &self,
+        x: &[f32; 32],
+        vs: [f32; 5],
+        c_bound: f32,
+        mut best: f32,
+        mask: u8,
+    ) -> f32 {
+        let phases = &self.phases_f32;
+        let mut mids = [0.0_f32; 4];
+        if mask == 0b1111 {
             let (r4, r12, r20, r28) =
-                Self::dot4_f64(x, &phases[4], &phases[12], &phases[20], &phases[28]);
-            let v4 = r4.abs();
-            let v12 = r12.abs();
-            let v20 = r20.abs();
-            let v28 = r28.abs();
-            grid[1] = v4;
-            grid[3] = v12;
-            grid[5] = v20;
-            grid[7] = v28;
-            seen |= (1 << 4) | (1 << 12) | (1 << 20) | (1 << 28);
-            best = best.max(v4).max(v12).max(v20).max(v28);
+                Self::dot4_f32(x, &phases[4], &phases[12], &phases[20], &phases[28]);
+            mids = [r4.abs(), r12.abs(), r20.abs(), r28.abs()];
+            best = best.max(mids[0]).max(mids[1]).max(mids[2]).max(mids[3]);
         } else {
-            for (need, idx, phase) in [
-                (need4, 1usize, 4usize),
-                (need12, 3, 12),
-                (need20, 5, 20),
-                (need28, 7, 28),
-            ] {
-                if need {
-                    let v = Self::dot1_f64(x, &phases[phase]).abs();
-                    grid[idx] = v;
-                    seen |= 1 << phase;
+            for (k, mid) in mids.iter_mut().enumerate() {
+                if (mask & (1 << k)) != 0 {
+                    let v = Self::dot1_f32(x, &phases[k * 8 + 4]).abs();
+                    *mid = v;
                     if v > best {
                         best = v;
                     }
                 }
             }
         }
-        let fine_threshold = best * 0.95;
-        for (idx, &val) in grid.iter().enumerate() {
-            if val < fine_threshold
-                || (idx > 0 && val < grid[idx - 1])
-                || (idx < 8 && val < grid[idx + 1])
-            {
+        let c_sub = 0.35 * c_bound;
+        let c_sub1 = 0.35 * c_sub;
+        for k in 0..4usize {
+            if (mask & (1 << k)) == 0 {
                 continue;
             }
-            let mut center = idx * 4;
-            for stride in [2usize, 1] {
-                let mut next_center = center;
-                let lo = center
-                    .checked_sub(stride)
-                    .filter(|&p| p > 0 && p < 32 && (seen & (1 << p)) == 0);
-                let hi =
-                    Some(center + stride).filter(|&p| p > 0 && p < 32 && (seen & (1 << p)) == 0);
-                match (lo, hi) {
-                    (Some(p_lo), Some(p_hi)) => {
-                        seen |= (1 << p_lo) | (1 << p_hi);
-                        let (rl, rh) = Self::dot2_f64(x, &phases[p_lo], &phases[p_hi]);
-                        let vl = rl.abs();
-                        if vl > best {
-                            best = vl;
-                            next_center = p_lo;
-                        }
-                        let vh = rh.abs();
-                        if vh > best {
-                            best = vh;
-                            next_center = p_hi;
-                        }
-                    }
-                    (Some(p), None) | (None, Some(p)) => {
-                        seen |= 1 << p;
-                        let v = Self::dot1_f64(x, &phases[p]).abs();
-                        if v > best {
-                            best = v;
-                            next_center = p;
-                        }
-                    }
-                    (None, None) => {}
+            let p_mid = k * 8 + 4;
+            let vl = vs[k];
+            let vm = mids[k];
+            let vr = vs[k + 1];
+            let need_lo = Self::interval_can_exceed_f32(vl, vm, c_sub, best);
+            let need_hi = Self::interval_can_exceed_f32(vm, vr, c_sub, best);
+            let (v_lo, v_hi) = match (need_lo, need_hi) {
+                (true, true) => {
+                    let (rl, rh) = Self::dot2_f32(x, &phases[p_mid - 2], &phases[p_mid + 2]);
+                    let al = rl.abs();
+                    let ah = rh.abs();
+                    best = best.max(al).max(ah);
+                    (al, ah)
                 }
-                center = next_center;
+                (true, false) => {
+                    let al = Self::dot1_f32(x, &phases[p_mid - 2]).abs();
+                    if al > best {
+                        best = al;
+                    }
+                    (al, 0.0)
+                }
+                (false, true) => {
+                    let ah = Self::dot1_f32(x, &phases[p_mid + 2]).abs();
+                    if ah > best {
+                        best = ah;
+                    }
+                    (0.0, ah)
+                }
+                (false, false) => continue,
+            };
+            if need_lo {
+                let pc = p_mid - 2;
+                let n1 = Self::interval_can_exceed_f32(vl, v_lo, c_sub1, best);
+                let n2 = Self::interval_can_exceed_f32(v_lo, vm, c_sub1, best);
+                match (n1, n2) {
+                    (true, true) => {
+                        let (r1, r2) = Self::dot2_f32(x, &phases[pc - 1], &phases[pc + 1]);
+                        best = best.max(r1.abs()).max(r2.abs());
+                    }
+                    (true, false) => best = best.max(Self::dot1_f32(x, &phases[pc - 1]).abs()),
+                    (false, true) => best = best.max(Self::dot1_f32(x, &phases[pc + 1]).abs()),
+                    (false, false) => {}
+                }
+            }
+            if need_hi {
+                let pc = p_mid + 2;
+                let n1 = Self::interval_can_exceed_f32(vm, v_hi, c_sub1, best);
+                let n2 = Self::interval_can_exceed_f32(v_hi, vr, c_sub1, best);
+                match (n1, n2) {
+                    (true, true) => {
+                        let (r1, r2) = Self::dot2_f32(x, &phases[pc - 1], &phases[pc + 1]);
+                        best = best.max(r1.abs()).max(r2.abs());
+                    }
+                    (true, false) => best = best.max(Self::dot1_f32(x, &phases[pc - 1]).abs()),
+                    (false, true) => best = best.max(Self::dot1_f32(x, &phases[pc + 1]).abs()),
+                    (false, false) => {}
+                }
             }
         }
         best
@@ -767,98 +916,41 @@ impl BlackmanSincBank<32, 32> {
             return 0.0;
         };
         let phases = &self.phases_f32;
-        let v0 = x[15].abs();
-        let (r8, r16, r24) = Self::dot3_f32(x, &phases[8], &phases[16], &phases[24]);
-        let v8 = r8.abs();
-        let v16 = r16.abs();
-        let v24 = r24.abs();
-        let v32 = x[16].abs();
-        let mut best = v0.max(v8).max(v16).max(v24).max(v32);
+        let y0 = x[15];
+        let y32 = x[16];
+        let (y8, y16, y24) = Self::dot3_f32(x, &phases[8], &phases[16], &phases[24]);
+        let v0 = y0.abs();
+        let v8 = y8.abs();
+        let v16 = y16.abs();
+        let v24 = y24.abs();
+        let v32 = y32.abs();
+        let best = v0.max(v8).max(v16).max(v24).max(v32);
         if best == 0.0 {
             return 0.0;
         }
-        let mut grid = [v0, 0.0, v8, 0.0, v16, 0.0, v24, 0.0, v32];
-        let mut seen: u32 = (1 << 0) | (1 << 8) | (1 << 16) | (1 << 24);
-        let coarse_threshold = best * 0.85;
-        let need4 = v0.max(v8) >= coarse_threshold;
-        let need12 = v8.max(v16) >= coarse_threshold;
-        let need20 = v16.max(v24) >= coarse_threshold;
-        let need28 = v24.max(v32) >= coarse_threshold;
-        if need4 && need12 && need20 && need28 {
-            let (r4, r12, r20, r28) =
-                Self::dot4_f32(x, &phases[4], &phases[12], &phases[20], &phases[28]);
-            let v4 = r4.abs();
-            let v12 = r12.abs();
-            let v20 = r20.abs();
-            let v28 = r28.abs();
-            grid[1] = v4;
-            grid[3] = v12;
-            grid[5] = v20;
-            grid[7] = v28;
-            seen |= (1 << 4) | (1 << 12) | (1 << 20) | (1 << 28);
-            best = best.max(v4).max(v12).max(v20).max(v28);
-        } else {
-            for (need, idx, phase) in [
-                (need4, 1usize, 4usize),
-                (need12, 3, 12),
-                (need20, 5, 20),
-                (need28, 7, 28),
-            ] {
-                if need {
-                    let v = Self::dot1_f32(x, &phases[phase]).abs();
-                    grid[idx] = v;
-                    seen |= 1 << phase;
-                    if v > best {
-                        best = v;
-                    }
-                }
-            }
+        let d2_1 = y0 - 2.0 * y8 + y16;
+        let d2_2 = y8 - 2.0 * y16 + y24;
+        let d2_3 = y16 - 2.0 * y24 + y32;
+        let d2_l = 0.0625 * (x[14] - 2.0 * y0 + y32).abs();
+        let d2_r = 0.0625 * (y0 - 2.0 * y32 + x[17]).abs();
+        let d3_max = (d2_1 - d2_2).abs().max((d2_2 - d2_3).abs());
+        let c_bound = 1.25
+            * d2_1
+                .abs()
+                .max(d2_2.abs())
+                .max(d2_3.abs())
+                .max(d2_l)
+                .max(d2_r)
+            + d3_max
+            + 1.0e-4 * best;
+        let mask = u8::from(Self::interval_can_exceed_f32(v0, v8, c_bound, best))
+            | (u8::from(Self::interval_can_exceed_f32(v8, v16, c_bound, best)) << 1)
+            | (u8::from(Self::interval_can_exceed_f32(v16, v24, c_bound, best)) << 2)
+            | (u8::from(Self::interval_can_exceed_f32(v24, v32, c_bound, best)) << 3);
+        if mask == 0 {
+            return best;
         }
-        let fine_threshold = best * 0.95;
-        for (idx, &val) in grid.iter().enumerate() {
-            if val < fine_threshold
-                || (idx > 0 && val < grid[idx - 1])
-                || (idx < 8 && val < grid[idx + 1])
-            {
-                continue;
-            }
-            let mut center = idx * 4;
-            for stride in [2usize, 1] {
-                let mut next_center = center;
-                let lo = center
-                    .checked_sub(stride)
-                    .filter(|&p| p > 0 && p < 32 && (seen & (1 << p)) == 0);
-                let hi =
-                    Some(center + stride).filter(|&p| p > 0 && p < 32 && (seen & (1 << p)) == 0);
-                match (lo, hi) {
-                    (Some(p_lo), Some(p_hi)) => {
-                        seen |= (1 << p_lo) | (1 << p_hi);
-                        let (rl, rh) = Self::dot2_f32(x, &phases[p_lo], &phases[p_hi]);
-                        let vl = rl.abs();
-                        if vl > best {
-                            best = vl;
-                            next_center = p_lo;
-                        }
-                        let vh = rh.abs();
-                        if vh > best {
-                            best = vh;
-                            next_center = p_hi;
-                        }
-                    }
-                    (Some(p), None) | (None, Some(p)) => {
-                        seen |= 1 << p;
-                        let v = Self::dot1_f32(x, &phases[p]).abs();
-                        if v > best {
-                            best = v;
-                            next_center = p;
-                        }
-                    }
-                    (None, None) => {}
-                }
-                center = next_center;
-            }
-        }
-        best
+        self.refine_true_peak_f32(x, [v0, v8, v16, v24, v32], c_bound, best, mask)
     }
 
     /// Compute true peaks across deinterleaved SoA stereo input slices (`left`, `right`,
@@ -1014,6 +1106,68 @@ mod tests {
                 fast_f32.to_bits(),
                 exact_f32.to_bits(),
                 "f32 mismatch on case {case}: fast={fast_f32} exact={exact_f32}"
+            );
+        }
+    }
+
+    #[test]
+    fn true_peak_curvature_pruning_matches_exhaustive_32_phases_on_adversarial_stress() {
+        let bank = BlackmanSincBank::shared_32x32();
+        let phases_f64 = bank.phases_f64();
+        let phases_f32 = bank.phases_f32();
+        let mut x64 = [0.0_f64; 32];
+        let mut x32 = [0.0_f32; 32];
+        let mut state = 0x1234_5678_9abc_def0_u64;
+        for step in 0..8_192usize {
+            let sample = match step / 2_048 {
+                0 => {
+                    let env = if step % 97 < 13 { 10.0 } else { 0.5 };
+                    env * (step as f64 * 2.71 + 0.3).sin()
+                }
+                1 => {
+                    let t = (step % 2_048) as f64 / 2_048.0;
+                    (std::f64::consts::PI * t * (step % 2_048) as f64).sin()
+                }
+                2 => {
+                    if step % 37 == 0 {
+                        2.5
+                    } else if step % 37 == 1 {
+                        -2.5
+                    } else if step % 5 < 2 {
+                        1.0
+                    } else {
+                        -1.0
+                    }
+                }
+                _ => {
+                    state = state
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(1_442_695_040_888_963_407);
+                    ((state >> 11) as f64 / (1u64 << 53) as f64) * 2.0 - 1.0
+                }
+            };
+            x64.rotate_left(1);
+            x64[31] = sample;
+            x32.rotate_left(1);
+            x32[31] = sample as f32;
+
+            let mut exact_f64 = x64[15].abs().max(x64[16].abs());
+            let mut exact_f32 = x32[15].abs().max(x32[16].abs());
+            for phase in 1..32 {
+                exact_f64 = exact_f64
+                    .max(BlackmanSincBank::<32, 32>::dot_f64(&x64, &phases_f64[phase]).abs());
+                exact_f32 = exact_f32
+                    .max(BlackmanSincBank::<32, 32>::dot_f32(&x32, &phases_f32[phase]).abs());
+            }
+            let fast_f64 = bank.true_peak_lane_f64(&x64);
+            let fast_f32 = bank.true_peak_lane_f32(&x32);
+            assert!(
+                (exact_f64 - fast_f64).max(0.0) <= 1.0e-12 * exact_f64.max(1.0),
+                "f64 under-read at step {step}: fast={fast_f64} exact={exact_f64}"
+            );
+            assert!(
+                (exact_f32 - fast_f32).max(0.0) <= 1.0e-5 * exact_f32.max(1.0),
+                "f32 under-read at step {step}: fast={fast_f32} exact={exact_f32}"
             );
         }
     }
