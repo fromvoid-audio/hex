@@ -2,17 +2,17 @@
 //! validation.
 
 use super::{
-    CompiledEffectPlan, PreparedAudioSourceRef, PreparedSourceInstrument, compile_device_effects,
+    CompiledEffectPlan, PreparedAudioSourceRef, PreparedSourceInstruments, compile_device_effects,
     compile_effect_devices, prepare_foreign_instrument, prepare_source_effect_recipes,
-    prepare_source_instruments, validate_source_midi_roots,
+    prepare_source_instruments_with_cache, validate_source_midi_roots,
 };
 use crate::{
     Invalid, Project, Track,
     audio_transform::{materializes_musical_outer_fade, previews_event_source_peaks},
     serial_effect_power::EffectPower,
 };
-use hex_project::{Asset, AssetId, DeviceId};
-use std::{collections::BTreeMap, sync::Arc};
+use hex_project::{Asset, AssetId};
+use std::sync::Arc;
 
 /// Unit admission uses the caller's actual effect registry. Live revisions
 /// compile Arrangement and Session together before canonical publication.
@@ -37,11 +37,20 @@ pub(super) fn compile_project_inner<'a>(
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
     instrument_registry: &hex_lattice::NativeInstrumentRegistry<'_>,
     shared_contexts: Option<Arc<crate::shared_analytic::SharedAnalyticContextTable>>,
+    preprepared_instruments: Option<&mut crate::shared_analytic::PrePreparedInstruments>,
+    gain_envelope_validated: bool,
     transforms: &crate::audio_transform::AudioTransformPreparation,
     samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
     native_input: Option<crate::device_automation::NativeParameterInputTarget>,
     external_inputs: &[crate::device_automation::NativeParameterInputTarget],
-) -> Result<(Project, Vec<crate::MidiClipPreview>), Invalid> {
+) -> Result<
+    (
+        Project,
+        Vec<crate::MidiClipPreview>,
+        PreparedSourceInstruments,
+    ),
+    Invalid,
+> {
     // #2740 supplies the pitch-aware runtime. Refuse until then rather than
     // accepting a saved tuned project and silently playing equal temperament.
     validate_serial_effect_units(snapshot, registry)?;
@@ -53,26 +62,39 @@ pub(super) fn compile_project_inner<'a>(
             "authored vst3 project exceeds its preparation bounds",
         ));
     }
-    crate::gain_envelope::validate_project(snapshot)?;
+    if !gain_envelope_validated {
+        crate::gain_envelope::validate_project(snapshot)?;
+    }
     validate_source_midi_roots(snapshot)?;
     let return_feed_plan = crate::return_feed_plan::ReturnFeedPlan::prepare(snapshot)?;
     crate::midi_compile::validate_arrangement_occurrences(snapshot)?;
-    let shared_contexts = match shared_contexts {
-        Some(contexts) => contexts,
-        None => crate::shared_analytic::SharedAnalyticContextTable::prepare_scoped(
-            snapshot,
-            instrument_registry,
-            None,
-            samplers,
-        )?,
+    let mut local_preprepared;
+    let (shared_contexts, preprepared_instruments) = match shared_contexts {
+        Some(contexts) => (contexts, preprepared_instruments),
+        None => {
+            let (contexts, prepared) =
+                crate::shared_analytic::SharedAnalyticContextTable::prepare_scoped_with_instruments(
+                    snapshot,
+                    instrument_registry,
+                    None,
+                    samplers,
+                )?;
+            local_preprepared = prepared;
+            (contexts, Some(&mut local_preprepared))
+        }
     };
     let device_context = hex_lattice::DevicePreparationContext {
         sample_rate: snapshot.sample_rate(),
         tuning: shared_contexts.tuning(),
         resources: &hex_lattice::EMPTY_DEVICE_RESOURCES,
     };
-    let source_instruments =
-        prepare_source_instruments(snapshot, instrument_registry, &shared_contexts, samplers)?;
+    let source_instruments = prepare_source_instruments_with_cache(
+        snapshot,
+        instrument_registry,
+        &shared_contexts,
+        samplers,
+        preprepared_instruments,
+    )?;
     let project_rate = snapshot.sample_rate();
     let any_offline_assets = snapshot.offline_assets().next().is_some();
     let mut audio_clip_views = Vec::new();
@@ -820,7 +842,11 @@ pub(super) fn compile_project_inner<'a>(
             track.source_mix = crate::PreparedTrackMix::identity();
         }
     }
-    Ok((project, previews.map(std::mem::take).unwrap_or_default()))
+    Ok((
+        project,
+        previews.map(std::mem::take).unwrap_or_default(),
+        source_instruments,
+    ))
 }
 
 /// Independently valid contributor spans share one voice/event owner. Sweep
@@ -828,7 +854,7 @@ pub(super) fn compile_project_inner<'a>(
 fn validate_shared_arrangement_density(
     snapshot: &hex_project::Project,
     tracks: &[Track],
-    sources: &BTreeMap<DeviceId, PreparedSourceInstrument>,
+    sources: &PreparedSourceInstruments,
 ) -> Result<(), Invalid> {
     for source in snapshot
         .native_sources()

@@ -97,13 +97,14 @@ impl PreparedSessionInventory {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn prepare_with_source_bank<'a>(
+    pub(crate) fn prepare_with_source_bank_and_instruments<'a>(
         project: &'a Project,
         sources: crate::compile::SourceBank<'a>,
         sine_table: Arc<SineTable>,
         previous: Option<&Self>,
         instruments: &hex_lattice::NativeInstrumentRegistry<'_>,
         shared_contexts: Arc<crate::shared_analytic::SharedAnalyticContextTable>,
+        source_instruments: crate::compile::PreparedSourceInstruments,
         samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
         native_input: Option<crate::NativeParameterInputTarget>,
     ) -> Result<Self, crate::Invalid> {
@@ -113,6 +114,8 @@ impl PreparedSessionInventory {
             previous,
             instruments,
             Some(shared_contexts),
+            Some(source_instruments),
+            true,
             |asset, rate| sources.resolve(asset, rate),
             samplers,
             native_input,
@@ -136,6 +139,8 @@ impl PreparedSessionInventory {
             previous,
             instrument_registry,
             shared_contexts,
+            None,
+            false,
             resolve_source,
             None,
             None,
@@ -149,6 +154,8 @@ impl PreparedSessionInventory {
         previous: Option<&Self>,
         instrument_registry: &hex_lattice::NativeInstrumentRegistry<'_>,
         shared_contexts: Option<Arc<crate::shared_analytic::SharedAnalyticContextTable>>,
+        preprepared_source_instruments: Option<crate::compile::PreparedSourceInstruments>,
+        project_already_validated: bool,
         mut resolve_source: impl FnMut(
             &'a hex_project::Asset,
             u32,
@@ -156,19 +163,29 @@ impl PreparedSessionInventory {
         samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
         native_input: Option<crate::NativeParameterInputTarget>,
     ) -> Result<Self, crate::Invalid> {
-        crate::device_automation::validate_project(project)?;
-        crate::gain_envelope::validate_project(project)?;
-        crate::compile::validate_source_midi_roots(project)?;
+        if !project_already_validated {
+            crate::device_automation::validate_project(project)?;
+            crate::gain_envelope::validate_project(project)?;
+            crate::compile::validate_source_midi_roots(project)?;
+        }
         let routed_plan = RoutedMidiPlan::prepare(project)?;
-        crate::return_feed_plan::ReturnFeedPlan::validate_admission(project)?;
+        if !project_already_validated {
+            crate::return_feed_plan::ReturnFeedPlan::validate_admission(project)?;
+        }
+        let mut local_preprepared = None;
         let shared_contexts = match shared_contexts {
             Some(contexts) => contexts,
-            None => crate::shared_analytic::SharedAnalyticContextTable::prepare_scoped(
-                project,
-                instrument_registry,
-                previous.map(|old| old.shared_contexts.as_ref()),
-                samplers,
-            )?,
+            None => {
+                let (contexts, prepared) =
+                    crate::shared_analytic::SharedAnalyticContextTable::prepare_scoped_with_instruments(
+                        project,
+                        instrument_registry,
+                        previous.map(|old| old.shared_contexts.as_ref()),
+                        samplers,
+                    )?;
+                local_preprepared = Some(prepared);
+                contexts
+            }
         };
         let timing = PreparedTempoMap::prepare(project.tempo_map().clone(), project.sample_rate())
             .map_err(|_| crate::Invalid("could not prepare Session tempo map"))?;
@@ -187,12 +204,16 @@ impl PreparedSessionInventory {
         instrument_configs
             .try_reserve_exact(project.tracks().len())
             .map_err(|_| crate::Invalid("could not reserve Session instrument configuration"))?;
-        let mut source_instruments = crate::compile::prepare_source_instruments(
-            project,
-            instrument_registry,
-            &shared_contexts,
-            samplers,
-        )?;
+        let mut source_instruments = match preprepared_source_instruments {
+            Some(prepared) => prepared,
+            None => crate::compile::prepare_source_instruments_with_cache(
+                project,
+                instrument_registry,
+                &shared_contexts,
+                samplers,
+                local_preprepared.as_mut(),
+            )?,
+        };
         let midi_processor_registry = hex_devices::native_midi_processor_registry()
             .map_err(|_| crate::Invalid("invalid built-in native midi processor registry"))?;
         let mut instrument_track_indices = BTreeMap::new();

@@ -347,16 +347,68 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
         )
     };
     assert!(
-        prepare(&resources, 23).is_err(),
-        "three actual two-scan factories require 24 source frames"
+        prepare(&resources, 7).is_err(),
+        "one deduplicated two-scan factory requires 8 source frames"
     );
     assert_eq!(
         resources
             .compiler_scan_work_on_control(editor.project())
             .unwrap(),
-        24
+        8
     );
-    let revision = Arc::new(prepare(&resources, 24).unwrap());
+    let revision = Arc::new(prepare(&resources, 8).unwrap());
+    // Bypassed configured instruments also prepare once (2 * frames) across
+    // Arrangement and Session instead of twice.
+    {
+        let mut bypassed = Editor::new(editor.project().clone(), 16).unwrap();
+        let device = bypassed.project().tracks()[0].instrument().unwrap().id();
+        bypassed
+            .execute(Command::SetDeviceBypass {
+                device,
+                bypassed: true,
+            })
+            .unwrap();
+        let bypassed_resources = PreparedDeviceResources::prepare_on_control(
+            &store,
+            bypassed.project(),
+            20_000_000,
+            &cancel,
+        )
+        .unwrap();
+        assert_eq!(
+            bypassed_resources
+                .compiler_scan_work_on_control(bypassed.project())
+                .unwrap(),
+            8
+        );
+        assert!(
+            PreparedRevision::prepare_with_device_resources(
+                bypassed.project(),
+                &media,
+                Arc::clone(&table),
+                None,
+                &transforms,
+                &bypassed_resources,
+                7,
+                &cancel,
+            )
+            .is_err(),
+            "bypassed deduplicated two-scan factory requires 8 source frames"
+        );
+        assert!(
+            PreparedRevision::prepare_with_device_resources(
+                bypassed.project(),
+                &media,
+                Arc::clone(&table),
+                None,
+                &transforms,
+                &bypassed_resources,
+                8,
+                &cancel,
+            )
+            .is_ok()
+        );
+    }
     assert!(matches!(
         crate::PausedTrackMonitor::resident_runtime_allowance_on_control(
             &revision,
@@ -494,18 +546,18 @@ fn registered_sampler_fixture(streamed: bool, shared: bool) {
             )
         };
         assert!(
-            prepare(0, 24).is_err(),
+            prepare(0, 8).is_err(),
             "zero generation refuses even before source lookup"
         );
         assert!(
-            prepare(generation + 1, 24).is_err(),
+            prepare(generation + 1, 8).is_err(),
             "foreign stream generation refuses"
         );
         assert!(
-            prepare(generation, 23).is_err(),
+            prepare(generation, 7).is_err(),
             "ordinary factory work bound still applies"
         );
-        let mixed = Arc::new(prepare(generation, 24).unwrap());
+        let mixed = Arc::new(prepare(generation, 8).unwrap());
         assert!(mixed.contains_streamed_sources());
         assert!(mixed.requires_device_resources());
         assert!(SessionPlayback::new(Arc::clone(&mixed)).is_err());

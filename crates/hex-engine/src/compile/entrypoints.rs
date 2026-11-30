@@ -347,6 +347,45 @@ fn compile_with_midi_preview_scoped<'a>(
     native_input: Option<crate::device_automation::NativeParameterInputTarget>,
     external_inputs: &[crate::device_automation::NativeParameterInputTarget],
 ) -> Result<(Project, crate::MidiArrangementPreview), Invalid> {
+    compile_with_midi_preview_and_instruments_scoped(
+        snapshot,
+        resolver,
+        sine_table,
+        registry,
+        instrument_registry,
+        shared_contexts,
+        None,
+        false,
+        transforms,
+        samplers,
+        native_input,
+        external_inputs,
+    )
+    .map(|(project, preview, _)| (project, preview))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn compile_with_midi_preview_and_instruments_scoped<'a>(
+    snapshot: &'a hex_project::Project,
+    resolver: impl FnMut(&'a Asset, u32) -> Result<PreparedAudioSourceRef<'a>, Invalid>,
+    sine_table: Option<Arc<hex_devices::SineTable>>,
+    registry: &hex_lattice::NativeDeviceRegistry<'_>,
+    instrument_registry: &hex_lattice::NativeInstrumentRegistry<'_>,
+    shared_contexts: Option<Arc<crate::shared_analytic::SharedAnalyticContextTable>>,
+    preprepared_instruments: Option<&mut crate::shared_analytic::PrePreparedInstruments>,
+    gain_envelope_validated: bool,
+    transforms: Option<&crate::audio_transform::AudioTransformPreparation>,
+    samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
+    native_input: Option<crate::device_automation::NativeParameterInputTarget>,
+    external_inputs: &[crate::device_automation::NativeParameterInputTarget],
+) -> Result<
+    (
+        Project,
+        crate::MidiArrangementPreview,
+        super::PreparedSourceInstruments,
+    ),
+    Invalid,
+> {
     let mut previews = Vec::new();
     let clip_count = snapshot
         .tracks()
@@ -360,7 +399,7 @@ fn compile_with_midi_preview_scoped<'a>(
     previews
         .try_reserve_exact(clip_count)
         .map_err(|_| Invalid("could not reserve midi preview index"))?;
-    let (project, mut compiled_previews) = compile_project_scoped(
+    let (project, mut compiled_previews, source_instruments) = compile_project_scoped(
         snapshot,
         resolver,
         Some(&mut previews),
@@ -368,6 +407,8 @@ fn compile_with_midi_preview_scoped<'a>(
         registry,
         instrument_registry,
         shared_contexts,
+        preprepared_instruments,
+        gain_envelope_validated,
         transforms,
         samplers,
         native_input,
@@ -377,6 +418,7 @@ fn compile_with_midi_preview_scoped<'a>(
     Ok((
         project,
         crate::MidiArrangementPreview::from_sorted_clips(compiled_previews),
+        source_instruments,
     ))
 }
 
@@ -399,11 +441,14 @@ fn compile_project<'a>(
         registry,
         instrument_registry,
         shared_contexts,
+        None,
+        false,
         transforms,
         None,
         None,
         &[],
     )
+    .map(|(project, previews, _)| (project, previews))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -415,11 +460,20 @@ fn compile_project_scoped<'a>(
     registry: &hex_lattice::NativeDeviceRegistry<'_>,
     instrument_registry: &hex_lattice::NativeInstrumentRegistry<'_>,
     shared_contexts: Option<Arc<crate::shared_analytic::SharedAnalyticContextTable>>,
+    preprepared_instruments: Option<&mut crate::shared_analytic::PrePreparedInstruments>,
+    gain_envelope_validated: bool,
     transforms: Option<&crate::audio_transform::AudioTransformPreparation>,
     samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
     native_input: Option<crate::device_automation::NativeParameterInputTarget>,
     external_inputs: &[crate::device_automation::NativeParameterInputTarget],
-) -> Result<(Project, Vec<crate::MidiClipPreview>), Invalid> {
+) -> Result<
+    (
+        Project,
+        Vec<crate::MidiClipPreview>,
+        super::PreparedSourceInstruments,
+    ),
+    Invalid,
+> {
     let fallback = crate::audio_transform::AudioTransformPreparation::default();
     let transforms = transforms.unwrap_or(&fallback);
     transforms.compile_transaction(|| {
@@ -431,6 +485,8 @@ fn compile_project_scoped<'a>(
             registry,
             instrument_registry,
             shared_contexts,
+            preprepared_instruments,
+            gain_envelope_validated,
             transforms,
             samplers,
             native_input,
@@ -500,6 +556,7 @@ fn validate_resident(asset: &Asset, project_rate: u32, audio: &Audio) -> Result<
     Ok(())
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn project_with_source_bank<'a>(
     snapshot: &'a hex_project::Project,
@@ -520,6 +577,44 @@ pub(crate) fn project_with_source_bank<'a>(
         registry,
         instruments,
         shared_contexts,
+        transforms,
+        samplers,
+        native_input,
+        external_inputs,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn project_with_source_bank_and_instruments<'a>(
+    snapshot: &'a hex_project::Project,
+    sources: SourceBank<'a>,
+    sine_table: Option<Arc<hex_devices::SineTable>>,
+    registry: &hex_lattice::NativeDeviceRegistry<'_>,
+    instruments: &hex_lattice::NativeInstrumentRegistry<'_>,
+    shared_contexts: Arc<crate::shared_analytic::SharedAnalyticContextTable>,
+    preprepared_instruments: &mut crate::shared_analytic::PrePreparedInstruments,
+    gain_envelope_validated: bool,
+    transforms: Option<&crate::audio_transform::AudioTransformPreparation>,
+    samplers: Option<&dyn crate::native_device_resources::InstrumentResourcePreparation>,
+    native_input: Option<crate::device_automation::NativeParameterInputTarget>,
+    external_inputs: &[crate::device_automation::NativeParameterInputTarget],
+) -> Result<
+    (
+        Project,
+        crate::MidiArrangementPreview,
+        super::PreparedSourceInstruments,
+    ),
+    Invalid,
+> {
+    compile_with_midi_preview_and_instruments_scoped(
+        snapshot,
+        |asset, rate| sources.resolve(asset, rate),
+        sine_table,
+        registry,
+        instruments,
+        Some(shared_contexts),
+        Some(preprepared_instruments),
+        gain_envelope_validated,
         transforms,
         samplers,
         native_input,
