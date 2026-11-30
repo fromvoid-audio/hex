@@ -235,6 +235,18 @@ impl DelayPair {
         Ok(())
     }
 
+    #[inline(always)]
+    fn count_slice_activity(frames: &[Frame]) -> (usize, usize) {
+        let mut nonzero = 0_usize;
+        let mut any_bits = 0_usize;
+        for frame in frames {
+            let bits = frame[0].to_bits() | frame[1].to_bits();
+            nonzero += usize::from((bits & 0x7FFF_FFFF) != 0);
+            any_bits += usize::from(bits != 0);
+        }
+        (nonzero, any_bits)
+    }
+
     pub fn process(
         &mut self,
         input: &[Frame],
@@ -246,9 +258,82 @@ impl DelayPair {
         if input.len() != output.len() {
             return Err(CompensationError::BufferLength);
         }
-        for (source, target) in input.iter().zip(output) {
-            *target = self.process_frame(*source);
+        let len = input.len();
+        if len == 0 {
+            return Ok(());
         }
+        let capacity = self.ring.scratch.len();
+        if capacity == 0 {
+            output.copy_from_slice(input);
+            return Ok(());
+        }
+        let mut next = self.ring.scratch_cursor.next;
+        let scratch = &mut self.ring.scratch;
+        if len >= capacity {
+            let first = capacity - next;
+            output[..first].copy_from_slice(&scratch[next..]);
+            output[first..capacity].copy_from_slice(&scratch[..next]);
+            output[capacity..].copy_from_slice(&input[..len - capacity]);
+            let end_next = (next + len) % capacity;
+            let tail = &input[len - capacity..];
+            let tail_first = capacity - end_next;
+            scratch[end_next..].copy_from_slice(&tail[..tail_first]);
+            scratch[..end_next].copy_from_slice(&tail[tail_first..]);
+            let (nonzero, any_bits) = Self::count_slice_activity(tail);
+            self.ring.scratch_cursor.next = end_next;
+            self.ring.scratch_cursor.valid = capacity;
+            self.ring.dirty_len = capacity;
+            self.scratch_nonzero = nonzero;
+            self.scratch_any_bits = any_bits;
+            return Ok(());
+        }
+        let mut nonzero = self.scratch_nonzero;
+        let mut any_bits = self.scratch_any_bits;
+        let mut in_rem = input;
+        let mut out_rem = output;
+        while !in_rem.is_empty() {
+            let chunk_len = in_rem.len().min(capacity - next);
+            let (in_head, in_tail) = in_rem.split_at(chunk_len);
+            let (out_head, out_tail) = out_rem.split_at_mut(chunk_len);
+            let ring_slice = &mut scratch[next..next + chunk_len];
+            let mut added_nz = 0_usize;
+            let mut removed_nz = 0_usize;
+            let mut added_ab = 0_usize;
+            let mut removed_ab = 0_usize;
+            for ((&src, dst), slot) in in_head
+                .iter()
+                .zip(out_head.iter_mut())
+                .zip(ring_slice.iter_mut())
+            {
+                let previous = *slot;
+                *slot = src;
+                *dst = previous;
+                let in_bits = src[0].to_bits() | src[1].to_bits();
+                let prev_bits = previous[0].to_bits() | previous[1].to_bits();
+                added_nz += usize::from((in_bits & 0x7FFF_FFFF) != 0);
+                removed_nz += usize::from((prev_bits & 0x7FFF_FFFF) != 0);
+                added_ab += usize::from(in_bits != 0);
+                removed_ab += usize::from(prev_bits != 0);
+            }
+            nonzero = nonzero + added_nz - removed_nz;
+            any_bits = any_bits + added_ab - removed_ab;
+            next += chunk_len;
+            if next == capacity {
+                next = 0;
+            }
+            in_rem = in_tail;
+            out_rem = out_tail;
+        }
+        self.ring.scratch_cursor.next = next;
+        self.ring.scratch_cursor.valid = self
+            .ring
+            .scratch_cursor
+            .valid
+            .saturating_add(len)
+            .min(capacity);
+        self.ring.dirty_len = self.ring.dirty_len.saturating_add(len).min(capacity);
+        self.scratch_nonzero = nonzero;
+        self.scratch_any_bits = any_bits;
         Ok(())
     }
 
@@ -257,7 +342,8 @@ impl DelayPair {
             return Err(CompensationError::TransactionInactive);
         }
         let capacity = self.ring.scratch.len();
-        if capacity == 0 || frames.is_empty() {
+        let len = frames.len();
+        if capacity == 0 || len == 0 {
             return Ok(());
         }
         if self.scratch_any_bits == 0
@@ -265,64 +351,78 @@ impl DelayPair {
                 .iter()
                 .all(|f| (f[0].to_bits() | f[1].to_bits()) == 0)
         {
-            let count = frames.len();
-            self.ring.scratch_cursor.next = (self.ring.scratch_cursor.next + count) % capacity;
+            self.ring.scratch_cursor.next = (self.ring.scratch_cursor.next + len) % capacity;
             self.ring.scratch_cursor.valid = self
                 .ring
                 .scratch_cursor
                 .valid
-                .saturating_add(count)
+                .saturating_add(len)
                 .min(capacity);
             if self.ring.dirty_len == 0 {
                 self.ring.dirty_start = self.ring.scratch_cursor.next;
             } else {
-                self.ring.dirty_len = self.ring.dirty_len.saturating_add(count).min(capacity);
+                self.ring.dirty_len = self.ring.dirty_len.saturating_add(len).min(capacity);
             }
             return Ok(());
         }
         let mut next = self.ring.scratch_cursor.next;
+        let scratch = &mut self.ring.scratch;
+        if len >= capacity {
+            let end_next = (next + len) % capacity;
+            frames.rotate_right(capacity);
+            scratch.rotate_left(next);
+            frames[..capacity].swap_with_slice(scratch);
+            scratch.rotate_right(end_next);
+            let (nonzero, any_bits) = Self::count_slice_activity(scratch);
+            self.ring.scratch_cursor.next = end_next;
+            self.ring.scratch_cursor.valid = capacity;
+            self.ring.dirty_len = capacity;
+            self.scratch_nonzero = nonzero;
+            self.scratch_any_bits = any_bits;
+            return Ok(());
+        }
         let mut nonzero = self.scratch_nonzero;
         let mut any_bits = self.scratch_any_bits;
-        let scratch = &mut self.ring.scratch;
-        for frame in frames.iter_mut() {
-            let input = *frame;
-            let previous = scratch[next];
-            scratch[next] = input;
-            *frame = previous;
-            next += 1;
+        let mut rem = frames;
+        while !rem.is_empty() {
+            let chunk_len = rem.len().min(capacity - next);
+            let (head, tail) = rem.split_at_mut(chunk_len);
+            let ring_slice = &mut scratch[next..next + chunk_len];
+            let mut added_nz = 0_usize;
+            let mut removed_nz = 0_usize;
+            let mut added_ab = 0_usize;
+            let mut removed_ab = 0_usize;
+            for (frame, slot) in head.iter_mut().zip(ring_slice.iter_mut()) {
+                let input = *frame;
+                let previous = *slot;
+                *slot = input;
+                *frame = previous;
+                let in_bits = input[0].to_bits() | input[1].to_bits();
+                let prev_bits = previous[0].to_bits() | previous[1].to_bits();
+                added_nz += usize::from((in_bits & 0x7FFF_FFFF) != 0);
+                removed_nz += usize::from((prev_bits & 0x7FFF_FFFF) != 0);
+                added_ab += usize::from(in_bits != 0);
+                removed_ab += usize::from(prev_bits != 0);
+            }
+            nonzero = nonzero + added_nz - removed_nz;
+            any_bits = any_bits + added_ab - removed_ab;
+            next += chunk_len;
             if next == capacity {
                 next = 0;
             }
-            nonzero = nonzero + usize::from(input != [0.0; 2]) - usize::from(previous != [0.0; 2]);
-            any_bits = any_bits + usize::from((input[0].to_bits() | input[1].to_bits()) != 0)
-                - usize::from((previous[0].to_bits() | previous[1].to_bits()) != 0);
+            rem = tail;
         }
         self.ring.scratch_cursor.next = next;
         self.ring.scratch_cursor.valid = self
             .ring
             .scratch_cursor
             .valid
-            .saturating_add(frames.len())
+            .saturating_add(len)
             .min(capacity);
-        self.ring.dirty_len = self
-            .ring
-            .dirty_len
-            .saturating_add(frames.len())
-            .min(capacity);
+        self.ring.dirty_len = self.ring.dirty_len.saturating_add(len).min(capacity);
         self.scratch_nonzero = nonzero;
         self.scratch_any_bits = any_bits;
         Ok(())
-    }
-
-    fn process_frame(&mut self, input: Frame) -> Frame {
-        let previous = self.ring.push(input);
-        // For zero delay, previous equals input and the count stays zero.
-        self.scratch_nonzero = self.scratch_nonzero + usize::from(input != [0.0; 2])
-            - usize::from(previous != [0.0; 2]);
-        self.scratch_any_bits = self.scratch_any_bits
-            + usize::from((input[0].to_bits() | input[1].to_bits()) != 0)
-            - usize::from((previous[0].to_bits() | previous[1].to_bits()) != 0);
-        previous
     }
 
     pub fn commit_transaction(&mut self) -> Result<(), CompensationError> {
