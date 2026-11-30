@@ -218,15 +218,6 @@ impl RingPair {
     }
 }
 #[inline(always)]
-pub(super) fn read_slice_mature(slice: &[f32], cursor: usize, delay: f32, max_delay: f32) -> f32 {
-    let delay = delay.clamp(1.0, max_delay);
-    let whole_f = delay.floor();
-    let whole = whole_f as usize;
-    let fraction = delay - whole_f;
-    read_slice_mature_precomputed(slice, cursor, whole, fraction)
-}
-
-#[inline(always)]
 pub(super) fn read_slice_mature_precomputed(
     slice: &[f32],
     cursor: usize,
