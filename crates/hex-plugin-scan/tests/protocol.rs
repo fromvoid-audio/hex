@@ -1,3 +1,5 @@
+mod common;
+
 use hex_plugin_scan::*;
 fn text(packet: &mut Vec<u8>, s: &str) {
     packet.extend_from_slice(&(s.len() as u32).to_le_bytes());
@@ -77,8 +79,7 @@ fn failed_attempt_preserves_prior_valid_discovery_and_retains_error() {
 }
 #[test]
 fn static_architecture_refuses_before_any_process_load() {
-    let dir = std::env::temp_dir().join(format!("hex-scan-static-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = common::TestTempDir::new("hex-scan-static");
     let p = dir.join("input");
     std::fs::write(&p, b"not ELF").unwrap();
     assert!(binary_identity(&p, &hash(b"not ELF")).is_err());
@@ -98,5 +99,4 @@ fn static_architecture_refuses_before_any_process_load() {
         assert!(controlled_path(&dir, "link").is_err());
     }
     assert!(controlled_path(&dir, "../outside").is_err());
-    std::fs::remove_dir_all(dir).unwrap();
 }

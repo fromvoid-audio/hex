@@ -1,5 +1,7 @@
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
 //! Original helper artifacts only; no installed plug-ins or Hex UI execution.
+mod common;
+
 use hex_plugin_scan::macos::{
     build_identity::{Build, InstanceBuild},
     instance_package::InstancePackage,
@@ -7,10 +9,8 @@ use hex_plugin_scan::macos::{
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
 struct Copy(PathBuf);
 impl Drop for Copy {
     fn drop(&mut self) {
@@ -38,11 +38,7 @@ fn receipt() -> PathBuf {
 }
 fn owned() -> (Copy, PathBuf) {
     let source = receipt();
-    let root = std::env::temp_dir().join(format!(
-        "hex-instance-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+    let root = common::unique_path("hex-instance", "");
     fs::create_dir(&root).unwrap();
     copy_tree(
         &source.parent().unwrap().join("hex-vst3-instance.app"),
@@ -147,11 +143,7 @@ fn fixed_packaged_instance_matches_source_and_sealed_inventory() {
     assert!(Build::inspect(&package.receipt).is_err());
     // No source-checkout or arbitrary executable fallback.
     assert!(InstancePackage::inspect(app.parent().unwrap()).is_err());
-    let root = Copy(std::env::temp_dir().join(format!(
-        "hex-instance-package-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    )));
+    let root = Copy(common::unique_path("hex-instance-package", ""));
     fs::create_dir(&root.0).unwrap();
     let owned_app = root.0.join("hex.app");
     copy_tree(&app, &owned_app);

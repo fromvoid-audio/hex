@@ -1,6 +1,8 @@
 #![cfg(target_os = "linux")]
 //! Explicit original SDK Linux fixtures. Always ignored by default: run this
 //! named suite with --ignored and the independently built receipt for evidence.
+mod common;
+
 use std::{
     io::{BufRead, BufReader, Write},
     path::PathBuf,
@@ -149,11 +151,10 @@ fn arbitrary_installed_directory_names_are_refused_without_a_child() {
         "only original controlled fixture names allowed"
     );
 }
-fn copy_fixtures(label: &str) -> (PathBuf, PathBuf) {
+fn copy_fixtures(label: &str) -> (common::TestTempDir, PathBuf) {
     let original = receipt();
     let root = original.parent().unwrap();
-    let dir = std::env::temp_dir().join(format!("hex-scan-{label}-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = common::TestTempDir::new(&format!("hex-scan-{label}"));
     let parsed = hex_plugin_scan::Receipt::load(&original).unwrap();
     std::fs::copy(&original, dir.join("controlled-fixtures.json")).unwrap();
     std::fs::copy(root.join("hex-vst3-probe"), dir.join("hex-vst3-probe")).unwrap();
@@ -190,12 +191,11 @@ fn actual_failed_scan_preserves_previous_valid_report() {
         good["catalog"]["last_valid"]
     );
     assert!(!failed["catalog"]["last_error"].is_null());
-    std::fs::remove_dir_all(dir).unwrap();
 }
 #[test]
 #[ignore = "requires explicit pinned SDK controlled receipt"]
 fn changed_receipt_after_real_native_spawn_refuses_after_cleanup() {
-    let (dir, receipt) = copy_fixtures("changed");
+    let (_dir, receipt) = copy_fixtures("changed");
     let mut child = Command::new(env!("CARGO_BIN_EXE_hex-plugin-scan"))
         .arg(&receipt)
         .args(["hang", "1000"])
@@ -226,7 +226,6 @@ fn changed_receipt_after_real_native_spawn_refuses_after_cleanup() {
         "controlled receipt changed during probe"
     );
     assert!(r["catalog"]["last_valid"].is_null());
-    std::fs::remove_dir_all(dir).unwrap();
 }
 #[test]
 #[ignore = "requires explicit pinned SDK controlled receipt"]
