@@ -1,10 +1,16 @@
+use super::state::PAYLOAD_BYTES_V1;
 use super::*;
+use crate::wavetable::WavetableInterpolation;
 use hex_lattice::{
-    BorrowedDeviceResources, DeviceResourceIdentity, DeviceResourcePcm, DeviceResourceView,
-    EMPTY_DEVICE_RESOURCES, NativeInstrumentEvent, NativeInstrumentRuntimeLimits,
-    NativeInstrumentRuntimePair, TuningTable,
+    BorrowedDeviceResources, DevicePreparationContext, DeviceResourceIdentity, DeviceResourcePcm,
+    DeviceResourceView, EMPTY_DEVICE_RESOURCES, NativeInstrumentDefinition, NativeInstrumentEvent,
+    NativeInstrumentRuntimeError, NativeInstrumentRuntimeLimits, NativeInstrumentRuntimePair,
+    TuningTable,
 };
-use hex_lattice_contract::{DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot};
+use hex_lattice_contract::{
+    DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot, DeviceContractError,
+    NativeDeviceMetadata, NativeDeviceState, ParameterValue,
+};
 use std::f64::consts::TAU;
 
 fn identity(asset: u64, derivation_version: u32) -> DeviceResourceIdentity {
