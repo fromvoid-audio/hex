@@ -232,7 +232,12 @@ impl SaturatorRuntime {
                 self.silent_frames = 0;
             }
             let dry = std::mem::replace(&mut self.delay[self.delay_index], [in_l, in_r]);
-            self.delay_index = (self.delay_index + 1) % LATENCY_FRAMES;
+            let next_delay = self.delay_index + 1;
+            self.delay_index = if next_delay == LATENCY_FRAMES {
+                0
+            } else {
+                next_delay
+            };
             dry_l[i] = dry[0];
             dry_r[i] = dry[1];
 

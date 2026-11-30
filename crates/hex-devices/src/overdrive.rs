@@ -41,21 +41,24 @@ use crate::oversampling::{BLOCK_CHUNK, Kernel, LATENCY_FRAMES, Oversampler, Shap
 ///   generating warm 2nd + 3rd pedal harmonics while a post-shaper DC blocker removes
 ///   rectified DC.
 const ASYMMETRY_BIAS: f64 = 0.18;
+/// Precomputed `tanh(ASYMMETRY_BIAS)` (verified bit-exact against `0.18_f64.tanh()` in tests).
+const ASYMMETRY_TB: f64 = 0.178_080_868_117_330_2;
+/// Precomputed `1.0 / (1.0 - tanh(ASYMMETRY_BIAS)^2)`.
+const ASYMMETRY_INV_SECH2: f64 = 1.0 / (1.0 - ASYMMETRY_TB * ASYMMETRY_TB);
+
 #[derive(Clone, Copy)]
 struct AsymmetricPedal {
     tb: f64,
     inv_sech2: f64,
 }
-static ASYMMETRIC_PEDAL: std::sync::OnceLock<AsymmetricPedal> = std::sync::OnceLock::new();
+static ASYMMETRIC_PEDAL: AsymmetricPedal = AsymmetricPedal {
+    tb: ASYMMETRY_TB,
+    inv_sech2: ASYMMETRY_INV_SECH2,
+};
 impl AsymmetricPedal {
-    fn shared() -> &'static Self {
-        ASYMMETRIC_PEDAL.get_or_init(|| {
-            let tb = ASYMMETRY_BIAS.tanh();
-            Self {
-                tb,
-                inv_sech2: 1.0 / (1.0 - tb * tb),
-            }
-        })
+    #[inline(always)]
+    const fn shared() -> &'static Self {
+        &ASYMMETRIC_PEDAL
     }
 }
 impl Shaper for AsymmetricPedal {
@@ -69,6 +72,32 @@ impl Shaper for AsymmetricPedal {
     #[inline(always)]
     fn antiderivative(&self, x: f64) -> f64 {
         (hex_dsp::fast_ln_cosh_f64(x + ASYMMETRY_BIAS) - x * self.tb) * self.inv_sech2
+    }
+    #[inline(always)]
+    fn antiderivative_8(&self, x: &[f64; 8]) -> [f64; 8] {
+        let shifted = [
+            x[0] + ASYMMETRY_BIAS,
+            x[1] + ASYMMETRY_BIAS,
+            x[2] + ASYMMETRY_BIAS,
+            x[3] + ASYMMETRY_BIAS,
+            x[4] + ASYMMETRY_BIAS,
+            x[5] + ASYMMETRY_BIAS,
+            x[6] + ASYMMETRY_BIAS,
+            x[7] + ASYMMETRY_BIAS,
+        ];
+        let lc = hex_dsp::fast_ln_cosh_f64_8(&shifted);
+        let tb = self.tb;
+        let inv = self.inv_sech2;
+        [
+            (lc[0] - x[0] * tb) * inv,
+            (lc[1] - x[1] * tb) * inv,
+            (lc[2] - x[2] * tb) * inv,
+            (lc[3] - x[3] * tb) * inv,
+            (lc[4] - x[4] * tb) * inv,
+            (lc[5] - x[5] * tb) * inv,
+            (lc[6] - x[6] * tb) * inv,
+            (lc[7] - x[7] * tb) * inv,
+        ]
     }
 }
 
@@ -613,7 +642,12 @@ impl OverdriveRuntime {
             let input_peak = bl.abs().max(br.abs());
             let [dl, dr, bp] =
                 std::mem::replace(&mut self.delay[self.delay_index], [in_l, in_r, input_peak]);
-            self.delay_index = (self.delay_index + 1) % LATENCY_FRAMES;
+            let next_delay = self.delay_index + 1;
+            self.delay_index = if next_delay == LATENCY_FRAMES {
+                0
+            } else {
+                next_delay
+            };
             dry_l[i] = dl;
             dry_r[i] = dr;
             delayed_peak[i] = bp;
