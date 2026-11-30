@@ -659,8 +659,8 @@ mod tests {
             assert!(Instant::now() < deadline, "session fixture did not start");
             std::thread::yield_now();
         }
-        let path =
-            std::env::temp_dir().join(format!("hex-update-ui-save-{}.hex", std::process::id()));
+        let _temp_file = crate::test_temp::TestTempFile::new("hex-update-ui-save", "hex");
+        let path = _temp_file.path().to_path_buf();
         service.submit(Request::SaveNew(path.clone())).unwrap();
         let state = loop {
             if let Ok(event) = service.try_event() {
@@ -742,7 +742,6 @@ mod tests {
             view.persistence.update_flow.phase,
             Phase::Idle
         )));
-        std::fs::remove_file(path).unwrap();
     }
 
     #[gpui::test]
@@ -756,8 +755,8 @@ mod tests {
             );
             std::thread::yield_now();
         }
-        let path =
-            std::env::temp_dir().join(format!("hex-update-ui-success-{}.hex", std::process::id()));
+        let _temp_file = crate::test_temp::TestTempFile::new("hex-update-ui-success", "hex");
+        let path = _temp_file.path().to_path_buf();
         service.submit(Request::SaveNew(path.clone())).unwrap();
         let state = loop {
             if let Ok(event) = service.try_event() {
@@ -878,6 +877,5 @@ mod tests {
             std::thread::yield_now();
         }
         assert!(approved.load(Ordering::SeqCst));
-        std::fs::remove_file(path).unwrap();
     }
 }

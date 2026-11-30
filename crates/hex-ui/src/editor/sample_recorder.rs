@@ -891,21 +891,8 @@ mod tests {
         let (project, _, _, _) = audio_project();
         let (window, editor) = editor_window(cx, project, Default::default());
         let mut visual = VisualTestContext::from_window(window, cx);
-        struct TestRoot(PathBuf);
-        impl Drop for TestRoot {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let root = std::env::temp_dir().join(format!(
-            "Hex-Recovery-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-        ));
-        let _cleanup = TestRoot(root.clone());
+        let _cleanup = crate::test_temp::TestTempDir::uncreated("Hex-Recovery");
+        let root = _cleanup.path().to_path_buf();
         let directory = root.join("Take-ABC");
         let result = write_sample_take(Ok(root.clone()), "Take-ABC", |path| {
             std::fs::create_dir(path)?;

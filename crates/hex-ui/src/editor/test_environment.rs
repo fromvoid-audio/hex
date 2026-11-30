@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, AtomicU64, Ordering},
+        atomic::{AtomicBool, Ordering},
     },
     task::{Poll, Waker},
 };
@@ -19,8 +19,6 @@ pub(super) struct Inputs {
     pub(super) defaults: [bool; 4],
 }
 
-static NEXT_ROOT: AtomicU64 = AtomicU64::new(0);
-
 struct OwnedRoot {
     path: PathBuf,
     retain_for_evidence: AtomicBool,
@@ -28,11 +26,7 @@ struct OwnedRoot {
 impl OwnedRoot {
     fn create() -> io::Result<Self> {
         for _ in 0..128 {
-            let path = std::env::temp_dir().join(format!(
-                "hex-editor-test-{}-{}",
-                std::process::id(),
-                NEXT_ROOT.fetch_add(1, Ordering::Relaxed),
-            ));
+            let path = crate::test_temp::unique_path("hex-editor-test");
             match fs::create_dir(&path) {
                 Ok(()) => {
                     return Ok(Self {

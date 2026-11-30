@@ -131,14 +131,7 @@ fn fixture(
     let tracks = input.tracks;
     assert!(path.is_file(), "existing profile fixture required");
     let mut scratch = Scratch {
-        path: std::env::temp_dir().join(format!(
-            "hex-navigation-framework-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        )),
+        path: crate::test_temp::unique_path("hex-navigation-framework"),
         palette: theme::preferences(),
         created: false,
     };

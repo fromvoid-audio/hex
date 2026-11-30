@@ -600,13 +600,7 @@ mod tests {
     }
     fn persisted(command: Command, track: TrackId, expected: &str) {
         use hex_session::service::Service;
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let directory = std::env::temp_dir().join(format!(
-            "hex-track-name-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&directory).unwrap();
+        let directory = crate::test_temp::TestTempDir::new("hex-track-name");
         let path = directory.join("renamed.hex");
         let service = Service::new(48_000, 32, 8_000_000).unwrap();
         next(&service);
@@ -640,7 +634,7 @@ mod tests {
             expected
         );
         drop(service);
-        std::fs::remove_dir_all(directory).unwrap();
+        drop(directory);
     }
     #[gpui::test]
     fn focused_track_header_renames_inline_enter_is_one_persisted_canonical_edit(

@@ -6,22 +6,8 @@ use hex_project::{Command, Project};
 use hex_session::service::{ProjectSource, Request, Service};
 use std::{path::PathBuf, sync::Arc};
 
-struct Dir(PathBuf);
-impl Drop for Dir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-fn dir() -> Dir {
-    // Parallel tests can share a clock tick; a counter keeps directories distinct.
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "hex-leftover-ui-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    std::fs::create_dir_all(&path).unwrap();
-    Dir(path)
+fn dir() -> crate::test_temp::TestTempDir {
+    crate::test_temp::TestTempDir::new("hex-leftover-ui")
 }
 /// A published untitled journal left by a previous editing session.
 fn leave_untitled_journal(slot: &std::path::Path) -> Vec<u8> {
@@ -74,7 +60,7 @@ fn leave_untitled_journal(slot: &std::path::Path) -> Vec<u8> {
 #[test]
 fn detection_is_read_only_and_tracks_later_rewrites() {
     let root = dir();
-    let slot = root.0.join("recovery/untitled.hex-journal");
+    let slot = root.join("recovery/untitled.hex-journal");
     assert!(hex_session::service::leftover_recovery(&slot, None).is_none());
     let bytes = leave_untitled_journal(&slot);
     let found = hex_session::service::leftover_recovery(&slot, None).expect("leftover found");
@@ -91,14 +77,14 @@ fn detection_is_read_only_and_tracks_later_rewrites() {
         hex_session::service::leftover_recovery(&slot, None).is_none(),
         "unreadable slot"
     );
-    let saved = root.0.join("song.hex");
+    let saved = root.join("song.hex");
     assert!(hex_session::service::leftover_recovery(&slot, Some(&saved)).is_none());
 }
 
 #[gpui::test]
 fn startup_offers_the_leftover_keep_leaves_it_and_recover_opens_it(cx: &mut gpui::TestAppContext) {
     let root = dir();
-    let slot = root.0.join("recovery/untitled.hex-journal");
+    let slot = root.join("recovery/untitled.hex-journal");
     let bytes = leave_untitled_journal(&slot);
     let (handle, editor) = editor_window(cx, Project::new(48_000).unwrap(), Arc::default());
     editor.update(cx, |view, _| {
@@ -162,7 +148,7 @@ fn startup_offers_the_leftover_keep_leaves_it_and_recover_opens_it(cx: &mut gpui
 #[gpui::test]
 fn discard_once_sets_the_work_aside_where_it_can_be_reopened(cx: &mut gpui::TestAppContext) {
     let root = dir();
-    let slot = root.0.join("recovery/untitled.hex-journal");
+    let slot = root.join("recovery/untitled.hex-journal");
     let bytes = leave_untitled_journal(&slot);
     let (handle, editor) = editor_window(cx, Project::new(48_000).unwrap(), Arc::default());
     editor.update(cx, |view, _| {
@@ -214,7 +200,7 @@ fn discard_once_sets_the_work_aside_where_it_can_be_reopened(cx: &mut gpui::Test
         "ambiguous folder refuses"
     );
     assert!(
-        hex_session::service::kept_journal(&root.0).is_err(),
+        hex_session::service::kept_journal(root.path()).is_err(),
         "folder without a journal refuses"
     );
 }
@@ -227,8 +213,8 @@ fn launch_offers_each_untitled_leftover_and_sets_a_recovered_foreign_slot_aside(
     cx: &mut gpui::TestAppContext,
 ) {
     let root = dir();
-    let own = root.0.join("recovery/untitled.hex-journal");
-    let foreign = root.0.join("recovery/untitled-2.hex-journal");
+    let own = root.join("recovery/untitled.hex-journal");
+    let foreign = root.join("recovery/untitled-2.hex-journal");
     let own_bytes = leave_untitled_journal(&own);
     let foreign_bytes = leave_untitled_journal(&foreign);
     let (handle, editor) = editor_window(cx, Project::new(48_000).unwrap(), Arc::default());
@@ -286,7 +272,7 @@ fn launch_offers_each_untitled_leftover_and_sets_a_recovered_foreign_slot_aside(
     editor.update(cx, |view, _| {
         view.service = Service::new(48_000, 8, 128).unwrap();
     });
-    let kept: Vec<Vec<u8>> = std::fs::read_dir(root.0.join("recovery"))
+    let kept: Vec<Vec<u8>> = std::fs::read_dir(root.join("recovery"))
         .unwrap()
         .filter_map(Result::ok)
         .filter(|entry| entry.path().is_dir())

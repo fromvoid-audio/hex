@@ -4,17 +4,9 @@ use gpui::{TestAppContext, VisualTestContext};
 use hex_session::service::Service;
 use std::{
     fs,
-    sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
-struct Files(PathBuf);
-impl Drop for Files {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 fn pump(
     editor: &gpui::Entity<EditorView>,
     cx: &mut TestAppContext,
@@ -47,18 +39,13 @@ fn settled(view: &EditorView) -> bool {
 fn fixture(
     cx: &mut TestAppContext,
 ) -> (
-    Files,
+    crate::test_temp::TestTempDir,
     PathBuf,
     Vec<u8>,
     VisualTestContext,
     gpui::Entity<EditorView>,
 ) {
-    let root = std::env::temp_dir().join(format!(
-        "hex-upgrade-dialog-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
-    fs::create_dir(&root).unwrap();
+    let root = crate::test_temp::TestTempDir::new("hex-upgrade-dialog");
     fs::create_dir(root.join("samples")).unwrap();
     let path = root.join("My Original.hex");
     let service = Service::new(48_000, 16, 8_000_000).unwrap();
@@ -171,7 +158,7 @@ fn fixture(
                     window,
                     cx,
                     service,
-                    &root,
+                    root.path(),
                     root.join("project-directory.json"),
                 )
             })
@@ -182,7 +169,7 @@ fn fixture(
         settled(view) && view.persistence.document_format_upgrade_required
     });
     assert!(!cx.has_pending_prompt(), "opening never asks to overwrite");
-    (Files(root), path, original, visual, editor)
+    (root, path, original, visual, editor)
 }
 fn save(editor: &gpui::Entity<EditorView>, visual: &mut VisualTestContext) {
     editor.update(visual, |view, cx| view.save_project(cx));
@@ -254,8 +241,8 @@ fn older_format_explicit_overwrite_warns_once_and_save_as_keeps_original(cx: &mu
     save(&editor, &mut visual);
     visual.simulate_prompt_answer("save as…");
     wait_for_picker(&editor, &mut visual);
-    let copy = files.0.join("My Original-v2/My Original-v2.hex");
-    visual.simulate_new_path_selection(|_| Some(files.0.join("My Original-v2.hex")));
+    let copy = files.join("My Original-v2/My Original-v2.hex");
+    visual.simulate_new_path_selection(|_| Some(files.join("My Original-v2.hex")));
     pump(&editor, &mut visual, |view| {
         settled(view) && !view.persistence.document_format_upgrade_required
     });
@@ -300,7 +287,7 @@ fn older_format_cancel_during_save_before_open_clears_the_open_intent(cx: &mut T
     pump(&editor, &mut visual, |view| {
         settled(view) && view.state.as_ref().unwrap().unsaved
     });
-    let next = files.0.join("next.hex");
+    let next = files.join("next.hex");
     fs::write(&next, &original).unwrap();
     editor.update(&mut visual, |view, cx| {
         view.persistence.pending_open_path = Some(next);
@@ -375,7 +362,7 @@ fn worker_discovered_warning_cannot_overwrite_a_replaced_document(cx: &mut TestA
         settled(view) && view.persistence.save_dialog_open
     });
     assert!(visual.has_pending_prompt());
-    let other = files.0.join("other.hex");
+    let other = files.join("other.hex");
     fs::write(&other, &original).unwrap();
     editor.update(&mut visual, |view, _| {
         view.service.submit(Request::Open(other.clone())).unwrap();

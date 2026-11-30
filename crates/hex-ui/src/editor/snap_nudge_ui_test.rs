@@ -121,6 +121,7 @@ fn snap_nudge_worker_history_keeps_source_and_other_tracks(cx: &mut TestAppConte
             }))
             .unwrap();
         next(&service);
+        let mut _temp_wav = None;
         if midi {
             service
                 .submit(Request::Edit(Command::PlaceMidiClip {
@@ -130,8 +131,9 @@ fn snap_nudge_worker_history_keeps_source_and_other_tracks(cx: &mut TestAppConte
                 }))
                 .unwrap();
         } else {
-            let path =
-                std::env::temp_dir().join(format!("hex-snap-nudge-{}.wav", std::process::id()));
+            let wav_file = crate::test_temp::TestTempFile::new("hex-snap-nudge", "wav");
+            let path = wav_file.path().to_path_buf();
+            _temp_wav = Some(wav_file);
             let mut wav = Vec::new();
             wav.extend_from_slice(b"RIFF");
             wav.extend_from_slice(&44u32.to_le_bytes());

@@ -2,20 +2,14 @@ use super::*;
 use crate::editor::{OpenProject, SaveAsProject, SaveProject};
 use gpui::{AppContext, TestAppContext, VisualTestContext};
 use hex_session::service::{Request, Service};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 
-struct Directory(PathBuf);
+struct Directory(crate::test_temp::TestTempDir);
 impl Directory {
     fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "hex-project-folder-ui-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&path).unwrap();
-        std::fs::create_dir(path.join("samples")).unwrap();
-        Self(path)
+        let dir = crate::test_temp::TestTempDir::new("hex-project-folder-ui");
+        std::fs::create_dir(dir.join("samples")).unwrap();
+        Self(dir)
     }
     fn preferences(&self) -> PathBuf {
         self.0.join("project-directory.json")
@@ -36,7 +30,7 @@ impl Directory {
                         window,
                         cx,
                         service,
-                        &self.0,
+                        self.0.path(),
                         self.preferences(),
                     )
                 })
@@ -50,11 +44,6 @@ impl Directory {
         editor.update_in(&mut visual, |view, window, _| view.focus.focus(window));
         visual.run_until_parked();
         (visual, editor)
-    }
-}
-impl Drop for Directory {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
     }
 }
 
@@ -576,7 +565,7 @@ fn project_directory_named_save_uses_actual_document_path_without_a_chooser(
                     window,
                     cx,
                     service,
-                    &owned.0,
+                    owned.0.path(),
                     owned.preferences(),
                 )
             });
@@ -804,7 +793,7 @@ fn startup_named_document(
                     window,
                     cx,
                     service,
-                    &owned.0,
+                    owned.0.path(),
                     owned.preferences(),
                 )
             });

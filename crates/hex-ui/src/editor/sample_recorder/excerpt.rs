@@ -292,9 +292,6 @@ mod tests {
     use hex_media::waveform::Peak;
     use hex_session::CachedWaveform;
     use std::fs;
-    use std::sync::atomic::AtomicU64;
-
-    static NEXT: AtomicU64 = AtomicU64::new(0);
 
     fn dummy_preview() -> hex_session::service::AudioPreview {
         hex_session::service::AudioPreview {
@@ -308,12 +305,7 @@ mod tests {
 
     #[test]
     fn dropping_unoffered_excerpt_preserves_substituted_foreign_bytes_and_records_path() {
-        let dir = std::env::temp_dir().join(format!(
-            "hex-excerpt-custody-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&dir).unwrap();
+        let dir = crate::test_temp::TestTempDir::new("hex-excerpt-custody");
         let excerpt_path = dir.join("take-excerpt.wav");
         let stage_path = dir.join(".hex-export-1-0.tmp");
         fs::write(&excerpt_path, b"original-excerpt-wav").unwrap();
@@ -348,8 +340,6 @@ mod tests {
         );
         let recorded = retained.snapshot();
         assert_eq!(recorded, vec![excerpt_path, stage_path]);
-
-        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

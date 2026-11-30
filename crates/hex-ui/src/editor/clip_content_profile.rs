@@ -7,7 +7,7 @@ use gpui::{
 use hex_session::service::{Request, Service};
 use std::{
     path::PathBuf,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 #[path = "navigation_profile.rs"]
