@@ -9,12 +9,10 @@ fn a_busy_queued_range_export_reenables_export_and_close(cx: &mut TestAppContext
         let service = Service::new(48_000, 8, 8_000_000).expect("test service");
         EditorView::new(window, cx, service, Err("offline test".into()))
     });
-    let directory = std::env::temp_dir();
-    let id = std::process::id();
-    let first = directory.join(format!("hex-export-refusal-first-{id}.wav"));
-    let range = directory.join(format!("hex-export-refusal-range-{id}.wav"));
-    let _ = std::fs::remove_file(&first);
-    let _ = std::fs::remove_file(&range);
+    let first_guard = crate::test_temp::TestTempFile::new("hex-export-refusal-first", "wav");
+    let range_guard = crate::test_temp::TestTempFile::new("hex-export-refusal-range", "wav");
+    let first = first_guard.path().to_path_buf();
+    let range = range_guard.path().to_path_buf();
     let control = ExportControl::default();
     window
         .update(cx, |view, window, cx| {
@@ -62,5 +60,4 @@ fn a_busy_queued_range_export_reenables_export_and_close(cx: &mut TestAppContext
         })
         .expect("editor window");
     assert!(!range.exists(), "a refused range export writes nothing");
-    let _ = std::fs::remove_file(&first);
 }

@@ -634,27 +634,23 @@ mod tests {
         else {
             panic!("track")
         };
-        struct BrowserDirectory(std::path::PathBuf);
-        impl Drop for BrowserDirectory {
-            fn drop(&mut self) {
-                let _ = std::fs::remove_dir_all(&self.0);
-            }
-        }
-        let directory =
-            std::env::temp_dir().join(format!("hex-header-volume-record-{}", std::process::id()));
-        std::fs::create_dir(&directory).unwrap();
-        let browser = BrowserDirectory(directory);
-        std::fs::create_dir(browser.0.join("samples")).unwrap();
+        let browser = crate::test_temp::TestTempDir::new("hex-header-volume-record");
+        std::fs::create_dir(browser.join("samples")).unwrap();
         let handle = *cx.add_window(|_, _| gpui::Empty);
         let editor = cx
             .update_window(handle, |_, window, cx| {
                 let service = hex_session::service::Service::new(48_000, 32, 8_000_000).unwrap();
                 let editor = window.replace_root(cx, |window, cx| {
-                    EditorView::new_for_test_with_browser_directory(window, cx, service, &browser.0)
+                    EditorView::new_for_test_with_browser_directory(
+                        window,
+                        cx,
+                        service,
+                        browser.path(),
+                    )
                 });
                 editor.update(cx, |view, cx| {
-                    assert_eq!(view.browser.directory, browser.0.join("samples"));
-                    assert_eq!(view.browser.places, vec![browser.0.join("samples")]);
+                    assert_eq!(view.browser.directory, browser.join("samples"));
+                    assert_eq!(view.browser.places, vec![browser.join("samples")]);
                     view.state = Some(Arc::new(hex_session::service::ViewState {
                         canonical_audio_source: None,
                         comparison_audio: None,

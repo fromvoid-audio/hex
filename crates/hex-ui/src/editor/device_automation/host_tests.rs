@@ -1316,13 +1316,7 @@ fn invalid_gain_text_blocks_starting_an_automation_gesture(cx: &mut TestAppConte
 pub(in crate::editor) struct TestWave(pub(in crate::editor) std::path::PathBuf);
 impl TestWave {
     pub(in crate::editor) fn new() -> Self {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "hex-draft-test-{}-{}.wav",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let path = crate::test_temp::unique_file_path("hex-draft-test", "wav");
         let mut wav = Vec::new();
         wav.extend_from_slice(b"RIFF");
         wav.extend_from_slice(&44_u32.to_le_bytes());

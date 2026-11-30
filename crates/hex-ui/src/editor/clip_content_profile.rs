@@ -62,14 +62,7 @@ fn headless_time_selection_framework_profile(cx: &mut TestAppContext) {
     let path = fixtures.join("100.hex");
     assert!(path.is_file(), "existing 100-track fixture required");
     let mut scratch = Scratch {
-        path: std::env::temp_dir().join(format!(
-            "hex-selection-framework-{}-{}",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .expect("clock")
-                .as_nanos()
-        )),
+        path: crate::test_temp::unique_path("hex-selection-framework"),
         palette: theme::preferences(),
         created: false,
     };

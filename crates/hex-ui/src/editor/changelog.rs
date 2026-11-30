@@ -526,23 +526,15 @@ mod ui_tests {
         AppContext, Entity, Modifiers, MouseButton, TestAppContext, VisualTestContext, point, size,
     };
 
-    struct Directory(std::path::PathBuf);
-    impl Drop for Directory {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-    fn fixture(cx: &mut TestAppContext) -> (Directory, VisualTestContext, Entity<EditorView>) {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "hex-changelog-ui-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&path).unwrap();
-        std::fs::create_dir(path.join("samples")).unwrap();
-        let directory = Directory(path);
+    fn fixture(
+        cx: &mut TestAppContext,
+    ) -> (
+        crate::test_temp::TestTempDir,
+        VisualTestContext,
+        Entity<EditorView>,
+    ) {
+        let directory = crate::test_temp::TestTempDir::new("hex-changelog-ui");
+        std::fs::create_dir(directory.join("samples")).unwrap();
         cx.update(super::super::bind_editor_keys);
         let handle = *cx.add_window(|_, _| gpui::Empty);
         let editor = cx
@@ -552,7 +544,7 @@ mod ui_tests {
                         window,
                         cx,
                         hex_session::service::Service::new(48_000, 32, 0).unwrap(),
-                        &directory.0,
+                        directory.path(),
                     )
                 })
             })

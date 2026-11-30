@@ -877,11 +877,12 @@ fn alias_keys_leave_text_and_foreground_automation_ownership_intact(cx: &mut Tes
 fn diagnostics_reconstruct_real_pointer_shortcut_and_worker_receipt_without_text(
     cx: &mut TestAppContext,
 ) {
-    let directory =
-        std::env::temp_dir().join(format!("hex-input-action-log-{}", std::process::id()));
-    let mut log =
-        hex_diagnostics::SessionLog::start_with_context(directory.clone(), "fixture source")
-            .unwrap();
+    let directory = crate::test_temp::TestTempDir::uncreated("hex-input-action-log");
+    let mut log = hex_diagnostics::SessionLog::start_with_context(
+        directory.path().to_path_buf(),
+        "fixture source",
+    )
+    .unwrap();
     cx.update(|cx| {
         crate::install_session_log(cx, Ok(log.handle()));
         crate::install_action_diagnostics(cx, true);
@@ -905,5 +906,4 @@ fn diagnostics_reconstruct_real_pointer_shortcut_and_worker_receipt_without_text
     assert!(text.contains("ClientReceived"), "{text}");
     assert!(text.contains("stage=view_observed"), "{text}");
     println!("diagnostic fixture log:\n{text}");
-    std::fs::remove_dir_all(directory).unwrap();
 }

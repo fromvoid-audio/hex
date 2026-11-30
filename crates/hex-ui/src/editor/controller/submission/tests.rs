@@ -4,7 +4,6 @@ use super::*;
 use crate::editor::EditorView;
 use gpui::{TestAppContext, WindowHandle};
 use hex_session::service::{ExportControl, Service};
-use std::path::PathBuf;
 
 fn editor(cx: &mut TestAppContext) -> WindowHandle<EditorView> {
     cx.add_window(|window, cx| {
@@ -76,21 +75,25 @@ struct ExportCustody {
     error: Option<String>,
 }
 
-fn export_paths(tag: &str) -> (PathBuf, PathBuf) {
-    let directory = std::env::temp_dir();
-    let id = std::process::id();
-    let first = directory.join(format!("hex-submission-{tag}-first-{id}.wav"));
-    let second = directory.join(format!("hex-submission-{tag}-second-{id}.wav"));
-    let _ = std::fs::remove_file(&first);
-    let _ = std::fs::remove_file(&second);
-    (first, second)
+fn export_paths(
+    tag: &str,
+) -> (
+    crate::test_temp::TestTempFile,
+    crate::test_temp::TestTempFile,
+) {
+    (
+        crate::test_temp::TestTempFile::new(&format!("hex-submission-{tag}-first"), "wav"),
+        crate::test_temp::TestTempFile::new(&format!("hex-submission-{tag}-second"), "wav"),
+    )
 }
 
 /// The first export takes the service's single export slot; the second is
 /// refused Busy with export custody already installed, as the export dialog
 /// installs it. `queued` drains both through `tick` in one pass instead.
 fn refused_export_custody(cx: &mut TestAppContext, queued: bool) -> ExportCustody {
-    let (first, second) = export_paths(if queued { "queued" } else { "direct" });
+    let (first_guard, second_guard) = export_paths(if queued { "queued" } else { "direct" });
+    let first = first_guard.path().to_path_buf();
+    let second = second_guard.path().to_path_buf();
     let window = editor(cx);
     let control = ExportControl::default();
     let custody = window
@@ -123,7 +126,6 @@ fn refused_export_custody(cx: &mut TestAppContext, queued: bool) -> ExportCustod
         })
         .expect("editor window");
     assert!(!second.exists(), "a refused export writes nothing");
-    let _ = std::fs::remove_file(&first);
     custody
 }
 

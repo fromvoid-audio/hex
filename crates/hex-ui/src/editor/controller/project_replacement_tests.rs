@@ -310,7 +310,7 @@ fn only_successful_open_response_promotes_the_worker_document_path(cx: &mut Test
         EditorView::new(window, cx, service, Err("offline test".into()))
     });
     let project = Arc::new(Project::new(48_000).expect("project"));
-    let actual_path = std::env::temp_dir().join("recent-open-document.hex");
+    let actual_path = crate::test_temp::unique_file_path("recent-open-document", "hex");
     window
         .update(cx, |view, _, cx| {
             let success = open_response(
@@ -326,7 +326,7 @@ fn only_successful_open_response_promotes_the_worker_document_path(cx: &mut Test
                 std::slice::from_ref(&actual_path)
             );
 
-            let failure_path = std::env::temp_dir().join("failed-open-request.hex");
+            let failure_path = crate::test_temp::unique_file_path("failed-open-request", "hex");
             let failure = open_response(event(project, 2, false), Some(failure_path), true);
             assert!(view.receive(failure).is_none());
             assert_eq!(
@@ -664,8 +664,7 @@ fn stopped_restore_installs_fresh_without_replacing_project_or_losing_policy_to_
 
 #[gpui::test]
 fn failed_batch_worker_event_displays_original_path_in_status_and_tooltip(cx: &mut TestAppContext) {
-    let directory = std::env::temp_dir().join(format!("hex-Batch-UI-{}", std::process::id()));
-    std::fs::create_dir(&directory).expect("fixture directory");
+    let directory = crate::test_temp::TestTempDir::new("hex-Batch-UI");
     let path = directory.join("Kick.WAV");
     std::fs::write(&path, b"not a wav").expect("malformed mixed-case fixture");
     let window = cx.add_window(|window, cx| {
@@ -707,7 +706,6 @@ fn failed_batch_worker_event_displays_original_path_in_status_and_tooltip(cx: &m
             assert_eq!(after.unsaved, before.unsaved);
         })
         .expect("deliver production batch failure");
-    std::fs::remove_dir_all(directory).expect("remove fixture");
 }
 
 /// One fixture output for the held-endpoint protocol tests; the fixture lease

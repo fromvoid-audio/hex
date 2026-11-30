@@ -1401,8 +1401,8 @@ mod window_tests {
             .expect("add utility");
         let device_event = next_service_event(&service);
         let device = device_event.state.project.tracks()[0].devices()[0].id();
-        let path =
-            std::env::temp_dir().join(format!("hex-clean-device-draft-{}.hex", std::process::id()));
+        let path_guard = crate::test_temp::TestTempFile::new("hex-clean-device-draft", "hex");
+        let path = path_guard.path().to_path_buf();
         service
             .submit(Request::SaveNew(path.clone()))
             .expect("save clean base");
@@ -1492,7 +1492,6 @@ mod window_tests {
         cx.simulate_prompt_answer("discard");
         settle_close(cx);
         assert!(cx.windows().is_empty());
-        let _ = std::fs::remove_file(path);
     }
 
     #[gpui::test]
@@ -1548,12 +1547,10 @@ mod window_tests {
             state = event.state;
         }
         let device = rejected_device.expect("dense chain rejects one candidate");
-        let save_path =
-            std::env::temp_dir().join(format!("hex-refused-gesture-{}.hex", std::process::id()));
-        let export_path =
-            std::env::temp_dir().join(format!("hex-refused-gesture-{}.wav", std::process::id()));
-        let _ = std::fs::remove_file(&save_path);
-        let _ = std::fs::remove_file(&export_path);
+        let save_guard = crate::test_temp::TestTempFile::new("hex-refused-gesture", "hex");
+        let export_guard = crate::test_temp::TestTempFile::new("hex-refused-gesture", "wav");
+        let save_path = save_guard.path().to_path_buf();
+        let export_path = export_guard.path().to_path_buf();
 
         let bootstrap = cx.add_window(|_, _| Empty);
         let handle = *bootstrap;
@@ -1665,14 +1662,8 @@ mod window_tests {
     }
 
     fn mark_clean(editor: &Entity<EditorView>, cx: &mut TestAppContext) {
-        let path = std::env::temp_dir().join(format!(
-            "hex-close-clean-{}-{}.hex",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let path_guard = crate::test_temp::TestTempFile::new("hex-close-clean", "hex");
+        let path = path_guard.path().to_path_buf();
         editor.update(cx, |view, _| {
             view.service.submit(Request::SaveNew(path.clone())).unwrap()
         });
@@ -1681,7 +1672,6 @@ mod window_tests {
         editor.update(cx, |view, _| {
             view.receive(event);
         });
-        let _ = std::fs::remove_file(path);
     }
 
     #[gpui::test]

@@ -220,8 +220,7 @@ fn drag_console_scene_to_main_track_places_linked_scene_repeats_undoes_and_persi
     });
 
     // 4. Save/reopen round-trip through hex-session retains both linked placements under schema 131.
-    let save_dir = std::env::temp_dir().join(format!("hex-scene-drop-{}", std::process::id()));
-    std::fs::create_dir_all(&save_dir).unwrap();
+    let save_dir = crate::test_temp::TestTempDir::new("hex-scene-drop");
     let save_path = save_dir.join("linked-scenes.hex");
     editor.update(&mut visual, |view, _| {
         view.service
@@ -249,7 +248,6 @@ fn drag_console_scene_to_main_track_places_linked_scene_repeats_undoes_and_persi
             .count(),
         2
     );
-    let _ = std::fs::remove_dir_all(&save_dir);
 }
 
 #[gpui::test]
