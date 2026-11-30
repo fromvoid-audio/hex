@@ -17,11 +17,45 @@ use hex_lattice_contract::{
 };
 use std::{any::Any, sync::Arc};
 
+/// Transactional state-sync hook for `InlineOwnedRuntime<R>`.
+///
+/// Defaults to full `Copy`. Runtimes containing large conditionally inactive
+/// inline buffers (`CompressorRuntime`, `GateRuntime`, `FilterRuntime`,
+/// `PhaserFlangerRuntime`) override `copy_state_from` using exhaustive field
+/// destructuring so inactive buffer regions are skipped on `begin_block`,
+/// `commit_block`, and `rollback_block` while preserving bit-exact state.
+pub(crate) trait InlineRuntimeState: NativeProcessorRuntime + Copy + 'static {
+    #[inline]
+    fn copy_state_from(&mut self, source: &Self) {
+        *self = *source;
+    }
+}
+
+macro_rules! impl_default_inline_runtime_state {
+    ($($runtime:ty),+ $(,)?) => {
+        $(
+            impl InlineRuntimeState for $runtime {}
+        )+
+    };
+}
+
+impl_default_inline_runtime_state!(
+    crate::auto_pan::AutoPanRuntime,
+    crate::channel_eq::ChannelEqRuntime,
+    crate::eq_three::EqThreeRuntime,
+    crate::erosion::ErosionRuntime,
+    crate::overdrive::OverdriveRuntime,
+    crate::rattle::RattleRuntime,
+    crate::redux::ReduxRuntime,
+    crate::saturator::SaturatorRuntime,
+    crate::utility_filters::UtilityFilterProcessor,
+);
+
 /// Control-prepared inline effect factory whose runtime is `Copy`.
 pub(crate) trait InlinePreparedProcessor:
     PreparedNativeProcessor + Send + Sync + 'static
 {
-    type Runtime: NativeProcessorRuntime + Copy + 'static;
+    type Runtime: InlineRuntimeState;
 
     fn create_inline_runtime(&self) -> Self::Runtime;
 }
@@ -135,14 +169,14 @@ impl<R: NativeProcessorRuntime + Copy + 'static> InlineOwnedRuntime<R> {
     }
 }
 
-impl<R: NativeProcessorRuntime + Copy + 'static> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
+impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
     fn fixed_storage_pair_bytes(&self) -> Option<usize> {
         Some(std::mem::size_of::<Self>())
     }
 
     fn begin_block(&mut self) {
         if self.dirty {
-            self.speculative = self.committed;
+            self.speculative.copy_state_from(&self.committed);
             self.dirty = false;
         }
     }
@@ -217,14 +251,14 @@ impl<R: NativeProcessorRuntime + Copy + 'static> OwnedProcessorRuntime for Inlin
 
     fn commit_block(&mut self) {
         if self.dirty {
-            self.committed = self.speculative;
+            self.committed.copy_state_from(&self.speculative);
             self.dirty = false;
         }
     }
 
     fn rollback_block(&mut self) {
         if self.dirty {
-            self.speculative = self.committed;
+            self.speculative.copy_state_from(&self.committed);
             self.dirty = false;
         }
     }
@@ -311,9 +345,11 @@ impl<R: NativeProcessorRuntime + Copy + 'static> OwnedProcessorRuntime for Inlin
 
     fn take_dynamics_meter(&mut self) -> Option<DynamicsMeter> {
         let meter = self.committed.take_dynamics_meter();
-        if meter.is_some() {
-            // Committed telemetry was drained; resync speculative before the next block.
-            self.dirty = true;
+        if meter.is_some() && !self.dirty {
+            // Committed and speculative are in sync: drain the speculative meter
+            // in place instead of marking dirty and forcing a full-struct copy
+            // on the next begin_block().
+            let _ = self.speculative.take_dynamics_meter();
         }
         meter
     }
@@ -402,6 +438,8 @@ mod tests {
         }
     }
 
+    impl InlineRuntimeState for CounterRuntime {}
+
     #[test]
     fn inline_owned_runtime_commits_rolls_back_inherits_and_resyncs_drained_meter() {
         let mut rt = InlineOwnedRuntime::new(CounterRuntime {
@@ -433,7 +471,11 @@ mod tests {
         assert!(!rt.committed_is_quiescent());
         let drained = rt.take_dynamics_meter().expect("committed meter");
         assert_eq!(drained.reduction_db, [-3.0; 2]);
-        assert!(rt.dirty, "draining meter must schedule speculative resync");
+        assert!(
+            !rt.dirty,
+            "draining meter while clean drains speculative in place without forcing a resync copy"
+        );
+        assert!(rt.speculative.pending_meter.is_none());
         rt.begin_block();
         assert!(!rt.dirty);
         assert!(rt.speculative.pending_meter.is_none());
@@ -546,6 +588,147 @@ mod tests {
                     .as_ref()
                     .is_some_and(PreparedProcessorFactory::is_owned),
                 "{name} prepare_automated_runtime_instance must return Owned"
+            );
+        }
+    }
+
+    #[test]
+    fn selective_copy_state_matches_full_copy_across_commit_rollback_and_meter_drain() {
+        let tuning = hex_lattice::TuningTable::default();
+        let context = DevicePreparationContext {
+            sample_rate: 48_000,
+            tuning: &tuning,
+            resources: &EMPTY_DEVICE_RESOURCES,
+        };
+        let comp_0 = CompressorDefinition.default_state().unwrap();
+        let comp_la = CompressorDefinition
+            .patch_parameter(
+                &comp_0,
+                crate::compressor::parameter::LOOKAHEAD,
+                ParameterValue::Choice(1),
+            )
+            .unwrap();
+        let gate_0 = GateDefinition.default_state().unwrap();
+        let gate_la = GateDefinition
+            .patch_parameter(
+                &gate_0,
+                crate::gate::parameter::LOOKAHEAD,
+                ParameterValue::Choice(1),
+            )
+            .unwrap();
+        let filter_svf = FilterDefinition.default_state().unwrap();
+        let comb_idx = crate::filter::MODES
+            .iter()
+            .position(|&m| m == "comb")
+            .unwrap() as u32;
+        let filter_comb = FilterDefinition
+            .patch_parameter(
+                &filter_svf,
+                crate::filter::parameter::TYPE,
+                ParameterValue::Choice(comb_idx),
+            )
+            .unwrap();
+        let pf_phaser = crate::phaser_flanger::PhaserFlangerDefinition
+            .default_state()
+            .unwrap();
+        let pf_flanger = crate::phaser_flanger::PhaserFlangerDefinition
+            .patch_parameter(
+                &pf_phaser,
+                crate::phaser_flanger::parameter::MODE,
+                ParameterValue::Choice(1),
+            )
+            .unwrap();
+
+        let cases: [(
+            &str,
+            &dyn NativeDeviceDefinition,
+            hex_lattice_contract::NativeDeviceState,
+        ); 8] = [
+            ("comp_0ms", &CompressorDefinition, comp_0),
+            ("comp_2ms", &CompressorDefinition, comp_la),
+            ("gate_0ms", &GateDefinition, gate_0),
+            ("gate_2ms", &GateDefinition, gate_la),
+            ("filter_svf", &FilterDefinition, filter_svf),
+            ("filter_comb", &FilterDefinition, filter_comb),
+            (
+                "pf_phaser",
+                &crate::phaser_flanger::PhaserFlangerDefinition,
+                pf_phaser,
+            ),
+            (
+                "pf_flanger",
+                &crate::phaser_flanger::PhaserFlangerDefinition,
+                pf_flanger,
+            ),
+        ];
+
+        let block_a: Vec<StereoFrame> = (0..64)
+            .map(|i| {
+                let p = i as f32 * 0.19;
+                [0.75 * p.sin(), -0.65 * (p * 1.2).cos()]
+            })
+            .collect();
+        let block_b: Vec<StereoFrame> = (64..128)
+            .map(|i| {
+                let p = i as f32 * 0.23;
+                [0.45 * p.cos(), 0.55 * (p * 0.9).sin()]
+            })
+            .collect();
+        let rollback_noise: Vec<StereoFrame> = (0..64).map(|_| [0.95, -0.95]).collect();
+
+        for (name, def, state) in cases {
+            let PreparedProcessorFactory::Owned(factory) = def
+                .prepare_runtime_factory(&state, &context)
+                .unwrap()
+                .unwrap()
+            else {
+                panic!("{name} expected owned factory");
+            };
+            let mut owned = factory.create_runtime().unwrap();
+            let mut oracle = def
+                .prepare_processor(&state, &context)
+                .unwrap()
+                .unwrap()
+                .create_runtime();
+
+            // Block 1: process + commit + drain meter.
+            let mut out_a = block_a.clone();
+            let mut ref_a = block_a.clone();
+            owned.begin_block();
+            owned.process_block(&mut out_a, &EMPTY_DEVICE_RESOURCES);
+            owned.commit_block();
+            oracle.process_block(&mut ref_a, &EMPTY_DEVICE_RESOURCES);
+            assert_eq!(out_a, ref_a, "{name} block_a mismatch");
+            assert_eq!(
+                owned.take_dynamics_meter(),
+                oracle.take_dynamics_meter(),
+                "{name} meter_a mismatch"
+            );
+
+            // Speculative perturbation followed by rollback must leave committed untouched.
+            let mut junk = rollback_noise.clone();
+            owned.begin_block();
+            owned.process_block(&mut junk, &EMPTY_DEVICE_RESOURCES);
+            owned.rollback_block();
+
+            // Block 2 after rollback must stay bit-exact with uninterrupted oracle.
+            let mut out_b = block_b.clone();
+            let mut ref_b = block_b.clone();
+            owned.begin_block();
+            owned.process_block(&mut out_b, &EMPTY_DEVICE_RESOURCES);
+            owned.commit_block();
+            oracle.process_block(&mut ref_b, &EMPTY_DEVICE_RESOURCES);
+            for (i, (lhs, rhs)) in out_b.iter().zip(ref_b.iter()).enumerate() {
+                assert_eq!(
+                    [lhs[0].to_bits(), lhs[1].to_bits()],
+                    [rhs[0].to_bits(), rhs[1].to_bits()],
+                    "{name} post-rollback block_b mismatch at frame {i}"
+                );
+            }
+            assert_eq!(
+                owned.take_dynamics_meter(),
+                oracle.take_dynamics_meter(),
+                "{name} meter_b mismatch"
             );
         }
     }

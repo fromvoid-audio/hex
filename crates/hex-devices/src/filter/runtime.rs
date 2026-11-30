@@ -471,6 +471,85 @@ pub struct FilterRuntime {
     silent_frames: u32,
 }
 
+impl crate::inline_owned::InlineRuntimeState for FilterRuntime {
+    #[inline]
+    fn copy_state_from(&mut self, source: &Self) {
+        let Self {
+            base,
+            controls,
+            target_frame,
+            frame,
+            ramp,
+            drive_lin,
+            phase_step,
+            phase_offset,
+            lfo_global_offset,
+            lfo_spin_ratio,
+            lfo_depth,
+            envelope_depth,
+            lane,
+            secondary_lp,
+            vowel_banks,
+            comb_buf,
+            comb_write,
+            resample_hold,
+            resample_phase,
+            env_attack_bits,
+            env_attack_coeff,
+            env_release_bits,
+            env_release_coeff,
+            env_hold_frames,
+            env_hold_remaining,
+            env_level,
+            phase_l,
+            phase_r,
+            sh_rng,
+            sh_value,
+            modulation,
+            silent_frames,
+        } = source;
+        let limit = max_tail_frames_u32(self.base.rate);
+        let copy_comb = matches!(ModeKind::from_mode(self.base.mode), ModeKind::Comb)
+            || matches!(ModeKind::from_mode(base.mode), ModeKind::Comb)
+            || self.silent_frames >= limit
+            || *silent_frames >= limit;
+        self.base = *base;
+        self.controls = *controls;
+        self.target_frame = *target_frame;
+        self.frame = *frame;
+        self.ramp = *ramp;
+        self.drive_lin = *drive_lin;
+        self.phase_step = *phase_step;
+        self.phase_offset = *phase_offset;
+        self.lfo_global_offset = *lfo_global_offset;
+        self.lfo_spin_ratio = *lfo_spin_ratio;
+        self.lfo_depth = *lfo_depth;
+        self.envelope_depth = *envelope_depth;
+        self.lane = *lane;
+        self.secondary_lp = *secondary_lp;
+        self.vowel_banks = *vowel_banks;
+        if copy_comb {
+            self.comb_buf = *comb_buf;
+        }
+        self.comb_write = *comb_write;
+        self.resample_hold = *resample_hold;
+        self.resample_phase = *resample_phase;
+        self.env_attack_bits = *env_attack_bits;
+        self.env_attack_coeff = *env_attack_coeff;
+        self.env_release_bits = *env_release_bits;
+        self.env_release_coeff = *env_release_coeff;
+        self.env_hold_frames = *env_hold_frames;
+        self.env_hold_remaining = *env_hold_remaining;
+        self.env_level = *env_level;
+        self.phase_l = *phase_l;
+        self.phase_r = *phase_r;
+        self.sh_rng = *sh_rng;
+        self.sh_value = *sh_value;
+        self.modulation = *modulation;
+        self.silent_frames = *silent_frames;
+    }
+}
+
 impl FilterRuntime {
     fn new(base: PreparedFilter) -> Self {
         let mut rng_l = 0xD1B5_4A32_D192_ED03u64;
