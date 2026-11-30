@@ -14,6 +14,9 @@ mod long_stretch;
 #[allow(dead_code)]
 #[path = "../src/streamed_export.rs"]
 mod streamed_export;
+#[allow(dead_code)]
+#[path = "../src/test_temp.rs"]
+mod test_temp;
 use audio_policy::AudioPolicy;
 use hex_session::{
     DocumentAudioMode,
@@ -22,22 +25,13 @@ use hex_session::{
 use std::{
     fs,
     path::PathBuf,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, AtomicU64},
-        mpsc,
-    },
+    sync::{Arc, atomic::AtomicBool, mpsc},
     time::{Duration, Instant},
 };
-static NEXT: AtomicU64 = AtomicU64::new(0);
 struct Files(PathBuf);
 impl Files {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "hex-desktop-worker-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
+        let path = test_temp::unique_path("hex-desktop-worker", "");
         fs::create_dir(&path).unwrap();
         Self(path)
     }

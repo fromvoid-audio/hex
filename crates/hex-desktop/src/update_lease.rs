@@ -220,21 +220,14 @@ fn acquire_for_executable(executable: &Path, build: &str) -> io::Result<Option<U
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
+    use crate::test_temp::TestTempDir;
 
-    static NEXT: AtomicU64 = AtomicU64::new(0);
     const SOURCE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     const TREE: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
-    struct Fixture(std::path::PathBuf);
+    struct Fixture(TestTempDir);
     impl Fixture {
         fn new() -> Self {
-            let root = std::env::temp_dir().join(format!(
-                "hex-update-lease-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir(&root).expect("create private fixture directory");
-            Self(root)
+            Self(TestTempDir::new("hex-update-lease"))
         }
         fn executable(&self) -> std::path::PathBuf {
             let bundle = self.0.join("hex.app");
@@ -254,11 +247,6 @@ mod tests {
         }
         fn build() -> String {
             format!("0.1 source={SOURCE}:{TREE}:clean")
-        }
-    }
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
 

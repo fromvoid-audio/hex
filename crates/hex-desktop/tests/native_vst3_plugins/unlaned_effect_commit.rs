@@ -35,6 +35,7 @@ fn verify_unlaned_effect_commit(arrangement: Arrangement) {
     let with_instrument = arrangement == Arrangement::GroupedWithInstrument;
     const CHILD: &str = "HEX_DESKTOP_TEST_UNLANED_EFFECT_COMMIT";
     if std::env::var_os(CHILD).is_none() {
+        let gates = Files::new();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap());
         child
             .args([
@@ -44,10 +45,7 @@ fn verify_unlaned_effect_commit(arrangement: Arrangement) {
                 "--nocapture",
             ])
             .env(CHILD, "1")
-            .env(
-                "HEX_ORIGINAL_INSTANCE_RELEASE",
-                std::env::temp_dir().join(format!("hex-7700-editor-{}", std::process::id())),
-            );
+            .env("HEX_ORIGINAL_INSTANCE_RELEASE", gates.0.join("release"));
         if with_instrument {
             child
                 .env("HEX_ORIGINAL_INSTANCE_VARIANT", "127")

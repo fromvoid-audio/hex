@@ -587,12 +587,12 @@ mod tests {
         }
 
         // Verify the formatted line round-trips intact through SessionLog.
-        let dir =
-            std::env::temp_dir().join(format!("hex-slow-exchange-log-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut log =
-            hex_diagnostics::SessionLog::start_with_context(dir.clone(), "test-slow-exchange")
-                .expect("start session log");
+        let dir = crate::test_temp::TestTempDir::new("hex-slow-exchange-log-test");
+        let mut log = hex_diagnostics::SessionLog::start_with_context(
+            dir.to_path_buf(),
+            "test-slow-exchange",
+        )
+        .expect("start session log");
         let handle = log.handle();
         handle
             .record_typed(
@@ -614,6 +614,5 @@ mod tests {
         assert!(text.contains("queue_ns=180000"), "{text}");
         assert!(text.contains("sdk_process_ns=unavailable"), "{text}");
         assert!(text.contains("queue_ns=unavailable"), "{text}");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,7 +1,6 @@
 //! Unsupported scalar offline capture refuses before resolving any file.
 use super::*;
 use hex_project::{Command, Created, Editor, Project};
-use std::sync::atomic::Ordering;
 
 #[test]
 fn pitched_and_raw_file_pages_match_resident_and_validate_source_identity() {
@@ -18,22 +17,7 @@ fn pitched_and_raw_file_pages_case() {
     use std::collections::BTreeMap;
     const FRAMES: usize = 8192;
     let cancelled = AtomicBool::new(false);
-    let dir = std::env::temp_dir().join(format!(
-        "hex-pitch-export-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir(&dir).unwrap();
-    struct Cleanup(std::path::PathBuf);
-    impl Drop for Cleanup {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-    let _cleanup = Cleanup(dir.clone());
+    let dir = crate::test_temp::TestTempDir::new("hex-pitch-export");
     let path = dir.join("source.wav");
     let other_path = dir.join("other.wav");
     let pcm: Vec<_> = (0..FRAMES)
@@ -449,18 +433,7 @@ fn history_seek_case(mode: Option<hex_project::WarpMode>) {
     use hex_session::device_gesture::{ParameterId, ParameterValue};
     use std::collections::BTreeMap;
     let cancelled = AtomicBool::new(false);
-    static NEXT_HISTORY: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "hex-history-pages-{}-{}.wav",
-        std::process::id(),
-        NEXT_HISTORY.fetch_add(1, Ordering::Relaxed)
-    ));
-    struct RemoveFile(std::path::PathBuf);
-    impl Drop for RemoveFile {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_file(&self.0);
-        }
-    }
+    let path = crate::test_temp::TestTempFile::new("hex-history-pages", ".wav");
     let frames = 32_768;
     let pcm = vec![[0.25, -0.125]; frames];
     let mut offset = 0;
@@ -470,9 +443,8 @@ fn history_seek_case(mode: Option<hex_project::WarpMode>) {
         Ok(())
     })
     .unwrap();
-    let _file = RemoveFile(path.clone());
     let file = VerifiedAudioFile::inspect(
-        path.clone(),
+        path.to_path_buf(),
         48_000,
         hex_media::VerifiedWavReaderLimits::new(
             hex_media::WavReaderLimits::new(1 << 20, 65_536, 128, 4096),
