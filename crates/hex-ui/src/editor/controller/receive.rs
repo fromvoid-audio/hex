@@ -326,7 +326,7 @@ impl EditorView {
                     && request_id == self.computer_keyboard.request_id
                     && self.computer_keyboard.target
                         == self
-                            .selected_track
+                            .live_midi_target_track(&event.state.project)
                             .map(|track| (self.project_generation, event.state.revision, track))
                     && self
                         .computer_keyboard
@@ -338,6 +338,7 @@ impl EditorView {
                         .as_ref()
                         .is_some_and(|state| state.revision == event.state.revision));
             if current {
+                let was_preparing_midi = self.midi_editor.recorder.preparing();
                 self.computer_keyboard.prepared = event.error.is_none();
                 if event.error.is_some() {
                     self.midi_recording_preparation_failed();
@@ -345,9 +346,17 @@ impl EditorView {
                 let audition_ok = event.error.is_none();
                 if let Some(error) = event.error {
                     self.error = Some(error.into());
-                    self.cancel_computer_keyboard();
-                    self.computer_keyboard.suspended = true;
-                    self.computer_keyboard.hardware_retry_blocked = true;
+                    if was_preparing_midi {
+                        // A failed MIDI-recording preparation must not block ordinary
+                        // live MIDI monitoring on the next tick.
+                        self.reprepare_controller_for_recording();
+                        self.cancel_computer_keyboard();
+                        self.computer_keyboard.suspended = false;
+                    } else {
+                        self.cancel_computer_keyboard();
+                        self.computer_keyboard.suspended = true;
+                        self.computer_keyboard.hardware_retry_blocked = true;
+                    }
                 }
                 if audition_ok {
                     let _ = self.try_trigger_midi_audition_now();

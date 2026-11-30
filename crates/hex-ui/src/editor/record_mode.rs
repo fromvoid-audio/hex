@@ -760,4 +760,74 @@ mod tests {
             );
         });
     }
+
+    #[gpui::test]
+    fn midi_preparation_failure_clears_record_mode_and_preserves_live_midi_monitoring(
+        cx: &mut TestAppContext,
+    ) {
+        let (project, audio_track, midi_track, _) = hybrid_project();
+        let (_, editor) =
+            super::super::rendered_test_fixture::editor_window(cx, project, Arc::default());
+        editor.update(cx, |view, _| {
+            // Select a different track than the armed MIDI track to also verify
+            // receive/controller target routing agrees with live_midi_target_track.
+            view.selected_track = Some(audio_track);
+            view.toggle_track_arm(midi_track, view.project_generation, false);
+            view.set_test_audition_port();
+            let state = Arc::clone(view.state.as_ref().unwrap());
+            let instrument = state
+                .project
+                .track(midi_track)
+                .unwrap()
+                .instrument()
+                .unwrap()
+                .id();
+            assert_eq!(
+                view.controller_target(),
+                Some((view.project_generation, midi_track, instrument))
+            );
+
+            // Simulate PrepareComputerKeyboard in flight for MIDI recording.
+            view.midi_editor.recorder.set_test_preparing();
+            view.computer_keyboard.request_id = 42;
+            view.computer_keyboard.target =
+                Some((view.project_generation, state.revision, midi_track));
+            view.computer_keyboard.input = Some(Arc::new(
+                hex_engine::computer_keyboard::ComputerKeyboardInput::default(),
+            ));
+            assert!(view.normal_record_active());
+            assert!(view.midi_editor.recorder.blocks_edits());
+
+            // Deliver a preparation failure (e.g. VST3 monitoring does not support recording).
+            let service = hex_session::service::Service::new(48_000, 32, 8_000_000).unwrap();
+            let deadline = crate::test_wait::hang_deadline();
+            let mut event = loop {
+                if let Ok(event) = service.try_event() {
+                    break event;
+                }
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::yield_now();
+            };
+            event.state = state;
+            event.computer_keyboard_complete = Some(42);
+            event.error = Some("vst3 monitoring does not support recording".into());
+            view.receive(event);
+
+            assert!(
+                !view.normal_record_active(),
+                "failed preparation must not trap hex in record mode"
+            );
+            assert!(!view.midi_editor.recorder.blocks_edits());
+            assert!(
+                !view.computer_keyboard.hardware_retry_blocked,
+                "failed recording prep must not permanently block live hardware MIDI"
+            );
+            assert!(!view.computer_keyboard.suspended);
+            assert!(
+                view.error
+                    .as_deref()
+                    .is_some_and(|err| err.contains("vst3 monitoring does not support recording"))
+            );
+        });
+    }
 }

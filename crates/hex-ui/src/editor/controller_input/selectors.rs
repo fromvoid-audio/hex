@@ -508,9 +508,12 @@ impl EditorView {
         let note_only_state_changed = self.controller_input.note_only
             && target == self.controller_input.target
             && self
-                .selected_track
-                .zip(self.state.as_ref())
-                .and_then(|(track, state)| state.project.track(track)?.instrument())
+                .state
+                .as_ref()
+                .and_then(|state| {
+                    let track = self.live_midi_target_track(&state.project)?;
+                    state.project.track(track)?.instrument()
+                })
                 .is_some_and(|instrument| {
                     self.controller_input.note_only_state.as_ref() != Some(instrument.state())
                 });
