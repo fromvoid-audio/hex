@@ -1607,3 +1607,157 @@ fn per_note_expression_take_pairs_distinct_overlapping_notes_commits_replays_and
             .is_err()
     );
 }
+
+#[test]
+fn capture_track_overdub_on_merges_into_existing_clip_while_overdub_off_replaces_recorded_range() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::AddTrack {
+            name: "synth".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    editor
+        .execute(Command::InsertInstrument {
+            track,
+            state: hex_project::default_instrument_state().unwrap(),
+        })
+        .unwrap();
+    // Place an existing 4-beat clip with a note at beat 0..1 (pitch 60) and beat 3..4 (pitch 62).
+    let Created::Clip(existing_clip) = editor
+        .execute(Command::PlaceMidiClipWithNotes {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(4).unwrap(),
+            notes: vec![
+                MidiNoteInsert {
+                    active: true,
+                    start: BeatTime::ZERO,
+                    duration: BeatTime::ONE,
+                    pitch: 60,
+                    channel: 0,
+                    velocity: 100,
+                },
+                MidiNoteInsert {
+                    active: true,
+                    start: BeatTime::from_quarters(3).unwrap(),
+                    duration: BeatTime::ONE,
+                    pitch: 62,
+                    channel: 0,
+                    velocity: 100,
+                },
+            ],
+        })
+        .unwrap()
+    else {
+        panic!("clip");
+    };
+
+    let grid = hex_project::ResolvedInputGrid::off();
+    let one_beat = editor
+        .project()
+        .tempo_map()
+        .beat_to_frame(BeatTime::ONE)
+        .unwrap();
+    let two_beats = editor
+        .project()
+        .tempo_map()
+        .beat_to_frame(BeatTime::from_quarters(2).unwrap())
+        .unwrap();
+
+    // 1. Overdub ON merges a new note (pitch 67) into the existing clip.
+    let overdub_binding =
+        MidiTakeBinding::capture_track_with_overdub(editor.project(), track, 0, grid.clone(), true)
+            .unwrap();
+    assert_eq!(overdub_binding.clip(), Some(existing_clip));
+    let overdub_cmd = finish_take(
+        editor.project(),
+        &overdub_binding,
+        &[RecordedMidiNote {
+            start_frame: 0,
+            end_frame: one_beat,
+            pitch: 67,
+            channel: 0,
+            velocity: 110,
+        }],
+        two_beats,
+    )
+    .unwrap()
+    .unwrap();
+    editor.execute(overdub_cmd).unwrap();
+    assert_eq!(editor.project().track(track).unwrap().midi_clips().len(), 1);
+    let mut merged_pitches: Vec<u8> = editor
+        .project()
+        .midi_clip(existing_clip)
+        .unwrap()
+        .notes()
+        .iter()
+        .map(|n| n.pitch())
+        .collect();
+    merged_pitches.sort_unstable();
+    assert_eq!(merged_pitches, vec![60, 62, 67]);
+
+    // Undo restores the original 2-note clip cleanly.
+    assert!(editor.undo());
+    assert_eq!(
+        editor
+            .project()
+            .midi_clip(existing_clip)
+            .unwrap()
+            .notes()
+            .len(),
+        2
+    );
+
+    // 2. Overdub OFF creates a fresh clip over 0..2 beats, replacing beat 0..2
+    //    (pitch 60 removed) while preserving the unaffected tail at beat 2..4 (pitch 62).
+    let replace_binding =
+        MidiTakeBinding::capture_track_with_overdub(editor.project(), track, 0, grid, false)
+            .unwrap();
+    assert_eq!(replace_binding.clip(), None);
+    let replace_cmd = finish_take(
+        editor.project(),
+        &replace_binding,
+        &[RecordedMidiNote {
+            start_frame: 0,
+            end_frame: one_beat,
+            pitch: 72,
+            channel: 0,
+            velocity: 105,
+        }],
+        two_beats,
+    )
+    .unwrap()
+    .unwrap();
+    editor.execute(replace_cmd).unwrap();
+    let mut clips: Vec<_> = editor
+        .project()
+        .track(track)
+        .unwrap()
+        .midi_clips()
+        .iter()
+        .collect();
+    clips.sort_by_key(|c| c.start());
+    assert_eq!(clips.len(), 2);
+    assert_eq!(clips[0].start(), BeatTime::ZERO);
+    assert_eq!(clips[0].length(), BeatTime::from_quarters(2).unwrap());
+    assert_eq!(
+        clips[0]
+            .notes()
+            .iter()
+            .map(|n| n.pitch())
+            .collect::<Vec<_>>(),
+        vec![72]
+    );
+    assert_eq!(clips[1].start(), BeatTime::from_quarters(2).unwrap());
+    assert_eq!(clips[1].length(), BeatTime::from_quarters(2).unwrap());
+
+    // Single Undo restores the original clip atomically.
+    assert!(editor.undo());
+    let restored = editor.project().track(track).unwrap().midi_clips();
+    assert_eq!(restored.len(), 1);
+    assert_eq!(restored[0].id(), existing_clip);
+    assert_eq!(restored[0].notes().len(), 2);
+}

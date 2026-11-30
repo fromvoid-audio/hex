@@ -29,6 +29,10 @@ pub(super) struct RecordMode {
     normal_record: bool,
     /// Persistent mode toggle: when enabled, automation can be recorded into armed tracks.
     automation_record: bool,
+    /// Persistent MIDI overdub toggle: when enabled, recording over an existing
+    /// MIDI clip merges new notes into it; when disabled, recording replaces the
+    /// covered time range with a new clip.
+    midi_overdub: bool,
     /// Unified armed arrangement tracks (scoped by `project_generation`).
     armed_tracks: Vec<(u64, TrackId)>,
     /// Prevents repeating the same failed capture-start check on every tick until
@@ -63,6 +67,14 @@ impl RecordMode {
 
     pub(super) fn set_automation_record(&mut self, enabled: bool) {
         self.automation_record = enabled;
+    }
+
+    pub(super) fn midi_overdub_enabled(&self) -> bool {
+        self.midi_overdub
+    }
+
+    pub(super) fn set_midi_overdub(&mut self, enabled: bool) {
+        self.midi_overdub = enabled;
     }
 
     pub(super) fn is_armed(&self, generation: u64, track: TrackId) -> bool {
@@ -116,6 +128,30 @@ impl EditorView {
 
     pub(super) fn automation_record_enabled(&self) -> bool {
         self.record_mode.automation_record_enabled()
+    }
+
+    pub(super) fn midi_overdub_enabled(&self) -> bool {
+        self.record_mode.midi_overdub_enabled()
+    }
+
+    pub(super) fn midi_overdub_label(&self) -> &'static str {
+        if self.record_mode.midi_overdub_enabled() {
+            "midi overdub on · merge new notes into existing clips"
+        } else {
+            "midi overdub · merge new notes into existing clips instead of replacing"
+        }
+    }
+
+    pub(super) fn toggle_midi_overdub(&mut self) {
+        let next = !self.record_mode.midi_overdub_enabled();
+        self.record_mode.set_midi_overdub(next);
+        self.status = if next {
+            "midi overdub enabled · new recordings merge into existing clips"
+        } else {
+            "midi overdub disabled · new recordings replace existing clips"
+        }
+        .into();
+        self.wake_poll();
     }
 
     pub(super) fn normal_record_active(&self) -> bool {
@@ -595,7 +631,26 @@ mod tests {
 
         assert!(visual.debug_bounds("record-toggle").is_some());
         assert!(visual.debug_bounds("automation-record-toggle").is_some());
+        assert!(visual.debug_bounds("midi-overdub-toggle").is_some());
         assert!(visual.debug_bounds("audio-record-toggle").is_none());
+
+        // MIDI overdub defaults OFF and toggles ON/OFF independently in the transport bar.
+        let overdub_btn = visual.debug_bounds("midi-overdub-toggle").unwrap().center();
+        editor.read_with(&visual, |view, _| {
+            assert!(!view.midi_overdub_enabled());
+        });
+        visual.simulate_click(overdub_btn, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert!(view.midi_overdub_enabled());
+            assert!(!view.normal_record_active());
+            assert!(!view.automation_record_enabled());
+        });
+        visual.simulate_click(overdub_btn, Modifiers::default());
+        visual.run_until_parked();
+        editor.read_with(&visual, |view, _| {
+            assert!(!view.midi_overdub_enabled());
+        });
 
         // Automation record toggles on/off in isolation while stopped.
         let auto_btn = visual
