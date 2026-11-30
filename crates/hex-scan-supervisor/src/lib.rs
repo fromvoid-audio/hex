@@ -26,6 +26,8 @@ pub mod io;
 mod linux;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod signal;
+#[cfg(test)]
+pub(crate) mod test_temp;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub mod unix;
 

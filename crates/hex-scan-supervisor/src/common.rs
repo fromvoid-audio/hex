@@ -175,19 +175,7 @@ pub use linux_elf64_binary_identity as binary_identity;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    fn temp_dir(name: &str) -> PathBuf {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let dir = std::env::temp_dir().join(format!(
-            "hex-scan-supervisor-{name}-{}-{nanos}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::test_temp::TestTempDir;
 
     #[test]
     fn hash_text_retains_lowercase_padding_and_sha256_vectors() {
@@ -218,7 +206,7 @@ mod tests {
 
     #[test]
     fn controlled_path_file_bytes_and_binary_identity_enforce_bounds() {
-        let dir = temp_dir("controlled");
+        let dir = TestTempDir::new("hex-scan-supervisor-controlled");
         let file = dir.join("fixture.bin");
         let mut elf = vec![0_u8; 64];
         elf[..4].copy_from_slice(b"\x7fELF");
@@ -230,8 +218,8 @@ mod tests {
         elf[20..24].copy_from_slice(&1_u32.to_le_bytes());
         fs::write(&file, &elf).unwrap();
 
-        assert_eq!(controlled_path(&dir, "fixture.bin").unwrap(), file);
-        assert!(controlled_path(&dir, "../fixture.bin").is_err());
+        assert_eq!(controlled_path(dir.path(), "fixture.bin").unwrap(), file);
+        assert!(controlled_path(dir.path(), "../fixture.bin").is_err());
         assert_eq!(file_bytes(&file, 64).unwrap(), elf);
         assert!(file_bytes(&file, 63).is_err());
         assert!(binary_identity(&file, &hash(&elf)).is_ok());
@@ -241,11 +229,9 @@ mod tests {
         {
             let link = dir.join("link.bin");
             std::os::unix::fs::symlink(&file, &link).unwrap();
-            assert!(controlled_path(&dir, "link.bin").is_err());
+            assert!(controlled_path(dir.path(), "link.bin").is_err());
             assert!(file_bytes(&link, 64).is_err());
         }
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
