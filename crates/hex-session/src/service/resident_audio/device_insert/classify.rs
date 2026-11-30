@@ -1,0 +1,416 @@
+//! Graph-edit classification and browser edit submission helpers.
+
+use super::*;
+
+pub(super) fn hosted_membership_operation(
+    before: &Project,
+    after: &Project,
+) -> Option<GraphEditOperation> {
+    fn adds_hosted_effect(before: &Project, after: &Project) -> bool {
+        let vst3 = hex_lattice_contract::DeviceTypeId::from_static("hex.vst3");
+        after
+            .tracks()
+            .iter()
+            .flat_map(|track| track.devices().iter().chain(track.instrument()))
+            .chain(
+                after
+                    .return_tracks()
+                    .iter()
+                    .flat_map(|track| track.devices()),
+            )
+            .chain(after.main_devices())
+            .any(|effect| {
+                effect.state().type_id() == vst3
+                    && before
+                        .device(effect.id())
+                        .is_none_or(|old| old.state().type_id() != vst3)
+            })
+    }
+    if adds_hosted_effect(before, after) {
+        Some(GraphEditOperation::InsertDevice)
+    } else if adds_hosted_effect(after, before) {
+        Some(GraphEditOperation::RemoveDevice)
+    } else {
+        None
+    }
+}
+
+pub(in crate::service) fn is_tempo_edit(command: &Command) -> bool {
+    matches!(
+        command,
+        Command::SetProjectTempo { .. } | Command::SetTempoPoint { .. }
+    )
+}
+
+pub(in crate::service) fn graph_edit_operation(command: &Command) -> Option<GraphEditOperation> {
+    catalog_graph_edit_operation(command, false)
+}
+
+/// An installed Resident graph can prepare fresh clipboard processors through
+/// its native effect binding path. With no output, retain ordinary clipboard
+/// preparation and publish the canonical source when an output opens.
+pub(in crate::service) fn should_stage_resident_graph_edit(
+    project: &Project,
+    command: &Command,
+    sink: &mut dyn WorkerAudioSink,
+) -> bool {
+    sink.confirms_device_inserts()
+        && sink.resident_publication_readiness() != ResidentPublicationReadiness::NoOutput
+        && (graph_edit_operation(command) == Some(GraphEditOperation::InsertDevice)
+            || staged_resident_operation(project, command, false).is_some())
+}
+
+/// A range edit on a hosted instrument can remove or split a gate that is
+/// still sounding. Commit the edit only after the callback installs its graph
+/// so a refusal preserves the project and the original note owner.
+pub(super) fn staged_resident_operation(
+    project: &Project,
+    command: &Command,
+    proposal: bool,
+) -> Option<Operation> {
+    if let Command::SetTimeRangeActive { range, .. } = command
+        && range.tracks().iter().any(|id| {
+            project
+                .track(*id)
+                .and_then(|track| track.instrument())
+                .is_some_and(|device| {
+                    device.state().type_id()
+                        == hex_lattice_contract::DeviceTypeId::from_static("hex.vst3")
+                })
+        })
+    {
+        return Some(Operation::HostedClipRange);
+    }
+    resident_graph_edit_operation(command, proposal).map(Operation::Device)
+}
+
+pub(in crate::service) fn stages_main_power_off(
+    project: &Project,
+    command: &Command,
+    sink: &mut dyn WorkerAudioSink,
+) -> bool {
+    sink.confirms_device_inserts()
+        && sink.resident_publication_readiness() != ResidentPublicationReadiness::NoOutput
+        && stopped_power::eligible(project, command)
+        && project
+            .main_devices()
+            .first()
+            .is_some_and(|device| !device.bypassed())
+}
+
+pub(in crate::service) fn running_main_power_on(
+    project: &Project,
+    command: &Command,
+    context: hex_engine::AudioSourceContext,
+    sink: &mut dyn WorkerAudioSink,
+) -> Option<ResidentPowerOn> {
+    if !sink.confirms_device_inserts() || !stopped_power::eligible(project, command) {
+        return None;
+    }
+    let [device] = project.main_devices() else {
+        return None;
+    };
+    let [track] = project.tracks() else {
+        return None;
+    };
+    if !device.bypassed()
+        || track.is_group()
+        || track.parent_group().is_some()
+        || track.clips().len() != 1
+        || !track.midi_clips().is_empty()
+        || !track.devices().is_empty()
+        || track.instrument().is_some()
+        || !track.sends().is_empty()
+        || !project.return_tracks().is_empty()
+        || project.has_gain_automation()
+    {
+        return None;
+    }
+    let device = device.id().value();
+    let source = sink.running_resident_main_power_on(context, device)?;
+    (source.context == context).then_some(ResidentPowerOn {
+        device,
+        interval: ResidentPowerOnInterval::Running {
+            owner: hex_engine::ProcessorChainOwner::Main,
+            source,
+        },
+    })
+}
+
+pub(in crate::service) fn running_return_power_on(
+    project: &Project,
+    command: &Command,
+    context: hex_engine::AudioSourceContext,
+    sink: &mut dyn WorkerAudioSink,
+) -> Option<ResidentPowerOn> {
+    if !sink.confirms_device_inserts() {
+        return None;
+    }
+    let (owner, device) = stopped_power::running_return_power_on_target(project, command)?;
+    let device = device.id().value();
+    let source = sink.running_resident_return_power_on(context, owner, device)?;
+    (source.context == context).then_some(ResidentPowerOn {
+        device,
+        interval: ResidentPowerOnInterval::Running { owner, source },
+    })
+}
+
+pub(in crate::service) fn running_return_power_target(
+    project: &Project,
+    command: &Command,
+    sink: &mut dyn WorkerAudioSink,
+) -> Option<(hex_engine::ProcessorChainOwner, u64)> {
+    if !sink.confirms_device_inserts() {
+        return None;
+    }
+    let target = match command {
+        Command::ToggleDeviceBypass { device }
+        | Command::SetDeviceBypass {
+            device,
+            bypassed: true,
+        } => *device,
+        _ => return None,
+    };
+    let (owner, device) = super::super::audio_sink::sole_hosted_return(project)?;
+    (device.id() == target && !device.bypassed() && sink.resident_playing())
+        .then_some((owner, target.value()))
+}
+
+pub(in crate::service) struct StoppedHostedPower {
+    pub(super) fence: ResidentFreshRuntimeFence,
+    pub(super) power_on: Option<ResidentPowerOn>,
+}
+
+pub(in crate::service) fn stopped_hosted_power(
+    project: &Project,
+    command: &Command,
+    context: hex_engine::AudioSourceContext,
+    sink: &mut dyn WorkerAudioSink,
+) -> Result<Option<StoppedHostedPower>, SessionError> {
+    if !sink.confirms_device_inserts() {
+        return Ok(None);
+    }
+    let (owner, device, fence) = if stopped_power::eligible(project, command) {
+        let [device] = project.main_devices() else {
+            return Ok(None);
+        };
+        (
+            hex_engine::ProcessorChainOwner::Main,
+            device,
+            sink.stopped_resident_power_fence(context, device.id().value()),
+        )
+    } else {
+        let Some((owner, device)) = stopped_power::return_power_on_target(project, command) else {
+            return Ok(None);
+        };
+        (
+            owner,
+            device,
+            sink.stopped_resident_return_power_on_fence(context, owner, device.id().value()),
+        )
+    };
+    Ok(fence
+        .map_err(SessionError::NativeAudio)?
+        .map(|fence| StoppedHostedPower {
+            fence,
+            power_on: device.bypassed().then_some(ResidentPowerOn {
+                device: device.id().value(),
+                interval: ResidentPowerOnInterval::Stopped {
+                    owner,
+                    context,
+                    fence,
+                },
+            }),
+        }))
+}
+
+pub(in crate::service) fn resident_graph_edit_operation(
+    command: &Command,
+    controlled: bool,
+) -> Option<GraphEditOperation> {
+    match command {
+        Command::RemoveReturnTrack(_) => Some(GraphEditOperation::RemoveTrack),
+        Command::PasteDevices { .. } => Some(GraphEditOperation::InsertDevice),
+        // Resident route edits share exact receipt custody; the catalog/Verified
+        // dispatcher keeps its existing route publication path.
+        Command::ReparentTracks { tracks, .. } if tracks.ids().len() == 1 => {
+            Some(GraphEditOperation::MoveTrack)
+        }
+        _ => catalog_graph_edit_operation(command, controlled),
+    }
+}
+
+pub(super) fn catalog_graph_edit_operation(
+    command: &Command,
+    controlled: bool,
+) -> Option<GraphEditOperation> {
+    match command {
+        Command::InitializeDevice(initialization) => {
+            catalog_graph_edit_operation(initialization.command(), controlled)
+        }
+        // The picker keeps the instrument's identity but uses the same exact
+        // install fence as an insertion. Ordinary state edits retain their
+        // existing publication and parameter semantics.
+        Command::ReplaceDeviceState { .. } if controlled => Some(GraphEditOperation::InsertDevice),
+        Command::InsertDevice { .. }
+        | Command::InsertInstrument { .. }
+        | Command::LoadInstrument { .. }
+        | Command::InsertMainDevice { .. }
+        | Command::InsertReturnDevice { .. }
+        | Command::InsertTrackWithDevice { .. }
+        | Command::InsertDefaultTrackWithDevice { .. }
+        | Command::InsertDefaultTrackWithDeviceAndGain { .. }
+        | Command::InsertNestedDevice { .. } => Some(GraphEditOperation::InsertDevice),
+        Command::RemoveDevice(_)
+        | Command::RemoveDevices { .. }
+        | Command::RemoveInstrument { .. } => Some(GraphEditOperation::RemoveDevice),
+        Command::MoveDevice { .. }
+        | Command::MoveMainDevice { .. }
+        | Command::MoveReturnDevice { .. }
+        | Command::MoveTrackDevice { .. }
+        | Command::MoveTrackDevices { .. }
+        | Command::ReorderDevices { .. } => Some(GraphEditOperation::MoveDevice),
+        Command::RemoveTrack(_) | Command::RemoveTracks(_) => Some(GraphEditOperation::RemoveTrack),
+        _ => None,
+    }
+}
+
+pub(in crate::service) enum BrowserEdit {
+    Pending(Box<Pending>),
+    Applied(Created, Arc<PreparedRevision>),
+    Unchanged,
+}
+
+impl BrowserEdit {
+    fn from_pending(pending: Option<Pending>) -> Self {
+        pending.map_or(Self::Unchanged, |pending| Self::Pending(Box::new(pending)))
+    }
+}
+
+/// Device drops that insert or move a device use the same install receipt as
+/// explicit graph commands. Other browser actions and offline callers use
+/// ordinary command preparation.
+#[allow(clippy::too_many_arguments)] // Exact request, editor and audio owners.
+pub(in crate::service) fn submit_browser_edit(
+    session: &mut Session,
+    command: Command,
+    state: &ViewState,
+    project_generation: u64,
+    previous: Option<&PreparedRevision>,
+    events: &mut WorkerEvents,
+    resident: &mut Option<Snapshot>,
+    admission: sampler_export::Admission<'_>,
+    document_intent: u64,
+    proposal_control: Option<&Arc<PluginEffectControl>>,
+) -> Result<BrowserEdit, SessionError> {
+    let context = hex_engine::AudioSourceContext {
+        project_generation,
+        editor_revision: state.revision,
+    };
+    if matches!(
+        catalog_graph_edit_operation(&command, proposal_control.is_some()),
+        Some(GraphEditOperation::InsertDevice | GraphEditOperation::MoveDevice)
+    ) && let Some(sink) = events.resident_audio()
+    {
+        if session.uses_ordinary_worker_publication_for_command(&command) || resident.is_some() {
+            if sink.resident_publication_enabled()
+                && sink.confirms_device_inserts()
+                && sink.resident_publication_readiness() != ResidentPublicationReadiness::NoOutput
+            {
+                return session
+                    .stage_resident_device_insert(
+                        command,
+                        context,
+                        sink,
+                        admission,
+                        resident.as_ref(),
+                        None,
+                        proposal_control.map(Arc::as_ref),
+                        document_intent,
+                    )
+                    .map(BrowserEdit::from_pending);
+            }
+        } else if session.audio_mode() == DocumentAudioMode::VerifiedStreaming
+            && sink.confirms_verified_device_inserts()
+        {
+            return session
+                .stage_verified_graph_edit(
+                    command,
+                    state,
+                    previous,
+                    sink,
+                    document_intent,
+                    None,
+                    proposal_control.cloned(),
+                )
+                .map(BrowserEdit::from_pending);
+        }
+    }
+    // The synchronous fallback has no cancellable audio receipt. Its commit
+    // and cancellation race at admission, before it changes the project.
+    if proposal_control.is_some_and(|control| !control.begin_commit()) {
+        return Err(SessionError::Invalid("device insertion was cancelled"));
+    }
+    let (created, prepared) = super::execute_command(
+        session,
+        command,
+        previous,
+        hex_engine::AudioSourceContext {
+            editor_revision: context.editor_revision.saturating_add(1),
+            ..context
+        },
+        events,
+        resident,
+        admission,
+    )?;
+    Ok(BrowserEdit::Applied(created, prepared))
+}
+
+/// Same as [`submit_browser_edit`], staging any verified default-unit original
+/// audio files atomically with the canonical edit and audio publication.
+#[allow(clippy::too_many_arguments)] // Mirrors submit_browser_edit plus the staged original batch.
+pub(in crate::service) fn submit_browser_edit_with_originals(
+    session: &mut Session,
+    command: Command,
+    originals: Vec<(hex_project::AssetId, hex_media::DecodedAudio)>,
+    state: &ViewState,
+    project_generation: u64,
+    previous: Option<&PreparedRevision>,
+    events: &mut WorkerEvents,
+    resident: &mut Option<Snapshot>,
+    admission: sampler_export::Admission<'_>,
+    document_intent: u64,
+    proposal_control: Option<&Arc<PluginEffectControl>>,
+) -> Result<BrowserEdit, SessionError> {
+    if originals.is_empty() {
+        return submit_browser_edit(
+            session,
+            command,
+            state,
+            project_generation,
+            previous,
+            events,
+            resident,
+            admission,
+            document_intent,
+            proposal_control,
+        );
+    }
+    if proposal_control.is_some_and(|control| !control.begin_commit()) {
+        return Err(SessionError::Invalid("device insertion was cancelled"));
+    }
+    let (created, prepared) = super::execute_command_with_originals(
+        session,
+        command,
+        originals,
+        previous,
+        hex_engine::AudioSourceContext {
+            project_generation,
+            editor_revision: state.revision.saturating_add(1),
+        },
+        events,
+        resident,
+        admission,
+    )?;
+    Ok(BrowserEdit::Applied(created, prepared))
+}
