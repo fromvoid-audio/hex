@@ -1,0 +1,523 @@
+//! Timing/loop remapping, analytic shared-context continuity, and mutable/shared-source continuity.
+use super::super::super::*;
+use super::super::analytic_import::AnalyticImportPlan;
+use crate::session_playback::instrument_move::InstrumentTrackMove;
+
+pub(super) struct TimingAndContinuityInput<'a> {
+    pub(super) same_base_timing: bool,
+    pub(super) live: bool,
+    pub(super) compatible_instrument_loop_edit: bool,
+    pub(super) carried_cut: Option<(u64, u64)>,
+    pub(super) foreign_handoff: &'a foreign_arrangement::Handoff,
+}
+
+pub(super) struct TimingAndContinuityPlan {
+    pub(super) old_loop: Option<hex_project::LoopRegion>,
+    pub(super) new_loop: Option<hex_project::LoopRegion>,
+    pub(super) candidate_periodic: Option<crate::prepared_tempo::PreparedPeriodicSessionTempo>,
+    pub(super) old_frame: u64,
+    pub(super) old_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
+    pub(super) old_beat: BeatTime,
+    pub(super) arrangement_loop_cut: bool,
+    pub(super) timing_changed: bool,
+    pub(super) arrangement_cut: u64,
+    pub(super) arrangement_cut_pass: u64,
+    pub(super) cut_arrangement_mutable_gates: bool,
+    pub(super) arrangement_query_cut: ArrangementQueryCut,
+    pub(super) analytic_new_for_old: [Option<u16>; MAX_TRACKS],
+    pub(super) analytic_owner_matches: [bool; MAX_TRACKS],
+    pub(super) reenabled_release_receivers: [Option<usize>; SESSION_TAIL_GROUP_CAPACITY],
+    pub(super) instrument_move: Option<InstrumentTrackMove>,
+    pub(super) source_handoff: SharedSourceHandoff,
+    pub(super) mutable_continuity_new_for_old: [usize; MAX_TRACKS],
+    pub(super) mutable_retarget_new_for_old: [usize; MAX_TRACKS],
+    pub(super) preserved_loop_gates: [bool; MAX_TRACKS],
+    pub(super) candidate_anchor: Option<SessionClockAnchor>,
+    pub(super) candidate_floor: Option<BeatTime>,
+    pub(super) harmonic_import_old: [bool; MAX_TRACKS],
+    pub(super) analytic_imported_old: [bool; MAX_TRACKS],
+    pub(super) analytic_import_new_for_old: [usize; MAX_TRACKS],
+}
+
+impl TimingAndContinuityPlan {
+    pub(super) fn candidate_timing<'a>(
+        &self,
+        revision: &'a PreparedRevision,
+    ) -> SessionTimingView<'a> {
+        let candidate_base_view = base_timing_for(revision.session(), self.candidate_periodic);
+        self.candidate_anchor.map_or_else(
+            || SessionTimingView::from_base(candidate_base_view),
+            |anchor| {
+                SessionTimingView::Anchored(AnchoredSessionTempoView::new(
+                    candidate_base_view,
+                    anchor,
+                ))
+            },
+        )
+    }
+}
+
+impl SessionPlayback {
+    pub(super) fn plan_timing_and_continuity(
+        &mut self,
+        previous: &Self,
+        input: TimingAndContinuityInput<'_>,
+    ) -> Result<TimingAndContinuityPlan, SessionPlaybackError> {
+        let TimingAndContinuityInput {
+            same_base_timing,
+            live,
+            compatible_instrument_loop_edit,
+            carried_cut,
+            foreign_handoff,
+        } = input;
+        let old_loop = previous.loop_region().filter(|region| region.enabled());
+        let new_loop = self.loop_region().filter(|region| region.enabled());
+        let same_base = same_base_timing;
+        let candidate_periodic = self
+            .periodic_tempo_at(carried_cut.map_or(previous.arrangement_frame, |(frame, _)| frame));
+        let same_periodic = previous.periodic_tempo() == candidate_periodic;
+        let old_clock = previous.timing_view();
+        let old_frame = previous.arrangement_frame;
+        let old_floor = previous.interactive_note_onset_floor();
+        let old_beat = old_clock
+            .frame_to_beat(previous.performance_frame)
+            .map_err(|_| SessionPlaybackError::TempoConversion)?;
+        let new_base_view = base_timing_for(self.revision.session(), candidate_periodic);
+        // Keep the original canonical beat bucket. Candidate frame rounding
+        // must not turn a previously rejected onset into an admitted boundary.
+        let new_beat = new_base_view
+            .frame_to_beat(previous.performance_frame)
+            .map_err(|_| SessionPlaybackError::TempoConversion)?;
+        let linear_first_pass = previous.anchor.is_none()
+            && previous.arrangement_loop_pass == 0
+            && previous.performance_frame == previous.arrangement_frame
+            && old_beat == new_beat;
+        let live_scope_move = live
+            && previous.playing
+            && old_loop.is_some()
+            && new_loop.is_some()
+            && carried_cut.is_none();
+        let arrangement_loop_continuity = same_base
+            && old_loop != new_loop
+            && (linear_first_pass || live_scope_move)
+            && arrangement_voices_finish_before_loop_edit_wrap(self, previous);
+        // When a running VST3 instrument requires clock continuity across a
+        // compatible loop edit, the live fallback cannot restart the graph.
+        // Adopt the new scope without restarting the foreign clock. Native
+        // held gates are cut unless exact inclusion in the candidate's admitted
+        // stream is proved below; tempo changes retain their existing cut.
+        let arrangement_loop_cut = live
+            && same_base
+            && old_loop != new_loop
+            && !arrangement_loop_continuity
+            && foreign_handoff.requires_clock_continuity
+            && compatible_instrument_loop_edit;
+        // An edited base map cuts every held mutable Arrangement gate at the
+        // donor's cut (`arrangement_tempo_remap` below), so a retimed loop
+        // has no active gate deadline left to prove.
+        if same_base
+            && !arrangement_loop_continuity
+            && !arrangement_loop_cut
+            && old_loop != new_loop
+            && previous.routes.iter().enumerate().any(|(index, _)| {
+                effective_midi_route(&previous.revision, &previous.routes, index)
+                    .is_ok_and(|route| matches!(route.owner, RouteOwner::Arrangement))
+                    && previous
+                        .mutable_instruments
+                        .get(index)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|runtime| runtime.proofs().any(|proof| !proof.note_off_sent))
+            })
+        {
+            return Err(SessionPlaybackError::MutableInstrumentLoopBoundsActive);
+        }
+        let timing_changed = !same_base || !same_periodic;
+        // Arrangement content is beat-anchored, so an edited base tempo map
+        // keeps the cursor's beat, not its frame (Pulse #3935). Old-revision
+        // queries keep `previous.arrangement_frame`; candidate queries and the
+        // installed cursor use this cut. An unchanged map keeps the same frame.
+        let (arrangement_cut, arrangement_cut_pass) = if let Some(cut) = carried_cut {
+            cut
+        } else if same_base {
+            (previous.arrangement_frame, previous.arrangement_loop_pass)
+        } else {
+            candidate_arrangement_cut(previous, &new_base_view, self.loop_region())?
+        };
+        // The defined discontinuity for native mutable Arrangement
+        // instruments under an edited base map (Pulse #4117): every held gate
+        // is cut at the donor's cut (NoteOff at the first candidate frame),
+        // and candidate spans whose onset precedes the remapped cut are
+        // suppressed until they end, so nothing is chased or retriggered.
+        // Released proofs keep their sample-timed tails.
+        let arrangement_tempo_remap = !same_base;
+        let cut_arrangement_mutable_gates = arrangement_tempo_remap || arrangement_loop_cut;
+        let arrangement_query_cut = if cut_arrangement_mutable_gates {
+            ArrangementQueryCut {
+                frame: arrangement_cut,
+                loop_pass: arrangement_cut_pass,
+                wrapped_loop_start: new_loop
+                    .filter(|region| arrangement_cut_pass > 0 && arrangement_cut >= region.start())
+                    .map(hex_project::LoopRegion::start),
+            }
+        } else {
+            ArrangementQueryCut {
+                frame: previous.arrangement_frame,
+                loop_pass: previous.arrangement_loop_pass,
+                wrapped_loop_start: old_loop
+                    .filter(|_| previous.arrangement_loop_pass > 0)
+                    .map(hex_project::LoopRegion::start),
+            }
+        };
+        if !same_base
+            && carried_cut.is_none()
+            && (self.revision.arrangement().main_latency_frames() > 0
+                || previous.revision.arrangement().main_latency_frames() > 0)
+            && (previous.playing
+                || previous.performance_frame != 0
+                || previous.arrangement_frame != 0)
+        {
+            return Err(SessionPlaybackError::Arrangement(
+                COMPENSATED_TIMING_CHANGED,
+            ));
+        }
+        if timing_changed
+            && !arrangement_loop_continuity
+            && !cut_arrangement_mutable_gates
+            && old_loop.is_some()
+            && previous.routes.iter().enumerate().any(|(index, _)| {
+                effective_midi_route(&previous.revision, &previous.routes, index)
+                    .is_ok_and(|route| matches!(route.owner, RouteOwner::Arrangement))
+                    && previous
+                        .mutable_instruments
+                        .get(index)
+                        .and_then(Option::as_ref)
+                        .is_some_and(|runtime| runtime.proofs().any(|proof| !proof.note_off_sent))
+            })
+        {
+            // A tempo-map edit changes the frame deadline represented by an
+            // active loop gate. Keep the old graph audible until a later
+            // handoff can prove its remaining gate under the new timing map.
+            return Err(SessionPlaybackError::MutableInstrumentActive);
+        }
+        // Pure preflight against the actual applied revision and absolute
+        // boundary. Scratch changes are never committed on refusal.
+        self.analytic_continuation_scratch.fill(None);
+        let mut analytic_new_for_old = [None; MAX_TRACKS];
+        let mut analytic_owner_matches = [false; MAX_TRACKS];
+        for (new_context_index, target) in self.revision.arrangement().shared_contexts().owners() {
+            let old_contexts = previous.revision.arrangement().shared_contexts();
+            let Some(old_context_index) = old_contexts.index_for_device(target.device_id()) else {
+                continue;
+            };
+            let source = old_contexts
+                .owner(old_context_index)
+                .ok_or(SessionPlaybackError::SharedAnalyticContext)?;
+            let prior = previous
+                .analytic_continuations
+                .get(usize::from(old_context_index))
+                .copied()
+                .flatten();
+            // Stop resets the performance clock and all voices/transitions.
+            // There is no audible boundary to continue at that endpoint. A
+            // paused, previously rendered runtime still needs its frozen ramp.
+            let transition = if previous.playing || previous.performance_frame != 0 {
+                target
+                    .continue_from(source, prior, previous.performance_frame)
+                    .map_err(|_| SessionPlaybackError::SharedAnalyticContext)?
+            } else {
+                None
+            };
+            self.analytic_continuation_scratch[usize::from(new_context_index)] = transition;
+            let same_opted_in_configuration = target.same_configuration(source)
+                && target
+                    .context()
+                    .analytic_continuation()
+                    .zip(source.context().analytic_continuation())
+                    .is_some_and(|(target, source)| target.format() == source.format());
+            analytic_owner_matches[usize::from(old_context_index)] =
+                source.id() == target.id() || transition.is_some() || same_opted_in_configuration;
+            if source.id() != target.id() && (transition.is_some() || same_opted_in_configuration) {
+                analytic_new_for_old[usize::from(old_context_index)] = Some(new_context_index);
+                // Compact note compatibility is checked before any publication
+                // or retained-owner mutation, including inactive bank entries.
+                for track in previous.revision.arrangement().tracks() {
+                    if let Some(instrument) = &track.instrument
+                        && instrument
+                            .bank
+                            .context_matches(Some((old_context_index, source)))
+                    {
+                        instrument
+                            .bank
+                            .validate_continuation_notes(target)
+                            .map_err(|_| SessionPlaybackError::SharedAnalyticContext)?;
+                    }
+                }
+                for index in 0..previous.routes.len() {
+                    let route = effective_midi_route(&previous.revision, &previous.routes, index)?;
+                    if let RouteOwner::Session { clip, .. } = route.owner
+                        && let Some(clip) = crate::session_inventory::EffectiveSessionMidi::new(
+                            previous.revision.session(),
+                            previous.midi_admission.as_ref(),
+                        )
+                        .midi_clip_for_track(clip, route.id)
+                    {
+                        let bank = clip.instrument_template().note_bank();
+                        if bank.context_matches(Some((old_context_index, source))) {
+                            bank.validate_continuation_notes(target)
+                                .map_err(|_| SessionPlaybackError::SharedAnalyticContext)?;
+                        }
+                    }
+                }
+            }
+        }
+        let reenabled_release_receivers = shared_sources::reenabled_release_receivers(
+            self,
+            previous,
+            timing_changed || old_loop != new_loop,
+        )?;
+        let instrument_move = self
+            .native_removal
+            .and_then(|pending| pending.instrument_track_move());
+        let retiring_mutable_source = instrument_move
+            .filter(|movement| matches!(movement.kind, InstrumentMoveKind::Mutable { .. }))
+            .map(|movement| movement.source);
+        let source_handoff = SharedSourceHandoff::prepare(
+            &self.revision,
+            &self.mutable_instruments,
+            &self.routes,
+            self.midi_admission.as_ref(),
+            &self.source_voice_envelopes,
+            self.loop_region().is_some(),
+            previous,
+            timing_changed,
+            cut_arrangement_mutable_gates,
+            arrangement_loop_continuity,
+            retiring_mutable_source,
+            &mut self.spans,
+        )?;
+        let mut mutable_continuity_new_for_old = source_handoff.new_for_old;
+        let mut mutable_retarget_new_for_old = source_handoff.retarget_for_old;
+        // An edited base map or continuous loop cut keeps only Arrangement
+        // mutable runtimes: their held gates are cut at the cut, so no stale
+        // frame deadline survives.
+        if !timing_changed || cut_arrangement_mutable_gates || arrangement_loop_continuity {
+            for (old_index, _) in previous.routes.iter().enumerate() {
+                if source_handoff.handles_old(old_index) {
+                    continue;
+                }
+                let old_route =
+                    effective_midi_route(&previous.revision, &previous.routes, old_index)?;
+                if timing_changed && old_route.owner != RouteOwner::Arrangement {
+                    continue;
+                }
+                let Some(old_runtime) = previous
+                    .mutable_instruments
+                    .get(old_index)
+                    .and_then(Option::as_ref)
+                else {
+                    continue;
+                };
+                if old_route.pending.is_some() {
+                    continue;
+                }
+                let Some(new_index) = self
+                    .routes
+                    .iter()
+                    .position(|route| route.id == old_route.id)
+                else {
+                    continue;
+                };
+                if self
+                    .routes
+                    .get(new_index)
+                    .is_none_or(|route| route.pending.is_some())
+                {
+                    continue;
+                }
+                let Some(new_runtime) = self
+                    .mutable_instruments
+                    .get(new_index)
+                    .and_then(Option::as_ref)
+                else {
+                    continue;
+                };
+                let exact_source_matches = match old_route.owner {
+                    RouteOwner::Arrangement if timing_changed => {
+                        self.routes
+                            .get(new_index)
+                            .is_some_and(|route| route.owner == RouteOwner::Arrangement)
+                            && arrangement_only_proofs(previous, old_runtime)
+                            && previous.revision.mutable_arrangement_track_matches_retimed(
+                                &self.revision,
+                                old_route.id,
+                            )
+                    }
+                    RouteOwner::Arrangement => previous
+                        .revision
+                        .mutable_arrangement_track_matches(&self.revision, old_route.id),
+                    RouteOwner::Session { clip, .. } => {
+                        previous
+                            .revision
+                            .mutable_track_topology_matches(&self.revision, old_route.id)
+                            && mutable_session_clip_matches(
+                                EffectiveSessionMidi::new(
+                                    previous.revision.session(),
+                                    previous.midi_admission.as_ref(),
+                                ),
+                                EffectiveSessionMidi::new(
+                                    self.revision.session(),
+                                    self.midi_admission.as_ref(),
+                                ),
+                                old_route.id,
+                                clip,
+                            )
+                    }
+                    RouteOwner::SessionAudio { .. } | RouteOwner::Silence => false,
+                } && new_runtime.midi_processor_matches(old_runtime);
+                let retarget_proof = self
+                    .revision
+                    .session()
+                    .mutable_history_retarget(old_route.id);
+                let retarget_owner_matches = match old_route.owner {
+                    RouteOwner::Arrangement => previous
+                        .revision
+                        .mutable_arrangement_retarget_matches(&self.revision, old_route.id),
+                    RouteOwner::Session { clip, .. } => {
+                        let old = crate::session_inventory::EffectiveSessionMidi::new(
+                            previous.revision.session(),
+                            previous.midi_admission.as_ref(),
+                        )
+                        .midi_clip_for_track(clip, old_route.id);
+                        let new = crate::session_inventory::EffectiveSessionMidi::new(
+                            self.revision.session(),
+                            self.midi_admission.as_ref(),
+                        )
+                        .midi_clip_for_track(clip, old_route.id);
+                        previous
+                            .revision
+                            .mutable_track_retarget_topology_matches(&self.revision, old_route.id)
+                            && old.zip(new).is_some_and(|(old, new)| {
+                                old.id == new.id
+                                    && old.track == old_route.id
+                                    && new.track == old_route.id
+                                    && old.scene == new.scene
+                                    && old.source_content_matches(&new)
+                                    && old.instrument_retarget_compatible(&new)
+                            })
+                    }
+                    RouteOwner::SessionAudio { .. } | RouteOwner::Silence => false,
+                } && new_runtime.midi_processor_matches(old_runtime);
+                let retarget_source_matches =
+                    !exact_source_matches && retarget_proof.is_some() && retarget_owner_matches;
+                let requires_quiescence = self
+                    .revision
+                    .session()
+                    .mutable_history_retarget_requires_quiescence(old_route.id)
+                    && retarget_owner_matches;
+                if !exact_source_matches && !retarget_source_matches {
+                    if requires_quiescence && !old_runtime.committed_is_quiescent() {
+                        return Err(SessionPlaybackError::DeviceRuntime);
+                    }
+                    continue;
+                }
+                // The general chain preflight above can exclude a live
+                // mutable owner's suffix because that suffix may remain with
+                // an outgoing tail. Exact carry keeps the owner in the new
+                // graph, so it will inherit the full chain below. Preflight
+                // that full copy here before any runtime or route is mutated.
+                let new_chain = self
+                    .device_chains
+                    .get(new_index)
+                    .ok_or(SessionPlaybackError::DeviceRuntime)?;
+                let old_chain = previous
+                    .device_chains
+                    .get(old_index)
+                    .ok_or(SessionPlaybackError::DeviceRuntime)?;
+                if !new_chain.can_inherit_from(old_chain) {
+                    return Err(SessionPlaybackError::DeviceRuntime);
+                }
+                if exact_source_matches {
+                    if !new_runtime.can_inherit_from(old_runtime) {
+                        return Err(SessionPlaybackError::DeviceRuntime);
+                    }
+                } else if !new_runtime.can_retarget_from(
+                    old_runtime,
+                    retarget_proof.ok_or(SessionPlaybackError::DeviceRuntime)?,
+                ) {
+                    // A target-bound proof may be valid for the candidate yet
+                    // incompatible with the actual applied source law. That
+                    // is a fresh install only after all committed voices and
+                    // tails are quiescent; active history refuses atomically.
+                    if !old_runtime.committed_is_quiescent() {
+                        return Err(SessionPlaybackError::DeviceRuntime);
+                    }
+                    continue;
+                }
+                let continuity_map = if exact_source_matches {
+                    &mut mutable_continuity_new_for_old
+                } else {
+                    &mut mutable_retarget_new_for_old
+                };
+                if let Some(target) = continuity_map.get_mut(old_index) {
+                    *target = new_index;
+                } else {
+                    return Err(SessionPlaybackError::RevisionTrackMismatch);
+                }
+            }
+        }
+        // Only independently proven native sources escape the mixed loop cut.
+        let preserved_loop_gates = [false; MAX_TRACKS];
+        let candidate_anchor = if timing_changed {
+            Some(SessionClockAnchor {
+                cut_frame: previous.performance_frame,
+                old_beat,
+                new_beat,
+            })
+        } else {
+            previous.anchor
+        };
+        let candidate_floor = if timing_changed {
+            Some(old_beat)
+        } else {
+            previous.historical_floor
+        };
+        let AnalyticImportPlan {
+            harmonic_import_old,
+            analytic_imported_old,
+            analytic_import_new_for_old,
+        } = self.plan_analytic_and_harmonic_imports(
+            previous,
+            timing_changed,
+            old_loop,
+            new_loop,
+            &old_clock,
+        )?;
+        Ok(TimingAndContinuityPlan {
+            old_loop,
+            new_loop,
+            candidate_periodic,
+            old_frame,
+            old_floor,
+            old_beat,
+            arrangement_loop_cut,
+            timing_changed,
+            arrangement_cut,
+            arrangement_cut_pass,
+            cut_arrangement_mutable_gates,
+            arrangement_query_cut,
+            analytic_new_for_old,
+            analytic_owner_matches,
+            reenabled_release_receivers,
+            instrument_move,
+            source_handoff,
+            mutable_continuity_new_for_old,
+            mutable_retarget_new_for_old,
+            preserved_loop_gates,
+            candidate_anchor,
+            candidate_floor,
+            harmonic_import_old,
+            analytic_imported_old,
+            analytic_import_new_for_old,
+        })
+    }
+}
