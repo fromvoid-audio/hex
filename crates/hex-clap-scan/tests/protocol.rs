@@ -1,3 +1,5 @@
+mod common;
+
 use hex_clap_scan::{
     Catalog, SDK, ValidRecord, binary_identity, controlled_path, decode_packet, hash,
 };
@@ -257,8 +259,7 @@ fn failed_attempt_retains_previous_descriptor_and_error() {
 }
 #[test]
 fn static_architecture_digest_and_symlink_refuse_without_loader() {
-    let root = std::env::temp_dir().join(format!("hex-clap-protocol-{}", std::process::id()));
-    std::fs::create_dir_all(&root).unwrap();
+    let root = common::TestTempDir::new("hex-clap-protocol");
     let file = root.join("fixture.clap");
     let mut bytes = vec![0; 64];
     bytes[..4].copy_from_slice(b"\x7fELF");
@@ -281,5 +282,4 @@ fn static_architecture_digest_and_symlink_refuse_without_loader() {
         std::os::unix::fs::symlink(&file, &link).unwrap();
         assert!(controlled_path(&root, "link.clap").is_err());
     }
-    std::fs::remove_dir_all(root).unwrap();
 }

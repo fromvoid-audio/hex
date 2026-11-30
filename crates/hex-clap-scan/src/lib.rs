@@ -21,6 +21,8 @@ use std::{
 };
 pub mod macho_identity;
 pub mod receipt_macos;
+#[cfg(test)]
+pub(crate) mod test_temp;
 pub mod user_folder;
 pub const SDK: &str = "195b42a004144fab0b3cf95e9c067187d15365b7";
 pub const MAX_PACKET: usize = 1024 * 1024;

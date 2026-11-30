@@ -569,10 +569,9 @@ mod tests {
     #[test]
     fn enrolled_root_audit_bytes_owner_mode_and_symlinks_are_checked() {
         use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
-        let root = std::env::temp_dir().join(format!("hex-darwin-receipt-{}", std::process::id()));
-        std::fs::create_dir(&root).unwrap();
-        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let root = root.canonicalize().unwrap();
+        let root_dir = crate::test_temp::TestTempDir::new("hex-darwin-receipt");
+        std::fs::set_permissions(&*root_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let root = root_dir.canonicalize().unwrap();
         let mut r = receipt(&root);
         r.owner_uid = std::fs::metadata(&root).unwrap().uid();
         std::fs::write(root.join("build-commands.json"), b"[]").unwrap();
@@ -631,7 +630,6 @@ mod tests {
         std::fs::remove_file(&notice).unwrap();
         symlink(root.join("notice-apple-sdk.txt"), &notice).unwrap();
         assert!(open().is_err());
-        std::fs::remove_dir_all(root).unwrap();
     }
     #[cfg(unix)]
     #[test]
@@ -639,15 +637,14 @@ mod tests {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
         // Artificial original byte canary only: no exec, dlopen, native module,
         // race timing, third party, credential path or global policy change.
-        let root = std::env::temp_dir().join(format!("hex-custody-canary-{}", std::process::id()));
-        std::fs::create_dir(&root).unwrap();
+        let root = crate::test_temp::TestTempDir::new("hex-custody-canary");
         let p = root.join("original-canary");
         let original = b"original controlled canary A";
         let replacement = b"original controlled canary B";
         std::fs::write(&p, original).unwrap();
-        let uid = std::fs::metadata(&root).unwrap().uid();
+        let uid = std::fs::metadata(&*root).unwrap().uid();
         std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o400)).unwrap();
-        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o500)).unwrap();
+        std::fs::set_permissions(&*root, std::fs::Permissions::from_mode(0o500)).unwrap();
         validate_owner(&root, uid, true).unwrap();
         validate_readonly_seal(&root, uid).unwrap();
         let before = hash(&file_bytes(&p, 1024).unwrap());
@@ -663,7 +660,5 @@ mod tests {
         assert_eq!(before, after);
         assert_ne!(hash(&consumed), before);
         assert_eq!(consumed, replacement);
-        std::fs::set_permissions(&root, std::fs::Permissions::from_mode(0o700)).unwrap();
-        std::fs::remove_dir_all(root).unwrap();
     }
 }
