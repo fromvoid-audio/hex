@@ -241,96 +241,117 @@ fn interpolate_8x_chunk(
     }
 }
 
-/// Shared monomorphic 8x symmetric linear-phase decimator (4-frame lockstep).
+/// Shared monomorphic 8x symmetric linear-phase decimator (SoA phase layout,
+/// 8-frame register-resident SIMD lockstep).
 /// Outlined once for all shaper types to keep I-cache compact and registers free.
 ///
-/// Unrolling the 12 4-tap steps in 2-frame lockstep keeps every 4-lane vector
-/// accumulator live in NEON registers (no `ld4` interleave spills) while
-/// preserving the exact per-frame `(acc[0] + acc[1]) + (acc[2] + acc[3])` order.
+/// Deinterleaving the active `shaped_buf` slice once per chunk into 8 contiguous
+/// phase lanes (`phase[p][m] = shaped_buf[7 + 8*m + p]`) turns every forward tap
+/// `8*lag + p` (`phase[p][i + lag ..]`) and symmetric backward tap `95 - (8*lag + p)`
+/// (`phase[7 - p][i + 11 - lag ..]`) into contiguous unit-stride vector loads with
+/// zero per-frame shuffles or `ld4` deinterleaves. Processing 8 output frames at a
+/// time in `[f32; 8]` accumulators keeps every lane live in NEON registers while
+/// preserving the exact per-frame `(acc[0] + acc[1]) + (acc[2] + acc[3])` IEEE-754
+/// accumulation order (bit-identical to `process_sample`).
 #[inline(never)]
 fn decimate_8x_chunk(
     shaped_buf: &[f32; SHAPED_HIST + OVERSAMPLE_8X_FACTOR * OVERSAMPLE_BLOCK_CHUNK],
     half_taps: &[f32; HALF_TAPS],
     samples: &mut [f32],
 ) {
-    #[inline(always)]
-    fn decimate_pair(
-        w0: &[f32; OVERSAMPLE_8X_TAPS],
-        w1: &[f32; OVERSAMPLE_8X_TAPS],
-        half_taps: &[f32; HALF_TAPS],
-    ) -> (f32, f32) {
-        let mut acc0 = [0.0_f32; 4];
-        let mut acc1 = [0.0_f32; 4];
-        for step in 0..(HALF_TAPS / 4) {
-            let k = step * 4;
-            let r = OVERSAMPLE_8X_TAPS - 4 - k;
-            let t = [
-                half_taps[k],
-                half_taps[k + 1],
-                half_taps[k + 2],
-                half_taps[k + 3],
-            ];
-            let s0 = [
-                w0[k] + w0[r + 3],
-                w0[k + 1] + w0[r + 2],
-                w0[k + 2] + w0[r + 1],
-                w0[k + 3] + w0[r],
-            ];
-            let s1 = [
-                w1[k] + w1[r + 3],
-                w1[k + 1] + w1[r + 2],
-                w1[k + 2] + w1[r + 1],
-                w1[k + 3] + w1[r],
-            ];
-            for j in 0..4 {
-                acc0[j] += s0[j] * t[j];
-                acc1[j] += s1[j] * t[j];
-            }
-        }
-        (
-            (acc0[0] + acc0[1]) + (acc0[2] + acc0[3]),
-            (acc1[0] + acc1[1]) + (acc1[2] + acc1[3]),
-        )
-    }
+    const PHASE_ROWS: usize = PHASE_HIST + OVERSAMPLE_BLOCK_CHUNK;
+    const HALF_LAGS: usize = HALF_TAPS / OVERSAMPLE_8X_FACTOR;
 
     let n = samples.len();
+    if n == 0 || n > OVERSAMPLE_BLOCK_CHUNK {
+        return;
+    }
+
+    let rows = PHASE_HIST + n;
+    let active_start = OVERSAMPLE_8X_FACTOR - 1;
+    let active = &shaped_buf[active_start..active_start + rows * OVERSAMPLE_8X_FACTOR];
+
+    let mut phase = [[0.0_f32; PHASE_ROWS]; OVERSAMPLE_8X_FACTOR];
+    for (m, chunk) in active.chunks_exact(OVERSAMPLE_8X_FACTOR).enumerate() {
+        phase[0][m] = chunk[0];
+        phase[1][m] = chunk[1];
+        phase[2][m] = chunk[2];
+        phase[3][m] = chunk[3];
+        phase[4][m] = chunk[4];
+        phase[5][m] = chunk[5];
+        phase[6][m] = chunk[6];
+        phase[7][m] = chunk[7];
+    }
+
     let mut i = 0;
-    while i + 2 <= n {
-        let b0 = i * OVERSAMPLE_8X_FACTOR + (OVERSAMPLE_8X_FACTOR - 1);
-        let b1 = b0 + OVERSAMPLE_8X_FACTOR;
-        let w0: &[f32; OVERSAMPLE_8X_TAPS] = shaped_buf[b0..b0 + OVERSAMPLE_8X_TAPS]
-            .try_into()
-            .unwrap_or(&[0.0; OVERSAMPLE_8X_TAPS]);
-        let w1: &[f32; OVERSAMPLE_8X_TAPS] = shaped_buf[b1..b1 + OVERSAMPLE_8X_TAPS]
-            .try_into()
-            .unwrap_or(&[0.0; OVERSAMPLE_8X_TAPS]);
-        let (y0, y1) = decimate_pair(w0, w1, half_taps);
-        samples[i] = y0;
-        samples[i + 1] = y1;
-        i += 2;
+    while i + 8 <= n {
+        let mut acc0 = [0.0_f32; 8];
+        let mut acc1 = [0.0_f32; 8];
+        let mut acc2 = [0.0_f32; 8];
+        let mut acc3 = [0.0_f32; 8];
+        for lag in 0..HALF_LAGS {
+            let f_off = i + lag;
+            let b_off = i + (PHASE_HIST - lag);
+            let k_base = lag * OVERSAMPLE_8X_FACTOR;
+
+            let f0 = &phase[0][f_off..f_off + 8];
+            let b0 = &phase[7][b_off..b_off + 8];
+            let t0 = half_taps[k_base];
+            let f1 = &phase[1][f_off..f_off + 8];
+            let b1 = &phase[6][b_off..b_off + 8];
+            let t1 = half_taps[k_base + 1];
+            let f2 = &phase[2][f_off..f_off + 8];
+            let b2 = &phase[5][b_off..b_off + 8];
+            let t2 = half_taps[k_base + 2];
+            let f3 = &phase[3][f_off..f_off + 8];
+            let b3 = &phase[4][b_off..b_off + 8];
+            let t3 = half_taps[k_base + 3];
+            for m in 0..8 {
+                acc0[m] += (f0[m] + b0[m]) * t0;
+                acc1[m] += (f1[m] + b1[m]) * t1;
+                acc2[m] += (f2[m] + b2[m]) * t2;
+                acc3[m] += (f3[m] + b3[m]) * t3;
+            }
+
+            let f4 = &phase[4][f_off..f_off + 8];
+            let b4 = &phase[3][b_off..b_off + 8];
+            let t4 = half_taps[k_base + 4];
+            let f5 = &phase[5][f_off..f_off + 8];
+            let b5 = &phase[2][b_off..b_off + 8];
+            let t5 = half_taps[k_base + 5];
+            let f6 = &phase[6][f_off..f_off + 8];
+            let b6 = &phase[1][b_off..b_off + 8];
+            let t6 = half_taps[k_base + 6];
+            let f7 = &phase[7][f_off..f_off + 8];
+            let b7 = &phase[0][b_off..b_off + 8];
+            let t7 = half_taps[k_base + 7];
+            for m in 0..8 {
+                acc0[m] += (f4[m] + b4[m]) * t4;
+                acc1[m] += (f5[m] + b5[m]) * t5;
+                acc2[m] += (f6[m] + b6[m]) * t6;
+                acc3[m] += (f7[m] + b7[m]) * t7;
+            }
+        }
+        let dst = &mut samples[i..i + 8];
+        for m in 0..8 {
+            dst[m] = (acc0[m] + acc1[m]) + (acc2[m] + acc3[m]);
+        }
+        i += 8;
     }
     while i < n {
-        let base = i * OVERSAMPLE_8X_FACTOR + (OVERSAMPLE_8X_FACTOR - 1);
-        let w = &shaped_buf[base..base + OVERSAMPLE_8X_TAPS];
         let mut acc = [0.0_f32; 4];
-        for step in 0..(HALF_TAPS / 4) {
-            let k = step * 4;
-            let r = OVERSAMPLE_8X_TAPS - 4 - k;
-            let t = [
-                half_taps[k],
-                half_taps[k + 1],
-                half_taps[k + 2],
-                half_taps[k + 3],
-            ];
-            let s = [
-                w[k] + w[r + 3],
-                w[k + 1] + w[r + 2],
-                w[k + 2] + w[r + 1],
-                w[k + 3] + w[r],
-            ];
-            for j in 0..4 {
-                acc[j] += s[j] * t[j];
-            }
+        for lag in 0..HALF_LAGS {
+            let f_off = i + lag;
+            let b_off = i + (PHASE_HIST - lag);
+            let k_base = lag * OVERSAMPLE_8X_FACTOR;
+            acc[0] += (phase[0][f_off] + phase[7][b_off]) * half_taps[k_base];
+            acc[1] += (phase[1][f_off] + phase[6][b_off]) * half_taps[k_base + 1];
+            acc[2] += (phase[2][f_off] + phase[5][b_off]) * half_taps[k_base + 2];
+            acc[3] += (phase[3][f_off] + phase[4][b_off]) * half_taps[k_base + 3];
+            acc[0] += (phase[4][f_off] + phase[3][b_off]) * half_taps[k_base + 4];
+            acc[1] += (phase[5][f_off] + phase[2][b_off]) * half_taps[k_base + 5];
+            acc[2] += (phase[6][f_off] + phase[1][b_off]) * half_taps[k_base + 6];
+            acc[3] += (phase[7][f_off] + phase[0][b_off]) * half_taps[k_base + 7];
         }
         samples[i] = (acc[0] + acc[1]) + (acc[2] + acc[3]);
         i += 1;
