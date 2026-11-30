@@ -208,16 +208,7 @@ mod tests {
 
     #[test]
     fn vst3_capacity_check_counts_existing_clap_entries() {
-        let root = std::env::temp_dir().join(format!(
-            "hex-catalog-capacity-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&root).unwrap();
-        let root = root.canonicalize().unwrap();
+        let root = crate::test_temp::TestTempDir::new_canonical("hex-catalog-capacity");
         let catalog_path = root.join("catalog.json");
         crate::storage::update(&catalog_path, |catalog| {
             for i in 0..crate::MAX_MODULES {
@@ -257,7 +248,6 @@ mod tests {
             "unexpected folder status: {}",
             folder_update.status
         );
-        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

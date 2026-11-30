@@ -99,6 +99,8 @@ mod projection;
 mod resolve;
 pub mod roots;
 pub mod storage;
+#[cfg(test)]
+mod test_temp;
 mod validate;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub mod worker;
@@ -136,6 +138,7 @@ pub use validate::{validate_discovery, validate_report};
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_temp::TestTempDir;
     use hex_plugin_scan::{
         Class,
         macos::{
@@ -144,33 +147,17 @@ mod tests {
             report::{Cleanup, GroupOutcome},
         },
     };
-    use std::{
-        fs,
-        io::Write,
-        sync::atomic::{AtomicU64, Ordering},
-    };
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    pub(super) struct Fixture(pub(super) PathBuf);
+    use std::{fs, io::Write};
+    pub(super) struct Fixture(pub(super) TestTempDir);
     impl Fixture {
         pub(super) fn new() -> Self {
-            let path = std::env::temp_dir().join(format!(
-                "hex-plugin-catalog-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir(&path).expect("owned fixture");
-            Self(path.canonicalize().expect("physical temporary root"))
+            Self(TestTempDir::new_canonical("hex-plugin-catalog"))
         }
         fn catalog(&self) -> PathBuf {
             self.0.join("catalog.json")
         }
         fn module(&self) -> PathBuf {
             self.0.join("Original.vst3")
-        }
-    }
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
     pub(crate) fn report(path: PathBuf) -> Report {
@@ -1011,7 +998,7 @@ mod tests {
             let cancel = crate::worker::Cancellation::default();
             let update = crate::worker::scan_clap_folders(
                 &fixture.catalog(),
-                std::slice::from_ref(&fixture.0),
+                std::slice::from_ref(fixture.0.path_buf()),
                 cancel.token(),
             );
             assert!(

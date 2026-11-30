@@ -153,20 +153,13 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_temp::TestTempDir;
     use std::fs;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
 
     #[test]
     fn clap_folder_scan_uses_roots_enumerator_and_updates_current_module() {
-        let base = std::env::temp_dir().join(format!(
-            "hex-clap-worker-unit-{}-{}",
-            std::process::id(),
-            NEXT_DIR.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&base).unwrap();
-        let root = base.canonicalize().unwrap();
+        let root_guard = TestTempDir::new_canonical("hex-clap-worker-unit");
+        let root = root_guard.to_path_buf();
         let bundle = root.join("Demo.clap");
         fs::create_dir_all(&bundle).unwrap();
         #[cfg(unix)]
@@ -191,6 +184,5 @@ mod tests {
         assert!(update.status.contains("0 discovered · 1 failed"));
         #[cfg(unix)]
         assert!(update.status.contains("1 linked entries skipped"));
-        let _ = fs::remove_dir_all(&root);
     }
 }

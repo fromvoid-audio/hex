@@ -1,5 +1,8 @@
 //! Explicit original packaged-tool evidence, never starts the Hex application.
 #![cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod common;
+
+use common::TestTempDir;
 use hex_plugin_catalog::{
     Catalog,
     worker::{self, Cancellation},
@@ -7,20 +10,16 @@ use hex_plugin_catalog::{
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, Ordering},
     time::Duration,
 };
-static NEXT: AtomicU64 = AtomicU64::new(0);
-struct Fixture(PathBuf, AtomicBool);
+struct Fixture(TestTempDir, AtomicBool);
 impl Fixture {
     fn new() -> Self {
-        let root = std::env::temp_dir().join(format!(
-            "hex-plugin-worker-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir(&root).unwrap();
-        Self(root.canonicalize().unwrap(), AtomicBool::new(false))
+        Self(
+            TestTempDir::new_canonical("hex-plugin-worker"),
+            AtomicBool::new(false),
+        )
     }
     fn catalog(&self) -> PathBuf {
         self.0.join("catalog.json")
@@ -28,8 +27,8 @@ impl Fixture {
 }
 impl Drop for Fixture {
     fn drop(&mut self) {
-        if !self.1.load(Ordering::Acquire) {
-            let _ = fs::remove_dir_all(&self.0);
+        if self.1.load(Ordering::Acquire) {
+            self.0.keep_flag().store(true, Ordering::Release);
         }
     }
 }
