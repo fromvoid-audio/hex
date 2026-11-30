@@ -1923,3 +1923,84 @@ fn quiescent_silence_fast_path_matches_per_frame_for_all_modes_and_edges() {
         }
     }
 }
+
+#[test]
+fn settled_block_matches_per_frame_and_seeds_log_envelope_on_mode_switch() {
+    let base = COMPRESSOR_DEFINITION.default_state().unwrap();
+    let input: Vec<[f32; 2]> = (0..128)
+        .map(|i| {
+            let phase = i as f32 * 0.17;
+            let amp = if i < 64 { 0.8 } else { 0.05 };
+            [amp * phase.sin(), amp * (phase * 1.3).cos()]
+        })
+        .collect();
+    for (detector, envelope, comp_mode, dry_wet) in [
+        (0_u32, 0_u32, 0_u32, 1.0_f32),
+        (1, 0, 0, 0.5),
+        (0, 1, 0, 1.0),
+        (1, 1, 1, 0.75),
+    ] {
+        let state = patch(&base, parameter::THRESHOLD, -12.0);
+        let state = patch(&state, parameter::RATIO, 4.0);
+        let state = patch(&state, parameter::KNEE, 6.0);
+        let state = mode(&state, detector);
+        let state = COMPRESSOR_DEFINITION
+            .patch_parameter(
+                &state,
+                parameter::ENVELOPE,
+                ParameterValue::Choice(envelope),
+            )
+            .unwrap();
+        let state = COMPRESSOR_DEFINITION
+            .patch_parameter(&state, parameter::MODE, ParameterValue::Choice(comp_mode))
+            .unwrap();
+        let state = patch(&state, parameter::DRY_WET, dry_wet);
+        let mut fast = runtime(&state, 48_000);
+        let mut oracle = runtime(&state, 48_000);
+        let mut a = input.clone();
+        let mut b = input.clone();
+        fast.process_block(&mut a, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        let key = b.clone();
+        let mut scratch = vec![[0.0; 2]; key.len()];
+        oracle
+            .process_block_with_auxiliary(
+                StereoAuxiliaryBlock::new(&mut b, Some(&key), &mut scratch, key.len())
+                    .expect("auxiliary block"),
+                None,
+                None,
+                false,
+                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+            )
+            .expect("oracle block");
+        for (i, (lhs, rhs)) in a.iter().zip(b.iter()).enumerate() {
+            assert_eq!(
+                [lhs[0].to_bits(), lhs[1].to_bits()],
+                [rhs[0].to_bits(), rhs[1].to_bits()],
+                "settled/oracle mismatch det={detector} env={envelope} mode={comp_mode} frame={i}"
+            );
+        }
+        assert_eq!(fast.take_dynamics_meter(), oracle.take_dynamics_meter());
+    }
+
+    // Switching Linear -> Logarithmic via copy_history_from seeds log_envelope_db
+    // from the active linear envelope instead of dropping to the silence floor.
+    let lin_state = COMPRESSOR_DEFINITION
+        .patch_parameter(&base, parameter::ENVELOPE, ParameterValue::Choice(0))
+        .unwrap();
+    let log_state = COMPRESSOR_DEFINITION
+        .patch_parameter(&base, parameter::ENVELOPE, ParameterValue::Choice(1))
+        .unwrap();
+    let mut lin_rt = runtime(&lin_state, 48_000);
+    let mut loud = vec![[0.5_f32, -0.5]; 512];
+    lin_rt.process_block(&mut loud, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+    let expected_db = linear_amplitude_to_clamped_db(history(lin_rt.as_ref()).envelope);
+    let mut log_rt = runtime(&log_state, 48_000);
+    log_rt.copy_history_from(lin_rt.as_ref());
+    let log_concrete = history(log_rt.as_ref());
+    assert_eq!(log_concrete.log_envelope_db, expected_db);
+    assert!(
+        log_concrete.log_envelope_db > -20.0,
+        "expected warm seeded log_envelope_db, got {}",
+        log_concrete.log_envelope_db
+    );
+}
