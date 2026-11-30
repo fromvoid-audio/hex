@@ -145,6 +145,7 @@ impl EditorView {
             // Preparation failed before any take or note was captured; return
             // to idle rather than locking the editor in Interrupted custody.
             self.midi_editor.recorder.clear();
+            self.record_mode.disarm_normal_record();
         }
     }
     /// Decide before priority Stop cancels its own input prefix. A known

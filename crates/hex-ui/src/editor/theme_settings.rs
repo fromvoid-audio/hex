@@ -1024,6 +1024,7 @@ impl EditorView {
         let audio_rates = self.project_rate_settings_row(cx);
         let live_mode = self.live_mode_settings_row(cx);
         let automation_record = self.automation_record_settings_row(cx);
+        let start_playback_on_record = self.start_playback_on_record_settings_row(cx);
         let settings = self.audio_import_settings_row(cx);
         let track_defaults = self.track_defaults_row(cx);
         let controls = div()
@@ -1036,6 +1037,7 @@ impl EditorView {
                 audio_rates,
                 live_mode,
                 automation_record,
+                start_playback_on_record,
                 settings,
                 track_defaults,
             ])
