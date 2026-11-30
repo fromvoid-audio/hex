@@ -916,9 +916,8 @@ mod tests {
     fn loop_and_capture_diagnostics_respect_configuration_and_report_active_gates(
         cx: &mut gpui::TestAppContext,
     ) {
-        let directory =
-            std::env::temp_dir().join(format!("hex-ui-loop-gate-test-{}", std::process::id()));
-        let mut log = hex_diagnostics::SessionLog::start(directory).unwrap();
+        let directory = crate::test_temp::TestTempDir::uncreated("hex-ui-loop-gate-test");
+        let mut log = hex_diagnostics::SessionLog::start(directory.path().to_path_buf()).unwrap();
         cx.update(|cx| {
             install_session_log(cx, Ok(log.handle()));
             install_action_diagnostics(cx, false);
@@ -950,11 +949,8 @@ mod tests {
 
     #[gpui::test]
     fn view_snapshot_reuses_its_buffer_and_records_only_changes(cx: &mut gpui::TestAppContext) {
-        let directory = std::env::temp_dir().join(format!(
-            "hex-ui-view-diagnostic-test-{}",
-            std::process::id()
-        ));
-        let mut log = hex_diagnostics::SessionLog::start(directory).unwrap();
+        let directory = crate::test_temp::TestTempDir::uncreated("hex-ui-view-diagnostic-test");
+        let mut log = hex_diagnostics::SessionLog::start(directory.path().to_path_buf()).unwrap();
         cx.update(|cx| {
             install_session_log(cx, Ok(log.handle()));
             install_action_diagnostics(cx, true);
@@ -997,11 +993,8 @@ mod tests {
                 std::thread::yield_now();
             }
         }
-        let directory = std::env::temp_dir().join(format!(
-            "hex-ui-gain-diagnostic-test-{}",
-            std::process::id()
-        ));
-        let mut log = hex_diagnostics::SessionLog::start(directory.clone()).unwrap();
+        let directory = crate::test_temp::TestTempDir::uncreated("hex-ui-gain-diagnostic-test");
+        let mut log = hex_diagnostics::SessionLog::start(directory.path().to_path_buf()).unwrap();
         let service = hex_session::service::Service::new(48_000, 8, 0).unwrap();
         next(&service);
         service
@@ -1071,14 +1064,12 @@ mod tests {
                 .any(|line| line.contains("level=error category=ui")
                     && line.contains("gain edit refused"))
         );
-        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[gpui::test]
     fn key_diagnostics_redact_typed_unicode_and_keep_control_keys(cx: &mut gpui::TestAppContext) {
-        let directory =
-            std::env::temp_dir().join(format!("hex-ui-key-redaction-test-{}", std::process::id()));
-        let mut log = hex_diagnostics::SessionLog::start(directory.clone()).unwrap();
+        let directory = crate::test_temp::TestTempDir::uncreated("hex-ui-key-redaction-test");
+        let mut log = hex_diagnostics::SessionLog::start(directory.path().to_path_buf()).unwrap();
         cx.update(|cx| {
             install_session_log(cx, Ok(log.handle()));
             install_action_diagnostics(cx, true);
@@ -1103,16 +1094,14 @@ mod tests {
         assert!(contents.contains("key=\\\"enter\\\""));
         assert!(!contents.contains("秘密"));
         assert!(!contents.contains("🎵"));
-        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[gpui::test]
     fn detailed_audio_logs_are_opt_in_correlated_and_category_filtered(
         cx: &mut gpui::TestAppContext,
     ) {
-        let directory =
-            std::env::temp_dir().join(format!("hex-ui-audio-diag-test-{}", std::process::id()));
-        let mut log = hex_diagnostics::SessionLog::start(directory.clone()).unwrap();
+        let directory = crate::test_temp::TestTempDir::uncreated("hex-ui-audio-diag-test");
+        let mut log = hex_diagnostics::SessionLog::start(directory.path().to_path_buf()).unwrap();
         let event = crate::EditorAudioEvent::Publication {
             context: hex_engine::AudioSourceContext {
                 project_generation: 7,
@@ -1164,16 +1153,14 @@ mod tests {
                     && line.contains("stage=worker_refused"))
         );
         assert!(!contents.contains("private fixture path"));
-        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[gpui::test]
     fn degraded_plugins_diagnostic_warns_only_when_devices_are_degraded(
         cx: &mut gpui::TestAppContext,
     ) {
-        let directory =
-            std::env::temp_dir().join(format!("hex-ui-degraded-diag-test-{}", std::process::id()));
-        let mut log = hex_diagnostics::SessionLog::start(directory.clone()).unwrap();
+        let directory = crate::test_temp::TestTempDir::uncreated("hex-ui-degraded-diag-test");
+        let mut log = hex_diagnostics::SessionLog::start(directory.path().to_path_buf()).unwrap();
         cx.update(|cx| {
             install_session_log(cx, Ok(log.handle()));
             install_audio_diagnostics(cx, AudioDiagnosticsFlags::PUBLICATION);
@@ -1221,16 +1208,15 @@ mod tests {
             }),
             "non-empty degraded set should warn with reasons:\n{contents}"
         );
-        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[gpui::test]
     fn fault_context_reaches_session_log_once_and_failure_is_reported_once(
         cx: &mut gpui::TestAppContext,
     ) {
-        let directory =
-            std::env::temp_dir().join(format!("hex-ui-session-log-test-{}", std::process::id()));
-        let mut log = hex_diagnostics::SessionLog::start(directory.clone()).expect("test log");
+        let directory = crate::test_temp::TestTempDir::uncreated("hex-ui-session-log-test");
+        let mut log =
+            hex_diagnostics::SessionLog::start(directory.path().to_path_buf()).expect("test log");
         let fault =
             Some("audio stopped · invalid event batch · frame 128 · audio rev 3".to_owned());
         cx.update(|cx| {
@@ -1250,14 +1236,12 @@ mod tests {
             );
             assert!(record_state(cx, "stopped", fault.as_deref()).is_none());
         });
-        std::fs::remove_dir_all(directory).expect("remove fixture");
     }
 
     #[gpui::test]
     fn browser_audition_trace_is_opt_in_ordered_and_latched_once(cx: &mut gpui::TestAppContext) {
-        let directory =
-            std::env::temp_dir().join(format!("hex-ui-audition-diag-test-{}", std::process::id()));
-        let mut log = hex_diagnostics::SessionLog::start(directory.clone()).unwrap();
+        let directory = crate::test_temp::TestTempDir::uncreated("hex-ui-audition-diag-test");
+        let mut log = hex_diagnostics::SessionLog::start(directory.path().to_path_buf()).unwrap();
         cx.update(|cx| {
             install_session_log(cx, Ok(log.handle()));
             install_action_diagnostics(cx, false);
@@ -1354,6 +1338,5 @@ mod tests {
         ));
         assert!(contents.contains("outcome=finished"));
         assert!(!contents.contains("outcome=cancelled"));
-        std::fs::remove_dir_all(directory).unwrap();
     }
 }

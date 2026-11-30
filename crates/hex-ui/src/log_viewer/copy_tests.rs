@@ -4,8 +4,7 @@ use std::time::Duration;
 
 #[test]
 fn filtered_excerpt_reports_empty_limits_and_failed_clipboard_confirmation() {
-    let dir = std::env::temp_dir().join(format!("hex-filtered-copy-policy-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_temp::TestTempDir::new("hex-filtered-copy-policy");
     let path = dir.join("session.log");
     std::fs::write(
         &path,
@@ -50,7 +49,6 @@ fn filtered_excerpt_reports_empty_limits_and_failed_clipboard_confirmation() {
     assert!(limited.text.len() <= COPY_LIMIT);
     assert!(limited.text.contains("omitted at export limit"));
     assert!(filtered_copy_status(&limited, Some(&limited.text)).contains("incomplete"));
-    std::fs::remove_dir_all(dir).unwrap();
 }
 
 #[cfg(feature = "ui-test-support")]
@@ -58,8 +56,7 @@ fn filtered_excerpt_reports_empty_limits_and_failed_clipboard_confirmation() {
 fn copy_all_uses_frozen_filters_and_real_clipboard_and_read_failures_keep_previous_copy(
     cx: &mut gpui::TestAppContext,
 ) {
-    let dir = std::env::temp_dir().join(format!("hex-filtered-copy-ui-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let dir = crate::test_temp::TestTempDir::new("hex-filtered-copy-ui");
     let path = dir.join("session-500-1.log");
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -176,5 +173,4 @@ fn copy_all_uses_frozen_filters_and_real_clipboard_and_read_failures_keep_previo
         !path.exists(),
         "copy never recreates or rewrites source logs"
     );
-    std::fs::remove_dir_all(dir).unwrap();
 }
