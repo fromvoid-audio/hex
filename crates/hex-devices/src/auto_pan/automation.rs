@@ -298,23 +298,33 @@ impl AutoPanRuntime {
                     );
                     if !bypassed && amount != 0.0 && (frame[0].to_bits() | frame[1].to_bits()) != 0
                     {
-                        let left_lfo = waveform.lfo_with_edge(phase, cycle, edge);
-                        let (right_phase, right_carry) =
-                            wrap_unit_phase(phase + right_phase_offset);
-                        let right_lfo = waveform.lfo_with_edge(
-                            right_phase,
-                            cycle.wrapping_add(right_carry as u64),
-                            edge,
-                        );
+                        let (left_lfo, right_lfo) = if waveform == Waveform::Sine {
+                            let left_lfo = sine_lfo(phase);
+                            let right_lfo = if right_phase_offset == 0.5 {
+                                1.0 - left_lfo
+                            } else if right_phase_offset == 0.0 {
+                                left_lfo
+                            } else {
+                                let (right_phase, _) = wrap_unit_phase(phase + right_phase_offset);
+                                sine_lfo(right_phase)
+                            };
+                            (left_lfo, right_lfo)
+                        } else {
+                            let left_lfo = waveform.lfo_with_edge(phase, cycle, edge);
+                            let (right_phase, right_carry) =
+                                wrap_unit_phase(phase + right_phase_offset);
+                            let right_lfo = waveform.lfo_with_edge(
+                                right_phase,
+                                cycle.wrapping_add(right_carry as u64),
+                                edge,
+                            );
+                            (left_lfo, right_lfo)
+                        };
                         let base_gain = 1.0 - amount;
                         frame[0] = (left * (base_gain + amount * left_lfo)) as f32;
                         frame[1] = (right * (base_gain + amount * right_lfo)) as f32;
                     }
-                    let (next_phase, left_carry) = wrap_unit_phase(phase + phase_step);
-                    if left_carry > 0 {
-                        cycle = cycle.wrapping_add(left_carry as u64);
-                    }
-                    phase = next_phase;
+                    advance_phase_step(&mut phase, &mut cycle, phase_step);
                 }
                 self.dsp.phase_cycles = phase;
                 self.dsp.cycle_count = cycle;

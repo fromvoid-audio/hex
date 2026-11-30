@@ -1263,3 +1263,115 @@ fn shape_offset_invert_spin_modulate_and_random_waveform_behave_and_stay_partiti
     rt_whole.process_block(&mut after_reset, &hex_lattice::EMPTY_DEVICE_RESOURCES);
     assert_eq!(whole, after_reset);
 }
+
+#[test]
+fn sin_turns_precision_and_hz_phase_fast_paths_match_scalar_process_frame_bit_for_bit() {
+    let mut max_err = 0.0_f64;
+    for i in 0..=10_000 {
+        let p = i as f64 / 10_000.0;
+        let expected = (std::f64::consts::TAU * p).sin();
+        let actual = sin_turns(p);
+        let err = (actual - expected).abs();
+        if err > max_err {
+            max_err = err;
+        }
+    }
+    assert!(
+        max_err < 1.0e-15,
+        "sin_turns max error {max_err:e} exceeds 1e-15"
+    );
+    assert_eq!(sin_turns(0.0), 0.0);
+    assert_eq!(sin_turns(0.5), 0.0);
+    assert_eq!(sin_turns(1.0), 0.0);
+
+    let defaults = AUTO_PAN_DEFINITION.default_state().unwrap();
+    let block_pattern: Vec<StereoFrame> = (0..65)
+        .map(|i| match i {
+            4..=7 => [0.0, 0.0],
+            12 => [-0.0, 0.0],
+            29 => [f32::NAN, 0.25],
+            44 => [0.5, f32::INFINITY],
+            _ => {
+                let x = ((i * 37 % 101) as f32 - 50.0) / 64.0;
+                [x, -x * 0.75 + 0.1]
+            }
+        })
+        .collect();
+
+    for waveform_choice in 0..Waveform::COUNT as u32 {
+        for &right_phase_deg in &[0.0_f32, 37.5, 90.0, 180.0, 270.0] {
+            for &amount in &[0.0_f32, 0.65] {
+                for &ramping in &[false, true] {
+                    for &bypassed in &[false, true] {
+                        let mut state = AUTO_PAN_DEFINITION
+                            .patch_parameter(
+                                &defaults,
+                                parameter::WAVEFORM,
+                                ParameterValue::Choice(waveform_choice),
+                            )
+                            .unwrap();
+                        state = patch(&state, parameter::RIGHT_PHASE, right_phase_deg);
+                        state = patch(&state, parameter::AMOUNT, amount);
+                        state = patch(&state, parameter::RATE, 3.5);
+                        let prepared =
+                            AutoPanDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
+                        let mut fast_rt =
+                            crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(
+                                &prepared,
+                            );
+                        let mut oracle_rt = fast_rt;
+                        if ramping {
+                            let next_amount = if amount == 0.0 { 0.85 } else { 0.2 };
+                            fast_rt.dsp.retarget_amount(next_amount);
+                            oracle_rt.dsp.retarget_amount(next_amount);
+                        }
+                        assert!(fast_rt.dsp.can_use_hz_phase_fast_path());
+
+                        for &len in &[0usize, 1, 3, 4, 5, 17, 65] {
+                            let mut fast_buf = block_pattern[..len].to_vec();
+                            let mut oracle_buf = fast_buf.clone();
+                            fast_rt.dsp.process_hz_phase_block(&mut fast_buf, bypassed);
+                            for frame in &mut oracle_buf {
+                                let original = *frame;
+                                oracle_rt.dsp.process_frame(frame, FALLBACK_TEMPO_BPM, None);
+                                if bypassed {
+                                    *frame = original;
+                                }
+                            }
+                            for (idx, (a, b)) in fast_buf.iter().zip(&oracle_buf).enumerate() {
+                                for ch in 0..2 {
+                                    if a[ch].is_nan() && b[ch].is_nan() {
+                                        continue;
+                                    }
+                                    assert_eq!(
+                                        a[ch].to_bits(),
+                                        b[ch].to_bits(),
+                                        "mismatch wf={waveform_choice} rp={right_phase_deg} amt={amount} ramp={ramping} byp={bypassed} len={len} idx={idx} ch={ch}"
+                                    );
+                                }
+                            }
+                            assert_eq!(
+                                fast_rt.dsp.phase_cycles.to_bits(),
+                                oracle_rt.dsp.phase_cycles.to_bits()
+                            );
+                            assert_eq!(fast_rt.dsp.cycle_count, oracle_rt.dsp.cycle_count);
+                            assert_eq!(
+                                fast_rt.dsp.right_phase_cycles.to_bits(),
+                                oracle_rt.dsp.right_phase_cycles.to_bits()
+                            );
+                            assert_eq!(
+                                fast_rt.dsp.right_cycle_count,
+                                oracle_rt.dsp.right_cycle_count
+                            );
+                            assert_eq!(fast_rt.dsp.active_ramps, oracle_rt.dsp.active_ramps);
+                            assert_eq!(
+                                fast_rt.dsp.amount.remaining(),
+                                oracle_rt.dsp.amount.remaining()
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

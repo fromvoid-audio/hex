@@ -445,6 +445,338 @@ fn random_step_value(step_index: u64) -> f64 {
     (z >> 11) as f64 / ((1u64 << 53) - 1) as f64
 }
 
+/// Full-precision (`< 1e-15` `f64` error) `sin(TAU * phase)` for `phase` in `[0.0, 1.0]`.
+/// Uses exact dyadic quadrant folding into `[-0.25, 0.25]` followed by a degree-19
+/// odd Taylor polynomial evaluated with Estrin's scheme so LLVM can auto-vectorize it
+/// without calling `libm::sin`.
+#[inline(always)]
+fn sin_turns(phase: f64) -> f64 {
+    const C1: f64 = std::f64::consts::TAU;
+    const C3: f64 = -41.341_702_240_399_755;
+    const C5: f64 = 81.605_249_276_075_04;
+    const C7: f64 = -76.705_859_753_061_36;
+    const C9: f64 = 42.058_693_944_897_634;
+    const C11: f64 = -15.094_642_576_822_984;
+    const C13: f64 = 3.819_952_584_848_280_3;
+    const C15: f64 = -0.718_122_301_778_500_1;
+    const C17: f64 = 0.104_229_162_208_139_78;
+    const C19: f64 = -0.012_031_585_942_120_619;
+
+    let q = if phase < 0.25 {
+        phase
+    } else if phase < 0.75 {
+        0.5 - phase
+    } else {
+        phase - 1.0
+    };
+    let q2 = q * q;
+    let q4 = q2 * q2;
+    let q8 = q4 * q4;
+    let p0 = C1 + q2 * C3;
+    let p1 = C5 + q2 * C7;
+    let p2 = C9 + q2 * C11;
+    let p3 = C13 + q2 * C15;
+    let p4 = C17 + q2 * C19;
+    let r0 = p0 + q4 * p1;
+    let r1 = p2 + q4 * p3;
+    q * (r0 + q8 * (r1 + q8 * p4))
+}
+
+#[inline(always)]
+fn sine_lfo(phase: f64) -> f64 {
+    (1.0 + sin_turns(phase)) * 0.5
+}
+
+#[inline(always)]
+fn advance_phase_step(phase: &mut f64, cycle: &mut u64, phase_step: f64) {
+    let (next_phase, left_carry) = wrap_unit_phase(*phase + phase_step);
+    if left_carry > 0 {
+        *cycle = cycle.wrapping_add(left_carry as u64);
+    }
+    *phase = next_phase;
+}
+
+#[inline(always)]
+fn chunk4_all_finite(
+    f0: &StereoFrame,
+    f1: &StereoFrame,
+    f2: &StereoFrame,
+    f3: &StereoFrame,
+) -> bool {
+    const EXP_MASK: u32 = 0x7F80_0000;
+    ((f0[0].to_bits() & EXP_MASK) != EXP_MASK)
+        & ((f0[1].to_bits() & EXP_MASK) != EXP_MASK)
+        & ((f1[0].to_bits() & EXP_MASK) != EXP_MASK)
+        & ((f1[1].to_bits() & EXP_MASK) != EXP_MASK)
+        & ((f2[0].to_bits() & EXP_MASK) != EXP_MASK)
+        & ((f2[1].to_bits() & EXP_MASK) != EXP_MASK)
+        & ((f3[0].to_bits() & EXP_MASK) != EXP_MASK)
+        & ((f3[1].to_bits() & EXP_MASK) != EXP_MASK)
+}
+
+#[inline(always)]
+fn chunk4_all_positive_zero(
+    f0: &StereoFrame,
+    f1: &StereoFrame,
+    f2: &StereoFrame,
+    f3: &StereoFrame,
+) -> bool {
+    (f0[0].to_bits()
+        | f0[1].to_bits()
+        | f1[0].to_bits()
+        | f1[1].to_bits()
+        | f2[0].to_bits()
+        | f2[1].to_bits()
+        | f3[0].to_bits()
+        | f3[1].to_bits())
+        == 0
+}
+
+#[inline]
+fn process_settled_sine_opposite_phase(
+    frames: &mut [StereoFrame],
+    phase: &mut f64,
+    cycle: &mut u64,
+    phase_step: f64,
+    amount: f64,
+    base_gain: f64,
+) -> bool {
+    let mut processed_any = false;
+    let mut chunks = frames.chunks_exact_mut(4);
+    for chunk in &mut chunks {
+        let [f0, f1, f2, f3] = chunk else {
+            continue;
+        };
+        if chunk4_all_finite(f0, f1, f2, f3) {
+            processed_any = true;
+            if chunk4_all_positive_zero(f0, f1, f2, f3) {
+                advance_phase_step(phase, cycle, phase_step);
+                advance_phase_step(phase, cycle, phase_step);
+                advance_phase_step(phase, cycle, phase_step);
+                advance_phase_step(phase, cycle, phase_step);
+                continue;
+            }
+            let p0 = *phase;
+            advance_phase_step(phase, cycle, phase_step);
+            let p1 = *phase;
+            advance_phase_step(phase, cycle, phase_step);
+            let p2 = *phase;
+            advance_phase_step(phase, cycle, phase_step);
+            let p3 = *phase;
+            advance_phase_step(phase, cycle, phase_step);
+
+            let lfo0 = sine_lfo(p0);
+            let lfo1 = sine_lfo(p1);
+            let lfo2 = sine_lfo(p2);
+            let lfo3 = sine_lfo(p3);
+
+            f0[0] = (f64::from(f0[0]) * (base_gain + amount * lfo0)) as f32;
+            f0[1] = (f64::from(f0[1]) * (base_gain + amount * (1.0 - lfo0))) as f32;
+            f1[0] = (f64::from(f1[0]) * (base_gain + amount * lfo1)) as f32;
+            f1[1] = (f64::from(f1[1]) * (base_gain + amount * (1.0 - lfo1))) as f32;
+            f2[0] = (f64::from(f2[0]) * (base_gain + amount * lfo2)) as f32;
+            f2[1] = (f64::from(f2[1]) * (base_gain + amount * (1.0 - lfo2))) as f32;
+            f3[0] = (f64::from(f3[0]) * (base_gain + amount * lfo3)) as f32;
+            f3[1] = (f64::from(f3[1]) * (base_gain + amount * (1.0 - lfo3))) as f32;
+        } else {
+            for frame in [f0, f1, f2, f3] {
+                let left = f64::from(frame[0]);
+                let right = f64::from(frame[1]);
+                if !left.is_finite() || !right.is_finite() {
+                    continue;
+                }
+                processed_any = true;
+                if (frame[0].to_bits() | frame[1].to_bits()) != 0 {
+                    let left_lfo = sine_lfo(*phase);
+                    frame[0] = (left * (base_gain + amount * left_lfo)) as f32;
+                    frame[1] = (right * (base_gain + amount * (1.0 - left_lfo))) as f32;
+                }
+                advance_phase_step(phase, cycle, phase_step);
+            }
+        }
+    }
+    for frame in chunks.into_remainder() {
+        let left = f64::from(frame[0]);
+        let right = f64::from(frame[1]);
+        if !left.is_finite() || !right.is_finite() {
+            continue;
+        }
+        processed_any = true;
+        if (frame[0].to_bits() | frame[1].to_bits()) != 0 {
+            let left_lfo = sine_lfo(*phase);
+            frame[0] = (left * (base_gain + amount * left_lfo)) as f32;
+            frame[1] = (right * (base_gain + amount * (1.0 - left_lfo))) as f32;
+        }
+        advance_phase_step(phase, cycle, phase_step);
+    }
+    processed_any
+}
+
+#[inline]
+fn process_settled_sine_in_phase(
+    frames: &mut [StereoFrame],
+    phase: &mut f64,
+    cycle: &mut u64,
+    phase_step: f64,
+    amount: f64,
+    base_gain: f64,
+) -> bool {
+    let mut processed_any = false;
+    let mut chunks = frames.chunks_exact_mut(4);
+    for chunk in &mut chunks {
+        let [f0, f1, f2, f3] = chunk else {
+            continue;
+        };
+        if chunk4_all_finite(f0, f1, f2, f3) {
+            processed_any = true;
+            if chunk4_all_positive_zero(f0, f1, f2, f3) {
+                advance_phase_step(phase, cycle, phase_step);
+                advance_phase_step(phase, cycle, phase_step);
+                advance_phase_step(phase, cycle, phase_step);
+                advance_phase_step(phase, cycle, phase_step);
+                continue;
+            }
+            let p0 = *phase;
+            advance_phase_step(phase, cycle, phase_step);
+            let p1 = *phase;
+            advance_phase_step(phase, cycle, phase_step);
+            let p2 = *phase;
+            advance_phase_step(phase, cycle, phase_step);
+            let p3 = *phase;
+            advance_phase_step(phase, cycle, phase_step);
+
+            let g0 = base_gain + amount * sine_lfo(p0);
+            let g1 = base_gain + amount * sine_lfo(p1);
+            let g2 = base_gain + amount * sine_lfo(p2);
+            let g3 = base_gain + amount * sine_lfo(p3);
+
+            f0[0] = (f64::from(f0[0]) * g0) as f32;
+            f0[1] = (f64::from(f0[1]) * g0) as f32;
+            f1[0] = (f64::from(f1[0]) * g1) as f32;
+            f1[1] = (f64::from(f1[1]) * g1) as f32;
+            f2[0] = (f64::from(f2[0]) * g2) as f32;
+            f2[1] = (f64::from(f2[1]) * g2) as f32;
+            f3[0] = (f64::from(f3[0]) * g3) as f32;
+            f3[1] = (f64::from(f3[1]) * g3) as f32;
+        } else {
+            for frame in [f0, f1, f2, f3] {
+                let left = f64::from(frame[0]);
+                let right = f64::from(frame[1]);
+                if !left.is_finite() || !right.is_finite() {
+                    continue;
+                }
+                processed_any = true;
+                if (frame[0].to_bits() | frame[1].to_bits()) != 0 {
+                    let gain = base_gain + amount * sine_lfo(*phase);
+                    frame[0] = (left * gain) as f32;
+                    frame[1] = (right * gain) as f32;
+                }
+                advance_phase_step(phase, cycle, phase_step);
+            }
+        }
+    }
+    for frame in chunks.into_remainder() {
+        let left = f64::from(frame[0]);
+        let right = f64::from(frame[1]);
+        if !left.is_finite() || !right.is_finite() {
+            continue;
+        }
+        processed_any = true;
+        if (frame[0].to_bits() | frame[1].to_bits()) != 0 {
+            let gain = base_gain + amount * sine_lfo(*phase);
+            frame[0] = (left * gain) as f32;
+            frame[1] = (right * gain) as f32;
+        }
+        advance_phase_step(phase, cycle, phase_step);
+    }
+    processed_any
+}
+
+#[inline]
+fn process_settled_sine_general_phase(
+    frames: &mut [StereoFrame],
+    phase: &mut f64,
+    cycle: &mut u64,
+    phase_step: f64,
+    right_phase_offset: f64,
+    amount: f64,
+    base_gain: f64,
+) -> bool {
+    let mut processed_any = false;
+    let mut chunks = frames.chunks_exact_mut(4);
+    for chunk in &mut chunks {
+        let [f0, f1, f2, f3] = chunk else {
+            continue;
+        };
+        if chunk4_all_finite(f0, f1, f2, f3) {
+            processed_any = true;
+            if chunk4_all_positive_zero(f0, f1, f2, f3) {
+                advance_phase_step(phase, cycle, phase_step);
+                advance_phase_step(phase, cycle, phase_step);
+                advance_phase_step(phase, cycle, phase_step);
+                advance_phase_step(phase, cycle, phase_step);
+                continue;
+            }
+            let p0 = *phase;
+            advance_phase_step(phase, cycle, phase_step);
+            let p1 = *phase;
+            advance_phase_step(phase, cycle, phase_step);
+            let p2 = *phase;
+            advance_phase_step(phase, cycle, phase_step);
+            let p3 = *phase;
+            advance_phase_step(phase, cycle, phase_step);
+
+            let (r0, _) = wrap_unit_phase(p0 + right_phase_offset);
+            let (r1, _) = wrap_unit_phase(p1 + right_phase_offset);
+            let (r2, _) = wrap_unit_phase(p2 + right_phase_offset);
+            let (r3, _) = wrap_unit_phase(p3 + right_phase_offset);
+
+            f0[0] = (f64::from(f0[0]) * (base_gain + amount * sine_lfo(p0))) as f32;
+            f0[1] = (f64::from(f0[1]) * (base_gain + amount * sine_lfo(r0))) as f32;
+            f1[0] = (f64::from(f1[0]) * (base_gain + amount * sine_lfo(p1))) as f32;
+            f1[1] = (f64::from(f1[1]) * (base_gain + amount * sine_lfo(r1))) as f32;
+            f2[0] = (f64::from(f2[0]) * (base_gain + amount * sine_lfo(p2))) as f32;
+            f2[1] = (f64::from(f2[1]) * (base_gain + amount * sine_lfo(r2))) as f32;
+            f3[0] = (f64::from(f3[0]) * (base_gain + amount * sine_lfo(p3))) as f32;
+            f3[1] = (f64::from(f3[1]) * (base_gain + amount * sine_lfo(r3))) as f32;
+        } else {
+            for frame in [f0, f1, f2, f3] {
+                let left = f64::from(frame[0]);
+                let right = f64::from(frame[1]);
+                if !left.is_finite() || !right.is_finite() {
+                    continue;
+                }
+                processed_any = true;
+                if (frame[0].to_bits() | frame[1].to_bits()) != 0 {
+                    let left_lfo = sine_lfo(*phase);
+                    let (right_phase, _) = wrap_unit_phase(*phase + right_phase_offset);
+                    let right_lfo = sine_lfo(right_phase);
+                    frame[0] = (left * (base_gain + amount * left_lfo)) as f32;
+                    frame[1] = (right * (base_gain + amount * right_lfo)) as f32;
+                }
+                advance_phase_step(phase, cycle, phase_step);
+            }
+        }
+    }
+    for frame in chunks.into_remainder() {
+        let left = f64::from(frame[0]);
+        let right = f64::from(frame[1]);
+        if !left.is_finite() || !right.is_finite() {
+            continue;
+        }
+        processed_any = true;
+        if (frame[0].to_bits() | frame[1].to_bits()) != 0 {
+            let left_lfo = sine_lfo(*phase);
+            let (right_phase, _) = wrap_unit_phase(*phase + right_phase_offset);
+            let right_lfo = sine_lfo(right_phase);
+            frame[0] = (left * (base_gain + amount * left_lfo)) as f32;
+            frame[1] = (right * (base_gain + amount * right_lfo)) as f32;
+        }
+        advance_phase_step(phase, cycle, phase_step);
+    }
+    processed_any
+}
+
 impl Waveform {
     const COUNT: usize = 6;
     const ALL: [Self; Self::COUNT] = [
@@ -516,7 +848,7 @@ impl Waveform {
 
     fn ideal(self, phase: f64, cycle: u64) -> f64 {
         match self {
-            Self::Sine => (1.0 + (std::f64::consts::TAU * phase).sin()) * 0.5,
+            Self::Sine => sine_lfo(phase),
             Self::Triangle => 1.0 - (2.0 * (phase + 0.25).rem_euclid(1.0) - 1.0).abs(),
             Self::SawUp => phase,
             Self::SawDown => 1.0 - phase,
@@ -1105,11 +1437,103 @@ impl AutoPanDspState {
         let rate_hz = self.rate_hz.value();
         let phase_step = rate_hz / f64::from(self.sample_rate);
         let right_phase_offset = self.right_phase_degrees.value() / 360.0;
-        let waveform = self.targets.waveform;
-        let edge = rate_hz * EDGE_SECONDS;
         let mut phase = self.phase_cycles;
         let mut cycle = self.cycle_count;
         let mut processed_any = false;
+
+        if bypassed || (self.active_ramps == 0 && self.amount.value() == 0.0) {
+            if self.active_ramps == 0 {
+                for frame in frames.iter() {
+                    if !frame[0].is_finite() || !frame[1].is_finite() {
+                        continue;
+                    }
+                    processed_any = true;
+                    advance_phase_step(&mut phase, &mut cycle, phase_step);
+                }
+            } else {
+                for frame in frames.iter() {
+                    if !frame[0].is_finite() || !frame[1].is_finite() {
+                        continue;
+                    }
+                    processed_any = true;
+                    advance_masked_ramp(&mut self.amount, &mut self.active_ramps, RAMP_AMOUNT);
+                    advance_phase_step(&mut phase, &mut cycle, phase_step);
+                }
+            }
+            self.phase_cycles = phase;
+            self.cycle_count = cycle;
+            if processed_any {
+                self.sync_right_phase_from_left(right_phase_offset);
+            }
+            return;
+        }
+
+        let waveform = self.targets.waveform;
+        if self.active_ramps == 0 && waveform == Waveform::Sine {
+            let amount = self.amount.value();
+            let base_gain = 1.0 - amount;
+            if right_phase_offset == 0.5 {
+                processed_any = process_settled_sine_opposite_phase(
+                    frames, &mut phase, &mut cycle, phase_step, amount, base_gain,
+                );
+            } else if right_phase_offset == 0.0 {
+                processed_any = process_settled_sine_in_phase(
+                    frames, &mut phase, &mut cycle, phase_step, amount, base_gain,
+                );
+            } else {
+                processed_any = process_settled_sine_general_phase(
+                    frames,
+                    &mut phase,
+                    &mut cycle,
+                    phase_step,
+                    right_phase_offset,
+                    amount,
+                    base_gain,
+                );
+            }
+            self.phase_cycles = phase;
+            self.cycle_count = cycle;
+            if processed_any {
+                self.sync_right_phase_from_left(right_phase_offset);
+            }
+            return;
+        }
+
+        if waveform == Waveform::Sine {
+            for frame in frames {
+                let left = f64::from(frame[0]);
+                let right = f64::from(frame[1]);
+                if !left.is_finite() || !right.is_finite() {
+                    continue;
+                }
+                processed_any = true;
+                let amount =
+                    advance_masked_ramp(&mut self.amount, &mut self.active_ramps, RAMP_AMOUNT);
+                if amount != 0.0 && (frame[0].to_bits() | frame[1].to_bits()) != 0 {
+                    let left_lfo = sine_lfo(phase);
+                    let right_lfo = if right_phase_offset == 0.5 {
+                        1.0 - left_lfo
+                    } else if right_phase_offset == 0.0 {
+                        left_lfo
+                    } else {
+                        let (right_phase, _) = wrap_unit_phase(phase + right_phase_offset);
+                        sine_lfo(right_phase)
+                    };
+                    let base_gain = 1.0 - amount;
+                    frame[0] = (left * (base_gain + amount * left_lfo)) as f32;
+                    frame[1] = (right * (base_gain + amount * right_lfo)) as f32;
+                }
+                advance_phase_step(&mut phase, &mut cycle, phase_step);
+            }
+            self.phase_cycles = phase;
+            self.cycle_count = cycle;
+            if processed_any {
+                self.sync_right_phase_from_left(right_phase_offset);
+            }
+            return;
+        }
+
+        let edge = rate_hz * EDGE_SECONDS;
         for frame in frames {
             let left = f64::from(frame[0]);
             let right = f64::from(frame[1]);
@@ -1118,7 +1542,7 @@ impl AutoPanDspState {
             }
             processed_any = true;
             let amount = advance_masked_ramp(&mut self.amount, &mut self.active_ramps, RAMP_AMOUNT);
-            if !bypassed && amount != 0.0 && (frame[0].to_bits() | frame[1].to_bits()) != 0 {
+            if amount != 0.0 && (frame[0].to_bits() | frame[1].to_bits()) != 0 {
                 let left_lfo = waveform.lfo_with_edge(phase, cycle, edge);
                 let (right_phase, right_carry) = wrap_unit_phase(phase + right_phase_offset);
                 let right_lfo = waveform.lfo_with_edge(
@@ -1130,11 +1554,7 @@ impl AutoPanDspState {
                 frame[0] = (left * (base_gain + amount * left_lfo)) as f32;
                 frame[1] = (right * (base_gain + amount * right_lfo)) as f32;
             }
-            let (next_phase, left_carry) = wrap_unit_phase(phase + phase_step);
-            if left_carry > 0 {
-                cycle = cycle.wrapping_add(left_carry as u64);
-            }
-            phase = next_phase;
+            advance_phase_step(&mut phase, &mut cycle, phase_step);
         }
         self.phase_cycles = phase;
         self.cycle_count = cycle;
@@ -1255,26 +1675,39 @@ impl AutoPanDspState {
             let right_lfo = if tremolo_mix == 1.0 {
                 left_lfo
             } else {
-                let (right_phase, right_cycle) = match self.targets.stereo_mode {
-                    StereoMode::Phase => {
-                        let (wrapped, carry) = wrap_unit_phase(left_phase + right_phase_offset);
-                        (wrapped, left_cycle.wrapping_add(carry as u64))
+                let raw_right = if self.active_ramps & RAMP_WAVEFORM_MASK == 0
+                    && self.targets.waveform == Waveform::Sine
+                    && self.targets.stereo_mode == StereoMode::Phase
+                    && (right_phase_offset == 0.5 || right_phase_offset == 0.0)
+                {
+                    if right_phase_offset == 0.5 {
+                        1.0 - raw_left
+                    } else {
+                        raw_left
                     }
-                    StereoMode::Spin => {
-                        if offset_degrees == 0.0 {
-                            (self.right_phase_cycles, self.right_cycle_count)
-                        } else {
-                            let (wrapped, carry) =
-                                wrap_unit_phase(self.right_phase_cycles + offset_degrees / 360.0);
-                            (wrapped, self.right_cycle_count.wrapping_add(carry as u64))
+                } else {
+                    let (right_phase, right_cycle) = match self.targets.stereo_mode {
+                        StereoMode::Phase => {
+                            let (wrapped, carry) = wrap_unit_phase(left_phase + right_phase_offset);
+                            (wrapped, left_cycle.wrapping_add(carry as u64))
                         }
-                    }
+                        StereoMode::Spin => {
+                            if offset_degrees == 0.0 {
+                                (self.right_phase_cycles, self.right_cycle_count)
+                            } else {
+                                let (wrapped, carry) = wrap_unit_phase(
+                                    self.right_phase_cycles + offset_degrees / 360.0,
+                                );
+                                (wrapped, self.right_cycle_count.wrapping_add(carry as u64))
+                            }
+                        }
+                    };
+                    let right_edge = match self.targets.stereo_mode {
+                        StereoMode::Phase => edge,
+                        StereoMode::Spin => effective_rate_hz * (1.0 + spin * 0.5) * EDGE_SECONDS,
+                    };
+                    self.lfo(right_phase, right_cycle, right_edge)
                 };
-                let right_edge = match self.targets.stereo_mode {
-                    StereoMode::Phase => edge,
-                    StereoMode::Spin => effective_rate_hz * (1.0 + spin * 0.5) * EDGE_SECONDS,
-                };
-                let raw_right = self.lfo(right_phase, right_cycle, right_edge);
                 let shaped_right = apply_shape(raw_right, shape);
                 let panning_right = if invert_mix == 0.0 {
                     shaped_right
