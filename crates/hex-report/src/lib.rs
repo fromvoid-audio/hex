@@ -17,6 +17,8 @@ mod config;
 mod model;
 mod outbox;
 mod redact;
+#[cfg(test)]
+pub(crate) mod test_temp;
 mod transport;
 
 pub use config::{

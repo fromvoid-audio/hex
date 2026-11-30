@@ -202,23 +202,12 @@ fn validate_token(token: &str) -> Result<(), ConfigError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-
-    fn temp_path(name: &str) -> PathBuf {
-        let dir = env::temp_dir().join(format!(
-            "hex-report-cfg-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        dir.join(name)
-    }
+    use crate::test_temp::TestTempDir;
 
     #[test]
     fn loads_valid_600_config_and_redacts_debug() {
-        let path = temp_path("pulse-intake.json");
+        let dir = TestTempDir::new("hex-report-cfg");
+        let path = dir.join("pulse-intake.json");
         fs::write(
             &path,
             r#"{"url":"https://pulse.iocore.dev/","project_id":2,"token":"plsr_secret_abc"}"#,
@@ -239,19 +228,18 @@ mod tests {
         let debug = format!("{cfg:?}");
         assert!(!debug.contains("plsr_secret_abc"));
         assert!(debug.contains("[redacted]"));
-        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[cfg(unix)]
     #[test]
     fn rejects_permissive_config_permissions() {
         use std::os::unix::fs::PermissionsExt;
-        let path = temp_path("pulse-intake.json");
+        let dir = TestTempDir::new("hex-report-cfg");
+        let path = dir.join("pulse-intake.json");
         fs::write(&path, r#"{"token":"plsr_secret_abc"}"#).unwrap();
         fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
         let err = IntakeConfig::load_from_path(&path).unwrap_err();
         assert!(matches!(err, ConfigError::UnsafePermissions(_)));
-        fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]
