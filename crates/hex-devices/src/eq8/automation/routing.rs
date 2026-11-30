@@ -102,37 +102,44 @@ impl RoutingAutomation {
 impl Eq8Runtime {
     pub(in crate::eq8) fn preserves_routing(&self, previous: &Self) -> bool {
         self.sample_rate == previous.sample_rate
-            && self.controls.admitted(MODE_SLOT)
-            && previous.controls.admitted(MODE_SLOT)
+            && self.control_admitted(MODE_SLOT)
+            && previous.control_admitted(MODE_SLOT)
     }
     pub(in crate::eq8) fn inherit_routing(&mut self, previous: &Self) {
         if !self.preserves_routing(previous) {
             return;
         }
+        let Some(prev_auto) = previous.automation.as_deref() else {
+            return;
+        };
+        let pending = prev_auto.routing.pending;
         // The incoming factory retains its own canonical templates. Actual
         // routing, active fade and cached desired target belong to playback.
         self.mode = previous.mode;
-        self.install_enabled_bands(&self.controls.base().banks);
-        self.routing.pending = previous.routing.pending;
-    }
-    pub(in crate::eq8) fn reset_routing(&mut self) {
-        self.routing.pending = None;
+        let base_banks = self.base_enabled_banks;
+        self.install_enabled_band_flags(&base_banks);
+        if let Some(auto) = self.automation.as_deref_mut() {
+            auto.routing.pending = pending;
+        }
     }
     pub(in crate::eq8) fn advance_routing(&mut self) {
         if self.mode_fade.is_active() {
             return;
         }
         let Some(pending) = self
-            .routing
-            .pending
-            .filter(|pending| pending.mode != self.mode)
+            .automation
+            .as_deref()
+            .and_then(|auto| auto.routing.pending)
         else {
-            if self.routing.pending.is_some() {
-                self.snapshot_pending_routing();
-                self.routing.pending = None;
-            }
             return;
         };
+        if pending.mode == self.mode {
+            self.snapshot_pending_routing();
+            if let Some(auto) = self.automation.as_deref_mut() {
+                auto.routing.pending = None;
+            }
+            return;
+        }
         self.snapshot_pending_routing();
         self.snapshot_scalars();
         self.snapshot_coeffs();
@@ -140,17 +147,27 @@ impl Eq8Runtime {
         self.snapshot_all_history();
         self.snapshot_audition();
         self.snapshot_mode_fade();
-        self.routing.pending = None;
-        let canonical = self
-            .routing
-            .canonical_target(pending.mode)
-            .map(|bank| *bank);
+        let (canonical, base_gain, effective_gain) = {
+            let Some(auto) = self.automation.as_deref_mut() else {
+                return;
+            };
+            auto.routing.pending = None;
+            let canonical = auto
+                .routing
+                .canonical_target(pending.mode)
+                .map(|bank| *bank);
+            auto.automated_target = Some(pending.target);
+            (
+                canonical,
+                f64::from(auto.controls.base().gain),
+                f64::from(auto.controls.effective().gain),
+            )
+        };
         let outgoing = ModeFade::from_outgoing(self, self.sample_rate);
         self.mode = pending.mode;
         self.coefficients = canonical;
-        self.automated_target = Some(pending.target);
-        self.current_gain = f64::from(self.controls.base().gain);
-        self.target_gain = f64::from(self.controls.effective().gain);
+        self.current_gain = base_gain;
+        self.target_gain = effective_gain;
         self.smooth_remaining =
             if canonical != pending.target || self.current_gain != self.target_gain {
                 coefficient_smooth_frames(self.sample_rate)
@@ -300,7 +317,7 @@ mod tests {
             final_room.process_block(&mut expected[n..], &R);
             assert_eq!(out, expected);
             assert!(!actual.mode_fade.is_active());
-            assert!(actual.routing.pending.is_none());
+            assert!(!actual.has_pending_routing());
         }
     }
     #[test]
@@ -379,7 +396,7 @@ mod tests {
             assert!(!absent.mode_fade.is_active());
             absent.reset();
             assert_eq!(absent.mode, ChannelMode::Stereo);
-            assert!(absent.routing.pending.is_none());
+            assert!(!absent.has_pending_routing());
             let mut fresh = prepare(&base, rate, &ids).unwrap().runtime();
             out = signal(97);
             reference = out.clone();

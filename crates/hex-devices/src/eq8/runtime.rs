@@ -7,6 +7,14 @@ pub(super) use process::{
 
 pub(super) type Coefficients = hex_dsp::BiquadCoefficients;
 
+pub(super) const ZERO_COEFFS: Coefficients = Coefficients {
+    b0: 0.0,
+    b1: 0.0,
+    b2: 0.0,
+    a1: 0.0,
+    a2: 0.0,
+};
+
 pub(super) type BandStages = [Coefficients; 4];
 pub(super) type CoefficientBank = [BandStages; BAND_COUNT];
 pub(super) type CoefficientTarget = [CoefficientBank; 2];
@@ -25,7 +33,9 @@ pub struct PreparedEq8 {
     pub(super) sample_rate: u32,
     pub(super) mode: ChannelMode,
     pub(super) output_gain: f64,
+    pub(super) active_bands: [[bool; BAND_COUNT]; 2],
     pub(super) enabled_bands: [[bool; BAND_COUNT]; 2],
+    pub(super) base_enabled_banks: [[bool; BAND_COUNT]; 5],
 }
 
 impl PreparedEq8 {
@@ -34,9 +44,11 @@ impl PreparedEq8 {
             return Err(DeviceContractError::InvalidParameterValue);
         }
         let mut banks = [[[Coefficients::IDENTITY; 4]; BAND_COUNT]; 5];
+        let mut base_enabled_banks = [[false; BAND_COUNT]; 5];
         for (bank, bank_stages) in banks.iter_mut().enumerate() {
             for (band_index, stages) in bank_stages.iter_mut().enumerate() {
                 let band = settings.banks[bank][band_index];
+                base_enabled_banks[bank][band_index] = band.enabled;
                 if band.enabled {
                     *stages = design_band(band, sample_rate)?;
                 }
@@ -45,10 +57,9 @@ impl PreparedEq8 {
         let selected = automation::selected(settings.mode);
         let mut enabled_bands = [[false; BAND_COUNT]; 2];
         for (channel, bank_index) in selected.into_iter().enumerate() {
-            for (band, enabled) in enabled_bands[channel].iter_mut().enumerate() {
-                *enabled = settings.banks[bank_index][band].enabled;
-            }
+            enabled_bands[channel] = base_enabled_banks[bank_index];
         }
+        let active_bands = active_band_flags(&[banks[selected[0]], banks[selected[1]]]);
         Ok(Self {
             admitted: [false; automation::COUNT],
             control_values: automation::ControlValues::new(settings),
@@ -56,47 +67,56 @@ impl PreparedEq8 {
             sample_rate,
             mode: settings.mode,
             output_gain: f64::from(settings.output_gain),
+            active_bands,
             enabled_bands,
+            base_enabled_banks,
         })
     }
 
-    pub(super) fn runtime(&self) -> Eq8Runtime {
-        let coefficients = automation::selected(self.mode).map(|bank| self.canonical_banks[bank]);
-        let controls = crate::parameter_binding::Controls::new(self.control_values, self.admitted);
-        let active_bands = active_band_flags(&coefficients);
-        let band_automation_admitted = self.admitted[..automation::GAIN_SLOT].iter().any(|&v| v);
-        Eq8Runtime {
-            controls,
-            tail_controls_frozen: false,
-            routing: automation::routing::RoutingAutomation::new(self.canonical_banks),
-            automated_target: None,
-            band_automation_admitted,
-            band_targets_pending: band_automation_admitted,
-            sample_rate: self.sample_rate,
-            mode: self.mode,
-            canonical_mode: self.mode,
-            current_gain: self.output_gain,
-            target_gain: self.output_gain,
-            coefficients,
-            smooth_remaining: 0,
-            active_bands,
-            history: [[[[0.0; 2]; 4]; BAND_COUNT]; 2],
-            enabled_bands: self.enabled_bands,
-            audition_selection: None,
-            audition_request: None,
-            audition_mix: 0.0,
-            audition_history: [[[0.0; 2]; 4]; 2],
-            mode_fade: ModeFade::INACTIVE,
-            rollback: Box::new(Eq8Rollback::new(
-                controls,
-                self.mode,
-                self.output_gain,
-                coefficients,
-                active_bands,
-                self.enabled_bands,
-                band_automation_admitted,
-            )),
+    #[inline]
+    pub(super) fn any_admitted(&self) -> bool {
+        self.admitted.iter().any(|&v| v)
+    }
+
+    fn init_runtime(&self, runtime: &mut Eq8Runtime) {
+        let selected = automation::selected(self.mode);
+        runtime.canonical_target[0] = self.canonical_banks[selected[0]];
+        runtime.canonical_target[1] = self.canonical_banks[selected[1]];
+        runtime.coefficients = runtime.canonical_target;
+        runtime.canonical_gain = self.output_gain;
+        runtime.canonical_enabled_bands = self.enabled_bands;
+        runtime.base_enabled_banks = self.base_enabled_banks;
+        runtime.sample_rate = self.sample_rate;
+        runtime.mode = self.mode;
+        runtime.canonical_mode = self.mode;
+        runtime.current_gain = self.output_gain;
+        runtime.target_gain = self.output_gain;
+        runtime.active_bands = self.active_bands;
+        runtime.enabled_bands = self.enabled_bands;
+        if self.any_admitted() {
+            let band_automation_admitted =
+                self.admitted[..automation::GAIN_SLOT].iter().any(|&v| v);
+            runtime.band_automation_admitted = band_automation_admitted;
+            runtime.band_targets_pending = band_automation_admitted;
+            runtime.automation = Some(Eq8AutomationState::new_boxed(
+                self.control_values,
+                self.admitted,
+                self.canonical_banks,
+            ));
         }
+    }
+
+    fn runtime_boxed(&self) -> Box<Eq8Runtime> {
+        let mut runtime = Box::<Eq8Runtime>::default();
+        self.init_runtime(&mut runtime);
+        runtime
+    }
+
+    #[cfg(test)]
+    pub(super) fn runtime(&self) -> Eq8Runtime {
+        let mut runtime = Eq8Runtime::default();
+        self.init_runtime(&mut runtime);
+        runtime
     }
 }
 
@@ -130,10 +150,15 @@ impl PreparedOwnedProcessorRuntime for PreparedEq8 {
         1
     }
     fn declared_pair_bytes(&self) -> usize {
-        std::mem::size_of::<Eq8Runtime>() + std::mem::size_of::<Eq8Rollback>()
+        let automation_bytes = if self.any_admitted() {
+            std::mem::size_of::<Eq8AutomationState>()
+        } else {
+            0
+        };
+        std::mem::size_of::<Eq8Runtime>() + std::mem::size_of::<Eq8Rollback>() + automation_bytes
     }
     fn create_runtime(&self) -> Result<Box<dyn OwnedProcessorRuntime>, DeviceContractError> {
-        Ok(Box::new(self.runtime()))
+        Ok(self.runtime_boxed())
     }
     fn algorithmic_latency_frames(&self) -> Option<u32> {
         Some(0)
@@ -175,7 +200,8 @@ pub(super) const DIRTY_AUTOMATED_TARGET: u8 = 1 << 5;
 pub(super) const DIRTY_PENDING_ROUTING: u8 = 1 << 6;
 
 /// Preallocated bounded dirty-range rollback journal for `Eq8Runtime`.
-/// Immutable canonical coefficient banks live once on `Eq8Runtime` and are never
+/// Immutable canonical coefficient banks live once on `Eq8Runtime` (or in its
+/// optional automation state when parameters are admitted) and are never
 /// duplicated or copied across speculative block boundaries.
 #[derive(Clone, Debug)]
 pub(super) struct Eq8Rollback {
@@ -198,61 +224,83 @@ pub(super) struct Eq8Rollback {
     pub(super) audition_mix: f64,
     pub(super) audition_history: [[[f64; 2]; 4]; 2],
     pub(super) mode_fade: ModeFade,
-    pub(super) controls:
-        crate::parameter_binding::Controls<automation::ControlValues, { automation::COUNT }>,
-    pub(super) automated_target: Option<CoefficientTarget>,
-    pub(super) pending_routing: Option<automation::routing::PendingRouting>,
 }
 
-impl Eq8Rollback {
-    pub(super) fn new(
-        controls: crate::parameter_binding::Controls<
-            automation::ControlValues,
-            { automation::COUNT },
-        >,
-        mode: ChannelMode,
-        gain: f64,
-        coefficients: [[[Coefficients; 4]; BAND_COUNT]; 2],
-        active_bands: [[bool; BAND_COUNT]; 2],
-        enabled_bands: [[bool; BAND_COUNT]; 2],
-        band_targets_pending: bool,
-    ) -> Self {
+impl Default for Eq8Rollback {
+    fn default() -> Self {
+        // Every data field is only read when `open` and its corresponding dirty
+        // bit are set (and `committed_quiescent` is written by `begin_block`
+        // before `open` becomes `true`), so all-zero initialization is exact
+        // and lets heap construction lower to zeroed allocation.
         Self {
             open: false,
-            committed_quiescent: true,
+            committed_quiescent: false,
             dirty_flags: 0,
             dirty_history: 0,
-            mode,
-            current_gain: gain,
-            target_gain: gain,
+            mode: ChannelMode::Stereo,
+            current_gain: 0.0,
+            target_gain: 0.0,
             smooth_remaining: 0,
-            active_bands,
-            enabled_bands,
-            band_targets_pending,
+            active_bands: [[false; BAND_COUNT]; 2],
+            enabled_bands: [[false; BAND_COUNT]; 2],
+            band_targets_pending: false,
             tail_controls_frozen: false,
             history: [[[[0.0; 2]; 4]; BAND_COUNT]; 2],
-            coefficients,
+            coefficients: [[[ZERO_COEFFS; 4]; BAND_COUNT]; 2],
             audition_selection: None,
             audition_request: None,
             audition_mix: 0.0,
             audition_history: [[[0.0; 2]; 4]; 2],
             mode_fade: ModeFade::INACTIVE,
-            controls,
-            automated_target: None,
-            pending_routing: None,
         }
+    }
+}
+
+/// Control-allocated automation and routing state for an `Eq8Runtime` that
+/// admits at least one automated/modulated parameter. Non-automated instances
+/// keep `Eq8Runtime::automation == None` and pay zero allocation/copy cost.
+#[derive(Clone, Debug)]
+pub(super) struct Eq8AutomationState {
+    pub(super) controls:
+        crate::parameter_binding::Controls<automation::ControlValues, { automation::COUNT }>,
+    // One fixed canonical bank inventory serves both normal playback and
+    // mode changes; never duplicated in rollback storage.
+    pub(super) routing: automation::routing::RoutingAutomation,
+    pub(super) automated_target: Option<CoefficientTarget>,
+    pub(super) rollback_controls:
+        crate::parameter_binding::Controls<automation::ControlValues, { automation::COUNT }>,
+    pub(super) rollback_automated_target: Option<CoefficientTarget>,
+    pub(super) rollback_pending_routing: Option<automation::routing::PendingRouting>,
+}
+
+impl Eq8AutomationState {
+    #[cold]
+    #[inline(never)]
+    pub(super) fn new_boxed(
+        control_values: automation::ControlValues,
+        admitted: [bool; automation::COUNT],
+        canonical_banks: [CoefficientBank; 5],
+    ) -> Box<Self> {
+        let controls = crate::parameter_binding::Controls::new(control_values, admitted);
+        Box::new(Self {
+            controls,
+            routing: automation::routing::RoutingAutomation::new(canonical_banks),
+            automated_target: None,
+            rollback_controls: controls,
+            rollback_automated_target: None,
+            rollback_pending_routing: None,
+        })
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct Eq8Runtime {
-    pub(super) controls:
-        crate::parameter_binding::Controls<automation::ControlValues, { automation::COUNT }>,
+    pub(super) automation: Option<Box<Eq8AutomationState>>,
+    pub(super) canonical_target: CoefficientTarget,
+    pub(super) canonical_gain: f64,
+    pub(super) canonical_enabled_bands: [[bool; BAND_COUNT]; 2],
+    pub(super) base_enabled_banks: [[bool; BAND_COUNT]; 5],
     pub(super) tail_controls_frozen: bool,
-    // One fixed canonical bank inventory serves both normal playback and
-    // mode changes; never duplicated in rollback storage.
-    pub(super) routing: automation::routing::RoutingAutomation,
-    pub(super) automated_target: Option<CoefficientTarget>,
     pub(super) band_automation_admitted: bool,
     pub(super) band_targets_pending: bool,
     pub(super) sample_rate: u32,
@@ -271,6 +319,75 @@ pub struct Eq8Runtime {
     pub(super) audition_history: [[[f64; 2]; 4]; 2],
     pub(super) mode_fade: ModeFade,
     pub(super) rollback: Box<Eq8Rollback>,
+}
+
+impl Default for Eq8Runtime {
+    fn default() -> Self {
+        Self {
+            automation: None,
+            canonical_target: [[[ZERO_COEFFS; 4]; BAND_COUNT]; 2],
+            canonical_gain: 0.0,
+            canonical_enabled_bands: [[false; BAND_COUNT]; 2],
+            base_enabled_banks: [[false; BAND_COUNT]; 5],
+            tail_controls_frozen: false,
+            band_automation_admitted: false,
+            band_targets_pending: false,
+            sample_rate: 0,
+            mode: ChannelMode::Stereo,
+            canonical_mode: ChannelMode::Stereo,
+            current_gain: 0.0,
+            target_gain: 0.0,
+            coefficients: [[[ZERO_COEFFS; 4]; BAND_COUNT]; 2],
+            smooth_remaining: 0,
+            active_bands: [[false; BAND_COUNT]; 2],
+            history: [[[[0.0; 2]; 4]; BAND_COUNT]; 2],
+            enabled_bands: [[false; BAND_COUNT]; 2],
+            audition_selection: None,
+            audition_request: None,
+            audition_mix: 0.0,
+            audition_history: [[[0.0; 2]; 4]; 2],
+            mode_fade: ModeFade::INACTIVE,
+            rollback: Box::default(),
+        }
+    }
+}
+
+pub(in crate::eq8) fn effective_target_parts<'a>(
+    automation: Option<&'a Eq8AutomationState>,
+    canonical_target: &'a CoefficientTarget,
+    canonical_mode: ChannelMode,
+) -> [&'a CoefficientBank; 2] {
+    if let Some(auto) = automation {
+        auto.routing
+            .effective_target(auto.automated_target.as_ref(), canonical_mode)
+    } else {
+        channels(canonical_target)
+    }
+}
+
+impl Eq8Runtime {
+    #[inline]
+    pub(in crate::eq8) fn effective_target(&self) -> [&CoefficientBank; 2] {
+        effective_target_parts(
+            self.automation.as_deref(),
+            &self.canonical_target,
+            self.canonical_mode,
+        )
+    }
+
+    #[inline]
+    pub(in crate::eq8) fn has_pending_routing(&self) -> bool {
+        self.automation
+            .as_deref()
+            .is_some_and(|auto| auto.routing.pending().is_some())
+    }
+
+    #[inline]
+    pub(in crate::eq8) fn control_admitted(&self, index: usize) -> bool {
+        self.automation
+            .as_deref()
+            .is_some_and(|auto| auto.controls.admitted(index))
+    }
 }
 
 /// Coefficient and output-gain smoothing lasts 256 frames at the 48 kHz
@@ -321,8 +438,8 @@ pub(super) struct ModeFade {
 impl ModeFade {
     const INACTIVE: Self = Self {
         mode: ChannelMode::Stereo,
-        gain: 1.0,
-        coefficients: [[[Coefficients::IDENTITY; 4]; BAND_COUNT]; 2],
+        gain: 0.0,
+        coefficients: [[[ZERO_COEFFS; 4]; BAND_COUNT]; 2],
         history: [[[[0.0; 2]; 4]; BAND_COUNT]; 2],
         audition_selection: None,
         audition_mix: 0.0,

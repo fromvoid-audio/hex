@@ -2,11 +2,19 @@ use super::*;
 
 impl Eq8Runtime {
     /// Control-side storage observation: inline runtime bytes plus preallocated
-    /// rollback buffer bytes.
+    /// rollback buffer and optional admitted-automation state bytes.
     pub fn control_storage(&self) -> Option<(usize, [usize; 2])> {
+        let automation_bytes = if self.automation.is_some() {
+            std::mem::size_of::<Eq8AutomationState>()
+        } else {
+            0
+        };
         Some((
             std::mem::size_of::<Self>(),
-            [std::mem::size_of::<Eq8Rollback>(), 0],
+            [
+                std::mem::size_of::<Eq8Rollback>().checked_add(automation_bytes)?,
+                0,
+            ],
         ))
     }
 
@@ -69,21 +77,27 @@ impl Eq8Runtime {
 
     pub(in super::super) fn snapshot_controls(&mut self) {
         if self.rollback.open && (self.rollback.dirty_flags & DIRTY_CONTROLS) == 0 {
-            self.rollback.controls = self.controls;
+            if let Some(auto) = self.automation.as_deref_mut() {
+                auto.rollback_controls = auto.controls;
+            }
             self.rollback.dirty_flags |= DIRTY_CONTROLS;
         }
     }
 
     pub(in super::super) fn snapshot_automated_target(&mut self) {
         if self.rollback.open && (self.rollback.dirty_flags & DIRTY_AUTOMATED_TARGET) == 0 {
-            self.rollback.automated_target = self.automated_target;
+            if let Some(auto) = self.automation.as_deref_mut() {
+                auto.rollback_automated_target = auto.automated_target;
+            }
             self.rollback.dirty_flags |= DIRTY_AUTOMATED_TARGET;
         }
     }
 
     pub(in super::super) fn snapshot_pending_routing(&mut self) {
         if self.rollback.open && (self.rollback.dirty_flags & DIRTY_PENDING_ROUTING) == 0 {
-            self.rollback.pending_routing = self.routing.pending();
+            if let Some(auto) = self.automation.as_deref_mut() {
+                auto.rollback_pending_routing = auto.routing.pending();
+            }
             self.rollback.dirty_flags |= DIRTY_PENDING_ROUTING;
         }
     }
@@ -133,10 +147,7 @@ impl Eq8Runtime {
                     &self.coefficients[channel][band],
                     &mut self.history[channel][band],
                 );
-                let target = self
-                    .routing
-                    .effective_target(self.automated_target.as_ref(), self.canonical_mode)[channel]
-                    [band];
+                let target = self.effective_target()[channel][band];
                 let still_active = (0..4).any(|stage| {
                     self.coefficients[channel][band][stage] != Coefficients::IDENTITY
                         || target[stage] != Coefficients::IDENTITY
@@ -184,7 +195,7 @@ impl Eq8Runtime {
     /// non-finite/extreme inputs.
     fn try_process_steady_block(&mut self, frames: &mut [StereoFrame]) -> bool {
         if frames.is_empty()
-            || self.routing.pending().is_some()
+            || self.has_pending_routing()
             || self.mode_fade.is_active()
             || self.smooth_remaining > 0
             || self.audition_selection.is_some()
@@ -469,16 +480,18 @@ impl Eq8Runtime {
     }
 
     pub fn reset(&mut self) {
-        self.controls.reset();
-        self.mode = self.controls.base().mode;
-        self.reset_routing();
-        self.target_gain = f64::from(self.controls.effective().gain);
-        self.automated_target = None;
+        if let Some(auto) = self.automation.as_deref_mut() {
+            auto.controls.reset();
+            auto.routing.install(None);
+            auto.automated_target = None;
+        }
+        self.mode = self.canonical_mode;
+        self.target_gain = self.canonical_gain;
         self.band_targets_pending = self.band_automation_admitted;
         self.tail_controls_frozen = false;
         self.history = [[[[0.0; 2]; 4]; BAND_COUNT]; 2];
         self.audition_history = [[[0.0; 2]; 4]; 2];
-        self.coefficients = self.routing.canonical_target(self.mode).map(|bank| *bank);
+        self.coefficients = self.canonical_target;
         self.current_gain = self.target_gain;
         self.smooth_remaining = 0;
         self.active_bands = active_band_flags(&self.coefficients);
@@ -486,7 +499,7 @@ impl Eq8Runtime {
         self.audition_request = None;
         self.audition_mix = 0.0;
         self.mode_fade = ModeFade::INACTIVE;
-        self.install_enabled_bands(&self.controls.base().banks);
+        self.enabled_bands = self.canonical_enabled_bands;
         self.rollback.open = false;
         self.rollback.committed_quiescent = true;
         self.rollback.dirty_flags = 0;
@@ -497,20 +510,28 @@ impl Eq8Runtime {
         self.inherit_routing(previous);
         if self.sample_rate == previous.sample_rate && self.mode == previous.mode {
             self.inherit_enabled_bands(previous);
-            if (self.band_automation_admitted || self.controls.admitted(automation::GAIN_SLOT))
-                && (previous.band_automation_admitted
-                    || previous.controls.admitted(automation::GAIN_SLOT))
-            {
-                self.controls.inherit(&previous.controls);
-            }
-            if self.controls.admitted(automation::GAIN_SLOT)
-                && previous.controls.admitted(automation::GAIN_SLOT)
-                && previous.controls.has_value(automation::GAIN_SLOT)
-            {
-                self.target_gain = previous.target_gain;
+            if let (Some(auto), Some(prev_auto)) = (
+                self.automation.as_deref_mut(),
+                previous.automation.as_deref(),
+            ) {
+                if (self.band_automation_admitted || auto.controls.admitted(automation::GAIN_SLOT))
+                    && (previous.band_automation_admitted
+                        || prev_auto.controls.admitted(automation::GAIN_SLOT))
+                {
+                    auto.controls.inherit(&prev_auto.controls);
+                }
+                if auto.controls.admitted(automation::GAIN_SLOT)
+                    && prev_auto.controls.admitted(automation::GAIN_SLOT)
+                    && prev_auto.controls.has_value(automation::GAIN_SLOT)
+                {
+                    self.target_gain = previous.target_gain;
+                }
             }
             if self.band_automation_admitted {
-                self.automated_target = Some(previous.current_target().map(|bank| *bank));
+                let prev_target = previous.current_target().map(|bank| *bank);
+                if let Some(auto) = self.automation.as_deref_mut() {
+                    auto.automated_target = Some(prev_target);
+                }
                 self.band_targets_pending = true;
             }
         }
@@ -612,10 +633,7 @@ impl Eq8Runtime {
                 if !self.active_bands[channel][band] {
                     continue;
                 }
-                let target_band = self
-                    .routing
-                    .effective_target(self.automated_target.as_ref(), self.canonical_mode)[channel]
-                    [band];
+                let target_band = self.effective_target()[channel][band];
                 if self.coefficients[channel][band] != target_band {
                     if !coeffs_changed {
                         self.snapshot_coeffs();
@@ -635,9 +653,11 @@ impl Eq8Runtime {
         self.smooth_remaining -= 1;
         if self.smooth_remaining == 0 {
             if coeffs_changed {
-                let targets = self
-                    .routing
-                    .effective_target(self.automated_target.as_ref(), self.canonical_mode);
+                let targets = effective_target_parts(
+                    self.automation.as_deref(),
+                    &self.canonical_target,
+                    self.canonical_mode,
+                );
                 for (channel_coeffs, (channel_active, channel_targets)) in self
                     .coefficients
                     .iter_mut()
@@ -663,9 +683,11 @@ impl Eq8Runtime {
     }
 
     pub(in super::super) fn refresh_active_bands(&mut self) {
-        let targets = self
-            .routing
-            .effective_target(self.automated_target.as_ref(), self.canonical_mode);
+        let targets = effective_target_parts(
+            self.automation.as_deref(),
+            &self.canonical_target,
+            self.canonical_mode,
+        );
         for (channel, target) in targets.into_iter().enumerate() {
             for (band, target) in target.iter().enumerate() {
                 self.active_bands[channel][band] = (0..4).any(|stage| {
@@ -730,7 +752,8 @@ pub(in super::super) fn active_band_flags(
 
 impl OwnedProcessorRuntime for Eq8Runtime {
     fn fixed_storage_pair_bytes(&self) -> Option<usize> {
-        Some(std::mem::size_of::<Self>() + std::mem::size_of::<Eq8Rollback>())
+        let (inline, [heap, scratch]) = self.control_storage()?;
+        inline.checked_add(heap)?.checked_add(scratch)
     }
     fn begin_block(&mut self) {
         if self.rollback.open {
@@ -781,14 +804,16 @@ impl OwnedProcessorRuntime for Eq8Runtime {
         if (flags & DIRTY_MODE_FADE) != 0 {
             self.mode_fade = self.rollback.mode_fade;
         }
-        if (flags & DIRTY_CONTROLS) != 0 {
-            self.controls = self.rollback.controls;
-        }
-        if (flags & DIRTY_AUTOMATED_TARGET) != 0 {
-            self.automated_target = self.rollback.automated_target;
-        }
-        if (flags & DIRTY_PENDING_ROUTING) != 0 {
-            self.routing.install(self.rollback.pending_routing);
+        if let Some(auto) = self.automation.as_deref_mut() {
+            if (flags & DIRTY_CONTROLS) != 0 {
+                auto.controls = auto.rollback_controls;
+            }
+            if (flags & DIRTY_AUTOMATED_TARGET) != 0 {
+                auto.automated_target = auto.rollback_automated_target;
+            }
+            if (flags & DIRTY_PENDING_ROUTING) != 0 {
+                auto.routing.install(auto.rollback_pending_routing);
+            }
         }
         self.rollback.open = false;
         self.rollback.dirty_flags = 0;
@@ -811,7 +836,7 @@ impl OwnedProcessorRuntime for Eq8Runtime {
         }
     }
     fn supports_parameter_automation(&self, id: ParameterId) -> bool {
-        automation::slot(id).is_some_and(|i| self.controls.admitted(i))
+        automation::slot(id).is_some_and(|i| self.control_admitted(i))
     }
     crate::parameter_binding::delegate_automated_block_processing!(process_automation);
     fn reset(&mut self) {
