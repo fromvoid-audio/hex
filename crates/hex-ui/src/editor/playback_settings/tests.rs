@@ -1008,22 +1008,8 @@ fn offline_toggle_records_play_from_diagnostic_only_when_settings_are_ready(
 #[gpui::test]
 fn automation_record_with_record_settings_toggle_persists_and_reloads(cx: &mut TestAppContext) {
     cx.update(super::super::bind_editor_keys);
-    struct TempDir(std::path::PathBuf);
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-    let dir = TempDir(std::env::temp_dir().join(format!(
-        "hex-ui-auto-rec-pref-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    )));
-    std::fs::create_dir_all(&dir.0).unwrap();
-    let prefs_path = hex_preferences::playback_preferences_path(&dir.0);
+    let dir = crate::test_temp::TestTempDir::new("hex-ui-auto-rec-pref");
+    let prefs_path = hex_preferences::playback_preferences_path(dir.path());
 
     let (handle, editor) = super::super::rendered_test_fixture::editor_window(
         cx,

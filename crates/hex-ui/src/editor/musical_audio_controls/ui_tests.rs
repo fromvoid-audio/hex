@@ -221,18 +221,11 @@ fn selected_clip_beats_controls_are_visible_and_dispatch_existing_loop_envelope_
 /// This fixture owns every discovery/preferences path before workers start.
 /// It never changes HOME or system fonts, and cannot scan an ambient library.
 struct BeatsTestPaths {
-    root: std::path::PathBuf,
+    root: crate::test_temp::TestTempDir,
 }
 impl BeatsTestPaths {
     fn new() -> Self {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let root = std::env::temp_dir().join(format!(
-            "hex-beats-controls-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir(&root).unwrap();
+        let root = crate::test_temp::TestTempDir::new("hex-beats-controls");
         std::fs::create_dir(root.join("samples")).unwrap();
         Self { root }
     }
@@ -241,11 +234,6 @@ impl BeatsTestPaths {
             assert_eq!(view.browser.directory, self.root.join("samples"));
             assert_eq!(view.browser.places.clone(), vec![self.root.join("samples")]);
         });
-    }
-}
-impl Drop for BeatsTestPaths {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 
@@ -290,7 +278,12 @@ fn bounded_audio_detail_fixture(
         .update_window(handle, |_, window, cx| {
             let service = Service::new(48_000, 32, 8_000_000).unwrap();
             let editor = window.replace_root(cx, |window, cx| {
-                EditorView::new_for_test_with_browser_directory(window, cx, service, &paths.root)
+                EditorView::new_for_test_with_browser_directory(
+                    window,
+                    cx,
+                    service,
+                    paths.root.path(),
+                )
             });
             super::super::install_close_guard(window, cx, editor.downgrade());
             editor.update(cx, |view, cx| {

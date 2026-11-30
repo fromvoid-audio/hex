@@ -5,24 +5,11 @@ use gpui::{AnyWindowHandle, AppContext, Entity, TestAppContext};
 use hex_project::{BeatTime, Command, Created};
 use hex_session::service::Event;
 use hex_tuning::ProjectTuning;
-use std::sync::{Arc, atomic::Ordering::Relaxed};
-use std::{path::PathBuf, time::Duration};
+use std::sync::Arc;
+use std::time::Duration;
 
-struct Scratch(PathBuf);
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-fn scratch() -> Scratch {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "hex-tuning-lifecycle-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Relaxed)
-    ));
-    std::fs::create_dir(&path).unwrap();
-    Scratch(path)
+fn scratch() -> crate::test_temp::TestTempDir {
+    crate::test_temp::TestTempDir::new("hex-tuning-lifecycle")
 }
 fn next(editor: &Entity<EditorView>, cx: &TestAppContext) -> Event {
     let deadline = crate::test_wait::hang_deadline();
@@ -111,7 +98,7 @@ fn settle(editor: &Entity<EditorView>, cx: &mut TestAppContext) {
 fn review_lifecycle_save_waits_for_latest_local_tuning_terminal(cx: &mut TestAppContext) {
     for reserve_terminal in [false, true] {
         let directory = scratch();
-        let path = directory.0.join("project.sqlite");
+        let path = directory.join("project.sqlite");
         let (_, editor) = window(cx);
         preview(&editor, cx);
         editor.update(cx, |view, _| {
@@ -213,8 +200,8 @@ fn review_lifecycle_failed_tuning_terminal_refuses_save_as_and_deferred_export(
     cx: &mut TestAppContext,
 ) {
     let directory = scratch();
-    let project_path = directory.0.join("must-not-save.sqlite");
-    let export_path = directory.0.join("must-not-export.freqs");
+    let project_path = directory.join("must-not-save.sqlite");
+    let export_path = directory.join("must-not-export.freqs");
     let (_, editor) = window(cx);
     editor.update(cx, |view, _| {
         assert!(view.enqueue(Request::Edit(Command::InsertTrackWithDevice {
@@ -298,7 +285,7 @@ fn review_final_empty_project_replacement_confirms_active_tuning_draft(cx: &mut 
                     view.new_project(mode, window, cx);
                     assert!(view.persistence.project_open.busy());
                 } else {
-                    let path = scratch.0.join("other.sqlite");
+                    let path = scratch.join("other.sqlite");
                     view.choose_project(path.clone(), mode);
                     assert_eq!(view.persistence.pending_open_path.as_ref(), Some(&path));
                 }
@@ -359,7 +346,7 @@ fn review_final_tuning_library_waits_for_latest_device_terminal(cx: &mut TestApp
     use hex_session::device_gesture::{GestureTarget, ParameterValue};
     for action in ["list", "current export", "old dialog export"] {
         let directory = scratch();
-        let path = directory.0.join("scale.freqs");
+        let path = directory.join("scale.freqs");
         let (_, editor) = window(cx);
         editor.update(cx, |view, _| {
             assert!(view.enqueue(Request::Edit(Command::AddMidiTrack {

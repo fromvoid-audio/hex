@@ -233,25 +233,11 @@ mod tests {
     use hex_session::service::{Service, ViewState};
     use std::sync::Arc;
 
-    struct TestDirectory(PathBuf);
+    struct TestDirectory(crate::test_temp::TestTempDir);
 
     impl TestDirectory {
         fn new() -> Self {
-            use std::sync::atomic::{AtomicU64, Ordering};
-            static NEXT: AtomicU64 = AtomicU64::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "hex-ui-recent-test-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            std::fs::create_dir_all(&path).expect("create isolated preferences directory");
-            Self(path)
-        }
-    }
-
-    impl Drop for TestDirectory {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            Self(crate::test_temp::TestTempDir::new("hex-ui-recent-test"))
         }
     }
 

@@ -2208,14 +2208,8 @@ fn recovered_cursor(cx: &mut gpui::TestAppContext, result: RecoveryResult) {
         .unwrap();
     let event = receive();
     let track = event.state.project.tracks()[0].id();
-    let path = std::env::temp_dir().join(format!(
-        "hex-recovery-{}-{}.wav",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let _temp_wav = crate::test_temp::TestTempFile::new("hex-recovery", "wav");
+    let path = _temp_wav.path().to_path_buf();
     let mut wav = Vec::new();
     wav.extend_from_slice(b"RIFF");
     wav.extend_from_slice(&68_u32.to_le_bytes());
@@ -2415,7 +2409,6 @@ fn recovered_cursor(cx: &mut gpui::TestAppContext, result: RecoveryResult) {
             drop(old);
         });
         backend.close();
-        std::fs::remove_file(path).unwrap();
         return;
     }
     editor.update(cx, |view, _| {
@@ -2547,7 +2540,6 @@ fn recovered_cursor(cx: &mut gpui::TestAppContext, result: RecoveryResult) {
         drop(old);
     });
     backend.close();
-    std::fs::remove_file(path).unwrap();
 }
 
 #[gpui::test]

@@ -634,16 +634,8 @@ fn confirmation_modal_keyboard_precedence_expiry_and_project_replace(cx: &mut Te
 #[gpui::test]
 fn live_mode_settings_toggle_persists_and_controls_confirmation_modal(cx: &mut TestAppContext) {
     cx.update(super::super::bind_editor_keys);
-    let temp_dir = std::env::temp_dir().join(format!(
-        "hex-ui-live-mode-test-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&temp_dir).unwrap();
-    let prefs_path = hex_preferences::playback_preferences_path(&temp_dir);
+    let temp_dir = crate::test_temp::TestTempDir::new("hex-ui-live-mode-test");
+    let prefs_path = hex_preferences::playback_preferences_path(temp_dir.path());
 
     let (handle, editor) = crate::editor::clip_drag_ui_test::editor_window(
         cx,
@@ -777,5 +769,4 @@ fn live_mode_settings_toggle_persists_and_controls_confirmation_modal(cx: &mut T
     visual.simulate_keystrokes("escape");
     visual.run_until_parked();
     assert!(!offer_live.is_pending());
-    let _ = std::fs::remove_dir_all(&temp_dir);
 }

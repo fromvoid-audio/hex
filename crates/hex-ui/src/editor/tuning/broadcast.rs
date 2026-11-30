@@ -352,24 +352,10 @@ fn blocked_mts_replaces_broadcast_with_one_direct_force_claim(cx: &mut gpui::Tes
 mod auto_broadcast_tests {
     use super::*;
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
-    use std::path::PathBuf;
-    use std::sync::{Arc, atomic::Ordering::Relaxed};
+    use std::sync::Arc;
 
-    struct Scratch(PathBuf);
-    impl Drop for Scratch {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-    fn scratch() -> Scratch {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "hex-tuning-mts-auto-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Relaxed)
-        ));
-        std::fs::create_dir(&path).unwrap();
-        Scratch(path)
+    fn scratch() -> crate::test_temp::TestTempDir {
+        crate::test_temp::TestTempDir::new("hex-tuning-mts-auto")
     }
 
     fn settle(editor: &gpui::Entity<EditorView>, cx: &mut VisualTestContext) {
@@ -423,7 +409,7 @@ mod auto_broadcast_tests {
         let publisher = worker.handle();
         cx.update(|cx| crate::mts::install_mts_publisher(cx, publisher.clone()));
         let dir = scratch();
-        let path = dir.0.join("tuned-project.sqlite");
+        let path = dir.join("tuned-project.sqlite");
 
         let (window, editor) = crate::editor::clip_drag_ui_test::editor_window(
             cx,

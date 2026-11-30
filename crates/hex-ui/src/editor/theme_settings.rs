@@ -1186,25 +1186,11 @@ mod tests {
     use hex_session::service::{Service, ViewState};
     use std::sync::Arc;
 
-    struct TestDirectory(PathBuf);
+    struct TestDirectory(crate::test_temp::TestTempDir);
 
     impl TestDirectory {
         fn new() -> Self {
-            use std::sync::atomic::{AtomicU64, Ordering};
-            static NEXT: AtomicU64 = AtomicU64::new(0);
-            let path = std::env::temp_dir().join(format!(
-                "hex-ui-theme-test-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            ));
-            std::fs::create_dir_all(&path).expect("create isolated theme directory");
-            Self(path)
-        }
-    }
-
-    impl Drop for TestDirectory {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
+            Self(crate::test_temp::TestTempDir::new("hex-ui-theme-test"))
         }
     }
 
@@ -1745,7 +1731,7 @@ mod tests {
         editor.update(cx, |view, cx| {
             // Loading used the valid missing-file path; point the save at a directory so the
             // asynchronous atomic publisher deterministically reports a recoverable I/O error.
-            view.settings.theme.path = Some(directory.0.clone());
+            view.settings.theme.path = Some(directory.0.path().to_path_buf());
             view.update_theme_channel(ThemeChannel::PrimaryRed, 220.0, cx)
         });
         click_bounds(&mut visual, "save theme settings");
