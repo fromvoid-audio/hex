@@ -2004,3 +2004,169 @@ fn settled_block_matches_per_frame_and_seeds_log_envelope_on_mode_switch() {
         log_concrete.log_envelope_db
     );
 }
+
+#[test]
+fn fast_db_and_linear_match_canonical_hex_dsp_across_normal_and_edge_inputs() {
+    for step in -800..=240 {
+        let db = f64::from(step) * 0.25;
+        let expected = hex_dsp::Decibels::new(db)
+            .and_then(hex_dsp::Decibels::linear_amplitude)
+            .map_or(0.0, hex_dsp::LinearAmplitude::value);
+        let actual = fast_linear_from_db(db);
+        let rel = (actual - expected).abs() / expected.max(f64::MIN_POSITIVE);
+        assert!(
+            rel < 2.5e-15,
+            "fast_linear_from_db({db}) rel err {rel:.3e} (actual={actual}, expected={expected})"
+        );
+    }
+    assert_eq!(fast_linear_from_db(0.0), 1.0);
+    for edge in [
+        -2_000.0,
+        2_000.0,
+        -2_500.0,
+        2_500.0,
+        -1.0e9,
+        1.0e9,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    ] {
+        let expected = hex_dsp::Decibels::new(edge)
+            .and_then(hex_dsp::Decibels::linear_amplitude)
+            .map_or(0.0, hex_dsp::LinearAmplitude::value);
+        let actual = fast_linear_from_db(edge);
+        if expected == 0.0 {
+            assert_eq!(actual, 0.0, "edge db={edge}");
+        } else {
+            let rel = (actual - expected).abs() / expected;
+            assert!(rel < 2.5e-15, "edge db={edge} rel={rel:.3e}");
+        }
+    }
+
+    for step in -1_200..=400 {
+        let amp = 10.0_f64.powf(f64::from(step) * 0.01);
+        let expected = hex_dsp::LinearAmplitude::new(amp)
+            .ok()
+            .and_then(hex_dsp::LinearAmplitude::decibels)
+            .map_or(SILENCE_FLOOR_DB, hex_dsp::Decibels::value);
+        let actual = fast_db_from_linear(amp);
+        let err = (actual - expected).abs();
+        assert!(
+            err < 3.0e-14,
+            "fast_db_from_linear({amp:e}) err {err:.3e} dB (actual={actual}, expected={expected})"
+        );
+    }
+    for anchor in [
+        f64::MIN_POSITIVE,
+        std::f64::consts::FRAC_1_SQRT_2,
+        1.0,
+        std::f64::consts::SQRT_2,
+        2.0,
+    ] {
+        let expected = hex_dsp::LinearAmplitude::new(anchor)
+            .ok()
+            .and_then(hex_dsp::LinearAmplitude::decibels)
+            .map_or(SILENCE_FLOOR_DB, hex_dsp::Decibels::value);
+        let actual = fast_db_from_linear(anchor);
+        assert!(
+            (actual - expected).abs() <= expected.abs().max(1.0) * 1.0e-15,
+            "anchor {anchor:e}: actual={actual}, expected={expected}"
+        );
+    }
+    for edge in [
+        0.0,
+        -0.0,
+        -1.0,
+        1.0e-320,
+        f64::NAN,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    ] {
+        let expected = hex_dsp::LinearAmplitude::new(edge)
+            .ok()
+            .and_then(hex_dsp::LinearAmplitude::decibels)
+            .map_or(SILENCE_FLOOR_DB, hex_dsp::Decibels::value);
+        assert_eq!(fast_db_from_linear(edge), expected, "edge amp={edge}");
+    }
+}
+
+#[test]
+fn chunked_settled_linear_and_log_match_scalar_across_transitions_and_nonfinite() {
+    let base = COMPRESSOR_DEFINITION.default_state().unwrap();
+    let mut input: Vec<[f32; 2]> = (0..200)
+        .map(|i| {
+            if i < 40 {
+                // Below knee start (-21 dB ~= 0.089) to exercise steady uncompressed chunk.
+                [
+                    0.01 * ((i as f32) * 0.2).sin(),
+                    -0.01 * ((i as f32) * 0.3).cos(),
+                ]
+            } else if i < 70 {
+                // Ramp across knee boundary inside chunk 0..64 and 64..128.
+                let amp = 0.02 + (i - 40) as f32 * 0.025;
+                [
+                    amp * ((i as f32) * 0.37).sin(),
+                    amp * ((i as f32) * 0.53).cos(),
+                ]
+            } else if i < 150 {
+                // Full active compression across an entire 64-frame chunk.
+                [
+                    0.85 * ((i as f32) * 0.19).sin(),
+                    -0.75 * ((i as f32) * 0.29).cos(),
+                ]
+            } else {
+                // Exact zeros, negative zero, and quiet release tail.
+                if i == 160 {
+                    [0.0, 0.0]
+                } else if i == 161 {
+                    [-0.0, 0.0]
+                } else {
+                    [
+                        0.005 * ((i as f32) * 0.11).sin(),
+                        0.004 * ((i as f32) * 0.17).cos(),
+                    ]
+                }
+            }
+        })
+        .collect();
+    input[140] = [f32::NAN, 0.4];
+    input[141] = [0.3, f32::INFINITY];
+    input[142] = [f32::NEG_INFINITY, -0.2];
+
+    for envelope in [0_u32, 1] {
+        for knee in [0.0_f32, 6.0] {
+            let state = patch(&base, parameter::KNEE, knee);
+            let state = patch(&state, parameter::MAKEUP, 3.0);
+            let state = COMPRESSOR_DEFINITION
+                .patch_parameter(
+                    &state,
+                    parameter::ENVELOPE,
+                    ParameterValue::Choice(envelope),
+                )
+                .unwrap();
+            let mut chunked = runtime(&state, 48_000);
+            let mut per_frame = runtime(&state, 48_000);
+            let mut a = input.clone();
+            let mut b = input.clone();
+            chunked.process_block(&mut a, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+            for frame in &mut b {
+                per_frame.process_block(
+                    std::slice::from_mut(frame),
+                    &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                );
+            }
+            for (i, (lhs, rhs)) in a.iter().zip(b.iter()).enumerate() {
+                assert_eq!(
+                    [lhs[0].to_bits(), lhs[1].to_bits()],
+                    [rhs[0].to_bits(), rhs[1].to_bits()],
+                    "chunked/per-frame mismatch env={envelope} knee={knee} frame={i}"
+                );
+            }
+            assert_eq!(
+                chunked.take_dynamics_meter(),
+                per_frame.take_dynamics_meter(),
+                "meter mismatch env={envelope} knee={knee}"
+            );
+        }
+    }
+}
