@@ -29,6 +29,8 @@ mod native_sources;
 mod report_worker;
 mod startup_failure;
 mod streamed_export;
+#[cfg(test)]
+pub(crate) mod test_temp;
 #[cfg(feature = "profiling-tools")]
 mod time_selection_profile;
 mod update_lease;
@@ -519,25 +521,13 @@ mod startup_exit_tests {
     use super::{
         DesktopRuntime, StartupExit, record_startup_identity, update_lease, update_supervisor,
     };
+    use crate::test_temp::TestTempDir;
     use std::fs::{self, OpenOptions};
-    use std::sync::atomic::{AtomicU64, Ordering};
-
-    static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
-
-    fn temp_dir(prefix: &str) -> std::path::PathBuf {
-        let root = std::env::temp_dir().join(format!(
-            "{prefix}-{}-{}",
-            std::process::id(),
-            NEXT_DIR.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&root).unwrap();
-        root
-    }
 
     #[test]
     fn startup_identity_is_classified_in_the_session_log() {
-        let dir = temp_dir("hex-startup-classification");
-        let mut log = hex_diagnostics::SessionLog::start(dir.clone()).unwrap();
+        let dir = TestTempDir::new("hex-startup-classification");
+        let mut log = hex_diagnostics::SessionLog::start(dir.to_path_buf()).unwrap();
         record_startup_identity(&log.handle());
         log.shutdown().unwrap();
         let contents = fs::read_to_string(log.path()).unwrap();
@@ -547,7 +537,6 @@ mod startup_exit_tests {
                 .any(|line| line.contains("level=info category=startup")
                     && line.contains("hex version="))
         );
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -564,7 +553,7 @@ mod startup_exit_tests {
 
     #[test]
     fn normal_exit_joins_workers_before_releasing_update_lease() {
-        let dir = temp_dir("hex-normal-shutdown-order");
+        let dir = TestTempDir::new("hex-normal-shutdown-order");
         let target = dir.join("hex.app");
         fs::create_dir(&target).unwrap();
         let lock_path = dir.join(".hex-test-build.lock");
@@ -607,12 +596,11 @@ mod startup_exit_tests {
         // Second call (e.g. after Application::run returns) is an idempotent no-op.
         assert_eq!(exit.prepare_quit_exit(), None);
         drop(client);
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn failed_startup_quit_shuts_down_workers_and_releases_lease_before_exiting() {
-        let dir = temp_dir("hex-failed-startup-shutdown");
+        let dir = TestTempDir::new("hex-failed-startup-shutdown");
         let target = dir.join("hex.app");
         fs::create_dir(&target).unwrap();
         let lock_path = dir.join(".hex-test-build.lock");
@@ -666,12 +654,11 @@ mod startup_exit_tests {
             .expect("exclusive lock must be released before failed startup exits");
         let _ = fs2::FileExt::unlock(&installer);
         drop(client);
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn normal_quit_prepare_quit_exit_tears_down_workers_flushes_log_and_releases_lease() {
-        let dir = temp_dir("hex-normal-quit-prepare");
+        let dir = TestTempDir::new("hex-normal-quit-prepare");
         let target = dir.join("hex.app");
         fs::create_dir(&target).unwrap();
         let lock_path = dir.join(".hex-test-build.lock");
@@ -712,13 +699,12 @@ mod startup_exit_tests {
             "session log must flush startup warning on normal quit: {contents}"
         );
         drop(client);
-        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
     fn panic_record_helper_logs_and_flushes_session_log() {
-        let dir = temp_dir("hex-panic-log");
-        let log = hex_diagnostics::SessionLog::start(dir.clone()).unwrap();
+        let dir = TestTempDir::new("hex-panic-log");
+        let log = hex_diagnostics::SessionLog::start(dir.to_path_buf()).unwrap();
         let log_path = log.path().to_path_buf();
         let shared = std::sync::Mutex::new(Ok(log));
         super::record_panic_and_flush_log(&shared, "panic at main.rs:42:5: simulated crash");
@@ -728,7 +714,6 @@ mod startup_exit_tests {
                 && contents.contains("panic at main.rs:42:5: simulated crash"),
             "panic hook helper must record error and flush session log: {contents}"
         );
-        fs::remove_dir_all(dir).unwrap();
     }
 }
 

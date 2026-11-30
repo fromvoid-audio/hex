@@ -76,7 +76,6 @@ fn assert_cold_power_on_to_silence(frames: &[[f32; 2]], cut: usize, parallel_dry
     }
 }
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
 // The actual native constructor retains the process-wide output lease.
 static NATIVE_FIXTURE: Mutex<()> = Mutex::new(());
 /// Serialize native-lease fixtures. A failed test only poisons the unit guard;
@@ -765,11 +764,7 @@ impl WorkerAudioSink for ObservedSink {
 pub(crate) struct Files(pub(crate) PathBuf);
 impl Files {
     pub(crate) fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "hex-desktop-worker-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
+        let path = crate::test_temp::unique_path("hex-desktop-worker", "");
         fs::create_dir(&path).unwrap();
         Self(path)
     }

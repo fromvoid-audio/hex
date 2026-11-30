@@ -652,21 +652,10 @@ mod tests {
         service::{Event, Request, Service},
     };
     use std::{path::PathBuf, time::Duration};
-    static NEXT_FILE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    struct Files(PathBuf);
+    struct Files(crate::test_temp::TestTempDir);
     impl Files {
         fn new() -> Self {
-            let stamp = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
-            let unique = NEXT_FILE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let path = std::env::temp_dir().join(format!(
-                "hex-desktop-source-{}-{stamp}-{unique}",
-                std::process::id()
-            ));
-            std::fs::create_dir(&path).unwrap();
-            Self(path)
+            Self(crate::test_temp::TestTempDir::new("hex-desktop-source"))
         }
         fn wav(&self, name: &str, sample: i16) -> PathBuf {
             let path = self.0.join(name);
@@ -687,11 +676,6 @@ mod tests {
             }
             std::fs::write(&path, bytes).unwrap();
             path
-        }
-    }
-    impl Drop for Files {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
         }
     }
     fn next(service: &Service) -> Event {

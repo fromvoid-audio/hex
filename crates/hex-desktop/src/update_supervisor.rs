@@ -944,28 +944,13 @@ fn prepare_with_stop(
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::test_temp::TestTempDir;
     use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-
-    struct Fixture(PathBuf);
+    struct Fixture(TestTempDir);
     impl Fixture {
         fn new() -> Self {
-            let root = fs::canonicalize(std::env::temp_dir())
-                .unwrap()
-                .join(format!(
-                    "hex-supervisor-test-{}-{}",
-                    std::process::id(),
-                    NEXT.fetch_add(1, Ordering::Relaxed)
-                ));
-            fs::create_dir(&root).unwrap();
-            Self(root)
-        }
-    }
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            Self(TestTempDir::new_canonical("hex-supervisor-test"))
         }
     }
 

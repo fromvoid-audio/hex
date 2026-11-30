@@ -262,24 +262,10 @@ fn slice_optional_bundle(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_temp::TestTempDir;
     use hex_report::{IntakeReceipt, ReportKind, RuntimeSnapshot, TransportError};
     use hex_ui::{ReportPreviewRequest, ReportRequest};
-    use std::{
-        fs,
-        sync::atomic::{AtomicU64, Ordering},
-    };
-
-    static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
-
-    fn temp_dir(prefix: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "{prefix}-{}-{}",
-            std::process::id(),
-            NEXT_DIR.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use std::fs;
 
     struct MockTransport {
         fail: bool,
@@ -322,7 +308,7 @@ mod tests {
 
     #[test]
     fn worker_slices_redacts_submits_and_flushes_offline_outbox_on_restart() {
-        let root = temp_dir("hex-report-worker");
+        let root = TestTempDir::new("hex-report-worker");
         let log_path = root.join("session.log");
         fs::write(
             &log_path,
@@ -442,6 +428,5 @@ mod tests {
         }
         assert_eq!(captured_online.lock().unwrap().len(), 1);
         assert!(handle2.shutdown());
-        fs::remove_dir_all(root).unwrap();
     }
 }

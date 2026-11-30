@@ -290,8 +290,7 @@ fn section_edit_benchmark() {
         .ok()
         .and_then(|value| value.parse().ok())
         .unwrap_or(3);
-    let directory = std::env::temp_dir().join(format!("hex-section-bench-{}", std::process::id()));
-    fs::create_dir_all(&directory).unwrap();
+    let directory = crate::test_temp::TestTempDir::new("hex-section-bench");
     let copy = directory.join("project.hex");
     let mut text = fs::read_to_string(&original).unwrap();
     if let Ok(remap) = std::env::var("HEX_SECTION_BENCH_MEDIA_REMAP") {
@@ -453,5 +452,4 @@ fn section_edit_benchmark() {
     #[allow(clippy::permissions_set_readonly_false)]
     permissions.set_readonly(false);
     let _ = fs::set_permissions(&copy, permissions);
-    let _ = fs::remove_dir_all(&directory);
 }

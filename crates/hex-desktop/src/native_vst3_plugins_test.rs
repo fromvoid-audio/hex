@@ -13,6 +13,7 @@ mod native_audio;
 mod native_sources;
 mod startup_failure;
 mod streamed_export;
+mod test_temp;
 
 pub(crate) use native_audio::tests::*;
 
