@@ -1,7 +1,6 @@
 //! Return/Main/track detached effect and mutable tail budgeting, final chain validation, and sampler rebinding.
 use super::super::super::*;
 use super::super::compensation_plan::CompensationPlan;
-use super::super::tail_group_activation::ActiveTailGroups;
 use super::route_and_suppression::RouteAndSuppressionPlan;
 use super::timing_and_continuity::TimingAndContinuityPlan;
 
@@ -21,34 +20,60 @@ pub(super) struct TailBudgetInput<'a, 'c> {
     pub(super) clock_transfer: u8,
 }
 
-pub(super) struct TailBudgetPlan {
-    pub(super) clock_transfer: u8,
-    pub(super) active_tail_groups: [bool; SESSION_TAIL_GROUP_CAPACITY],
-    pub(super) receiver_power_off_slots: [Option<u16>; MAX_TRACKS],
-    pub(super) old_track_tail_slots: [Option<usize>; MAX_TRACKS],
-    pub(super) track_insert_transitions: [Option<hex_lattice::NativeInsertTransition>; MAX_TRACKS],
-    pub(super) completed_foreign_suffixes: [Option<usize>; MAX_TRACKS],
-    pub(super) cut_track_suffixes: [Option<usize>; MAX_TRACKS],
-    pub(super) old_track_mutable_tail_slots: [Option<usize>; MAX_TRACKS],
-    pub(super) cut_mutable_gateoffs: [bool; MAX_TRACKS],
-    pub(super) power_off_mutable: [bool; MAX_TRACKS],
-    pub(super) power_off_through_receiver: [bool; MAX_TRACKS],
-    pub(super) retain_mutable_sends: [bool; MAX_TRACKS],
-    pub(super) old_track_tail_metadata:
+pub(in super::super) struct TailBudgetPlan {
+    pub(in super::super) clock_transfer: u8,
+    pub(in super::super) active_tail_groups: [bool; SESSION_TAIL_GROUP_CAPACITY],
+    pub(in super::super) receiver_power_off_slots: [Option<u16>; MAX_TRACKS],
+    pub(in super::super) old_track_tail_slots: [Option<usize>; MAX_TRACKS],
+    pub(in super::super) track_insert_transitions:
+        [Option<hex_lattice::NativeInsertTransition>; MAX_TRACKS],
+    pub(in super::super) completed_foreign_suffixes: [Option<usize>; MAX_TRACKS],
+    pub(in super::super) cut_track_suffixes: [Option<usize>; MAX_TRACKS],
+    pub(in super::super) old_track_mutable_tail_slots: [Option<usize>; MAX_TRACKS],
+    pub(in super::super) cut_mutable_gateoffs: [bool; MAX_TRACKS],
+    pub(in super::super) power_off_mutable: [bool; MAX_TRACKS],
+    pub(in super::super) power_off_through_receiver: [bool; MAX_TRACKS],
+    pub(in super::super) retain_mutable_sends: [bool; MAX_TRACKS],
+    pub(in super::super) old_track_tail_metadata:
         [Option<(usize, Option<hex_lattice::StereoMatrix>)>; MAX_TRACKS],
-    pub(super) old_track_tail_output_active: [bool; MAX_TRACKS],
-    pub(super) return_tail_plan: ReturnEffectTailPlan,
-    pub(super) reorder_cut: Option<usize>,
+    pub(in super::super) old_track_tail_output_active: [bool; MAX_TRACKS],
+    pub(in super::super) return_tail_plan: ReturnEffectTailPlan,
+    pub(in super::super) reorder_cut: Option<usize>,
+}
+
+impl TailBudgetPlan {
+    pub(in super::super) fn empty() -> Self {
+        Self {
+            clock_transfer: 0,
+            active_tail_groups: [false; SESSION_TAIL_GROUP_CAPACITY],
+            receiver_power_off_slots: [None; MAX_TRACKS],
+            old_track_tail_slots: [None; MAX_TRACKS],
+            track_insert_transitions: [None; MAX_TRACKS],
+            completed_foreign_suffixes: [None; MAX_TRACKS],
+            cut_track_suffixes: [None; MAX_TRACKS],
+            old_track_mutable_tail_slots: [None; MAX_TRACKS],
+            cut_mutable_gateoffs: [false; MAX_TRACKS],
+            power_off_mutable: [false; MAX_TRACKS],
+            power_off_through_receiver: [false; MAX_TRACKS],
+            retain_mutable_sends: [false; MAX_TRACKS],
+            old_track_tail_metadata: [None; MAX_TRACKS],
+            old_track_tail_output_active: [false; MAX_TRACKS],
+            return_tail_plan: ReturnEffectTailPlan::empty(),
+            reorder_cut: None,
+        }
+    }
 }
 
 impl SessionPlayback {
-    pub(super) fn plan_tail_budgets_and_chains(
+    #[inline(never)]
+    pub(super) fn plan_tail_budgets_and_chains_into(
         &mut self,
         previous: &Self,
         timing: &TimingAndContinuityPlan,
         routes: &RouteAndSuppressionPlan,
         input: TailBudgetInput<'_, '_>,
-    ) -> Result<TailBudgetPlan, SessionPlaybackError> {
+        out: &mut TailBudgetPlan,
+    ) -> Result<(), SessionPlaybackError> {
         let TailBudgetInput {
             comp,
             confirmed_insert,
@@ -77,24 +102,38 @@ impl SessionPlayback {
         let arrangement_instrument_changed = &routes.arrangement_instrument_changed;
         let powered_off_receivers = &routes.powered_off_receivers;
         let faded_instrument_track = routes.faded_instrument_track;
-        let ActiveTailGroups {
+        let active_tail_groups = &mut out.active_tail_groups;
+        let receiver_power_off_slots = &mut out.receiver_power_off_slots;
+        let mut reserved_tail_voices = self.plan_active_tail_groups_into(
+            previous,
+            reenabled_release_receivers,
+            track_map,
             active_tail_groups,
-            mut receiver_power_off_slots,
-            mut reserved_tail_voices,
-        } = self.plan_active_tail_groups(previous, reenabled_release_receivers, track_map)?;
+            receiver_power_off_slots,
+        )?;
 
-        let mut old_track_tail_slots = [None; MAX_TRACKS];
-        let mut track_insert_transitions = [None; MAX_TRACKS];
-        let mut completed_foreign_suffixes = [None; MAX_TRACKS];
-        let mut cut_track_suffixes = [None; MAX_TRACKS];
-        let mut old_track_mutable_tail_slots = [None; MAX_TRACKS];
-        let mut cut_mutable_gateoffs = [false; MAX_TRACKS];
-        let mut power_off_mutable = [false; MAX_TRACKS];
-        let mut power_off_through_receiver = [false; MAX_TRACKS];
-        let mut retain_mutable_sends = [false; MAX_TRACKS];
-        let mut old_track_tail_metadata: [Option<(usize, Option<hex_lattice::StereoMatrix>)>;
-            MAX_TRACKS] = [None; MAX_TRACKS];
-        let mut old_track_tail_output_active = [false; MAX_TRACKS];
+        let old_track_tail_slots = &mut out.old_track_tail_slots;
+        old_track_tail_slots.fill(None);
+        let track_insert_transitions = &mut out.track_insert_transitions;
+        track_insert_transitions.fill(None);
+        let completed_foreign_suffixes = &mut out.completed_foreign_suffixes;
+        completed_foreign_suffixes.fill(None);
+        let cut_track_suffixes = &mut out.cut_track_suffixes;
+        cut_track_suffixes.fill(None);
+        let old_track_mutable_tail_slots = &mut out.old_track_mutable_tail_slots;
+        old_track_mutable_tail_slots.fill(None);
+        let cut_mutable_gateoffs = &mut out.cut_mutable_gateoffs;
+        cut_mutable_gateoffs.fill(false);
+        let power_off_mutable = &mut out.power_off_mutable;
+        power_off_mutable.fill(false);
+        let power_off_through_receiver = &mut out.power_off_through_receiver;
+        power_off_through_receiver.fill(false);
+        let retain_mutable_sends = &mut out.retain_mutable_sends;
+        retain_mutable_sends.fill(false);
+        let old_track_tail_metadata = &mut out.old_track_tail_metadata;
+        old_track_tail_metadata.fill(None);
+        let old_track_tail_output_active = &mut out.old_track_tail_output_active;
+        old_track_tail_output_active.fill(false);
         let mut tail_processor_count = 0_usize;
         let mut tail_runtime_bytes = 0_usize;
         // The existing retained-tail pool is shared by Track, Return and Main.
@@ -104,7 +143,8 @@ impl SessionPlayback {
         let sample_rate = self.revision.arrangement().sample_rate();
         let old_main = &previous.revision.arrangement().main_device_chain;
         let new_main = &self.revision.arrangement().main_device_chain;
-        let mut return_tail_plan = ReturnEffectTailPlan::preflight(
+        let return_tail_plan = &mut out.return_tail_plan;
+        ReturnEffectTailPlan::preflight_into(
             previous.revision.arrangement().return_buses(),
             &previous.return_chains,
             &previous.return_effect_tails,
@@ -116,6 +156,7 @@ impl SessionPlayback {
             &mut suffix_entry_count,
             continuation,
             tail_policy,
+            return_tail_plan,
         )?;
         return_tail_plan.preflight_main(
             &previous.main_chain,
@@ -918,23 +959,8 @@ impl SessionPlayback {
                 release.voice.detach(&previous.analytic_continuations);
             }
         }
-        Ok(TailBudgetPlan {
-            clock_transfer,
-            active_tail_groups,
-            receiver_power_off_slots,
-            old_track_tail_slots,
-            track_insert_transitions,
-            completed_foreign_suffixes,
-            cut_track_suffixes,
-            old_track_mutable_tail_slots,
-            cut_mutable_gateoffs,
-            power_off_mutable,
-            power_off_through_receiver,
-            retain_mutable_sends,
-            old_track_tail_metadata,
-            old_track_tail_output_active,
-            return_tail_plan,
-            reorder_cut,
-        })
+        out.clock_transfer = clock_transfer;
+        out.reorder_cut = reorder_cut;
+        Ok(())
     }
 }

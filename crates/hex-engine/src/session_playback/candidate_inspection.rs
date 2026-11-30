@@ -376,6 +376,7 @@ impl SessionPlayback {
             suppressions: _,
             suppression_scratch: _,
             spans: _,
+            handoff_scratch: _,
             analytic_import: _,
             performance_frame: _,
             arrangement_frame: _,

@@ -91,6 +91,7 @@ impl SessionPlayback {
             suppressions,
             suppression_scratch,
             spans,
+            handoff_scratch,
             analytic_import,
             performance_frame: _,
             arrangement_frame: _,
@@ -177,6 +178,13 @@ impl SessionPlayback {
             Location("session-midi-span-buffer", 0),
             std::mem::size_of::<MidiSpanBuffer>(),
         )?;
+        if let Some(scratch) = handoff_scratch.as_ref() {
+            l.bytes(
+                Owner::exclusive(scratch.as_ref()),
+                Location("session-handoff-scratch", 0),
+                std::mem::size_of::<handoff::HandoffScratch>(),
+            )?;
+        }
         l.bytes(
             Owner::exclusive(route_transitions.as_ref()),
             Location("session-route-transition-log", 0),

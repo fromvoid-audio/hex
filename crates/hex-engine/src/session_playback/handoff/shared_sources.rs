@@ -100,12 +100,13 @@ pub(super) fn short_source_release_blocks_reenable(
 /// the old tail stays in the retiring graph and cannot render a second copy.
 /// Live releases require committed NoteOffs; source inheritance retains their
 /// generations, IDs, allocator and render-age deadlines beside the same DSP pair.
-pub(super) fn reenabled_release_receivers(
+pub(super) fn reenabled_release_receivers_into(
     candidate: &SessionPlayback,
     previous: &SessionPlayback,
     timing_changed: bool,
-) -> Result<[Option<usize>; SESSION_TAIL_GROUP_CAPACITY], SessionPlaybackError> {
-    let mut receivers = [None; SESSION_TAIL_GROUP_CAPACITY];
+    receivers: &mut [Option<usize>; SESSION_TAIL_GROUP_CAPACITY],
+) -> Result<(), SessionPlaybackError> {
+    receivers.fill(None);
     let tracks = candidate.revision.arrangement().tracks();
     let short_limit = u64::from(candidate.revision.arrangement().sample_rate().div_ceil(200));
     for (slot, tail) in previous.tail_mutable_instruments.iter().enumerate() {
@@ -210,7 +211,7 @@ pub(super) fn reenabled_release_receivers(
         }
         receivers[slot] = Some(index);
     }
-    Ok(receivers)
+    Ok(())
 }
 
 fn source_release_chain_matches(
@@ -231,6 +232,18 @@ pub(super) struct SharedSourceHandoff {
     pub(super) retarget_for_old: [usize; MAX_TRACKS],
 }
 impl SharedSourceHandoff {
+    pub(super) fn empty() -> Self {
+        Self {
+            new_for_old: [usize::MAX; MAX_TRACKS],
+            retarget_for_old: [usize::MAX; MAX_TRACKS],
+        }
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.new_for_old.fill(usize::MAX);
+        self.retarget_for_old.fill(usize::MAX);
+    }
+
     pub(super) fn handles_old(&self, index: usize) -> bool {
         self.new_for_old
             .get(index)
@@ -244,7 +257,7 @@ impl SharedSourceHandoff {
         self.new_for_old.contains(&index) || self.retarget_for_old.contains(&index)
     }
     #[allow(clippy::too_many_arguments)] // Explicit candidate/donor owners and timing facts.
-    pub(super) fn prepare(
+    pub(super) fn prepare_into(
         revision: &PreparedRevision,
         runtimes: &[Option<MutableInstrumentTrackRuntime>],
         routes: &[TrackRoute],
@@ -257,11 +270,9 @@ impl SharedSourceHandoff {
         arrangement_loop_continuity: bool,
         retiring_source: Option<usize>,
         spans: &mut MidiSpanBuffer,
-    ) -> Result<Self, SessionPlaybackError> {
-        let mut plan = Self {
-            new_for_old: [usize::MAX; MAX_TRACKS],
-            retarget_for_old: [usize::MAX; MAX_TRACKS],
-        };
+        plan: &mut Self,
+    ) -> Result<(), SessionPlaybackError> {
+        plan.reset();
         let old_routing = previous.revision.source_routing();
         let new_routing = revision.source_routing();
         for (old_index, old_runtime) in previous.mutable_instruments.iter().enumerate() {
@@ -444,7 +455,7 @@ impl SharedSourceHandoff {
                 plan.retarget_for_old[old_index] = new_index;
             }
         }
-        Ok(plan)
+        Ok(())
     }
 }
 

@@ -752,6 +752,10 @@ impl RuntimeStorage<'_> {
         checked_add(&mut total, std::mem::size_of::<MidiSpanBuffer>())?;
         checked_add(
             &mut total,
+            std::mem::size_of::<super::handoff::HandoffScratch>(),
+        )?;
+        checked_add(
+            &mut total,
             std::mem::size_of::<super::route_transitions::RouteTransitionLog>(),
         )?;
         if self.scalar_automation {
@@ -907,6 +911,10 @@ fn runtime_storage_preflight_bytes(
         .checked_sub(std::mem::size_of::<hex_lattice::NativeRuntimeChain>())?;
     let mut total = std::mem::size_of::<SessionPlayback>();
     checked_add(&mut total, std::mem::size_of::<MidiSpanBuffer>())?;
+    checked_add(
+        &mut total,
+        std::mem::size_of::<super::handoff::HandoffScratch>(),
+    )?;
     checked_add(
         &mut total,
         std::mem::size_of::<super::route_transitions::RouteTransitionLog>(),

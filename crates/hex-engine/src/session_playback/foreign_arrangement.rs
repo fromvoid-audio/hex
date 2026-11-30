@@ -141,6 +141,32 @@ pub(super) enum HeldInstrumentCut {
 }
 
 impl Handoff {
+    pub(super) fn empty() -> Self {
+        Self {
+            old_indices: [None; MAX_TRACKS],
+            held_session_for_old: [false; MAX_TRACKS],
+            reconciled_gates: [false; MAX_TRACKS],
+            retired_instrument: None,
+            fresh_move_receiver: None,
+            retimed_cursor: false,
+            requires_clock_continuity: false,
+            keeps_first_pass_loop_clock: true,
+            keeps_unautomated_loop_clock: true,
+        }
+    }
+
+    pub(super) fn reset(&mut self, fresh_move_receiver: Option<usize>, retimed_cursor: bool) {
+        self.old_indices.fill(None);
+        self.held_session_for_old.fill(false);
+        self.reconciled_gates.fill(false);
+        self.retired_instrument = None;
+        self.fresh_move_receiver = fresh_move_receiver;
+        self.retimed_cursor = retimed_cursor;
+        self.requires_clock_continuity = false;
+        self.keeps_first_pass_loop_clock = true;
+        self.keeps_unautomated_loop_clock = true;
+    }
+
     pub(super) fn carries_held_session_from(&self, old_index: usize) -> bool {
         self.held_session_for_old[old_index]
     }
@@ -429,6 +455,7 @@ impl ForeignArrangement {
         }
     }
 
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)] // Transport retiming and parameter continuation have distinct proofs.
     pub(super) fn plan_handoff(
         &mut self,
@@ -444,20 +471,47 @@ impl ForeignArrangement {
         tempo_cut: Option<(u64, u64)>,
         parameter_continuation: Option<&hex_lattice::ForeignConfigurationContinuation<'_>>,
     ) -> Result<Handoff, SessionPlaybackError> {
+        let mut plan = Handoff::empty();
+        self.plan_handoff_into(
+            old,
+            revisions,
+            cut,
+            fresh,
+            may_offer_device_cut,
+            hosted_cut,
+            held_removal,
+            hosted_move,
+            loops,
+            tempo_cut,
+            parameter_continuation,
+            &mut plan,
+        )?;
+        Ok(plan)
+    }
+
+    #[allow(clippy::too_many_arguments)] // Transport retiming and parameter continuation have distinct proofs.
+    pub(super) fn plan_handoff_into(
+        &mut self,
+        old: &Self,
+        revisions: [&PreparedRevision; 2],
+        cut: FrameContext,
+        fresh: Option<TrackId>,
+        may_offer_device_cut: bool,
+        hosted_cut: HeldInstrumentCut,
+        held_removal: Option<TrackId>,
+        hosted_move: Option<super::hosted_instrument_move::HostedTrackCut>,
+        loops: [Option<hex_project::LoopRegion>; 2],
+        tempo_cut: Option<(u64, u64)>,
+        parameter_continuation: Option<&hex_lattice::ForeignConfigurationContinuation<'_>>,
+        plan: &mut Handoff,
+    ) -> Result<(), SessionPlaybackError> {
         let [revision, old_revision] = revisions;
         let tracks = revision.arrangement().tracks();
         let old_tracks = old_revision.arrangement().tracks();
-        let mut plan = Handoff {
-            old_indices: [None; MAX_TRACKS],
-            held_session_for_old: [false; MAX_TRACKS],
-            reconciled_gates: [false; MAX_TRACKS],
-            retired_instrument: None,
-            fresh_move_receiver: hosted_move.map(|movement| movement.destination),
-            retimed_cursor: tempo_cut.is_some(),
-            requires_clock_continuity: false,
-            keeps_first_pass_loop_clock: true,
-            keeps_unautomated_loop_clock: true,
-        };
+        plan.reset(
+            hosted_move.map(|movement| movement.destination),
+            tempo_cut.is_some(),
+        );
         let mut retained = [false; MAX_TRACKS];
         let mut held_edit_needs_cut = false;
         let mut displaced_index = hosted_move.map(|movement| {
@@ -740,12 +794,12 @@ impl ForeignArrangement {
         if held_edit_needs_cut {
             return Err(SessionPlaybackError::DeviceInsertNeedsConfirmation);
         }
-        Ok(plan)
+        Ok(())
     }
 
     /// Commit only after the graph preflight. Both graphs keep their reserved
     /// buffers, and the host retains the exact worker on its existing binding.
-    pub(super) fn inherit_handoff(&mut self, old: &mut Self, plan: Handoff, keep_clock: bool) {
+    pub(super) fn inherit_handoff(&mut self, old: &mut Self, plan: &Handoff, keep_clock: bool) {
         old.retired_instrument = plan.retired_instrument;
         if let Some(receiver) = plan.fresh_move_receiver
             && let Some(generator) = self.generators.get_mut(receiver).and_then(Option::as_mut)
@@ -761,8 +815,11 @@ impl ForeignArrangement {
             .is_some_and(|(next, previous)| {
                 next.track == previous.track && Arc::ptr_eq(&next.root, &previous.root)
             });
-        for (index, (candidate, old_index)) in
-            self.generators.iter_mut().zip(plan.old_indices).enumerate()
+        for (index, (candidate, old_index)) in self
+            .generators
+            .iter_mut()
+            .zip(plan.old_indices.iter().copied())
+            .enumerate()
         {
             if let Some((candidate, donor)) = candidate.as_mut().zip(
                 old_index

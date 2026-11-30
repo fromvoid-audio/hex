@@ -14,6 +14,7 @@ mod preflight;
 mod shared_sources;
 mod tempo_anchor;
 
+pub(super) use commit::HandoffScratch;
 pub(super) use compensation_plan::validate_foreign_tail_sources;
 pub(crate) use compensation_plan::{COMPENSATED_TAILS_CHANGED, COMPENSATED_TIMING_CHANGED};
 pub(crate) use continuation_plan::MIDI_SOURCE_LAYOUT_CHANGED;

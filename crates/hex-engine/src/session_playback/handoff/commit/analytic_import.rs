@@ -2,30 +2,28 @@
 //! constant-timing publication boundary.
 use super::super::*;
 
-pub(super) struct AnalyticImportPlan {
-    pub(super) harmonic_import_old: [bool; MAX_TRACKS],
-    pub(super) analytic_imported_old: [bool; MAX_TRACKS],
-    pub(super) analytic_import_new_for_old: [usize; MAX_TRACKS],
-}
-
 impl SessionPlayback {
     /// Preflight opt-in harmonic-law and analytic voice-seed adoption from
     /// analytic donor tracks into mutable candidate instruments without
     /// mutating either playback runtime.
-    pub(super) fn plan_analytic_and_harmonic_imports(
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn plan_analytic_and_harmonic_imports_into(
         &mut self,
         previous: &Self,
         timing_changed: bool,
         old_loop: Option<hex_project::LoopRegion>,
         new_loop: Option<hex_project::LoopRegion>,
         old_clock: &SessionTimingView<'_>,
-    ) -> Result<AnalyticImportPlan, SessionPlaybackError> {
+        harmonic_import_old: &mut [bool; MAX_TRACKS],
+        analytic_imported_old: &mut [bool; MAX_TRACKS],
+        analytic_import_new_for_old: &mut [usize; MAX_TRACKS],
+    ) -> Result<(), SessionPlaybackError> {
         // Opt-in analytic-to-mutable adoption copies the actual committed
         // source law and phases into an inactive, fully charged candidate.
         // The graph identity/source checks remain independent of provider checks.
-        let mut harmonic_import_old = [false; MAX_TRACKS];
-        let mut analytic_imported_old = [false; MAX_TRACKS];
-        let mut analytic_import_new_for_old = [usize::MAX; MAX_TRACKS];
+        harmonic_import_old.fill(false);
+        analytic_imported_old.fill(false);
+        analytic_import_new_for_old.fill(usize::MAX);
         if !timing_changed && old_loop == new_loop {
             for (new_index, new_route) in self.routes.iter().enumerate() {
                 let Some(target) = self
@@ -195,10 +193,6 @@ impl SessionPlayback {
             }
         }
 
-        Ok(AnalyticImportPlan {
-            harmonic_import_old,
-            analytic_imported_old,
-            analytic_import_new_for_old,
-        })
+        Ok(())
     }
 }

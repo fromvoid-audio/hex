@@ -1,72 +1,88 @@
 //! Irreversible candidate handoff commit: ownership transfers, DSP/delay history adoption, and state cutover.
 use super::super::*;
-use super::chain_and_tail_plan::CommitTransferPlan;
+use super::chain_and_tail_plan::CommitTransferMeta;
 use super::compensation_plan::CompensationPlan;
+use super::scratch::HandoffScratch;
+
+#[inline(never)]
+fn adopt_main_pass_delay(
+    dst: &mut Option<hex_lattice::MainPassDelay>,
+    src: &mut Option<hex_lattice::MainPassDelay>,
+) {
+    if src.is_none() {
+        *dst = None;
+    } else {
+        std::mem::swap(dst, src);
+        *src = None;
+    }
+}
 
 impl SessionPlayback {
+    #[inline(never)]
     pub(super) fn commit_transfer(
         &mut self,
         previous: &mut Self,
-        comp: CompensationPlan,
-        plan: CommitTransferPlan,
+        comp: &CompensationPlan,
+        meta: CommitTransferMeta,
+        scratch: &mut HandoffScratch,
         groups: Option<crate::audio_candidate::groups::Transfer<'_>>,
     ) -> Result<SessionHandoffReport, SessionPlaybackError> {
         let ends_verified_group_history = |index| comp.ends_verified_group_history(index);
-        let CompensationPlan {
-            main_pass_delay,
+        let &CompensationPlan {
             fresh_history,
             group_route_track,
             verified_flat_group_faders,
             carried_cut,
             ..
         } = comp;
-        let CommitTransferPlan {
+        let CommitTransferMeta {
             clock_transfer,
             capture_epoch,
             previous_capture_epoch,
-            old_loop,
-            new_loop,
-            old_floor,
-            arrangement_loop_cut,
-            timing_changed,
-            arrangement_cut,
-            arrangement_cut_pass,
-            cut_arrangement_mutable_gates,
-            reenabled_release_receivers,
-            mutable_continuity_new_for_old,
-            mutable_retarget_new_for_old,
-            mut preserved_loop_gates,
-            candidate_anchor,
-            harmonic_import_old,
-            analytic_import_new_for_old,
-            pending_shared_chase,
-            pending_shared_live,
-            candidate_route_floors,
-            report,
-            next_order,
-            active_tail_groups,
-            receiver_power_off_slots,
-            old_track_tail_slots,
-            track_insert_transitions,
-            completed_foreign_suffixes,
-            cut_track_suffixes,
-            old_track_mutable_tail_slots,
-            cut_mutable_gateoffs,
-            power_off_mutable,
-            power_off_through_receiver,
-            retain_mutable_sends,
-            old_track_tail_metadata,
-            old_track_tail_output_active,
-            return_tail_plan,
-            reorder_cut,
             inherited_floor,
             visible_state_changed,
             route_new_tail_sends,
             authored_clock_epoch,
             hosted_effect_move,
             midi_layout_changed,
-            foreign_handoff,
-        } = plan;
+        } = meta;
+        let old_loop = scratch.timing.old_loop;
+        let new_loop = scratch.timing.new_loop;
+        let old_floor = scratch.timing.old_floor;
+        let arrangement_loop_cut = scratch.timing.arrangement_loop_cut;
+        let timing_changed = scratch.timing.timing_changed;
+        let arrangement_cut = scratch.timing.arrangement_cut;
+        let arrangement_cut_pass = scratch.timing.arrangement_cut_pass;
+        let cut_arrangement_mutable_gates = scratch.timing.cut_arrangement_mutable_gates;
+        let reenabled_release_receivers = &scratch.timing.reenabled_release_receivers;
+        let mutable_continuity_new_for_old = &scratch.timing.mutable_continuity_new_for_old;
+        let mutable_retarget_new_for_old = &scratch.timing.mutable_retarget_new_for_old;
+        let preserved_loop_gates = &mut scratch.timing.preserved_loop_gates;
+        let candidate_anchor = scratch.timing.candidate_anchor;
+        let harmonic_import_old = &scratch.timing.harmonic_import_old;
+        let analytic_import_new_for_old = &scratch.timing.analytic_import_new_for_old;
+        let pending_shared_chase = scratch.chase.pending_shared_chase;
+        let pending_shared_live = scratch.chase.pending_shared_live;
+        let candidate_route_floors = &scratch.routes.candidate_route_floors;
+        let next_order = scratch.routes.next_order;
+        let active_tail_groups = &scratch.tails.active_tail_groups;
+        let receiver_power_off_slots = &scratch.tails.receiver_power_off_slots;
+        let old_track_tail_slots = &scratch.tails.old_track_tail_slots;
+        let track_insert_transitions = &scratch.tails.track_insert_transitions;
+        let completed_foreign_suffixes = &scratch.tails.completed_foreign_suffixes;
+        let cut_track_suffixes = &scratch.tails.cut_track_suffixes;
+        let old_track_mutable_tail_slots = &scratch.tails.old_track_mutable_tail_slots;
+        let cut_mutable_gateoffs = &scratch.tails.cut_mutable_gateoffs;
+        let power_off_mutable = &scratch.tails.power_off_mutable;
+        let power_off_through_receiver = &scratch.tails.power_off_through_receiver;
+        let retain_mutable_sends = &scratch.tails.retain_mutable_sends;
+        let old_track_tail_metadata = &scratch.tails.old_track_tail_metadata;
+        let old_track_tail_output_active = &scratch.tails.old_track_tail_output_active;
+        let return_tail_plan = &scratch.tails.return_tail_plan;
+        let reorder_cut = scratch.tails.reorder_cut;
+        let foreign_handoff = &scratch.foreign_handoff;
+        let retained = &mut scratch.retained;
+        let retained_live = &mut scratch.retained_live;
         let old_clock = previous.timing_view();
         let sample_rate = self.revision.arrangement().sample_rate();
         let old_graph = previous.revision.arrangement().signal_graph.as_deref();
@@ -75,7 +91,7 @@ impl SessionPlayback {
         // permanently consumes this candidate's single admission opportunity.
         self.candidate_admission_open = false;
 
-        for (slot, receiver) in reenabled_release_receivers.into_iter().enumerate() {
+        for (slot, receiver) in reenabled_release_receivers.iter().copied().enumerate() {
             if let Some(index) = receiver {
                 let tail = previous.tail_mutable_instruments[slot]
                     .as_ref()
@@ -412,7 +428,7 @@ impl SessionPlayback {
         }
         // The bypassed track saw no instrument signal. Its ordinary history
         // transfer above cannot supply the detached suffix's committed state.
-        for (slot, receiver) in reenabled_release_receivers.into_iter().enumerate() {
+        for (slot, receiver) in reenabled_release_receivers.iter().copied().enumerate() {
             if let Some(index) = receiver {
                 let tail = previous.tail_groups[slot]
                     .as_mut()
@@ -616,7 +632,8 @@ impl SessionPlayback {
                 *candidate = Some(tail);
             }
         }
-        self.receiver_power_off_slots = receiver_power_off_slots;
+        self.receiver_power_off_slots
+            .copy_from_slice(receiver_power_off_slots);
         for (index, route) in self.route_scratch.iter().enumerate() {
             let old_index = previous
                 .routes
@@ -714,7 +731,8 @@ impl SessionPlayback {
         self.authored_clock_epoch = authored_clock_epoch;
         self.anchor = candidate_anchor;
         self.historical_floor = inherited_floor;
-        self.route_historical_floors = candidate_route_floors;
+        self.route_historical_floors
+            .copy_from_slice(candidate_route_floors);
         self.route_state_generation = if visible_state_changed {
             previous.route_state_generation.wrapping_add(1)
         } else {
@@ -780,8 +798,8 @@ impl SessionPlayback {
             if let Some(input) = release_live_input {
                 runtime.request_live_input_release(input);
             }
-            let mut retained = [None; MAX_TRACKS];
-            let mut retained_live = [None; MAX_TRACKS];
+            retained.fill(None);
+            retained_live.fill(None);
             for (index, change) in mute_changes.iter().enumerate() {
                 if let Some((track, muted)) = change
                     && runtime.retarget_authored_contributor(
@@ -808,8 +826,8 @@ impl SessionPlayback {
             shared_sources::release_disconnected_contributors(
                 runtime,
                 &disconnected,
-                &retained,
-                &retained_live,
+                retained,
+                retained_live,
                 previous.performance_frame,
             );
             runtime.reconcile_gate_deadlines_at(previous.performance_frame, |signature| {
@@ -899,9 +917,9 @@ impl SessionPlayback {
                 same_feeds && current.return_buses().iter().any(|bus| bus.id == fade.id)
             });
         }
-        self.main_pass_delay = main_pass_delay;
+        adopt_main_pass_delay(&mut self.main_pass_delay, &mut scratch.main_pass_delay);
         self.native_removal = None;
         self.hosted_move = None;
-        Ok(report)
+        Ok(scratch.routes.report)
     }
 }

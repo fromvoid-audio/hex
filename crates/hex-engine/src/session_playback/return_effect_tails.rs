@@ -417,6 +417,26 @@ enum ReturnBusHistory {
 }
 
 impl ReturnEffectTailPlan {
+    pub(super) fn empty() -> Self {
+        Self {
+            carry: [None; RETURN_EFFECT_TAIL_CAPACITY],
+            capture: [None; MAX_RETURN_TRACKS],
+            bus_history: [ReturnBusHistory::Fresh; MAX_RETURN_TRACKS],
+            main_capture: None,
+            main_quiet_suffix: None,
+            main_insert_transition: None,
+        }
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.carry.fill(None);
+        self.capture.fill(None);
+        self.bus_history.fill(ReturnBusHistory::Fresh);
+        self.main_capture = None;
+        self.main_quiet_suffix = None;
+        self.main_insert_transition = None;
+    }
+
     /// Only live Main suffixes need the donor's extended content-origin clock.
     /// Inactive chains stay with the returning donor rather than extending its
     /// constructor's resource custody into another zero-latency revision.
@@ -498,6 +518,7 @@ impl ReturnEffectTailPlan {
         }
         Ok(())
     }
+    #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(super) fn preflight(
         old_buses: &[ReturnBus],
@@ -512,6 +533,39 @@ impl ReturnEffectTailPlan {
         continuation: Option<&hex_lattice::ForeignConfigurationContinuation<'_>>,
         tail_policy: DeviceEditTailPolicy,
     ) -> Result<Self, SessionPlaybackError> {
+        let mut plan = Self::empty();
+        Self::preflight_into(
+            old_buses,
+            old_chains,
+            old_tails,
+            new_buses,
+            new_chains,
+            sample_rate,
+            processor_count,
+            runtime_bytes,
+            entry_count,
+            continuation,
+            tail_policy,
+            &mut plan,
+        )?;
+        Ok(plan)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn preflight_into(
+        old_buses: &[ReturnBus],
+        old_chains: &[NativeRuntimeChain],
+        old_tails: &ReturnEffectTailBank,
+        new_buses: &[ReturnBus],
+        new_chains: &[NativeRuntimeChain],
+        sample_rate: u32,
+        processor_count: &mut usize,
+        runtime_bytes: &mut usize,
+        entry_count: &mut usize,
+        continuation: Option<&hex_lattice::ForeignConfigurationContinuation<'_>>,
+        tail_policy: DeviceEditTailPolicy,
+        plan: &mut Self,
+    ) -> Result<(), SessionPlaybackError> {
         if old_buses.len() > MAX_RETURN_TRACKS
             || new_buses.len() > MAX_RETURN_TRACKS
             || old_chains.len() != old_buses.len()
@@ -519,14 +573,7 @@ impl ReturnEffectTailPlan {
         {
             return Err(SessionPlaybackError::DeviceRuntime);
         }
-        let mut plan = Self {
-            carry: [None; RETURN_EFFECT_TAIL_CAPACITY],
-            capture: [None; MAX_RETURN_TRACKS],
-            bus_history: [ReturnBusHistory::Fresh; MAX_RETURN_TRACKS],
-            main_capture: None,
-            main_quiet_suffix: None,
-            main_insert_transition: None,
-        };
+        plan.reset();
         let mut occupied = [false; RETURN_EFFECT_TAIL_CAPACITY];
 
         for (source_slot, tail) in old_tails.slots().iter().enumerate() {
@@ -680,7 +727,7 @@ impl ReturnEffectTailPlan {
             )?;
         }
 
-        Ok(plan)
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]

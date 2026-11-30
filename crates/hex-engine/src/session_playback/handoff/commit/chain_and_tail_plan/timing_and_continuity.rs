@@ -1,6 +1,5 @@
 //! Timing/loop remapping, analytic shared-context continuity, and mutable/shared-source continuity.
 use super::super::super::*;
-use super::super::analytic_import::AnalyticImportPlan;
 use crate::session_playback::instrument_move::InstrumentTrackMove;
 
 pub(super) struct TimingAndContinuityInput<'a> {
@@ -11,35 +10,70 @@ pub(super) struct TimingAndContinuityInput<'a> {
     pub(super) foreign_handoff: &'a foreign_arrangement::Handoff,
 }
 
-pub(super) struct TimingAndContinuityPlan {
-    pub(super) old_loop: Option<hex_project::LoopRegion>,
-    pub(super) new_loop: Option<hex_project::LoopRegion>,
-    pub(super) candidate_periodic: Option<crate::prepared_tempo::PreparedPeriodicSessionTempo>,
-    pub(super) old_frame: u64,
-    pub(super) old_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
-    pub(super) old_beat: BeatTime,
-    pub(super) arrangement_loop_cut: bool,
-    pub(super) timing_changed: bool,
-    pub(super) arrangement_cut: u64,
-    pub(super) arrangement_cut_pass: u64,
-    pub(super) cut_arrangement_mutable_gates: bool,
-    pub(super) arrangement_query_cut: ArrangementQueryCut,
-    pub(super) analytic_new_for_old: [Option<u16>; MAX_TRACKS],
-    pub(super) analytic_owner_matches: [bool; MAX_TRACKS],
-    pub(super) reenabled_release_receivers: [Option<usize>; SESSION_TAIL_GROUP_CAPACITY],
-    pub(super) instrument_move: Option<InstrumentTrackMove>,
-    pub(super) source_handoff: SharedSourceHandoff,
-    pub(super) mutable_continuity_new_for_old: [usize; MAX_TRACKS],
-    pub(super) mutable_retarget_new_for_old: [usize; MAX_TRACKS],
-    pub(super) preserved_loop_gates: [bool; MAX_TRACKS],
-    pub(super) candidate_anchor: Option<SessionClockAnchor>,
-    pub(super) candidate_floor: Option<BeatTime>,
-    pub(super) harmonic_import_old: [bool; MAX_TRACKS],
-    pub(super) analytic_imported_old: [bool; MAX_TRACKS],
-    pub(super) analytic_import_new_for_old: [usize; MAX_TRACKS],
+pub(in super::super) struct TimingAndContinuityPlan {
+    pub(in super::super) old_loop: Option<hex_project::LoopRegion>,
+    pub(in super::super) new_loop: Option<hex_project::LoopRegion>,
+    pub(in super::super) candidate_periodic:
+        Option<crate::prepared_tempo::PreparedPeriodicSessionTempo>,
+    pub(in super::super) old_frame: u64,
+    pub(in super::super) old_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
+    pub(in super::super) old_beat: BeatTime,
+    pub(in super::super) arrangement_loop_cut: bool,
+    pub(in super::super) timing_changed: bool,
+    pub(in super::super) arrangement_cut: u64,
+    pub(in super::super) arrangement_cut_pass: u64,
+    pub(in super::super) cut_arrangement_mutable_gates: bool,
+    pub(in super::super) arrangement_query_cut: ArrangementQueryCut,
+    pub(in super::super) analytic_new_for_old: [Option<u16>; MAX_TRACKS],
+    pub(in super::super) analytic_owner_matches: [bool; MAX_TRACKS],
+    pub(in super::super) reenabled_release_receivers: [Option<usize>; SESSION_TAIL_GROUP_CAPACITY],
+    pub(in super::super) instrument_move: Option<InstrumentTrackMove>,
+    pub(in super::super) source_handoff: SharedSourceHandoff,
+    pub(in super::super) mutable_continuity_new_for_old: [usize; MAX_TRACKS],
+    pub(in super::super) mutable_retarget_new_for_old: [usize; MAX_TRACKS],
+    pub(in super::super) preserved_loop_gates: [bool; MAX_TRACKS],
+    pub(in super::super) candidate_anchor: Option<SessionClockAnchor>,
+    pub(in super::super) candidate_floor: Option<BeatTime>,
+    pub(in super::super) harmonic_import_old: [bool; MAX_TRACKS],
+    pub(in super::super) analytic_imported_old: [bool; MAX_TRACKS],
+    pub(in super::super) analytic_import_new_for_old: [usize; MAX_TRACKS],
 }
 
 impl TimingAndContinuityPlan {
+    pub(in super::super) fn empty() -> Self {
+        Self {
+            old_loop: None,
+            new_loop: None,
+            candidate_periodic: None,
+            old_frame: 0,
+            old_floor: None,
+            old_beat: BeatTime::ZERO,
+            arrangement_loop_cut: false,
+            timing_changed: false,
+            arrangement_cut: 0,
+            arrangement_cut_pass: 0,
+            cut_arrangement_mutable_gates: false,
+            arrangement_query_cut: ArrangementQueryCut {
+                frame: 0,
+                loop_pass: 0,
+                wrapped_loop_start: None,
+            },
+            analytic_new_for_old: [None; MAX_TRACKS],
+            analytic_owner_matches: [false; MAX_TRACKS],
+            reenabled_release_receivers: [None; SESSION_TAIL_GROUP_CAPACITY],
+            instrument_move: None,
+            source_handoff: SharedSourceHandoff::empty(),
+            mutable_continuity_new_for_old: [usize::MAX; MAX_TRACKS],
+            mutable_retarget_new_for_old: [usize::MAX; MAX_TRACKS],
+            preserved_loop_gates: [false; MAX_TRACKS],
+            candidate_anchor: None,
+            candidate_floor: None,
+            harmonic_import_old: [false; MAX_TRACKS],
+            analytic_imported_old: [false; MAX_TRACKS],
+            analytic_import_new_for_old: [usize::MAX; MAX_TRACKS],
+        }
+    }
+
     pub(super) fn candidate_timing<'a>(
         &self,
         revision: &'a PreparedRevision,
@@ -58,11 +92,13 @@ impl TimingAndContinuityPlan {
 }
 
 impl SessionPlayback {
-    pub(super) fn plan_timing_and_continuity(
+    #[inline(never)]
+    pub(super) fn plan_timing_and_continuity_into(
         &mut self,
         previous: &Self,
         input: TimingAndContinuityInput<'_>,
-    ) -> Result<TimingAndContinuityPlan, SessionPlaybackError> {
+        out: &mut TimingAndContinuityPlan,
+    ) -> Result<(), SessionPlaybackError> {
         let TimingAndContinuityInput {
             same_base_timing,
             live,
@@ -202,8 +238,10 @@ impl SessionPlayback {
         // Pure preflight against the actual applied revision and absolute
         // boundary. Scratch changes are never committed on refusal.
         self.analytic_continuation_scratch.fill(None);
-        let mut analytic_new_for_old = [None; MAX_TRACKS];
-        let mut analytic_owner_matches = [false; MAX_TRACKS];
+        let analytic_new_for_old = &mut out.analytic_new_for_old;
+        analytic_new_for_old.fill(None);
+        let analytic_owner_matches = &mut out.analytic_owner_matches;
+        analytic_owner_matches.fill(false);
         for (new_context_index, target) in self.revision.arrangement().shared_contexts().owners() {
             let old_contexts = previous.revision.arrangement().shared_contexts();
             let Some(old_context_index) = old_contexts.index_for_device(target.device_id()) else {
@@ -270,10 +308,11 @@ impl SessionPlayback {
                 }
             }
         }
-        let reenabled_release_receivers = shared_sources::reenabled_release_receivers(
+        shared_sources::reenabled_release_receivers_into(
             self,
             previous,
             timing_changed || old_loop != new_loop,
+            &mut out.reenabled_release_receivers,
         )?;
         let instrument_move = self
             .native_removal
@@ -281,7 +320,7 @@ impl SessionPlayback {
         let retiring_mutable_source = instrument_move
             .filter(|movement| matches!(movement.kind, InstrumentMoveKind::Mutable { .. }))
             .map(|movement| movement.source);
-        let source_handoff = SharedSourceHandoff::prepare(
+        SharedSourceHandoff::prepare_into(
             &self.revision,
             &self.mutable_instruments,
             &self.routes,
@@ -294,9 +333,13 @@ impl SessionPlayback {
             arrangement_loop_continuity,
             retiring_mutable_source,
             &mut self.spans,
+            &mut out.source_handoff,
         )?;
-        let mut mutable_continuity_new_for_old = source_handoff.new_for_old;
-        let mut mutable_retarget_new_for_old = source_handoff.retarget_for_old;
+        let source_handoff = &out.source_handoff;
+        let mutable_continuity_new_for_old = &mut out.mutable_continuity_new_for_old;
+        mutable_continuity_new_for_old.copy_from_slice(&source_handoff.new_for_old);
+        let mutable_retarget_new_for_old = &mut out.mutable_retarget_new_for_old;
+        mutable_retarget_new_for_old.copy_from_slice(&source_handoff.retarget_for_old);
         // An edited base map or continuous loop cut keeps only Arrangement
         // mutable runtimes: their held gates are cut at the cut, so no stale
         // frame deadline survives.
@@ -454,9 +497,9 @@ impl SessionPlayback {
                     continue;
                 }
                 let continuity_map = if exact_source_matches {
-                    &mut mutable_continuity_new_for_old
+                    &mut *mutable_continuity_new_for_old
                 } else {
-                    &mut mutable_retarget_new_for_old
+                    &mut *mutable_retarget_new_for_old
                 };
                 if let Some(target) = continuity_map.get_mut(old_index) {
                     *target = new_index;
@@ -466,7 +509,7 @@ impl SessionPlayback {
             }
         }
         // Only independently proven native sources escape the mixed loop cut.
-        let preserved_loop_gates = [false; MAX_TRACKS];
+        out.preserved_loop_gates.fill(false);
         let candidate_anchor = if timing_changed {
             Some(SessionClockAnchor {
                 cut_frame: previous.performance_frame,
@@ -481,43 +524,31 @@ impl SessionPlayback {
         } else {
             previous.historical_floor
         };
-        let AnalyticImportPlan {
-            harmonic_import_old,
-            analytic_imported_old,
-            analytic_import_new_for_old,
-        } = self.plan_analytic_and_harmonic_imports(
+        self.plan_analytic_and_harmonic_imports_into(
             previous,
             timing_changed,
             old_loop,
             new_loop,
             &old_clock,
+            &mut out.harmonic_import_old,
+            &mut out.analytic_imported_old,
+            &mut out.analytic_import_new_for_old,
         )?;
-        Ok(TimingAndContinuityPlan {
-            old_loop,
-            new_loop,
-            candidate_periodic,
-            old_frame,
-            old_floor,
-            old_beat,
-            arrangement_loop_cut,
-            timing_changed,
-            arrangement_cut,
-            arrangement_cut_pass,
-            cut_arrangement_mutable_gates,
-            arrangement_query_cut,
-            analytic_new_for_old,
-            analytic_owner_matches,
-            reenabled_release_receivers,
-            instrument_move,
-            source_handoff,
-            mutable_continuity_new_for_old,
-            mutable_retarget_new_for_old,
-            preserved_loop_gates,
-            candidate_anchor,
-            candidate_floor,
-            harmonic_import_old,
-            analytic_imported_old,
-            analytic_import_new_for_old,
-        })
+        out.old_loop = old_loop;
+        out.new_loop = new_loop;
+        out.candidate_periodic = candidate_periodic;
+        out.old_frame = old_frame;
+        out.old_floor = old_floor;
+        out.old_beat = old_beat;
+        out.arrangement_loop_cut = arrangement_loop_cut;
+        out.timing_changed = timing_changed;
+        out.arrangement_cut = arrangement_cut;
+        out.arrangement_cut_pass = arrangement_cut_pass;
+        out.cut_arrangement_mutable_gates = cut_arrangement_mutable_gates;
+        out.arrangement_query_cut = arrangement_query_cut;
+        out.instrument_move = instrument_move;
+        out.candidate_anchor = candidate_anchor;
+        out.candidate_floor = candidate_floor;
+        Ok(())
     }
 }

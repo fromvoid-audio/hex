@@ -28,15 +28,16 @@ pub(super) struct PreflightPlan {
     pub(super) hosted_effect_move:
         Option<super::super::super::hosted_track_effect_move::HostedEffectCut>,
     pub(super) hosted_reorder: Option<(usize, FreshHistory)>,
-    pub(super) foreign_handoff: foreign_arrangement::Handoff,
     pub(super) midi_layout_changed: bool,
 }
 
 impl SessionPlayback {
+    #[inline(never)]
     pub(super) fn preflight_handoff(
         &mut self,
         previous: &mut Self,
         input: PreflightInput<'_, '_, '_>,
+        foreign_handoff_out: &mut foreign_arrangement::Handoff,
     ) -> Result<PreflightPlan, SessionPlaybackError> {
         let PreflightInput {
             has_groups,
@@ -248,7 +249,7 @@ impl SessionPlayback {
         } else {
             None
         };
-        let foreign_handoff = self.foreign_arrangement.plan_handoff(
+        self.foreign_arrangement.plan_handoff_into(
             &previous.foreign_arrangement,
             [&self.revision, &previous.revision],
             foreign_arrangement::FrameContext {
@@ -267,6 +268,7 @@ impl SessionPlayback {
             [old_loop_region, new_loop_region],
             tempo_cut,
             continuation,
+            foreign_handoff_out,
         )?;
         if self.analytic_continuations.len() != MAX_TRACKS
             || self.analytic_continuation_scratch.len() != MAX_TRACKS
@@ -397,7 +399,6 @@ impl SessionPlayback {
             hosted_move,
             hosted_effect_move,
             hosted_reorder,
-            foreign_handoff,
             midi_layout_changed,
         })
     }

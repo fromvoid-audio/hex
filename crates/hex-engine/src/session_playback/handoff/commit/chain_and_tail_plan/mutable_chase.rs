@@ -2,20 +2,33 @@
 use super::super::super::*;
 use super::timing_and_continuity::TimingAndContinuityPlan;
 
-pub(super) struct MutableChasePlan {
-    pub(super) fresh_mutable_install: [bool; MAX_TRACKS],
-    pub(super) newly_authored_notes: [bool; MAX_TRACKS],
-    pub(super) pending_shared_chase: Option<PendingSharedChase>,
-    pub(super) pending_shared_live: Option<PendingSharedLive>,
+pub(in super::super) struct MutableChasePlan {
+    pub(in super::super) fresh_mutable_install: [bool; MAX_TRACKS],
+    pub(in super::super) newly_authored_notes: [bool; MAX_TRACKS],
+    pub(in super::super) pending_shared_chase: Option<PendingSharedChase>,
+    pub(in super::super) pending_shared_live: Option<PendingSharedLive>,
+}
+
+impl MutableChasePlan {
+    pub(in super::super) fn empty() -> Self {
+        Self {
+            fresh_mutable_install: [false; MAX_TRACKS],
+            newly_authored_notes: [false; MAX_TRACKS],
+            pending_shared_chase: None,
+            pending_shared_live: None,
+        }
+    }
 }
 
 impl SessionPlayback {
-    pub(super) fn plan_mutable_chase_and_keyboard(
+    #[inline(never)]
+    pub(super) fn plan_mutable_chase_and_keyboard_into(
         &mut self,
         previous: &Self,
         timing: &mut TimingAndContinuityPlan,
         midi_layout_changed: bool,
-    ) -> Result<MutableChasePlan, SessionPlaybackError> {
+        out: &mut MutableChasePlan,
+    ) -> Result<(), SessionPlaybackError> {
         let candidate_timing = timing.candidate_timing(&self.revision);
         let old_loop = timing.old_loop;
         let new_loop = timing.new_loop;
@@ -195,8 +208,10 @@ impl SessionPlayback {
         // A genuinely fresh authored device suppresses pre-cut gates instead of chasing them.
         // Complete ordinary predecessor evidence distinguishes installation from a MIDI/history
         // edit. This one-shot eligibility is not runtime continuity or an occurrence proof.
-        let mut fresh_mutable_install = [false; MAX_TRACKS];
-        let mut newly_authored_notes = [false; MAX_TRACKS];
+        let fresh_mutable_install = &mut out.fresh_mutable_install;
+        fresh_mutable_install.fill(false);
+        let newly_authored_notes = &mut out.newly_authored_notes;
+        newly_authored_notes.fill(false);
         let mut unmute_changes = None;
         let mut pending_shared_chase = None;
         // A mutable candidate may retain only occurrences proven to have been dispatched under
@@ -599,11 +614,8 @@ impl SessionPlayback {
                 });
             }
         }
-        Ok(MutableChasePlan {
-            fresh_mutable_install,
-            newly_authored_notes,
-            pending_shared_chase,
-            pending_shared_live,
-        })
+        out.pending_shared_chase = pending_shared_chase;
+        out.pending_shared_live = pending_shared_live;
+        Ok(())
     }
 }

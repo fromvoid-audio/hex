@@ -29,6 +29,7 @@ impl SessionPlayback {
     /// Verify detached-tail group paths, journal candidate group origins,
     /// verify compensated Main/Return tail alignment, and populate planning
     /// `HandoffDemand` when requested. Refuses before any runtime commit.
+    #[inline(never)]
     pub(super) fn validate_detached_tails_and_demand(
         &mut self,
         previous: &Self,
