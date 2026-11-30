@@ -49,6 +49,14 @@ pub trait AdaaShaper {
     fn value(&self, x: f64) -> f64;
     /// Must be continuous and satisfy `antiderivative(0) == 0`.
     fn antiderivative(&self, x: f64) -> f64;
+    /// Optional exact identity-region threshold `L >= 0.0`.
+    ///
+    /// When `L > 0.0`, the shaper guarantees `value(x) == x` and
+    /// `antiderivative(x) == 0.5 * x * x` for all `|x| <= L`.
+    #[inline(always)]
+    fn linear_limit(&self) -> f64 {
+        0.0
+    }
 }
 
 /// First-order ADAA between previous and current arguments, given both antiderivatives.
@@ -66,6 +74,29 @@ pub fn adaa_step(
     } else {
         (current_antiderivative - previous_antiderivative) / delta
     }
+}
+
+/// Outlined fallback for an individual linear-region base frame inside a
+/// clipping chunk, keeping the hot clipping loop free of extra register
+/// pressure while preserving bit-exact parity with `process_sample`.
+#[cold]
+#[inline(never)]
+fn shape_linear_frame_8_cold(
+    driven: &[f64; OVERSAMPLE_8X_FACTOR],
+    dst: &mut [f32],
+    prev: &mut f64,
+    prev_ad: &mut f64,
+) {
+    let p0 = *prev;
+    let prev_d = [
+        p0, driven[0], driven[1], driven[2], driven[3], driven[4], driven[5], driven[6],
+    ];
+    for p in 0..OVERSAMPLE_8X_FACTOR {
+        dst[p] = flush_quiet((driven[p] + prev_d[p]) * 0.5) as f32;
+    }
+    let last = driven[OVERSAMPLE_8X_FACTOR - 1];
+    *prev = last;
+    *prev_ad = 0.5 * last * last;
 }
 
 /// Shared 96-tap 8x Kaiser-sinc kernel normalized to unity DC gain per polyphase
@@ -261,15 +292,49 @@ impl Oversampler8x {
         let mut shaped_buf = [0.0_f32; SHAPED_HIST + OVERSAMPLE_8X_FACTOR];
         shaped_buf[..SHAPED_HIST].copy_from_slice(&self.shaped_hist);
         let scale = OVERSAMPLE_8X_FACTOR as f64 * drive;
+        let linear_limit = shaper.linear_limit();
         let mut prev = self.previous;
         let mut prev_ad = self.previous_antiderivative;
-        for (dst, &sample_up) in shaped_buf[SHAPED_HIST..].iter_mut().zip(&up) {
-            let driven = flush_quiet(f64::from(sample_up) * scale);
-            let ad = shaper.antiderivative(driven);
-            let out = flush_quiet(adaa_step(shaper, driven, ad, prev, prev_ad));
-            prev = driven;
-            prev_ad = ad;
-            *dst = out as f32;
+        let driven: [f64; OVERSAMPLE_8X_FACTOR] = [
+            flush_quiet(f64::from(up[0]) * scale),
+            flush_quiet(f64::from(up[1]) * scale),
+            flush_quiet(f64::from(up[2]) * scale),
+            flush_quiet(f64::from(up[3]) * scale),
+            flush_quiet(f64::from(up[4]) * scale),
+            flush_quiet(f64::from(up[5]) * scale),
+            flush_quiet(f64::from(up[6]) * scale),
+            flush_quiet(f64::from(up[7]) * scale),
+        ];
+        let frame_linear = linear_limit > 0.0
+            && prev
+                .abs()
+                .max(driven[0].abs())
+                .max(driven[1].abs())
+                .max(driven[2].abs())
+                .max(driven[3].abs())
+                .max(driven[4].abs())
+                .max(driven[5].abs())
+                .max(driven[6].abs())
+                .max(driven[7].abs())
+                <= linear_limit;
+        let dst = &mut shaped_buf[SHAPED_HIST..];
+        if frame_linear {
+            let prev_d = [
+                prev, driven[0], driven[1], driven[2], driven[3], driven[4], driven[5], driven[6],
+            ];
+            for p in 0..OVERSAMPLE_8X_FACTOR {
+                dst[p] = flush_quiet((driven[p] + prev_d[p]) * 0.5) as f32;
+            }
+            prev = driven[OVERSAMPLE_8X_FACTOR - 1];
+            prev_ad = 0.5 * prev * prev;
+        } else {
+            for (slot, &d) in dst.iter_mut().zip(&driven) {
+                let ad = shaper.antiderivative(d);
+                let out = flush_quiet(adaa_step(shaper, d, ad, prev, prev_ad));
+                prev = d;
+                prev_ad = ad;
+                *slot = out as f32;
+            }
         }
         self.previous = prev;
         self.previous_antiderivative = prev_ad;
@@ -488,81 +553,145 @@ impl Oversampler8x {
             i += 1;
         }
 
-        // 2b. Decoupled 8-wide ADAA shaping: compute `driven` and `antiderivative`
+        // 2b. Decoupled 8-wide ADAA shaping: if the entire chunk stays inside
+        //     the shaper's exact linear region `|x| <= linear_limit`, evaluate
+        //     the exact ADAA identity `(d + prev) * 0.5` without divisions or
+        //     antiderivative calls. Otherwise compute `driven` and `antiderivative`
         //     without loop-carried dependencies, then evaluate the 8 finite
         //     differences in a straight-line vectorizable pass when all deltas
         //     exceed `ADAA_EPSILON` (exact bit-identical fallback otherwise).
+        let linear_limit = shaper.linear_limit();
         let mut prev = self.previous;
         let mut prev_ad = self.previous_antiderivative;
-        for (i, up) in up_buf[..n].iter().enumerate() {
-            let driven: [f64; OVERSAMPLE_8X_FACTOR] = [
-                flush_quiet(f64::from(up[0]) * scale),
-                flush_quiet(f64::from(up[1]) * scale),
-                flush_quiet(f64::from(up[2]) * scale),
-                flush_quiet(f64::from(up[3]) * scale),
-                flush_quiet(f64::from(up[4]) * scale),
-                flush_quiet(f64::from(up[5]) * scale),
-                flush_quiet(f64::from(up[6]) * scale),
-                flush_quiet(f64::from(up[7]) * scale),
-            ];
-            let ad: [f64; OVERSAMPLE_8X_FACTOR] = [
-                shaper.antiderivative(driven[0]),
-                shaper.antiderivative(driven[1]),
-                shaper.antiderivative(driven[2]),
-                shaper.antiderivative(driven[3]),
-                shaper.antiderivative(driven[4]),
-                shaper.antiderivative(driven[5]),
-                shaper.antiderivative(driven[6]),
-                shaper.antiderivative(driven[7]),
-            ];
-            let deltas = [
-                driven[0] - prev,
-                driven[1] - driven[0],
-                driven[2] - driven[1],
-                driven[3] - driven[2],
-                driven[4] - driven[3],
-                driven[5] - driven[4],
-                driven[6] - driven[5],
-                driven[7] - driven[6],
-            ];
-            let dst = &mut shaped_buf[SHAPED_HIST + i * OVERSAMPLE_8X_FACTOR
-                ..SHAPED_HIST + (i + 1) * OVERSAMPLE_8X_FACTOR];
-            if deltas[0].abs() >= ADAA_EPSILON
-                && deltas[1].abs() >= ADAA_EPSILON
-                && deltas[2].abs() >= ADAA_EPSILON
-                && deltas[3].abs() >= ADAA_EPSILON
-                && deltas[4].abs() >= ADAA_EPSILON
-                && deltas[5].abs() >= ADAA_EPSILON
-                && deltas[6].abs() >= ADAA_EPSILON
-                && deltas[7].abs() >= ADAA_EPSILON
-            {
-                let diffs = [
-                    ad[0] - prev_ad,
-                    ad[1] - ad[0],
-                    ad[2] - ad[1],
-                    ad[3] - ad[2],
-                    ad[4] - ad[3],
-                    ad[5] - ad[4],
-                    ad[6] - ad[5],
-                    ad[7] - ad[6],
-                ];
-                for p in 0..OVERSAMPLE_8X_FACTOR {
-                    dst[p] = flush_quiet(diffs[p] / deltas[p]) as f32;
-                }
-            } else {
-                let prev_d = [
-                    prev, driven[0], driven[1], driven[2], driven[3], driven[4], driven[5],
-                    driven[6],
-                ];
-                let prev_a = [prev_ad, ad[0], ad[1], ad[2], ad[3], ad[4], ad[5], ad[6]];
-                for p in 0..OVERSAMPLE_8X_FACTOR {
-                    let out =
-                        flush_quiet(adaa_step(shaper, driven[p], ad[p], prev_d[p], prev_a[p]));
-                    dst[p] = out as f32;
-                }
+        let all_linear = if linear_limit > 0.0 && prev.abs() <= linear_limit {
+            let mut max_up = 0.0_f32;
+            for up in &up_buf[..n] {
+                let m0 = up[0]
+                    .abs()
+                    .max(up[1].abs())
+                    .max(up[2].abs())
+                    .max(up[3].abs());
+                let m1 = up[4]
+                    .abs()
+                    .max(up[5].abs())
+                    .max(up[6].abs())
+                    .max(up[7].abs());
+                max_up = max_up.max(m0.max(m1));
             }
-            prev = driven[OVERSAMPLE_8X_FACTOR - 1];
-            prev_ad = ad[OVERSAMPLE_8X_FACTOR - 1];
+            f64::from(max_up) * scale <= linear_limit
+        } else {
+            false
+        };
+        if all_linear {
+            for (i, up) in up_buf[..n].iter().enumerate() {
+                let d0 = flush_quiet(f64::from(up[0]) * scale);
+                let d1 = flush_quiet(f64::from(up[1]) * scale);
+                let d2 = flush_quiet(f64::from(up[2]) * scale);
+                let d3 = flush_quiet(f64::from(up[3]) * scale);
+                let d4 = flush_quiet(f64::from(up[4]) * scale);
+                let d5 = flush_quiet(f64::from(up[5]) * scale);
+                let d6 = flush_quiet(f64::from(up[6]) * scale);
+                let d7 = flush_quiet(f64::from(up[7]) * scale);
+                let dst = &mut shaped_buf[SHAPED_HIST + i * OVERSAMPLE_8X_FACTOR
+                    ..SHAPED_HIST + (i + 1) * OVERSAMPLE_8X_FACTOR];
+                dst[0] = flush_quiet((d0 + prev) * 0.5) as f32;
+                dst[1] = flush_quiet((d1 + d0) * 0.5) as f32;
+                dst[2] = flush_quiet((d2 + d1) * 0.5) as f32;
+                dst[3] = flush_quiet((d3 + d2) * 0.5) as f32;
+                dst[4] = flush_quiet((d4 + d3) * 0.5) as f32;
+                dst[5] = flush_quiet((d5 + d4) * 0.5) as f32;
+                dst[6] = flush_quiet((d6 + d5) * 0.5) as f32;
+                dst[7] = flush_quiet((d7 + d6) * 0.5) as f32;
+                prev = d7;
+            }
+            prev_ad = 0.5 * prev * prev;
+        } else {
+            for (i, up) in up_buf[..n].iter().enumerate() {
+                let driven: [f64; OVERSAMPLE_8X_FACTOR] = [
+                    flush_quiet(f64::from(up[0]) * scale),
+                    flush_quiet(f64::from(up[1]) * scale),
+                    flush_quiet(f64::from(up[2]) * scale),
+                    flush_quiet(f64::from(up[3]) * scale),
+                    flush_quiet(f64::from(up[4]) * scale),
+                    flush_quiet(f64::from(up[5]) * scale),
+                    flush_quiet(f64::from(up[6]) * scale),
+                    flush_quiet(f64::from(up[7]) * scale),
+                ];
+                let dst = &mut shaped_buf[SHAPED_HIST + i * OVERSAMPLE_8X_FACTOR
+                    ..SHAPED_HIST + (i + 1) * OVERSAMPLE_8X_FACTOR];
+                if linear_limit > 0.0
+                    && prev
+                        .abs()
+                        .max(driven[0].abs())
+                        .max(driven[1].abs())
+                        .max(driven[2].abs())
+                        .max(driven[3].abs())
+                        .max(driven[4].abs())
+                        .max(driven[5].abs())
+                        .max(driven[6].abs())
+                        .max(driven[7].abs())
+                        <= linear_limit
+                {
+                    shape_linear_frame_8_cold(&driven, dst, &mut prev, &mut prev_ad);
+                    continue;
+                }
+                let ad: [f64; OVERSAMPLE_8X_FACTOR] = [
+                    shaper.antiderivative(driven[0]),
+                    shaper.antiderivative(driven[1]),
+                    shaper.antiderivative(driven[2]),
+                    shaper.antiderivative(driven[3]),
+                    shaper.antiderivative(driven[4]),
+                    shaper.antiderivative(driven[5]),
+                    shaper.antiderivative(driven[6]),
+                    shaper.antiderivative(driven[7]),
+                ];
+                let deltas = [
+                    driven[0] - prev,
+                    driven[1] - driven[0],
+                    driven[2] - driven[1],
+                    driven[3] - driven[2],
+                    driven[4] - driven[3],
+                    driven[5] - driven[4],
+                    driven[6] - driven[5],
+                    driven[7] - driven[6],
+                ];
+                if deltas[0].abs() >= ADAA_EPSILON
+                    && deltas[1].abs() >= ADAA_EPSILON
+                    && deltas[2].abs() >= ADAA_EPSILON
+                    && deltas[3].abs() >= ADAA_EPSILON
+                    && deltas[4].abs() >= ADAA_EPSILON
+                    && deltas[5].abs() >= ADAA_EPSILON
+                    && deltas[6].abs() >= ADAA_EPSILON
+                    && deltas[7].abs() >= ADAA_EPSILON
+                {
+                    let diffs = [
+                        ad[0] - prev_ad,
+                        ad[1] - ad[0],
+                        ad[2] - ad[1],
+                        ad[3] - ad[2],
+                        ad[4] - ad[3],
+                        ad[5] - ad[4],
+                        ad[6] - ad[5],
+                        ad[7] - ad[6],
+                    ];
+                    for p in 0..OVERSAMPLE_8X_FACTOR {
+                        dst[p] = flush_quiet(diffs[p] / deltas[p]) as f32;
+                    }
+                } else {
+                    let prev_d = [
+                        prev, driven[0], driven[1], driven[2], driven[3], driven[4], driven[5],
+                        driven[6],
+                    ];
+                    let prev_a = [prev_ad, ad[0], ad[1], ad[2], ad[3], ad[4], ad[5], ad[6]];
+                    for p in 0..OVERSAMPLE_8X_FACTOR {
+                        let out =
+                            flush_quiet(adaa_step(shaper, driven[p], ad[p], prev_d[p], prev_a[p]));
+                        dst[p] = out as f32;
+                    }
+                }
+                prev = driven[OVERSAMPLE_8X_FACTOR - 1];
+                prev_ad = ad[OVERSAMPLE_8X_FACTOR - 1];
+            }
         }
         self.previous = prev;
         self.previous_antiderivative = prev_ad;
@@ -749,5 +878,69 @@ mod tests {
         assert!(stage.is_drained());
         assert!(stage.is_quiescent());
         assert_eq!(stage.process_sample(0.0, 30.0, kernel, &TanhShaper), 0.0);
+    }
+
+    #[test]
+    fn linear_limit_fast_path_matches_sample_path_and_general_adaa_across_partitions() {
+        struct HalfClip {
+            declare_linear: bool,
+        }
+        impl AdaaShaper for HalfClip {
+            fn tag(&self) -> u8 {
+                if self.declare_linear { 11 } else { 12 }
+            }
+            fn value(&self, x: f64) -> f64 {
+                x.clamp(-0.5, 0.5)
+            }
+            fn antiderivative(&self, x: f64) -> f64 {
+                let a = x.abs();
+                if a <= 0.5 {
+                    0.5 * x * x
+                } else {
+                    0.5 * a - 0.125
+                }
+            }
+            fn linear_limit(&self) -> f64 {
+                if self.declare_linear { 0.5 } else { 0.0 }
+            }
+        }
+
+        let kernel = KaiserOversample8xKernel::shared();
+        let input: [f32; 137] = std::array::from_fn(|i| 0.6 * ((i as f32) * 0.27).sin());
+        let with_limit = HalfClip {
+            declare_linear: true,
+        };
+        let without_limit = HalfClip {
+            declare_linear: false,
+        };
+
+        for drive in [0.4, 1.2, 12.0] {
+            let mut single = Oversampler8x::new();
+            let mut expected = [0.0_f32; 137];
+            for (dst, &src) in expected.iter_mut().zip(&input) {
+                *dst = single.process_sample(f64::from(src), drive, kernel, &with_limit) as f32;
+            }
+
+            let mut blocked = Oversampler8x::new();
+            let mut actual = input;
+            for (start, len) in [(0, 13), (13, 64), (77, 1), (78, 59)] {
+                blocked.process_block(&mut actual[start..start + len], drive, kernel, &with_limit);
+            }
+            assert_eq!(
+                actual, expected,
+                "partition parity failed for drive={drive}"
+            );
+            assert_eq!(blocked, single, "state parity failed for drive={drive}");
+
+            let mut reference = Oversampler8x::new();
+            let mut ref_buf = input;
+            reference.process_block(&mut ref_buf, drive, kernel, &without_limit);
+            for (idx, (&a, &b)) in actual.iter().zip(&ref_buf).enumerate() {
+                assert!(
+                    (a - b).abs() <= 1e-6,
+                    "drive={drive} idx={idx}: fast={a} ref={b}"
+                );
+            }
+        }
     }
 }
