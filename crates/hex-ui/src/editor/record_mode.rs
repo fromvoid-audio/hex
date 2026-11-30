@@ -377,11 +377,14 @@ impl EditorView {
                 .into();
             }
         } else if self.start_playback_on_record_enabled() {
-            if self.audio.is_some()
-                && !self.persistence.opening_project
-                && !self.persistence.close_prompt_open
-            {
-                self.toggle_play();
+            if !self.persistence.opening_project && !self.persistence.close_prompt_open {
+                if self.audio.is_some() {
+                    self.toggle_play();
+                } else if has_armed {
+                    self.record_mode.disarm_normal_record();
+                    self.error = Some("audio output is unavailable".into());
+                    return;
+                }
             }
             if self.record_mode.normal_record_enabled() {
                 self.status = if has_armed {
@@ -713,8 +716,7 @@ mod tests {
         );
         let editor = fixture.editor.clone();
         let midi_track = editor.update(cx, |view, _| {
-            let track = view.state.as_ref().unwrap().project.tracks()[0].id();
-            track
+            view.state.as_ref().unwrap().project.tracks()[0].id()
         });
         // Insert Operator instrument via Service so worker + audio graph stay canonical.
         editor.update(cx, |view, _| {
