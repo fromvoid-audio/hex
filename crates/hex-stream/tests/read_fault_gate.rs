@@ -1,4 +1,6 @@
 //! External test-only access to a real post-admission read failure.
+mod common;
+
 use hex_engine::{MediaPages, StreamSourceKey, StreamedSourceMetadata};
 use hex_media::{VerifiedWavReader, VerifiedWavReaderLimits, WavReaderLimits};
 use hex_project::{Command, Created, Editor, Project};
@@ -9,23 +11,13 @@ use hex_stream::{
 use std::{
     fs,
     path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 struct Wav(PathBuf);
 impl Wav {
     fn new() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "hex-stream-public-fault-{}-{stamp}-{}.wav",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let path = common::unique_path("hex-stream-public-fault", ".wav");
         let mut bytes = Vec::new();
         bytes.extend_from_slice(b"RIFF");
         bytes.extend_from_slice(&(36_u32 + 8192 * 8).to_le_bytes());

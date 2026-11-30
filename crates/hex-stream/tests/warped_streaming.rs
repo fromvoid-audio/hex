@@ -1,6 +1,8 @@
 //! End-to-end verified streaming tests for Beats, Complex, and ComplexPro warp modes:
 //! audio equivalence against resident `hex_warp::render_with_resampler` across loop
 //! wraps, checkpoint caching, backward/forward seeks, and >16.7M-frame clips.
+mod common;
+
 use hex_engine::{
     STREAM_PAGE_FRAMES, StreamSourceKey, StreamedSourceMetadata,
     audio_transform::StreamedGranularRoot,
@@ -28,12 +30,11 @@ use std::{
         atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 const RATE: u32 = 16_000;
 const SOURCE_FRAMES: usize = 4_096;
-static SEQ: AtomicU64 = AtomicU64::new(0);
 
 struct FixtureWav {
     path: PathBuf,
@@ -42,15 +43,7 @@ struct FixtureWav {
 
 impl FixtureWav {
     fn create(frames: usize) -> Self {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos();
-        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "hex-stream-warped-{}-{stamp}-{seq}.wav",
-            std::process::id()
-        ));
+        let path = common::unique_path("hex-stream-warped", ".wav");
         let mut pcm = Vec::with_capacity(frames);
         let data_bytes = frames * 4;
         let riff_size = 36 + data_bytes;
