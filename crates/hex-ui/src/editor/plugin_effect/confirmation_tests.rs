@@ -664,6 +664,7 @@ fn live_mode_settings_toggle_persists_and_controls_confirmation_modal(cx: &mut T
         view.settings.playback.preferences = hex_preferences::PlaybackPreferences {
             note_chase: false,
             live_mode: true,
+            ..Default::default()
         };
         cx.notify();
     });
