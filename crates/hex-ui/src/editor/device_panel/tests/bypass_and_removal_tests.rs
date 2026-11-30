@@ -406,14 +406,8 @@ fn typed_numeric_owner_finalization_saves_actor_state_and_undo_restores_it(
     .descriptor
     .id;
     let initial_value = parameter_value(&initial_state, track, device, numeric_parameter);
-    let path = std::env::temp_dir().join(format!(
-        "hex-device-owner-save-{}-{}.hex",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos(),
-    ));
+    let _temp_file = crate::test_temp::TestTempFile::new("hex-device-owner-save", "hex");
+    let path = _temp_file.path().to_path_buf();
     service
         .submit(Request::SaveNew(path.clone()))
         .expect("save initial fixture");

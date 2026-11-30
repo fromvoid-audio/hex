@@ -1674,10 +1674,7 @@ mod tests {
             harness.displayed_value(util_id, ParameterId::from_static(3)),
             ParameterValue::Float(1.75)
         );
-        let dir =
-            std::env::temp_dir().join(format!("hex-pkg-ui-save-draft-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_temp::TestTempDir::new("hex-pkg-ui-save-draft");
         let save_path = dir.join("draft.hexproj");
         hex_storage::save_new(&save_path, harness.editor.project()).unwrap();
         let reopened = hex_storage::load(&save_path).unwrap();
@@ -1685,7 +1682,6 @@ mod tests {
             reopened.device(util_id).unwrap().state(),
             harness.editor.project().device(util_id).unwrap().state()
         );
-        let _ = std::fs::remove_dir_all(&dir);
 
         // 5. Pending / refused worker application reverts pending display cleanly.
         let bal_token = harness.token_for(util_id, ParameterId::from_static(2));

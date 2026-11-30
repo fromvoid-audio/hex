@@ -291,14 +291,8 @@ fn device_preset_rendered_save_cancel_and_stale_dialog_preserve_project(cx: &mut
 fn device_preset_rendered_save_and_worker_load_one_history_step(cx: &mut TestAppContext) {
     let (service, state, track, device, parameter, original_bool) = actor_utility_fixture();
     let original = state.project.clone();
-    let directory = std::env::temp_dir().join(format!(
-        "hex-preset-ui-{}-{}",
-        std::process::id(),
-        device.value()
-    ));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = crate::test_temp::TestTempDir::new("hex-preset-ui");
     let path = directory.join("user.hex-device-preset.json");
-    let _ = std::fs::remove_file(&path);
     let (handle, editor) = actor_editor_window(cx, service, state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
@@ -355,7 +349,7 @@ fn device_preset_rendered_save_and_worker_load_one_history_step(cx: &mut TestApp
             original_bool
         )
     });
-    std::fs::remove_dir_all(directory).unwrap();
+    // TestTempDir cleans up `directory` on drop.
 }
 
 #[gpui::test]
@@ -413,11 +407,8 @@ fn device_preset_operator_header_saves_complete_native_state(cx: &mut TestAppCon
     assert!(replaced.error.is_none());
     let original_revision = replaced.state.revision;
     let original = replaced.state.project.clone();
-    let directory =
-        std::env::temp_dir().join(format!("hex-operator-preset-ui-{}", std::process::id()));
-    std::fs::create_dir_all(&directory).unwrap();
+    let directory = crate::test_temp::TestTempDir::new("hex-operator-preset-ui");
     let path = directory.join("operator.hex-device-preset.json");
-    let _ = std::fs::remove_file(&path);
     let (handle, editor) = actor_editor_window(cx, service, replaced.state, track);
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
@@ -554,7 +545,7 @@ fn device_preset_operator_header_saves_complete_native_state(cx: &mut TestAppCon
         assert!(view.error.is_none(), "{:?}", view.error);
         assert_eq!(view.state.as_ref().unwrap().project, original);
     });
-    std::fs::remove_dir_all(directory).unwrap();
+    // TestTempDir cleans up `directory` on drop.
 }
 
 #[gpui::test]

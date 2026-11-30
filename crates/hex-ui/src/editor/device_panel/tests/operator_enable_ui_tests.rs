@@ -22,14 +22,8 @@ fn operator_enable_badges_commit_canonical_history_and_reopen(cx: &mut TestAppCo
             .output_gain_millidb(),
         -12_345
     );
-    let path = std::env::temp_dir().join(format!(
-        "hex-enable-{}-{}.hex",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let _temp_file = crate::test_temp::TestTempFile::new("hex-enable", "hex");
+    let path = _temp_file.path().to_path_buf();
     service.submit(Request::SaveNew(path.clone())).unwrap();
     let saved = receive_service_event(&service);
     assert!(saved.error.is_none());

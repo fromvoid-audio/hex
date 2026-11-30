@@ -1965,14 +1965,8 @@ fn operator_envelope_graph_keyboard_edit_is_canonical_undoable_and_persistent(
     };
     let stage_x =
         |seconds: f32| ((f64::from(seconds) / 0.001).ln() / (60.0_f64 / 0.001).ln()) as f32 / 3.0;
-    let path = std::env::temp_dir().join(format!(
-        "hex-operator-envelope-{}-{}.hex",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos(),
-    ));
+    let _temp_file = crate::test_temp::TestTempFile::new("hex-operator-envelope", "hex");
+    let path = _temp_file.path().to_path_buf();
     service
         .submit(Request::SaveNew(path.clone()))
         .expect("save initial Operator fixture");

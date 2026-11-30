@@ -35,8 +35,8 @@ fn selector(text: String) -> &'static str {
 fn lfo_pitch_assignment_clicks_commit_history_and_project_reopen(cx: &mut TestAppContext) {
     cx.update(hex_widgets::bind_numeric_control_keys);
     let (service, _, track, device) = operator_fixture();
-    let path = std::env::temp_dir().join(format!("hex-lfo-mapping-{}.hex", std::process::id()));
-    let _ = std::fs::remove_file(&path);
+    let _temp_file = crate::test_temp::TestTempFile::new("hex-lfo-mapping", "hex");
+    let path = _temp_file.path().to_path_buf();
     service.submit(Request::SaveNew(path.clone())).unwrap();
     let saved = receive_service_event(&service);
     assert!(saved.error.is_none());

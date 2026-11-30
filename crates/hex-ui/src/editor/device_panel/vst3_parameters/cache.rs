@@ -287,33 +287,23 @@ fn validate_row(
 #[cfg(all(test, feature = "ui-unit-tier"))]
 mod tests {
     use super::*;
-    use std::{
-        fs,
-        sync::atomic::{AtomicU64, Ordering},
-    };
+    use std::fs;
 
-    static NEXT_DIR: AtomicU64 = AtomicU64::new(0);
-
-    struct TestDir(PathBuf);
+    struct TestDir {
+        _guard: crate::test_temp::TestTempDir,
+        canonical: PathBuf,
+    }
     impl TestDir {
         fn new() -> Self {
-            let serial = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
-            let path = fs::canonicalize(std::env::temp_dir())
-                .unwrap()
-                .join(format!(
-                    "hex-vst3-parameter-cache-{}-{serial}",
-                    std::process::id()
-                ));
-            fs::create_dir(&path).unwrap();
-            Self(path)
+            let guard = crate::test_temp::TestTempDir::new("hex-vst3-parameter-cache");
+            let canonical = fs::canonicalize(guard.path()).unwrap();
+            Self {
+                _guard: guard,
+                canonical,
+            }
         }
         fn file(&self) -> PathBuf {
-            self.0.join("parameters.json")
-        }
-    }
-    impl Drop for TestDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            self.canonical.join("parameters.json")
         }
     }
 

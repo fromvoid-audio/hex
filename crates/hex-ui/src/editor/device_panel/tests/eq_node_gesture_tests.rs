@@ -317,14 +317,8 @@ fn eq_option_bell_drag_changes_only_q_and_has_one_canonical_undo_redo(cx: &mut T
     pump_until(&editor, cx, |view| {
         settled(view) && read(view, device) == after
     });
-    let path = std::env::temp_dir().join(format!(
-        "hex-eq-option-q-{}-{}.hex",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
+    let _temp_file = crate::test_temp::TestTempFile::new("hex-eq-option-q", "hex");
+    let path = _temp_file.path().to_path_buf();
     editor.update(cx, |view, _| {
         assert!(view.enqueue(Request::SaveNew(path.clone())))
     });

@@ -66,20 +66,15 @@ fn focused(visual: &mut VisualTestContext) -> FocusHandle {
 /// Own every path reachable by this focus fixture, including its derived cache.
 /// The unrelated cache entry models a different machine library without accessing any real machine library.
 pub(super) struct OperatorTabBrowser {
+    _guard: crate::test_temp::TestTempDir,
     pub(super) root: std::path::PathBuf,
     expected_samples: Vec<std::path::PathBuf>,
 }
 
 impl OperatorTabBrowser {
     pub(super) fn new(saved_places: bool) -> Self {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let root = std::env::temp_dir().join(format!(
-            "hex-operator-tab-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed),
-        ));
-        std::fs::create_dir(&root).unwrap();
+        let guard = crate::test_temp::TestTempDir::new("hex-operator-tab");
+        let root = guard.path().to_path_buf();
         let samples = root.join("samples");
         let unrelated = root.join("unrelated-library");
         std::fs::create_dir(&samples).unwrap();
@@ -111,6 +106,7 @@ impl OperatorTabBrowser {
             .save(&root.join("browser.samples-v1.db"))
             .unwrap();
         Self {
+            _guard: guard,
             root,
             expected_samples,
         }
@@ -202,12 +198,6 @@ impl OperatorTabBrowser {
             actual, expected,
             "only controlled media can enter browser preview"
         );
-    }
-}
-
-impl Drop for OperatorTabBrowser {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.root);
     }
 }
 

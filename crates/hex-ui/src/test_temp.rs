@@ -69,6 +69,12 @@ impl TestTempDir {
     }
 }
 
+impl AsRef<Path> for TestTempDir {
+    fn as_ref(&self) -> &Path {
+        &self.0
+    }
+}
+
 impl Drop for TestTempDir {
     fn drop(&mut self) {
         #[cfg(unix)]
@@ -90,6 +96,12 @@ impl TestTempFile {
     }
 
     pub(crate) fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl AsRef<Path> for TestTempFile {
+    fn as_ref(&self) -> &Path {
         &self.0
     }
 }

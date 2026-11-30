@@ -506,11 +506,8 @@ fn compressor_mix_track_and_return_real_gesture_cancel_history_and_save_open(
         });
     }
     let expected = editor.read_with(cx, |view, _| view.state.as_ref().unwrap().project.clone());
-    let path = std::env::temp_dir().join(format!(
-        "hex-compressor-mix-{}-{}.hex",
-        std::process::id(),
-        track_device.value()
-    ));
+    let _temp_file = crate::test_temp::TestTempFile::new("hex-compressor-mix", "hex");
+    let path = _temp_file.path().to_path_buf();
     assert!(!path.exists(), "disposable create-new fixture");
     editor.update(cx, |view, _| {
         assert!(view.enqueue(Request::SaveNew(path.clone())))
@@ -650,11 +647,8 @@ fn compressor_mode_menu_track_return_cancel_commit_preview_history_and_reopen(
         });
     }
     let expected = editor.read_with(cx, |view, _| view.state.as_ref().unwrap().project.clone());
-    let path = std::env::temp_dir().join(format!(
-        "hex-compressor-mode-{}-{}.hex",
-        std::process::id(),
-        device.value()
-    ));
+    let _temp_file = crate::test_temp::TestTempFile::new("hex-compressor-mode", "hex");
+    let path = _temp_file.path().to_path_buf();
     assert!(!path.exists());
     editor.update(cx, |view, _| {
         assert!(view.enqueue(Request::SaveNew(path.clone())))
