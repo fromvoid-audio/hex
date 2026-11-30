@@ -718,3 +718,87 @@ fn csr_heap_topological_plan_matches_smallest_index_reference_across_branching_a
         assert_eq!(actual.delay_frames, ref_nodes[to].2 - ref_nodes[from].3);
     }
 }
+
+#[test]
+fn delay_pair_chunked_paths_match_fifo_oracle_across_turns_special_floats_and_rollback() {
+    let limits = CompensationLimits::default();
+    let special_inputs: Vec<Frame> = (0..180)
+        .map(|i| match i % 11 {
+            0 => [0.0, 0.0],
+            1 => [-0.0, 0.0],
+            2 => [0.0, -0.0],
+            3 => [f32::from_bits(1), 0.0],
+            4 => [f32::NAN, 0.25],
+            _ => [(i as f32) * 0.01, -(i as f32) * 0.02],
+        })
+        .collect();
+    let partitions = [1, 5, 13, 17, 34, 72, 23, 15];
+
+    for delay_frames in [0_u32, 1, 7, 17, 72] {
+        let mut in_place = DelayPair::new(delay_frames, limits).unwrap();
+        let mut out_of_place = DelayPair::new(delay_frames, limits).unwrap();
+        let mut fifo = vec![[0.0_f32; 2]; delay_frames as usize];
+
+        let mut offset = 0_usize;
+        let mut part_idx = 0_usize;
+        while offset < special_inputs.len() {
+            let chunk_len =
+                partitions[part_idx % partitions.len()].min(special_inputs.len() - offset);
+            part_idx += 1;
+            let src = &special_inputs[offset..offset + chunk_len];
+
+            // Exercise a rolled-back speculative chunk before committing the real one.
+            let mut rolled_ip = vec![[9.0_f32, -9.0]; chunk_len];
+            in_place.begin_transaction().unwrap();
+            in_place.process_in_place(&mut rolled_ip).unwrap();
+            in_place.rollback_transaction().unwrap();
+
+            let mut rolled_oop = vec![[0.0_f32; 2]; chunk_len];
+            out_of_place.begin_transaction().unwrap();
+            out_of_place
+                .process(&vec![[9.0_f32, -9.0]; chunk_len], &mut rolled_oop)
+                .unwrap();
+            out_of_place.rollback_transaction().unwrap();
+
+            // Commit the real chunk and compare bit-for-bit against the FIFO oracle.
+            let mut got_ip = src.to_vec();
+            in_place.begin_transaction().unwrap();
+            in_place.process_in_place(&mut got_ip).unwrap();
+            in_place.commit_transaction().unwrap();
+
+            let mut got_oop = vec![[0.0_f32; 2]; chunk_len];
+            out_of_place.begin_transaction().unwrap();
+            out_of_place.process(src, &mut got_oop).unwrap();
+            out_of_place.commit_transaction().unwrap();
+
+            let mut expected = Vec::with_capacity(chunk_len);
+            for &frame in src {
+                if delay_frames == 0 {
+                    expected.push(frame);
+                } else {
+                    expected.push(fifo.remove(0));
+                    fifo.push(frame);
+                }
+            }
+            for i in 0..chunk_len {
+                assert_eq!(
+                    got_ip[i].map(f32::to_bits),
+                    expected[i].map(f32::to_bits),
+                    "in_place mismatch delay={delay_frames} frame={}",
+                    offset + i
+                );
+                assert_eq!(
+                    got_oop[i].map(f32::to_bits),
+                    expected[i].map(f32::to_bits),
+                    "out_of_place mismatch delay={delay_frames} frame={}",
+                    offset + i
+                );
+            }
+            let expected_silent = fifo.iter().all(|&f| f == [0.0, 0.0]);
+            assert_eq!(in_place.history_is_silent(), expected_silent);
+            assert_eq!(out_of_place.history_is_silent(), expected_silent);
+
+            offset += chunk_len;
+        }
+    }
+}
