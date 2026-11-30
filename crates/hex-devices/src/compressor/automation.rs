@@ -222,6 +222,11 @@ impl CompressorRuntime {
                 self.sample_rate,
             );
         }
+        if self.settings.envelope == EnvelopeMode::Linear
+            && settings.envelope == EnvelopeMode::Logarithmic
+        {
+            self.log_envelope_db = linear_amplitude_to_clamped_db(self.envelope);
+        }
         self.settings = settings;
     }
 
@@ -289,6 +294,11 @@ impl CompressorRuntime {
                     self.sample_rate,
                 ),
                 _ => {}
+            }
+            if self.settings.envelope == EnvelopeMode::Linear
+                && settings.envelope == EnvelopeMode::Logarithmic
+            {
+                self.log_envelope_db = linear_amplitude_to_clamped_db(self.envelope);
             }
             self.settings = settings;
         }
