@@ -1,0 +1,364 @@
+//! `WavetableDefinition`, preparation, and inline fixed-storage runtime factory.
+
+use super::runtime::WavetableInstrumentRuntime;
+use super::state::{
+    ATTACK, DEFAULT_MAX_EVENTS_PER_BLOCK, DESCRIPTORS, GAIN, INTERPOLATION, MAX_WAVETABLE_EVENTS,
+    MAX_WAVETABLE_VOICES, RELEASE, TABLE_POSITION, VOICE_LIMIT, WAVETABLE_STATE_VERSION,
+    WAVETABLE_TYPE_ID, WavetableState, interp_from_u8, interp_to_u8, map_wavetable_error,
+};
+use crate::wavetable::{
+    MAX_SAMPLE_RATE, MIN_SAMPLE_RATE, PreparedWavetableSource, WavetableInterpolation,
+    WavetableLimits, step_from_frequency,
+};
+use hex_lattice::{
+    DevicePreparationContext, DeviceResourceView, DeviceResources, MutableInstrumentRuntime,
+    NativeInstrumentDefinition, NativeInstrumentRuntimeLimits, PreparedAnalyticNote,
+    PreparedMutableInstrumentRuntime, PreparedNativeInstrument, StereoFrame,
+};
+use hex_lattice_contract::{
+    DeviceContractError, DeviceTypeId, MAX_DEVICE_ASSET_REFERENCES, NativeDeviceMetadata,
+    NativeDeviceState, ParameterDescriptor, ParameterId, ParameterValue,
+};
+use std::any::Any;
+
+pub static WAVETABLE_DEFINITION: WavetableDefinition = WavetableDefinition;
+
+pub struct WavetableDefinition;
+
+impl NativeDeviceMetadata for WavetableDefinition {
+    fn type_id(&self) -> DeviceTypeId {
+        WAVETABLE_TYPE_ID
+    }
+
+    fn display_name(&self) -> Option<&'static str> {
+        Some("wavetable")
+    }
+
+    fn state_version(&self) -> u32 {
+        WAVETABLE_STATE_VERSION
+    }
+
+    fn descriptors(&self) -> &'static [ParameterDescriptor] {
+        &DESCRIPTORS
+    }
+    fn static_descriptors_for_state(
+        &self,
+        _: &hex_lattice_contract::NativeDeviceState,
+    ) -> Result<
+        Option<&'static [hex_lattice_contract::ParameterDescriptor]>,
+        hex_lattice_contract::DeviceContractError,
+    > {
+        Ok(Some(self.descriptors()))
+    }
+
+    fn ports(&self) -> &'static [hex_lattice_contract::DevicePortDescriptor] {
+        hex_lattice_contract::STEREO_INSTRUMENT_PORTS
+    }
+
+    fn default_state(&self) -> Result<NativeDeviceState, DeviceContractError> {
+        WavetableState::empty().to_native()
+    }
+
+    fn migrate_state(
+        &self,
+        state: &NativeDeviceState,
+    ) -> Result<NativeDeviceState, DeviceContractError> {
+        WavetableState::from_native(state)?;
+        Ok(state.clone())
+    }
+
+    fn read_parameter(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+    ) -> Result<ParameterValue, DeviceContractError> {
+        let authored = WavetableState::from_native(state)?;
+        match parameter {
+            TABLE_POSITION => Ok(ParameterValue::Float(authored.table_position)),
+            GAIN => Ok(ParameterValue::Float(authored.gain)),
+            ATTACK => Ok(ParameterValue::Float(authored.attack_seconds)),
+            RELEASE => Ok(ParameterValue::Float(authored.release_seconds)),
+            INTERPOLATION => Ok(ParameterValue::Choice(u32::from(interp_to_u8(
+                authored.interpolation,
+            )))),
+            VOICE_LIMIT => Ok(ParameterValue::Float(f32::from(authored.voice_limit))),
+            _ => Err(DeviceContractError::UnknownParameter),
+        }
+    }
+
+    fn patch_parameter(
+        &self,
+        state: &NativeDeviceState,
+        parameter: ParameterId,
+        value: ParameterValue,
+    ) -> Result<NativeDeviceState, DeviceContractError> {
+        let index = match parameter {
+            TABLE_POSITION => 0,
+            GAIN => 1,
+            ATTACK => 2,
+            RELEASE => 3,
+            INTERPOLATION => 4,
+            VOICE_LIMIT => 5,
+            _ => return Err(DeviceContractError::UnknownParameter),
+        };
+        DESCRIPTORS[index].validate(value)?;
+        let mut authored = WavetableState::from_native(state)?;
+        match (parameter, value) {
+            (TABLE_POSITION, ParameterValue::Float(v)) => authored.table_position = v,
+            (GAIN, ParameterValue::Float(v)) => authored.gain = v,
+            (ATTACK, ParameterValue::Float(v)) => authored.attack_seconds = v,
+            (RELEASE, ParameterValue::Float(v)) => authored.release_seconds = v,
+            (INTERPOLATION, ParameterValue::Choice(raw)) => {
+                let raw_u8 =
+                    u8::try_from(raw).map_err(|_| DeviceContractError::InvalidParameterValue)?;
+                authored.interpolation = interp_from_u8(raw_u8)?;
+            }
+            (VOICE_LIMIT, ParameterValue::Float(v)) => {
+                let rounded = v.round();
+                if !rounded.is_finite() || rounded < 1.0 || rounded > MAX_WAVETABLE_VOICES as f32 {
+                    return Err(DeviceContractError::InvalidParameterValue);
+                }
+                authored.voice_limit = rounded as u8;
+            }
+            _ => return Err(DeviceContractError::InvalidParameterValue),
+        }
+        authored
+            .validate()
+            .map_err(|_| DeviceContractError::InvalidParameterValue)?;
+        authored.to_native()?.with_host_metadata_from(state)
+    }
+}
+
+impl NativeInstrumentDefinition for WavetableDefinition {
+    fn resource_factory_inline_bound(&self) -> Option<usize> {
+        Some(std::mem::size_of::<PreparedWavetableInstrumentRuntime>())
+    }
+
+    fn supports_asset_resources(&self) -> bool {
+        true
+    }
+
+    fn prepare_instrument(
+        &self,
+        state: &NativeDeviceState,
+        context: &DevicePreparationContext<'_>,
+    ) -> Result<Box<dyn PreparedNativeInstrument>, DeviceContractError> {
+        prepare_wavetable(state, context, DEFAULT_MAX_EVENTS_PER_BLOCK)
+    }
+
+    fn prepare_instrument_with_runtime_limits(
+        &self,
+        state: &NativeDeviceState,
+        context: &DevicePreparationContext<'_>,
+        limits: NativeInstrumentRuntimeLimits,
+    ) -> Result<Box<dyn PreparedNativeInstrument>, DeviceContractError> {
+        prepare_wavetable(state, context, limits.max_events_per_block)
+    }
+}
+
+fn prepare_wavetable(
+    state: &NativeDeviceState,
+    context: &DevicePreparationContext<'_>,
+    max_events: usize,
+) -> Result<Box<dyn PreparedNativeInstrument>, DeviceContractError> {
+    if !(1..=MAX_WAVETABLE_EVENTS).contains(&max_events)
+        || !(MIN_SAMPLE_RATE..=MAX_SAMPLE_RATE).contains(&context.sample_rate)
+    {
+        return Err(DeviceContractError::InvalidParameterValue);
+    }
+    let authored = WavetableState::from_native(state)?;
+    let Some(slot) = authored.slot else {
+        if !context.resources.is_empty() {
+            return Err(DeviceContractError::AssetResourcesUnavailable);
+        }
+        return Ok(Box::new(EmptyWavetable));
+    };
+    let expected_ref = state
+        .asset_references()
+        .first()
+        .ok_or(DeviceContractError::MalformedState)?;
+    let view = context
+        .resources
+        .slot(slot)
+        .ok_or(DeviceContractError::AssetResourcesUnavailable)?;
+    if view.identity.asset != expected_ref.asset {
+        return Err(DeviceContractError::AssetResourcesUnavailable);
+    }
+    let source = PreparedWavetableSource::prepare_on_control(
+        view,
+        usize::from(authored.frame_size),
+        WavetableLimits::DEFAULT,
+    )
+    .map_err(map_wavetable_error)?;
+
+    let mut phase_steps = [None; 128];
+    let freqs = context.tuning.frequencies();
+    for (pitch, entry) in phase_steps.iter_mut().enumerate() {
+        if let Ok(step) = step_from_frequency(freqs[pitch], context.sample_rate) {
+            *entry = Some(step);
+        }
+    }
+
+    let attack_frames =
+        (f64::from(authored.attack_seconds) * f64::from(context.sample_rate)).round() as u64;
+    let release_frames =
+        (f64::from(authored.release_seconds) * f64::from(context.sample_rate)).round() as u64;
+    let steal_fade_frames = ((u64::from(context.sample_rate) + 500) / 1000).max(1);
+    let max_tail_frames = release_frames.max(steal_fade_frames);
+
+    let factory = PreparedWavetableInstrumentRuntime {
+        source,
+        output_sample_rate: context.sample_rate,
+        table_position: f64::from(authored.table_position),
+        master_gain: f64::from(authored.gain),
+        attack_frames,
+        release_frames,
+        steal_fade_frames,
+        max_tail_frames,
+        interpolation: authored.interpolation,
+        voice_limit: usize::from(authored.voice_limit),
+        max_events,
+        phase_steps,
+    };
+    Ok(Box::new(PreparedWavetableInstrument(factory)))
+}
+
+struct EmptyWavetable;
+
+impl PreparedNativeInstrument for EmptyWavetable {
+    fn algorithmic_latency_frames(&self) -> Option<u32> {
+        Some(0)
+    }
+
+    fn prepare_note(
+        &self,
+        pitch: u8,
+        velocity: u8,
+    ) -> Result<PreparedAnalyticNote, DeviceContractError> {
+        if pitch > 127 || velocity > 127 {
+            return Err(DeviceContractError::InvalidParameterValue);
+        }
+        Ok(PreparedAnalyticNote::new(
+            [0; hex_lattice::ANALYTIC_NOTE_PAYLOAD_WORDS],
+            0,
+            silence,
+        ))
+    }
+}
+
+fn silence(
+    _: &[u64; hex_lattice::ANALYTIC_NOTE_PAYLOAD_WORDS],
+    _: u64,
+    _: u64,
+    _: u64,
+    _: &dyn DeviceResources,
+) -> StereoFrame {
+    [0.0; 2]
+}
+
+struct PreparedWavetableInstrument(PreparedWavetableInstrumentRuntime);
+
+impl PreparedNativeInstrument for PreparedWavetableInstrument {
+    fn algorithmic_latency_frames(&self) -> Option<u32> {
+        Some(0)
+    }
+
+    fn validate_event_note(&self, pitch: u8, velocity: u8) -> Result<(), DeviceContractError> {
+        if pitch > 127 || velocity > 127 {
+            return Err(DeviceContractError::InvalidParameterValue);
+        }
+        Ok(())
+    }
+
+    fn prepare_note(&self, _: u8, _: u8) -> Result<PreparedAnalyticNote, DeviceContractError> {
+        Err(DeviceContractError::UnsupportedProcessingClass)
+    }
+
+    fn prepare_mutable_runtime(
+        &self,
+    ) -> Result<Option<Box<dyn PreparedMutableInstrumentRuntime>>, DeviceContractError> {
+        Ok(Some(Box::new(self.0)))
+    }
+}
+
+/// 100% inline fixed-storage factory for `hex.instrument.wavetable`.
+/// Owns zero PCM buffers, zero `Arc`s, and zero heap children.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PreparedWavetableInstrumentRuntime {
+    pub(super) source: PreparedWavetableSource,
+    pub(super) output_sample_rate: u32,
+    pub(super) table_position: f64,
+    pub(super) master_gain: f64,
+    pub(super) attack_frames: u64,
+    pub(super) release_frames: u64,
+    pub(super) steal_fade_frames: u64,
+    pub(super) max_tail_frames: u64,
+    pub(super) interpolation: WavetableInterpolation,
+    pub(super) voice_limit: usize,
+    pub(super) max_events: usize,
+    pub(super) phase_steps: [Option<u64>; 128],
+}
+
+impl PreparedWavetableInstrumentRuntime {
+    #[inline]
+    pub(super) fn find_resource<'a>(
+        &self,
+        resources: &'a dyn DeviceResources,
+    ) -> Option<DeviceResourceView<'a>> {
+        let key = self.source.key();
+        let limit = resources.len().min(MAX_DEVICE_ASSET_REFERENCES);
+        (0..limit)
+            .filter_map(|i| resources.get(i))
+            .find(|view| key.matches(*view))
+    }
+}
+
+impl PreparedMutableInstrumentRuntime for PreparedWavetableInstrumentRuntime {
+    fn supports_active_occurrence_ids(&self) -> bool {
+        true
+    }
+
+    fn supports_occurrence_gain(&self) -> bool {
+        true
+    }
+
+    fn resource_factory_inline_bytes(&self) -> Option<usize> {
+        Some(std::mem::size_of::<Self>())
+    }
+
+    fn algorithmic_latency_frames(&self) -> Option<u32> {
+        Some(0)
+    }
+
+    fn runtime_version(&self) -> u32 {
+        WAVETABLE_STATE_VERSION
+    }
+
+    fn declared_twin_bytes(&self) -> usize {
+        std::mem::size_of::<WavetableInstrumentRuntime>()
+    }
+
+    fn max_events_per_block(&self) -> usize {
+        self.max_events
+    }
+
+    fn max_active_occurrences(&self) -> usize {
+        self.voice_limit
+    }
+
+    fn max_release_tail_frames(&self) -> u64 {
+        self.max_tail_frames
+    }
+
+    fn steals_releasing_voices(&self) -> bool {
+        true
+    }
+
+    fn create_runtime(&self) -> Box<dyn MutableInstrumentRuntime> {
+        Box::new(WavetableInstrumentRuntime::new(*self))
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
