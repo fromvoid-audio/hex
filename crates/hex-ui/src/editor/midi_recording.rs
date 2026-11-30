@@ -361,6 +361,7 @@ impl EditorView {
             self.error = Some("start playback before recording midi".into());
             return;
         }
+        let overdub = self.midi_overdub_enabled();
         let (binding, current_frame) = if self.mode == EditorMode::Session {
             let Some(clip) = self.detail_clip_id() else {
                 self.error = Some("select an existing console midi clip before recording".into());
@@ -415,7 +416,7 @@ impl EditorView {
                 return;
             };
             (
-                MidiTakeBinding::capture_session_clip_with_grid(
+                MidiTakeBinding::capture_session_clip_with_overdub(
                     &state.project,
                     track,
                     clip,
@@ -423,6 +424,7 @@ impl EditorView {
                     snapshot.clock_anchor,
                     performance_frame,
                     grid,
+                    overdub,
                 ),
                 performance_frame,
             )
@@ -433,7 +435,8 @@ impl EditorView {
                 return;
             };
             let binding = if explicit_track.is_some() {
-                if self.selected_track == Some(track)
+                if overdub
+                    && self.selected_track == Some(track)
                     && let Some(clip) = self.selected_clip
                 {
                     match MidiTakeBinding::capture_with_grid(
@@ -452,15 +455,33 @@ impl EditorView {
                         {
                             Ok(binding)
                         }
-                        _ => MidiTakeBinding::capture_track(&state.project, track, position, grid),
+                        _ => MidiTakeBinding::capture_track_with_overdub(
+                            &state.project,
+                            track,
+                            position,
+                            grid,
+                            true,
+                        ),
                     }
                 } else {
-                    MidiTakeBinding::capture_track(&state.project, track, position, grid)
+                    MidiTakeBinding::capture_track_with_overdub(
+                        &state.project,
+                        track,
+                        position,
+                        grid,
+                        overdub,
+                    )
                 }
-            } else if let Some(clip) = self.selected_clip {
+            } else if overdub && let Some(clip) = self.selected_clip {
                 MidiTakeBinding::capture_with_grid(&state.project, track, clip, grid)
             } else {
-                MidiTakeBinding::capture_track(&state.project, track, position, grid)
+                MidiTakeBinding::capture_track_with_overdub(
+                    &state.project,
+                    track,
+                    position,
+                    grid,
+                    overdub,
+                )
             };
             (binding, position)
         };
@@ -1089,6 +1110,32 @@ mod lifecycle_tests {
             }
             assert!(view.worker_owns_keyboard_publication());
             assert!(!view.edit_pending());
+            // With overdub OFF (default), recording over an existing clip binds
+            // an auto-created replacement clip rather than merging into `clip`.
+            assert!(!view.midi_overdub_enabled());
+            view.toggle_midi_recording();
+            assert!(
+                view.midi_editor.recorder.mode == Mode::Preparing,
+                "{:?}",
+                view.error
+            );
+            assert_eq!(
+                view.midi_editor.recorder.binding.as_ref().unwrap().clip(),
+                None
+            );
+            view.finish_midi_recording();
+            view.cancel_computer_keyboard();
+        });
+        pump(&editor, &mut visual);
+        editor.update(&mut visual, |view, _| {
+            if let Some(pending) = view.audio_pub.pending_playback.take() {
+                assert_eq!(pending.project_revision, revision);
+                assert_eq!(pending.project_generation, generation);
+            }
+            // With overdub ON, recording binds the existing selected clip and
+            // merges new notes into it with frozen input quantization.
+            view.toggle_midi_overdub();
+            assert!(view.midi_overdub_enabled());
             view.toggle_midi_recording();
             assert!(
                 view.midi_editor.recorder.mode == Mode::Preparing,

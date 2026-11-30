@@ -211,6 +211,25 @@ impl EditorView {
                     },
                 ))),
             )
+            .child(
+                self.control_icon_description(
+                    "+",
+                    "midi-overdub-toggle",
+                    self.midi_overdub_label().into(),
+                    theme::action_style(),
+                    |view, _, cx| {
+                        view.toggle_midi_overdub();
+                        cx.notify();
+                    },
+                    cx,
+                )
+                .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
+                .text_color(rgb(theme::color(if self.midi_overdub_enabled() {
+                    theme::PaletteRole::Primary
+                } else {
+                    theme::PaletteRole::Muted
+                }))),
+            )
             .children(self.midi_editor.recorder.blocks_edits().then(|| {
                 self.control_icon(
                     "×",

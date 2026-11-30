@@ -89,6 +89,7 @@ enum MidiTakeTarget {
         pass_end_perf_beat: BeatTime,
         anchor_source_beat: BeatTime,
         pass_source_end: BeatTime,
+        overdub: bool,
     },
     AutoCreateClip {
         start: BeatTime,
@@ -184,6 +185,20 @@ impl MidiTakeBinding {
         start_frame: u64,
         input_grid: hex_project::ResolvedInputGrid,
     ) -> Result<Self, &'static str> {
+        Self::capture_track_with_overdub(project, track, start_frame, input_grid, true)
+    }
+
+    /// Bind an Arrangement MIDI take on `track` starting at `start_frame`.
+    /// When `overdub` is `true`, recording over an active non-looping clip
+    /// merges into (and extends) that clip; when `overdub` is `false`, a fresh
+    /// clip is authored over the recorded span, replacing any overlapping range.
+    pub fn capture_track_with_overdub(
+        project: &Project,
+        track: TrackId,
+        start_frame: u64,
+        input_grid: hex_project::ResolvedInputGrid,
+        overdub: bool,
+    ) -> Result<Self, &'static str> {
         let owner = project
             .track(track)
             .ok_or("recording track no longer exists")?;
@@ -197,27 +212,36 @@ impl MidiTakeBinding {
         {
             return Err("midi recording start is past the arrangement loop end");
         }
-        // Prefer an existing active forward non-looping clip covering start_frame.
-        for candidate in owner.midi_clips() {
-            if !candidate.active() || candidate.content_view().is_some() || candidate.looping() {
-                continue;
-            }
-            let Some(end_beat) = candidate
-                .start()
-                .raw()
-                .checked_add(candidate.length().raw())
-                .map(BeatTime::from_raw)
-            else {
-                continue;
-            };
-            let Ok(first) = project.tempo_map().beat_to_frame(candidate.start()) else {
-                continue;
-            };
-            let Ok(end) = project.tempo_map().beat_to_frame(end_beat) else {
-                continue;
-            };
-            if first < end && (first..end).contains(&start_frame) {
-                return Self::capture_existing(project, track, candidate.id(), input_grid, true);
+        if overdub {
+            // Prefer an existing active forward non-looping clip covering start_frame.
+            for candidate in owner.midi_clips() {
+                if !candidate.active() || candidate.content_view().is_some() || candidate.looping()
+                {
+                    continue;
+                }
+                let Some(end_beat) = candidate
+                    .start()
+                    .raw()
+                    .checked_add(candidate.length().raw())
+                    .map(BeatTime::from_raw)
+                else {
+                    continue;
+                };
+                let Ok(first) = project.tempo_map().beat_to_frame(candidate.start()) else {
+                    continue;
+                };
+                let Ok(end) = project.tempo_map().beat_to_frame(end_beat) else {
+                    continue;
+                };
+                if first < end && (first..end).contains(&start_frame) {
+                    return Self::capture_existing(
+                        project,
+                        track,
+                        candidate.id(),
+                        input_grid,
+                        true,
+                    );
+                }
             }
         }
         let clip_start_frame =
@@ -362,6 +386,29 @@ impl MidiTakeBinding {
         clock_anchor: Option<hex_engine::SessionClockAnchor>,
         current_performance_frame: u64,
         input_grid: hex_project::ResolvedInputGrid,
+    ) -> Result<Self, &'static str> {
+        Self::capture_session_clip_with_overdub(
+            project,
+            track,
+            clip,
+            origin,
+            clock_anchor,
+            current_performance_frame,
+            input_grid,
+            true,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn capture_session_clip_with_overdub(
+        project: &Project,
+        track: TrackId,
+        clip: ClipId,
+        origin: hex_engine::SessionMidiOrigin,
+        clock_anchor: Option<hex_engine::SessionClockAnchor>,
+        current_performance_frame: u64,
+        input_grid: hex_project::ResolvedInputGrid,
+        overdub: bool,
     ) -> Result<Self, &'static str> {
         let owner = project
             .track(track)
@@ -511,6 +558,7 @@ impl MidiTakeBinding {
                 pass_end_perf_beat,
                 anchor_source_beat,
                 pass_source_end,
+                overdub,
             },
         })
     }
@@ -812,6 +860,7 @@ pub fn finish_take_with_expression(
         pass_end_perf_beat,
         anchor_source_beat,
         pass_source_end,
+        overdub,
         ..
     } = &binding.target
     {
@@ -838,6 +887,17 @@ pub fn finish_take_with_expression(
                     channel: note.channel,
                     velocity: note.velocity,
                 });
+            }
+            if !overdub
+                && let Some(source) = project.midi_source(*clip)
+                && !source.notes().is_empty()
+            {
+                let remove = source.notes().iter().map(|n| n.id()).collect();
+                return Ok(Some(Command::EditMidiNotes {
+                    clip: *clip,
+                    remove,
+                    insert,
+                }));
             }
             return Ok(Some(Command::AddMidiNotes {
                 clip: *clip,
