@@ -59,6 +59,15 @@ impl Recorder {
     pub(super) fn blocks_edits(&self) -> bool {
         self.mode != Mode::Idle
     }
+    /// True while the audio endpoint may still hold the `MIDI` recording bit in
+    /// `publication_pending`, which causes `RestoreStoppedPlayback` to fail
+    /// with `"native epoch output is not current or publication is pending"`.
+    pub(super) fn capture_active_on_audio(&self) -> bool {
+        matches!(
+            self.mode,
+            Mode::Preparing | Mode::Capturing | Mode::Finishing
+        )
+    }
     pub(super) fn needs_poll(&self) -> bool {
         matches!(
             self.mode,
@@ -1464,15 +1473,25 @@ fn stopped_vst3_restore_is_admitted_and_defers_midi_take_commit_until_restored(
         view.midi_editor.recorder.revision = state.revision;
         view.midi_editor.recorder.mode = Mode::Finishing;
 
-        // While MIDI recording blocks ordinary project edits, RestoreStoppedPlayback
-        // must still be admitted (and not treated as blocked by an in-flight
-        // edit) so stop-revoked VST3 plugins can recover.
+        // While MIDI capture is still active/finishing on audio, stopped VST3
+        // restore must wait (enter WaitingForEdits) so RestoreStoppedPlayback
+        // is not submitted while publication_pending.recording_active() is set.
         assert!(view.midi_editor.recorder.blocks_edits());
+        assert!(view.midi_editor.recorder.capture_active_on_audio());
         assert!(view.edit_pending());
-        assert!(!view.edit_pending_for_stopped_restore());
+        assert!(view.edit_pending_for_stopped_restore());
         assert!(!view.enqueue(Request::Edit(Command::AddMidiTrack {
             name: "blocked".into(),
         })));
+
+        // Once Receipt::Finished drains on control (Mode::Ready), audio-side
+        // capture is cleared so stopped VST3 restore is admitted even though
+        // ordinary project edits remain blocked until CommitMidiTake finishes.
+        view.midi_editor.recorder.mode = Mode::Ready;
+        assert!(view.midi_editor.recorder.blocks_edits());
+        assert!(!view.midi_editor.recorder.capture_active_on_audio());
+        assert!(view.edit_pending());
+        assert!(!view.edit_pending_for_stopped_restore());
         assert!(view.enqueue(Request::RestoreStoppedPlayback));
         view.audio_pub.stopped_playback_restore =
             Some(super::audio_admission::StoppedPlaybackRestore::Preparing);
@@ -1480,7 +1499,6 @@ fn stopped_vst3_restore_is_admitted_and_defers_midi_take_commit_until_restored(
         // When the audio callback finishes the take while restoration is still
         // in flight, CommitMidiTake must defer instead of hitting an unavailable
         // stop-revoked native source.
-        view.midi_editor.recorder.mode = Mode::Ready;
         view.commit_midi_take();
         assert_eq!(view.midi_editor.recorder.mode, Mode::Ready);
         assert!(view.midi_editor.recorder.pending_commit.is_none());

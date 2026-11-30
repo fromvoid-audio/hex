@@ -625,13 +625,24 @@ impl EditorView {
             || !self.pending_requests.is_empty()
     }
 
-    /// Whether an active edit or modal boundary blocks queuing a non-mutating
-    /// stopped-playback VST3 restore. Active recorders block project edits,
-    /// but their post-stop take commits require stopped VST3 restoration to
-    /// run first; any in-flight take commit is already tracked by
-    /// `worker_requests_pending` / `pending_requests`.
+    /// Whether an active edit, audio-side capture, or modal boundary blocks
+    /// queuing a non-mutating stopped-playback VST3 restore right now.
+    ///
+    /// While MIDI or gain capture is still active/finishing on the audio
+    /// endpoint (`publication_pending.recording_active()`), `stop()` must enter
+    /// `WaitingForEdits` and wait until `Receipt::Finished` drains and releases
+    /// the audio recording reservation. Once in `Mode::Ready` (retained take
+    /// awaiting commit), `edit_pending_for_stopped_restore()` returns `false`
+    /// so `tick_stopped_vst3_restore()` restores the stop-revoked VST3 before
+    /// the deferred `CommitMidiTake` runs.
     pub(super) fn edit_pending_for_stopped_restore(&self) -> bool {
-        self.automation_view.devices.pointer_active()
+        self.midi_editor.recorder.capture_active_on_audio()
+            || self
+                .audio
+                .as_ref()
+                .is_some_and(|audio| audio.control.midi_target().is_some())
+            || (self.gain_recorder.blocks_edits() && !self.gain_recorder.has_retained_take())
+            || self.automation_view.devices.pointer_active()
             || self.sampler_parameter_pending()
             || self.persistence.opening_project
             || self.persistence.close_prompt_open
