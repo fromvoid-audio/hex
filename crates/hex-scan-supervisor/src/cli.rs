@@ -190,11 +190,8 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        ffi::OsString,
-        fs,
-        time::{SystemTime, UNIX_EPOCH},
-    };
+    use crate::test_temp::TestTempDir;
+    use std::{ffi::OsString, fs};
 
     #[test]
     fn parse_deadline_ms_enforces_range_and_clean_error_text() {
@@ -219,14 +216,7 @@ mod tests {
 
     #[test]
     fn load_previous_catalog_reads_valid_and_rejects_malformed() {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos());
-        let dir = std::env::temp_dir().join(format!(
-            "hex-scan-supervisor-cli-{}-{nanos}",
-            std::process::id()
-        ));
-        fs::create_dir_all(&dir).unwrap();
+        let dir = TestTempDir::new("hex-scan-supervisor-cli");
 
         let valid = dir.join("prev.json");
         fs::write(&valid, r#"{"catalog":{"last_valid":42,"last_error":null}}"#).unwrap();
@@ -247,7 +237,5 @@ mod tests {
             load_previous_catalog::<u32>(&invalid).unwrap_err(),
             "invalid previous report"
         );
-
-        let _ = fs::remove_dir_all(&dir);
     }
 }
