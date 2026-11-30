@@ -3,7 +3,7 @@ use crate::{
     ImportError, Limits, VerifiedWavReader, VerifiedWavReaderLimits, WavFrameReader,
     WavReaderLimits, WavTruncation, decode_wav, decode_wav_file_cancellable, recover_wav_file,
 };
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::AtomicBool;
 
 fn chunk(out: &mut Vec<u8>, id: &[u8; 4], data: &[u8]) {
     out.extend_from_slice(id);
@@ -54,13 +54,7 @@ fn assert_readers(bytes: &[u8], expected: &[[f32; 2]]) {
     let audio =
         decode_wav(bytes, Limits::new(bytes.len(), expected.len())).expect("resident decode");
     assert_eq!(audio.frames(), expected);
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "hex-codecs-{}-{}.wav",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::write(&path, bytes).expect("write fixture");
+    let path = crate::test_temp::TestTempFile::write("hex-codecs", ".wav", bytes);
     let limits = WavReaderLimits::new(
         bytes.len() as u64,
         expected.len() as u64,
@@ -81,7 +75,6 @@ fn assert_readers(bytes: &[u8], expected: &[[f32; 2]]) {
         .expect("verified window");
     assert_eq!(&output[..expected.len()], expected);
     assert_eq!(output[expected.len()], [0.0; 2]);
-    std::fs::remove_file(path).expect("remove fixture");
 }
 
 fn set_riff_overrun(bytes: &mut [u8], overrun: u32) {
@@ -102,21 +95,13 @@ fn pcm16_with_odd_list() -> Vec<u8> {
 }
 
 fn reader_errors(bytes: &[u8], max_header_count: usize) -> [Option<ImportError>; 3] {
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "hex-riff-boundary-{}-{}.wav",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::write(&path, bytes).expect("write fixture");
+    let path = crate::test_temp::TestTempFile::write("hex-riff-boundary", ".wav", bytes);
     let limits = WavReaderLimits::new(bytes.len() as u64, 1024, max_header_count, 1024);
-    let errors = [
+    [
         decode_wav(bytes, Limits::new(bytes.len(), 1024)).err(),
         WavFrameReader::open(&path, limits).err(),
         VerifiedWavReader::open(&path, VerifiedWavReaderLimits::new(limits, 32)).err(),
-    ];
-    std::fs::remove_file(path).expect("remove fixture");
-    errors
+    ]
 }
 
 fn assert_invalid_readers(bytes: &[u8], reason: &'static str) {
@@ -145,15 +130,8 @@ fn assert_truncated_readers(bytes: &[u8], expected: WavTruncation) {
 
 /// Explicit recovery of the readable frames, through the public file entry point.
 fn recover(bytes: &[u8]) -> Result<(Vec<[f32; 2]>, Option<WavTruncation>), ImportError> {
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "hex-wav-recover-{}-{}.wav",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::write(&path, bytes).expect("write fixture");
+    let path = crate::test_temp::TestTempFile::write("hex-wav-recover", ".wav", bytes);
     let result = recover_wav_file(&path, Limits::new(bytes.len(), 1024));
-    std::fs::remove_file(path).expect("remove fixture");
     result.map(|(decoded, truncation)| (decoded.audio().frames().to_vec(), truncation))
 }
 
@@ -527,8 +505,7 @@ fn adpcm_fact_padding_missing_fact_custom_coefficients_and_bad_headers() {
 #[test]
 fn block_compressed_sources_are_refused_by_random_access_readers() {
     let bytes = wave(&adpcm_format(17, 1, 8, 9), &[0; 8], None);
-    let path = std::env::temp_dir().join(format!("hex-adpcm-random-{}.wav", std::process::id()));
-    std::fs::write(&path, &bytes).expect("write fixture");
+    let path = crate::test_temp::TestTempFile::write("hex-adpcm-random", ".wav", &bytes);
     let limits = WavReaderLimits::new(1024, 100, 8, 100);
     assert!(matches!(
         WavFrameReader::open(&path, limits),
@@ -542,7 +519,6 @@ fn block_compressed_sources_are_refused_by_random_access_readers() {
             "adpcm is supported by resident import only"
         ))
     ));
-    std::fs::remove_file(path).expect("remove fixture");
 }
 
 #[test]
@@ -553,13 +529,7 @@ fn cancellable_file_decode_matches_plain_decode_and_stops_when_cancelled() {
         .flat_map(|index| ((index % 1_000) as i16 * 16).to_le_bytes())
         .collect();
     let bytes = wave(&format(1, 1, 16), &data, None);
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "hex-cancellable-decode-{}-{}.wav",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::write(&path, &bytes).expect("write fixture");
+    let path = crate::test_temp::TestTempFile::write("hex-cancellable-decode", ".wav", &bytes);
     let limits = Limits::new(bytes.len(), frames);
     let expected = decode_wav(&bytes, limits).expect("resident decode");
     let running = AtomicBool::new(false);
@@ -570,7 +540,6 @@ fn cancellable_file_decode_matches_plain_decode_and_stops_when_cancelled() {
         decode_wav_file_cancellable(&path, limits, &cancel),
         Err(ImportError::Cancelled)
     ));
-    std::fs::remove_file(&path).expect("remove fixture");
 }
 
 #[test]

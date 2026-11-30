@@ -11,21 +11,8 @@ use hex_lattice::{
     NativeInstrumentEvent, NativeInstrumentRuntimeLimits, NativeInstrumentRuntimePair, TuningTable,
 };
 use hex_lattice_contract::{DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot};
-use std::sync::atomic::{AtomicU64, Ordering};
 
-struct Fixture(PathBuf);
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
-    }
-}
-fn decoded(channels: u16) -> (Fixture, DecodedAudio, Vec<[f32; 2]>) {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "hex-native-ingress-{}-{}.wav",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+fn decoded(channels: u16) -> (crate::test_temp::TestTempFile, DecodedAudio, Vec<[f32; 2]>) {
     let expected = if channels == 1 {
         vec![[0.125; 2], [0.375; 2], [0.625; 2], [0.875; 2]]
     } else {
@@ -49,9 +36,9 @@ fn decoded(channels: u16) -> (Fixture, DecodedAudio, Vec<[f32; 2]>) {
             wav.extend_from_slice(&f32::to_le_bytes(*sample));
         }
     }
-    std::fs::write(&path, &wav).unwrap();
+    let path = crate::test_temp::TestTempFile::write("hex-native-ingress", ".wav", &wav);
     let decoded = decode_wav_file(&path, Limits::new(wav.len(), 4)).unwrap();
-    (Fixture(path), decoded, expected)
+    (path, decoded, expected)
 }
 #[test]
 fn real_mono_and_stereo_wavs_reach_actual_sampler_from_original_rate_native_bank() {
@@ -73,10 +60,10 @@ fn real_mono_and_stereo_wavs_reach_actual_sampler_from_original_rate_native_bank
         let native = decoded
             .into_native_source_on_control(4, &AtomicBool::new(false))
             .unwrap();
-        assert_eq!(native.path(), file.0);
+        assert_eq!(native.path(), file.as_path());
         assert_eq!((native.sample_rate(), native.frames()), (8_000, 4));
         let (path, source) = native.into_parts();
-        assert_eq!(path, file.0);
+        assert_eq!(path, file.as_path());
         let mut editor =
             hex_project::Editor::new(hex_project::Project::new(16_000).unwrap(), 8).unwrap();
         let hex_project::Created::Imported { asset, .. } = editor
@@ -230,7 +217,7 @@ fn media_refusals_return_original_decoded_owner_path_and_metadata() {
         .err()
         .unwrap();
     assert_eq!(refused.reason, ResourcePreparationError::Cancelled);
-    assert_eq!(refused.decoded.path(), file.0);
+    assert_eq!(refused.decoded.path(), file.as_path());
     assert_eq!(
         (refused.decoded.sample_rate(), refused.decoded.frames()),
         (8_000, 4)

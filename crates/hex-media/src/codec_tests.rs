@@ -4,20 +4,10 @@ use crate::{
     WavReaderLimits, WavTruncation, aiff, decode_audio, decode_audio_file, detect_format, flac,
     recover_wav_file, wav,
 };
-use std::{
-    io::{self, Read, Seek, SeekFrom},
-    sync::atomic::{AtomicUsize, Ordering},
-};
+use std::io::{self, Read, Seek, SeekFrom};
 
-fn temp_file(ext: &str, bytes: &[u8]) -> std::path::PathBuf {
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "hex-multicodec-{}-{}.{ext}",
-        std::process::id(),
-        COUNTER.fetch_add(1, Ordering::Relaxed)
-    ));
-    std::fs::write(&path, bytes).expect("write fixture");
-    path
+fn temp_file(ext: &str, bytes: &[u8]) -> crate::test_temp::TestTempFile {
+    crate::test_temp::TestTempFile::write("hex-multicodec", &format!(".{ext}"), bytes)
 }
 
 fn wav_fmt_pcm16(channels: u16, sample_rate: u32) -> Vec<u8> {
@@ -154,7 +144,6 @@ fn rf64_and_bw64_decode_stream_and_verify_over_64bit_sizes() {
         cov.read_frames_into_with_cancel(0, &mut out, || false)
             .unwrap();
         cov.finish(|| false).unwrap();
-        std::fs::remove_file(path).unwrap();
     }
 
     // Virtual >4 GiB RF64 scan test (without writing 5 GiB to disk!).
@@ -272,7 +261,6 @@ fn aiff_and_aifc_encodings_stream_recover_and_reject_malformed() {
     assert_eq!(out, expected_stereo);
     assert_eq!(verified.read_frames_into(0, &mut out).unwrap(), 2);
     assert_eq!(out, expected_stereo);
-    std::fs::remove_file(&path).unwrap();
 
     // 4. Truncated AIFF reports ImportError::Truncated and recovers readable whole frames
     let mut trunc = aiff_bytes.clone();
@@ -289,7 +277,6 @@ fn aiff_and_aifc_encodings_stream_recover_and_reject_malformed() {
     let (rec, report) = recover_wav_file(&tpath, Limits::new(trunc.len(), 16)).unwrap();
     assert_eq!(rec.audio().frames(), &[[-1.0_f32, 0.5_f32]]);
     assert!(report.is_some());
-    std::fs::remove_file(&tpath).unwrap();
 
     // 5. Malformed AIFF: unsupported compression and NaN float refused
     let bad_comp = build_aiff(b"AIFC", 2, 48_000, 16, 2, Some(b"ima4"), &be16);
@@ -380,7 +367,5 @@ fn flac_decodes_streams_verifies_pages_and_rejects_corruption() {
         // Truncated FLAC stream -> refused cleanly!
         let trunc = &bytes[..bytes.len() - 20];
         assert!(decode_audio(trunc, Limits::new(trunc.len(), total_frames)).is_err());
-
-        std::fs::remove_file(&path).unwrap();
     }
 }
