@@ -42,6 +42,18 @@ pub(super) struct Recorder {
     expressions: Option<Arc<[RecordedNoteExpression]>>,
     stop_frame: Option<u64>,
     commit_deferred_for_restore: bool,
+    last_live_preview_frame: Option<u64>,
+}
+
+/// Live display snapshot of an in-progress (or pending-commit) Arrangement MIDI
+/// recording take, rendered in realtime on the track lane and piano roll.
+pub(super) struct LiveMidiRecordingPreview {
+    pub(super) track: hex_project::TrackId,
+    pub(super) clip: Option<hex_project::ClipId>,
+    pub(super) start_frame: u64,
+    pub(super) end_frame: u64,
+    /// `(start_frame, end_frame, pitch, held)` in Arrangement timeline frames.
+    pub(super) notes: Vec<(u64, u64, u8, bool)>,
 }
 impl Recorder {
     pub(super) fn blocks_edits(&self) -> bool {
@@ -95,6 +107,82 @@ impl Recorder {
     }
 }
 impl EditorView {
+    /// Snapshot of the currently recording (or pending-commit) Arrangement MIDI
+    /// take for realtime painting on the track lane and open piano roll.
+    pub(super) fn live_midi_recording_preview(&self) -> Option<LiveMidiRecordingPreview> {
+        if self.midi_editor.recorder.generation != self.project_generation
+            || !matches!(
+                self.midi_editor.recorder.mode,
+                Mode::Capturing | Mode::Finishing | Mode::Ready | Mode::Committing
+            )
+        {
+            return None;
+        }
+        let binding = self.midi_editor.recorder.binding.as_ref()?;
+        if !matches!(
+            binding.capture_route(),
+            hex_engine::midi_capture::MidiCaptureRoute::Arrangement
+        ) {
+            return None;
+        }
+        let start_frame = self
+            .midi_editor
+            .recorder
+            .take
+            .as_ref()
+            .map_or_else(|| binding.first_frame(), MidiTake::first_frame);
+        let mut live_end = if let Some(stop) = self.midi_editor.recorder.stop_frame {
+            stop.max(start_frame)
+        } else {
+            self.audio_status()
+                .map_or(start_frame, |status| status.position.load(Acquire))
+                .max(start_frame)
+        };
+        if !binding.is_open_ended() {
+            live_end = live_end.min(binding.end_frame());
+        }
+        let mut notes = Vec::new();
+        if let Some(finalized) = self.midi_editor.recorder.notes.as_ref() {
+            notes.reserve(finalized.len());
+            for note in finalized.iter() {
+                let end = note.end_frame.max(note.start_frame.saturating_add(1));
+                live_end = live_end.max(end);
+                notes.push((note.start_frame, end, note.pitch, false));
+            }
+        } else if let Some(take) = self.midi_editor.recorder.take.as_ref() {
+            let completed = take.notes();
+            notes.reserve(completed.len().saturating_add(16));
+            for note in completed {
+                let end = note.end_frame.max(note.start_frame.saturating_add(1));
+                live_end = live_end.max(end);
+                notes.push((note.start_frame, end, note.pitch, false));
+            }
+            for held in take.held_notes() {
+                let end = live_end.max(held.start_frame.saturating_add(1));
+                live_end = live_end.max(end);
+                notes.push((held.start_frame, end, held.pitch, true));
+            }
+        }
+        if !binding.is_open_ended() {
+            live_end = live_end.min(binding.end_frame());
+        }
+        Some(LiveMidiRecordingPreview {
+            track: binding.track(),
+            clip: binding.clip(),
+            start_frame,
+            end_frame: live_end,
+            notes,
+        })
+    }
+
+    pub(super) fn live_midi_recording_preview_for_track(
+        &self,
+        track: hex_project::TrackId,
+    ) -> Option<LiveMidiRecordingPreview> {
+        self.live_midi_recording_preview()
+            .filter(|preview| preview.track == track)
+    }
+
     pub(super) fn midi_recording_published(
         &mut self,
         context: hex_engine::AudioSourceContext,
@@ -745,6 +833,14 @@ impl EditorView {
                     );
                 }
             }
+        }
+        if self.midi_editor.recorder.mode == Mode::Capturing
+            && self.midi_editor.recorder.take.is_some()
+            && let Some(pos) = self.audio_status().map(|s| s.position.load(Acquire))
+            && self.midi_editor.recorder.last_live_preview_frame != Some(pos)
+        {
+            self.midi_editor.recorder.last_live_preview_frame = Some(pos);
+            changed = true;
         }
         changed
     }
@@ -1407,4 +1503,110 @@ fn stopped_vst3_restore_is_admitted_and_defers_midi_take_commit_until_restored(
         assert_eq!(committed.notes().len(), 1);
         assert_eq!(committed.notes()[0].pitch(), 64);
     });
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+#[gpui::test]
+fn live_midi_recording_paints_completed_and_held_notes_on_arrangement_lane(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::midi_canvas::creation_tests::{fixture, pump};
+    let (mut visual, editor, _environment, _clip) = fixture(cx);
+    editor.update(&mut visual, |view, _| {
+        let track = view.selected_track.unwrap();
+        assert!(view.enqueue(Request::Edit(Command::InsertInstrument {
+            track,
+            state: hex_project::default_instrument_state().unwrap(),
+        })));
+    });
+    pump(&editor, &mut visual);
+
+    editor.update(&mut visual, |view, cx| {
+        let state = view.state.as_ref().unwrap();
+        let track = view.selected_track.unwrap();
+        let grid = view.resolve_input_grid().unwrap();
+        let binding =
+            Arc::new(MidiTakeBinding::capture_track(&state.project, track, 0, grid).unwrap());
+        let origin = hex_engine::midi_capture::MidiCaptureClock {
+            content_frame: 0,
+            performance_frame: 0,
+            loop_pass: 0,
+        };
+        let input = hex_engine::computer_keyboard::ComputerKeyboardInput::with_output_activation(
+            Arc::new(Default::default()),
+        )
+        .unwrap()
+        .with_recording_support()
+        .unwrap();
+        let source = hex_engine::midi_capture::MidiCaptureSource::Computer {
+            activation: input.begin_ordered_keys_on_control().unwrap(),
+            key: 0,
+            press_token: 1,
+        };
+        let mut take = MidiTake::new(0, 192_000, origin).unwrap();
+        // Completed note: pitch 60, frames 4_800..14_400.
+        take.push(
+            hex_engine::midi_capture::AcceptedMidiNote {
+                source,
+                occurrence_id: 1,
+                performance_frame: 4_800,
+                event: hex_engine::midi_capture::MidiCaptureEvent::On {
+                    pitch: 60,
+                    velocity: 100,
+                },
+            },
+            4_800,
+        )
+        .unwrap();
+        take.push(
+            hex_engine::midi_capture::AcceptedMidiNote {
+                source,
+                occurrence_id: 1,
+                performance_frame: 14_400,
+                event: hex_engine::midi_capture::MidiCaptureEvent::Off,
+            },
+            14_400,
+        )
+        .unwrap();
+        // Currently held note: pitch 64, started at 19_200, not yet released.
+        take.push(
+            hex_engine::midi_capture::AcceptedMidiNote {
+                source,
+                occurrence_id: 2,
+                performance_frame: 19_200,
+                event: hex_engine::midi_capture::MidiCaptureEvent::On {
+                    pitch: 64,
+                    velocity: 100,
+                },
+            },
+            19_200,
+        )
+        .unwrap();
+
+        view.midi_editor.recorder.generation = view.project_generation;
+        view.midi_editor.recorder.revision = state.revision;
+        view.midi_editor.recorder.binding = Some(binding);
+        view.midi_editor.recorder.take = Some(take);
+        view.midi_editor.recorder.mode = Mode::Capturing;
+
+        let preview = view
+            .live_midi_recording_preview_for_track(track)
+            .expect("live preview must be available while capturing");
+        assert_eq!(preview.notes.len(), 2);
+        assert_eq!(preview.notes[0], (4_800, 14_400, 60, false));
+        assert_eq!(preview.notes[1].0, 19_200);
+        assert_eq!(preview.notes[1].2, 64);
+        assert!(preview.notes[1].3);
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    let clip_bounds = visual
+        .debug_bounds("live-midi-recording-clip")
+        .expect("live recording clip must paint on arrangement track lane");
+    assert!(f32::from(clip_bounds.size.width) > 0.0);
+    let note_bounds = visual
+        .debug_bounds("live-midi-recording-notes")
+        .expect("live recorded notes must paint inside live recording clip");
+    assert!(f32::from(note_bounds.size.width) > 0.0);
 }
