@@ -1761,3 +1761,188 @@ fn capture_track_overdub_on_merges_into_existing_clip_while_overdub_off_replaces
     assert_eq!(restored[0].id(), existing_clip);
     assert_eq!(restored[0].notes().len(), 2);
 }
+
+#[test]
+fn overdub_starting_outside_or_extending_across_existing_clips_merges_into_one_clip() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::AddTrack {
+            name: "synth".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    editor
+        .execute(Command::InsertInstrument {
+            track,
+            state: hex_project::default_instrument_state().unwrap(),
+        })
+        .unwrap();
+
+    // Place Clip 1 at beat 1..3 (pitch 60), Clip 2 at beat 4..6 (pitch 64),
+    // and unrelated Clip 3 at beat 8..10 (pitch 72).
+    let Created::Clip(clip1) = editor
+        .execute(Command::PlaceMidiClipWithNotes {
+            track,
+            start: BeatTime::from_quarters(1).unwrap(),
+            length: BeatTime::from_quarters(2).unwrap(),
+            notes: vec![MidiNoteInsert {
+                active: true,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            }],
+        })
+        .unwrap()
+    else {
+        panic!("clip1");
+    };
+    let Created::Clip(clip2) = editor
+        .execute(Command::PlaceMidiClipWithNotes {
+            track,
+            start: BeatTime::from_quarters(4).unwrap(),
+            length: BeatTime::from_quarters(2).unwrap(),
+            notes: vec![MidiNoteInsert {
+                active: true,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 64,
+                channel: 0,
+                velocity: 100,
+            }],
+        })
+        .unwrap()
+    else {
+        panic!("clip2");
+    };
+    let Created::Clip(clip3) = editor
+        .execute(Command::PlaceMidiClipWithNotes {
+            track,
+            start: BeatTime::from_quarters(8).unwrap(),
+            length: BeatTime::from_quarters(2).unwrap(),
+            notes: vec![MidiNoteInsert {
+                active: true,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 72,
+                channel: 0,
+                velocity: 100,
+            }],
+        })
+        .unwrap()
+    else {
+        panic!("clip3");
+    };
+
+    let grid = hex_project::ResolvedInputGrid::off();
+    let tempo = editor.project().tempo_map().clone();
+    let beat_frame = |q: u64| {
+        tempo
+            .beat_to_frame(BeatTime::from_quarters(q).unwrap())
+            .unwrap()
+    };
+
+    // Case 1: Overdub ON starting BEFORE Clip 1 (at beat 0) and stopping inside Clip 1 (beat 2)
+    // must merge Clip 1 (beat 1..3, pitch 60) + new note (beat 0..1, pitch 67) into ONE clip
+    // spanning beat 0..3, leaving Clip 2 and Clip 3 untouched.
+    let binding =
+        MidiTakeBinding::capture_track_with_overdub(editor.project(), track, 0, grid.clone(), true)
+            .unwrap();
+    let cmd = finish_take(
+        editor.project(),
+        &binding,
+        &[RecordedMidiNote {
+            start_frame: 0,
+            end_frame: beat_frame(1),
+            pitch: 67,
+            channel: 0,
+            velocity: 110,
+        }],
+        beat_frame(2),
+    )
+    .unwrap()
+    .unwrap();
+    editor.execute(cmd).unwrap();
+    let mut clips: Vec<_> = editor
+        .project()
+        .track(track)
+        .unwrap()
+        .midi_clips()
+        .iter()
+        .collect();
+    clips.sort_by_key(|c| c.start());
+    assert_eq!(clips.len(), 3);
+    assert_eq!(clips[0].start(), BeatTime::ZERO);
+    assert_eq!(clips[0].length(), BeatTime::from_quarters(3).unwrap());
+    let mut pitches_and_starts: Vec<(u8, BeatTime)> = clips[0]
+        .notes()
+        .iter()
+        .map(|n| (n.pitch(), n.start()))
+        .collect();
+    pitches_and_starts.sort();
+    assert_eq!(
+        pitches_and_starts,
+        vec![
+            (60, BeatTime::from_quarters(1).unwrap()),
+            (67, BeatTime::ZERO),
+        ]
+    );
+    assert_eq!(clips[1].id(), clip2);
+    assert_eq!(clips[2].id(), clip3);
+
+    // Single Undo restores original Clip 1, Clip 2, Clip 3 cleanly.
+    assert!(editor.undo());
+    assert_eq!(editor.project().track(track).unwrap().midi_clips().len(), 3);
+    assert!(editor.project().midi_clip(clip1).is_some());
+
+    // Case 2: Overdub ON starting INSIDE Clip 1 (beat 1) and extending across Clip 2 (stop at beat 5)
+    // must merge Clip 1 (pitch 60), Clip 2 (pitch 64), and new note (beat 3..4, pitch 69) into ONE
+    // clip spanning beat 1..6 while keeping unrelated Clip 3 untouched.
+    let extend_binding = MidiTakeBinding::capture_track_with_overdub(
+        editor.project(),
+        track,
+        beat_frame(1),
+        grid,
+        true,
+    )
+    .unwrap();
+    assert_eq!(extend_binding.clip(), Some(clip1));
+    let extend_cmd = finish_take(
+        editor.project(),
+        &extend_binding,
+        &[RecordedMidiNote {
+            start_frame: beat_frame(3),
+            end_frame: beat_frame(4),
+            pitch: 69,
+            channel: 0,
+            velocity: 105,
+        }],
+        beat_frame(5),
+    )
+    .unwrap()
+    .unwrap();
+    editor.execute(extend_cmd).unwrap();
+    let mut clips: Vec<_> = editor
+        .project()
+        .track(track)
+        .unwrap()
+        .midi_clips()
+        .iter()
+        .collect();
+    clips.sort_by_key(|c| c.start());
+    assert_eq!(clips.len(), 2);
+    assert_eq!(clips[0].start(), BeatTime::from_quarters(1).unwrap());
+    assert_eq!(clips[0].length(), BeatTime::from_quarters(5).unwrap());
+    let mut merged_pitches: Vec<u8> = clips[0].notes().iter().map(|n| n.pitch()).collect();
+    merged_pitches.sort_unstable();
+    assert_eq!(merged_pitches, vec![60, 64, 69]);
+    assert_eq!(clips[1].id(), clip3);
+
+    assert!(editor.undo());
+    assert_eq!(editor.project().track(track).unwrap().midi_clips().len(), 3);
+    assert!(editor.project().midi_clip(clip1).is_some());
+    assert!(editor.project().midi_clip(clip2).is_some());
+}
