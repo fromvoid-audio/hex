@@ -14,7 +14,11 @@ use std::{
     io::Write,
     path::PathBuf,
     process::{Command, Stdio},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const DEFAULT_TIMEOUT_SECS: u64 = 15;
@@ -22,6 +26,15 @@ const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 5;
 const DEFAULT_CURL_PATH: &str = "/usr/bin/curl";
 
 static NEXT_TMP_BODY: AtomicU64 = AtomicU64::new(0);
+static PROCESS_START_NANOS: OnceLock<u128> = OnceLock::new();
+
+fn process_start_nanos() -> u128 {
+    *PROCESS_START_NANOS.get_or_init(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos())
+    })
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TransportError {
@@ -90,8 +103,9 @@ struct TempBodyFile(PathBuf);
 impl TempBodyFile {
     fn create(bytes: &[u8]) -> Result<Self, TransportError> {
         let path = env::temp_dir().join(format!(
-            "hex-report-body-{}-{}.json",
+            "hex-report-body-{}-{}-{}.json",
             std::process::id(),
+            process_start_nanos(),
             NEXT_TMP_BODY.fetch_add(1, Ordering::Relaxed)
         ));
         let mut opts = OpenOptions::new();

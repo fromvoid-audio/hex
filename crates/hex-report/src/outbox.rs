@@ -262,19 +262,14 @@ mod tests {
     use super::*;
     use crate::{
         model::{ReportKind, RuntimeSnapshot},
+        test_temp::TestTempDir,
         transport::TransportError,
     };
-    use std::sync::atomic::{AtomicU64, Ordering};
 
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-
-    fn temp_outbox() -> ReportOutbox {
-        let dir = env::temp_dir().join(format!(
-            "hex-report-outbox-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        ReportOutbox::new(dir)
+    fn temp_outbox() -> (TestTempDir, ReportOutbox) {
+        let dir = TestTempDir::new("hex-report-outbox");
+        let outbox = ReportOutbox::new(dir.path().to_path_buf());
+        (dir, outbox)
     }
 
     struct StubTransport {
@@ -298,7 +293,7 @@ mod tests {
 
     #[test]
     fn enqueues_atomically_flushes_succeeded_and_tracks_failed_retries() {
-        let outbox = temp_outbox();
+        let (_dir, outbox) = temp_outbox();
         let env1 = ReportEnvelope::with_request_id(
             "11111111-1111-4111-8111-111111111111".into(),
             2,
@@ -345,13 +340,11 @@ mod tests {
         let second_pass = outbox.flush_pending(&healthy).unwrap();
         assert_eq!(second_pass.succeeded.len(), 1);
         assert!(outbox.list_pending().unwrap().is_empty());
-
-        fs::remove_dir_all(outbox.root()).unwrap();
     }
 
     #[test]
     fn rejects_path_traversal_request_ids() {
-        let outbox = temp_outbox();
+        let (_dir, outbox) = temp_outbox();
         let bad = ReportEnvelope::with_request_id(
             "../escape".into(),
             2,
