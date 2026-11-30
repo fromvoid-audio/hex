@@ -710,14 +710,67 @@ impl ReverbRuntime {
         }
     }
     /// Block-hoisted settled mature tank path for `factor == 1`. Keeps scalar
-    /// filter/FDN/LFO states and all 14 ring slices/cursors in local variables
-    /// across the block while remaining bit-exact with per-sample `tank_settled`.
+    /// filter/FDN states and all 14 ring slices/cursors in local variables across
+    /// 64-frame chunks, precomputing `spin_sc` and `chorus_sc` per chunk so the
+    /// fused tank loop contains zero external `libm` calls (`__sincosf_stret`)
+    /// and never spills caller-saved registers across samples, while vectorizing
+    /// the 8-wide early-reflection and FDN delay/interpolation math.
+    ///
+    /// Bit-exact with per-sample `tank_settled`.
+    #[inline(never)]
     fn process_settled_mature_block(
         &mut self,
         frames: &mut [StereoFrame],
         dry_gain: f32,
         wet: f32,
     ) {
+        const CHUNK: usize = 64;
+
+        #[inline(always)]
+        #[allow(clippy::too_many_arguments)]
+        fn read_8_modulated(
+            buf: &[f32],
+            cur: usize,
+            in_max: f32,
+            si: f32,
+            co: f32,
+            spin_scale: f32,
+            predelay: f32,
+            early_base: &[f32; 8],
+            weights: &[f32; 8],
+        ) -> f32 {
+            let mut whole = [0_u32; 8];
+            let mut frac = [0.0_f32; 8];
+            for i in 0..8 {
+                let spin = (si * SPIN_TAP_COS[i] + co * SPIN_TAP_SIN[i]) * spin_scale;
+                let d = (predelay + (early_base[i] + spin).max(0.0) + 1.0).clamp(1.0, in_max);
+                let wf = d.floor();
+                whole[i] = wf as u32;
+                frac[i] = d - wf;
+            }
+            let mut newer = [0.0_f32; 8];
+            let mut older = [0.0_f32; 8];
+            let len = buf.len();
+            for i in 0..8 {
+                let w = whole[i] as usize;
+                let a = if cur >= w { cur - w } else { cur + len - w };
+                if a > 0 {
+                    let pair = &buf[a - 1..=a];
+                    newer[i] = pair[1];
+                    older[i] = pair[0];
+                } else {
+                    newer[i] = buf[0];
+                    older[i] = buf[len - 1];
+                }
+            }
+            let mut terms = [0.0_f32; 8];
+            for i in 0..8 {
+                terms[i] = (newer[i] + frac[i] * (older[i] - newer[i])) * weights[i];
+            }
+            ((((((terms[0] + terms[1]) + terms[2]) + terms[3]) + terms[4]) + terms[5]) + terms[6])
+                + terms[7]
+        }
+
         let tank = &self.settled_tank;
         let [high_filter, low_filter] = tank.filters;
         let excitation = tank.excitation;
@@ -791,206 +844,280 @@ impl ReverbRuntime {
         let ap_buf10 = &mut ap10.scratch[..];
         let ap_buf11 = &mut ap11.scratch[..];
 
-        // Precompute static tap whole/frac once per block when spin/chorus are off.
-        let static_early0: [(usize, f32); 8] = std::array::from_fn(|i| {
-            let d = (predelay + early_base[i].max(0.0) + 1.0).clamp(1.0, in_max0);
-            let wf = d.floor();
-            (wf as usize, d - wf)
-        });
-        let static_early1: [(usize, f32); 8] = std::array::from_fn(|i| {
-            let d = (predelay + early_base[i].max(0.0) + 1.0).clamp(1.0, in_max1);
-            let wf = d.floor();
-            (wf as usize, d - wf)
-        });
-        let static_line: [(usize, f32); 8] = std::array::from_fn(|i| {
-            let d = line_base[i].clamp(1.0, line_max[i]);
-            let wf = d.floor();
-            (wf as usize, d - wf)
-        });
+        let has_spin = spin_scale != 0.0;
+        let has_chorus = chorus_depth != 0.0;
+        let static_early0: [(usize, f32); 8] = if has_spin {
+            [(0, 0.0); 8]
+        } else {
+            std::array::from_fn(|i| {
+                let d = (predelay + early_base[i].max(0.0) + 1.0).clamp(1.0, in_max0);
+                let wf = d.floor();
+                (wf as usize, d - wf)
+            })
+        };
+        let static_early1: [(usize, f32); 8] = if has_spin {
+            [(0, 0.0); 8]
+        } else {
+            std::array::from_fn(|i| {
+                let d = (predelay + early_base[i].max(0.0) + 1.0).clamp(1.0, in_max1);
+                let wf = d.floor();
+                (wf as usize, d - wf)
+            })
+        };
+        let static_line: [(usize, f32); 8] = if has_chorus {
+            [(0, 0.0); 8]
+        } else {
+            std::array::from_fn(|i| {
+                let d = line_base[i].clamp(1.0, line_max[i]);
+                let wf = d.floor();
+                (wf as usize, d - wf)
+            })
+        };
 
-        for frame in frames.iter_mut() {
-            let input = [frame[0].clamp(-16.0, 16.0), frame[1].clamp(-16.0, 16.0)];
-            let spin_sc =
-                (spin_scale != 0.0).then(|| (std::f32::consts::TAU * spin_phase).sin_cos());
+        let mut spin_sc = [(0.0_f32, 0.0_f32); CHUNK];
+        let mut chorus_sc = [(0.0_f32, 0.0_f32); CHUNK];
 
-            // Channel 0 input filtering + early reflections
-            let mut x0 = input[0] * excitation;
-            let high0 = high_filter.apply(&mut input_low[0], x0, true);
-            x0 += (high0 - x0) * lo_cut;
-            let low0 = low_filter.apply(&mut input_high[0], x0, false);
-            x0 += (low0 - x0) * hi_cut;
-            ring::push_slice_mature(in_buf0, &mut in_cur0, x0);
-            let mut late0 = ring::read_slice_mature_precomputed(
-                in_buf0,
-                in_cur0,
-                late_delay_whole,
-                late_delay_frac,
-            );
-            let mut early0 = 0.0_f32;
-            if let Some((si, co)) = spin_sc {
-                let delays: [f32; 8] = std::array::from_fn(|i| {
-                    let spin = (si * SPIN_TAP_COS[i] + co * SPIN_TAP_SIN[i]) * spin_scale;
-                    predelay + (early_base[i] + spin).max(0.0) + 1.0
-                });
-                for i in 0..8 {
-                    early0 += ring::read_slice_mature(in_buf0, in_cur0, delays[i], in_max0)
-                        * early_weight_signed[i];
+        for chunk in frames.chunks_mut(CHUNK) {
+            let n = chunk.len();
+            if has_spin {
+                for slot in &mut spin_sc[..n] {
+                    *slot = (std::f32::consts::TAU * spin_phase).sin_cos();
+                    let next_spin = spin_phase + spin_step;
+                    spin_phase = if next_spin >= 1.0 {
+                        next_spin - 1.0
+                    } else {
+                        next_spin
+                    };
                 }
             } else {
-                for i in 0..8 {
-                    let (w, f) = static_early0[i];
-                    early0 += ring::read_slice_mature_precomputed(in_buf0, in_cur0, w, f)
-                        * early_weight_signed[i];
+                for _ in 0..n {
+                    let next_spin = spin_phase + spin_step;
+                    spin_phase = if next_spin >= 1.0 {
+                        next_spin - 1.0
+                    } else {
+                        next_spin
+                    };
                 }
             }
-            late0 += early0 * 0.25;
-
-            // Channel 1 input filtering + early reflections
-            let mut x1 = input[1] * excitation;
-            let high1 = high_filter.apply(&mut input_low[1], x1, true);
-            x1 += (high1 - x1) * lo_cut;
-            let low1 = low_filter.apply(&mut input_high[1], x1, false);
-            x1 += (low1 - x1) * hi_cut;
-            ring::push_slice_mature(in_buf1, &mut in_cur1, x1);
-            let mut late1 = ring::read_slice_mature_precomputed(
-                in_buf1,
-                in_cur1,
-                late_delay_whole,
-                late_delay_frac,
-            );
-            let mut early1 = 0.0_f32;
-            if let Some((si_raw, co_raw)) = spin_sc {
-                let (si, co) = (co_raw, -si_raw);
-                let delays: [f32; 8] = std::array::from_fn(|i| {
-                    let spin = (si * SPIN_TAP_COS[i] + co * SPIN_TAP_SIN[i]) * spin_scale;
-                    predelay + (early_base[i] + spin).max(0.0) + 1.0
-                });
-                for i in 0..8 {
-                    early1 += ring::read_slice_mature(in_buf1, in_cur1, delays[i], in_max1)
-                        * early_weight_signed[i];
+            if has_chorus {
+                for slot in &mut chorus_sc[..n] {
+                    *slot = (std::f32::consts::TAU * chorus_phase).sin_cos();
+                    let next_chorus = chorus_phase + chorus_step;
+                    chorus_phase = if next_chorus >= 1.0 {
+                        next_chorus - 1.0
+                    } else {
+                        next_chorus
+                    };
                 }
             } else {
-                for i in 0..8 {
-                    let (w, f) = static_early1[i];
-                    early1 += ring::read_slice_mature_precomputed(in_buf1, in_cur1, w, f)
-                        * early_weight_signed[i];
+                for _ in 0..n {
+                    let next_chorus = chorus_phase + chorus_step;
+                    chorus_phase = if next_chorus >= 1.0 {
+                        next_chorus - 1.0
+                    } else {
+                        next_chorus
+                    };
                 }
             }
-            late1 += early1 * 0.25;
 
-            // 8 FDN delay line reads
-            let delayed: [f32; 8] = if chorus_depth != 0.0 {
-                let (si, co) = (std::f32::consts::TAU * chorus_phase).sin_cos();
-                let delays: [f32; 8] = std::array::from_fn(|i| {
-                    let modulation =
-                        (si * CHORUS_TAP_COS[i] + co * CHORUS_TAP_SIN[i]) * chorus_depth;
-                    line_base[i] + modulation
-                });
-                std::array::from_fn(|i| {
-                    ring::read_slice_mature(line_bufs[i], line_cur[i], delays[i], line_max[i])
-                })
-            } else {
-                std::array::from_fn(|i| {
-                    let (w, f) = static_line[i];
-                    ring::read_slice_mature_precomputed(line_bufs[i], line_cur[i], w, f)
-                })
-            };
+            for (k, frame) in chunk.iter_mut().enumerate() {
+                let input = [frame[0].clamp(-16.0, 16.0), frame[1].clamp(-16.0, 16.0)];
 
-            let feedback = scatter(delayed, rotations);
-            let exc = [
-                (late0 + late1) * 0.25,
-                (-late0 + late1) * 0.25,
-                (late0 - late1) * 0.25,
-                (-late0 - late1) * 0.25,
-            ];
-            let mut line_inputs = [0.0_f32; 8];
-            for i in 0..8 {
-                let sample = feedback[i];
-                let low_state = clean(lo_alpha * feedback_low[i] + one_minus_lo_alpha * sample);
-                feedback_low[i] = low_state;
-                let low_shaped = sample * fb_mid[i] + low_state * fb_low_minus_mid[i];
-                let high_state =
-                    clean(hi_alpha * feedback_high[i] + one_minus_hi_alpha * low_shaped);
-                feedback_high[i] = high_state;
-                let shaped =
-                    (high_state + (low_shaped - high_state) * fb_high_ratio[i]) * fb_norm[i];
-                line_inputs[i] = shaped + exc[i & 3];
-            }
-            for i in 0..8 {
-                ring::push_slice_mature(line_bufs[i], &mut line_cur[i], line_inputs[i]);
-            }
+                // Channel 0 input filtering + early reflections
+                let mut x0 = input[0] * excitation;
+                let high0 = high_filter.apply(&mut input_low[0], x0, true);
+                x0 += (high0 - x0) * lo_cut;
+                let low0 = low_filter.apply(&mut input_high[0], x0, false);
+                x0 += (low0 - x0) * hi_cut;
+                ring::push_slice_mature(in_buf0, &mut in_cur0, x0);
+                let mut late0 = ring::read_slice_mature_precomputed(
+                    in_buf0,
+                    in_cur0,
+                    late_delay_whole,
+                    late_delay_frac,
+                );
+                let early0 = if has_spin {
+                    let (si, co) = spin_sc[k];
+                    read_8_modulated(
+                        in_buf0,
+                        in_cur0,
+                        in_max0,
+                        si,
+                        co,
+                        spin_scale,
+                        predelay,
+                        &early_base,
+                        &early_weight_signed,
+                    )
+                } else {
+                    let mut sum = 0.0_f32;
+                    for i in 0..8 {
+                        let (w, f) = static_early0[i];
+                        sum += ring::read_slice_mature_precomputed(in_buf0, in_cur0, w, f)
+                            * early_weight_signed[i];
+                    }
+                    sum
+                };
+                late0 += early0 * 0.25;
 
-            previous = next;
-            let mut diff0 =
-                (delayed[0] + delayed[1] - delayed[2] - delayed[3] + delayed[4] + delayed[5]
+                // Channel 1 input filtering + early reflections
+                let mut x1 = input[1] * excitation;
+                let high1 = high_filter.apply(&mut input_low[1], x1, true);
+                x1 += (high1 - x1) * lo_cut;
+                let low1 = low_filter.apply(&mut input_high[1], x1, false);
+                x1 += (low1 - x1) * hi_cut;
+                ring::push_slice_mature(in_buf1, &mut in_cur1, x1);
+                let mut late1 = ring::read_slice_mature_precomputed(
+                    in_buf1,
+                    in_cur1,
+                    late_delay_whole,
+                    late_delay_frac,
+                );
+                let early1 = if has_spin {
+                    let (si_raw, co_raw) = spin_sc[k];
+                    read_8_modulated(
+                        in_buf1,
+                        in_cur1,
+                        in_max1,
+                        co_raw,
+                        -si_raw,
+                        spin_scale,
+                        predelay,
+                        &early_base,
+                        &early_weight_signed,
+                    )
+                } else {
+                    let mut sum = 0.0_f32;
+                    for i in 0..8 {
+                        let (w, f) = static_early1[i];
+                        sum += ring::read_slice_mature_precomputed(in_buf1, in_cur1, w, f)
+                            * early_weight_signed[i];
+                    }
+                    sum
+                };
+                late1 += early1 * 0.25;
+
+                // 8 FDN delay line reads
+                let delayed: [f32; 8] = if has_chorus {
+                    let (si, co) = chorus_sc[k];
+                    let mut whole = [0_u32; 8];
+                    let mut frac = [0.0_f32; 8];
+                    for i in 0..8 {
+                        let modulation =
+                            (si * CHORUS_TAP_COS[i] + co * CHORUS_TAP_SIN[i]) * chorus_depth;
+                        let d = (line_base[i] + modulation).clamp(1.0, line_max[i]);
+                        let wf = d.floor();
+                        whole[i] = wf as u32;
+                        frac[i] = d - wf;
+                    }
+                    let mut newer = [0.0_f32; 8];
+                    let mut older = [0.0_f32; 8];
+                    for i in 0..8 {
+                        let buf = &line_bufs[i];
+                        let len = buf.len();
+                        let cur = line_cur[i];
+                        let w = whole[i] as usize;
+                        let a = if cur >= w { cur - w } else { cur + len - w };
+                        if a > 0 {
+                            let pair = &buf[a - 1..=a];
+                            newer[i] = pair[1];
+                            older[i] = pair[0];
+                        } else {
+                            newer[i] = buf[0];
+                            older[i] = buf[len - 1];
+                        }
+                    }
+                    std::array::from_fn(|i| newer[i] + frac[i] * (older[i] - newer[i]))
+                } else {
+                    std::array::from_fn(|i| {
+                        let (w, f) = static_line[i];
+                        ring::read_slice_mature_precomputed(line_bufs[i], line_cur[i], w, f)
+                    })
+                };
+
+                let feedback = scatter(delayed, rotations);
+                let exc = [
+                    (late0 + late1) * 0.25,
+                    (-late0 + late1) * 0.25,
+                    (late0 - late1) * 0.25,
+                    (-late0 - late1) * 0.25,
+                ];
+                let mut line_inputs = [0.0_f32; 8];
+                for i in 0..8 {
+                    let sample = feedback[i];
+                    let low_state = clean(lo_alpha * feedback_low[i] + one_minus_lo_alpha * sample);
+                    feedback_low[i] = low_state;
+                    let low_shaped = sample * fb_mid[i] + low_state * fb_low_minus_mid[i];
+                    let high_state =
+                        clean(hi_alpha * feedback_high[i] + one_minus_hi_alpha * low_shaped);
+                    feedback_high[i] = high_state;
+                    let shaped =
+                        (high_state + (low_shaped - high_state) * fb_high_ratio[i]) * fb_norm[i];
+                    line_inputs[i] = shaped + exc[i & 3];
+                }
+                for i in 0..8 {
+                    ring::push_slice_mature(line_bufs[i], &mut line_cur[i], line_inputs[i]);
+                }
+
+                previous = next;
+                let mut diff0 =
+                    (delayed[0] + delayed[1] - delayed[2] - delayed[3] + delayed[4] + delayed[5]
+                        - delayed[6]
+                        - delayed[7])
+                        * 0.25;
+                let old00 = ring::read_slice_mature_precomputed(
+                    ap_buf00,
+                    ap_cur00,
+                    allpass_whole[0],
+                    allpass_frac[0],
+                );
+                let out00 = old00 - allpass_a * diff0;
+                ring::push_slice_mature(ap_buf00, &mut ap_cur00, diff0 + allpass_a * out00);
+                diff0 = out00;
+                let old01 = ring::read_slice_mature_precomputed(
+                    ap_buf01,
+                    ap_cur01,
+                    allpass_whole[1],
+                    allpass_frac[1],
+                );
+                let out01 = old01 - allpass_a * diff0;
+                ring::push_slice_mature(ap_buf01, &mut ap_cur01, diff0 + allpass_a * out01);
+                let ch0 = early0 * reflect + out01 * diffuse_gain;
+
+                let mut diff1 = (delayed[0] + delayed[1] + delayed[2] + delayed[3]
+                    - delayed[4]
+                    - delayed[5]
                     - delayed[6]
                     - delayed[7])
                     * 0.25;
-            let old00 = ring::read_slice_mature_precomputed(
-                ap_buf00,
-                ap_cur00,
-                allpass_whole[0],
-                allpass_frac[0],
-            );
-            let out00 = old00 - allpass_a * diff0;
-            ring::push_slice_mature(ap_buf00, &mut ap_cur00, diff0 + allpass_a * out00);
-            diff0 = out00;
-            let old01 = ring::read_slice_mature_precomputed(
-                ap_buf01,
-                ap_cur01,
-                allpass_whole[1],
-                allpass_frac[1],
-            );
-            let out01 = old01 - allpass_a * diff0;
-            ring::push_slice_mature(ap_buf01, &mut ap_cur01, diff0 + allpass_a * out01);
-            let ch0 = early0 * reflect + out01 * diffuse_gain;
+                let old10 = ring::read_slice_mature_precomputed(
+                    ap_buf10,
+                    ap_cur10,
+                    allpass_whole[0],
+                    allpass_frac[0],
+                );
+                let out10 = old10 - allpass_a * diff1;
+                ring::push_slice_mature(ap_buf10, &mut ap_cur10, diff1 + allpass_a * out10);
+                diff1 = out10;
+                let old11 = ring::read_slice_mature_precomputed(
+                    ap_buf11,
+                    ap_cur11,
+                    allpass_whole[1],
+                    allpass_frac[1],
+                );
+                let out11 = old11 - allpass_a * diff1;
+                ring::push_slice_mature(ap_buf11, &mut ap_cur11, diff1 + allpass_a * out11);
+                let ch1 = early1 * reflect + out11 * diffuse_gain;
 
-            let mut diff1 = (delayed[0] + delayed[1] + delayed[2] + delayed[3]
-                - delayed[4]
-                - delayed[5]
-                - delayed[6]
-                - delayed[7])
-                * 0.25;
-            let old10 = ring::read_slice_mature_precomputed(
-                ap_buf10,
-                ap_cur10,
-                allpass_whole[0],
-                allpass_frac[0],
-            );
-            let out10 = old10 - allpass_a * diff1;
-            ring::push_slice_mature(ap_buf10, &mut ap_cur10, diff1 + allpass_a * out10);
-            diff1 = out10;
-            let old11 = ring::read_slice_mature_precomputed(
-                ap_buf11,
-                ap_cur11,
-                allpass_whole[1],
-                allpass_frac[1],
-            );
-            let out11 = old11 - allpass_a * diff1;
-            ring::push_slice_mature(ap_buf11, &mut ap_cur11, diff1 + allpass_a * out11);
-            let ch1 = early1 * reflect + out11 * diffuse_gain;
+                let mid = (ch0 + ch1) * 0.5;
+                let side = (ch0 - ch1) * 0.5 * stereo_scale * 0.01;
+                next = [mid + side, mid - side];
 
-            let mid = (ch0 + ch1) * 0.5;
-            let side = (ch0 - ch1) * 0.5 * stereo_scale * 0.01;
-            next = [mid + side, mid - side];
-
-            let next_spin = spin_phase + spin_step;
-            spin_phase = if next_spin >= 1.0 {
-                next_spin - 1.0
-            } else {
-                next_spin
-            };
-            let next_chorus = chorus_phase + chorus_step;
-            chorus_phase = if next_chorus >= 1.0 {
-                next_chorus - 1.0
-            } else {
-                next_chorus
-            };
-
-            let room0 = previous[0] + (next[0] - previous[0]);
-            let room1 = previous[1] + (next[1] - previous[1]);
-            frame[0] = (dry_gain * input[0] + wet * room0).clamp(-16.0, 16.0);
-            frame[1] = (dry_gain * input[1] + wet * room1).clamp(-16.0, 16.0);
+                let room0 = previous[0] + (next[0] - previous[0]);
+                let room1 = previous[1] + (next[1] - previous[1]);
+                frame[0] = (dry_gain * input[0] + wet * room0).clamp(-16.0, 16.0);
+                frame[1] = (dry_gain * input[1] + wet * room1).clamp(-16.0, 16.0);
+            }
         }
 
         in0.cursor = in_cur0;
