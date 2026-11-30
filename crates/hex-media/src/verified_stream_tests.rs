@@ -9,12 +9,10 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
     time::SystemTime,
 };
 
 const PAGE_BYTES: usize = 64 * 1024;
-static NEXT_FILE: AtomicU64 = AtomicU64::new(1);
 
 struct TempFile(PathBuf);
 
@@ -42,11 +40,7 @@ impl Drop for TempFile {
 }
 
 fn temp_path() -> PathBuf {
-    let serial = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
-        "hex-media-verified-{}-{serial}.wav",
-        std::process::id()
-    ))
+    crate::test_temp::unique_path("hex-media-verified", ".wav")
 }
 
 fn limits(max_window_frames: usize) -> VerifiedWavReaderLimits {

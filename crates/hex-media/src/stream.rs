@@ -335,11 +335,9 @@ mod tests {
     use std::{
         fs::{self, OpenOptions},
         io::{Seek, SeekFrom, Write},
-        sync::atomic::{AtomicU64, Ordering},
         time::Duration,
     };
 
-    static NEXT_FILE: AtomicU64 = AtomicU64::new(1);
     const WINDOW_LIMITS: WavReaderLimits = WavReaderLimits::new(2_000_000, 20_000, 128, 12_000);
 
     struct TempFile(PathBuf);
@@ -368,11 +366,7 @@ mod tests {
     }
 
     fn temp_path() -> PathBuf {
-        let serial = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
-        std::env::temp_dir().join(format!(
-            "hex-media-window-{}-{serial}.wav",
-            std::process::id()
-        ))
+        crate::test_temp::unique_path("hex-media-window", ".wav")
     }
 
     fn format_chunk(encoding: u16, channels: u16, bits: u16) -> Vec<u8> {

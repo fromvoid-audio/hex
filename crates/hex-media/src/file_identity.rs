@@ -83,10 +83,7 @@ pub(crate) fn stable_identity(
 mod tests {
     use super::*;
     use crate::{Limits, decode_wav_file};
-    use std::{
-        sync::atomic::{AtomicUsize, Ordering},
-        time::Duration,
-    };
+    use std::time::Duration;
 
     fn wav(frames: usize) -> Vec<u8> {
         let data = vec![0_u8; frames * 2];
@@ -101,13 +98,8 @@ mod tests {
         bytes
     }
 
-    fn temp_path() -> std::path::PathBuf {
-        static COUNTER: AtomicUsize = AtomicUsize::new(0);
-        std::env::temp_dir().join(format!(
-            "hex-file-identity-{}-{}.wav",
-            std::process::id(),
-            COUNTER.fetch_add(1, Ordering::Relaxed)
-        ))
+    fn temp_path() -> crate::test_temp::TestTempFile {
+        crate::test_temp::TestTempFile::new("hex-file-identity", ".wav")
     }
 
     fn identity(path: &std::path::Path) -> SourceFileIdentity {
@@ -161,7 +153,6 @@ mod tests {
         let longer = identity(&path);
         assert_ne!(first, longer, "rewritten file");
         assert_eq!(longer.len(), wav(5).len() as u64);
-        std::fs::remove_file(path).expect("remove fixture");
     }
 
     #[test]

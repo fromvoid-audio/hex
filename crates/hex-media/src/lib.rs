@@ -40,6 +40,9 @@ pub(crate) const MAX_RESIDENT_HEADER_COUNT: usize = 4_096;
 mod codec_tests;
 
 #[cfg(test)]
+pub(crate) mod test_temp;
+
+#[cfg(test)]
 mod resample_stream_tests;
 
 #[cfg(test)]
@@ -444,13 +447,10 @@ mod tests {
 
     #[test]
     fn preserves_path_spelling_and_reports_decoded_metadata() {
-        let path = std::env::temp_dir().join(format!("hex-media-MiXeD-{}.wav", std::process::id()));
         let bytes = wav(1, 1, 16, &[0, 64]);
-        std::fs::write(&path, bytes).expect("write fixture");
-        let decoded = decode_wav_file(&path, LIMITS);
-        std::fs::remove_file(&path).expect("remove fixture");
-        let decoded = decoded.expect("valid file");
-        assert_eq!(decoded.path(), path);
+        let path = crate::test_temp::TestTempFile::write("hex-media-MiXeD", ".wav", &bytes);
+        let decoded = decode_wav_file(&path, LIMITS).expect("valid file");
+        assert_eq!(decoded.path(), path.as_path());
         assert_eq!(decoded.sample_rate(), 48_000);
         assert_eq!(decoded.frames(), 1);
         assert_eq!(decoded.channels(), 2);

@@ -7,10 +7,7 @@ use std::{
     fs::{self, OpenOptions},
     io::{Seek, SeekFrom, Write},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
 };
-
-static NEXT_FILE: AtomicU64 = AtomicU64::new(1);
 
 struct TempFile(PathBuf);
 
@@ -38,11 +35,7 @@ impl Drop for TempFile {
 }
 
 fn temp_path() -> PathBuf {
-    let serial = NEXT_FILE.fetch_add(1, Ordering::Relaxed);
-    std::env::temp_dir().join(format!(
-        "hex-media-resample-window-{}-{serial}.wav",
-        std::process::id()
-    ))
+    crate::test_temp::unique_path("hex-media-resample-window", ".wav")
 }
 
 fn push_chunk(chunks: &mut Vec<u8>, id: &[u8; 4], payload: &[u8]) {
