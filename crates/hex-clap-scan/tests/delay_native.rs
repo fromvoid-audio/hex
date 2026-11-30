@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 //! ORIGINAL protocol3 actual native FIFO oracles; never third-party admission.
+mod common;
+
 use hex_clap_scan::offline_protocol::{DELAY_PROFILE, DelayBlock, DelayOwner, DelayRequest, Point};
 use std::{
     io::Write,
@@ -7,20 +9,15 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
-static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 fn run(name: &str, r: &DelayRequest, deadline: u64, cancel: bool) -> (bool, serde_json::Value) {
     let path =
         PathBuf::from(std::env::var_os("HEX_CLAP_OFFLINE_RECEIPT").expect("explicit receipt"));
-    let file = std::env::temp_dir().join(format!(
-        "hex-clap-delay-{}-{}.json",
-        std::process::id(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    std::fs::write(&file, serde_json::to_vec(r).unwrap()).unwrap();
+    let file =
+        common::TestTempFile::write("hex-clap-delay", ".json", &serde_json::to_vec(r).unwrap());
     let mut child = Command::new(env!("CARGO_BIN_EXE_hex-clap-offline"))
         .arg(path)
         .arg(name)
-        .arg(&file)
+        .arg(&*file)
         .arg(deadline.to_string())
         .stdin(if cancel {
             Stdio::piped()
@@ -36,7 +33,6 @@ fn run(name: &str, r: &DelayRequest, deadline: u64, cancel: bool) -> (bool, serd
         child.stdin.take().unwrap().write_all(b"cancel\n").unwrap();
     }
     let output = child.wait_with_output().unwrap();
-    std::fs::remove_file(file).unwrap();
     let value = serde_json::from_slice(&output.stdout)
         .unwrap_or_else(|e| panic!("{e} {}", String::from_utf8_lossy(&output.stderr)));
     (output.status.success(), value)

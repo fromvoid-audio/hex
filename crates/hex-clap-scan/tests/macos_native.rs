@@ -1,4 +1,6 @@
 //! Actual enrolled arm64 Mac originals only. Never invoked as Linux native proof.
+mod common;
+
 use hex_clap_scan::offline_protocol::{Block, Point, Request};
 use std::{
     io::Write,
@@ -6,7 +8,6 @@ use std::{
     process::{Command, Stdio},
     time::Duration,
 };
-static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 fn root() -> PathBuf {
     if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
         panic!("actual arm64 Mac required");
@@ -69,14 +70,10 @@ fn run(
         Command::new(binary)
     };
     cmd.arg(&root).arg(name);
-    let file = gain.map(|v| {
-        let p = std::env::temp_dir().join(format!(
-            "hex-mac-gain-{}-{}.json",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
-        std::fs::write(&p, serde_json::to_vec(&v).unwrap()).unwrap();
-        cmd.arg(&p);
+    let _file = gain.map(|v| {
+        let p =
+            common::TestTempFile::write("hex-mac-gain", ".json", &serde_json::to_vec(&v).unwrap());
+        cmd.arg(&*p);
         p
     });
     let mut child = cmd
@@ -95,9 +92,6 @@ fn run(
         child.stdin.take().unwrap().write_all(b"cancel\n").unwrap();
     }
     let out = child.wait_with_output().unwrap();
-    if let Some(p) = file {
-        std::fs::remove_file(p).unwrap();
-    }
     let v = serde_json::from_slice(&out.stdout)
         .unwrap_or_else(|e| panic!("{e}: {}", String::from_utf8_lossy(&out.stderr)));
     (out.status.success(), v)

@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 //! Explicit ORIGINAL CLAP native fixtures; ignored unless independently built receipt supplied.
+mod common;
+
 use std::{
     io::{BufRead, BufReader, Write},
     path::PathBuf,
@@ -151,14 +153,16 @@ fn actual_descendant_reaped_kernel_ledger() {
 fn actual_failure_retains_previous_valid_discovery() {
     let (ok, old) = scan("good", 2000, false, None);
     assert!(ok);
-    let p = std::env::temp_dir().join(format!("hex-clap-prior-{}.json", std::process::id()));
-    std::fs::write(&p, serde_json::to_vec(&old).unwrap()).unwrap();
+    let p = common::TestTempFile::write(
+        "hex-clap-prior",
+        ".json",
+        &serde_json::to_vec(&old).unwrap(),
+    );
     let (ok, r) = scan("crash", 1000, false, Some(&p));
     assert!(!ok);
     clean(&r);
     assert_eq!(r["catalog"]["last_valid"], old["catalog"]["last_valid"]);
     assert!(r["catalog"]["last_error"].is_string());
-    std::fs::remove_file(p).unwrap();
 }
 #[test]
 #[ignore = "requires explicit pinned original CLAP receipt"]
@@ -177,8 +181,7 @@ fn arbitrary_installed_module_names_refuse_before_child() {
 #[ignore = "requires explicit pinned original CLAP receipt"]
 fn changed_receipt_after_real_spawn_refuses_after_cleanup() {
     let source = receipt();
-    let root = std::env::temp_dir().join(format!("hex-clap-stale-{}", std::process::id()));
-    std::fs::create_dir_all(&root).unwrap();
+    let root = common::TestTempDir::new("hex-clap-stale");
     let target = root.join("controlled-clap-fixtures.json");
     std::fs::copy(&source, &target).unwrap();
     for name in ["hex-clap-probe", "hang.clap"] {
@@ -214,7 +217,6 @@ fn changed_receipt_after_real_spawn_refuses_after_cleanup() {
             .unwrap()
             .contains("receipt changed")
     );
-    std::fs::remove_dir_all(root).unwrap();
 }
 #[test]
 #[ignore = "requires explicit pinned original CLAP receipt"]
@@ -250,8 +252,7 @@ fn inherited_auto_reap_negative_control_and_owned_cleanup_repair() {
 #[ignore = "requires explicit pinned original CLAP receipt"]
 fn real_module_digest_change_refuses_before_any_child() {
     let source = receipt();
-    let root = std::env::temp_dir().join(format!("hex-clap-digest-{}", std::process::id()));
-    std::fs::create_dir_all(&root).unwrap();
+    let root = common::TestTempDir::new("hex-clap-digest");
     let target = root.join("controlled-clap-fixtures.json");
     std::fs::copy(&source, &target).unwrap();
     for name in ["hex-clap-probe", "good.clap"] {
@@ -279,5 +280,4 @@ fn real_module_digest_change_refuses_before_any_child() {
             .unwrap()
             .contains("identity changed")
     );
-    std::fs::remove_dir_all(root).unwrap();
 }

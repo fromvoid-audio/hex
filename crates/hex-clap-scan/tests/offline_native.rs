@@ -1,5 +1,7 @@
 #![cfg(target_os = "linux")]
 //! Real ORIGINAL modules only. Explicit optimized offline builder receipt required.
+mod common;
+
 use hex_clap_scan::offline_protocol::{Block, Point, Request};
 use std::{
     io::Write,
@@ -7,7 +9,6 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
-static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 fn receipt() -> PathBuf {
     PathBuf::from(std::env::var_os("HEX_CLAP_OFFLINE_RECEIPT").expect("explicit original receipt"))
 }
@@ -46,16 +47,12 @@ fn run_at(
     deadline: u64,
     cancel: bool,
 ) -> (bool, serde_json::Value) {
-    let file = std::env::temp_dir().join(format!(
-        "hex-clap-offline-{}-{}.json",
-        std::process::id(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
-    std::fs::write(&file, serde_json::to_vec(r).unwrap()).unwrap();
+    let file =
+        common::TestTempFile::write("hex-clap-offline", ".json", &serde_json::to_vec(r).unwrap());
     let mut child = Command::new(env!("CARGO_BIN_EXE_hex-clap-offline"))
         .arg(path)
         .arg(name)
-        .arg(&file)
+        .arg(&*file)
         .arg(deadline.to_string())
         .stdin(if cancel {
             Stdio::piped()
@@ -71,7 +68,6 @@ fn run_at(
         child.stdin.take().unwrap().write_all(b"cancel\n").unwrap();
     }
     let output = child.wait_with_output().unwrap();
-    std::fs::remove_file(file).unwrap();
     let value = serde_json::from_slice(&output.stdout)
         .unwrap_or_else(|e| panic!("{e} {}", String::from_utf8_lossy(&output.stderr)));
     (output.status.success(), value)
@@ -428,8 +424,7 @@ fn actual_native_wire_negative_controls_refuse_before_module_load() {
 #[ignore = "requires original optimized native receipt"]
 fn actual_offline_receipt_helper_module_identity_refuse_before_launch() {
     let source = receipt().parent().unwrap().to_path_buf();
-    let target = std::env::temp_dir().join(format!("hex-clap-identity-{}", std::process::id()));
-    std::fs::create_dir(&target).unwrap();
+    let target = common::TestTempDir::new("hex-clap-identity");
     for item in std::fs::read_dir(&source).unwrap() {
         let item = item.unwrap();
         if item.file_type().unwrap().is_file() {
@@ -457,7 +452,6 @@ fn actual_offline_receipt_helper_module_identity_refuse_before_launch() {
         assert!(r["output"].is_null());
         std::fs::write(&path, &original).unwrap();
     }
-    std::fs::remove_dir_all(target).unwrap();
 }
 
 #[test]
