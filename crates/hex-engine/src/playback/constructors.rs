@@ -1,0 +1,377 @@
+//! `Playback` constructors, preroll wrappers, and current-sampler candidate bridges.
+use super::*;
+
+impl Playback {
+    pub(crate) fn new_audio_candidate(
+        revision: Arc<PreparedRevision>,
+    ) -> Result<Self, crate::AudioStorageError> {
+        let runtime = SessionPlayback::new_audio_candidate(Arc::clone(&revision))?;
+        Ok(Self::from_parts(revision, Some(Box::new(runtime)), None))
+    }
+    pub(crate) fn new_current_sampler_candidate(
+        revision: Arc<PreparedRevision>,
+        sources: &crate::native_device_resources::current_sampler::CurrentSamplerSources,
+    ) -> Result<Self, crate::AudioStorageError> {
+        let runtime =
+            SessionPlayback::new_current_sampler_candidate(Arc::clone(&revision), sources)?;
+        Ok(Self::from_parts(revision, Some(Box::new(runtime)), None))
+    }
+    pub(crate) fn current_sampler_console_available(&self) -> bool {
+        self.session_runtime
+            .as_ref()
+            .is_some_and(|r| r.current_sampler_console_available())
+    }
+    #[cfg(test)]
+    pub(crate) fn test_pending_current_sampler_counts(
+        &self,
+        index: usize,
+    ) -> Option<(usize, usize)> {
+        self.session_runtime
+            .as_ref()?
+            .test_pending_current_sampler_counts(index)
+    }
+    #[cfg(test)]
+    pub(crate) fn test_current_sampler_route_proofs(
+        &self,
+        index: usize,
+    ) -> Option<(u64, usize, usize)> {
+        self.session_runtime
+            .as_ref()?
+            .test_current_sampler_route_proofs(index)
+    }
+    pub(crate) fn current_sampler_keyboard_epoch(&self) -> Option<u64> {
+        let epoch = self
+            .session_runtime
+            .as_ref()?
+            .current_sampler_keyboard_epoch;
+        (epoch != 0).then_some(epoch)
+    }
+    pub(crate) fn current_sampler_keyboard_rejected_epoch(&self) -> Option<u64> {
+        let runtime = self.session_runtime.as_ref()?;
+        (runtime.current_sampler_keyboard_epoch != 0
+            && runtime
+                .current_sampler_keyboards
+                .iter()
+                .any(|k| k.current_rejected()))
+        .then_some(runtime.current_sampler_keyboard_epoch)
+    }
+    pub(crate) fn apply_current_sampler_keyboard(
+        &mut self,
+        frame: Option<crate::computer_keyboard::CurrentSamplerKeyboardFrame>,
+    ) -> Result<(), Invalid> {
+        self.session_runtime
+            .as_mut()
+            .ok_or(Invalid("sampler runtime unavailable"))?
+            .apply_current_sampler_keyboard(frame)
+    }
+    pub(crate) fn render_current_sampler<P: MediaPages + ?Sized>(
+        &mut self,
+        output: &mut [Frame],
+        pages: Option<&mut P>,
+        observer: Option<&mut crate::NodeSignalObserver<'_>>,
+        project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
+        sources: &crate::native_device_resources::current_sampler::CurrentSamplerSources,
+    ) -> Result<(), Invalid> {
+        self.render_current_sampler_with_foreign(
+            output,
+            pages,
+            observer,
+            project,
+            sources,
+            &mut hex_lattice::RefuseForeign,
+        )
+    }
+    pub(crate) fn render_current_sampler_with_foreign<P: MediaPages + ?Sized>(
+        &mut self,
+        output: &mut [Frame],
+        pages: Option<&mut P>,
+        observer: Option<&mut crate::NodeSignalObserver<'_>>,
+        project: Option<&mut crate::ProjectOutputTap<'_, '_>>,
+        sources: &crate::native_device_resources::current_sampler::CurrentSamplerSources,
+        foreign: &mut dyn hex_lattice::ForeignProcessors,
+    ) -> Result<(), Invalid> {
+        let mut pages = pages;
+        let mut observer = observer;
+        let mut project = project;
+        self.render_declicked(output, |playback, output, offset| {
+            let runtime = playback
+                .session_runtime
+                .as_mut()
+                .ok_or(Invalid("current sampler runtime missing"))?;
+            let mut foreign = ShiftedForeign {
+                inner: &mut *foreign,
+                offset,
+            };
+            with_part_offset(project.as_deref_mut(), offset, |project| {
+                with_shifted_observer(observer.as_deref_mut(), offset, |observer| {
+                    runtime
+                        .render_current_sampler_with_foreign(
+                            output,
+                            pages.as_deref_mut(),
+                            observer,
+                            project,
+                            sources,
+                            &mut foreign,
+                        )
+                        .map_err(|e| Invalid(e.diagnostic_message()))
+                })
+            })
+        })
+    }
+    pub(crate) fn validate_candidate_runtime_storage(
+        &self,
+        metadata: usize,
+    ) -> Result<(), crate::AudioStorageError> {
+        self.session_runtime
+            .as_ref()
+            .ok_or(crate::AudioStorageError::UnsupportedGraph)?
+            .validate_candidate_runtime_storage(metadata)
+    }
+    #[cfg(any(test, feature = "instrument-test-support"))]
+    pub(crate) fn test_track_boxes(
+        &self,
+        track: hex_project::TrackId,
+    ) -> Option<(Option<usize>, Option<usize>)> {
+        self.session_runtime.as_ref()?.test_track_boxes(track)
+    }
+    #[cfg(any(test, feature = "instrument-test-support"))]
+    pub(crate) fn test_tail_boxes(
+        &self,
+        track: hex_project::TrackId,
+    ) -> Option<(Option<usize>, Option<usize>)> {
+        self.session_runtime.as_ref()?.test_tail_boxes(track)
+    }
+    #[cfg(any(test, feature = "instrument-test-support"))]
+    pub(crate) fn test_tail_activity(&self, track: hex_project::TrackId) -> Option<(bool, bool)> {
+        self.session_runtime.as_ref()?.test_tail_activity(track)
+    }
+    #[cfg(test)]
+    pub(crate) fn test_populate_unsupported_tail(&mut self) {
+        if let Some(runtime) = self.session_runtime.as_mut() {
+            runtime.test_populate_unsupported_tail();
+        }
+    }
+    pub(crate) fn visit_candidate_groups(
+        &self,
+        visit: &mut impl FnMut(u8, usize, bool) -> Result<(), crate::AudioStorageError>,
+    ) -> Result<(), crate::AudioStorageError> {
+        let Self {
+            metronome,
+            tuning_audition,
+            project: _,
+            prepared_revision,
+            resident_pcm_publication,
+            session_runtime,
+            linear_runtime,
+            session_unavailable: _,
+            position: _,
+            performance_frame: _,
+            performance_clock_exhausted: _,
+            transport_fade: _,
+            playing: _,
+        } = self;
+        if tuning_audition.is_some()
+            || resident_pcm_publication.is_some()
+            || self.has_foreign_continuation_states()
+        {
+            return Err(crate::AudioStorageError::UnsupportedGraph);
+        }
+        visit(9, 0, true)?; // actual Project handle
+        visit(10, 0, prepared_revision.is_some())?;
+        visit(11, 0, metronome.is_some())?;
+        visit(12, 0, session_runtime.is_some())?;
+        visit(13, 0, linear_runtime.is_some())?;
+        session_runtime
+            .as_ref()
+            .ok_or(crate::AudioStorageError::UnsupportedGraph)?
+            .visit_candidate_groups(visit)
+    }
+    pub fn new(project: Project) -> Self {
+        Self::from_shared(Arc::new(project))
+    }
+
+    /// Share a control-side compiled project without recompiling or copying its graph.
+    /// This constructor deliberately keeps legacy Arrangement-only behavior.
+    pub fn from_shared(project: Arc<Project>) -> Self {
+        let linear_runtime = Some(Box::new(RendererRuntime::new(&project)));
+        let metronome = None;
+        Self {
+            metronome,
+            tuning_audition: None,
+            project,
+            prepared_revision: None,
+            resident_pcm_publication: None,
+            session_runtime: None,
+            linear_runtime,
+            session_unavailable: None,
+            position: 0,
+            performance_frame: 0,
+            performance_clock_exhausted: false,
+            transport_fade: Box::default(),
+            playing: false,
+        }
+    }
+
+    /// Retain an accepted artifact with the shared prepared route runtime.
+    /// If Session runtime admission fails, its capability error stays explicit;
+    /// the existing finite fallback remains available where it is safe.
+    pub fn from_prepared(prepared_revision: Arc<PreparedRevision>) -> Self {
+        match SessionPlayback::new(Arc::clone(&prepared_revision)) {
+            Ok(runtime) => Self::from_parts(prepared_revision, Some(Box::new(runtime)), None),
+            Err(error) => Self::from_parts(prepared_revision, None, Some(error)),
+        }
+    }
+
+    /// Fallibly prepare the bounded Session runtime on a control worker.
+    /// A successful runtime begins with all tracks owned by Arrangement.
+    pub fn try_from_prepared_with_session(
+        prepared_revision: Arc<PreparedRevision>,
+    ) -> Result<Self, crate::SessionPlaybackError> {
+        let runtime = SessionPlayback::new(Arc::clone(&prepared_revision))?;
+        Ok(Self::from_parts(
+            prepared_revision,
+            Some(Box::new(runtime)),
+            None,
+        ))
+    }
+
+    /// Build the ordinary Session/Arrangement runtime against its compiler's exact original-source
+    /// set. Source custody stays in runtime leases and follows outgoing runtime tails.
+    pub fn try_from_prepared_with_device_resources(
+        prepared_revision: Arc<PreparedRevision>,
+        resources: &crate::native_device_resources::PreparedDeviceResources,
+    ) -> Result<Self, crate::SessionPlaybackError> {
+        let runtime =
+            SessionPlayback::new_with_device_resources(Arc::clone(&prepared_revision), resources)?;
+        Ok(Self::from_parts(
+            prepared_revision,
+            Some(Box::new(runtime)),
+            None,
+        ))
+    }
+
+    /// Prepare an unused interactive candidate retaining a launched section loop.
+    /// This performs no seek or replay; the ordinary callback handoff owns clock/state transfer.
+    pub fn try_from_prepared_section_candidate(
+        prepared_revision: Arc<PreparedRevision>,
+        resources: &crate::native_device_resources::PreparedDeviceResources,
+        region: hex_project::LoopRegion,
+    ) -> Result<Self, crate::SessionPlaybackError> {
+        let runtime = SessionPlayback::new_section_candidate(
+            Arc::clone(&prepared_revision),
+            resources,
+            region,
+        )?;
+        Ok(Self::from_parts(
+            prepared_revision,
+            Some(Box::new(runtime)),
+            None,
+        ))
+    }
+
+    /// Install a completed control-prepared Arrangement preroll without
+    /// reconstructing or seeking the runtime. The runtime's exact prepared
+    /// revision, clocks and play state are retained as-is. This is still the
+    /// linear Arrangement-only policy: Session route actions and live native
+    /// promotion are not supported by this constructor.
+    pub fn from_arrangement_preroll(
+        runtime: SessionPlayback,
+    ) -> Result<Self, crate::ArrangementPrerollError> {
+        if !runtime.is_linear_arrangement_export() {
+            return Err(crate::ArrangementPrerollError::CandidatePositionMismatch);
+        }
+        Ok(Self::from_prerolled_session_runtime(runtime))
+    }
+
+    /// Wrap an interactive Session runtime without reconstructing, seeking, or
+    /// changing its route policy. The caller must supply a runtime prepared by
+    /// `prepare_interactive_arrangement_preroll_from_revision` and perform its
+    /// own current-project/route admission checks; this wrapper does not prove
+    /// the runtime's target frame or that it is ready for live publication.
+    /// The wrapped runtime remains Session-capable and can accept route
+    /// commands or serve as the predecessor for an ordinary graph-handoff
+    /// candidate.
+    pub fn from_interactive_arrangement_preroll(
+        runtime: SessionPlayback,
+    ) -> Result<Self, crate::ArrangementPrerollError> {
+        if runtime.is_linear_arrangement_export() {
+            return Err(crate::ArrangementPrerollError::CandidatePositionMismatch);
+        }
+        Ok(Self::from_prerolled_session_runtime(runtime))
+    }
+
+    fn from_prerolled_session_runtime(runtime: SessionPlayback) -> Self {
+        let prepared_revision = Arc::clone(runtime.prepared_revision());
+        let project = Arc::clone(prepared_revision.arrangement());
+        let metronome = (!runtime.is_linear_arrangement_export())
+            .then(|| {
+                Metronome::prepare(project.sample_rate(), project.main_latency_frames())
+                    .ok()
+                    .map(Box::new)
+            })
+            .flatten();
+        let position = runtime.arrangement_frame();
+        let performance_frame = runtime.performance_frame();
+        let playing = runtime.playing();
+        Self {
+            metronome,
+            tuning_audition: None,
+            project,
+            prepared_revision: Some(prepared_revision),
+            resident_pcm_publication: None,
+            session_runtime: Some(Box::new(runtime)),
+            linear_runtime: None,
+            session_unavailable: None,
+            position,
+            performance_frame,
+            performance_clock_exhausted: false,
+            transport_fade: Box::default(),
+            playing,
+        }
+    }
+
+    /// Retain a valid Arrangement artifact when the optional Session runtime
+    /// could not be prepared. The capability failure remains explicit.
+    pub fn from_prepared_with_session_unavailable(
+        prepared_revision: Arc<PreparedRevision>,
+        error: crate::SessionPlaybackError,
+    ) -> Self {
+        Self::from_parts(prepared_revision, None, Some(error))
+    }
+
+    pub(super) fn from_parts(
+        prepared_revision: Arc<PreparedRevision>,
+        session_runtime: Option<Box<SessionPlayback>>,
+        session_unavailable: Option<crate::SessionPlaybackError>,
+    ) -> Self {
+        let project = Arc::clone(prepared_revision.arrangement());
+        let metronome = Metronome::prepare(project.sample_rate(), project.main_latency_frames())
+            .ok()
+            .map(Box::new);
+        let refuses_unowned_prepared_fallback = session_runtime.is_none()
+            && session_unavailable.is_some()
+            && (prepared_revision.session().has_mutable_instruments()
+                || !project.main_device_chain.is_empty()
+                || project
+                    .tracks()
+                    .iter()
+                    .any(|track| track.has_device_chain() || track.has_instrument_source()));
+        let linear_runtime = (session_runtime.is_none() && !refuses_unowned_prepared_fallback)
+            .then(|| Box::new(RendererRuntime::new(&project)));
+        Self {
+            metronome,
+            tuning_audition: None,
+            project,
+            prepared_revision: Some(prepared_revision),
+            resident_pcm_publication: None,
+            session_runtime,
+            linear_runtime,
+            session_unavailable,
+            position: 0,
+            performance_frame: 0,
+            performance_clock_exhausted: false,
+            transport_fade: Box::default(),
+            playing: false,
+        }
+    }
+}
