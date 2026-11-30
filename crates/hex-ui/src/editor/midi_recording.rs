@@ -434,55 +434,13 @@ impl EditorView {
                     Some("select an arrangement midi track or clip before recording".into());
                 return;
             };
-            let binding = if explicit_track.is_some() {
-                if overdub
-                    && self.selected_track == Some(track)
-                    && let Some(clip) = self.selected_clip
-                {
-                    match MidiTakeBinding::capture_with_grid(
-                        &state.project,
-                        track,
-                        clip,
-                        grid.clone(),
-                    ) {
-                        Ok(binding)
-                            if match binding.loop_region() {
-                                Some((_, loop_end)) => position < loop_end,
-                                None => {
-                                    (binding.first_frame()..binding.end_frame()).contains(&position)
-                                }
-                            } =>
-                        {
-                            Ok(binding)
-                        }
-                        _ => MidiTakeBinding::capture_track_with_overdub(
-                            &state.project,
-                            track,
-                            position,
-                            grid,
-                            true,
-                        ),
-                    }
-                } else {
-                    MidiTakeBinding::capture_track_with_overdub(
-                        &state.project,
-                        track,
-                        position,
-                        grid,
-                        overdub,
-                    )
-                }
-            } else if overdub && let Some(clip) = self.selected_clip {
-                MidiTakeBinding::capture_with_grid(&state.project, track, clip, grid)
-            } else {
-                MidiTakeBinding::capture_track_with_overdub(
-                    &state.project,
-                    track,
-                    position,
-                    grid,
-                    overdub,
-                )
-            };
+            let binding = MidiTakeBinding::capture_track_with_overdub(
+                &state.project,
+                track,
+                position,
+                grid,
+                overdub,
+            );
             (binding, position)
         };
         let binding = match binding {
@@ -1004,7 +962,7 @@ mod lifecycle_tests {
     use super::*;
     use std::time::Instant;
 
-    fn open_output() -> (
+    pub(super) fn open_output() -> (
         hex_audio::WorkerPreparedOutput,
         hex_audio::worker_fixture::HeadlessBackend,
     ) {
@@ -1038,7 +996,7 @@ mod lifecycle_tests {
             }
         }
     }
-    fn audio(client: hex_audio::prepared::Client) -> crate::EditorAudio {
+    pub(super) fn audio(client: hex_audio::prepared::Client) -> crate::EditorAudio {
         crate::EditorAudio {
             control: client,
             sample_rate: 48_000,
@@ -1674,4 +1632,202 @@ fn live_midi_recording_paints_completed_and_held_notes_on_arrangement_lane(
         .debug_bounds("live-midi-recording-notes")
         .expect("live recorded notes must paint inside live recording clip");
     assert!(f32::from(note_bounds.size.width) > 0.0);
+}
+
+#[cfg(all(test, feature = "ui-test-support"))]
+#[gpui::test]
+fn overdub_with_selected_clip_stays_open_ended_across_subsequent_clip_boundary(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::midi_canvas::creation_tests::{fixture, pump};
+    use hex_project::{BeatTime, Command, MidiNoteInsert};
+    use std::sync::Arc;
+
+    let _output_fixture_guard =
+        crate::editor::device_panel::tests::eq_ui_tests::graph_layout_tests::status_fixture_guard();
+    let (mut visual, editor, _environment, clip1) = fixture(cx);
+    editor.update(&mut visual, |view, _| {
+        let track = view.selected_track.unwrap();
+        assert!(view.enqueue(Request::Edit(Command::InsertInstrument {
+            track,
+            state: hex_project::default_instrument_state().unwrap(),
+        })));
+    });
+    pump(&editor, &mut visual);
+
+    // Place a second clip right after clip1 so overdubbing from clip1 hits clip2.
+    let (track, clip1_end_beat) = editor.read_with(&visual, |view, _| {
+        let track = view.selected_track.unwrap();
+        let c1 = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .midi_clips()
+            .iter()
+            .find(|c| c.id() == clip1)
+            .unwrap();
+        (
+            track,
+            BeatTime::from_raw(c1.start().raw() + c1.length().raw()),
+        )
+    });
+    editor.update(&mut visual, |view, _| {
+        assert!(view.enqueue(Request::Edit(Command::PlaceMidiClipWithNotes {
+            track,
+            start: clip1_end_beat,
+            length: BeatTime::from_quarters(4).unwrap(),
+            notes: vec![MidiNoteInsert {
+                active: true,
+                start: BeatTime::ZERO,
+                duration: BeatTime::from_quarters(1).unwrap(),
+                pitch: 67,
+                channel: 0,
+                velocity: 90,
+            }],
+        })));
+    });
+    pump(&editor, &mut visual);
+
+    let (project, generation, revision, clip1_end_frame) = editor.read_with(&visual, |view, _| {
+        let state = view.state.as_ref().unwrap();
+        let end_frame = state
+            .project
+            .tempo_map()
+            .beat_to_frame(clip1_end_beat)
+            .unwrap();
+        (
+            Arc::clone(&state.project),
+            view.project_generation,
+            state.revision,
+            end_frame,
+        )
+    });
+    let prepared = Arc::new(
+        hex_engine::PreparedRevision::prepare(
+            &project,
+            &Default::default(),
+            Arc::new(hex_engine::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let (mut output, mut backend) = lifecycle_tests::open_output();
+    let client = output.take_client().unwrap();
+    let mut playback =
+        hex_engine::playback::Playback::try_from_prepared_with_session(prepared).unwrap();
+    playback.apply(hex_engine::playback::PlaybackCommand::Play);
+    output
+        .publication
+        .control()
+        .unwrap()
+        .publish_with_admission_and_source_on_control(
+            playback,
+            hex_audio::prepared::PublicationPolicy::InheritRuntime,
+            hex_engine::AudioSourceContext {
+                project_generation: generation,
+                editor_revision: revision,
+            },
+            |_| Ok::<_, ()>(()),
+        )
+        .unwrap();
+    backend
+        .render_direct(&mut [[0.0; 2]; 64], &mut [0.0; 128])
+        .unwrap();
+
+    editor.update(&mut visual, |view, _| {
+        view.audio = Some(lifecycle_tests::audio(client));
+        view.computer_keyboard.enabled = true;
+        view.selected_track = Some(track);
+        view.selected_clip = Some(clip1);
+        if let Some(pending) = view.audio_pub.pending_playback.take() {
+            assert_eq!(pending.project_revision, revision);
+        }
+        view.toggle_midi_overdub();
+        assert!(view.midi_overdub_enabled());
+
+        // Start overdubbing with clip1 selected via transport record path (explicit track).
+        view.toggle_midi_recording_for_track(Some(track));
+        assert_eq!(view.midi_editor.recorder.mode, Mode::Preparing);
+        let binding = view
+            .midi_editor
+            .recorder
+            .binding
+            .as_ref()
+            .expect("overdub binding");
+        assert_eq!(
+            binding.end_frame(),
+            hex_engine::midi_capture::OPEN_ENDED_CAPTURE_END_FRAME,
+            "overdubbing with a selected clip must stay open-ended past clip1_end_frame ({clip1_end_frame}) so crossing into clip2 never auto-finishes or cuts off held notes"
+        );
+        // Verify a note held across clip1_end_frame into clip2 survives un-truncated and merges both clips.
+        let sustained_start = clip1_end_frame / 2;
+        let sustained_end = clip1_end_frame + 24_000;
+        let cmd = hex_session::midi_recording::finish_take(
+            &project,
+            binding,
+            &[RecordedMidiNote {
+                start_frame: sustained_start,
+                end_frame: sustained_end,
+                pitch: 64,
+                channel: 0,
+                velocity: 100,
+            }],
+            sustained_end + 1_000,
+        )
+        .unwrap()
+        .unwrap();
+        let Command::PlaceMidiClipWithNotes { notes, .. } = cmd else {
+            panic!("expected merged clip command across clip1 and clip2");
+        };
+        let held_note = notes
+            .iter()
+            .find(|n| n.pitch == 64)
+            .expect("sustained held note must be present");
+        let expected_end_beat = project.tempo_map().frame_to_beat(sustained_end).unwrap();
+        let expected_start_beat = project.tempo_map().frame_to_beat(sustained_start).unwrap();
+        assert_eq!(
+            held_note.start.raw() + held_note.duration.raw(),
+            expected_end_beat.raw(),
+            "held note must extend through release past clip1 boundary ({expected_start_beat:?}..{expected_end_beat:?})"
+        );
+        assert!(
+            notes.iter().any(|n| n.pitch == 67),
+            "existing clip2 notes must be preserved in merged overdub clip"
+        );
+        view.finish_midi_recording();
+        view.cancel_computer_keyboard();
+    });
+    pump(&editor, &mut visual);
+    editor.update(&mut visual, |view, _| {
+        if let Some(pending) = view.audio_pub.pending_playback.take() {
+            assert_eq!(pending.project_revision, revision);
+        }
+        // Also verify toggle_midi_recording() (no explicit track) stays open-ended.
+        view.toggle_midi_recording();
+        assert_eq!(
+            view.midi_editor.recorder.mode,
+            Mode::Preparing,
+            "{:?}",
+            view.error
+        );
+        let binding = view
+            .midi_editor
+            .recorder
+            .binding
+            .as_ref()
+            .expect("overdub binding");
+        assert_eq!(
+            binding.end_frame(),
+            hex_engine::midi_capture::OPEN_ENDED_CAPTURE_END_FRAME,
+            "toggle_midi_recording with overdub and selected clip must stay open-ended"
+        );
+        view.finish_midi_recording();
+        view.cancel_computer_keyboard();
+        view.audio.as_mut().unwrap().control.close();
+        view.audio = None;
+    });
+    backend.close();
 }
