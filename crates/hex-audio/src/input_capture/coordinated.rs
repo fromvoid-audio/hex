@@ -774,18 +774,13 @@ mod tests {
     };
     use cpal::StreamInstant;
     use hex_engine::ProjectSignal;
+    use std::sync::atomic::AtomicU8;
     use std::sync::atomic::{AtomicBool, Ordering::Release};
-    use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
     struct Temp(PathBuf);
     impl Temp {
         fn new() -> Self {
-            Self(std::env::temp_dir().join(format!(
-                "hex-coordinated-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            )))
+            Self(crate::test_temp::unique_path("hex-coordinated"))
         }
     }
     impl Drop for Temp {

@@ -59,6 +59,8 @@ mod render_fault;
 pub mod rolling_recorder;
 pub mod sample_preview;
 pub mod sample_recording;
+#[cfg(test)]
+mod test_temp;
 #[cfg(target_os = "macos")]
 pub use device::PluginOutputObservation;
 pub use device::{PluginBridgeQuantum, PreparedOutput, WorkerOutputProfile, WorkerPreparedOutput};

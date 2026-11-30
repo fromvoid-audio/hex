@@ -646,8 +646,7 @@ mod tests {
         use hex_plugin_host::protocol::ParameterEditKind;
         use std::time::{Duration, Instant};
         if std::env::var_os("HEX_ROOT_EDIT_CHILD").is_none() {
-            let dir = std::env::temp_dir().join(format!("hex-root-edits-{}", std::process::id()));
-            std::fs::create_dir(&dir).unwrap();
+            let dir = crate::test_temp::TestTempDir::new("hex-root-edits");
             let output = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
@@ -661,7 +660,7 @@ mod tests {
                 .env("HEX_ORIGINAL_INSTANCE_RELEASE", dir.join("release"))
                 .output()
                 .unwrap();
-            std::fs::remove_dir_all(dir).unwrap();
+            drop(dir);
             assert!(
                 output.status.success(),
                 "{}\n{}",

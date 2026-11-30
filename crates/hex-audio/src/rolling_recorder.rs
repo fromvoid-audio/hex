@@ -836,9 +836,8 @@ mod tests {
             frames: vec![[0.25, -0.5]; 128],
             dropped_blocks: 0,
         };
-        let dir = std::env::temp_dir().join(format!("hex-rolling-wav-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let take = snap.write_wav(&dir).unwrap();
+        let dir = crate::test_temp::TestTempDir::uncreated("hex-rolling-wav");
+        let take = snap.write_wav(dir.path()).unwrap();
         assert_eq!(take.frames, 128);
         assert_eq!(take.sample_rate, 48_000);
         assert_eq!(take.source, Source::Track(42));
@@ -846,6 +845,5 @@ mod tests {
         assert_eq!(bytes.len(), 44 + 128 * 8);
         assert_eq!(&bytes[0..4], b"RIFF");
         assert_eq!(&bytes[8..12], b"WAVE");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }
