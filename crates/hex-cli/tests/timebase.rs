@@ -1,23 +1,24 @@
 //! Persisted musical edits must not retime or warp frame-anchored source audio.
+mod common;
+
+use common::TestTempDir;
 use hex_project::{
     Command, Editor, Project,
     timebase::{BeatTime, Meter, Tempo},
 };
-use std::{fs, path::PathBuf, process::Command as ProcessCommand};
+use std::{fs, process::Command as ProcessCommand};
 
-struct Fixture(PathBuf);
+struct Fixture(TestTempDir);
 impl Fixture {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("hex-cli-timebase-{}", std::process::id()));
-        fs::create_dir(&path).unwrap();
-        let fixture = Self(path);
+        let fixture = Self(TestTempDir::new("hex-cli-timebase"));
         fixture.run(&["demo", "Original-MiXeD.wav"]);
         fixture.run(&["import-project", "Original-MiXeD.wav", "initial.hex"]);
         fixture
     }
     fn run(&self, args: &[&str]) {
         let result = ProcessCommand::new(env!("CARGO_BIN_EXE_hex-cli"))
-            .current_dir(&self.0)
+            .current_dir(self.0.path())
             .args(args)
             .output()
             .unwrap();
@@ -34,11 +35,6 @@ impl Fixture {
         assert_eq!(hex_storage::load(self.0.join(&metadata)).unwrap(), *project);
         self.run(&["render-project", &metadata, &output]);
         fs::read(self.0.join(output)).unwrap()
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

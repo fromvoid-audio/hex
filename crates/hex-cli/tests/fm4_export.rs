@@ -1,24 +1,12 @@
+mod common;
+
+use common::TestTempDir;
 use hex_engine::{NativeDeviceClass, default_native_device_state_for_class};
 use hex_project::{BeatTime, Command, Created, Editor, Project};
-use std::{
-    f64::consts::TAU,
-    fs,
-    path::PathBuf,
-    process::Command as ProcessCommand,
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::{f64::consts::TAU, fs, process::Command as ProcessCommand};
 
 const RATE: u32 = 48_000;
 const PHASE_SCALE: f64 = 18_446_744_073_709_551_616.0;
-static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
-
-struct TempDir(PathBuf);
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
-    }
-}
 
 #[test]
 fn built_in_fm4_offline_export_matches_independent_carrier_pcm() {
@@ -76,16 +64,12 @@ fn built_in_fm4_offline_export_matches_independent_carrier_pcm() {
             velocity: 127,
         })
         .expect("MIDI note");
-    let unique = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-    let directory_path =
-        std::env::temp_dir().join(format!("hex-fm4-export-{}-{unique}", std::process::id()));
-    fs::create_dir(&directory_path).expect("create isolated export directory");
-    let directory = TempDir(directory_path);
-    hex_storage::save_new(directory.0.join("project.hex"), editor.project())
+    let directory = TestTempDir::new("hex-fm4-export");
+    hex_storage::save_new(directory.join("project.hex"), editor.project())
         .expect("save FM4 project");
     let export = || {
         ProcessCommand::new(env!("CARGO_BIN_EXE_hex-cli"))
-            .current_dir(&directory.0)
+            .current_dir(directory.path())
             .args([
                 "export-project",
                 "project.hex",
@@ -103,7 +87,7 @@ fn built_in_fm4_offline_export_matches_independent_carrier_pcm() {
         "{}",
         String::from_utf8_lossy(&result.stderr)
     );
-    let path = directory.0.join("output.wav");
+    let path = directory.join("output.wav");
     let bytes = fs::read(&path).expect("read exported WAV");
     assert_eq!(bytes.len(), 44 + 256 * 4);
     assert_eq!(&bytes[0..4], b"RIFF");

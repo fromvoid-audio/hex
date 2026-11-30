@@ -1231,30 +1231,19 @@ mod tests {
         CliExportPages, CliStreamSource, ParsedExportArgs, parse_export_args, parse_format,
         refuse_protected_destination, stream_reader_limits,
     };
+    use crate::test_temp::TestTempDir;
     use hex_engine::{MediaPages, STREAM_PAGE_FRAMES, StreamSourceKey};
     use hex_export::{ExportFormat, ExportNormalization, ExportOptions, PreparedExportPages};
     use hex_media::VerifiedWavReader;
     use hex_project::{Command, Editor, Project};
-    use std::{
-        ffi::OsString,
-        fs,
-        path::PathBuf,
-        sync::atomic::{AtomicU64, Ordering},
-    };
+    use std::{ffi::OsString, fs, path::PathBuf};
 
     fn os_args(items: &[&str]) -> Vec<OsString> {
         items.iter().map(OsString::from).collect()
     }
 
-    fn temp_dir(tag: &str) -> PathBuf {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "hex-cli-unit-{tag}-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn temp_dir(tag: &str) -> TestTempDir {
+        TestTempDir::new(&format!("hex-cli-unit-{tag}"))
     }
 
     fn mono_wav_bytes(samples: &[i16], rate: u32) -> Vec<u8> {
@@ -1423,8 +1412,6 @@ mod tests {
         assert!(pages.page(key, 1).is_none());
         // The page miss above must fail complete_chunk so partial output is never published.
         assert!(pages.complete_chunk().is_err());
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1454,8 +1441,6 @@ mod tests {
         assert!(
             refuse_protected_destination(&project_path, editor.project(), &safe_output).is_ok()
         );
-
-        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1528,6 +1513,5 @@ mod tests {
             assert_eq!(page.frames[0][0], 4_096.0 / 32_768.0);
         }
         pages.complete_chunk().unwrap();
-        let _ = fs::remove_dir_all(&dir);
     }
 }

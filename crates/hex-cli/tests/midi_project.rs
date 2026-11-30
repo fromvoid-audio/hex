@@ -1,28 +1,22 @@
 //! A saved instrument project must never export an apparently successful silent mix.
-use hex_project::{BeatTime, Command, Created, Editor, Tempo};
-use std::{fs, path::PathBuf, process::Command as ProcessCommand};
+mod common;
 
-struct Fixture(PathBuf);
+use common::TestTempDir;
+use hex_project::{BeatTime, Command, Created, Editor, Tempo};
+use std::process::Command as ProcessCommand;
+
+struct Fixture(TestTempDir);
 impl Fixture {
     fn new() -> Self {
-        let path =
-            std::env::temp_dir().join(format!("hex-cli-midi-project-{}", std::process::id()));
-        fs::create_dir(&path).unwrap();
-        Self(path)
+        Self(TestTempDir::new("hex-cli-midi-project"))
     }
 
     fn run(&self, args: &[&str]) -> std::process::Output {
         ProcessCommand::new(env!("CARGO_BIN_EXE_hex-cli"))
-            .current_dir(&self.0)
+            .current_dir(self.0.path())
             .args(args)
             .output()
             .unwrap()
-    }
-}
-
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
