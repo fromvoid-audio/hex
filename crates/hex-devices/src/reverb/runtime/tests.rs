@@ -356,3 +356,88 @@ fn settled_block_matches_per_frame_tank_bit_for_bit() {
         }
     }
 }
+
+#[test]
+fn mature_settled_block_matches_per_frame_oracle_bit_for_bit() {
+    for i in 0..8 {
+        assert_eq!(SPIN_TAP_SIN[i].to_bits(), SPIN_TAP_SIN_COS[i].0.to_bits());
+        assert_eq!(SPIN_TAP_COS[i].to_bits(), SPIN_TAP_SIN_COS[i].1.to_bits());
+        assert_eq!(
+            CHORUS_TAP_SIN[i].to_bits(),
+            CHORUS_TAP_SIN_COS[i].0.to_bits()
+        );
+        assert_eq!(
+            CHORUS_TAP_COS[i].to_bits(),
+            CHORUS_TAP_SIN_COS[i].1.to_bits()
+        );
+    }
+    for (density, spin_on, chorus_on) in [
+        (0.0, 0.0, 0.0),
+        (1.0, 1.0, 0.0),
+        (1.0, 0.0, 1.0),
+        (2.0, 1.0, 1.0),
+    ] {
+        let mut settings = Settings::default_values();
+        settings.0[super::super::index(p::DENSITY).unwrap()] = density;
+        settings.0[super::super::index(p::SPIN).unwrap()] = spin_on;
+        settings.0[super::super::index(p::CHORUS).unwrap()] = chorus_on;
+        let prepared = PreparedReverb::new(48_000, settings).unwrap();
+        let mut fast = prepared.runtime().unwrap();
+        let mut oracle = prepared.runtime().unwrap();
+        // Warm past input ring capacity so `inputs[0].filled` is true and
+        // `process_settled_mature_block` runs.
+        let warmup_len = fast.inputs[0].scratch.len() + 64;
+        let warmup: Vec<StereoFrame> = (0..warmup_len)
+            .map(|i| {
+                let n = i as f32;
+                [(n * 0.031).sin() * 0.2, (n * 0.053).cos() * 0.2]
+            })
+            .collect();
+        let mut fast_warm = warmup.clone();
+        fast.begin_block();
+        fast.process_block(&mut fast_warm, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        fast.commit_block();
+        oracle.begin_block();
+        for mut f in warmup {
+            oracle.frame(&mut f, None);
+        }
+        oracle.commit_block();
+        assert!(fast.inputs[0].filled, "expected mature input ring");
+
+        // Exercise rollback + two consecutive mature settled blocks.
+        let mut junk = vec![[0.9_f32, -0.9]; 64];
+        fast.begin_block();
+        fast.process_block(&mut junk, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        fast.rollback_block();
+
+        for block_idx in 0..2 {
+            let mut fast_buf: Vec<StereoFrame> = (0..128)
+                .map(|i| {
+                    let n = (warmup_len + block_idx * 128 + i) as f32;
+                    [
+                        (n * 0.041).sin() * 0.25 + 0.01,
+                        (n * 0.073).cos() * 0.25 - 0.01,
+                    ]
+                })
+                .collect();
+            let mut oracle_buf = fast_buf.clone();
+            fast.begin_block();
+            fast.process_block(&mut fast_buf, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+            fast.commit_block();
+
+            oracle.begin_block();
+            for frame in &mut oracle_buf {
+                oracle.frame(frame, None);
+            }
+            oracle.commit_block();
+
+            for (i, (a, b)) in fast_buf.iter().zip(&oracle_buf).enumerate() {
+                assert_eq!(
+                    a.map(f32::to_bits),
+                    b.map(f32::to_bits),
+                    "mature mismatch density={density} spin={spin_on} chorus={chorus_on} block={block_idx} frame={i}: {a:?} != {b:?}"
+                );
+            }
+        }
+    }
+}

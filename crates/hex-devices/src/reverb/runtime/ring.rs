@@ -74,16 +74,17 @@ impl RingPair {
     }
     #[inline(always)]
     pub(super) fn read_precomputed<const MATURE: bool>(&self, whole: usize, fraction: f32) -> f32 {
+        if MATURE {
+            return read_slice_mature_precomputed(&self.scratch, self.cursor, whole, fraction);
+        }
         let length = self.scratch.len();
-        let unwrapped = self.cursor + length - whole;
-        // The delay clamp and the ring cursor bound permit a single wrap.
-        let a = if unwrapped >= length {
-            unwrapped - length
+        let a = if self.cursor >= whole {
+            self.cursor - whole
         } else {
-            unwrapped
+            self.cursor + length - whole
         };
         let b = if a == 0 { length - 1 } else { a - 1 };
-        let (newer, older) = if MATURE || self.filled || whole < self.cursor {
+        let (newer, older) = if self.filled || whole < self.cursor {
             (self.scratch[a], self.scratch[b])
         } else if whole == self.cursor {
             (self.scratch[a], 0.0)
@@ -216,10 +217,50 @@ impl RingPair {
         source.reset();
     }
 }
-pub(super) fn clean(value: f32) -> f32 {
-    if value.is_nan() {
-        0.0
+#[inline(always)]
+pub(super) fn read_slice_mature(slice: &[f32], cursor: usize, delay: f32, max_delay: f32) -> f32 {
+    let delay = delay.clamp(1.0, max_delay);
+    let whole_f = delay.floor();
+    let whole = whole_f as usize;
+    let fraction = delay - whole_f;
+    read_slice_mature_precomputed(slice, cursor, whole, fraction)
+}
+
+#[inline(always)]
+pub(super) fn read_slice_mature_precomputed(
+    slice: &[f32],
+    cursor: usize,
+    whole: usize,
+    fraction: f32,
+) -> f32 {
+    let length = slice.len();
+    let a = if cursor >= whole {
+        cursor - whole
     } else {
-        hex_dsp::flush_quiet_f32(value).clamp(-32.0, 32.0)
+        cursor + length - whole
+    };
+    let (newer, older) = if a > 0 {
+        let pair = &slice[a - 1..=a];
+        (pair[1], pair[0])
+    } else {
+        (slice[0], slice[length - 1])
+    };
+    newer + fraction * (older - newer)
+}
+
+#[inline(always)]
+pub(super) fn push_slice_mature(slice: &mut [f32], cursor: &mut usize, value: f32) {
+    let length = slice.len();
+    slice[*cursor] = clean(value);
+    let next = *cursor + 1;
+    *cursor = if next == length { 0 } else { next };
+}
+
+#[inline(always)]
+pub(super) fn clean(value: f32) -> f32 {
+    if value.abs() >= hex_dsp::QUIET_FLOOR_F32 {
+        value.clamp(-32.0, 32.0)
+    } else {
+        0.0
     }
 }
