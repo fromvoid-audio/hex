@@ -1015,11 +1015,8 @@ fn selected_sections_l_uses_outer_bounds_and_one_history_edit(cx: &mut TestAppCo
 
 #[gpui::test]
 fn lost_section_button_records_cancel_and_allows_loop_before_late_release(cx: &mut TestAppContext) {
-    let directory = std::env::temp_dir().join(format!(
-        "hex-section-loop-diagnostic-test-{}",
-        std::process::id()
-    ));
-    let mut log = hex_diagnostics::SessionLog::start(directory).unwrap();
+    let directory = crate::test_temp::TestTempDir::uncreated("hex-section-loop-diagnostic-test");
+    let mut log = hex_diagnostics::SessionLog::start(directory.path().to_path_buf()).unwrap();
     cx.update(|cx| {
         crate::diagnostics::install_session_log(cx, Ok(log.handle()));
         crate::diagnostics::install_action_diagnostics(cx, true);

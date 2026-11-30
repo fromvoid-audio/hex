@@ -5,13 +5,7 @@ use hex_session::service::Service;
 struct Directory(std::path::PathBuf);
 impl Directory {
     fn new() -> Self {
-        use std::sync::atomic::{AtomicU64, Ordering};
-        static NEXT: AtomicU64 = AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "hex-project-actions-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let path = crate::test_temp::unique_path("hex-project-actions");
         std::fs::create_dir(&path).unwrap();
         std::fs::create_dir(path.join("samples")).unwrap();
         Self(path)

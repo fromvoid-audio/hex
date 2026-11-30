@@ -1207,8 +1207,6 @@ mod tests {
         PathBuf,
     ) {
         use hex_project::Command;
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        static NEXT: AtomicUsize = AtomicUsize::new(0);
         let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
             cx,
             vec![Command::AddTrack {
@@ -1256,11 +1254,7 @@ mod tests {
         });
         let (input, monitor, observer) = hex_audio::worker_fixture::monitored_input().unwrap();
         let monitor = Box::new(MonitorStream::new_on_control(monitor, 48_000).ok().unwrap());
-        let path = std::env::temp_dir().join(format!(
-            "hex-monitor-ui-{}-{}.wav",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
+        let path = crate::test_temp::unique_file_path("hex-monitor-ui", "wav");
         let job = spawn_coordinated_take_gated(input, reader, path.clone()).unwrap();
         let (sender, result) = mpsc::sync_channel(1);
         sender
@@ -1866,10 +1860,8 @@ mod tests {
         let (project, track, _, _) = audio_project();
         let (window, editor) = editor_window(cx, project, Default::default());
         let mut visual = VisualTestContext::from_window(window, cx);
-        let path = std::env::temp_dir().join(format!(
-            "Hex-Audio-Take-{}-MixedCase.wav",
-            std::process::id()
-        ));
+        let path_guard = crate::test_temp::TestTempFile::new("Hex-Audio-Take-MixedCase", "wav");
+        let path = path_guard.path().to_path_buf();
         std::fs::write(&path, b"retained").unwrap();
         let (sender, result) = mpsc::sync_channel(1);
         let cancel = Arc::new(AtomicBool::new(false));

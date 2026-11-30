@@ -358,16 +358,8 @@ fn unassigned_sampler_real_browser_drop_loads_and_replaces_without_assignment(
     use hex_library::{DirectoryListing, EntryKind, LibraryEntry};
     use std::time::{Duration, Instant};
     cx.update(crate::editor::bind_editor_keys);
-    struct FixtureDir(std::path::PathBuf);
-    impl Drop for FixtureDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-    let directory =
-        FixtureDir(std::env::temp_dir().join(format!("hex-source-drop-{}", std::process::id())));
-    std::fs::create_dir_all(&directory.0).unwrap();
-    let path = directory.0.join("first.wav");
+    let directory = crate::test_temp::TestTempDir::new("hex-source-drop");
+    let path = directory.join("first.wav");
     let samples = [1024_i16, -4096, 8192, 0];
     let mut wav = b"RIFF".to_vec();
     wav.extend_from_slice(&(36_u32 + (samples.len() as u32 * 2)).to_le_bytes());
@@ -437,13 +429,14 @@ fn unassigned_sampler_real_browser_drop_loads_and_replaces_without_assignment(
         view.browser.open = true;
         view.browser.auto_audition = false;
         view.browser.scans.generation += 1;
-        view.browser.places = vec![directory.0.clone()];
-        view.browser.directory = directory.0.clone();
-        view.browser.section = crate::editor::browser::BrowserSection::Place(directory.0.clone());
+        let dir_path = directory.path().to_path_buf();
+        view.browser.places = vec![dir_path.clone()];
+        view.browser.directory = dir_path.clone();
+        view.browser.section = crate::editor::browser::BrowserSection::Place(dir_path.clone());
         view.browser.loading = false;
         view.browser.error = None;
         view.browser.listing = Some(DirectoryListing {
-            directory: directory.0.clone(),
+            directory: dir_path,
             entries: vec![LibraryEntry {
                 name: "first.wav".into(),
                 path: path.clone(),

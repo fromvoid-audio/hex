@@ -13,24 +13,11 @@ use hex_session::{
 use hex_storage::automation_draft::{CaptureClock, DraftReadLimits};
 use std::sync::Arc;
 
-struct Scratch(PathBuf);
-
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 #[test]
 fn cancelled_picker_and_stale_responses_cannot_release_the_original() {
-    let directory = std::env::temp_dir().join(format!(
-        "hex-editor-automation-recovery-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir(&directory).unwrap();
-    let directory = Scratch(directory);
-    let original = directory.0.join("original");
-    let destination = directory.0.join("copy");
+    let directory = crate::test_temp::TestTempDir::new("hex-editor-automation-recovery");
+    let original = directory.join("original");
+    let destination = directory.join("copy");
     let mut session = Session::new(48_000, 4, 4096).unwrap();
     let Created::Device(device) = session
         .command(Command::InsertMainDevice {
@@ -158,7 +145,7 @@ fn cancelled_picker_and_stale_responses_cannot_release_the_original() {
         loop_pass: 0,
         remaining_latency_frames: 4,
     };
-    let path = directory.0.join("finished");
+    let path = directory.join("finished");
     let receipt = copy_native_recovery_on_control(
         &outcome,
         &path,
@@ -337,13 +324,8 @@ fn file_action_selects_a_finished_take_without_applying_it(cx: &mut gpui::TestAp
     use hex_session::service::Service;
     use hex_storage::automation_draft::{AppliedEvent, DraftClock, DraftWriter};
 
-    let directory = std::env::temp_dir().join(format!(
-        "hex-editor-selected-automation-{}",
-        std::process::id()
-    ));
-    std::fs::create_dir(&directory).unwrap();
-    let directory = Scratch(directory);
-    let path = directory.0.join("finished.hex-automation-draft");
+    let directory = crate::test_temp::TestTempDir::new("hex-editor-selected-automation");
+    let path = directory.join("finished.hex-automation-draft");
     let mut capture = Session::new(48_000, 4, 4096).unwrap();
     let Created::Device(device) = capture
         .command(Command::InsertMainDevice {

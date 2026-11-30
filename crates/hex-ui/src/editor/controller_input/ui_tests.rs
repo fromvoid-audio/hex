@@ -272,12 +272,11 @@ fn controller_input_streaming_guard_cancels_without_discovery_or_retry(
     let input = Arc::new(LiveExpressionInput::new(0, track, instrument));
     let bootstrap = cx.add_window(|_, _| Empty);
     let handle = *bootstrap;
+    let preferences = crate::test_temp::TestTempDir::uncreated("hex-controller-input-test");
     let editor = cx
         .update_window(handle, |_, window, cx| {
             let service = hex_session::service::Service::new(48_000, 8, 8_000_000).unwrap();
             window.replace_root(cx, |window, cx| {
-                let preferences = std::env::temp_dir()
-                    .join(format!("hex-controller-input-test-{}", std::process::id()));
                 EditorView::new_for_test_with_theme_preferences_path(
                     window,
                     cx,

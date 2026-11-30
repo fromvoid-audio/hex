@@ -193,12 +193,7 @@ fn clip_right_click_toggles_flavor_without_track_insertion(cx: &mut TestAppConte
 struct ColorTestDirectory(std::path::PathBuf);
 impl ColorTestDirectory {
     fn new() -> Self {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let path = std::env::temp_dir().join(format!(
-            "hex-track-colors-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-        ));
+        let path = crate::test_temp::unique_path("hex-track-colors");
         std::fs::create_dir(&path).expect("private unique color test directory");
         std::fs::create_dir(path.join("samples")).unwrap();
         Self(path)

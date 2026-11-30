@@ -68,17 +68,10 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
     };
     let cancel = std::sync::atomic::AtomicBool::new(false);
     let mut sources = ResidentDeviceAssets::default();
-    let sample_path = loaded_sampler.then(|| {
-        std::env::temp_dir().join(format!(
-            "hex-preview-ack-{}-{}.wav",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-        ))
-    });
-    if let Some(path) = &sample_path {
+    let sample_file =
+        loaded_sampler.then(|| crate::test_temp::TestTempFile::new("hex-preview-ack", "wav"));
+    if let Some(sample_file) = &sample_file {
+        let path = sample_file.path().to_path_buf();
         let mut wav = Vec::new();
         wav.extend_from_slice(b"RIFF");
         wav.extend_from_slice(&52_u32.to_le_bytes());
@@ -95,7 +88,7 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
         for _ in 0..8 {
             wav.extend_from_slice(&8192_i16.to_le_bytes());
         }
-        std::fs::write(path, wav).unwrap();
+        std::fs::write(&path, wav).unwrap();
         let track = event.state.project.tracks()[0].id();
         service
             .submit(Request::LoadFirstSampler {
@@ -649,9 +642,7 @@ fn worker_preview_ack_case(cx: &mut gpui::TestAppContext, loaded_sampler: bool) 
     });
     backend.close();
     drop(output);
-    if let Some(path) = sample_path {
-        std::fs::remove_file(path).unwrap();
-    }
+    drop(sample_file);
 }
 #[cfg(feature = "ui-test-support")]
 #[gpui::test]
