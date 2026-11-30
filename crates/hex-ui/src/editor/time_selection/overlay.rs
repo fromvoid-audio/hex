@@ -1,0 +1,428 @@
+//! Arrangement and Main-lane time-selection and move-preview overlays.
+
+use super::*;
+
+impl EditorView {
+    /// Paint one opaque marker at the true dragged endpoint, above the range's
+    /// translucent fill. Reuse the loop rail's checked musical-duration law.
+    fn time_selection_binary_marker(
+        &self,
+        selection: TimeSelection,
+        viewport: super::super::viewport::Viewport,
+    ) -> Option<Div> {
+        if selection.end_frame < viewport.start || selection.end_frame > viewport.end()? {
+            return None;
+        }
+        let region = hex_project::LoopRegion::new(
+            selection.anchor_frame.min(selection.end_frame),
+            selection.anchor_frame.max(selection.end_frame),
+            true,
+        )
+        .ok()?;
+        if !super::super::loop_rail::binary_duration(&self.state.as_ref()?.project, region) {
+            return None;
+        }
+        let marker = div()
+            .debug_selector(|| "time-selection-binary-length-marker".into())
+            .absolute()
+            .top(px(2.0))
+            .size(px(5.0))
+            .rounded_full()
+            .bg(rgb(theme::color(theme::PaletteRole::Background)));
+        Some(if selection.end_frame > selection.anchor_frame {
+            marker.right_0()
+        } else {
+            marker.left_0()
+        })
+    }
+
+    pub(in super::super) fn time_selection_overlay(
+        &self,
+        track: TrackId,
+        rendered_index: usize,
+        (first_index, last_index): (usize, usize),
+        viewport: super::super::viewport::Viewport,
+        scale_factor: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        let raw_selection = self.interaction.time_selection?;
+        let tracks = self.state.as_ref()?.project.tracks();
+        // A pending structural preview may display a projected row index.
+        // Time-selection anchors still belong to the canonical track order.
+        let track_index = if tracks
+            .get(rendered_index)
+            .is_some_and(|row| row.id() == track)
+        {
+            rendered_index
+        } else {
+            tracks.iter().position(|row| row.id() == track)?
+        };
+        if track_index < first_index || track_index > last_index {
+            return None;
+        }
+        let viewport_end = viewport.end()?;
+        let stroke = 1.0 / scale_factor.max(1.0);
+        if raw_selection.anchor_frame == raw_selection.end_frame {
+            if self.interaction.play_start_at_beginning
+                || self.displayed_clip_move_guide_frame(viewport).is_some()
+            {
+                return None;
+            }
+            let frame = raw_selection.anchor_frame;
+            if frame < viewport.start || frame > viewport_end {
+                return None;
+            }
+            let fraction = viewport.fraction(frame)?;
+            if self.uses_sibling_playback_overlay() {
+                let slots = std::rc::Rc::clone(&self.playback_subviews.slots);
+                let selector = format!("edit-cursor-line-{}", track.value());
+                return Some(
+                    div()
+                        .id(("edit-cursor-line", track.value()))
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(relative(fraction))
+                        .w(px(stroke))
+                        .child(
+                            canvas(
+                                move |bounds, window, _| {
+                                    if let Ok(mut slots) = slots.try_borrow_mut() {
+                                        slots.edit_cursor_lines.push(
+                                            super::super::playback_subviews::EditCursorLineSlot {
+                                                selector: selector.clone(),
+                                                bounds,
+                                                clip_mask: window.content_mask().bounds,
+                                            },
+                                        );
+                                    }
+                                },
+                                |_, _, _, _| (),
+                            )
+                            .absolute()
+                            .inset_0(),
+                        ),
+                );
+            }
+            let color = self
+                .interaction
+                .edit_cursor
+                .map_or(theme::color(theme::PaletteRole::Text), |cursor| {
+                    cursor.color()
+                });
+            return Some(
+                div()
+                    .id(("edit-cursor-line", track.value()))
+                    .debug_selector(|| format!("edit-cursor-line-{}", track.value()))
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(relative(fraction))
+                    .w(px(stroke))
+                    .bg(rgb(color)),
+            );
+        }
+        let visible_start = raw_selection
+            .anchor_frame
+            .min(raw_selection.end_frame)
+            .max(viewport.start);
+        let visible_end = raw_selection
+            .anchor_frame
+            .max(raw_selection.end_frame)
+            .min(viewport_end);
+        if visible_start >= visible_end {
+            return None;
+        }
+        let left =
+            (visible_start.saturating_sub(viewport.start)) as f64 / viewport.length.max(1) as f64;
+        let width =
+            visible_end.saturating_sub(visible_start) as f64 / viewport.length.max(1) as f64;
+        Some(
+            div()
+                .id(("edit-time-selection", track.value()))
+                .debug_selector(|| format!("edit-time-selection-{}", track.value()))
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(relative(left as f32))
+                .w(relative(width as f32))
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .bg(rgb(theme::time_selection_fill()))
+                        .opacity(theme::TIME_SELECTION_OPACITY)
+                        .child(
+                            div()
+                                .id(("time-selection-handle", track.value()))
+                                .debug_selector(|| {
+                                    format!("time-selection-handle-{}", track.value())
+                                })
+                                .absolute()
+                                .top_0()
+                                .w_full()
+                                .h(px(header_hit_height(self.track_height(track))))
+                                .when(!self.interaction.option_held, |handle| {
+                                    handle.cursor(CursorStyle::OpenHand)
+                                })
+                                .children(self.interaction.option_held.then(|| {
+                                    let cursor_owner = cx.entity();
+                                    canvas(
+                                        |bounds, window, _| {
+                                            window
+                                                .insert_hitbox(bounds, gpui::HitboxBehavior::Normal)
+                                        },
+                                        move |_, hitbox, window, cx| {
+                                            if hitbox.is_hovered(window) {
+                                                let position = window.mouse_position();
+                                                let repeat = cursor_owner
+                                                    .read(cx)
+                                                    .pointer_hits_option_repeat_edge(
+                                                        f32::from(position.x),
+                                                        f32::from(position.y),
+                                                    );
+                                                window.set_cursor_style(
+                                                    if repeat {
+                                                        CursorStyle::Loop
+                                                    } else {
+                                                        CursorStyle::OpenHand
+                                                    },
+                                                    &hitbox,
+                                                );
+                                            }
+                                        },
+                                    )
+                                    .absolute()
+                                    .inset_0()
+                                }))
+                                .hover(|style| {
+                                    style.bg(rgb(theme::color(theme::PaletteRole::Text)))
+                                }),
+                        ),
+                )
+                .children(
+                    if track_index == first_index && !self.interaction.time_selection_project_scope
+                    {
+                        self.time_selection_binary_marker(raw_selection, viewport)
+                    } else {
+                        None
+                    },
+                ),
+        )
+    }
+
+    pub(in super::super) fn main_time_selection_overlay(
+        &self,
+        viewport: super::super::viewport::Viewport,
+    ) -> Option<Stateful<Div>> {
+        if !self.interaction.time_selection_project_scope {
+            return None;
+        }
+        let selection = self.interaction.time_selection?;
+        let viewport_end = viewport.end()?;
+        if selection.anchor_frame == selection.end_frame {
+            if self.interaction.play_start_at_beginning
+                || self.displayed_clip_move_guide_frame(viewport).is_some()
+            {
+                return None;
+            }
+            let frame = selection.anchor_frame;
+            if frame < viewport.start || frame > viewport_end {
+                return None;
+            }
+            let fraction = viewport.fraction(frame)?;
+            if self.uses_sibling_playback_overlay() {
+                let slots = std::rc::Rc::clone(&self.playback_subviews.slots);
+                return Some(
+                    div()
+                        .id("main-project-edit-cursor")
+                        .absolute()
+                        .top_0()
+                        .bottom_0()
+                        .left(relative(fraction))
+                        .w(px(1.0))
+                        .child(
+                            canvas(
+                                move |bounds, window, _| {
+                                    if let Ok(mut slots) = slots.try_borrow_mut() {
+                                        slots.edit_cursor_lines.push(
+                                            super::super::playback_subviews::EditCursorLineSlot {
+                                                selector: "main-project-edit-cursor".to_owned(),
+                                                bounds,
+                                                clip_mask: window.content_mask().bounds,
+                                            },
+                                        );
+                                    }
+                                },
+                                |_, _, _, _| (),
+                            )
+                            .absolute()
+                            .inset_0(),
+                        ),
+                );
+            }
+            let color = self
+                .interaction
+                .edit_cursor
+                .map_or(theme::color(theme::PaletteRole::Text), |cursor| {
+                    cursor.color()
+                });
+            return Some(
+                div()
+                    .id("main-project-edit-cursor")
+                    .debug_selector(|| "main-project-edit-cursor".to_owned())
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(relative(fraction))
+                    .w(px(1.0))
+                    .bg(rgb(color)),
+            );
+        }
+        let visible_start = selection
+            .anchor_frame
+            .min(selection.end_frame)
+            .max(viewport.start);
+        let visible_end = selection
+            .anchor_frame
+            .max(selection.end_frame)
+            .min(viewport_end);
+        if visible_start >= visible_end {
+            return None;
+        }
+        let left =
+            (visible_start.saturating_sub(viewport.start)) as f64 / viewport.length.max(1) as f64;
+        let width =
+            visible_end.saturating_sub(visible_start) as f64 / viewport.length.max(1) as f64;
+        Some(
+            div()
+                .id("main-project-time-selection")
+                .debug_selector(|| "main-project-time-selection".to_owned())
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(relative(left as f32))
+                .w(relative(width as f32))
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .bg(rgb(theme::time_selection_fill()))
+                        .opacity(theme::TIME_SELECTION_OPACITY)
+                        .child(
+                            div()
+                                .id("main-project-time-selection-handle")
+                                .debug_selector(|| "main-project-time-selection-handle".to_owned())
+                                .absolute()
+                                .top_0()
+                                .w_full()
+                                .h(relative(SELECTION_HANDLE_FRACTION))
+                                .cursor(CursorStyle::OpenHand)
+                                .hover(|style| {
+                                    style.bg(rgb(theme::color(theme::PaletteRole::Text)))
+                                }),
+                        ),
+                )
+                .children(self.time_selection_binary_marker(selection, viewport)),
+        )
+    }
+
+    pub(in super::super) fn time_range_move_preview_overlay(
+        &self,
+        track: TrackId,
+        track_index: usize,
+        viewport: super::super::viewport::Viewport,
+    ) -> Option<Stateful<Div>> {
+        let display = self.time_range_move_display()?;
+        let preview = display;
+        if track_index < preview.destination_first_index
+            || track_index > preview.destination_last_index
+        {
+            return None;
+        }
+        let viewport_end = viewport.end()?;
+        let visible_start = preview.destination_start.max(viewport.start);
+        let visible_end = preview.destination_end.min(viewport_end);
+        if visible_start >= visible_end {
+            return None;
+        }
+        let left =
+            visible_start.saturating_sub(viewport.start) as f64 / viewport.length.max(1) as f64;
+        let width =
+            visible_end.saturating_sub(visible_start) as f64 / viewport.length.max(1) as f64;
+        Some(
+            div()
+                .id(("time-selection-move-preview", track.value()))
+                .debug_selector(|| format!("time-selection-move-preview-{}", track.value()))
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(relative(left as f32))
+                .w(relative(width as f32))
+                .bg(rgb(theme::time_selection_fill()))
+                .opacity(theme::TIME_SELECTION_PREVIEW_OPACITY)
+                .cursor(if preview.copy_modifier {
+                    CursorStyle::DragCopy
+                } else {
+                    CursorStyle::Arrow
+                }),
+        )
+    }
+
+    pub(in super::super) fn time_range_move_display(&self) -> Option<TimeRangeMoveDisplay<'_>> {
+        let state = self.state.as_ref()?;
+        let (source, destination_first_index, destination_last_index, start, end, copy_modifier) =
+            if let Some(pending) = &self.interaction.pending_time_range_move {
+                (
+                    &pending.source,
+                    pending.destination_first_index,
+                    pending.destination_last_index,
+                    pending.range.start(),
+                    pending.range.end(),
+                    pending.copy_modifier,
+                )
+            } else {
+                let gesture = self.interaction.time_range_move_gesture.as_ref()?;
+                if gesture.generation != self.project_generation
+                    || gesture.revision != state.revision
+                {
+                    return None;
+                }
+                let preview = gesture.preview.as_ref()?;
+                if gesture.range.tracks().first() == Some(&preview.first_track)
+                    && gesture.range.tracks().last() == Some(&preview.last_track)
+                    && gesture.range.start() == preview.start_frame
+                {
+                    return None;
+                }
+                (
+                    &gesture.range,
+                    preview.first_index,
+                    preview.last_index,
+                    preview.start_frame,
+                    preview.end_frame,
+                    gesture.copy_modifier,
+                )
+            };
+        let same_rows = state
+            .project
+            .tracks()
+            .get(destination_first_index..=destination_last_index)
+            .is_some_and(|rows| {
+                rows.iter()
+                    .map(|row| row.id())
+                    .eq(source.tracks().iter().copied())
+            });
+        if same_rows && source.start() == start {
+            return None;
+        }
+        Some(TimeRangeMoveDisplay {
+            source,
+            destination_first_index,
+            destination_last_index,
+            destination_start: start,
+            destination_end: end,
+            copy_modifier,
+        })
+    }
+}

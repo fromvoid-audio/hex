@@ -1,0 +1,556 @@
+//! Time-selection state queries and pointer selection gesture lifecycle.
+
+use super::*;
+
+impl EditorView {
+    /// Actual selection choices supersede pending ACK side effects, even when
+    /// the user returns to identical coordinates. Exhaustion stays invalid for
+    /// this view's lifetime; never reuse an epoch or cancel the canonical edit.
+    pub(in super::super) fn advance_selection_intent(&mut self) {
+        self.interaction.play_start_at_beginning = false;
+        self.interaction.escape_stop_armed = false;
+        if self
+            .interaction
+            .edit_cursor
+            .is_some_and(|cursor| cursor.track.is_none())
+        {
+            self.interaction.edit_cursor = None;
+        }
+        self.interaction.selection_intent_epoch = self
+            .interaction
+            .selection_intent_epoch
+            .and_then(|epoch| epoch.checked_add(1));
+    }
+
+    pub(in super::super) fn normalized_time_selection(&self) -> Option<hex_project::TimeRange> {
+        let selection = self.interaction.time_selection?;
+        if selection.anchor_frame == selection.end_frame {
+            return None;
+        }
+        let state = self.state.as_ref()?;
+        let tracks = if self.interaction.time_selection_project_scope {
+            state
+                .project
+                .tracks()
+                .iter()
+                .map(|track| track.id())
+                .collect()
+        } else {
+            let (first, last) = self.time_selection_track_indices()?;
+            state.project.tracks()[first..=last]
+                .iter()
+                .map(|track| track.id())
+                .collect()
+        };
+        hex_project::TimeRange::new(
+            tracks,
+            selection.anchor_frame.min(selection.end_frame),
+            selection.anchor_frame.max(selection.end_frame),
+        )
+        .ok()
+    }
+
+    /// A Shift-click can extend only a live cursor in the current document.
+    pub(super) fn time_selection_cursor_anchor(&self, extend: bool) -> Option<EditCursor> {
+        if !extend {
+            return None;
+        }
+        self.interaction.edit_cursor.filter(|cursor| {
+            cursor.generation == self.project_generation
+                && self.state.as_ref().is_some_and(|state| {
+                    cursor
+                        .track
+                        .is_some_and(|track| state.project.track(track).is_some())
+                })
+        })
+    }
+
+    pub(super) fn range_input_available(&self) -> bool {
+        self.mode == EditorMode::Arrangement
+            && (!self.automation_view.enabled || self.interaction.time_selection_key_held)
+            && self.clip_name_edit.is_none()
+            && !self.sections.naming()
+            && !self.track_name.is_editing()
+            && self.context_menu.is_none()
+            && !self.persistence.opening_project
+            && !self.persistence.close_prompt_open
+            && !self.persistence.save_dialog_open
+            && !self.persistence.export_dialog_open
+            && self.interaction.active_clip_drag.is_none()
+            && self.browser.active_audio_drag.is_none()
+            && self.device_panel.active_native_drag.is_none()
+            && self.interaction.active_trim_drag.is_none()
+            && self.interaction.active_fade_drag.is_none()
+            && self.midi_editor.active_trim_drag.is_none()
+    }
+
+    /// Select an exact captured extent without snapping, seeking or an edit.
+    /// This is the same project-scope selection/cursor owner as Main painting;
+    /// normal tracks come from canonical order, never the focused display list.
+    pub(in super::super) fn select_project_time_range(
+        &mut self,
+        start: u64,
+        end: u64,
+        generation: u64,
+        revision: u64,
+    ) -> bool {
+        if start >= end
+            || generation != self.project_generation
+            || !self.range_input_available()
+            || self.interaction.time_selection_gesture.is_some()
+            || self.interaction.time_range_move_gesture.is_some()
+            || self.sections.held()
+            || self.interaction.loop_rail_gesture.is_some()
+            || self.locked_play_start_drag_active()
+            || self.interaction.arrangement_pan.is_some()
+        {
+            return false;
+        }
+        let Some(state) = self
+            .state
+            .as_ref()
+            .filter(|state| state.revision == revision)
+        else {
+            return false;
+        };
+        let (Some(first), Some(last)) = (
+            state.project.tracks().first(),
+            state.project.tracks().last(),
+        ) else {
+            return false;
+        };
+        let selection = TimeSelection {
+            anchor_track: Some(first.id()),
+            end_track: Some(last.id()),
+            anchor_frame: start,
+            end_frame: end,
+        };
+        self.advance_selection_intent();
+        self.retire_section_pointer_context_for_range();
+        self.interaction.time_selection_project_scope = true;
+        self.interaction.time_selection = Some(selection);
+        self.interaction.edit_cursor = Some(EditCursor {
+            track: selection.anchor_track,
+            frame: start,
+            generation,
+            pulse_color: theme::color(theme::PaletteRole::Text),
+            pulse_started: Instant::now(),
+        });
+        self.selected_clip = None;
+        self.interaction.suppress_cursor_click = true;
+        true
+    }
+
+    pub(in super::super) fn begin_main_time_selection_gesture(
+        &mut self,
+        x: f32,
+        y: f32,
+        free: bool,
+        extend: bool,
+    ) -> bool {
+        self.interaction.suppress_cursor_click = false;
+        if !self.range_input_available() {
+            return false;
+        }
+        let Some(state) = self.state.as_ref() else {
+            return false;
+        };
+        let first_track = state.project.tracks().first().map(|track| track.id());
+        let last_track = state.project.tracks().last().map(|track| track.id());
+        let Some(lane) = self.timeline_caches.main_track_lane_bounds.filter(|lane| {
+            self.timeline_caches.main_track_lane_epoch
+                == self.timeline_caches.drag_layout_generation
+                && lane_contains(x, y, *lane)
+        }) else {
+            return false;
+        };
+        let viewport = self.visible_viewport(state.timeline_frames);
+        let Some(frame) = super::super::seek::pointer_to_frame(x, lane.left, lane.width, viewport)
+        else {
+            return false;
+        };
+        let Some(frame) = self.snap_grid.with_platform_modifier(free).snap_frame(
+            &state.project,
+            frame,
+            viewport,
+            lane.width,
+        ) else {
+            return false;
+        };
+        let anchor = self.time_selection_cursor_anchor(extend).or_else(|| {
+            self.interaction.edit_cursor.filter(|cursor| {
+                extend
+                    && self.interaction.time_selection_project_scope
+                    && cursor.track.is_none()
+                    && cursor.generation == self.project_generation
+            })
+        });
+        let main_lane_click_beat = (!extend && !self.interaction.time_selection_key_held)
+            .then(|| self.section_pointer(x, y, free))
+            .flatten();
+        let generation = self.project_generation;
+        let revision = state.revision;
+        self.clear_automation_range();
+        let selection = TimeSelection {
+            anchor_track: first_track,
+            end_track: last_track,
+            anchor_frame: anchor.map_or(frame, |cursor| cursor.frame),
+            end_frame: frame,
+        };
+        self.advance_selection_intent();
+        self.interaction.time_selection_project_scope = true;
+        self.interaction.edit_cursor = Some(anchor.unwrap_or(EditCursor {
+            track: first_track,
+            frame,
+            generation,
+            pulse_color: theme::color(theme::PaletteRole::Text),
+            pulse_started: Instant::now(),
+        }));
+        self.interaction.time_selection = Some(selection);
+        self.interaction.time_selection_gesture = Some(TimeSelectionGesture {
+            selection,
+            generation,
+            revision,
+            moved: anchor.is_some(),
+            tail_press: None,
+            main_lane_click_beat,
+            pointer_x: x,
+            pointer_y: y,
+            free_modifier: free,
+            last_tick: Instant::now(),
+        });
+        self.selected_clip = None;
+        true
+    }
+
+    pub(in super::super) fn prepare_tail_time_selection(
+        &mut self,
+        x: f32,
+        y: f32,
+        lane: super::super::drag::LaneBounds,
+        free: bool,
+    ) -> bool {
+        if !self.range_input_available()
+            || self.interaction.time_selection_gesture.is_some()
+            || self.interaction.time_range_move_gesture.is_some()
+            || self.sections.held()
+            || self.interaction.loop_rail_gesture.is_some()
+            || self.locked_play_start_drag_active()
+            || self.interaction.arrangement_pan.is_some()
+            || self.scrub_active()
+            || self.track_resize_active()
+            || self.track_reorder_active()
+            || self.interaction.clip_paint_gesture.is_some()
+        {
+            return false;
+        }
+        let Some(state) = self.state.as_ref() else {
+            return false;
+        };
+        let (Some(first), Some(last)) = (
+            state.project.tracks().first(),
+            state.project.tracks().last(),
+        ) else {
+            return false;
+        };
+        let Some(frame) = self.cursor_frame_at(x, lane, free) else {
+            return false;
+        };
+        self.interaction.time_selection_gesture = Some(TimeSelectionGesture {
+            selection: TimeSelection {
+                anchor_track: Some(first.id()),
+                end_track: Some(last.id()),
+                anchor_frame: frame,
+                end_frame: frame,
+            },
+            generation: self.project_generation,
+            revision: state.revision,
+            moved: false,
+            tail_press: Some((x, y)),
+            main_lane_click_beat: None,
+            pointer_x: x,
+            pointer_y: y,
+            free_modifier: free,
+            last_tick: Instant::now(),
+        });
+        true
+    }
+
+    pub(in super::super) fn begin_time_selection_gesture(
+        &mut self,
+        x: f32,
+        y: f32,
+        free: bool,
+        extend: bool,
+    ) -> bool {
+        self.interaction.suppress_cursor_click = false;
+        if self.mode != EditorMode::Arrangement
+            || self.clip_name_edit.is_some()
+            || self.sections.naming()
+            || self.track_name.is_editing()
+            || self.context_menu.is_some()
+            || self.persistence.opening_project
+            || self.persistence.close_prompt_open
+            || self.persistence.save_dialog_open
+            || self.persistence.export_dialog_open
+            || self.interaction.active_clip_drag.is_some()
+            || self.browser.active_audio_drag.is_some()
+            || self.device_panel.active_native_drag.is_some()
+            || self.interaction.active_trim_drag.is_some()
+            || self.interaction.active_fade_drag.is_some()
+            || self.midi_editor.active_trim_drag.is_some()
+            || self.locked_play_start_drag_active()
+        {
+            return false;
+        }
+        let Some(state) = self.state.as_ref() else {
+            return false;
+        };
+        let Some((track, lane)) = self.visible_lane_at(x, y) else {
+            return false;
+        };
+        let viewport = self.visible_viewport(state.timeline_frames);
+        let Some(frame) = super::super::seek::pointer_to_frame(x, lane.left, lane.width, viewport)
+        else {
+            return false;
+        };
+        let inside_selection = self.normalized_time_selection().is_some_and(|range| {
+            range.tracks().contains(&track) && frame >= range.start() && frame < range.end()
+        });
+        let Some(frame) = self.snap_grid.with_platform_modifier(free).snap_frame(
+            &state.project,
+            frame,
+            viewport,
+            lane.width,
+        ) else {
+            return false;
+        };
+        let (ordinary_handle, priority_control, _, _) =
+            self.clip_pointer_handles(track, x, y, viewport, self.interaction.option_held, true);
+        if !self.interaction.time_selection_key_held
+            && (priority_control || ((extend || !inside_selection) && ordinary_handle))
+        {
+            return false;
+        }
+        let anchor = self.time_selection_cursor_anchor(extend);
+        let generation = self.project_generation;
+        let revision = state.revision;
+        let anchor_track = anchor.and_then(|cursor| cursor.track).unwrap_or(track);
+        self.clear_automation_range();
+        let selection = TimeSelection {
+            anchor_track: Some(anchor_track),
+            end_track: Some(track),
+            anchor_frame: anchor.map_or(frame, |cursor| cursor.frame),
+            end_frame: frame,
+        };
+        self.advance_selection_intent();
+        self.interaction.edit_cursor = Some(anchor.unwrap_or(EditCursor {
+            track: Some(track),
+            frame,
+            generation,
+            pulse_color: theme::color(theme::PaletteRole::Text),
+            pulse_started: Instant::now(),
+        }));
+        self.interaction.time_selection = Some(selection);
+        self.interaction.time_selection_project_scope = false;
+        self.interaction.time_selection_gesture = Some(TimeSelectionGesture {
+            selection,
+            generation,
+            revision,
+            moved: anchor.is_some(),
+            tail_press: None,
+            main_lane_click_beat: None,
+            pointer_x: x,
+            pointer_y: y,
+            free_modifier: free,
+            last_tick: Instant::now(),
+        });
+        self.select_lane_span(anchor_track, track);
+        // The pressed clip stays the clip editor subject, not an object selection.
+        let pressed = self.arrangement_clip_at(track, frame, self.detail_clip_id());
+        if anchor.is_none() {
+            self.set_detail_context(pressed);
+        }
+        self.selected_clip = None;
+        self.cancel_midi_note_gesture();
+        true
+    }
+
+    pub(in super::super) fn time_selection_track_indices(&self) -> Option<(usize, usize)> {
+        let selection = self.interaction.time_selection?;
+        let tracks = self.state.as_ref()?.project.tracks();
+        if self.interaction.time_selection_project_scope {
+            return Some((0, tracks.len().checked_sub(1)?));
+        }
+        let anchor_track = selection.anchor_track?;
+        let end_track = selection.end_track?;
+        let anchor = tracks.iter().position(|track| track.id() == anchor_track)?;
+        let end = tracks.iter().position(|track| track.id() == end_track)?;
+        Some(if anchor <= end {
+            (anchor, end)
+        } else {
+            (end, anchor)
+        })
+    }
+
+    pub(in super::super) fn update_time_selection_gesture(
+        &mut self,
+        x: f32,
+        y: f32,
+        free: bool,
+    ) -> bool {
+        let Some(mut gesture) = self.interaction.time_selection_gesture else {
+            return false;
+        };
+        let Some(state) = self.state.as_ref() else {
+            self.interaction.time_selection_gesture = None;
+            return false;
+        };
+        if self.mode != EditorMode::Arrangement
+            || gesture.generation != self.project_generation
+            || gesture.revision != state.revision
+            || self.clip_name_edit.is_some()
+            || self.sections.naming()
+            || self.track_name.is_editing()
+            || self.context_menu.is_some()
+            || self.persistence.close_prompt_open
+            || self.persistence.opening_project
+            || self.persistence.save_dialog_open
+            || self.persistence.export_dialog_open
+        {
+            self.interaction.time_selection_gesture = None;
+            return false;
+        }
+        gesture.pointer_x = x;
+        gesture.pointer_y = y;
+        gesture.free_modifier = free;
+        let pending_tail = gesture.tail_press.filter(|_| !gesture.moved);
+        if let Some((start_x, start_y)) = pending_tail
+            && (!y.is_finite()
+                || f64::from(x - start_x).hypot(f64::from(y - start_y)) <= POINT_CLICK_SLOP_PX)
+        {
+            self.interaction.time_selection_gesture = Some(gesture);
+            return false;
+        }
+        let Some((track, lane)) = self.time_gesture_lane_near_y(y) else {
+            self.interaction.time_selection_gesture = Some(gesture);
+            return false;
+        };
+        let viewport = self.visible_viewport(state.timeline_frames);
+        let Some(frame) = super::super::seek::pointer_to_frame(x, lane.left, lane.width, viewport)
+        else {
+            return false;
+        };
+        let Some(frame) = self.snap_grid.with_platform_modifier(free).snap_frame(
+            &state.project,
+            frame,
+            viewport,
+            lane.width,
+        ) else {
+            return false;
+        };
+        let next = TimeSelection {
+            end_track: track,
+            end_frame: frame,
+            ..gesture.selection
+        };
+        if next == gesture.selection {
+            self.interaction.time_selection_gesture = Some(gesture);
+            return false;
+        }
+        if pending_tail.is_some() {
+            self.advance_selection_intent();
+            self.retire_section_pointer_context_for_range();
+            self.clear_automation_range();
+            self.interaction.time_selection_project_scope = true;
+            self.interaction.edit_cursor = Some(EditCursor {
+                track: next.anchor_track,
+                frame: next.anchor_frame,
+                generation: gesture.generation,
+                pulse_color: theme::color(theme::PaletteRole::Text),
+                pulse_started: Instant::now(),
+            });
+            self.interaction.edit_cursor_in_selected_clip = None;
+        }
+        gesture.selection = next;
+        gesture.moved = true;
+        gesture.main_lane_click_beat = None;
+        if next.anchor_frame != next.end_frame {
+            self.retire_section_pointer_context_for_range();
+        }
+        self.interaction.time_selection = Some(next);
+        self.interaction.time_selection_gesture = Some(gesture);
+        if !self.interaction.time_selection_project_scope
+            && let (Some(anchor), Some(track)) = (next.anchor_track, track)
+        {
+            self.select_lane_span(anchor, track);
+        }
+        self.selected_clip = None;
+        true
+    }
+
+    pub(in super::super) fn finish_time_selection_gesture(&mut self) -> bool {
+        let Some(gesture) = self.interaction.time_selection_gesture.take() else {
+            return false;
+        };
+        if gesture.tail_press.is_some() && !gesture.moved {
+            return false; // Keep the ordinary tail click.
+        }
+        self.interaction.suppress_cursor_click = gesture.moved;
+        if gesture.selection.anchor_track.is_none()
+            && gesture.selection.anchor_frame == gesture.selection.end_frame
+        {
+            self.interaction.time_selection = None;
+            self.interaction.time_selection_project_scope = false;
+            self.interaction.edit_cursor = None;
+            if !gesture.moved
+                && let Some(beat) = gesture.main_lane_click_beat
+            {
+                self.place_section_cursor_at_main_point(beat);
+            }
+            return true;
+        }
+        if !gesture.moved
+            && gesture.selection.anchor_frame == gesture.selection.end_frame
+            && let Some(beat) = gesture.main_lane_click_beat
+        {
+            self.place_section_cursor_at_main_point(beat);
+        }
+        if gesture.moved {
+            self.fit_clip_editor_to_time_selection();
+        }
+        true
+    }
+
+    pub(in super::super) fn cancel_time_selection_gesture(&mut self) -> bool {
+        let had_move = self.cancel_time_range_move_gesture();
+        let had_gesture = self.interaction.time_selection_gesture.take().is_some();
+        if had_move {
+            self.advance_selection_intent();
+            self.interaction.suppress_cursor_click = false;
+            return true;
+        }
+        let previous = self.interaction.time_selection.take();
+        let had_range = previous.is_some_and(|selection| {
+            selection.anchor_frame != selection.end_frame
+                || selection.anchor_track != selection.end_track
+        });
+        if had_gesture || had_range {
+            self.advance_selection_intent();
+        }
+        if let Some(cursor) = self.interaction.edit_cursor
+            && let Some(track) = cursor.track
+        {
+            self.interaction.time_selection = Some(TimeSelection {
+                anchor_track: Some(track),
+                end_track: Some(track),
+                anchor_frame: cursor.frame,
+                end_frame: cursor.frame,
+            });
+        } else {
+            self.interaction.time_selection_project_scope = false;
+        }
+        self.interaction.suppress_cursor_click = false;
+        had_move || had_gesture || had_range
+    }
+}

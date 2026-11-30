@@ -1,0 +1,488 @@
+//! Arrangement time-range move and Option-copy drag gesture lifecycle.
+
+use super::*;
+
+impl EditorView {
+    /// Existing Main range handle has priority over an empty-lane point click.
+    /// Capture and section-lane arbitration share this exact geometry query.
+    pub(in super::super) fn main_time_range_grab(
+        &self,
+        x: f32,
+        y: f32,
+    ) -> Option<(hex_project::TimeRange, u64)> {
+        if !self.interaction.time_selection_project_scope {
+            return None;
+        }
+        let range = self.normalized_time_selection()?;
+        let state = self.state.as_ref()?;
+        let lane = self.timeline_caches.main_track_lane_bounds.filter(|lane| {
+            self.timeline_caches.main_track_lane_epoch
+                == self.timeline_caches.drag_layout_generation
+                && lane_contains(x, y, *lane)
+        })?;
+        if RangeSelectionZones::new(lane.height, super::super::clip_name::CLIP_NAME_HEIGHT)?.target(
+            y - lane.top,
+            true,
+            false,
+        ) != Some(RangeSelectionTarget::Move)
+        {
+            return None;
+        }
+        let frame = super::super::seek::pointer_to_frame(
+            x,
+            lane.left,
+            lane.width,
+            self.visible_viewport(state.timeline_frames),
+        )?;
+        if frame < range.start() || frame >= range.end() {
+            return None;
+        }
+        let offset = frame.checked_sub(range.start())?;
+        Some((range, offset))
+    }
+
+    pub(in super::super) fn begin_main_time_range_move_gesture(&mut self, x: f32, y: f32) -> bool {
+        self.interaction.suppress_cursor_click = false;
+        if !self.interaction.time_selection_project_scope
+            || self.mode != EditorMode::Arrangement
+            || self.edit_pending()
+            || self.clip_name_edit.is_some()
+            || self.sections.naming()
+            || self.track_name.is_editing()
+            || self.context_menu.is_some()
+            || self.persistence.opening_project
+            || self.persistence.close_prompt_open
+            || self.persistence.save_dialog_open
+            || self.persistence.export_dialog_open
+            || self.interaction.active_clip_drag.is_some()
+            || self.browser.active_audio_drag.is_some()
+            || self.device_panel.active_native_drag.is_some()
+            || self.interaction.active_trim_drag.is_some()
+            || self.interaction.active_fade_drag.is_some()
+            || self.midi_editor.active_trim_drag.is_some()
+            || self.locked_play_start_drag_active()
+        {
+            return false;
+        }
+        let Some((range, grab_frame_offset)) = self.main_time_range_grab(x, y) else {
+            return false;
+        };
+        let Some(state) = self.state.as_ref() else {
+            return false;
+        };
+        self.interaction.time_range_move_gesture = Some(TimeRangeMoveGesture {
+            range,
+            generation: self.project_generation,
+            revision: state.revision,
+            grab_frame_offset,
+            grab_track_offset: 0,
+            copy_modifier: false,
+            pointer_x: x,
+            pointer_y: y,
+            free_modifier: false,
+            last_tick: Instant::now(),
+            preview: None,
+        });
+        true
+    }
+
+    pub(in super::super) fn begin_time_range_move_gesture(&mut self, x: f32, y: f32) -> bool {
+        if self.mode != EditorMode::Arrangement
+            || self.edit_pending()
+            || self.clip_name_edit.is_some()
+            || self.sections.naming()
+            || self.track_name.is_editing()
+            || self.context_menu.is_some()
+            || self.persistence.opening_project
+            || self.persistence.close_prompt_open
+            || self.persistence.save_dialog_open
+            || self.persistence.export_dialog_open
+            || self.interaction.active_clip_drag.is_some()
+            || self.browser.active_audio_drag.is_some()
+            || self.device_panel.active_native_drag.is_some()
+            || self.interaction.active_trim_drag.is_some()
+            || self.interaction.active_fade_drag.is_some()
+            || self.midi_editor.active_trim_drag.is_some()
+            || self.locked_play_start_drag_active()
+        {
+            return false;
+        }
+        let Some(range) = self.normalized_time_selection() else {
+            return false;
+        };
+        let Some(state) = self.state.as_ref() else {
+            return false;
+        };
+        let Some((track, lane)) = self.visible_lane_at(x, y) else {
+            return false;
+        };
+        // The visible title/move rail is the handle; the rest reselects.
+        if RangeSelectionZones::new(lane.height, super::super::clip_name::CLIP_NAME_HEIGHT)
+            .and_then(|zones| zones.target(y - lane.top, true, false))
+            != Some(RangeSelectionTarget::Move)
+        {
+            return false;
+        }
+        let Some(track_offset) = range.tracks().iter().position(|item| *item == track) else {
+            return false;
+        };
+        let viewport = self.visible_viewport(state.timeline_frames);
+        let Some(frame) = super::super::seek::pointer_to_frame(x, lane.left, lane.width, viewport)
+        else {
+            return false;
+        };
+        if frame < range.start() || frame >= range.end() {
+            return false;
+        }
+        let Some(grab_frame_offset) = frame.checked_sub(range.start()) else {
+            return false;
+        };
+        self.interaction.time_range_move_gesture = Some(TimeRangeMoveGesture {
+            range,
+            generation: self.project_generation,
+            revision: state.revision,
+            grab_frame_offset,
+            grab_track_offset: track_offset,
+            copy_modifier: false,
+            pointer_x: x,
+            pointer_y: y,
+            free_modifier: false,
+            last_tick: Instant::now(),
+            preview: None,
+        });
+        self.interaction.suppress_cursor_click = false;
+        true
+    }
+
+    pub(in super::super) fn update_time_range_move_gesture(
+        &mut self,
+        x: f32,
+        y: f32,
+        free: bool,
+    ) -> bool {
+        let Some(mut gesture) = self.interaction.time_range_move_gesture.take() else {
+            return false;
+        };
+        // A dragged range must not also become a fresh lane click on release.
+        self.interaction.suppress_cursor_click = true;
+        let Some(state) = self.state.as_ref() else {
+            return false;
+        };
+        if self.mode != EditorMode::Arrangement
+            || gesture.generation != self.project_generation
+            || gesture.revision != state.revision
+            || self.clip_name_edit.is_some()
+            || self.sections.naming()
+            || self.track_name.is_editing()
+            || self.context_menu.is_some()
+            || self.persistence.close_prompt_open
+            || self.persistence.opening_project
+            || self.persistence.save_dialog_open
+            || self.persistence.export_dialog_open
+        {
+            return true;
+        }
+        gesture.pointer_x = x;
+        gesture.pointer_y = y;
+        gesture.free_modifier = free;
+        let Some((Some(pointer_track), lane)) = self.time_gesture_lane_near_y(y) else {
+            self.interaction.time_range_move_gesture = Some(gesture);
+            return true;
+        };
+        let Some(pointer_index) = state
+            .project
+            .tracks()
+            .iter()
+            .position(|track| track.id() == pointer_track)
+        else {
+            return true;
+        };
+        let row_count = gesture.range.tracks().len();
+        let max_first = state.project.tracks().len().saturating_sub(row_count);
+        let first_index = pointer_index
+            .saturating_sub(gesture.grab_track_offset)
+            .min(max_first);
+        let Some(last_index) = first_index.checked_add(gesture.range.tracks().len() - 1) else {
+            gesture.preview = None;
+            self.interaction.time_range_move_gesture = Some(gesture);
+            return true;
+        };
+        let Some(rows) = state.project.tracks().get(first_index..=last_index) else {
+            self.interaction.time_range_move_gesture = Some(gesture);
+            return true;
+        };
+        let viewport = self.visible_viewport(state.timeline_frames);
+        let Some(pointer_frame) =
+            super::super::seek::pointer_to_frame(x, lane.left, lane.width, viewport)
+        else {
+            self.interaction.time_range_move_gesture = Some(gesture);
+            return true;
+        };
+        let candidate_frame = pointer_frame.saturating_sub(gesture.grab_frame_offset);
+        let Some(candidate_frame) = self.snap_grid.with_platform_modifier(free).snap_frame(
+            &state.project,
+            candidate_frame,
+            viewport,
+            lane.width,
+        ) else {
+            self.interaction.time_range_move_gesture = Some(gesture);
+            return true;
+        };
+        let Some(end_frame) = candidate_frame.checked_add(gesture.range.duration()) else {
+            self.interaction.time_range_move_gesture = Some(gesture);
+            return true;
+        };
+        let (Some(first_track), Some(last_track)) = (rows.first(), rows.last()) else {
+            self.interaction.time_range_move_gesture = Some(gesture);
+            return true;
+        };
+        gesture.preview = Some(TimeRangeMovePreview {
+            first_track: first_track.id(),
+            last_track: last_track.id(),
+            first_index,
+            last_index,
+            start_frame: candidate_frame,
+            end_frame,
+        });
+        self.interaction.time_range_move_gesture = Some(gesture);
+        true
+    }
+
+    pub(in super::super) fn finish_time_range_move_gesture(&mut self) -> bool {
+        let Some(gesture) = self.interaction.time_range_move_gesture.take() else {
+            return false;
+        };
+        if self.mode != EditorMode::Arrangement
+            || gesture.generation != self.project_generation
+            || self
+                .state
+                .as_ref()
+                .is_none_or(|state| state.revision != gesture.revision)
+            || self.clip_name_edit.is_some()
+            || self.sections.naming()
+            || self.track_name.is_editing()
+            || self.context_menu.is_some()
+            || self.persistence.opening_project
+            || self.persistence.close_prompt_open
+            || self.persistence.save_dialog_open
+            || self.persistence.export_dialog_open
+        {
+            return true;
+        }
+        let Some(preview) = gesture.preview else {
+            return true;
+        };
+        if preview.first_track == gesture.range.tracks()[0]
+            && gesture.range.tracks().last().copied() == Some(preview.last_track)
+            && preview.start_frame == gesture.range.start()
+        {
+            return true;
+        }
+        if self.edit_pending() {
+            return true;
+        }
+        let Some(state) = self.state.as_ref() else {
+            return true;
+        };
+        let Some(first) = state
+            .project
+            .tracks()
+            .iter()
+            .position(|track| track.id() == preview.first_track)
+        else {
+            return true;
+        };
+        let Some(last) = state
+            .project
+            .tracks()
+            .iter()
+            .position(|track| track.id() == preview.last_track)
+        else {
+            return true;
+        };
+        let Some(rows) = state.project.tracks().get(first..=last) else {
+            return true;
+        };
+        let Ok(destination) = hex_project::TimeRange::new(
+            rows.iter().map(|track| track.id()).collect(),
+            preview.start_frame,
+            preview.end_frame,
+        ) else {
+            return true;
+        };
+        let target = preview.first_track;
+        let source_revision = gesture.revision;
+        let source = gesture.range.clone();
+        let project_scope = self.interaction.time_selection_project_scope;
+        let command = if gesture.copy_modifier {
+            Command::CopyTimeRangeTo {
+                range: gesture.range,
+                track: target,
+                frame: destination.start(),
+            }
+        } else {
+            Command::MoveTimeRange {
+                range: gesture.range,
+                track: target,
+                frame: destination.start(),
+            }
+        };
+        let Some(selection_intent_epoch) = self.interaction.selection_intent_epoch else {
+            self.error = Some(
+                "selection intent exhausted · reopen the editor before moving or copying time"
+                    .into(),
+            );
+            return true;
+        };
+        if self.enqueue(Request::Edit(command)) {
+            self.interaction.pending_time_range_move = Some(PendingTimeRangeMove {
+                selection_intent_epoch,
+                source,
+                range: destination,
+                project_scope,
+                destination_first_index: first,
+                destination_last_index: last,
+                source_revision,
+                copy_modifier: gesture.copy_modifier,
+                keyboard: None,
+            });
+        }
+        true
+    }
+
+    pub(in super::super) fn move_time_selection_complete(&mut self, event: &Event) -> u8 {
+        let Some(mut pending) = self.interaction.pending_time_range_move.take() else {
+            return 0;
+        };
+        let mut repeats = 0;
+        if let Some(keyboard) = &mut pending.keyboard {
+            match keyboard.receipt.observe(
+                self.project_generation,
+                event.project_replaced,
+                event.request_complete && !event.plugin_parameter_observation,
+            ) {
+                Disposition::Waiting => {
+                    self.interaction.pending_time_range_move = Some(pending);
+                    return 0;
+                }
+                Disposition::Invalidated => return 0,
+                Disposition::Terminal => {}
+            }
+            let context = hex_engine::AudioSourceContext {
+                project_generation: self.project_generation,
+                editor_revision: pending.source_revision,
+            };
+            if !keyboard.recovery_attempted
+                && event.error.is_some()
+                && event.resident_edit_source_unavailable == Some(context)
+                && event.state.revision == pending.source_revision
+                && self
+                    .state
+                    .as_ref()
+                    .is_some_and(|state| state.revision == pending.source_revision)
+                && self.interaction.ahead_time_range_move.is_none()
+                && !self.edit_pending()
+                && self.audio.is_some()
+                && self.interaction.selection_intent_epoch == Some(pending.selection_intent_epoch)
+                && self.interaction.time_selection_project_scope == pending.project_scope
+                && self.normalized_time_selection().as_ref() == Some(&pending.source)
+            {
+                keyboard.recovery_attempted = true;
+                keyboard.receipt = Receipt::new(self.project_generation);
+                let request = Request::Edit(Command::CopyTimeRangeTo {
+                    track: pending.source.tracks()[0],
+                    frame: pending.range.start(),
+                    range: pending.source.clone(),
+                });
+                self.interaction.pending_time_range_move = Some(pending);
+                if !self.recover_before_graph_edit(
+                    super::super::recovery_state::DeferredEditKind::TimeDuplicate,
+                    request,
+                ) {
+                    self.interaction.pending_time_range_move = None;
+                }
+                return 0;
+            }
+            if pending.source_revision.checked_add(1) != Some(event.state.revision) {
+                return 0;
+            }
+            if event.error.is_none() {
+                repeats = keyboard.repeats.unwrap_or(0);
+            }
+        } else if !event.request_complete || event.gesture_request || event.tuning_gesture_request {
+            self.interaction.pending_time_range_move = Some(pending);
+            return 0;
+        }
+        // The copy/move is admitted with no other pending edit. Its advanced
+        // canonical revision witnesses the commit; a later recovery checkpoint
+        // can still attach an error to that same completion. Keep that diagnostic,
+        // but settle the committed destination. Refused edits do not advance it.
+        if event.state.revision <= pending.source_revision {
+            return 0;
+        }
+        // The accepted copy still commits, but its selection intent does not
+        // own a later pointer choice or a range the user has cancelled.
+        if self.interaction.selection_intent_epoch != Some(pending.selection_intent_epoch)
+            || self
+                .interaction
+                .edit_cursor
+                .is_none_or(|cursor| cursor.generation != self.project_generation)
+            || self.interaction.time_selection_project_scope != pending.project_scope
+            || self.normalized_time_selection().as_ref() != Some(&pending.source)
+        {
+            return 0;
+        }
+        let (first_track, last_track) = if pending.project_scope {
+            let Some(first) = event.state.project.tracks().first().map(|track| track.id()) else {
+                self.interaction.time_selection = None;
+                self.interaction.time_selection_project_scope = false;
+                self.interaction.edit_cursor = None;
+                return 0;
+            };
+            let Some(last) = event.state.project.tracks().last().map(|track| track.id()) else {
+                self.interaction.time_selection = None;
+                self.interaction.time_selection_project_scope = false;
+                self.interaction.edit_cursor = None;
+                return 0;
+            };
+            (first, last)
+        } else {
+            let Some((&first, rest)) = pending.range.tracks().split_first() else {
+                return 0;
+            };
+            (first, rest.last().copied().unwrap_or(first))
+        };
+        let start_frame = pending.range.start();
+        self.interaction.time_selection = Some(TimeSelection {
+            anchor_track: Some(first_track),
+            end_track: Some(last_track),
+            anchor_frame: start_frame,
+            end_frame: pending.range.end(),
+        });
+        if let Some(cursor) = &mut self.interaction.edit_cursor {
+            cursor.track = Some(last_track);
+            cursor.frame = start_frame;
+        }
+        self.interaction.time_selection_project_scope = pending.project_scope;
+        if !self.interaction.time_selection_project_scope {
+            self.selected_track = Some(last_track);
+        }
+        self.selected_clip = None;
+        repeats
+    }
+
+    pub(in super::super) fn cancel_time_range_move_gesture(&mut self) -> bool {
+        self.interaction.time_range_move_gesture.take().is_some()
+    }
+
+    pub(in super::super) fn update_time_range_copy_modifier(&mut self, held: bool) -> bool {
+        let Some(gesture) = self.interaction.time_range_move_gesture.as_mut() else {
+            return false;
+        };
+        if gesture.copy_modifier == held {
+            return false;
+        }
+        gesture.copy_modifier = held;
+        true
+    }
+}
