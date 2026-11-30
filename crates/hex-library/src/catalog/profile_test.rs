@@ -276,7 +276,7 @@ fn query_normalization_matches_legacy_global_place_and_native_path_semantics() {
 fn profile_scan_throughput() {
     const FILES: usize = 2_000;
     const BYTES: usize = 128 * 1024;
-    let root = std::env::temp_dir().join(format!("hex-scan-profile-{}", std::process::id()));
+    let root = crate::test_temp::TestTempDir::new("hex-scan-profile");
     let body: Vec<u8> = (0..BYTES).map(|i| (i % 251) as u8).collect();
     for i in 0..FILES {
         let path = root.join(format!("group-{:02}/sample-{i:05}.wav", i % 20));
@@ -285,7 +285,7 @@ fn profile_scan_throughput() {
         bytes[..8].copy_from_slice(&(i as u64).to_le_bytes());
         fs::write(path, bytes).unwrap();
     }
-    let roots = [root.clone()];
+    let roots = [root.path().to_path_buf()];
     let start = Instant::now();
     let first = scan_samples(&roots);
     let full = start.elapsed();
@@ -300,7 +300,6 @@ fn profile_scan_throughput() {
     );
     let incremental = start.elapsed();
     assert_eq!(second.reused, FILES);
-    let _ = fs::remove_dir_all(&root);
     println!(
         "scan {FILES} files x {BYTES} B: fingerprint {:.1} ms ({:.0} files/s), incremental {:.1} ms ({:.0} files/s)",
         full.as_secs_f64() * 1e3,

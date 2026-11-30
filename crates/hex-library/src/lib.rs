@@ -243,36 +243,25 @@ fn sort_entries(entries: &mut [LibraryEntry], with_path: bool) {
 }
 
 #[cfg(test)]
+pub(crate) mod test_temp;
+
+#[cfg(test)]
 mod tests {
     use super::{EntryKind, MAX_ENUMERATED_ENTRIES, MAX_RETAINED_ENTRIES, scan_directory};
-    use std::{
-        fs,
-        path::PathBuf,
-        sync::atomic::{AtomicU64, Ordering},
-    };
+    use crate::test_temp::TestTempDir;
+    use std::fs;
 
-    static NEXT: AtomicU64 = AtomicU64::new(1);
-
-    struct Fixture(PathBuf);
+    struct Fixture(TestTempDir);
 
     impl Fixture {
         fn new() -> Self {
-            let id = NEXT.fetch_add(1, Ordering::Relaxed);
-            let path =
-                std::env::temp_dir().join(format!("hex-library-test-{}-{id}", std::process::id()));
-            fs::create_dir(&path).expect("create fixture");
-            Self(path)
+            Self(TestTempDir::new("hex-library-test"))
         }
         fn file(&self, name: &str) {
             fs::write(self.0.join(name), []).expect("write fixture file");
         }
         fn directory(&self, name: &str) {
             fs::create_dir(self.0.join(name)).expect("create fixture folder");
-        }
-    }
-    impl Drop for Fixture {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
         }
     }
 
@@ -303,8 +292,7 @@ mod tests {
 
     #[test]
     fn reports_io_errors_and_limits_retained_entries() {
-        let missing =
-            std::env::temp_dir().join(format!("hex-library-missing-{}", std::process::id()));
+        let missing = TestTempDir::path_only("hex-library-missing");
         let error = scan_directory(&missing).expect_err("missing folder must fail");
         assert!(error.to_string().contains("could not read"));
         assert_eq!(error.user_message(), "folder no longer exists");

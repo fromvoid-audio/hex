@@ -723,24 +723,13 @@ fn decode_path(bytes: &[u8]) -> io::Result<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_temp::TestTempDir;
     use std::path::PathBuf;
 
-    struct TempDir(PathBuf);
+    struct TempDir(TestTempDir);
     impl TempDir {
         fn new(label: &str) -> Self {
-            static ID: AtomicU64 = AtomicU64::new(0);
-            let dir = std::env::temp_dir().join(format!(
-                "hex-library-db-{label}-{}-{}",
-                std::process::id(),
-                ID.fetch_add(1, Ordering::Relaxed)
-            ));
-            fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
+            Self(TestTempDir::new(&format!("hex-library-db-{label}")))
         }
     }
 

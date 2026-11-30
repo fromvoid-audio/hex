@@ -2,12 +2,10 @@
 
 use super::*;
 use crate::catalog::{SampleCatalog, scan_samples};
+use crate::test_temp::TestTempDir;
 
-fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("hex-lib-boundary-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn temp_dir(name: &str) -> TestTempDir {
+    TestTempDir::new(&format!("hex-lib-boundary-{name}"))
 }
 
 fn minimal_wav_bytes() -> Vec<u8> {
@@ -173,8 +171,6 @@ fn lists_sources_pages_items_assigns_tags_observes_revision_and_rejects_stale_co
             .unwrap()
             .contains("snappy")
     );
-
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
@@ -234,6 +230,4 @@ fn failed_persistence_and_invalid_commands_preserve_prior_state_without_data_los
         }),
         Err(LibraryBoundaryError::UnknownTag(_))
     ));
-
-    let _ = std::fs::remove_dir_all(&root);
 }

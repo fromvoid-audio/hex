@@ -1,27 +1,17 @@
 use super::*;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-static NEXT: AtomicU64 = AtomicU64::new(0);
-struct Fixture(PathBuf);
+use crate::test_temp::TestTempDir;
+use std::sync::atomic::{AtomicBool, AtomicUsize};
+
+struct Fixture(TestTempDir);
 impl Fixture {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!(
-            "hex-catalog-{}-{}",
-            std::process::id(),
-            NEXT.fetch_add(1, Ordering::Relaxed)
-        ));
-        fs::create_dir_all(&path).unwrap();
-        Self(path)
+        Self(TestTempDir::new("hex-catalog"))
     }
     fn file(&self, name: &str) -> PathBuf {
         let path = self.0.join(name);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, []).unwrap();
         path
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
@@ -88,7 +78,7 @@ fn database_round_trips_and_refuses_malformed_oversized_and_future_data() {
         SampleCatalog::load(&path).unwrap(),
         SampleCatalog::default()
     );
-    let catalog = scan_samples(std::slice::from_ref(&fixture.0)).catalog;
+    let catalog = scan_samples(std::slice::from_ref(fixture.0.path_buf())).catalog;
     catalog.save(&path).unwrap();
     assert_eq!(SampleCatalog::load(&path).unwrap(), catalog);
     let valid = fs::read(&path).unwrap();
@@ -176,7 +166,7 @@ fn preserves_native_path_bytes_and_skips_symlink_cycles_and_file_aliases() {
     fs::write(&path, []).unwrap();
     symlink(&fixture.0, fixture.0.join("cycle")).unwrap();
     symlink(&path, fixture.0.join("alias.wav")).unwrap();
-    let catalog = scan_samples(std::slice::from_ref(&fixture.0)).catalog;
+    let catalog = scan_samples(std::slice::from_ref(fixture.0.path_buf())).catalog;
     assert_eq!(catalog.entries().len(), 1);
     assert_eq!(catalog.entries()[0].path, path);
     let db = fixture.0.join("native.db");
@@ -190,7 +180,7 @@ fn bounded_depth_and_roots_are_visible_and_cache_excludes_removed_roots() {
     let nested = format!("{}sample.wav", "d/".repeat(MAX_SCAN_DEPTH + 1));
     fixture.file(&nested);
     fixture.file("visible.wav");
-    let scan = scan_samples(std::slice::from_ref(&fixture.0));
+    let scan = scan_samples(std::slice::from_ref(fixture.0.path_buf()));
     assert!(scan.truncated);
     assert_eq!(scan.catalog.entries().len(), 1);
     let roots = vec![fixture.0.clone(); MAX_ROOTS + 1];
@@ -244,7 +234,7 @@ fn valid_native_path_scan_preserves_bytes_and_skips_symlink_cycles_and_aliases()
     let path = fixture.file("Kick-🔊.WAV");
     symlink(&fixture.0, fixture.0.join("cycle")).unwrap();
     symlink(&path, fixture.0.join("alias.wav")).unwrap();
-    let scan = scan_samples(std::slice::from_ref(&fixture.0));
+    let scan = scan_samples(std::slice::from_ref(fixture.0.path_buf()));
     assert!(!scan.truncated);
     assert!(scan.errors.is_empty());
     assert_eq!(scan.catalog.entries().len(), 1);
@@ -293,7 +283,7 @@ fn place_scoped_search_keeps_path_identity_and_excludes_other_roots_and_listings
     let b = fixture.file("left-other/nested/Kick.wav");
     let project = fixture.file("left/Kick.hex");
     let foreign = fixture.file("left-other/Kick.hex");
-    let catalog = scan_samples(std::slice::from_ref(&fixture.0)).catalog;
+    let catalog = scan_samples(std::slice::from_ref(fixture.0.path_buf())).catalog;
     let listing = crate::scan_directory(&left).unwrap();
     let scoped = catalog.search_with_listing_in("kick", Some(&left), Some(&listing));
     assert_eq!(scoped.len(), 2);
@@ -326,7 +316,7 @@ fn place_correctness_listing_uses_indexed_terms_and_full_native_paths() {
     let wave = fixture.file("kick/drums.wav");
     let project = fixture.file("kick/drums.hex");
     let foreign = fixture.file("kick-other/drums.wav");
-    let catalog = scan_samples(std::slice::from_ref(&fixture.0)).catalog;
+    let catalog = scan_samples(std::slice::from_ref(fixture.0.path_buf())).catalog;
     let listing = crate::scan_directory(&root).unwrap();
     for query in ["kick drums", "DRUMS  KICK", "  kick\t drums  "] {
         let scoped = catalog.search_with_listing_in(query, Some(&root), Some(&listing));
@@ -401,7 +391,7 @@ fn cancellation_reports_a_partial_scan_and_progress_counts_entries() {
     let cancel = AtomicBool::new(true);
     let progress = AtomicUsize::new(0);
     let cancelled = scan_samples_with(
-        std::slice::from_ref(&fixture.0),
+        std::slice::from_ref(fixture.0.path_buf()),
         ScanControl {
             cancel: Some(&cancel),
             progress: Some(&progress),
@@ -412,7 +402,7 @@ fn cancellation_reports_a_partial_scan_and_progress_counts_entries() {
     assert!(cancelled.catalog.entries().is_empty());
     cancel.store(false, std::sync::atomic::Ordering::Relaxed);
     let complete = scan_samples_with(
-        std::slice::from_ref(&fixture.0),
+        std::slice::from_ref(fixture.0.path_buf()),
         ScanControl {
             cancel: Some(&cancel),
             progress: Some(&progress),
@@ -453,7 +443,7 @@ fn records_round_trip_version_one_caches_load_and_corrupt_caches_are_preserved()
     let fixture = Fixture::new();
     let kick = fixture.0.join("kick.wav");
     write(&kick, b"kick");
-    let scan = scan_samples(std::slice::from_ref(&fixture.0));
+    let scan = scan_samples(std::slice::from_ref(fixture.0.path_buf()));
     let db = fixture.0.join("samples.db");
     scan.catalog.save(&db).unwrap();
     let loaded = SampleCatalog::load(&db).unwrap();
@@ -504,7 +494,7 @@ fn candidates_rank_fingerprint_then_name_and_size_then_name() {
     write(&same_size, b"different kic");
     write(&other_size, b"kick");
     fixture.file("d/snare.wav");
-    let catalog = scan_samples(std::slice::from_ref(&fixture.0)).catalog;
+    let catalog = scan_samples(std::slice::from_ref(fixture.0.path_buf())).catalog;
     let original = Fingerprint::of_file(&renamed).unwrap();
     let matches = catalog.find_candidates(&MissingSample {
         file_name: std::ffi::OsStr::new("kick.wav"),
@@ -577,7 +567,7 @@ fn catalog_indexes_persists_and_finds_rf64_aiff_and_flac_relink_candidates() {
     write(&aiff, b"synthetic-aiff-bytes");
     write(&flac, b"synthetic-flac-bytes");
 
-    let scan = scan_samples(std::slice::from_ref(&fixture.0));
+    let scan = scan_samples(std::slice::from_ref(fixture.0.path_buf()));
     let names: Vec<&str> = scan
         .catalog
         .entries()
@@ -943,7 +933,7 @@ fn mutations_enforce_absolute_paths_and_bounds_and_invalid_filters_return_empty(
     let sample_b = root_b.join("kick.wav");
     write(&sample_a, &minimal_wav(48_000, 2, 24, 24_000));
     write(&sample_b, &minimal_wav(48_000, 2, 24, 24_000));
-    let mut catalog = scan_samples(std::slice::from_ref(&fixture.0)).catalog;
+    let mut catalog = scan_samples(std::slice::from_ref(fixture.0.path_buf())).catalog;
 
     // 1. Relative and oversized paths are refused at mutation time (never producing unloadable saves).
     assert!(
