@@ -8,8 +8,7 @@ use hex_plugin_host::transport::ParameterPoint;
 fn ordered_manual_base_capture_flushes_each_cohort_without_changing_the_live_lane() {
     const CHILD: &str = "HEX_ORDERED_MANUAL_BASE_DRIVER";
     if std::env::var_os(CHILD).is_none() {
-        let path = std::env::temp_dir().join(format!("hex-ordered-base-{}", std::process::id()));
-        std::fs::create_dir(&path).unwrap();
+        let temp_dir = crate::test_temp::TestTempDir::new("hex-ordered-base");
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -18,10 +17,10 @@ fn ordered_manual_base_capture_flushes_each_cohort_without_changing_the_live_lan
             ])
             .env(CHILD, "1")
             .env("HEX_ORIGINAL_INSTANCE_VARIANT", "144")
-            .env("HEX_ORIGINAL_INSTANCE_TRACE", path.join("trace"))
+            .env("HEX_ORIGINAL_INSTANCE_TRACE", temp_dir.join("trace"))
             .output()
             .unwrap();
-        std::fs::remove_dir_all(path).unwrap();
+        drop(temp_dir);
         assert!(
             result.status.success() && String::from_utf8_lossy(&result.stdout).contains("1 passed"),
             "{}\n{}",

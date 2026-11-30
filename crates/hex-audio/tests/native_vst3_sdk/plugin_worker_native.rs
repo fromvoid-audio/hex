@@ -162,15 +162,7 @@ fn native_instrument_keeps_note_state_after_one_late_reply() {
 fn slow_exchange_sample_survives_worker_retirement() {
     const CHILD: &str = "HEX_AUDIO_SLOW_EXCHANGE_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        let dir = std::env::temp_dir().join(format!(
-            "hex-slow-exchange-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir(&dir).unwrap();
+        let dir = crate::test_temp::TestTempDir::new("hex-slow-exchange");
         let release = dir.join("release");
         std::fs::write(&release, b"release").unwrap();
         let test = thread::current().name().unwrap().to_owned();
@@ -191,7 +183,6 @@ fn slow_exchange_sample_survives_worker_retirement() {
                 String::from_utf8_lossy(&result.stderr)
             );
         }
-        std::fs::remove_dir_all(dir).unwrap();
         return;
     }
     let binding = Binding {

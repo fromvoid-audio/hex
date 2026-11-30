@@ -492,9 +492,7 @@ fn live_recovery_receipt_survives_close_after_consumption() {
     use hex_plugin_host::protocol::ParameterEditKind;
     use std::cell::Cell;
     if std::env::var_os("HEX_LIVE_RECOVERY_CLOSE_DRIVER").is_none() {
-        let path =
-            std::env::temp_dir().join(format!("hex-live-recovery-close-{}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
+        let temp_dir = crate::test_temp::TestTempDir::new("hex-live-recovery-close");
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -504,11 +502,11 @@ fn live_recovery_receipt_survives_close_after_consumption() {
             ])
             .env("HEX_LIVE_RECOVERY_CLOSE_DRIVER", "1")
             .env("HEX_ORIGINAL_INSTANCE_VARIANT", "116")
-            .env("HEX_ORIGINAL_INSTANCE_RELEASE", path.join("release"))
-            .env("HEX_ORIGINAL_INSTANCE_TRACE", path.join("trace"))
+            .env("HEX_ORIGINAL_INSTANCE_RELEASE", temp_dir.join("release"))
+            .env("HEX_ORIGINAL_INSTANCE_TRACE", temp_dir.join("trace"))
             .output()
             .unwrap();
-        let _ = std::fs::remove_dir_all(path);
+        drop(temp_dir);
         assert!(
             output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
             "{}\n{}",
@@ -592,9 +590,7 @@ fn live_parameter_receipt_survives_close_after_consumption() {
     use hex_plugin_host::protocol::ParameterEditKind;
     use std::cell::Cell;
     if std::env::var_os("HEX_LIVE_PARAMETER_CLOSE_DRIVER").is_none() {
-        let path =
-            std::env::temp_dir().join(format!("hex-live-parameter-close-{}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
+        let temp_dir = crate::test_temp::TestTempDir::new("hex-live-parameter-close");
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -604,11 +600,11 @@ fn live_parameter_receipt_survives_close_after_consumption() {
             ])
             .env("HEX_LIVE_PARAMETER_CLOSE_DRIVER", "1")
             .env("HEX_ORIGINAL_INSTANCE_VARIANT", "116")
-            .env("HEX_ORIGINAL_INSTANCE_RELEASE", path.join("release"))
-            .env("HEX_ORIGINAL_INSTANCE_TRACE", path.join("trace"))
+            .env("HEX_ORIGINAL_INSTANCE_RELEASE", temp_dir.join("release"))
+            .env("HEX_ORIGINAL_INSTANCE_TRACE", temp_dir.join("trace"))
             .output()
             .unwrap();
-        let _ = std::fs::remove_dir_all(path);
+        drop(temp_dir);
         assert!(
             output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
             "{}\n{}",
@@ -673,9 +669,7 @@ fn admitted_stopped_edit_survives_source_revocation_and_racing_close() {
     use crate::plugin_worker::StoppedEditProgress;
     use hex_plugin_host::protocol::ParameterEditKind;
     if std::env::var_os("HEX_STOPPED_EDIT_ROOT_CHILD").is_none() {
-        let path =
-            std::env::temp_dir().join(format!("hex-stopped-edit-root-{}", std::process::id()));
-        std::fs::create_dir_all(&path).unwrap();
+        let temp_dir = crate::test_temp::TestTempDir::new("hex-stopped-edit-root");
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args([
                 "--exact",
@@ -685,11 +679,11 @@ fn admitted_stopped_edit_survives_source_revocation_and_racing_close() {
             ])
             .env("HEX_STOPPED_EDIT_ROOT_CHILD", "1")
             .env("HEX_ORIGINAL_INSTANCE_VARIANT", "116")
-            .env("HEX_ORIGINAL_INSTANCE_RELEASE", path.join("release"))
-            .env("HEX_ORIGINAL_INSTANCE_TRACE", path.join("trace"))
+            .env("HEX_ORIGINAL_INSTANCE_RELEASE", temp_dir.join("release"))
+            .env("HEX_ORIGINAL_INSTANCE_TRACE", temp_dir.join("trace"))
             .output()
             .unwrap();
-        let _ = std::fs::remove_dir_all(path);
+        drop(temp_dir);
         assert!(
             output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
             "{}\n{}",

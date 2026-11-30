@@ -19,9 +19,7 @@ fn editor_touch_and_its_distinct_restoration_reach_compensated_main_once() {
 fn verify_editor_delivery(reading: bool) {
     const CHILD: &str = "HEX_ORDINARY_EDITOR_MAIN_DRIVER";
     if std::env::var_os(CHILD).is_none() {
-        let temporary =
-            std::env::temp_dir().join(format!("hex-editor-main-{}", std::process::id()));
-        std::fs::create_dir(&temporary).unwrap();
+        let temporary = crate::test_temp::TestTempDir::new("hex-editor-main");
         let name = std::thread::current().name().unwrap().to_owned();
         let mut child = std::process::Command::new(std::env::current_exe().unwrap());
         if reading {
@@ -37,7 +35,7 @@ fn verify_editor_delivery(reading: bool) {
             .env("HEX_ORIGINAL_INSTANCE_RELEASE", temporary.join("release"))
             .output()
             .unwrap();
-        std::fs::remove_dir_all(temporary).unwrap();
+        drop(temporary);
         assert!(
             result.status.success(),
             "{}\n{}",
@@ -328,15 +326,14 @@ fn paired_editor_values_and_independent_restores_are_confirmed_only_at_main() {
     if std::env::var_os(CHILD).is_none() {
         for (name, variant) in [("effect", "148"), ("instrument", "149")] {
             let temporary =
-                std::env::temp_dir().join(format!("hex-group-main-{}-{name}", std::process::id()));
-            std::fs::create_dir(&temporary).unwrap();
+                crate::test_temp::TestTempDir::new(&format!("hex-group-main-{name}"));
             let result = std::process::Command::new(std::env::current_exe().unwrap())
                 .args([
                     "--exact",
                     std::thread::current().name().unwrap(),
                     "--ignored",
                 ])
-                .env(CHILD, &temporary)
+                .env(CHILD, temporary.path())
                 .env("HEX_ORIGINAL_INSTANCE_VARIANT", variant)
                 .env("HEX_ORIGINAL_GROUPED_EDITOR_PATTERN", "staggered")
                 .env("HEX_ORIGINAL_INSTANCE_RELEASE", temporary.join("perform"))
@@ -347,7 +344,7 @@ fn paired_editor_values_and_independent_restores_are_confirmed_only_at_main() {
                 )
                 .output()
                 .unwrap();
-            std::fs::remove_dir_all(temporary).unwrap();
+            drop(temporary);
             assert!(
                 result.status.success()
                     && String::from_utf8_lossy(&result.stdout).contains("1 passed"),

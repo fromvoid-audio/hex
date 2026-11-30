@@ -339,6 +339,14 @@ impl NativeEffect {
         }
         Ok(state)
     }
+    #[cfg(all(test, feature = "vst3-sdk-tests"))]
+    #[allow(dead_code)]
+    pub(crate) fn approve_captured_state_on_control(
+        &self,
+        state: &NativeDeviceState,
+    ) -> Result<NativeDeviceState, &'static str> {
+        approve(&self.state_authority, &self.callback.configuration, state)
+    }
 }
 
 impl NativeEffectControl {

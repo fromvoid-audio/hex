@@ -1091,18 +1091,16 @@ fn actual_ordinary_track_return_main_live_capture_keeps_graph_pcm_and_canonical_
 fn actual_ordinary_live_capture_held_sdk_keeps_installed_source_and_pcm() {
     if std::env::var_os("HEX_ROOT_LIVE_CAPTURE_DRIVER").is_none() {
         let name = std::thread::current().name().unwrap().to_owned();
-        let path =
-            std::env::temp_dir().join(format!("hex-root-live-capture-{}", std::process::id()));
-        std::fs::create_dir(&path).unwrap();
+        let temp_dir = crate::test_temp::TestTempDir::new("hex-root-live-capture");
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", &name, "--ignored", "--nocapture"])
             .env("HEX_ROOT_LIVE_CAPTURE_DRIVER", "1")
             .env("HEX_ORIGINAL_INSTANCE_VARIANT", "71")
-            .env("HEX_ORIGINAL_INSTANCE_TRACE", path.join("trace"))
-            .env("HEX_ORIGINAL_INSTANCE_RELEASE", path.join("release"))
+            .env("HEX_ORIGINAL_INSTANCE_TRACE", temp_dir.join("trace"))
+            .env("HEX_ORIGINAL_INSTANCE_RELEASE", temp_dir.join("release"))
             .output()
             .unwrap();
-        std::fs::remove_dir_all(path).unwrap();
+        drop(temp_dir);
         assert!(
             result.status.success(),
             "{}\n{}",
