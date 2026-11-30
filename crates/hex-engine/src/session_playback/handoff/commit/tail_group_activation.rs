@@ -2,28 +2,24 @@
 //! slots, and release-bank voice reservation across a publication boundary.
 use super::super::*;
 
-pub(super) struct ActiveTailGroups {
-    pub(super) active_tail_groups: [bool; SESSION_TAIL_GROUP_CAPACITY],
-    pub(super) receiver_power_off_slots: [Option<u16>; MAX_TRACKS],
-    pub(super) reserved_tail_voices: usize,
-}
-
 impl SessionPlayback {
     /// Identify which donor tail groups remain live (via carried releases,
     /// nonquiescent mutable instruments, or active tail outputs), validate
     /// receiver power-off / send custody, and enforce candidate slot and
     /// release-bank capacity before any runtime mutation.
-    pub(super) fn plan_active_tail_groups(
+    pub(super) fn plan_active_tail_groups_into(
         &self,
         previous: &Self,
         reenabled_release_receivers: &[Option<usize>; SESSION_TAIL_GROUP_CAPACITY],
         track_map: &[usize; MAX_TRACKS],
-    ) -> Result<ActiveTailGroups, SessionPlaybackError> {
+        active_tail_groups: &mut [bool; SESSION_TAIL_GROUP_CAPACITY],
+        receiver_power_off_slots: &mut [Option<u16>; MAX_TRACKS],
+    ) -> Result<usize, SessionPlaybackError> {
         // Only groups with live release voices or a nonquiescent mutable
         // instrument cross a publication boundary. Completed owners stay on
         // `previous` for control-side graph retirement.
-        let mut active_tail_groups = [false; SESSION_TAIL_GROUP_CAPACITY];
-        let mut receiver_power_off_slots = [None; MAX_TRACKS];
+        active_tail_groups.fill(false);
+        receiver_power_off_slots.fill(None);
         for release in &self.release_scratch {
             let Some(group) = release.location.tail_group() else {
                 continue;
@@ -133,10 +129,6 @@ impl SessionPlayback {
         if reserved_tail_voices > self.release_capacity {
             return Err(SessionPlaybackError::ReleaseBankFull);
         }
-        Ok(ActiveTailGroups {
-            active_tail_groups,
-            receiver_power_off_slots,
-            reserved_tail_voices,
-        })
+        Ok(reserved_tail_voices)
     }
 }

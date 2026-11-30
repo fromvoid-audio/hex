@@ -30,20 +30,18 @@ impl SessionPlayback {
     /// admitted stopped monitoring must use the full source planner.
     /// A changed foreign binding also requires the full tail/source planner
     /// because fast reset cannot inherit that original endpoint.
+    #[inline(never)]
     pub(super) fn execute_fast_reset_handoff(
         &mut self,
         previous: &mut Self,
-        preflight: PreflightPlan,
+        preflight: &PreflightPlan,
+        foreign_handoff: &foreign_arrangement::Handoff,
         comp: &CompensationPlan,
         has_groups: bool,
         demand: Option<&mut super::super::super::stream_demand::HandoffDemand<'_>>,
     ) -> Result<SessionHandoffReport, SessionPlaybackError> {
-        let PreflightPlan {
-            confirmed_insert,
-            authored_clock_epoch,
-            foreign_handoff,
-            ..
-        } = preflight;
+        let confirmed_insert = preflight.confirmed_insert;
+        let authored_clock_epoch = preflight.authored_clock_epoch;
         let donor_epoch_matches = comp.donor_epoch_matches;
         let restart_return_prefixes = comp.restart_return_prefixes;
         let running_restart = comp.running_restart;

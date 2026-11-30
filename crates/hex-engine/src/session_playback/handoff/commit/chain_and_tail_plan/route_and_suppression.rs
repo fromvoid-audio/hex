@@ -10,26 +10,49 @@ pub(super) struct RouteAndSuppressionInput<'a> {
     pub(super) foreign_handoff: &'a foreign_arrangement::Handoff,
 }
 
-pub(super) struct RouteAndSuppressionPlan {
-    pub(super) candidate_route_floors: [Option<BeatTime>; MAX_TRACKS],
-    pub(super) report: SessionHandoffReport,
-    pub(super) source_changed: bool,
-    pub(super) midi_route_changed: [bool; MAX_TRACKS],
-    pub(super) next_order: u64,
-    pub(super) track_map: [usize; MAX_TRACKS],
-    pub(super) arrangement_instrument_changed: [bool; MAX_TRACKS],
-    pub(super) powered_off_receivers: [bool; MAX_TRACKS],
-    pub(super) faded_instrument_track: Option<TrackId>,
+pub(in super::super) struct RouteAndSuppressionPlan {
+    pub(in super::super) candidate_route_floors: [Option<BeatTime>; MAX_TRACKS],
+    pub(in super::super) report: SessionHandoffReport,
+    pub(in super::super) source_changed: bool,
+    pub(in super::super) midi_route_changed: [bool; MAX_TRACKS],
+    pub(in super::super) next_order: u64,
+    pub(in super::super) track_map: [usize; MAX_TRACKS],
+    pub(in super::super) arrangement_instrument_changed: [bool; MAX_TRACKS],
+    pub(in super::super) powered_off_receivers: [bool; MAX_TRACKS],
+    pub(in super::super) faded_instrument_track: Option<TrackId>,
+}
+
+impl RouteAndSuppressionPlan {
+    pub(in super::super) fn empty() -> Self {
+        Self {
+            candidate_route_floors: [None; MAX_TRACKS],
+            report: SessionHandoffReport {
+                cancelled_pending: [None; MAX_TRACKS],
+                cancelled_pending_len: 0,
+                running_audio_restart: false,
+            },
+            source_changed: false,
+            midi_route_changed: [false; MAX_TRACKS],
+            next_order: 0,
+            track_map: [usize::MAX; MAX_TRACKS],
+            arrangement_instrument_changed: [false; MAX_TRACKS],
+            powered_off_receivers: [false; MAX_TRACKS],
+            faded_instrument_track: None,
+        }
+    }
 }
 
 impl SessionPlayback {
-    pub(super) fn plan_routes_and_suppressions(
+    #[inline(never)]
+    pub(super) fn plan_routes_and_suppressions_into(
         &mut self,
         previous: &Self,
         timing: &TimingAndContinuityPlan,
         chase: &MutableChasePlan,
         input: RouteAndSuppressionInput<'_>,
-    ) -> Result<RouteAndSuppressionPlan, SessionPlaybackError> {
+        drop_analytic_suppressions: &mut [bool; MAX_TRACKS],
+        out: &mut RouteAndSuppressionPlan,
+    ) -> Result<(), SessionPlaybackError> {
         let RouteAndSuppressionInput {
             confirmed_insert,
             continuous_insert,
@@ -56,26 +79,29 @@ impl SessionPlayback {
         let old_clock = previous.timing_view();
         let candidate_timing = timing.candidate_timing(&self.revision);
         self.route_scratch.copy_from_slice(&self.routes);
-        let mut candidate_route_floors = [None; MAX_TRACKS];
-        let mut report = SessionHandoffReport {
-            cancelled_pending: [None; MAX_TRACKS],
-            cancelled_pending_len: 0,
-            running_audio_restart: false,
-        };
+        let candidate_route_floors = &mut out.candidate_route_floors;
+        candidate_route_floors.fill(None);
+        let report = &mut out.report;
+        report.cancelled_pending.fill(None);
+        report.cancelled_pending_len = 0;
+        report.running_audio_restart = false;
         let mut source_changed = timing_changed;
         // Instrument-only edits are route-local. Source or timing edits keep
         // the established global historical floor and carry every active
         // Session MIDI route across it.
-        let mut midi_route_changed = [timing_changed; MAX_TRACKS];
+        let midi_route_changed = &mut out.midi_route_changed;
+        midi_route_changed.fill(timing_changed);
         // Keep analytic suppressions across pure instrument parameter edits on
         // the same Session clip (including Pause suppressions). Drop them only
         // when the clip/track is removed, its note content changes, or timing
         // remaps the route's clock (which re-derives active suppressions below).
-        let mut drop_analytic_suppressions = [timing_changed; MAX_TRACKS];
+        drop_analytic_suppressions.fill(timing_changed);
         self.release_scratch.clear();
         let mut next_order = previous.release_order;
-        let mut track_map = [usize::MAX; MAX_TRACKS];
-        let mut arrangement_instrument_changed = [false; MAX_TRACKS];
+        let track_map = &mut out.track_map;
+        track_map.fill(usize::MAX);
+        let arrangement_instrument_changed = &mut out.arrangement_instrument_changed;
+        arrangement_instrument_changed.fill(false);
         for (old_index, _) in previous.routes.iter().enumerate() {
             let old_route = effective_midi_route(&previous.revision, &previous.routes, old_index)?;
             let Some(new_index) = self
@@ -473,16 +499,17 @@ impl SessionPlayback {
         // boundary: later tracks may append fresh entries before an existing
         // carried key is extended, so the full scratch vector is not sorted.
         let carried_suppression_count = self.suppression_scratch.len();
-        let powered_off_receivers: [bool; MAX_TRACKS] = std::array::from_fn(|index| {
+        let powered_off_receivers = &mut out.powered_off_receivers;
+        for (index, slot) in powered_off_receivers.iter_mut().enumerate() {
             let old = previous.revision.arrangement().tracks().get(index);
             let new = self.revision.arrangement().tracks().get(track_map[index]);
-            old.zip(new).is_some_and(|(old, new)| {
+            *slot = old.zip(new).is_some_and(|(old, new)| {
                 old.instrument_slot_enabled()
                     && new.instrument_id == old.instrument_id
                     && new.source_id() == old.source_id()
                     && new.instrument_bypassed
-            })
-        });
+            });
+        }
         let faded_instrument_track = self
             .native_removal
             .and_then(|pending| pending.faded_instrument_track(previous));
@@ -499,12 +526,12 @@ impl SessionPlayback {
                 candidate_loop_end,
             },
             previous,
-            &arrangement_instrument_changed,
-            &track_map,
+            arrangement_instrument_changed,
+            track_map,
             faded_instrument_track,
             old_floor,
             carried_suppression_count,
-            &powered_off_receivers,
+            powered_off_receivers,
             &mut next_order,
         )?;
         if arrangement_cut != previous.arrangement_frame {
@@ -521,8 +548,8 @@ impl SessionPlayback {
                     cut: arrangement_cut,
                     loop_end,
                 },
-                &track_map,
-                &arrangement_instrument_changed,
+                track_map,
+                arrangement_instrument_changed,
                 &mut next_order,
             )?;
         }
@@ -803,9 +830,9 @@ impl SessionPlayback {
                     capacity: self.release_capacity,
                 },
                 previous,
-                &midi_route_changed,
-                &track_map,
-                &powered_off_receivers,
+                midi_route_changed,
+                track_map,
+                powered_off_receivers,
                 analytic_owner_matches,
                 &old_clock,
                 &candidate_timing,
@@ -829,16 +856,9 @@ impl SessionPlayback {
                 entry.mutable_signature(),
             )
         });
-        Ok(RouteAndSuppressionPlan {
-            candidate_route_floors,
-            report,
-            source_changed,
-            midi_route_changed,
-            next_order,
-            track_map,
-            arrangement_instrument_changed,
-            powered_off_receivers,
-            faded_instrument_track,
-        })
+        out.source_changed = source_changed;
+        out.next_order = next_order;
+        out.faded_instrument_track = faded_instrument_track;
+        Ok(())
     }
 }

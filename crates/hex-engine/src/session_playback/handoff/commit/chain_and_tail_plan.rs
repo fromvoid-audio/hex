@@ -2,12 +2,18 @@
 use super::super::*;
 use super::compensation_plan::CompensationPlan;
 use super::preflight::PreflightPlan;
+use super::scratch::HandoffScratch;
 use super::tail_alignment::{TailAlignmentInput, TailAlignmentOutcome};
 
 mod mutable_chase;
 mod route_and_suppression;
 mod tail_budget;
 mod timing_and_continuity;
+
+pub(super) use mutable_chase::MutableChasePlan;
+pub(super) use route_and_suppression::RouteAndSuppressionPlan;
+pub(super) use tail_budget::TailBudgetPlan;
+pub(super) use timing_and_continuity::TimingAndContinuityPlan;
 
 use route_and_suppression::RouteAndSuppressionInput;
 use tail_budget::TailBudgetInput;
@@ -21,46 +27,10 @@ pub(super) struct ChainPlanInput<'a, 'g, 'd, 'c> {
     pub(super) continuation: Option<&'a hex_lattice::ForeignConfigurationContinuation<'c>>,
 }
 
-pub(super) struct CommitTransferPlan {
+pub(super) struct CommitTransferMeta {
     pub(super) clock_transfer: u8,
     pub(super) capture_epoch: u64,
     pub(super) previous_capture_epoch: u64,
-    pub(super) old_loop: Option<hex_project::LoopRegion>,
-    pub(super) new_loop: Option<hex_project::LoopRegion>,
-    pub(super) old_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
-    pub(super) arrangement_loop_cut: bool,
-    pub(super) timing_changed: bool,
-    pub(super) arrangement_cut: u64,
-    pub(super) arrangement_cut_pass: u64,
-    pub(super) cut_arrangement_mutable_gates: bool,
-    pub(super) reenabled_release_receivers: [Option<usize>; SESSION_TAIL_GROUP_CAPACITY],
-    pub(super) mutable_continuity_new_for_old: [usize; MAX_TRACKS],
-    pub(super) mutable_retarget_new_for_old: [usize; MAX_TRACKS],
-    pub(super) preserved_loop_gates: [bool; MAX_TRACKS],
-    pub(super) candidate_anchor: Option<SessionClockAnchor>,
-    pub(super) harmonic_import_old: [bool; MAX_TRACKS],
-    pub(super) analytic_import_new_for_old: [usize; MAX_TRACKS],
-    pub(super) pending_shared_chase: Option<PendingSharedChase>,
-    pub(super) pending_shared_live: Option<PendingSharedLive>,
-    pub(super) candidate_route_floors: [Option<BeatTime>; MAX_TRACKS],
-    pub(super) report: SessionHandoffReport,
-    pub(super) next_order: u64,
-    pub(super) active_tail_groups: [bool; SESSION_TAIL_GROUP_CAPACITY],
-    pub(super) receiver_power_off_slots: [Option<u16>; MAX_TRACKS],
-    pub(super) old_track_tail_slots: [Option<usize>; MAX_TRACKS],
-    pub(super) track_insert_transitions: [Option<hex_lattice::NativeInsertTransition>; MAX_TRACKS],
-    pub(super) completed_foreign_suffixes: [Option<usize>; MAX_TRACKS],
-    pub(super) cut_track_suffixes: [Option<usize>; MAX_TRACKS],
-    pub(super) old_track_mutable_tail_slots: [Option<usize>; MAX_TRACKS],
-    pub(super) cut_mutable_gateoffs: [bool; MAX_TRACKS],
-    pub(super) power_off_mutable: [bool; MAX_TRACKS],
-    pub(super) power_off_through_receiver: [bool; MAX_TRACKS],
-    pub(super) retain_mutable_sends: [bool; MAX_TRACKS],
-    pub(super) old_track_tail_metadata:
-        [Option<(usize, Option<hex_lattice::StereoMatrix>)>; MAX_TRACKS],
-    pub(super) old_track_tail_output_active: [bool; MAX_TRACKS],
-    pub(super) return_tail_plan: ReturnEffectTailPlan,
-    pub(super) reorder_cut: Option<usize>,
     pub(super) inherited_floor: Option<BeatTime>,
     pub(super) visible_state_changed: bool,
     pub(super) route_new_tail_sends: bool,
@@ -68,15 +38,16 @@ pub(super) struct CommitTransferPlan {
     pub(super) hosted_effect_move:
         Option<super::super::super::hosted_track_effect_move::HostedEffectCut>,
     pub(super) midi_layout_changed: bool,
-    pub(super) foreign_handoff: foreign_arrangement::Handoff,
 }
 
 impl SessionPlayback {
+    #[inline(never)]
     pub(super) fn plan_chains_and_tails(
         &mut self,
         previous: &mut Self,
-        preflight: PreflightPlan,
-        comp: CompensationPlan,
+        preflight: &PreflightPlan,
+        comp: &CompensationPlan,
+        scratch: &mut HandoffScratch,
         input: ChainPlanInput<'_, '_, '_, '_>,
     ) -> Result<SessionHandoffReport, SessionPlaybackError> {
         let ChainPlanInput {
@@ -86,11 +57,18 @@ impl SessionPlayback {
             source_transfer,
             continuation,
         } = input;
-        if self.can_fast_reset_handoff(previous, &preflight, &comp) {
+        if self.can_fast_reset_handoff(previous, preflight, comp) {
             let has_groups = groups.is_some();
-            return self.execute_fast_reset_handoff(previous, preflight, &comp, has_groups, demand);
+            return self.execute_fast_reset_handoff(
+                previous,
+                preflight,
+                &scratch.foreign_handoff,
+                comp,
+                has_groups,
+                demand,
+            );
         }
-        let PreflightPlan {
+        let &PreflightPlan {
             confirmed_insert,
             continuous_insert,
             main_pass_cut,
@@ -99,11 +77,10 @@ impl SessionPlayback {
             authored_clock_epoch,
             hosted_effect_move,
             hosted_reorder,
-            foreign_handoff,
             midi_layout_changed,
             ..
         } = preflight;
-        let CompensationPlan {
+        let &CompensationPlan {
             first_compensation,
             planned_transfer,
             relocate,
@@ -121,35 +98,42 @@ impl SessionPlayback {
             .checked_add(1)
             .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
 
-        let mut timing = self.plan_timing_and_continuity(
+        self.plan_timing_and_continuity_into(
             previous,
             TimingAndContinuityInput {
                 same_base_timing,
                 live,
                 compatible_instrument_loop_edit,
                 carried_cut,
-                foreign_handoff: &foreign_handoff,
+                foreign_handoff: &scratch.foreign_handoff,
             },
+            &mut scratch.timing,
         )?;
-        let chase =
-            self.plan_mutable_chase_and_keyboard(previous, &mut timing, midi_layout_changed)?;
-        let routes = self.plan_routes_and_suppressions(
+        self.plan_mutable_chase_and_keyboard_into(
             previous,
-            &timing,
-            &chase,
+            &mut scratch.timing,
+            midi_layout_changed,
+            &mut scratch.chase,
+        )?;
+        self.plan_routes_and_suppressions_into(
+            previous,
+            &scratch.timing,
+            &scratch.chase,
             RouteAndSuppressionInput {
                 confirmed_insert,
                 continuous_insert,
                 midi_layout_changed,
-                foreign_handoff: &foreign_handoff,
+                foreign_handoff: &scratch.foreign_handoff,
             },
+            &mut scratch.drop_analytic_suppressions,
+            &mut scratch.routes,
         )?;
-        let tails = self.plan_tail_budgets_and_chains(
+        self.plan_tail_budgets_and_chains_into(
             previous,
-            &timing,
-            &routes,
+            &scratch.timing,
+            &scratch.routes,
             TailBudgetInput {
-                comp: &comp,
+                comp,
                 confirmed_insert,
                 continuous_insert,
                 main_pass_cut,
@@ -162,58 +146,18 @@ impl SessionPlayback {
                 continuation,
                 clock_transfer,
             },
+            &mut scratch.tails,
         )?;
 
-        let timing_and_continuity::TimingAndContinuityPlan {
-            old_loop,
-            new_loop,
-            old_floor,
-            old_beat,
-            arrangement_loop_cut,
-            timing_changed,
-            arrangement_cut,
-            arrangement_cut_pass,
-            cut_arrangement_mutable_gates,
-            reenabled_release_receivers,
-            mutable_continuity_new_for_old,
-            mutable_retarget_new_for_old,
-            preserved_loop_gates,
-            candidate_anchor,
-            candidate_floor,
-            harmonic_import_old,
-            analytic_import_new_for_old,
-            ..
-        } = timing;
-        let mutable_chase::MutableChasePlan {
-            pending_shared_chase,
-            pending_shared_live,
-            ..
-        } = chase;
-        let route_and_suppression::RouteAndSuppressionPlan {
-            candidate_route_floors,
-            report,
-            source_changed,
-            next_order,
-            ..
-        } = routes;
-        let tail_budget::TailBudgetPlan {
-            clock_transfer,
-            active_tail_groups,
-            receiver_power_off_slots,
-            old_track_tail_slots,
-            track_insert_transitions,
-            completed_foreign_suffixes,
-            cut_track_suffixes,
-            old_track_mutable_tail_slots,
-            cut_mutable_gateoffs,
-            power_off_mutable,
-            power_off_through_receiver,
-            retain_mutable_sends,
-            old_track_tail_metadata,
-            old_track_tail_output_active,
-            return_tail_plan,
-            reorder_cut,
-        } = tails;
+        let old_loop = scratch.timing.old_loop;
+        let new_loop = scratch.timing.new_loop;
+        let old_beat = scratch.timing.old_beat;
+        let timing_changed = scratch.timing.timing_changed;
+        let arrangement_cut = scratch.timing.arrangement_cut;
+        let arrangement_cut_pass = scratch.timing.arrangement_cut_pass;
+        let candidate_floor = scratch.timing.candidate_floor;
+        let source_changed = scratch.routes.source_changed;
+        let clock_transfer = scratch.tails.clock_transfer;
 
         // MIDI lifecycle planning follows root owners; local audio cell ownership
         // remains independent and is restored before publication.
@@ -255,8 +199,10 @@ impl SessionPlayback {
                     _ => true,
                 });
         }
-        if foreign_handoff.has_held_session() {
-            foreign_handoff.validate_held_session_sources(previous, self)?;
+        if scratch.foreign_handoff.has_held_session() {
+            scratch
+                .foreign_handoff
+                .validate_held_session_sources(previous, self)?;
         }
         self.preflight_shared_context_leases(previous)?;
 
@@ -278,67 +224,31 @@ impl SessionPlayback {
                 arrangement_cut,
                 arrangement_cut_pass,
                 visible_state_changed,
-                active_tail_groups: &active_tail_groups,
-                old_track_tail_slots: &old_track_tail_slots,
-                old_track_mutable_tail_slots: &old_track_mutable_tail_slots,
-                return_tail_plan: &return_tail_plan,
+                active_tail_groups: &scratch.tails.active_tail_groups,
+                old_track_tail_slots: &scratch.tails.old_track_tail_slots,
+                old_track_mutable_tail_slots: &scratch.tails.old_track_mutable_tail_slots,
+                return_tail_plan: &scratch.tails.return_tail_plan,
             },
             &mut groups,
             demand,
         )? {
-            TailAlignmentOutcome::DemandOnly => return Ok(report),
+            TailAlignmentOutcome::DemandOnly => return Ok(scratch.routes.report),
             TailAlignmentOutcome::Commit {
                 route_new_tail_sends,
             } => route_new_tail_sends,
         };
 
-        let plan = CommitTransferPlan {
+        let meta = CommitTransferMeta {
             clock_transfer,
             capture_epoch,
             previous_capture_epoch,
-            old_loop,
-            new_loop,
-            old_floor,
-            arrangement_loop_cut,
-            timing_changed,
-            arrangement_cut,
-            arrangement_cut_pass,
-            cut_arrangement_mutable_gates,
-            reenabled_release_receivers,
-            mutable_continuity_new_for_old,
-            mutable_retarget_new_for_old,
-            preserved_loop_gates,
-            candidate_anchor,
-            harmonic_import_old,
-            analytic_import_new_for_old,
-            pending_shared_chase,
-            pending_shared_live,
-            candidate_route_floors,
-            report,
-            next_order,
-            active_tail_groups,
-            receiver_power_off_slots,
-            old_track_tail_slots,
-            track_insert_transitions,
-            completed_foreign_suffixes,
-            cut_track_suffixes,
-            old_track_mutable_tail_slots,
-            cut_mutable_gateoffs,
-            power_off_mutable,
-            power_off_through_receiver,
-            retain_mutable_sends,
-            old_track_tail_metadata,
-            old_track_tail_output_active,
-            return_tail_plan,
-            reorder_cut,
             inherited_floor,
             visible_state_changed,
             route_new_tail_sends,
             authored_clock_epoch,
             hosted_effect_move,
             midi_layout_changed,
-            foreign_handoff,
         };
-        self.commit_transfer(previous, comp, plan, groups)
+        self.commit_transfer(previous, comp, meta, scratch, groups)
     }
 }

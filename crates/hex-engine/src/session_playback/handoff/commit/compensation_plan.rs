@@ -11,7 +11,6 @@ pub(super) struct CompensationInput<'a, 'd> {
 }
 
 pub(super) struct CompensationPlan {
-    pub(super) main_pass_delay: Option<hex_lattice::MainPassDelay>,
     pub(super) donor_epoch_matches: bool,
     pub(super) first_compensation: bool,
     pub(super) fresh_history: Option<FreshHistory>,
@@ -37,11 +36,124 @@ impl CompensationPlan {
 }
 
 impl SessionPlayback {
+    #[inline(never)]
+    fn write_main_pass_delay(
+        out: &mut Option<hex_lattice::MainPassDelay>,
+        build: impl FnOnce() -> Option<hex_lattice::MainPassDelay>,
+    ) -> Result<(), SessionPlaybackError> {
+        *out = Some(build().ok_or(SessionPlaybackError::DeviceRuntime)?);
+        Ok(())
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn plan_main_pass_delay_into(
+        &self,
+        previous: &Self,
+        return_pass_latency: Option<u32>,
+        main_pass_cut: Option<hex_lattice::NativeRemovalTransition>,
+        confirmed_insert: bool,
+        force_restart: bool,
+        continuous_insert: bool,
+        mapped_main_clock: bool,
+        demand_is_none: bool,
+        old_output_latency: u32,
+        new_main_latency: u32,
+        needed_floor: u32,
+        out: &mut Option<hex_lattice::MainPassDelay>,
+    ) -> Result<(), SessionPlaybackError> {
+        *out = None;
+        if let Some(latency) = return_pass_latency {
+            if demand_is_none {
+                Self::write_main_pass_delay(out, || previous.committed_return_main_pass(latency))?;
+            }
+            return Ok(());
+        }
+        if let Some(transition) = main_pass_cut {
+            if demand_is_none {
+                let foreign_frames = transition
+                    .foreign_main_pass()
+                    .map(|(_, frames)| frames)
+                    .or_else(|| transition.foreign_return_pass_frames());
+                if let Some(frames) = foreign_frames {
+                    if let Some(staged) = self.main_pass_delay.as_ref().filter(|delay| {
+                        delay.latency_frames() == needed_floor
+                            || (previous.main_pass_delay.is_none()
+                                && delay.latency_frames() == frames)
+                    }) {
+                        if staged.latency_frames() == needed_floor {
+                            Self::write_main_pass_delay(out, || Some(*staged))?;
+                        } else {
+                            let extra =
+                                needed_floor.saturating_sub(staged.latency_frames()) as usize;
+                            Self::write_main_pass_delay(out, || {
+                                staged.with_additional_delay(extra)
+                            })?;
+                        }
+                    } else if let Some(existing) = previous.main_pass_delay.as_ref() {
+                        let extra = needed_floor.saturating_sub(existing.latency_frames()) as usize;
+                        Self::write_main_pass_delay(out, || existing.with_additional_delay(extra))?;
+                    } else {
+                        Self::write_main_pass_delay(out, || {
+                            hex_lattice::MainPassDelay::zeroed(needed_floor as usize)
+                        })?;
+                    }
+                } else if previous.main_pass_delay.is_none()
+                    && Self::write_main_pass_delay(out, || {
+                        previous
+                            .main_chain
+                            .settled_main_pass_delay(transition)
+                            .filter(|settled| settled.latency_frames() == needed_floor)
+                    })
+                    .is_ok()
+                {
+                    return Ok(());
+                } else if let Some(existing) = previous.main_pass_delay.as_ref() {
+                    let extra = needed_floor.saturating_sub(existing.latency_frames()) as usize;
+                    Self::write_main_pass_delay(out, || existing.with_additional_delay(extra))?;
+                } else {
+                    Self::write_main_pass_delay(out, || {
+                        hex_lattice::MainPassDelay::zeroed(needed_floor as usize)
+                    })?;
+                }
+            }
+            return Ok(());
+        }
+        if let Some(delay) = previous.main_pass_delay.as_ref() {
+            if confirmed_insert {
+                return Ok(());
+            }
+            if !force_restart && mapped_main_clock && new_main_latency <= old_output_latency {
+                if needed_floor == 0 {
+                    return Ok(());
+                }
+                if needed_floor == delay.latency_frames() {
+                    Self::write_main_pass_delay(out, || Some(*delay))?;
+                } else if needed_floor < delay.latency_frames() {
+                    Self::write_main_pass_delay(out, || delay.shrink_to(needed_floor as usize))?;
+                } else {
+                    let extra = (needed_floor - delay.latency_frames()) as usize;
+                    Self::write_main_pass_delay(out, || delay.with_additional_delay(extra))?;
+                }
+                return Ok(());
+            }
+            return Err(if continuous_insert {
+                SessionPlaybackError::DeviceInsertNeedsConfirmation
+            } else {
+                SessionPlaybackError::LatencyLayoutChanged
+            });
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
     pub(super) fn plan_compensation(
         &mut self,
         previous: &Self,
         preflight: &PreflightPlan,
+        foreign_handoff: &foreign_arrangement::Handoff,
         input: CompensationInput<'_, '_>,
+        main_pass_delay_out: &mut Option<hex_lattice::MainPassDelay>,
     ) -> Result<CompensationPlan, SessionPlaybackError> {
         let CompensationInput {
             has_groups,
@@ -67,7 +179,6 @@ impl SessionPlayback {
             hosted_move,
             hosted_effect_move,
             hosted_reorder,
-            ref foreign_handoff,
             ..
         } = preflight;
         // 0: no pre-Main delay history to copy; 1: copy into the larger fresh
@@ -101,88 +212,27 @@ impl SessionPlayback {
             return Err(SessionPlaybackError::DeviceInsertNeedsConfirmation);
         }
         let needed_floor = old_output_latency.saturating_sub(new_main_latency);
-        let main_pass_delay = if let Some(latency) = return_pass_latency {
-            if demand.is_none() {
-                Some(
-                    previous
-                        .committed_return_main_pass(latency)
-                        .ok_or(SessionPlaybackError::DeviceRuntime)?,
-                )
-            } else {
-                None
-            }
-        } else if let Some(transition) = main_pass_cut {
-            if demand.is_none() {
-                let foreign_frames = transition
-                    .foreign_main_pass()
-                    .map(|(_, frames)| frames)
-                    .or_else(|| transition.foreign_return_pass_frames());
-                let resolved = if let Some(frames) = foreign_frames {
-                    if let Some(staged) = self.main_pass_delay.filter(|delay| {
-                        delay.latency_frames() == needed_floor
-                            || (previous.main_pass_delay.is_none()
-                                && delay.latency_frames() == frames)
-                    }) {
-                        if staged.latency_frames() == needed_floor {
-                            Some(staged)
-                        } else {
-                            staged.with_additional_delay(
-                                needed_floor.saturating_sub(staged.latency_frames()) as usize,
-                            )
-                        }
-                    } else if let Some(existing) = previous.main_pass_delay {
-                        let extra = needed_floor.saturating_sub(existing.latency_frames()) as usize;
-                        existing.with_additional_delay(extra)
-                    } else {
-                        hex_lattice::MainPassDelay::zeroed(needed_floor as usize)
-                    }
-                } else if previous.main_pass_delay.is_none()
-                    && let Some(settled) = previous.main_chain.settled_main_pass_delay(transition)
-                    && settled.latency_frames() == needed_floor
-                {
-                    Some(settled)
-                } else if let Some(existing) = previous.main_pass_delay {
-                    let extra = needed_floor.saturating_sub(existing.latency_frames()) as usize;
-                    existing.with_additional_delay(extra)
-                } else {
-                    hex_lattice::MainPassDelay::zeroed(needed_floor as usize)
-                };
-                Some(resolved.ok_or(SessionPlaybackError::DeviceRuntime)?)
-            } else {
-                None
-            }
-        } else if let Some(delay) = previous.main_pass_delay {
-            if confirmed_insert {
-                None
-            } else if !force_restart && mapped_main_clock && new_main_latency <= old_output_latency
-            {
-                if needed_floor == 0 {
-                    None
-                } else if needed_floor == delay.latency_frames() {
-                    Some(delay)
-                } else if needed_floor < delay.latency_frames() {
-                    Some(
-                        delay
-                            .shrink_to(needed_floor as usize)
-                            .ok_or(SessionPlaybackError::DeviceRuntime)?,
-                    )
-                } else {
-                    Some(
-                        delay
-                            .with_additional_delay((needed_floor - delay.latency_frames()) as usize)
-                            .ok_or(SessionPlaybackError::DeviceRuntime)?,
-                    )
-                }
-            } else {
-                return Err(if continuous_insert {
-                    SessionPlaybackError::DeviceInsertNeedsConfirmation
-                } else {
-                    SessionPlaybackError::LatencyLayoutChanged
-                });
-            }
+        if return_pass_latency.is_some()
+            || main_pass_cut.is_some()
+            || previous.main_pass_delay.is_some()
+        {
+            self.plan_main_pass_delay_into(
+                previous,
+                return_pass_latency,
+                main_pass_cut,
+                confirmed_insert,
+                force_restart,
+                continuous_insert,
+                mapped_main_clock,
+                demand.is_none(),
+                old_output_latency,
+                new_main_latency,
+                needed_floor,
+                main_pass_delay_out,
+            )?;
         } else {
-            None
-        };
+            *main_pass_delay_out = None;
+        }
         if !self.device_cut_keeps_effect_clocks(previous, tail_policy) {
             return Err(SessionPlaybackError::LatencyLayoutChanged);
         }
@@ -849,7 +899,6 @@ impl SessionPlayback {
         let running_relocate = relocate && previous.playing && !running_restart;
 
         Ok(CompensationPlan {
-            main_pass_delay,
             donor_epoch_matches,
             first_compensation,
             fresh_history,

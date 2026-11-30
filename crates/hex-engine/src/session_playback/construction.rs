@@ -958,6 +958,7 @@ impl SessionPlayback {
             suppressions,
             suppression_scratch,
             spans: Box::new(MidiSpanBuffer::default()),
+            handoff_scratch: Some(handoff::HandoffScratch::new_boxed()),
             analytic_import,
             performance_frame: 0,
             arrangement_frame: 0,
