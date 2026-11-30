@@ -1,5 +1,6 @@
 //! Shared node first-publication and lifecycle through the real prepared callback.
 #![cfg(feature = "allocation-probe")]
+mod common;
 #[path = "allocation_probes/callback_allocations/probe.rs"]
 mod probe;
 use hex_audio::prepared;
@@ -164,15 +165,11 @@ fn every_node_field_first_assignment_reading_deletion_undo_bypass_and_shutdown_a
             assert!(e.undo());
             assert!(e.redo());
             assert_eq!(e.project().snapshot(), authored);
-            let path = std::env::temp_dir().join(format!(
-                "hex-eq-nodes-{}-{}.hex",
-                std::process::id(),
-                parameter.value()
-            ));
-            hex_storage::save_new(&path, e.project())?;
-            let loaded = hex_storage::load(&path);
-            std::fs::remove_file(path)?;
-            let loaded = loaded?;
+            let temp_file =
+                common::TestTempFile::new(&format!("hex-eq-nodes-{}", parameter.value()), "hex");
+            hex_storage::save_new(temp_file.path(), e.project())?;
+            let loaded = hex_storage::load(temp_file.path())?;
+            drop(temp_file);
             assert_eq!(&loaded, e.project());
             let revision = control
                 .publish(Playback::try_from_prepared_with_session(prepare(&loaded)?)?)

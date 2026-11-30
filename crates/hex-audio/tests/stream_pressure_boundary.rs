@@ -1,6 +1,8 @@
 //! Real callback and worker coverage for held page reads during a graph handoff.
 #![cfg(all(feature = "allocation-probe", feature = "stream-test-support"))]
 
+mod common;
+
 use hex_audio::{prepared::PublicationPolicy, worker_fixture};
 use hex_engine::{
     StreamSourceKey, StreamedSourceMetadata,
@@ -15,27 +17,17 @@ use hex_stream::{
 use std::{
     collections::BTreeMap,
     fs,
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering::Acquire},
     },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
-struct Wav(PathBuf);
+struct Wav(common::TestTempFile);
 impl Wav {
     fn new(frames: u32, sample: i16, label: &str) -> Self {
-        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let seq = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "hex-pressure-{}-{stamp}-{seq}-{label}.wav",
-            std::process::id()
-        ));
+        let file = common::TestTempFile::new(&format!("hex-pressure-{label}"), "wav");
         let size = frames * 4;
         let mut bytes = Vec::with_capacity(44 + size as usize);
         bytes.extend_from_slice(b"RIFF");
@@ -54,15 +46,15 @@ impl Wav {
             bytes.extend_from_slice(&sample.to_le_bytes());
             bytes.extend_from_slice(&sample.to_le_bytes());
         }
-        fs::write(&path, bytes).unwrap();
-        Self(path)
+        fs::write(file.path(), bytes).unwrap();
+        Self(file)
     }
     fn definition(&self, asset: hex_project::AssetId, frames: u64) -> SourceDefinition {
         let limits = VerifiedWavReaderLimits::new(
             WavReaderLimits::new(1024 * 1024, frames, 32, 32768),
             1024 * 1024,
         );
-        let fingerprint = *VerifiedWavReader::open(&self.0, limits)
+        let fingerprint = *VerifiedWavReader::open(self.0.path(), limits)
             .unwrap()
             .fingerprint();
         let metadata = StreamedSourceMetadata::new(
@@ -75,12 +67,7 @@ impl Wav {
             fingerprint,
         )
         .unwrap();
-        SourceDefinition::new(self.0.clone(), metadata, limits)
-    }
-}
-impl Drop for Wav {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        SourceDefinition::new(self.0.path().to_path_buf(), metadata, limits)
     }
 }
 
@@ -145,7 +132,7 @@ fn held_successor_preserves_current_pcm_until_the_next_missing_page() {
     } = editor
         .execute(Command::ImportAudioTrack {
             name: "a".into(),
-            path: a_wav.0.clone(),
+            path: a_wav.0.path().to_path_buf(),
             sample_rate: 48_000,
             frames,
         })
@@ -160,7 +147,7 @@ fn held_successor_preserves_current_pcm_until_the_next_missing_page() {
     } = editor
         .execute(Command::ImportAudioTrack {
             name: "b".into(),
-            path: b_wav.0.clone(),
+            path: b_wav.0.path().to_path_buf(),
             sample_rate: 48_000,
             frames,
         })

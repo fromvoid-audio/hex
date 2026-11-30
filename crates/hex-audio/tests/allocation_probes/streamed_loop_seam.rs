@@ -11,12 +11,12 @@ use hex_stream::{SourceDefinition, StreamConfig, StreamReadinessReservation, Str
 use std::{
     collections::BTreeMap,
     fs,
-    path::PathBuf,
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering::Acquire},
     },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 /// Two stream pages; the loop ends exactly on their boundary.
@@ -25,13 +25,6 @@ const LOOP_START: u64 = 2_048;
 const LOOP_END: u64 = STREAM_PAGE_FRAMES as u64;
 const BLOCK: usize = 64;
 const LEVEL: f32 = 0.25;
-
-struct Wav(PathBuf);
-impl Drop for Wav {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
 
 fn render(backend: &mut worker_fixture::HeadlessBackend) -> [[f32; 2]; BLOCK] {
     let mut output = [[0.0; 2]; BLOCK];
@@ -50,7 +43,7 @@ fn render(backend: &mut worker_fixture::HeadlessBackend) -> [[f32; 2]; BLOCK] {
     output
 }
 
-fn dc_wav(path: &PathBuf) {
+fn dc_wav(path: &Path) {
     let data = u32::try_from(FRAMES * 4).unwrap();
     let mut wav = Vec::new();
     wav.extend_from_slice(b"RIFF");
@@ -76,30 +69,21 @@ fn dc_wav(path: &PathBuf) {
 /// the page-boundary wrap from holding the transport.
 #[test]
 fn streamed_loop_seam_fades_end_and_preserves_attack_without_callback_allocations() {
-    static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let seq = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let file = Wav(std::env::temp_dir().join(format!(
-        "hex-audio-loop-seam-{}-{stamp}-{seq}.wav",
-        std::process::id()
-    )));
-    dc_wav(&file.0);
+    let file = crate::common::TestTempFile::new("hex-audio-loop-seam", "wav");
+    dc_wav(file.path());
     let frames = FRAMES as u64;
     let limits = VerifiedWavReaderLimits::new(
         WavReaderLimits::new(1024 * 1024, frames, 32, STREAM_PAGE_FRAMES),
         1024 * 1024,
     );
-    let fingerprint = *VerifiedWavReader::open(&file.0, limits)
+    let fingerprint = *VerifiedWavReader::open(file.path(), limits)
         .unwrap()
         .fingerprint();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
         .execute(Command::ImportAudioTrack {
             name: "source".into(),
-            path: file.0.clone(),
+            path: file.path().to_path_buf(),
             sample_rate: 48_000,
             frames,
         })
@@ -150,7 +134,11 @@ fn streamed_loop_seam_fades_end_and_preserves_attack_without_callback_allocation
         Playback::try_from_prepared_with_device_resources(Arc::new(prepared), &resources).unwrap();
     let mut stream = StreamRuntime::new(
         StreamConfig::with_pool_pages(4),
-        vec![SourceDefinition::new(file.0.clone(), source, limits)],
+        vec![SourceDefinition::new(
+            file.path().to_path_buf(),
+            source,
+            limits,
+        )],
     )
     .unwrap();
     stream.wait_until_ready(Duration::from_secs(2)).unwrap();

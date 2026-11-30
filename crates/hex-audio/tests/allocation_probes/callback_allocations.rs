@@ -1606,14 +1606,13 @@ fn reverb_parameter_publication(with_modulation: bool) -> Result<(), Box<dyn Err
             )?,
         })?;
     }
-    let path = std::env::temp_dir().join(format!(
-        "hex-reverb-automation-{}-{with_modulation}.hex",
-        std::process::id(),
-    ));
-    hex_storage::save_new(&path, editor.project())?;
-    let reopened = hex_storage::load(&path);
-    std::fs::remove_file(path)?;
-    let reopened = reopened?;
+    let temp_file = crate::common::TestTempFile::new(
+        &format!("hex-reverb-automation-{with_modulation}"),
+        "hex",
+    );
+    hex_storage::save_new(temp_file.path(), editor.project())?;
+    let reopened = hex_storage::load(temp_file.path())?;
+    drop(temp_file);
     assert_eq!(editor.project(), &reopened);
     let second = Arc::new(PreparedRevision::prepare(
         &reopened,
@@ -2997,14 +2996,10 @@ fn builtin_fm4_render_state_handoff_and_retirement_are_callback_allocation_free(
         &authored,
         "source curve Undo/Redo restores the full canonical state"
     );
-    let path = std::env::temp_dir().join(format!(
-        "hex-fm4-carrier-automation-{}.hex",
-        std::process::id()
-    ));
-    hex_storage::save_new(&path, editor.project())?;
-    let reopened = hex_storage::load(&path);
-    std::fs::remove_file(path)?;
-    let reopened = reopened?;
+    let temp_file = crate::common::TestTempFile::new("hex-fm4-carrier-automation", "hex");
+    hex_storage::save_new(temp_file.path(), editor.project())?;
+    let reopened = hex_storage::load(temp_file.path())?;
+    drop(temp_file);
     assert_eq!(
         &reopened,
         editor.project(),

@@ -110,14 +110,10 @@ fn compressor_automation_callback_publication_history_and_save_reopen() -> Resul
             },
         ],
     })?;
-    let path = std::env::temp_dir().join(format!(
-        "hex-compressor-automation-{}.hex",
-        std::process::id()
-    ));
-    hex_storage::save_new(&path, editor.project())?;
-    let reopened = hex_storage::load(&path);
-    std::fs::remove_file(path)?;
-    let reopened = reopened?;
+    let temp_file = crate::common::TestTempFile::new("hex-compressor-automation", "hex");
+    hex_storage::save_new(temp_file.path(), editor.project())?;
+    let reopened = hex_storage::load(temp_file.path())?;
+    drop(temp_file);
     assert_eq!(&reopened, editor.project());
     let next = prepare(&reopened)?;
     control

@@ -1,3 +1,5 @@
+mod common;
+
 use hex_devices::installed_package::{InstalledPackageEffect, InstalledPackageInstrument};
 use hex_lattice::{
     DevicePreparationContext, EMPTY_DEVICE_RESOURCES, NativeDeviceDefinition, NativeDeviceRegistry,
@@ -16,10 +18,7 @@ use hex_storage::device_packages::{
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
-
-static SEQ: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Clone, Eq, Hash, PartialEq)]
 struct PackageBuildKey {
@@ -35,24 +34,15 @@ type CachedPackage = (Vec<u8>, Vec<u8>);
 
 static PACKAGE_CACHE: OnceLock<Mutex<HashMap<PackageBuildKey, CachedPackage>>> = OnceLock::new();
 
-struct TempDir(PathBuf);
+struct TempDir(common::TestTempDir);
 impl TempDir {
     fn new(tag: &str) -> Self {
-        let dir = std::env::temp_dir().join(format!(
-            "hex-audio-instpkg-{tag}-{}-{}",
-            std::process::id(),
-            SEQ.fetch_add(1, Ordering::Relaxed)
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        Self(dir)
+        Self(common::TestTempDir::new(&format!(
+            "hex-audio-instpkg-{tag}"
+        )))
     }
     fn path(&self) -> &Path {
-        &self.0
-    }
-}
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        self.0.path()
     }
 }
 

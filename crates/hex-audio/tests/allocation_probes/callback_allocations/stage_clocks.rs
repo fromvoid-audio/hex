@@ -432,14 +432,13 @@ fn limiter_publication_case(case: LimiterPublication) -> Result<(), Box<dyn Erro
     assert!(editor.undo());
     assert!(editor.redo());
     assert_eq!(editor.project().snapshot(), authored);
-    let path = std::env::temp_dir().join(format!(
-        "hex-limiter-automation-{}-{original}-{lookahead}-{routing}-{mode}.hex",
-        std::process::id()
-    ));
-    hex_storage::save_new(&path, editor.project())?;
-    let loaded = hex_storage::load(&path);
-    std::fs::remove_file(path)?;
-    let loaded = loaded?;
+    let temp_file = crate::common::TestTempFile::new(
+        &format!("hex-limiter-automation-{original}-{lookahead}-{routing}-{mode}"),
+        "hex",
+    );
+    hex_storage::save_new(temp_file.path(), editor.project())?;
+    let loaded = hex_storage::load(temp_file.path())?;
+    drop(temp_file);
     assert_eq!(&loaded, editor.project());
     let revision = control
         .publish(Playback::try_from_prepared_with_session(prepare(&loaded)?)?)

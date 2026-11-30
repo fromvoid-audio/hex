@@ -208,14 +208,10 @@ fn reverb_output_case(retain_frozen: bool) -> Result<(), Box<dyn Error>> {
     assert_eq!(editor.project(), &before_take);
     assert!(editor.redo());
     assert_eq!(editor.project(), &recorded);
-    let path = std::env::temp_dir().join(format!(
-        "hex-reverb_outputs-automation-{}.hex",
-        std::process::id()
-    ));
-    hex_storage::save_new(&path, editor.project())?;
-    let reopened = hex_storage::load(&path);
-    std::fs::remove_file(path)?;
-    let reopened = reopened?;
+    let temp_file = crate::common::TestTempFile::new("hex-reverb_outputs-automation", "hex");
+    hex_storage::save_new(temp_file.path(), editor.project())?;
+    let reopened = hex_storage::load(temp_file.path())?;
+    drop(temp_file);
     assert_eq!(&reopened, editor.project());
     let render_take = |project: &Project| -> Result<Vec<[f32; 2]>, Box<dyn Error>> {
         let mut playback = hex_engine::SessionPlayback::new(prepare(project)?)?;
