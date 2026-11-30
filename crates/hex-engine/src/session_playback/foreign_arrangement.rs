@@ -25,6 +25,7 @@ use std::{mem::size_of, num::NonZeroU32, sync::Arc};
 pub(super) mod held_removal;
 
 mod authored_clock;
+mod capture;
 mod hardware;
 mod live_keys;
 use live_keys::Input;
@@ -77,6 +78,7 @@ impl Ledger {
 
 struct Generator {
     track: TrackId,
+    instrument_id: Option<hex_project::DeviceId>,
     processor: PreparedForeignProcessor,
     has_authored_automation: bool,
     committed: Ledger,
@@ -108,6 +110,7 @@ impl Generator {
         }
         Ok(Self {
             track: track_id,
+            instrument_id: track.instrument_id,
             processor: *processor,
             has_authored_automation: node.automation.foreign().is_some(),
             committed: ledger()?,
@@ -208,6 +211,7 @@ pub(super) struct ForeignArrangement {
     events: Vec<ForeignNote>,
     keyboard: Option<live_keys::Input>,
     hardware_batch: hardware::Batch,
+    capture: Option<Box<crate::midi_capture::CaptureStorage>>,
     retired_instrument: Option<ForeignProcessorBinding>,
 }
 
@@ -290,6 +294,7 @@ impl ForeignArrangement {
             events,
             keyboard: None,
             hardware_batch: hardware::Batch::default(),
+            capture: None,
             retired_instrument: None,
         })
     }
@@ -323,6 +328,11 @@ impl ForeignArrangement {
                     self.keyboard
                         .as_ref()
                         .map_or(0, |input| input.root.control_storage_bytes()),
+                )?
+                .checked_add(
+                    self.capture
+                        .as_ref()
+                        .map_or(0, |_| size_of::<crate::midi_capture::CaptureStorage>()),
                 )?,
             |bytes, generator| {
                 bytes.checked_add(
@@ -378,9 +388,10 @@ impl ForeignArrangement {
                 "vst3 computer keyboard target is unavailable",
             ));
         }
-        if root.ordered_keys.is_some() {
-            return Err(crate::Invalid("vst3 monitoring does not support recording"));
-        }
+        self.capture = root
+            .ordered_keys
+            .is_some()
+            .then(capture::alloc_capture_storage);
         self.keyboard = Some(live_keys::Input {
             track,
             root,
@@ -391,6 +402,7 @@ impl ForeignArrangement {
 
     pub(super) fn remove_keyboard_on_control(&mut self) {
         self.keyboard = None;
+        self.capture = None;
     }
 
     pub(super) fn shares_keyboard(&self, previous: &Self) -> bool {
@@ -802,6 +814,7 @@ impl ForeignArrangement {
 
     pub(super) fn begin(&mut self) {
         self.hardware_batch.begin(self.keyboard.as_ref());
+        self.begin_capture_block();
         for generator in self.generators.iter_mut().flatten() {
             let Generator {
                 committed, scratch, ..
@@ -823,6 +836,7 @@ impl ForeignArrangement {
 
     pub(super) fn commit(&mut self) {
         self.hardware_batch.commit(self.keyboard.as_ref());
+        self.commit_capture_block();
         for generator in self.generators.iter_mut().flatten() {
             std::mem::swap(&mut generator.committed, &mut generator.scratch);
             if let Some(input) = self
@@ -1104,13 +1118,21 @@ impl ForeignArrangement {
         // One physical callback spans at most one quantum boundary. Preserve
         // headroom for this snapshot even when the authored slice is full.
         if ledger.quantum_offset == 0 && (keyboard.is_some() || ledger.live.held()) {
+            let capture = keyboard
+                .and(self.capture.as_deref_mut())
+                .filter(|capture| capture.is_active())
+                .map(|capture| (capture, context.performance));
             ledger
                 .live
-                .stage(keyboard, &mut ledger.next_id, events)
+                .stage(keyboard, &mut ledger.next_id, events, capture)
                 .map_err(|error| error.render_error())?;
         }
         ledger.live.advance_audition();
         if (self.hardware_batch.has_events() && keyboard.is_some()) || ledger.hardware.held() {
+            let capture = keyboard
+                .and(self.capture.as_deref_mut())
+                .filter(|capture| capture.is_active())
+                .map(|capture| (capture, context.performance));
             ledger
                 .hardware
                 .stage(
@@ -1118,6 +1140,7 @@ impl ForeignArrangement {
                     &mut self.hardware_batch,
                     &mut ledger.next_id,
                     events,
+                    capture,
                 )
                 .map_err(|error| error.render_error())?;
         }

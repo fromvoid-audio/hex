@@ -3,6 +3,7 @@
 //! The render transaction advances only the prefix that it staged.
 use super::{Input, next_note_id, note_pitch_bend};
 use crate::computer_keyboard::{LiveNoteActivation, LiveNoteBatch, LiveNoteEvent};
+use crate::midi_capture::{AcceptedMidiNote, CaptureStorage, MidiCaptureEvent, MidiCaptureSource};
 use crate::mutable_instrument::MutableInstrumentRuntimeError;
 use hex_lattice::{ForeignNote, ForeignNoteKind};
 use std::num::NonZeroU32;
@@ -28,6 +29,10 @@ impl Batch {
         self.notes
             .as_ref()
             .is_some_and(|notes| self.consumed < notes.len)
+    }
+
+    pub(super) fn activation(&self) -> Option<LiveNoteActivation> {
+        self.notes.as_ref().map(|notes| notes.activation)
     }
 
     pub(super) fn commit(&self, input: Option<&Input>) {
@@ -101,7 +106,40 @@ impl Gates {
         self.remaining = old.remaining;
     }
 
-    fn release_all(&mut self, events: &mut Vec<ForeignNote>) -> bool {
+    fn record_gate(
+        capture: &mut Option<(&mut CaptureStorage, u64)>,
+        gate: Gate,
+        event: MidiCaptureEvent,
+    ) {
+        let Some((capture, performance_frame)) = capture.as_mut() else {
+            return;
+        };
+        if !capture.is_active() {
+            return;
+        }
+        let occurrence_id = u64::from(gate.id.get());
+        if occurrence_id <= capture.first_occurrence {
+            return;
+        }
+        let Some(activation) = capture.binding.and_then(|binding| binding.hardware) else {
+            return;
+        };
+        let _ = capture.push(AcceptedMidiNote {
+            source: MidiCaptureSource::Hardware {
+                activation,
+                channel: gate.channel,
+            },
+            occurrence_id,
+            performance_frame: *performance_frame,
+            event,
+        });
+    }
+
+    fn release_all(
+        &mut self,
+        events: &mut Vec<ForeignNote>,
+        capture: &mut Option<(&mut CaptureStorage, u64)>,
+    ) -> bool {
         if self.held > self.remaining {
             return false;
         }
@@ -111,6 +149,7 @@ impl Gates {
         for gate in &mut self.notes {
             if let Some(gate) = gate.take() {
                 events.push(gate.event(ForeignNoteKind::Off, 0));
+                Self::record_gate(capture, gate, MidiCaptureEvent::Off);
             }
         }
         true
@@ -118,10 +157,11 @@ impl Gates {
 
     fn stage_expression(
         &mut self,
-        channel: u8,
-        pitch: u8,
+        (channel, pitch): (u8, u8),
         batch: &mut Batch,
         events: &mut Vec<ForeignNote>,
+        capture: &mut Option<(&mut CaptureStorage, u64)>,
+        capture_event: Option<MidiCaptureEvent>,
         event: impl FnOnce(Gate) -> ForeignNote,
     ) {
         if let Some(gate) = self
@@ -129,11 +169,15 @@ impl Gates {
             .iter()
             .flatten()
             .find(|gate| gate.channel == channel && gate.pitch == pitch)
+            .copied()
         {
             if self.remaining == 0 {
                 return;
             }
-            events.push(event(*gate));
+            events.push(event(gate));
+            if let Some(capture_event) = capture_event {
+                Self::record_gate(capture, gate, capture_event);
+            }
             self.remaining -= 1;
         }
         // Orphan expression belongs to no active occurrence on this input.
@@ -146,6 +190,7 @@ impl Gates {
         batch: &mut Batch,
         next_id: &mut u64,
         events: &mut Vec<ForeignNote>,
+        mut capture: Option<(&mut CaptureStorage, u64)>,
     ) -> Result<(), MutableInstrumentRuntimeError> {
         let current = input
             .and_then(|input| input.root.live_monitor_input())
@@ -153,7 +198,7 @@ impl Gates {
             .filter(|(queue, notes)| queue.same_current_activation(notes.activation));
         let activation = current.map(|(_, notes)| notes.activation);
         if self.activation != activation || (activation.is_none() && self.held()) {
-            if !self.release_all(events) {
+            if !self.release_all(events, &mut capture) {
                 return Ok(());
             }
             self.activation = activation;
@@ -181,9 +226,14 @@ impl Gates {
                 pitch,
                 value,
             } => {
-                self.stage_expression(channel, pitch, batch, events, |gate| {
-                    gate.event(ForeignNoteKind::PolyPressure, value)
-                });
+                self.stage_expression(
+                    (channel, pitch),
+                    batch,
+                    events,
+                    &mut capture,
+                    (value <= 127).then_some(MidiCaptureEvent::Pressure { value }),
+                    |gate| gate.event(ForeignNoteKind::PolyPressure, value),
+                );
                 return Ok(());
             }
             LiveNoteEvent::ControlChange { channel, cc, value } => {
@@ -210,6 +260,7 @@ impl Gates {
                             && let Some(gate) = slot.take()
                         {
                             events.push(gate.event(ForeignNoteKind::Off, 0));
+                            Self::record_gate(&mut capture, gate, MidiCaptureEvent::Off);
                         }
                     }
                     batch.consumed += 1;
@@ -230,9 +281,26 @@ impl Gates {
                 pitch,
                 cents,
             } => {
-                self.stage_expression(channel, pitch, batch, events, |gate| {
-                    ForeignNote::pitch_bend(0, channel, note_pitch_bend(cents), Some(gate.id), true)
-                });
+                let capture_event = (hex_project::MIN_NOTE_PITCH_OFFSET_CENTS
+                    ..=hex_project::MAX_NOTE_PITCH_OFFSET_CENTS)
+                    .contains(&cents)
+                    .then_some(MidiCaptureEvent::PitchBend { cents });
+                self.stage_expression(
+                    (channel, pitch),
+                    batch,
+                    events,
+                    &mut capture,
+                    capture_event,
+                    |gate| {
+                        ForeignNote::pitch_bend(
+                            0,
+                            channel,
+                            note_pitch_bend(cents),
+                            Some(gate.id),
+                            true,
+                        )
+                    },
+                );
                 return Ok(());
             }
             LiveNoteEvent::NoteTimbre {
@@ -240,13 +308,18 @@ impl Gates {
                 pitch,
                 value,
             } => {
-                self.stage_expression(channel, pitch, batch, events, |gate| {
-                    ForeignNote::control_change(0, channel, 74, value, Some(gate.id), true)
-                });
+                self.stage_expression(
+                    (channel, pitch),
+                    batch,
+                    events,
+                    &mut capture,
+                    (value <= 127).then_some(MidiCaptureEvent::Timbre { value }),
+                    |gate| ForeignNote::control_change(0, channel, 74, value, Some(gate.id), true),
+                );
                 return Ok(());
             }
             LiveNoteEvent::AllNotesOff => {
-                if self.release_all(events) {
+                if self.release_all(events, &mut capture) {
                     batch.consumed += 1;
                 }
                 return Ok(());
@@ -269,6 +342,7 @@ impl Gates {
         }
         if let Some(gate) = previous.and_then(|index| self.notes[index].take()) {
             events.push(gate.event(ForeignNoteKind::Off, if on { 0 } else { value }));
+            Self::record_gate(&mut capture, gate, MidiCaptureEvent::Off);
             self.held -= 1;
         }
         if on {
@@ -276,7 +350,7 @@ impl Gates {
                 // A bounded refusal faults only this hardware activation. Its
                 // existing gates are released now or at the next quantum.
                 let _ = queue.fail_activation(notes.activation);
-                self.release_all(events);
+                self.release_all(events, &mut capture);
                 return Ok(());
             };
             let gate = Gate {
@@ -288,6 +362,14 @@ impl Gates {
             *slot = Some(gate);
             self.held += 1;
             events.push(gate.event(ForeignNoteKind::On, value));
+            Self::record_gate(
+                &mut capture,
+                gate,
+                MidiCaptureEvent::On {
+                    pitch,
+                    velocity: value,
+                },
+            );
         }
         self.remaining -= cost;
         batch.consumed += 1;
@@ -366,7 +448,7 @@ mod tests {
         batch.begin(Some(&input));
         for _ in 0..(NOTE_BUDGET + 2) {
             gates
-                .stage(Some(&input), &mut batch, &mut id, &mut events)
+                .stage(Some(&input), &mut batch, &mut id, &mut events, None)
                 .unwrap();
         }
         batch.commit(Some(&input));
@@ -387,7 +469,7 @@ mod tests {
         batch.begin(Some(&input));
         for _ in 0..5 {
             gates
-                .stage(Some(&input), &mut batch, &mut id, &mut events)
+                .stage(Some(&input), &mut batch, &mut id, &mut events, None)
                 .unwrap();
         }
         batch.commit(Some(&input));
@@ -420,7 +502,7 @@ mod tests {
         gates.reset_budget();
         batch.begin(Some(&input));
         gates
-            .stage(Some(&input), &mut batch, &mut id, &mut events)
+            .stage(Some(&input), &mut batch, &mut id, &mut events, None)
             .unwrap();
         batch.commit(Some(&input));
         assert!(queue.snapshot().unwrap().is_empty());
@@ -520,7 +602,7 @@ mod tests {
         batch.begin(Some(&input));
         for _ in 0..5 {
             gates
-                .stage(Some(&input), &mut batch, &mut id, &mut events)
+                .stage(Some(&input), &mut batch, &mut id, &mut events, None)
                 .unwrap();
         }
         batch.commit(Some(&input));
@@ -558,7 +640,7 @@ mod tests {
             .unwrap();
         batch.begin(Some(&input));
         gates
-            .stage(Some(&input), &mut batch, &mut id, &mut events)
+            .stage(Some(&input), &mut batch, &mut id, &mut events, None)
             .unwrap();
         batch.commit(Some(&input));
         assert_eq!(events.len(), 1);
@@ -584,7 +666,7 @@ mod tests {
             .unwrap();
         batch.begin(Some(&input));
         gates
-            .stage(Some(&input), &mut batch, &mut id, &mut events)
+            .stage(Some(&input), &mut batch, &mut id, &mut events, None)
             .unwrap();
         batch.commit(Some(&input));
         assert_eq!(events.len(), 1);

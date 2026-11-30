@@ -170,7 +170,7 @@ impl OrderedKeys {
             self.tail.store(next, Release);
         }
     }
-    pub(super) fn accept(
+    pub(crate) fn accept(
         &self,
         token: MidiKeyActivation,
         output_epoch: u64,
@@ -239,7 +239,7 @@ impl OrderedKeys {
         let words = std::array::from_fn(|index| self.baseline[index].load(Acquire));
         (self.state.load(Acquire) == raw).then_some(words)
     }
-    pub(super) fn snapshot(&self) -> Option<KeyBatch> {
+    pub(crate) fn snapshot(&self) -> Option<KeyBatch> {
         let raw = self.state.load(Acquire);
         if !matches!(Self::phase(raw), ACTIVE | SEALED) {
             return None;
@@ -275,7 +275,7 @@ impl OrderedKeys {
             end,
         })
     }
-    pub(super) fn commit(&self, batch: &KeyBatch, consumed: usize) {
+    pub(crate) fn commit(&self, batch: &KeyBatch, consumed: usize) {
         if consumed > batch.len {
             return;
         }

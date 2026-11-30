@@ -95,10 +95,14 @@ impl SessionPlayback {
             .iter()
             .position(|route| self.route_matches_binding(route, binding))
             .ok_or(Invalid("midi capture route is unavailable"))?;
-        self.computer_keyboard
-            .as_mut()
-            .ok_or(Invalid("midi recording input was not prepared"))?
-            .arm_capture(binding, clock, route, latency)?;
+        if let Some(keyboard) = self.computer_keyboard.as_mut() {
+            keyboard.arm_capture(binding, clock, route, latency)?;
+        } else if self.foreign_arrangement.has_capture() {
+            self.foreign_arrangement
+                .arm_capture(binding, clock, route, latency)?;
+        } else {
+            return Err(Invalid("midi recording input was not prepared"));
+        }
         Ok(self.midi_capture_clock(binding.route))
     }
     fn capture_route_supported(&self) -> bool {
@@ -112,6 +116,55 @@ impl SessionPlayback {
         let active_loop = self
             .loop_region()
             .map(|region| (region.start(), region.end()));
+        if self.computer_keyboard.is_none() {
+            if !self.foreign_arrangement.has_capture() {
+                return;
+            }
+            self.foreign_arrangement.invalidate_capture_render();
+            let Some(binding) = self.foreign_arrangement.capture_binding() else {
+                return;
+            };
+            let Some(route_index) = self.foreign_arrangement.capture_route_index() else {
+                self.foreign_arrangement
+                    .fail_capture(MidiCaptureFault::InputChanged);
+                return;
+            };
+            let loop_matches = match binding.route {
+                MidiCaptureRoute::Arrangement => binding.loop_region == active_loop,
+                MidiCaptureRoute::SessionMidi { .. } => {
+                    binding.loop_region.is_none() && active_loop.is_none()
+                }
+            };
+            let route_supported = self
+                .routes
+                .get(route_index)
+                .is_some_and(|route| self.route_matches_binding(route, binding));
+            if !supported || !route_supported || !loop_matches {
+                self.foreign_arrangement
+                    .fail_capture(MidiCaptureFault::RouteChanged);
+                return;
+            }
+            let keys_supported = self
+                .foreign_arrangement
+                .capture_ordered_keys_active(binding);
+            if !keys_supported
+                || !self
+                    .foreign_arrangement
+                    .validate_capture_input(binding, None)
+            {
+                let fault = self.foreign_arrangement.capture_input_fault(binding);
+                self.foreign_arrangement.fail_capture(fault);
+                return;
+            }
+            let capture_clock = self.midi_capture_clock(binding.route);
+            self.foreign_arrangement.begin_capture_render(
+                capture_clock.content_frame,
+                capture_clock.performance_frame,
+                capture_clock.loop_pass,
+                frames,
+            );
+            return;
+        }
         let Some(keyboard) = self.computer_keyboard.as_mut() else {
             return;
         };
@@ -182,6 +235,10 @@ impl SessionPlayback {
         }
     }
     pub(super) fn seal_midi_capture_render(&mut self) {
+        if self.computer_keyboard.is_none() {
+            self.foreign_arrangement.seal_capture_render();
+            return;
+        }
         let Some(keyboard) = &mut self.computer_keyboard else {
             return;
         };
@@ -236,47 +293,58 @@ impl SessionPlayback {
         if let Some(keyboard) = self.computer_keyboard.as_mut() {
             keyboard.fail_capture(MidiCaptureFault::RenderFailed);
         }
+        self.foreign_arrangement
+            .fail_capture(MidiCaptureFault::RenderFailed);
     }
     pub(crate) fn midi_capture_render(
         &self,
         take_id: u64,
     ) -> Result<Option<MidiCaptureRender<'_>>, Invalid> {
-        self.computer_keyboard
-            .as_ref()
-            .map_or(Ok(None), |keyboard| keyboard.capture_render(take_id))
+        if let Some(keyboard) = self.computer_keyboard.as_ref() {
+            keyboard.capture_render(take_id)
+        } else {
+            self.foreign_arrangement.capture_render(take_id)
+        }
     }
     pub(crate) fn finish_midi_capture(
         &mut self,
         take_id: u64,
     ) -> Result<MidiCaptureClock, Invalid> {
-        let route = self
-            .computer_keyboard
-            .as_ref()
-            .and_then(|keyboard| keyboard.capture.as_ref())
-            .and_then(|capture| capture.binding)
-            .filter(|binding| binding.take_id == take_id)
-            .map_or(MidiCaptureRoute::Arrangement, |binding| binding.route);
-        self.computer_keyboard
-            .as_mut()
-            .ok_or(Invalid("midi recording input was not prepared"))?
-            .finish_capture(take_id)?;
-        Ok(self.midi_capture_clock(route))
+        if let Some(keyboard) = self.computer_keyboard.as_mut() {
+            let route = keyboard
+                .capture
+                .as_ref()
+                .and_then(|capture| capture.binding)
+                .filter(|binding| binding.take_id == take_id)
+                .map_or(MidiCaptureRoute::Arrangement, |binding| binding.route);
+            keyboard.finish_capture(take_id)?;
+            return Ok(self.midi_capture_clock(route));
+        }
+        if self.foreign_arrangement.has_capture() {
+            let route = self
+                .foreign_arrangement
+                .capture_binding_for(take_id)
+                .map_or(MidiCaptureRoute::Arrangement, |binding| binding.route);
+            self.foreign_arrangement.finish_capture(take_id)?;
+            return Ok(self.midi_capture_clock(route));
+        }
+        Err(Invalid("midi recording input was not prepared"))
     }
     pub(crate) fn midi_capture_fault(&self, take_id: u64) -> Option<MidiCaptureFault> {
-        self.computer_keyboard
-            .as_ref()?
-            .capture
-            .as_ref()
-            .filter(|capture| {
-                capture
-                    .binding
-                    .is_some_and(|binding| binding.take_id == take_id)
-            })?
-            .faulted
+        if let Some(keyboard) = self.computer_keyboard.as_ref() {
+            keyboard
+                .capture
+                .as_ref()?
+                .binding
+                .filter(|binding| binding.take_id == take_id)?;
+            return keyboard.capture.as_ref()?.faulted;
+        }
+        self.foreign_arrangement.capture_fault(take_id)
     }
     pub(crate) fn midi_capture_active(&self) -> bool {
         self.computer_keyboard
             .as_ref()
             .is_some_and(|keyboard| keyboard.midi_capture_active())
+            || self.foreign_arrangement.midi_capture_active()
     }
 }
