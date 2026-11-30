@@ -304,4 +304,177 @@ fn tiered_delay_rings_bound_short_memory_and_preserve_cross_tier_handoff() {
     assert!(!receiver.committed_is_quiescent());
 }
 
+#[test]
+fn settled_block_fast_paths_match_per_frame_oracle_bit_for_bit() {
+    let rate = 8_000;
+    let patch = |base: &NativeDeviceState,
+                 pairs: &[(hex_lattice_contract::ParameterId, ParameterValue)]| {
+        pairs.iter().fold(base.clone(), |acc, &(id, val)| {
+            DEFINITION.patch_parameter(&acc, id, val).unwrap()
+        })
+    };
+    let default = DEFINITION.default_state().unwrap();
+    let cases: [(&str, NativeDeviceState, bool); 9] = [
+        ("default_sync_integer", default.clone(), false),
+        (
+            "default_sync_integer_ping_pong",
+            patch(&default, &[(PING_PONG, ParameterValue::Bool(true))]),
+            false,
+        ),
+        ("default_sync_integer_bypassed", default.clone(), true),
+        (
+            "linked_fractional_hq",
+            patch(
+                &default,
+                &[
+                    (LEFT_SYNC, ParameterValue::Bool(false)),
+                    (TIME, ParameterValue::Float(12.345)),
+                    (HIGH_QUALITY, ParameterValue::Bool(true)),
+                ],
+            ),
+            false,
+        ),
+        (
+            "linked_fractional_linear",
+            patch(
+                &default,
+                &[
+                    (LEFT_SYNC, ParameterValue::Bool(false)),
+                    (TIME, ParameterValue::Float(12.345)),
+                    (HIGH_QUALITY, ParameterValue::Bool(false)),
+                ],
+            ),
+            false,
+        ),
+        (
+            "unlinked_mixed_ping_pong",
+            patch(
+                &default,
+                &[
+                    (LINK, ParameterValue::Bool(false)),
+                    (LEFT_SYNC, ParameterValue::Bool(false)),
+                    (RIGHT_SYNC, ParameterValue::Bool(false)),
+                    (TIME, ParameterValue::Float(10.0)),
+                    (RIGHT_TIME, ParameterValue::Float(17.4)),
+                    (PING_PONG, ParameterValue::Bool(true)),
+                ],
+            ),
+            false,
+        ),
+        (
+            "modulated_sine_default_morph",
+            patch(
+                &default,
+                &[
+                    (LEFT_SYNC, ParameterValue::Bool(false)),
+                    (TIME, ParameterValue::Float(250.0)),
+                    (FEEDBACK, ParameterValue::Float(0.8)),
+                    (LFO_DELAY, ParameterValue::Float(0.2)),
+                    (LFO_FILTER, ParameterValue::Float(0.2)),
+                ],
+            ),
+            false,
+        ),
+        (
+            "modulated_skewed_morph_ping_pong",
+            patch(
+                &default,
+                &[
+                    (LEFT_SYNC, ParameterValue::Bool(false)),
+                    (TIME, ParameterValue::Float(200.0)),
+                    (LFO_DELAY, ParameterValue::Float(0.15)),
+                    (LFO_FILTER, ParameterValue::Float(0.25)),
+                    (LFO_MORPH, ParameterValue::Float(0.25)),
+                    (PING_PONG, ParameterValue::Bool(true)),
+                ],
+            ),
+            false,
+        ),
+        (
+            "modulated_unlinked_saw",
+            patch(
+                &default,
+                &[
+                    (LINK, ParameterValue::Bool(false)),
+                    (LEFT_SYNC, ParameterValue::Bool(false)),
+                    (RIGHT_SYNC, ParameterValue::Bool(false)),
+                    (TIME, ParameterValue::Float(180.0)),
+                    (RIGHT_TIME, ParameterValue::Float(230.0)),
+                    (LFO_DELAY, ParameterValue::Float(0.1)),
+                    (LFO_FILTER, ParameterValue::Float(0.15)),
+                    (LFO_WAVE, ParameterValue::Choice(2)),
+                    (LFO_MORPH, ParameterValue::Float(0.75)),
+                ],
+            ),
+            false,
+        ),
+    ];
+
+    // Exceed 1 s ring (8,004 frames at 8 kHz) so settled full-ring paths execute
+    // across wrap boundaries, non-finite inputs, and tail silence.
+    let total = 8_600;
+    let mut input = Vec::with_capacity(total);
+    for i in 0..total {
+        let f = if i < 8_300 {
+            let t = i as f32 * 0.031;
+            [t.sin() * 0.4, (t * 1.37).cos() * 0.35]
+        } else {
+            [0.0, 0.0]
+        };
+        input.push(f);
+    }
+    input[8_100] = [f32::NAN, f32::INFINITY];
+
+    let chunks = [257, 64, 13, 128, 300];
+    for (name, state, bypassed) in cases {
+        let prepared = DelayDefinition::prepare_owned(&state, rate, &[]).unwrap();
+        let mut fast = prepared.create_runtime().unwrap();
+        let mut oracle_box = prepared.create_runtime().unwrap();
+        let oracle = oracle_box
+            .as_any_mut()
+            .unwrap()
+            .downcast_mut::<runtime::Runtime>()
+            .unwrap();
+
+        let mut fast_out = input.clone();
+        let mut oracle_out = input.clone();
+        let mut pos = 0;
+        let mut ci = 0;
+        while pos < total {
+            let n = chunks[ci % chunks.len()].min(total - pos);
+            ci += 1;
+
+            fast.begin_block();
+            if bypassed {
+                fast.process_bypassed_block_with_clock(
+                    &mut fast_out[pos..pos + n],
+                    None,
+                    &EMPTY_DEVICE_RESOURCES,
+                );
+            } else {
+                fast.process_block(&mut fast_out[pos..pos + n], &EMPTY_DEVICE_RESOURCES);
+            }
+            fast.commit_block();
+
+            oracle.begin_block();
+            oracle.process_block_per_frame_oracle(&mut oracle_out[pos..pos + n], bypassed);
+            oracle.commit_block();
+
+            pos += n;
+        }
+        for i in 0..total {
+            assert_eq!(
+                [fast_out[i][0].to_bits(), fast_out[i][1].to_bits()],
+                [oracle_out[i][0].to_bits(), oracle_out[i][1].to_bits()],
+                "case {name} diverged at frame {i}"
+            );
+        }
+        assert_eq!(
+            fast.committed_is_quiescent(),
+            oracle.committed_is_quiescent(),
+            "case {name} quiescence mismatch"
+        );
+    }
+}
+
 mod expanded;
