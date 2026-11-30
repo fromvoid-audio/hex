@@ -19,6 +19,10 @@ impl Shaper for AnalogClip {
             magnitude - 0.25 * hex_dsp::fast_ln_f64(magnitude) - 0.375 - 0.25 * LN_2
         }
     }
+    #[inline(always)]
+    fn linear_limit(&self) -> f64 {
+        0.5
+    }
 }
 
 /// Curve 1 (`digital clip`): hard clamp to `[-1, 1]` with exact C1 antiderivative.
@@ -36,6 +40,10 @@ impl Shaper for DigitalClip {
         } else {
             x.abs() - 0.5
         }
+    }
+    #[inline(always)]
+    fn linear_limit(&self) -> f64 {
+        1.0
     }
 }
 
@@ -100,6 +108,10 @@ impl Shaper for HardCurve {
         } else {
             magnitude - 0.0625 * hex_dsp::fast_ln_f64(magnitude - 0.5) - 0.46875 - 0.125 * LN_2
         }
+    }
+    #[inline(always)]
+    fn linear_limit(&self) -> f64 {
+        0.75
     }
 }
 
