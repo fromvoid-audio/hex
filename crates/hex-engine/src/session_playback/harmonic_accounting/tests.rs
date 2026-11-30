@@ -286,7 +286,9 @@ fn actual_recipe_charge_and_owner_generation_boundary_identity_govern_admission(
     let pool = payload::PoolCapacity::allocated();
     let charge = size_of::<payload::Slot>() + payload::context_bytes();
     let limit = 2 * 1024 * 1024 / charge;
-    assert_eq!(limit, 423); // Current proposed context; unchanged 2 MiB cap.
+    // Current proposed context after `PreparedOperatorConfiguration` shrank 8 B
+    // (784 -> 776 B); unchanged 2 MiB cap now admits 424 recipes.
+    assert_eq!(limit, 424);
     assert!(limit * charge <= 2 * 1024 * 1024);
     assert!((limit + 1) * charge > 2 * 1024 * 1024);
     let recipes: Vec<_> = (1..=limit as u64).map(recipe).collect();
