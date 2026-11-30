@@ -2,12 +2,10 @@
 
 use super::*;
 use crate::boundary::{CatalogLibraryAdapter, LibraryBoundary};
+use crate::test_temp::TestTempDir;
 
-fn temp_dir(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("hex-taxonomy-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn temp_dir(name: &str) -> TestTempDir {
+    TestTempDir::new(&format!("hex-taxonomy-{name}"))
 }
 
 #[test]
@@ -80,8 +78,11 @@ fn hexsmp4_persists_hierarchy_migrates_v3_and_evaluates_group_and_descendant_fil
     let reopened = SampleCatalog::load(&v4_path).unwrap();
     assert_eq!(reopened, upgraded);
 
-    let adapter =
-        CatalogLibraryAdapter::from_catalog(reopened.clone(), std::slice::from_ref(&dir), None);
+    let adapter = CatalogLibraryAdapter::from_catalog(
+        reopened.clone(),
+        std::slice::from_ref(dir.path_buf()),
+        None,
+    );
     let drums_id = adapter.tag_id_for_name("drums").unwrap();
     let tag_808_id = adapter.tag_id_for_name("808").unwrap();
     assert!(adapter.descendant_tags(drums_id).contains(&tag_808_id));
@@ -140,6 +141,4 @@ fn hexsmp4_persists_hierarchy_migrates_v3_and_evaluates_group_and_descendant_fil
     std::fs::write(&corrupt_path, &corrupt).unwrap();
     assert!(SampleCatalog::load(&corrupt_path).is_err());
     assert_eq!(std::fs::read(&corrupt_path).unwrap(), corrupt);
-
-    let _ = std::fs::remove_dir_all(&dir);
 }
