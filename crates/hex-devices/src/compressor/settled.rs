@@ -1,0 +1,553 @@
+//! Chunked 64-frame NEON-vectorizable settled Linear and Logarithmic Compressor pipelines.
+use super::*;
+
+#[inline]
+fn chunk_all_finite(chunk: &[StereoFrame]) -> bool {
+    let mut non_finite = 0_u32;
+    for frame in chunk {
+        non_finite |= u32::from((frame[0].to_bits() & 0x7f80_0000) == 0x7f80_0000);
+        non_finite |= u32::from((frame[1].to_bits() & 0x7f80_0000) == 0x7f80_0000);
+    }
+    non_finite == 0
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(super) fn process_settled_linear_peak_compress(
+    frames: &mut [StereoFrame],
+    rms_alpha: f64,
+    one_minus_rms: f64,
+    attack_alpha: f64,
+    one_minus_attack: f64,
+    release_alpha: f64,
+    one_minus_release: f64,
+    auto_release_alpha: f64,
+    one_minus_auto_release: f64,
+    gain_alpha: f64,
+    one_minus_gain: f64,
+    threshold_db: f64,
+    ratio_slope: f64,
+    knee_db: f64,
+    knee_half: f64,
+    inv_two_knee: f64,
+    effective_makeup_db: f64,
+    linear_zero_reduction_ceiling: f64,
+    energy0: &mut f64,
+    energy1: &mut f64,
+    envelope: &mut f64,
+    auto_release_env_db: &mut f64,
+    gain_db: &mut f64,
+    reduction_db: &mut f64,
+    max_neg_reduction_db: &mut f64,
+    max_envelope: &mut f64,
+) {
+    const CHUNK: usize = 64;
+    let mut env_buf = [0.0_f64; CHUNK];
+    let mut work_buf = [0.0_f64; CHUNK];
+    let mut e0 = *energy0;
+    let mut e1 = *energy1;
+    let mut env = *envelope;
+    let mut ar_env = *auto_release_env_db;
+    let mut gdb = *gain_db;
+    let mut rdb = *reduction_db;
+    let mut max_neg_red = *max_neg_reduction_db;
+    let mut max_env = *max_envelope;
+    let mut cached_gain_db = 0.0_f64;
+    let mut cached_gain_lin = 1.0_f64;
+
+    for chunk in frames.chunks_mut(CHUNK) {
+        let n = chunk.len();
+        let all_finite = chunk_all_finite(chunk);
+        let mut chunk_min_env = f64::INFINITY;
+        let mut chunk_max_env = f64::NEG_INFINITY;
+
+        // Pass 1: warm RMS energy and peak envelope recurrence.
+        if all_finite {
+            for (frame, env_slot) in chunk.iter().zip(env_buf.iter_mut()) {
+                let left = f64::from(frame[0]);
+                let right = f64::from(frame[1]);
+                e0 = hex_dsp::flush_below(
+                    rms_alpha * e0 + one_minus_rms * left * left,
+                    hex_dsp::POWER_FLOOR,
+                );
+                e1 = hex_dsp::flush_below(
+                    rms_alpha * e1 + one_minus_rms * right * right,
+                    hex_dsp::POWER_FLOOR,
+                );
+                let detector = left.abs().max(right.abs());
+                let (coeff, one_minus_coeff) = if detector > env {
+                    (attack_alpha, one_minus_attack)
+                } else {
+                    (release_alpha, one_minus_release)
+                };
+                env = hex_dsp::flush_quiet(coeff * env + one_minus_coeff * detector);
+                *env_slot = env;
+                chunk_min_env = chunk_min_env.min(env);
+                chunk_max_env = chunk_max_env.max(env);
+            }
+        } else {
+            for (frame, env_slot) in chunk.iter().zip(env_buf.iter_mut()) {
+                let left = if frame[0].is_finite() {
+                    f64::from(frame[0])
+                } else {
+                    0.0
+                };
+                let right = if frame[1].is_finite() {
+                    f64::from(frame[1])
+                } else {
+                    0.0
+                };
+                e0 = hex_dsp::flush_below(
+                    rms_alpha * e0 + one_minus_rms * left * left,
+                    hex_dsp::POWER_FLOOR,
+                );
+                e1 = hex_dsp::flush_below(
+                    rms_alpha * e1 + one_minus_rms * right * right,
+                    hex_dsp::POWER_FLOOR,
+                );
+                let detector = left.abs().max(right.abs());
+                let (coeff, one_minus_coeff) = if detector > env {
+                    (attack_alpha, one_minus_attack)
+                } else {
+                    (release_alpha, one_minus_release)
+                };
+                env = hex_dsp::flush_quiet(coeff * env + one_minus_coeff * detector);
+                *env_slot = env;
+                chunk_min_env = chunk_min_env.min(env);
+                chunk_max_env = chunk_max_env.max(env);
+            }
+        }
+        max_env = max_env.max(chunk_max_env);
+
+        // Steady uncompressed chunk fast path: no knee crossings and
+        // smoother states already sit at their exact fixed point.
+        if chunk_max_env < linear_zero_reduction_ceiling
+            && ar_env == 0.0
+            && rdb == 0.0
+            && hex_dsp::flush_subnormal(gain_alpha * gdb + one_minus_gain * effective_makeup_db)
+                == gdb
+        {
+            max_neg_red = max_neg_red.max(-rdb);
+            apply_constant_chunk_gain(
+                chunk,
+                all_finite,
+                gdb,
+                &mut cached_gain_db,
+                &mut cached_gain_lin,
+            );
+            continue;
+        }
+
+        // Pass 2: purely parallel dB conversion + knee law.
+        if chunk_max_env < linear_zero_reduction_ceiling {
+            work_buf[..n].fill(0.0);
+        } else if chunk_min_env >= linear_zero_reduction_ceiling {
+            compress_reduction_chunk_all_above(
+                &env_buf[..n],
+                &mut work_buf[..n],
+                threshold_db,
+                ratio_slope,
+                knee_db,
+                knee_half,
+                inv_two_knee,
+            );
+        } else {
+            compress_reduction_chunk_mixed(
+                &env_buf[..n],
+                &mut work_buf[..n],
+                linear_zero_reduction_ceiling,
+                threshold_db,
+                ratio_slope,
+                knee_db,
+                knee_half,
+                inv_two_knee,
+            );
+        }
+
+        // Pass 3: tight 3-smoother recurrence.
+        let mut gain_min = f64::INFINITY;
+        let mut gain_max = f64::NEG_INFINITY;
+        for slot in &mut work_buf[..n] {
+            let step_red = *slot;
+            ar_env = hex_dsp::flush_quiet(
+                auto_release_alpha * ar_env + one_minus_auto_release * step_red.abs(),
+            );
+            let target_gain_db = step_red + effective_makeup_db;
+            let next_gain_db = gain_alpha * gdb + one_minus_gain * target_gain_db;
+            gdb = if next_gain_db.abs() < f64::MIN_POSITIVE {
+                0.0
+            } else {
+                next_gain_db
+            };
+            rdb = hex_dsp::flush_quiet(gain_alpha * rdb + one_minus_gain * step_red);
+            max_neg_red = max_neg_red.max(-rdb);
+            *slot = gdb;
+            gain_min = gain_min.min(gdb);
+            gain_max = gain_max.max(gdb);
+        }
+
+        // Pass 4: purely parallel dB -> linear gain + stereo scaling.
+        apply_chunk_gains(
+            chunk,
+            &work_buf[..n],
+            all_finite,
+            gain_min,
+            gain_max,
+            &mut cached_gain_db,
+            &mut cached_gain_lin,
+        );
+    }
+
+    *energy0 = e0;
+    *energy1 = e1;
+    *envelope = env;
+    *auto_release_env_db = ar_env;
+    *gain_db = gdb;
+    *reduction_db = rdb;
+    *max_neg_reduction_db = max_neg_red;
+    *max_envelope = max_env;
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+pub(super) fn process_settled_log_peak_compress(
+    frames: &mut [StereoFrame],
+    rms_alpha: f64,
+    one_minus_rms: f64,
+    attack_alpha: f64,
+    one_minus_attack: f64,
+    release_alpha: f64,
+    one_minus_release: f64,
+    auto_release_alpha: f64,
+    one_minus_auto_release: f64,
+    gain_alpha: f64,
+    one_minus_gain: f64,
+    threshold_db: f64,
+    ratio_slope: f64,
+    knee_db: f64,
+    knee_half: f64,
+    inv_two_knee: f64,
+    effective_makeup_db: f64,
+    energy0: &mut f64,
+    energy1: &mut f64,
+    envelope: &mut f64,
+    log_envelope_db: &mut f64,
+    auto_release_env_db: &mut f64,
+    gain_db: &mut f64,
+    reduction_db: &mut f64,
+    max_neg_reduction_db: &mut f64,
+    max_log_envelope_db: &mut f64,
+) {
+    const CHUNK: usize = 64;
+    let mut det_buf = [0.0_f64; CHUNK];
+    let mut work_buf = [0.0_f64; CHUNK];
+    let mut e0 = *energy0;
+    let mut e1 = *energy1;
+    let mut env = *envelope;
+    let mut log_env = *log_envelope_db;
+    let mut ar_env = *auto_release_env_db;
+    let mut gdb = *gain_db;
+    let mut rdb = *reduction_db;
+    let mut max_neg_red = *max_neg_reduction_db;
+    let mut max_log_env = *max_log_envelope_db;
+    let mut cached_gain_db = 0.0_f64;
+    let mut cached_gain_lin = 1.0_f64;
+
+    for chunk in frames.chunks_mut(CHUNK) {
+        let n = chunk.len();
+        let all_finite = chunk_all_finite(chunk);
+        let mut chunk_min_det = f64::INFINITY;
+
+        if all_finite {
+            for (frame, det_slot) in chunk.iter().zip(det_buf.iter_mut()) {
+                let left = f64::from(frame[0]);
+                let right = f64::from(frame[1]);
+                e0 = hex_dsp::flush_below(
+                    rms_alpha * e0 + one_minus_rms * left * left,
+                    hex_dsp::POWER_FLOOR,
+                );
+                e1 = hex_dsp::flush_below(
+                    rms_alpha * e1 + one_minus_rms * right * right,
+                    hex_dsp::POWER_FLOOR,
+                );
+                let detector = left.abs().max(right.abs());
+                let (coeff, one_minus_coeff) = if detector > env {
+                    (attack_alpha, one_minus_attack)
+                } else {
+                    (release_alpha, one_minus_release)
+                };
+                env = hex_dsp::flush_quiet(coeff * env + one_minus_coeff * detector);
+                *det_slot = detector;
+                chunk_min_det = chunk_min_det.min(detector);
+            }
+        } else {
+            for (frame, det_slot) in chunk.iter().zip(det_buf.iter_mut()) {
+                let left = if frame[0].is_finite() {
+                    f64::from(frame[0])
+                } else {
+                    0.0
+                };
+                let right = if frame[1].is_finite() {
+                    f64::from(frame[1])
+                } else {
+                    0.0
+                };
+                e0 = hex_dsp::flush_below(
+                    rms_alpha * e0 + one_minus_rms * left * left,
+                    hex_dsp::POWER_FLOOR,
+                );
+                e1 = hex_dsp::flush_below(
+                    rms_alpha * e1 + one_minus_rms * right * right,
+                    hex_dsp::POWER_FLOOR,
+                );
+                let detector = left.abs().max(right.abs());
+                let (coeff, one_minus_coeff) = if detector > env {
+                    (attack_alpha, one_minus_attack)
+                } else {
+                    (release_alpha, one_minus_release)
+                };
+                env = hex_dsp::flush_quiet(coeff * env + one_minus_coeff * detector);
+                *det_slot = detector;
+                chunk_min_det = chunk_min_det.min(detector);
+            }
+        }
+
+        if chunk_min_det >= f64::MIN_POSITIVE {
+            detector_db_chunk_positive(&det_buf[..n], &mut work_buf[..n]);
+        } else {
+            for (&det, dst) in det_buf[..n].iter().zip(work_buf[..n].iter_mut()) {
+                *dst = if det == 0.0 {
+                    SILENCE_FLOOR_DB
+                } else {
+                    fast_db_from_linear(det).max(SILENCE_FLOOR_DB)
+                };
+            }
+        }
+
+        let mut gain_min = f64::INFINITY;
+        let mut gain_max = f64::NEG_INFINITY;
+        for slot in &mut work_buf[..n] {
+            let detector_db = *slot;
+            let (log_coeff, one_minus_log_coeff) = if detector_db > log_env {
+                (attack_alpha, one_minus_attack)
+            } else {
+                (release_alpha, one_minus_release)
+            };
+            log_env = (log_coeff * log_env + one_minus_log_coeff * detector_db)
+                .clamp(SILENCE_FLOOR_DB, 60.0);
+            let step_red = compress_reduction_db_precomputed(
+                log_env,
+                threshold_db,
+                ratio_slope,
+                knee_db,
+                knee_half,
+                inv_two_knee,
+            );
+            ar_env = hex_dsp::flush_quiet(
+                auto_release_alpha * ar_env + one_minus_auto_release * step_red.abs(),
+            );
+            let target_gain_db = step_red + effective_makeup_db;
+            let next_gain_db = gain_alpha * gdb + one_minus_gain * target_gain_db;
+            gdb = if next_gain_db.abs() < f64::MIN_POSITIVE {
+                0.0
+            } else {
+                next_gain_db
+            };
+            rdb = hex_dsp::flush_quiet(gain_alpha * rdb + one_minus_gain * step_red);
+            max_neg_red = max_neg_red.max(-rdb);
+            max_log_env = max_log_env.max(log_env);
+            *slot = gdb;
+            gain_min = gain_min.min(gdb);
+            gain_max = gain_max.max(gdb);
+        }
+
+        apply_chunk_gains(
+            chunk,
+            &work_buf[..n],
+            all_finite,
+            gain_min,
+            gain_max,
+            &mut cached_gain_db,
+            &mut cached_gain_lin,
+        );
+    }
+
+    *energy0 = e0;
+    *energy1 = e1;
+    *envelope = env;
+    *log_envelope_db = log_env;
+    *auto_release_env_db = ar_env;
+    *gain_db = gdb;
+    *reduction_db = rdb;
+    *max_neg_reduction_db = max_neg_red;
+    *max_log_envelope_db = max_log_env;
+}
+
+#[inline(never)]
+fn apply_constant_chunk_gain(
+    chunk: &mut [StereoFrame],
+    all_finite: bool,
+    gain_db: f64,
+    cached_gain_db: &mut f64,
+    cached_gain_lin: &mut f64,
+) {
+    let gain = if gain_db == *cached_gain_db {
+        *cached_gain_lin
+    } else {
+        let linear = fast_linear_from_db(gain_db);
+        *cached_gain_db = gain_db;
+        *cached_gain_lin = linear;
+        linear
+    };
+    if all_finite {
+        if gain != 1.0 {
+            for frame in chunk.iter_mut() {
+                frame[0] = (f64::from(frame[0]) * gain) as f32;
+                frame[1] = (f64::from(frame[1]) * gain) as f32;
+            }
+        }
+    } else {
+        for frame in chunk.iter_mut() {
+            let left = if frame[0].is_finite() {
+                f64::from(frame[0])
+            } else {
+                0.0
+            };
+            let right = if frame[1].is_finite() {
+                f64::from(frame[1])
+            } else {
+                0.0
+            };
+            frame[0] = (left * gain) as f32;
+            frame[1] = (right * gain) as f32;
+        }
+    }
+}
+
+#[inline(never)]
+fn compress_reduction_chunk_all_above(
+    env: &[f64],
+    out: &mut [f64],
+    threshold_db: f64,
+    ratio_slope: f64,
+    knee_db: f64,
+    knee_half: f64,
+    inv_two_knee: f64,
+) {
+    if knee_db <= 0.0 {
+        for (&e, dst) in env.iter().zip(out.iter_mut()) {
+            let over = fast_db_from_normal_positive(e) - threshold_db;
+            *dst = if over > 0.0 { ratio_slope * over } else { 0.0 };
+        }
+    } else {
+        for (&e, dst) in env.iter().zip(out.iter_mut()) {
+            let over = fast_db_from_normal_positive(e) - threshold_db;
+            *dst = if over <= -knee_half {
+                0.0
+            } else if over >= knee_half {
+                ratio_slope * over
+            } else {
+                let delta = over + knee_half;
+                ratio_slope * (delta * delta) * inv_two_knee
+            };
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline(never)]
+fn compress_reduction_chunk_mixed(
+    env: &[f64],
+    out: &mut [f64],
+    ceiling: f64,
+    threshold_db: f64,
+    ratio_slope: f64,
+    knee_db: f64,
+    knee_half: f64,
+    inv_two_knee: f64,
+) {
+    for (&e, dst) in env.iter().zip(out.iter_mut()) {
+        *dst = if e < ceiling {
+            0.0
+        } else {
+            compress_reduction_db_precomputed(
+                fast_db_from_normal_positive(e),
+                threshold_db,
+                ratio_slope,
+                knee_db,
+                knee_half,
+                inv_two_knee,
+            )
+        };
+    }
+}
+
+#[inline(never)]
+fn detector_db_chunk_positive(detectors: &[f64], out: &mut [f64]) {
+    for (&det, dst) in detectors.iter().zip(out.iter_mut()) {
+        *dst = fast_db_from_normal_positive(det).max(SILENCE_FLOOR_DB);
+    }
+}
+
+#[inline(never)]
+fn apply_db_gains_chunk_in_range(chunk: &mut [StereoFrame], gain_dbs: &[f64]) {
+    for (frame, &gdb) in chunk.iter_mut().zip(gain_dbs.iter()) {
+        let gain = fast_linear_from_db_in_range(gdb);
+        frame[0] = (f64::from(frame[0]) * gain) as f32;
+        frame[1] = (f64::from(frame[1]) * gain) as f32;
+    }
+}
+
+#[inline(never)]
+fn apply_chunk_gains(
+    chunk: &mut [StereoFrame],
+    gain_dbs: &[f64],
+    all_finite: bool,
+    gain_min: f64,
+    gain_max: f64,
+    cached_gain_db: &mut f64,
+    cached_gain_lin: &mut f64,
+) {
+    if gain_min == gain_max {
+        apply_constant_chunk_gain(chunk, all_finite, gain_min, cached_gain_db, cached_gain_lin);
+    } else if all_finite
+        && gain_min.is_finite()
+        && gain_max.is_finite()
+        && (-2000.0..=2000.0).contains(&gain_min)
+        && (-2000.0..=2000.0).contains(&gain_max)
+    {
+        apply_db_gains_chunk_in_range(chunk, gain_dbs);
+        if let Some(&last_db) = gain_dbs.last() {
+            *cached_gain_db = last_db;
+            *cached_gain_lin = fast_linear_from_db_in_range(last_db);
+        }
+    } else {
+        for (frame, &gdb) in chunk.iter_mut().zip(gain_dbs.iter()) {
+            let left = if frame[0].is_finite() {
+                f64::from(frame[0])
+            } else {
+                0.0
+            };
+            let right = if frame[1].is_finite() {
+                f64::from(frame[1])
+            } else {
+                0.0
+            };
+            if left.to_bits() == 0 && right.to_bits() == 0 {
+                frame[0] = 0.0;
+                frame[1] = 0.0;
+                continue;
+            }
+            let gain = if gdb == *cached_gain_db {
+                *cached_gain_lin
+            } else {
+                let linear = fast_linear_from_db(gdb);
+                *cached_gain_db = gdb;
+                *cached_gain_lin = linear;
+                linear
+            };
+            frame[0] = (left * gain) as f32;
+            frame[1] = (right * gain) as f32;
+        }
+    }
+}
