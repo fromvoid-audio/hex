@@ -52,6 +52,9 @@ impl Recorder {
     pub(super) fn preparing(&self) -> bool {
         self.mode == Mode::Preparing
     }
+    pub(super) fn target_track(&self) -> Option<hex_project::TrackId> {
+        self.binding.as_ref().map(|binding| binding.track())
+    }
     pub(super) fn label(&self) -> &'static str {
         match self.mode {
             Mode::Idle => "record midi into selected clip · start playback inside the clip first",
@@ -165,6 +168,13 @@ impl EditorView {
         self.midi_editor.recorder.mode = Mode::Finishing;
     }
     pub(super) fn toggle_midi_recording(&mut self) {
+        self.toggle_midi_recording_for_track(None);
+    }
+
+    pub(super) fn toggle_midi_recording_for_track(
+        &mut self,
+        explicit_track: Option<hex_project::TrackId>,
+    ) {
         match self.midi_editor.recorder.mode {
             Mode::Capturing => {
                 self.finish_midi_recording();
@@ -292,12 +302,37 @@ impl EditorView {
                 performance_frame,
             )
         } else {
-            let Some(track) = self.selected_track else {
+            let Some(track) = explicit_track.or(self.selected_track) else {
                 self.error =
                     Some("select an arrangement midi track or clip before recording".into());
                 return;
             };
-            let binding = if let Some(clip) = self.selected_clip {
+            let binding = if explicit_track.is_some() {
+                if self.selected_track == Some(track)
+                    && let Some(clip) = self.selected_clip
+                {
+                    match MidiTakeBinding::capture_with_grid(
+                        &state.project,
+                        track,
+                        clip,
+                        grid.clone(),
+                    ) {
+                        Ok(binding)
+                            if match binding.loop_region() {
+                                Some((_, loop_end)) => position < loop_end,
+                                None => {
+                                    (binding.first_frame()..binding.end_frame()).contains(&position)
+                                }
+                            } =>
+                        {
+                            Ok(binding)
+                        }
+                        _ => MidiTakeBinding::capture_track(&state.project, track, position, grid),
+                    }
+                } else {
+                    MidiTakeBinding::capture_track(&state.project, track, position, grid)
+                }
+            } else if let Some(clip) = self.selected_clip {
                 MidiTakeBinding::capture_with_grid(&state.project, track, clip, grid)
             } else {
                 MidiTakeBinding::capture_track(&state.project, track, position, grid)

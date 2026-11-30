@@ -172,38 +172,39 @@ impl EditorView {
                 .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS)),
             )
             .child(
-                self.control_icon(
-                    "●a",
-                    self.audio_recorder.label(),
+                self.control_icon_description(
+                    "●",
+                    "record-toggle",
+                    self.normal_record_label().into(),
+                    theme::action_style(),
                     |view, _, cx| {
-                        view.toggle_audio_recording();
+                        view.toggle_normal_record();
                         cx.notify();
                     },
                     cx,
                 )
                 .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
-                .debug_selector(|| "audio-record-toggle".into())
-                .text_color(rgb(theme::color(
-                    if self.audio_recorder.blocks_edits() {
-                        theme::PaletteRole::Recording
-                    } else {
-                        theme::PaletteRole::Muted
-                    },
-                ))),
+                .text_color(rgb(theme::color(if self.normal_record_active() {
+                    theme::PaletteRole::Recording
+                } else {
+                    theme::PaletteRole::Muted
+                }))),
             )
             .child(
-                self.control_icon(
-                    "●",
-                    self.midi_editor.recorder.label(),
+                self.control_icon_description(
+                    "●a",
+                    "automation-record-toggle",
+                    self.automation_record_label().into(),
+                    theme::action_style(),
                     |view, _, cx| {
-                        view.toggle_midi_recording();
+                        view.toggle_automation_record();
                         cx.notify();
                     },
                     cx,
                 )
                 .rounded(px(hex_widgets::TOGGLE_CORNER_RADIUS))
                 .text_color(rgb(theme::color(
-                    if self.midi_editor.recorder.blocks_edits() {
+                    if self.automation_record_enabled() {
                         theme::PaletteRole::Recording
                     } else {
                         theme::PaletteRole::Muted

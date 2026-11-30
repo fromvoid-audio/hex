@@ -285,9 +285,7 @@ impl EditorView {
             branch_ends_mask,
             own_branch_ends,
             muted_soloed: self.displayed_track_switches(track),
-            audio_armed: self
-                .audio_recorder
-                .is_audio_armed(self.project_generation, track_id),
+            audio_armed: self.is_track_armed(track_id),
             sample_armed: self
                 .device_panel
                 .sample_recorder

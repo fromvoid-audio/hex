@@ -347,6 +347,7 @@ impl Recorder {
         self.touch.is_some() || self.editor_take.is_some()
     }
 
+    #[cfg(all(test, not(feature = "ui-test-support")))]
     fn begin_plugin(
         &mut self,
         client: &mut GestureClient,
@@ -355,7 +356,19 @@ impl Recorder {
         playing: bool,
         desired_playing: bool,
     ) -> Result<GestureKey, &'static str> {
-        let armed = self.arm.filter(|arm| {
+        self.begin_plugin_for_mode(client, origin, class, playing, desired_playing, false)
+    }
+
+    pub(super) fn begin_plugin_for_mode(
+        &mut self,
+        client: &mut GestureClient,
+        origin: PluginParameterOrigin,
+        class: Option<[u8; 16]>,
+        playing: bool,
+        desired_playing: bool,
+        automation_record_armed_track: bool,
+    ) -> Result<GestureKey, &'static str> {
+        let explicit_arm = self.arm.filter(|arm| {
             arm.generation == origin.context.project_generation
                 && class.is_some_and(|class| {
                     arm.target
@@ -366,7 +379,22 @@ impl Recorder {
                         }
                 })
         });
-        let Some(arm) = armed else {
+        let arm = explicit_arm.or_else(|| {
+            if !automation_record_armed_track {
+                return None;
+            }
+            let class = class?;
+            Some(Arm {
+                generation: origin.context.project_generation,
+                revision: origin.context.editor_revision,
+                target: ArmTarget::Vst3 {
+                    device: origin.device,
+                    class,
+                    parameter: origin.parameter,
+                },
+            })
+        });
+        let Some(arm) = arm else {
             return client.begin_plugin(origin);
         };
         if playing != desired_playing {
@@ -593,13 +621,22 @@ impl EditorView {
             .and_then(|audio| audio.status())
             .is_some_and(|status| status.playing.load(Acquire));
         let desired_playing = self.play_intent.desired_playing(playing);
-        self.native_automation_recorder.begin_plugin(
+        let automation_record_armed_track =
+            self.automation_record_enabled() && self.device_belongs_to_armed_track(origin.device);
+        self.native_automation_recorder.begin_plugin_for_mode(
             &mut self.device_panel.gesture,
             origin,
             class,
             playing,
             desired_playing,
+            automation_record_armed_track,
         )
+    }
+
+    pub(super) fn disarm_automation_record_idle_targets(&mut self) {
+        if self.native_automation_recorder.editor_take.is_none() {
+            self.native_automation_recorder.editor_arm = None;
+        }
     }
 
     pub(super) fn owns_vst3_recording(&self, key: GestureKey) -> bool {

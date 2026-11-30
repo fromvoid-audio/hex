@@ -539,6 +539,7 @@ impl EditorView {
 
     pub(in crate::editor) fn stop(&mut self) {
         self.settings.playback.pending = None;
+        self.record_mode.cancel_pending_normal_record();
         self.interaction.escape_stop_armed = false;
         if self.finish_audio_recording_before_stop() {
             return;
@@ -567,6 +568,7 @@ impl EditorView {
 
     pub(in super::super) fn stop_transport(&mut self, stop_output: bool) {
         self.settings.playback.pending = None;
+        self.record_mode.cancel_pending_normal_record();
         self.audio_pub.paused_republish = None;
         self.cancel_native_automation_touch();
         use crate::editor::audio_admission::LatencyRebuild;

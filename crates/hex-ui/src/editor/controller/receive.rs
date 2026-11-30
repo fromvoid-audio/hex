@@ -521,9 +521,12 @@ impl EditorView {
             self.committed_time_range_copy_view = None;
         }
         self.state = Some(event.state);
-        if let Some(state) = &self.state {
-            self.audio_recorder
-                .reconcile_audio_arm(&state.project, event.project_replaced);
+        if let Some(project) = self
+            .state
+            .as_ref()
+            .map(|state| std::sync::Arc::clone(&state.project))
+        {
+            self.reconcile_record_arms(&project, event.project_replaced);
         }
         if let Some(selection) = audio_placement_selection {
             self.install_audio_placement_selection(selection);

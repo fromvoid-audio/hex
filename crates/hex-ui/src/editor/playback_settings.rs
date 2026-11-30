@@ -394,7 +394,6 @@ impl EditorView {
         self.settings.playback.preferences.live_mode
     }
 
-    #[allow(dead_code)] // Consumed by two-mode record orchestration (#13923).
     pub(super) fn automation_record_with_record_enabled(&self) -> bool {
         self.settings
             .playback
