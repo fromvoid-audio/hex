@@ -1004,3 +1004,86 @@ fn offline_toggle_records_play_from_diagnostic_only_when_settings_are_ready(
         );
     });
 }
+
+#[gpui::test]
+fn automation_record_with_record_settings_toggle_persists_and_reloads(cx: &mut TestAppContext) {
+    cx.update(super::super::bind_editor_keys);
+    struct TempDir(std::path::PathBuf);
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+    let dir = TempDir(std::env::temp_dir().join(format!(
+        "hex-ui-auto-rec-pref-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    )));
+    std::fs::create_dir_all(&dir.0).unwrap();
+    let prefs_path = hex_preferences::playback_preferences_path(&dir.0);
+
+    let (handle, editor) = super::super::rendered_test_fixture::editor_window(
+        cx,
+        hex_project::Project::new(48_000).unwrap(),
+        Arc::default(),
+    );
+    let mut visual = gpui::VisualTestContext::from_window(handle, cx);
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.automation_record_with_record_enabled());
+        view.settings.playback.path = Some(prefs_path.clone());
+        view.settings.playback.loading = false;
+        view.settings.playback.saving = false;
+        view.settings.playback.writable = true;
+        view.settings.playback.error = None;
+        view.settings.playback.preferences = PlaybackPreferences {
+            note_chase: false,
+            live_mode: false,
+            automation_record_with_record: true,
+        };
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    visual.simulate_keystrokes("cmd-,");
+    visual.run_until_parked();
+    let toggle_bounds = visual
+        .debug_bounds("automation record with record settings")
+        .expect("automation record with record toggle must render in settings");
+    visual.simulate_click(toggle_bounds.center(), gpui::Modifiers::default());
+    let deadline = crate::test_wait::hang_deadline();
+    while editor.read_with(&visual, |view, _| view.settings.playback.saving) {
+        assert!(std::time::Instant::now() < deadline);
+        visual.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    visual.run_until_parked();
+
+    let saved = hex_preferences::load_playback_preferences(&prefs_path).unwrap();
+    assert!(!saved.automation_record_with_record);
+    assert!(!saved.note_chase);
+    assert!(!saved.live_mode);
+    assert!(editor.read_with(&visual, |view, _| {
+        !view.automation_record_with_record_enabled()
+    }));
+
+    // Reload from disk and verify persisted false survives.
+    editor.update(&mut visual, |view, cx| {
+        view.settings.playback.preferences = PlaybackPreferences::default();
+        view.settings.playback.loading = true;
+        view.start_playback_preferences_load(cx);
+    });
+    while editor.read_with(&visual, |view, _| view.settings.playback.loading) {
+        assert!(std::time::Instant::now() < deadline);
+        visual.run_until_parked();
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert!(editor.read_with(&visual, |view, _| {
+        !view.automation_record_with_record_enabled()
+    }));
+}

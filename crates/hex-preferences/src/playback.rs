@@ -7,7 +7,8 @@ use crate::storage::{
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-/// Application playback choices, including held-MIDI note chase and Live Mode.
+/// Application playback and recording policy choices, including held-MIDI note chase,
+/// Live Mode, and whether enabling normal record also enables automation record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PlaybackPreferences {
@@ -15,6 +16,9 @@ pub struct PlaybackPreferences {
     /// When enabled, playback-interrupting edits prompt for confirmation;
     /// when disabled (non-live mode), interrupting edits proceed immediately.
     pub live_mode: bool,
+    /// When enabled, turning on normal record also turns on automation record
+    /// automatically; when disabled, automation record is only turned on manually.
+    pub automation_record_with_record: bool,
 }
 
 impl Default for PlaybackPreferences {
@@ -22,6 +26,7 @@ impl Default for PlaybackPreferences {
         Self {
             note_chase: true,
             live_mode: true,
+            automation_record_with_record: true,
         }
     }
 }
@@ -81,11 +86,13 @@ mod tests {
         assert_eq!(path, app_support_dir_from(&dir.0).join("playback.json"));
         assert!(PlaybackPreferences::default().note_chase);
         assert!(PlaybackPreferences::default().live_mode);
+        assert!(PlaybackPreferences::default().automation_record_with_record);
         assert_eq!(
             load_playback_preferences(&path).unwrap(),
             PlaybackPreferences {
                 note_chase: true,
                 live_mode: true,
+                automation_record_with_record: true,
             }
         );
         assert!(!app_support_dir_from(&dir.0).exists());
@@ -97,6 +104,7 @@ mod tests {
                 PlaybackPreferences {
                     note_chase: true,
                     live_mode: true,
+                    automation_record_with_record: true,
                 },
             ),
             (
@@ -104,6 +112,7 @@ mod tests {
                 PlaybackPreferences {
                     note_chase: false,
                     live_mode: true,
+                    automation_record_with_record: true,
                 },
             ),
             (
@@ -111,6 +120,16 @@ mod tests {
                 PlaybackPreferences {
                     note_chase: true,
                     live_mode: false,
+                    automation_record_with_record: true,
+                },
+            ),
+            (
+                br#"{"version":1,"preferences":{"automation_record_with_record":false}}"#
+                    .as_slice(),
+                PlaybackPreferences {
+                    note_chase: true,
+                    live_mode: true,
+                    automation_record_with_record: false,
                 },
             ),
         ] {
@@ -129,13 +148,16 @@ mod tests {
         fs::write(&unrelated, b"preserved").unwrap();
         for note_chase in [false, true] {
             for live_mode in [false, true] {
-                let preferences = PlaybackPreferences {
-                    note_chase,
-                    live_mode,
-                };
-                save_playback_preferences(&path, preferences).unwrap();
-                assert_eq!(load_playback_preferences(&path).unwrap(), preferences);
-                assert_eq!(fs::read(&unrelated).unwrap(), b"preserved");
+                for automation_record_with_record in [false, true] {
+                    let preferences = PlaybackPreferences {
+                        note_chase,
+                        live_mode,
+                        automation_record_with_record,
+                    };
+                    save_playback_preferences(&path, preferences).unwrap();
+                    assert_eq!(load_playback_preferences(&path).unwrap(), preferences);
+                    assert_eq!(fs::read(&unrelated).unwrap(), b"preserved");
+                }
             }
         }
     }
@@ -153,6 +175,8 @@ mod tests {
             br#"{"version":1,"preferences":{"note_chase":null}}"#,
             br#"{"version":1,"preferences":{"live_mode":"off"}}"#,
             br#"{"version":1,"preferences":{"live_mode":null}}"#,
+            br#"{"version":1,"preferences":{"automation_record_with_record":"off"}}"#,
+            br#"{"version":1,"preferences":{"automation_record_with_record":null}}"#,
         ] {
             fs::write(&path, bytes).unwrap();
             assert!(matches!(
