@@ -48,6 +48,8 @@ pub mod midi_translation;
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 pub mod native;
 pub mod protocol;
+#[cfg(test)]
+pub(crate) mod test_temp;
 /// Copied bounded exchange; native callback and joining-worker custody belong to audio.
 pub mod transport;
 

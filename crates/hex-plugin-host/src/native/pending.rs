@@ -574,8 +574,7 @@ mod probe_cache_tests {
 
     #[test]
     fn child_custody_probe_cache_keys_on_helper_identity() {
-        let dir = std::env::temp_dir().join(format!("hex-probe-cache-test-{}", std::process::id()));
-        let _ = std::fs::create_dir_all(&dir);
+        let dir = crate::test_temp::TestTempDir::new("hex-probe-cache-test");
         let a = dir.join("helper-a");
         let b = dir.join("helper-b");
         std::fs::write(&a, b"v1").unwrap();
@@ -595,7 +594,5 @@ mod probe_cache_tests {
         let key_a_changed = child_custody_probe_key(&a).unwrap();
         assert_ne!(key_a, key_a_changed);
         assert!(!is_child_custody_probe_cached(&key_a_changed));
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

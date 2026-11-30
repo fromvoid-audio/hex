@@ -27,9 +27,7 @@ fn editor_transport_tokens_leave_the_independent_cancellation_direction_intact()
 #[cfg(feature = "allocation-probe")]
 #[test]
 fn revalidation_paths_allocate_one_buffer_and_depth_refusal_has_no_heap_diagnostic() {
-    let root =
-        std::env::temp_dir().join(format!("hex-plugin-host-unit-reval-{}", std::process::id()));
-    let _ = fs::remove_dir_all(&root);
+    let root = crate::test_temp::TestTempDir::new("hex-plugin-host-unit-reval");
     fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
     fs::write(root.join("Contents/MacOS/fixture"), b"original").unwrap();
     let relative = "Contents/MacOS/fixture";
@@ -60,7 +58,6 @@ fn revalidation_paths_allocate_one_buffer_and_depth_refusal_has_no_heap_diagnost
     ));
     assert_eq!((measured.count_total, measured.count_current), (0, 0));
     assert_eq!((measured.bytes_total, measured.bytes_current), (0, 0));
-    let _ = fs::remove_dir_all(&root);
 }
 
 #[cfg(feature = "allocation-probe")]
@@ -159,15 +156,8 @@ fn sticky_lost_custody_preserves_original_io_error_without_heap_diagnostic_copie
 #[test]
 fn source_unchanged_fast_avoids_rehash_when_intact_and_refuses_tampering() {
     use std::io::Write;
-    let unique = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let root = std::env::temp_dir().join(format!(
-        "hex-plugin-host-fast-reval-{}-{unique}.vst3",
-        std::process::id()
-    ));
-    let _ = std::fs::remove_dir_all(&root);
+    let root =
+        crate::test_temp::TestTempDir::new_with_suffix("hex-plugin-host-fast-reval", ".vst3");
     std::fs::create_dir_all(root.join("Contents/MacOS")).unwrap();
     let info_path = root.join("Contents/Info.plist");
     let exec_path = root.join("Contents/MacOS/fixture");
@@ -221,8 +211,6 @@ fn source_unchanged_fast_avoids_rehash_when_intact_and_refuses_tampering() {
         source2.unchanged_fast(),
         Err(Error::Validation(_))
     ));
-
-    let _ = std::fs::remove_dir_all(&root);
 }
 
 #[test]
