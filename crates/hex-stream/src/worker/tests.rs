@@ -9,8 +9,8 @@ use std::{
     fs::{self, OpenOptions},
     io::Write,
     path::PathBuf,
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
-    time::{Instant, SystemTime, UNIX_EPOCH},
+    sync::atomic::AtomicBool,
+    time::Instant,
 };
 
 pub(crate) struct Fixture(pub(crate) PathBuf);
@@ -31,16 +31,7 @@ impl Fixture {
     fn pcm_frames(frames: u16, bits: u16) -> Self {
         assert!(matches!(bits, 16 | 32));
         let block_align = bits / 8 * 2;
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos();
-        static SEQUENCE: AtomicU64 = AtomicU64::new(0);
-        let sequence = SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "hex-stream-cancel-{}-{stamp}-{sequence}.wav",
-            std::process::id()
-        ));
+        let path = crate::test_temp::unique_path("hex-stream-cancel", ".wav");
         let data_bytes = u32::from(frames) * u32::from(block_align);
         let mut wav = Vec::with_capacity(44 + data_bytes as usize);
         wav.extend_from_slice(b"RIFF");

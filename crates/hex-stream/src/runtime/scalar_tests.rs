@@ -5,9 +5,8 @@ use hex_storage::automation_draft::{
     AppliedEvent, CaptureClock, CompletedAutomationTake, DraftClock, DraftProvenance,
     DraftReadLimits, DraftTarget, DraftTerminal, DraftWriter,
 };
-use std::{fs, path::PathBuf, sync::atomic::AtomicU64};
+use std::{fs, path::PathBuf};
 
-static NEXT: AtomicU64 = AtomicU64::new(0);
 struct DraftFile(PathBuf);
 impl Drop for DraftFile {
     fn drop(&mut self) {
@@ -18,11 +17,7 @@ fn definition(looped: bool, count: u64) -> (DraftFile, ScalarSourceDefinition) {
     definition_spaced(looped, count, 1)
 }
 fn definition_spaced(looped: bool, count: u64, stride: u64) -> (DraftFile, ScalarSourceDefinition) {
-    let path = std::env::temp_dir().join(format!(
-        "hex-scalar-stream-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    ));
+    let path = crate::test_temp::unique_path("hex-scalar-stream", "");
     let mut editor = Editor::new(Project::new(48000).unwrap(), 4).unwrap();
     let Created::Track(track) = editor
         .execute(Command::AddTrack {

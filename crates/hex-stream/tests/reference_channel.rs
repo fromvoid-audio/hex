@@ -1,3 +1,5 @@
+mod common;
+
 use hex_engine::{Audio, StreamSourceKey, StreamedSourceMetadata};
 use hex_media::{
     ResampleKernel, ResampleLimits, ResamplePlan, ResampleVersion, VerifiedWavReader,
@@ -9,18 +11,13 @@ use std::{
     fs::{self, OpenOptions},
     io::{Seek, SeekFrom, Write},
     path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::Ordering,
 };
 
-static SERIAL: AtomicU64 = AtomicU64::new(0);
 struct Wav(PathBuf);
 impl Wav {
     fn create(frames: u32, sparse: bool) -> (Self, Vec<[f32; 2]>) {
-        let path = std::env::temp_dir().join(format!(
-            "hex-reference-{}-{}.wav",
-            std::process::id(),
-            SERIAL.fetch_add(1, Ordering::Relaxed)
-        ));
+        let path = common::unique_path("hex-reference", ".wav");
         let mut file = OpenOptions::new()
             .create_new(true)
             .write(true)

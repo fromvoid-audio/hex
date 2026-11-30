@@ -1,3 +1,5 @@
+mod common;
+
 use hex_engine::{
     Audio, Clip, MediaPages, Project as EngineProject, Renderer, StreamSourceKey,
     StreamedSourceMetadata, Track,
@@ -12,30 +14,15 @@ use std::{
     fs::{self, OpenOptions},
     io::{Seek, SeekFrom, Write},
     path::PathBuf,
-    sync::atomic::{AtomicU64, Ordering},
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
-
-static FIXTURE_ID: AtomicU64 = AtomicU64::new(0);
-
-fn next_fixture_id() -> u64 {
-    FIXTURE_ID.fetch_add(1, Ordering::Relaxed)
-}
 
 struct TestWav(PathBuf);
 
 impl TestWav {
     fn stereo_pcm16(sample_rate: u32, frames: usize) -> (Self, Vec<[f32; 2]>) {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "hex-stream-{}-{stamp}-{}.wav",
-            std::process::id(),
-            next_fixture_id()
-        ));
+        let path = common::unique_path("hex-stream", ".wav");
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -74,15 +61,7 @@ impl TestWav {
     }
 
     fn stereo_float_with_nan(frames: usize) -> Self {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "hex-stream-float-{}-{stamp}-{}.wav",
-            std::process::id(),
-            next_fixture_id()
-        ));
+        let path = common::unique_path("hex-stream-float", ".wav");
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -1736,15 +1715,7 @@ fn pitched_worker_pages_match_resident_for_raw_and_converted_sources() {
 fn transformed_worker_keeps_twenty_million_frame_source_bounded() {
     use hex_warp::{Input, MapSegment, Mode, Request, Resampler, TimeMap, render_with_resampler};
     const FRAMES: u64 = 20_000_000;
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let path = std::env::temp_dir().join(format!(
-        "hex-stream-long-pitch-{}-{stamp}-{}.wav",
-        std::process::id(),
-        next_fixture_id()
-    ));
+    let path = common::unique_path("hex-stream-long-pitch", ".wav");
     let wav = TestWav(path);
     let mut file = OpenOptions::new()
         .write(true)

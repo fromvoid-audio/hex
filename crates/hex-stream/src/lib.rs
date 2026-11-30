@@ -16,6 +16,8 @@
 mod footprint;
 mod granular;
 mod granular_bank;
+#[cfg(test)]
+pub(crate) mod test_temp;
 pub use granular_bank::{
     GranularBankAllowance, GranularBankData, GranularBankError, GranularBankRefusal,
     GranularWorkerBank,

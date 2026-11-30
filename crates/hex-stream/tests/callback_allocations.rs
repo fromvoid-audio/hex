@@ -1,5 +1,6 @@
 //! Headless allocation probe for the split streamed-media callback endpoint.
 #![cfg(feature = "allocation-probe")]
+mod common;
 
 use allocation_counter::{AllocationInfo, measure};
 use hex_engine::{
@@ -16,29 +17,18 @@ use std::{
     io::Write,
     path::PathBuf,
     sync::Arc,
-    sync::atomic::{AtomicU64, Ordering},
     thread,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::Duration,
 };
 
 const RATE: u32 = 48_000;
 const SOURCE_FRAMES: usize = STREAM_PAGE_FRAMES * 2;
 
-static FIXTURE_SEQUENCE: AtomicU64 = AtomicU64::new(0);
-
 struct FixtureWav(PathBuf);
 
 impl FixtureWav {
     fn create() -> Self {
-        let stamp = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos();
-        let sequence = FIXTURE_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!(
-            "hex-stream-allocation-{}-{stamp}-{sequence}.wav",
-            std::process::id()
-        ));
+        let path = common::unique_path("hex-stream-allocation", ".wav");
         let data_bytes = SOURCE_FRAMES * 4;
         let riff_size = 36 + data_bytes;
         let mut file = OpenOptions::new()
