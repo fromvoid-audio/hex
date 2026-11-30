@@ -1,5 +1,6 @@
 //! Real flexible-EQ output gain publication and callback allocation boundary.
 #![cfg(feature = "allocation-probe")]
+mod common;
 #[path = "allocation_probes/callback_allocations/probe.rs"]
 mod probe;
 use hex_audio::prepared;
@@ -82,11 +83,10 @@ fn flexible_eq_output_gain_publication_reading_history_and_storage_allocate_noth
     assert!(e.undo());
     assert!(e.redo());
     assert_eq!(e.project().snapshot(), authored);
-    let path = std::env::temp_dir().join(format!("hex-eq-output-{}.hex", std::process::id()));
-    hex_storage::save_new(&path, e.project())?;
-    let loaded = hex_storage::load(&path);
-    std::fs::remove_file(path)?;
-    let loaded = loaded?;
+    let temp_file = common::TestTempFile::new("hex-eq-output", "hex");
+    hex_storage::save_new(temp_file.path(), e.project())?;
+    let loaded = hex_storage::load(temp_file.path())?;
+    drop(temp_file);
     assert_eq!(&loaded, e.project());
     let revision = control
         .publish(Playback::try_from_prepared_with_session(prepare(&loaded)?)?)

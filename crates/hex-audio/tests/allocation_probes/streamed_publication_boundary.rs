@@ -15,20 +15,13 @@ use hex_stream::{SourceDefinition, StreamConfig, StreamReadinessReservation, Str
 use std::{
     collections::BTreeMap,
     fs,
-    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering::Acquire},
     },
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
-struct Wav(PathBuf);
-impl Drop for Wav {
-    fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
-    }
-}
 fn render(backend: &mut worker_fixture::HeadlessBackend) -> [[f32; 2]; 8] {
     let mut output = [[0.0; 2]; 8];
     let mut result = Ok(());
@@ -56,16 +49,7 @@ fn compensated_stream_publication_preserves_receipts_pcm_cancellation_and_custod
 }
 
 fn ordinary_stream_publication(compensated: bool) {
-    static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let seq = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let file = Wav(std::env::temp_dir().join(format!(
-        "hex-audio-boundary-{}-{stamp}-{seq}.wav",
-        std::process::id()
-    )));
+    let file = crate::common::TestTempFile::new("hex-audio-boundary", "wav");
     let mut wav = Vec::new();
     wav.extend_from_slice(b"RIFF");
     wav.extend_from_slice(&68_u32.to_le_bytes());
@@ -82,17 +66,17 @@ fn ordinary_stream_publication(compensated: bool) {
     for _ in 0..16 {
         wav.extend_from_slice(&8192_i16.to_le_bytes());
     }
-    fs::write(&file.0, wav).unwrap();
+    fs::write(file.path(), wav).unwrap();
     let limits =
         VerifiedWavReaderLimits::new(WavReaderLimits::new(1024 * 1024, 8, 32, 32768), 1024 * 1024);
-    let fingerprint = *VerifiedWavReader::open(&file.0, limits)
+    let fingerprint = *VerifiedWavReader::open(file.path(), limits)
         .unwrap()
         .fingerprint();
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let Created::Imported { asset, track, .. } = editor
         .execute(Command::ImportAudioTrack {
             name: "source".into(),
-            path: file.0.clone(),
+            path: file.path().to_path_buf(),
             sample_rate: 48_000,
             frames: 8,
         })
@@ -189,7 +173,7 @@ fn ordinary_stream_publication(compensated: bool) {
     let mut stream = StreamRuntime::new(
         StreamConfig::with_pool_pages(4),
         vec![SourceDefinition::new(
-            file.0.clone(),
+            file.path().to_path_buf(),
             source.clone(),
             limits,
         )],

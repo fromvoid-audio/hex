@@ -34,11 +34,10 @@ fn modulated_filter_callback_is_allocation_free_and_reopens() -> Result<(), Box<
     })?;
     assert!(editor.undo());
     assert!(editor.redo());
-    let path = std::env::temp_dir().join(format!("hex-filter-{}.hex", std::process::id()));
-    hex_storage::save_new(&path, editor.project())?;
-    let reopened = hex_storage::load(&path);
-    std::fs::remove_file(path)?;
-    let reopened = reopened?;
+    let temp_file = crate::common::TestTempFile::new("hex-filter", "hex");
+    hex_storage::save_new(temp_file.path(), editor.project())?;
+    let reopened = hex_storage::load(temp_file.path())?;
+    drop(temp_file);
     assert_eq!(&reopened, editor.project());
     let imported: Vec<_> = (0..BLOCK * 3)
         .map(|index| {

@@ -2,6 +2,9 @@
 //! The allocation counter measures each test thread independently. Keep fixtures
 //! and measured scopes local to each test.
 
+#[path = "../common/mod.rs"]
+mod common;
+
 mod audio_event_placement_allocations;
 mod compiled_sparse_fade;
 

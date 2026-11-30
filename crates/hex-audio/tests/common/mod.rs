@@ -1,0 +1,101 @@
+//! Monotonic RAII temporary path helpers for `hex-audio` integration tests.
+//!
+//! Keys every path by `(pid, process_start_nanos, monotonic_sequence)` and
+//! cleans up on drop (restoring Unix `0o700` directory permissions when needed)
+//! so parallel runs and panicked tests never collide or leak temporary files.
+
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    sync::{
+        OnceLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
+static PROCESS_START_NANOS: OnceLock<u128> = OnceLock::new();
+
+fn process_start_nanos() -> u128 {
+    *PROCESS_START_NANOS.get_or_init(|| {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |duration| duration.as_nanos())
+    })
+}
+
+#[allow(dead_code)]
+pub fn unique_path(prefix: &str) -> PathBuf {
+    let seq = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+    env::temp_dir().join(format!(
+        "{prefix}-{}-{}-{seq}",
+        std::process::id(),
+        process_start_nanos()
+    ))
+}
+
+#[allow(dead_code)]
+pub fn unique_file_path(prefix: &str, ext: &str) -> PathBuf {
+    let seq = NEXT_TEMP_ID.fetch_add(1, Ordering::Relaxed);
+    env::temp_dir().join(format!(
+        "{prefix}-{}-{}-{seq}.{ext}",
+        std::process::id(),
+        process_start_nanos()
+    ))
+}
+
+#[allow(dead_code)]
+pub struct TestTempDir(PathBuf);
+
+#[allow(dead_code)]
+impl TestTempDir {
+    pub fn new(prefix: &str) -> Self {
+        let path = unique_path(prefix);
+        fs::create_dir_all(&path).expect("create isolated test temp dir");
+        Self(path)
+    }
+
+    pub fn uncreated(prefix: &str) -> Self {
+        Self(unique_path(prefix))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub fn join(&self, relative: impl AsRef<Path>) -> PathBuf {
+        self.0.join(relative)
+    }
+}
+
+impl Drop for TestTempDir {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o700));
+        }
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+#[allow(dead_code)]
+pub struct TestTempFile(PathBuf);
+
+#[allow(dead_code)]
+impl TestTempFile {
+    pub fn new(prefix: &str, ext: &str) -> Self {
+        Self(unique_file_path(prefix, ext))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for TestTempFile {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}

@@ -1,6 +1,7 @@
 //! Isolated real callback and limiter stage-clock allocation regression.
 #![cfg(feature = "allocation-probe")]
 
+mod common;
 #[path = "allocation_probes/callback_allocations/probe.rs"]
 mod probe;
 #[path = "allocation_probes/callback_allocations/stage_clocks.rs"]
