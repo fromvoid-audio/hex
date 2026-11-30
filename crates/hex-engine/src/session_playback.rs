@@ -507,6 +507,9 @@ pub struct SessionPlayback {
     // Keep the fixed large span payload out of by-value constructor temporaries.
     // Its stable Box is allocated on control and retired with this runtime.
     spans: Box<MidiSpanBuffer>,
+    // Preallocated on control to keep live callback handoff planning/commit off
+    // CoreAudio's 512 KB IOThread stack without allocating during publication.
+    handoff_scratch: Option<Box<handoff::HandoffScratch>>,
     analytic_import: analytic_import::ImportPlan,
     performance_frame: u64,
     arrangement_frame: u64,
