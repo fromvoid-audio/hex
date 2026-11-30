@@ -279,15 +279,23 @@ impl SvfFrame {
         self.cascade
     }
 
-    /// Shift the prewarped cutoff by `octaves`, clamped to `[20 Hz, 0.45 * rate]`.
+    /// Precomputed TPT SVF normalization reciprocal `1 / (1 + g * (g + k))`.
+    #[inline(always)]
+    pub fn norm(self) -> f64 {
+        1.0 / (1.0 + self.g * (self.g + self.k))
+    }
+
+    /// Shift the prewarped cutoff by `octaves` using a caller-precomputed
+    /// `base_angle = self.g().atan()`, clamped to `[20 Hz, 0.45 * rate]`.
     /// Returns `self` unchanged if `rate == 0` or `octaves` is non-finite.
-    pub fn with_cutoff_offset(self, octaves: f64, rate: u32) -> Self {
+    #[inline(always)]
+    pub fn with_cutoff_offset_from_angle(self, base_angle: f64, octaves: f64, rate: u32) -> Self {
         if rate == 0 || !octaves.is_finite() {
             return self;
         }
         let maximum = PI * 0.45;
         let minimum = (PI * 20.0 / f64::from(rate)).min(maximum);
-        let shifted = self.g.atan() * octaves.exp2();
+        let shifted = base_angle * octaves.exp2();
         let angle = if shifted.is_finite() {
             shifted.clamp(minimum, maximum)
         } else {
@@ -297,6 +305,16 @@ impl SvfFrame {
             g: angle.tan(),
             ..self
         }
+    }
+
+    /// Shift the prewarped cutoff by `octaves`, clamped to `[20 Hz, 0.45 * rate]`.
+    /// Returns `self` unchanged if `rate == 0` or `octaves` is non-finite.
+    #[inline]
+    pub fn with_cutoff_offset(self, octaves: f64, rate: u32) -> Self {
+        if rate == 0 || !octaves.is_finite() {
+            return self;
+        }
+        self.with_cutoff_offset_from_angle(self.g.atan(), octaves, rate)
     }
 
     /// Linearly interpolate between `self` and `to` at `t` in `[0, 1]`.
@@ -376,9 +394,14 @@ impl SvfFilter {
 
     #[inline]
     pub fn process(&mut self, input: f64, frame: SvfFrame) -> f64 {
+        self.process_precomputed(input, frame, frame.norm())
+    }
+
+    /// Process one sample with a caller-precomputed `a = frame.norm()`.
+    #[inline(always)]
+    pub fn process_precomputed(&mut self, input: f64, frame: SvfFrame, a: f64) -> f64 {
         let mut x = input;
         let mut first = 0.0;
-        let a = 1.0 / (1.0 + frame.g * (frame.g + frame.k));
         for (index, state) in self.states.iter_mut().enumerate() {
             let v1 = a * (state[0] + frame.g * (x - state[1]));
             let v2 = state[1] + frame.g * v1;
@@ -483,5 +506,29 @@ mod tests {
         mutable.set_wet(0.5).unwrap();
         assert_eq!(mutable.wet(), 0.5);
         assert_eq!(mutable.with_dry().wet(), 0.0);
+    }
+
+    #[test]
+    fn precomputed_norm_and_angle_match_scalar_bit_for_bit() {
+        let frame = SvfFrame::new(1_250.0, 48_000, SvfMode::Morph, 0.65, 0.35, 1.0, 1.0).unwrap();
+        let base_angle = frame.g().atan();
+        let a = frame.norm();
+        let mut scalar = SvfFilter::new();
+        let mut fast = SvfFilter::new();
+        for i in 0..128 {
+            let x = (i as f64 * 0.19).sin() * 0.5;
+            assert_eq!(
+                scalar.process(x, frame).to_bits(),
+                fast.process_precomputed(x, frame, a).to_bits()
+            );
+            let oct = (i as f64 * 0.07).cos() * 2.5;
+            assert_eq!(
+                frame.with_cutoff_offset(oct, 48_000).g().to_bits(),
+                frame
+                    .with_cutoff_offset_from_angle(base_angle, oct, 48_000)
+                    .g()
+                    .to_bits()
+            );
+        }
     }
 }

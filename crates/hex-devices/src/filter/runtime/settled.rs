@@ -1,0 +1,813 @@
+//! Settled constant-tempo block kernels for Filter (`runtime.rs`).
+//!
+//! Preserves bit-for-bit parity with `FilterRuntime::process_frame_with_cache`
+//! while hoisting precomputed SVF/Notch+LP/Vowel norms, `frame.g().atan()`,
+//! constant-tempo LFO phase advance, drive-identity dispatch, and register-local
+//! filter and envelope state out of the inner sample loop.
+use super::*;
+
+#[inline(always)]
+fn clamp_f32(v: f64) -> f32 {
+    v.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32
+}
+
+#[inline(always)]
+fn detector_peak_f64(l: f64, r: f64, env_key_routing: u32) -> f64 {
+    let raw = match env_key_routing {
+        0 => l.abs().max(r.abs()),
+        1 => l.abs(),
+        2 => r.abs(),
+        3 => (0.5 * (l + r)).abs(),
+        4 => (0.5 * (l - r)).abs(),
+        _ => l.abs().max(r.abs()),
+    };
+    raw.min(1.0)
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn step_envelope(
+    l: f64,
+    r: f64,
+    env_key_routing: u32,
+    env_level: &mut f64,
+    env_hold_remaining: &mut u32,
+    env_hold_frames: u32,
+    env_attack_coeff: f64,
+    env_release_coeff: f64,
+) {
+    let peak = detector_peak_f64(l, r, env_key_routing);
+    if peak > *env_level {
+        *env_level = flush_quiet(*env_level + (peak - *env_level) * env_attack_coeff);
+        *env_hold_remaining = env_hold_frames;
+    } else if *env_hold_remaining > 0 {
+        *env_hold_remaining -= 1;
+    } else {
+        *env_level = flush_quiet(*env_level + (peak - *env_level) * env_release_coeff);
+    }
+}
+
+impl FilterRuntime {
+    pub(super) fn constant_lfo_step_for_block(
+        &self,
+        clock: Option<&dyn NativeInstrumentClock>,
+        len: usize,
+    ) -> Option<f64> {
+        if !self.base.lfo_sync {
+            return Some(self.phase_step);
+        }
+        let bpm = if let Some(clock) = clock {
+            let u = clock.constant_tempo_micro_bpm(0, len)?;
+            let b = f64::from(u) / 1_000_000.0;
+            if b.is_finite() && (20.0..=999.0).contains(&b) {
+                b
+            } else {
+                DEFAULT_BPM
+            }
+        } else {
+            DEFAULT_BPM
+        };
+        Some((bpm / 60.0) / self.base.lfo_sync_beats.max(1e-6) / f64::from(self.base.rate))
+    }
+
+    pub(super) fn advance_lfo_phases_n(&mut self, step_l: f64, count: usize) {
+        if step_l == 0.0 {
+            if !self.base.lfo_spin_mode {
+                self.phase_r = if self.phase_offset == 0.0 {
+                    self.phase_l
+                } else {
+                    wrap_unit_nonneg(self.phase_l + self.phase_offset)
+                };
+            }
+            return;
+        }
+        if !self.base.lfo_spin_mode && self.phase_offset == 0.0 && step_l < 1.0 {
+            let mut p = self.phase_l;
+            for _ in 0..count {
+                let next = p + step_l;
+                if next >= 1.0 {
+                    self.sh_value[0] = next_xorshift64(&mut self.sh_rng[0]);
+                    self.sh_value[1] = next_xorshift64(&mut self.sh_rng[1]);
+                    p = wrap_unit_nonneg(next);
+                } else {
+                    p = next;
+                }
+            }
+            self.phase_l = p;
+            self.phase_r = p;
+            return;
+        }
+        for _ in 0..count {
+            self.advance_lfo_phases(step_l);
+        }
+    }
+
+    #[inline(always)]
+    fn run_unmodulated_svf<const IDENTITY_DRIVE: bool, const BYPASSED: bool>(
+        &mut self,
+        frames: &mut [StereoFrame],
+        full_wet: SvfFrame,
+        svf_a: f64,
+        mix_norm: f64,
+        dry_mix: f64,
+    ) {
+        let env_key_routing = self.base.env_key_routing;
+        let env_hold_frames = self.env_hold_frames;
+        let env_attack_coeff = self.env_attack_coeff;
+        let env_release_coeff = self.env_release_coeff;
+        let circuit = self.base.circuit;
+        let drive_lin = self.drive_lin;
+        let mut env_level = self.env_level;
+        let mut env_hold_remaining = self.env_hold_remaining;
+        let mut lane0 = self.lane[0];
+        let mut lane1 = self.lane[1];
+
+        for frame in frames.iter_mut() {
+            let dry0 = f64::from(frame[0]);
+            let dry1 = f64::from(frame[1]);
+            step_envelope(
+                dry0,
+                dry1,
+                env_key_routing,
+                &mut env_level,
+                &mut env_hold_remaining,
+                env_hold_frames,
+                env_attack_coeff,
+                env_release_coeff,
+            );
+            let (driven0, driven1) = if IDENTITY_DRIVE {
+                (dry0, dry1)
+            } else {
+                (
+                    apply_circuit_drive(dry0, circuit, drive_lin),
+                    apply_circuit_drive(dry1, circuit, drive_lin),
+                )
+            };
+            let w0 = lane0.process_precomputed(driven0, full_wet, svf_a);
+            let w1 = lane1.process_precomputed(driven1, full_wet, svf_a);
+            if !BYPASSED {
+                *frame = [
+                    clamp_f32(dry0 * dry_mix + w0 * mix_norm),
+                    clamp_f32(dry1 * dry_mix + w1 * mix_norm),
+                ];
+            }
+        }
+
+        self.env_level = env_level;
+        self.env_hold_remaining = env_hold_remaining;
+        self.lane = [lane0, lane1];
+        self.comb_write = (self.comb_write + frames.len()) & MAX_COMB_MASK;
+    }
+
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    fn run_unmodulated_notch_lp<const IDENTITY_DRIVE: bool, const BYPASSED: bool>(
+        &mut self,
+        frames: &mut [StereoFrame],
+        full_wet: SvfFrame,
+        svf_a: f64,
+        lp_g: f64,
+        lp_k: f64,
+        lp_norm: f64,
+        mix_norm: f64,
+        dry_mix: f64,
+    ) {
+        let env_key_routing = self.base.env_key_routing;
+        let env_hold_frames = self.env_hold_frames;
+        let env_attack_coeff = self.env_attack_coeff;
+        let env_release_coeff = self.env_release_coeff;
+        let circuit = self.base.circuit;
+        let drive_lin = self.drive_lin;
+        let mut env_level = self.env_level;
+        let mut env_hold_remaining = self.env_hold_remaining;
+        let mut lane0 = self.lane[0];
+        let mut lane1 = self.lane[1];
+        let mut sec0 = self.secondary_lp[0];
+        let mut sec1 = self.secondary_lp[1];
+
+        for frame in frames.iter_mut() {
+            let dry0 = f64::from(frame[0]);
+            let dry1 = f64::from(frame[1]);
+            step_envelope(
+                dry0,
+                dry1,
+                env_key_routing,
+                &mut env_level,
+                &mut env_hold_remaining,
+                env_hold_frames,
+                env_attack_coeff,
+                env_release_coeff,
+            );
+            let (driven0, driven1) = if IDENTITY_DRIVE {
+                (dry0, dry1)
+            } else {
+                (
+                    apply_circuit_drive(dry0, circuit, drive_lin),
+                    apply_circuit_drive(dry1, circuit, drive_lin),
+                )
+            };
+            let notched0 = lane0.process_precomputed(driven0, full_wet, svf_a);
+            let notched1 = lane1.process_precomputed(driven1, full_wet, svf_a);
+            let lp0 = sec0
+                .process_outputs_precomputed(notched0, lp_g, lp_k, lp_norm)
+                .low;
+            let lp1 = sec1
+                .process_outputs_precomputed(notched1, lp_g, lp_k, lp_norm)
+                .low;
+            if !BYPASSED {
+                *frame = [
+                    clamp_f32(dry0 * dry_mix + lp0 * mix_norm),
+                    clamp_f32(dry1 * dry_mix + lp1 * mix_norm),
+                ];
+            }
+        }
+
+        self.env_level = env_level;
+        self.env_hold_remaining = env_hold_remaining;
+        self.lane = [lane0, lane1];
+        self.secondary_lp = [sec0, sec1];
+        self.comb_write = (self.comb_write + frames.len()) & MAX_COMB_MASK;
+    }
+
+    #[inline(always)]
+    fn run_unmodulated_comb<const IDENTITY_DRIVE: bool, const BYPASSED: bool>(
+        &mut self,
+        frames: &mut [StereoFrame],
+        cache: &StaticModeCache,
+        mix_norm: f64,
+        dry_mix: f64,
+    ) {
+        let env_key_routing = self.base.env_key_routing;
+        let env_hold_frames = self.env_hold_frames;
+        let env_attack_coeff = self.env_attack_coeff;
+        let env_release_coeff = self.env_release_coeff;
+        let circuit = self.base.circuit;
+        let drive_lin = self.drive_lin;
+        let mut env_level = self.env_level;
+        let mut env_hold_remaining = self.env_hold_remaining;
+        let fb_pol = cache.comb_polarity * cache.comb_feedback;
+        let d = cache.comb_static_delay as usize;
+        let frac = cache.comb_static_delay - d as f64;
+        let one_minus_frac = 1.0 - frac;
+        let mut w = self.comb_write;
+        let [buf0, buf1] = &mut self.comb_buf;
+
+        for frame in frames.iter_mut() {
+            let dry0 = f64::from(frame[0]);
+            let dry1 = f64::from(frame[1]);
+            step_envelope(
+                dry0,
+                dry1,
+                env_key_routing,
+                &mut env_level,
+                &mut env_hold_remaining,
+                env_hold_frames,
+                env_attack_coeff,
+                env_release_coeff,
+            );
+            let (driven0, driven1) = if IDENTITY_DRIVE {
+                (dry0, dry1)
+            } else {
+                (
+                    apply_circuit_drive(dry0, circuit, drive_lin),
+                    apply_circuit_drive(dry1, circuit, drive_lin),
+                )
+            };
+            let idx0 = w.wrapping_sub(d) & MAX_COMB_MASK;
+            let idx1 = idx0.wrapping_sub(1) & MAX_COMB_MASK;
+            let del0 = f64::from(buf0[idx0]) * one_minus_frac + f64::from(buf0[idx1]) * frac;
+            let y0 = flush_quiet(driven0 + fb_pol * del0);
+            buf0[w] = clamp_f32(y0);
+
+            let del1 = f64::from(buf1[idx0]) * one_minus_frac + f64::from(buf1[idx1]) * frac;
+            let y1 = flush_quiet(driven1 + fb_pol * del1);
+            buf1[w] = clamp_f32(y1);
+
+            if !BYPASSED {
+                *frame = [
+                    clamp_f32(dry0 * dry_mix + y0 * mix_norm),
+                    clamp_f32(dry1 * dry_mix + y1 * mix_norm),
+                ];
+            }
+            w = (w + 1) & MAX_COMB_MASK;
+        }
+
+        self.env_level = env_level;
+        self.env_hold_remaining = env_hold_remaining;
+        self.comb_write = w;
+    }
+
+    #[inline(always)]
+    fn run_unmodulated_vowel<const IDENTITY_DRIVE: bool, const BYPASSED: bool>(
+        &mut self,
+        frames: &mut [StereoFrame],
+        vg: [f64; 3],
+        vk: f64,
+        vnorm: [f64; 3],
+        mix_norm: f64,
+        dry_mix: f64,
+    ) {
+        let env_key_routing = self.base.env_key_routing;
+        let env_hold_frames = self.env_hold_frames;
+        let env_attack_coeff = self.env_attack_coeff;
+        let env_release_coeff = self.env_release_coeff;
+        let circuit = self.base.circuit;
+        let drive_lin = self.drive_lin;
+        let mut env_level = self.env_level;
+        let mut env_hold_remaining = self.env_hold_remaining;
+        let mut bank0 = self.vowel_banks[0];
+        let mut bank1 = self.vowel_banks[1];
+
+        for frame in frames.iter_mut() {
+            let dry0 = f64::from(frame[0]);
+            let dry1 = f64::from(frame[1]);
+            step_envelope(
+                dry0,
+                dry1,
+                env_key_routing,
+                &mut env_level,
+                &mut env_hold_remaining,
+                env_hold_frames,
+                env_attack_coeff,
+                env_release_coeff,
+            );
+            let (driven0, driven1) = if IDENTITY_DRIVE {
+                (dry0, dry1)
+            } else {
+                (
+                    apply_circuit_drive(dry0, circuit, drive_lin),
+                    apply_circuit_drive(dry1, circuit, drive_lin),
+                )
+            };
+            let s0 = bank0[0]
+                .process_outputs_precomputed(driven0, vg[0], vk, vnorm[0])
+                .band
+                + bank0[1]
+                    .process_outputs_precomputed(driven0, vg[1], vk, vnorm[1])
+                    .band
+                    * 0.75
+                + bank0[2]
+                    .process_outputs_precomputed(driven0, vg[2], vk, vnorm[2])
+                    .band
+                    * 0.5;
+            let s1 = bank1[0]
+                .process_outputs_precomputed(driven1, vg[0], vk, vnorm[0])
+                .band
+                + bank1[1]
+                    .process_outputs_precomputed(driven1, vg[1], vk, vnorm[1])
+                    .band
+                    * 0.75
+                + bank1[2]
+                    .process_outputs_precomputed(driven1, vg[2], vk, vnorm[2])
+                    .band
+                    * 0.5;
+            if !BYPASSED {
+                *frame = [
+                    clamp_f32(dry0 * dry_mix + s0 * mix_norm),
+                    clamp_f32(dry1 * dry_mix + s1 * mix_norm),
+                ];
+            }
+        }
+
+        self.env_level = env_level;
+        self.env_hold_remaining = env_hold_remaining;
+        self.vowel_banks = [bank0, bank1];
+        self.comb_write = (self.comb_write + frames.len()) & MAX_COMB_MASK;
+    }
+
+    pub(super) fn process_settled_unmodulated_block(
+        &mut self,
+        frames: &mut [StereoFrame],
+        cache: &StaticModeCache,
+        step_l: f64,
+        bypassed: bool,
+    ) {
+        self.silent_frames = 0;
+        self.modulation[0].reset(0.0);
+        self.modulation[1].reset(0.0);
+        self.advance_lfo_phases_n(step_l, frames.len());
+
+        let mix_norm = self.frame.wet();
+        let dry_mix = 1.0 - mix_norm;
+        let identity_drive = self.base.circuit == 0 && (self.drive_lin - 1.0).abs() < 1e-6;
+
+        match ModeKind::from_mode(self.base.mode) {
+            ModeKind::Svf => {
+                let full_wet = self.frame.with_full_wet();
+                let svf_a = full_wet.norm();
+                match (identity_drive, bypassed) {
+                    (true, false) => {
+                        self.run_unmodulated_svf::<true, false>(
+                            frames, full_wet, svf_a, mix_norm, dry_mix,
+                        );
+                    }
+                    (false, false) => {
+                        self.run_unmodulated_svf::<false, false>(
+                            frames, full_wet, svf_a, mix_norm, dry_mix,
+                        );
+                    }
+                    (true, true) => {
+                        self.run_unmodulated_svf::<true, true>(
+                            frames, full_wet, svf_a, mix_norm, dry_mix,
+                        );
+                    }
+                    (false, true) => {
+                        self.run_unmodulated_svf::<false, true>(
+                            frames, full_wet, svf_a, mix_norm, dry_mix,
+                        );
+                    }
+                }
+            }
+            ModeKind::NotchLp => {
+                let full_wet = self.frame.with_full_wet();
+                let svf_a = full_wet.norm();
+                let lp_g = cache.lp_g;
+                let lp_k = cache.lp_k;
+                let lp_norm = 1.0 / (1.0 + lp_g * (lp_g + lp_k));
+                match (identity_drive, bypassed) {
+                    (true, false) => self.run_unmodulated_notch_lp::<true, false>(
+                        frames, full_wet, svf_a, lp_g, lp_k, lp_norm, mix_norm, dry_mix,
+                    ),
+                    (false, false) => self.run_unmodulated_notch_lp::<false, false>(
+                        frames, full_wet, svf_a, lp_g, lp_k, lp_norm, mix_norm, dry_mix,
+                    ),
+                    (true, true) => self.run_unmodulated_notch_lp::<true, true>(
+                        frames, full_wet, svf_a, lp_g, lp_k, lp_norm, mix_norm, dry_mix,
+                    ),
+                    (false, true) => self.run_unmodulated_notch_lp::<false, true>(
+                        frames, full_wet, svf_a, lp_g, lp_k, lp_norm, mix_norm, dry_mix,
+                    ),
+                }
+            }
+            ModeKind::Comb => match (identity_drive, bypassed) {
+                (true, false) => {
+                    self.run_unmodulated_comb::<true, false>(frames, cache, mix_norm, dry_mix)
+                }
+                (false, false) => {
+                    self.run_unmodulated_comb::<false, false>(frames, cache, mix_norm, dry_mix)
+                }
+                (true, true) => {
+                    self.run_unmodulated_comb::<true, true>(frames, cache, mix_norm, dry_mix)
+                }
+                (false, true) => {
+                    self.run_unmodulated_comb::<false, true>(frames, cache, mix_norm, dry_mix)
+                }
+            },
+            ModeKind::Vowel => {
+                let vg = cache.vowel_g;
+                let vk = cache.vowel_k;
+                let vnorm = [
+                    1.0 / (1.0 + vg[0] * (vg[0] + vk)),
+                    1.0 / (1.0 + vg[1] * (vg[1] + vk)),
+                    1.0 / (1.0 + vg[2] * (vg[2] + vk)),
+                ];
+                match (identity_drive, bypassed) {
+                    (true, false) => self.run_unmodulated_vowel::<true, false>(
+                        frames, vg, vk, vnorm, mix_norm, dry_mix,
+                    ),
+                    (false, false) => self.run_unmodulated_vowel::<false, false>(
+                        frames, vg, vk, vnorm, mix_norm, dry_mix,
+                    ),
+                    (true, true) => self.run_unmodulated_vowel::<true, true>(
+                        frames, vg, vk, vnorm, mix_norm, dry_mix,
+                    ),
+                    (false, true) => self.run_unmodulated_vowel::<false, true>(
+                        frames, vg, vk, vnorm, mix_norm, dry_mix,
+                    ),
+                }
+            }
+            ModeKind::Resample => {
+                let step = cache.resample_static_step;
+                let env_key_routing = self.base.env_key_routing;
+                let env_hold_frames = self.env_hold_frames;
+                let env_attack_coeff = self.env_attack_coeff;
+                let env_release_coeff = self.env_release_coeff;
+                let circuit = self.base.circuit;
+                let drive_lin = self.drive_lin;
+                let mut env_level = self.env_level;
+                let mut env_hold_remaining = self.env_hold_remaining;
+                let mut phase = self.resample_phase;
+                let mut hold = self.resample_hold;
+                for frame in frames.iter_mut() {
+                    let dry0 = f64::from(frame[0]);
+                    let dry1 = f64::from(frame[1]);
+                    step_envelope(
+                        dry0,
+                        dry1,
+                        env_key_routing,
+                        &mut env_level,
+                        &mut env_hold_remaining,
+                        env_hold_frames,
+                        env_attack_coeff,
+                        env_release_coeff,
+                    );
+                    let (driven0, driven1) = if identity_drive {
+                        (dry0, dry1)
+                    } else {
+                        (
+                            apply_circuit_drive(dry0, circuit, drive_lin),
+                            apply_circuit_drive(dry1, circuit, drive_lin),
+                        )
+                    };
+                    phase[0] += step;
+                    if phase[0] >= 1.0 {
+                        phase[0] = wrap_unit_nonneg(phase[0]);
+                        hold[0] = driven0;
+                    }
+                    phase[1] += step;
+                    if phase[1] >= 1.0 {
+                        phase[1] = wrap_unit_nonneg(phase[1]);
+                        hold[1] = driven1;
+                    }
+                    if !bypassed {
+                        *frame = [
+                            clamp_f32(dry0 * dry_mix + hold[0] * mix_norm),
+                            clamp_f32(dry1 * dry_mix + hold[1] * mix_norm),
+                        ];
+                    }
+                }
+                self.env_level = env_level;
+                self.env_hold_remaining = env_hold_remaining;
+                self.resample_phase = phase;
+                self.resample_hold = hold;
+                self.comb_write = (self.comb_write + frames.len()) & MAX_COMB_MASK;
+            }
+            ModeKind::Bypass => {
+                let env_key_routing = self.base.env_key_routing;
+                let env_hold_frames = self.env_hold_frames;
+                let env_attack_coeff = self.env_attack_coeff;
+                let env_release_coeff = self.env_release_coeff;
+                let mut env_level = self.env_level;
+                let mut env_hold_remaining = self.env_hold_remaining;
+                for frame in frames.iter_mut() {
+                    let dry0 = f64::from(frame[0]);
+                    let dry1 = f64::from(frame[1]);
+                    step_envelope(
+                        dry0,
+                        dry1,
+                        env_key_routing,
+                        &mut env_level,
+                        &mut env_hold_remaining,
+                        env_hold_frames,
+                        env_attack_coeff,
+                        env_release_coeff,
+                    );
+                    if !bypassed {
+                        *frame = [clamp_f32(dry0), clamp_f32(dry1)];
+                    }
+                }
+                self.env_level = env_level;
+                self.env_hold_remaining = env_hold_remaining;
+                self.comb_write = (self.comb_write + frames.len()) & MAX_COMB_MASK;
+            }
+        }
+    }
+
+    pub(super) fn process_settled_env_modulated_block(
+        &mut self,
+        frames: &mut [StereoFrame],
+        cache: &StaticModeCache,
+        step_l: f64,
+        bypassed: bool,
+    ) -> bool {
+        let mode = ModeKind::from_mode(self.base.mode);
+        if !matches!(mode, ModeKind::Svf | ModeKind::NotchLp | ModeKind::Vowel) {
+            return false;
+        }
+        self.silent_frames = 0;
+        self.advance_lfo_phases_n(step_l, frames.len());
+
+        let rate = self.base.rate;
+        let mix_norm = self.frame.wet();
+        let dry_mix = 1.0 - mix_norm;
+        let circuit = self.base.circuit;
+        let drive_lin = self.drive_lin;
+        let identity_drive = circuit == 0 && (drive_lin - 1.0).abs() < 1e-6;
+        let env_key_routing = self.base.env_key_routing;
+        let env_hold_frames = self.env_hold_frames;
+        let env_attack_coeff = self.env_attack_coeff;
+        let env_release_coeff = self.env_release_coeff;
+        let envelope_depth = self.envelope_depth;
+
+        let mut env_level = self.env_level;
+        let mut env_hold_remaining = self.env_hold_remaining;
+        let mut mod0 = self.modulation[0];
+
+        match mode {
+            ModeKind::Svf => {
+                let base_frame = self.frame;
+                let full_wet = base_frame.with_full_wet();
+                let static_a = full_wet.norm();
+                let base_angle = base_frame.g().atan();
+                let mut lane0 = self.lane[0];
+                let mut lane1 = self.lane[1];
+
+                for frame in frames.iter_mut() {
+                    let dry0 = f64::from(frame[0]);
+                    let dry1 = f64::from(frame[1]);
+                    step_envelope(
+                        dry0,
+                        dry1,
+                        env_key_routing,
+                        &mut env_level,
+                        &mut env_hold_remaining,
+                        env_hold_frames,
+                        env_attack_coeff,
+                        env_release_coeff,
+                    );
+                    let envelope = f64::from(env_level as f32) * envelope_depth;
+                    let m = mod0.advance_toward(envelope + 0.0);
+                    let (c, a) = if m.abs() > 1e-6 {
+                        let shifted = base_frame
+                            .with_cutoff_offset_from_angle(base_angle, m, rate)
+                            .with_full_wet();
+                        (shifted, shifted.norm())
+                    } else {
+                        mod0.reset(0.0);
+                        (full_wet, static_a)
+                    };
+                    let (driven0, driven1) = if identity_drive {
+                        (dry0, dry1)
+                    } else {
+                        (
+                            apply_circuit_drive(dry0, circuit, drive_lin),
+                            apply_circuit_drive(dry1, circuit, drive_lin),
+                        )
+                    };
+                    let w0 = lane0.process_precomputed(driven0, c, a);
+                    let w1 = lane1.process_precomputed(driven1, c, a);
+                    if !bypassed {
+                        *frame = [
+                            clamp_f32(dry0 * dry_mix + w0 * mix_norm),
+                            clamp_f32(dry1 * dry_mix + w1 * mix_norm),
+                        ];
+                    }
+                }
+                self.lane = [lane0, lane1];
+            }
+            ModeKind::NotchLp => {
+                let base_frame = self.frame;
+                let full_wet = base_frame.with_full_wet();
+                let static_a = full_wet.norm();
+                let base_angle = base_frame.g().atan();
+                let lp_k = cache.lp_k;
+                let static_lp_g = cache.lp_g;
+                let static_lp_norm = 1.0 / (1.0 + static_lp_g * (static_lp_g + lp_k));
+                let lp_mul = 1.25 + 2.75 * cache.morph_norm;
+                let mut lane0 = self.lane[0];
+                let mut lane1 = self.lane[1];
+                let mut sec0 = self.secondary_lp[0];
+                let mut sec1 = self.secondary_lp[1];
+
+                for frame in frames.iter_mut() {
+                    let dry0 = f64::from(frame[0]);
+                    let dry1 = f64::from(frame[1]);
+                    step_envelope(
+                        dry0,
+                        dry1,
+                        env_key_routing,
+                        &mut env_level,
+                        &mut env_hold_remaining,
+                        env_hold_frames,
+                        env_attack_coeff,
+                        env_release_coeff,
+                    );
+                    let envelope = f64::from(env_level as f32) * envelope_depth;
+                    let m = mod0.advance_toward(envelope + 0.0);
+                    let (c, a) = if m.abs() > 1e-6 {
+                        let shifted = base_frame
+                            .with_cutoff_offset_from_angle(base_angle, m, rate)
+                            .with_full_wet();
+                        (shifted, shifted.norm())
+                    } else {
+                        mod0.reset(0.0);
+                        (full_wet, static_a)
+                    };
+                    let (lp_g, lp_norm) = if m == 0.0 {
+                        (static_lp_g, static_lp_norm)
+                    } else {
+                        let mod_cut = (cache.base_cutoff * (m * std::f64::consts::LN_2).exp())
+                            .clamp(20.0, cache.max_freq);
+                        let lp_cut = (mod_cut * lp_mul).clamp(20.0, cache.max_freq);
+                        let g = (lp_cut * cache.pi_over_sr).tan();
+                        (g, 1.0 / (1.0 + g * (g + lp_k)))
+                    };
+                    let (driven0, driven1) = if identity_drive {
+                        (dry0, dry1)
+                    } else {
+                        (
+                            apply_circuit_drive(dry0, circuit, drive_lin),
+                            apply_circuit_drive(dry1, circuit, drive_lin),
+                        )
+                    };
+                    let notched0 = lane0.process_precomputed(driven0, c, a);
+                    let notched1 = lane1.process_precomputed(driven1, c, a);
+                    let lp0 = sec0
+                        .process_outputs_precomputed(notched0, lp_g, lp_k, lp_norm)
+                        .low;
+                    let lp1 = sec1
+                        .process_outputs_precomputed(notched1, lp_g, lp_k, lp_norm)
+                        .low;
+                    if !bypassed {
+                        *frame = [
+                            clamp_f32(dry0 * dry_mix + lp0 * mix_norm),
+                            clamp_f32(dry1 * dry_mix + lp1 * mix_norm),
+                        ];
+                    }
+                }
+                self.lane = [lane0, lane1];
+                self.secondary_lp = [sec0, sec1];
+            }
+            ModeKind::Vowel => {
+                let vk = cache.vowel_k;
+                let static_vg = cache.vowel_g;
+                let static_vnorm = [
+                    1.0 / (1.0 + static_vg[0] * (static_vg[0] + vk)),
+                    1.0 / (1.0 + static_vg[1] * (static_vg[1] + vk)),
+                    1.0 / (1.0 + static_vg[2] * (static_vg[2] + vk)),
+                ];
+                let mut bank0 = self.vowel_banks[0];
+                let mut bank1 = self.vowel_banks[1];
+
+                for frame in frames.iter_mut() {
+                    let dry0 = f64::from(frame[0]);
+                    let dry1 = f64::from(frame[1]);
+                    step_envelope(
+                        dry0,
+                        dry1,
+                        env_key_routing,
+                        &mut env_level,
+                        &mut env_hold_remaining,
+                        env_hold_frames,
+                        env_attack_coeff,
+                        env_release_coeff,
+                    );
+                    let envelope = f64::from(env_level as f32) * envelope_depth;
+                    let m = mod0.advance_toward(envelope + 0.0);
+                    let (vg, vnorm) = if m == 0.0 {
+                        (static_vg, static_vnorm)
+                    } else {
+                        let mod_cut = (cache.base_cutoff * (m * std::f64::consts::LN_2).exp())
+                            .clamp(20.0, cache.max_freq);
+                        let formants = vowel_formants_hz(cache.morph_norm, mod_cut);
+                        let g0 = (formants[0].clamp(40.0, cache.max_freq) * cache.pi_over_sr).tan();
+                        let g1 = (formants[1].clamp(40.0, cache.max_freq) * cache.pi_over_sr).tan();
+                        let g2 = (formants[2].clamp(40.0, cache.max_freq) * cache.pi_over_sr).tan();
+                        (
+                            [g0, g1, g2],
+                            [
+                                1.0 / (1.0 + g0 * (g0 + vk)),
+                                1.0 / (1.0 + g1 * (g1 + vk)),
+                                1.0 / (1.0 + g2 * (g2 + vk)),
+                            ],
+                        )
+                    };
+                    let (driven0, driven1) = if identity_drive {
+                        (dry0, dry1)
+                    } else {
+                        (
+                            apply_circuit_drive(dry0, circuit, drive_lin),
+                            apply_circuit_drive(dry1, circuit, drive_lin),
+                        )
+                    };
+                    let s0 = bank0[0]
+                        .process_outputs_precomputed(driven0, vg[0], vk, vnorm[0])
+                        .band
+                        + bank0[1]
+                            .process_outputs_precomputed(driven0, vg[1], vk, vnorm[1])
+                            .band
+                            * 0.75
+                        + bank0[2]
+                            .process_outputs_precomputed(driven0, vg[2], vk, vnorm[2])
+                            .band
+                            * 0.5;
+                    let s1 = bank1[0]
+                        .process_outputs_precomputed(driven1, vg[0], vk, vnorm[0])
+                        .band
+                        + bank1[1]
+                            .process_outputs_precomputed(driven1, vg[1], vk, vnorm[1])
+                            .band
+                            * 0.75
+                        + bank1[2]
+                            .process_outputs_precomputed(driven1, vg[2], vk, vnorm[2])
+                            .band
+                            * 0.5;
+                    if !bypassed {
+                        *frame = [
+                            clamp_f32(dry0 * dry_mix + s0 * mix_norm),
+                            clamp_f32(dry1 * dry_mix + s1 * mix_norm),
+                        ];
+                    }
+                }
+                self.vowel_banks = [bank0, bank1];
+            }
+            _ => return false,
+        }
+
+        self.env_level = env_level;
+        self.env_hold_remaining = env_hold_remaining;
+        self.modulation = [mod0, mod0];
+        self.comb_write = (self.comb_write + frames.len()) & MAX_COMB_MASK;
+        true
+    }
+}
