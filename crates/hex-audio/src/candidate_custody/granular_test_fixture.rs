@@ -11,11 +11,7 @@ use hex_stream::{
     GranularBankAllowance, GranularSourceBuffers, GranularSourcePreparation, GranularWorkerBank,
     VerifiedGranularSource,
 };
-use std::{
-    io::Write,
-    path::PathBuf,
-    sync::atomic::{AtomicBool, AtomicU64, Ordering},
-};
+use std::{io::Write, path::PathBuf, sync::atomic::AtomicBool};
 
 pub(crate) struct Wav(PathBuf);
 impl Drop for Wav {
@@ -27,16 +23,10 @@ pub(crate) fn bank(
     mode: WarpMode,
     generation: u64,
 ) -> (Wav, GranularWorkerBank, StreamedSourceMetadata) {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let stamp = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_nanos();
-    let wav = Wav(std::env::temp_dir().join(format!(
-        "hex-granular-root-{}-{stamp}-{}.wav",
-        std::process::id(),
-        NEXT.fetch_add(1, Ordering::Relaxed)
-    )));
+    let wav = Wav(crate::test_temp::unique_file_path(
+        "hex-granular-root",
+        "wav",
+    ));
     let mut bytes = Vec::new();
     bytes.extend_from_slice(b"RIFF");
     bytes.extend_from_slice(&(36u32 + 8192 * 4).to_le_bytes());

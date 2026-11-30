@@ -44,12 +44,7 @@ fn scalar_source_for_target_with_id(
     value: f32,
     source_id: u64,
 ) -> (DraftFile, hex_stream::ScalarSourceDefinition) {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let path = std::env::temp_dir().join(format!(
-        "hex-native-scalar-{}-{}",
-        std::process::id(),
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-    ));
+    let path = crate::test_temp::unique_path("hex-native-scalar");
     let mut writer = DraftWriter::create_with_clock(
         &path,
         project,
@@ -116,7 +111,7 @@ fn scalar_source_for_target_with_id(
 #[test]
 fn sealed_take_cannot_be_bound_to_another_parameter_device_or_track_gain_target() {
     let mut snapshot = readiness::project_with_frames(8192).snapshot();
-    snapshot.assets[0].path = std::env::temp_dir().join("hex-scalar-target-source.wav");
+    snapshot.assets[0].path = crate::test_temp::unique_file_path("hex-scalar-target-source", "wav");
     let project = hex_project::Project::from_snapshot(snapshot).unwrap();
     let track = project.tracks()[0].id();
     let mut editor = Editor::new(project, 8).unwrap();
@@ -250,7 +245,8 @@ fn changed_scalar_source_is_not_reported_as_changed_audio_media() {
         return;
     }
     let mut snapshot = readiness::project_with_frames(8192).snapshot();
-    snapshot.assets[0].path = std::env::temp_dir().join("hex-native-scalar-resident.wav");
+    snapshot.assets[0].path =
+        crate::test_temp::unique_file_path("hex-native-scalar-resident", "wav");
     let project = hex_project::Project::from_snapshot(snapshot).unwrap();
     let track = project.tracks()[0].id();
     let mut editor = Editor::new(project, 8).unwrap();
@@ -381,7 +377,8 @@ fn scalar_case(target: DeviceAutomationTarget, mixed: bool) -> f32 {
     let mut snapshot = readiness::project_with_frames(8192).snapshot();
     // This clip is resident in the scalar-only cases. Its recovery checkpoint
     // still uses an absolute media reference, as required by the draft codec.
-    snapshot.assets[0].path = std::env::temp_dir().join("hex-native-scalar-resident.wav");
+    snapshot.assets[0].path =
+        crate::test_temp::unique_file_path("hex-native-scalar-resident", "wav");
     let project = hex_project::Project::from_snapshot(snapshot).unwrap();
     let track = project.tracks()[0].id();
     let mut editor = Editor::new(project, 8).unwrap();
@@ -672,7 +669,8 @@ fn delayed_scalar_native_publication_reads_stage_origins_without_callback_alloca
         return;
     }
     let mut snapshot = readiness::project_with_frames(8192).snapshot();
-    snapshot.assets[0].path = std::env::temp_dir().join("hex-native-scalar-delayed.wav");
+    snapshot.assets[0].path =
+        crate::test_temp::unique_file_path("hex-native-scalar-delayed", "wav");
     let project = hex_project::Project::from_snapshot(snapshot).unwrap();
     let track = project.tracks()[0].id();
     let mut editor = Editor::new(project, 8).unwrap();
@@ -838,7 +836,8 @@ fn delayed_scalar_native_publication_reads_stage_origins_without_callback_alloca
 fn conflicting_scalar_key_facts_across_selected_domains_refuse_before_publication() {
     let _serial = serial();
     let mut snapshot = readiness::project_with_frames(8192).snapshot();
-    snapshot.assets[0].path = std::env::temp_dir().join("hex-native-scalar-resident.wav");
+    snapshot.assets[0].path =
+        crate::test_temp::unique_file_path("hex-native-scalar-resident", "wav");
     let project = hex_project::Project::from_snapshot(snapshot).unwrap();
     let track = project.tracks()[0].id();
     let mut editor = Editor::new(project, 8).unwrap();

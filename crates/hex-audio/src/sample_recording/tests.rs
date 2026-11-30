@@ -289,16 +289,7 @@ impl Drop for Directory {
 
 #[test]
 fn confirmed_pcm_writes_each_armed_source_as_a_separate_take() {
-    static NEXT_DIR_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let seq = NEXT_DIR_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let path = Directory(std::env::temp_dir().join(format!(
-        "hex-sample-takes-{}-{}-{seq}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    )));
+    let path = Directory(crate::test_temp::unique_path("hex-sample-takes"));
     let (graph, outputs) = two_tracks();
     let (mut control, mut callback) = prepared::channel(48_000).unwrap();
     control
@@ -470,16 +461,7 @@ fn confirmed_timing_splits_at_tempo_changes_loop_wraps_and_stops() {
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
 fn full_disk_mid_packet_preserves_the_common_recorded_prefix() {
-    static NEXT_FULL_DISK_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let seq = NEXT_FULL_DISK_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let parent = Directory(std::env::temp_dir().join(format!(
-        "hex-sample-full-disk-{}-{}-{seq}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos(),
-    )));
+    let parent = Directory(crate::test_temp::unique_path("hex-sample-full-disk"));
     std::fs::create_dir(&parent.0).unwrap();
     let project_path = parent.0.join("project.hex");
     let media_path = parent.0.join("original.wav");
@@ -542,20 +524,11 @@ fn full_disk_mid_packet_preserves_the_common_recorded_prefix() {
 
 #[test]
 fn persistent_full_disk_header_or_sync_failure_preserves_existing_project_and_recovery_dir() {
-    static NEXT_ENOSPC_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     for mode in [
         takes::write_fault::Mode::PacketThenHeaderEnospc,
         takes::write_fault::Mode::PacketThenSyncEnospc,
     ] {
-        let seq = NEXT_ENOSPC_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let parent = Directory(std::env::temp_dir().join(format!(
-            "hex-sample-persist-enospc-{}-{}-{seq}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos(),
-        )));
+        let parent = Directory(crate::test_temp::unique_path("hex-sample-persist-enospc"));
         std::fs::create_dir(&parent.0).unwrap();
         let project_path = parent.0.join("project.hex");
         let media_path = parent.0.join("original.wav");

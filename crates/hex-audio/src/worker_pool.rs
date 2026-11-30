@@ -1381,13 +1381,8 @@ mod tests {
     impl TempStreamWav {
         fn new(frames: u32, rate: u32) -> Self {
             use std::io::Write;
-            static NEXT_ID: AtomicU64 = AtomicU64::new(0);
-            let seq = NEXT_ID.fetch_add(1, Relaxed);
             let data_bytes = frames.checked_mul(4).unwrap();
-            let path = std::env::temp_dir().join(format!(
-                "hex-worker-pool-stream-{}-{seq}.wav",
-                std::process::id()
-            ));
+            let path = crate::test_temp::unique_file_path("hex-worker-pool-stream", "wav");
             let mut file = std::fs::File::create(&path).unwrap();
             let mut bytes = Vec::with_capacity(44 + data_bytes as usize);
             bytes.extend_from_slice(b"RIFF");

@@ -18,16 +18,7 @@ impl Wav {
         sample: impl Fn(u32) -> i16,
     ) -> Self {
         let data_bytes = frames.checked_mul(4).unwrap();
-        static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let seq = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let stamp = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos();
-        let path = std::env::temp_dir().join(format!(
-            "hex-native-claims-{}-{stamp}-{seq}.wav",
-            std::process::id()
-        ));
+        let path = crate::test_temp::unique_file_path("hex-native-claims", "wav");
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)

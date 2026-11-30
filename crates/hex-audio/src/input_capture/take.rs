@@ -287,12 +287,7 @@ fn run_from<S: Source, W: Output>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{
-        cell::Cell,
-        collections::VecDeque,
-        io::Read,
-        sync::atomic::{AtomicUsize, Ordering},
-    };
+    use std::{cell::Cell, collections::VecDeque, io::Read};
 
     struct Fake {
         blocks: VecDeque<Result<Option<Block<u64>>, InputEnd>>,
@@ -340,15 +335,10 @@ mod tests {
             expected_header: None,
         }
     }
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
     struct Temp(PathBuf);
     impl Temp {
         fn new() -> Self {
-            Self(std::env::temp_dir().join(format!(
-                "hex-input-take-{}-{}",
-                std::process::id(),
-                NEXT.fetch_add(1, Ordering::Relaxed)
-            )))
+            Self(crate::test_temp::unique_path("hex-input-take"))
         }
         fn file(&self) -> File {
             OpenOptions::new()

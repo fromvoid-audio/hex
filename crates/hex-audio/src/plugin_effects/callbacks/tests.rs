@@ -378,9 +378,7 @@ fn actual_unautomated_instrument_and_effect_receive_sdk_loop_wrap_origins() {
     const K_PROJECT_TIME_MUSIC_VALID: i64 = 1 << 9;
 
     if std::env::var_os(CHILD).is_none() {
-        let dir = std::env::temp_dir().join(format!("hex-loop-wrap-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let dir = crate::test_temp::TestTempDir::new("hex-loop-wrap");
         for (mode, variant) in [("effect", "0"), ("instrument", "115")] {
             let trace_path = dir.join(format!("{mode}.bin"));
             let result = std::process::Command::new(std::env::current_exe().unwrap())
@@ -448,7 +446,6 @@ fn actual_unautomated_instrument_and_effect_receive_sdk_loop_wrap_origins() {
                 "{mode}: slice 4"
             );
         }
-        let _ = std::fs::remove_dir_all(&dir);
         return;
     }
 
@@ -671,14 +668,13 @@ fn actual_vst3_note_events_carry_sample_accurate_ppq_position() {
     const K_NOTE_OFF: i64 = 1;
 
     if std::env::var_os(CHILD).is_none() {
-        let trace_path =
-            std::env::temp_dir().join(format!("hex-note-ppq-{}.bin", std::process::id()));
-        let _ = std::fs::remove_file(&trace_path);
+        let trace_file = crate::test_temp::TestTempFile::new("hex-note-ppq", "bin");
+        let trace_path = trace_file.path();
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", NAME, "--ignored"])
             .env(CHILD, "1")
             .env("HEX_ORIGINAL_INSTANCE_VARIANT", "115")
-            .env("HEX_ORIGINAL_EVENT_TRACE", &trace_path)
+            .env("HEX_ORIGINAL_EVENT_TRACE", trace_path)
             .output()
             .unwrap();
         assert!(
@@ -687,8 +683,8 @@ fn actual_vst3_note_events_carry_sample_accurate_ppq_position() {
             String::from_utf8_lossy(&result.stdout),
             String::from_utf8_lossy(&result.stderr)
         );
-        let bytes = std::fs::read(&trace_path).unwrap();
-        let _ = std::fs::remove_file(&trace_path);
+        let bytes = std::fs::read(trace_path).unwrap();
+        drop(trace_file);
         let words: Vec<i64> = bytes
             .chunks_exact(8)
             .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
@@ -921,14 +917,13 @@ fn actual_vst3_live_notes_set_k_is_live_and_sequenced_notes_leave_it_clear() {
     const K_IS_LIVE: i64 = 1;
 
     if std::env::var_os(CHILD).is_none() {
-        let trace_path =
-            std::env::temp_dir().join(format!("hex-note-live-{}.bin", std::process::id()));
-        let _ = std::fs::remove_file(&trace_path);
+        let trace_file = crate::test_temp::TestTempFile::new("hex-note-live", "bin");
+        let trace_path = trace_file.path();
         let result = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", NAME, "--ignored"])
             .env(CHILD, "1")
             .env("HEX_ORIGINAL_INSTANCE_VARIANT", "145")
-            .env("HEX_ORIGINAL_EVENT_TRACE", &trace_path)
+            .env("HEX_ORIGINAL_EVENT_TRACE", trace_path)
             .output()
             .unwrap();
         assert!(
@@ -937,8 +932,8 @@ fn actual_vst3_live_notes_set_k_is_live_and_sequenced_notes_leave_it_clear() {
             String::from_utf8_lossy(&result.stdout),
             String::from_utf8_lossy(&result.stderr)
         );
-        let bytes = std::fs::read(&trace_path).unwrap();
-        let _ = std::fs::remove_file(&trace_path);
+        let bytes = std::fs::read(trace_path).unwrap();
+        drop(trace_file);
         let words: Vec<i64> = bytes
             .chunks_exact(8)
             .map(|c| i64::from_le_bytes(c.try_into().unwrap()))
