@@ -1,12 +1,14 @@
 //! Saved loop trims/splits must retain the same source samples at surviving times.
-use hex_project::{Command, Created, Editor, Project, TrimEdge};
-use std::{fs, path::PathBuf, process::Command as ProcessCommand};
+mod common;
 
-struct Fixture(PathBuf);
+use common::TestTempDir;
+use hex_project::{Command, Created, Editor, Project, TrimEdge};
+use std::{fs, process::Command as ProcessCommand};
+
+struct Fixture(TestTempDir);
 impl Fixture {
     fn new() -> Self {
-        let path = std::env::temp_dir().join(format!("hex-cli-loop-trims-{}", std::process::id()));
-        fs::create_dir(&path).unwrap();
+        let path = TestTempDir::new("hex-cli-loop-trims");
         let samples = [0_i16, 8192, 16384, -8192, 0];
         let mut wav = Vec::new();
         wav.extend_from_slice(b"RIFF");
@@ -34,7 +36,7 @@ impl Fixture {
         hex_storage::save_new(self.0.join(&metadata), project).unwrap();
         assert_eq!(hex_storage::load(self.0.join(&metadata)).unwrap(), *project);
         let result = ProcessCommand::new(env!("CARGO_BIN_EXE_hex-cli"))
-            .current_dir(&self.0)
+            .current_dir(self.0.path())
             .args(["render-project", &metadata, &output])
             .output()
             .unwrap();
@@ -55,11 +57,6 @@ impl Fixture {
                 left
             })
             .collect()
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 

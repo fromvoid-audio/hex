@@ -12,6 +12,8 @@ use hex_engine::{Audio, Frame, Tempo, compile};
 mod import;
 mod projects;
 mod recovery;
+#[cfg(test)]
+mod test_temp;
 mod wav;
 use hex_project::{Command, Created, Editor, Project};
 use std::collections::BTreeMap;

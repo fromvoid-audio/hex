@@ -1,33 +1,23 @@
+mod common;
+
+use common::TestTempDir;
 use hex_media::{Limits, decode_wav_file};
 use hex_project::{Command, Created, Editor, Project};
 use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command as ProcessCommand, Output},
-    sync::atomic::{AtomicU64, Ordering},
 };
 
-static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
-
-struct TempDir(PathBuf);
+struct TempDir(TestTempDir);
 
 impl TempDir {
     fn new() -> Self {
-        let id = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("hex-cli-project-tests-{}-{id}", std::process::id()));
-        fs::create_dir(&path).expect("create test directory");
-        Self(path)
+        Self(TestTempDir::new("hex-cli-project-tests"))
     }
 
     fn path(&self) -> &Path {
-        &self.0
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        self.0.path()
     }
 }
 

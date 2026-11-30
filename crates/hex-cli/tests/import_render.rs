@@ -1,9 +1,11 @@
+mod common;
+
+use common::TestTempDir;
 use std::{fs, process::Command};
 
 #[test]
 fn edit_demo_renders_the_restored_gain_and_trim() {
-    let directory = std::env::temp_dir().join(format!("hex-cli-edit-demo-{}", std::process::id()));
-    fs::create_dir(&directory).unwrap();
+    let directory = TestTempDir::new("hex-cli-edit-demo");
     let output = directory.join("edited.wav");
     let baseline = directory.join("baseline.wav");
     let original = Command::new(env!("CARGO_BIN_EXE_hex-cli"))
@@ -35,13 +37,11 @@ fn edit_demo_renders_the_restored_gain_and_trim() {
         // Each independently positioned PCM16 sample has TPDF dither.
         assert!((2 * edited_sample - original_sample).abs() <= 4);
     }
-    fs::remove_dir_all(directory).unwrap();
 }
 
 #[test]
 fn imports_actual_wav_and_refuses_overwrite_or_bad_media() {
-    let directory = std::env::temp_dir().join(format!("hex-cli-import-{}", std::process::id()));
-    fs::create_dir(&directory).unwrap();
+    let directory = TestTempDir::new("hex-cli-import");
     let input = directory.join("MiXeD.wav");
     let output = directory.join("render.wav");
     let invalid = directory.join("invalid.wav");
@@ -89,5 +89,4 @@ fn imports_actual_wav_and_refuses_overwrite_or_bad_media() {
         .unwrap();
     assert!(!bad.status.success());
     assert!(!rejected.exists());
-    fs::remove_dir_all(directory).unwrap();
 }

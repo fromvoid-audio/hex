@@ -1,27 +1,13 @@
-use std::{
-    fs,
-    path::PathBuf,
-    process::Command as ProcessCommand,
-    sync::atomic::{AtomicU64, Ordering},
-};
+mod common;
 
-static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
+use common::TestTempDir;
+use std::{fs, process::Command as ProcessCommand};
 
-struct TempDir(PathBuf);
+struct TempDir(TestTempDir);
 
 impl TempDir {
     fn new() -> Self {
-        let id = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("hex-cli-help-tests-{}-{id}", std::process::id()));
-        fs::create_dir(&path).expect("create test directory");
-        Self(path)
-    }
-}
-
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
+        Self(TestTempDir::new("hex-cli-help-tests"))
     }
 }
 

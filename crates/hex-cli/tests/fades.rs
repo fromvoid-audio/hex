@@ -1,20 +1,14 @@
 //! Saved metadata, media resolution, compilation and WAV publication together.
+mod common;
+
+use common::TestTempDir;
 use hex_project::{Command, Created, Editor, Project};
-use std::{
-    fs,
-    path::PathBuf,
-    process::Command as ProcessCommand,
-    sync::atomic::{AtomicU64, Ordering},
-};
+use std::{fs, process::Command as ProcessCommand};
 
-static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
-
-struct Fixture(PathBuf);
+struct Fixture(TestTempDir);
 impl Fixture {
     fn new(frames: u32) -> Self {
-        let id = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
-        let path = std::env::temp_dir().join(format!("hex-cli-fades-{}-{id}", std::process::id()));
-        fs::create_dir(&path).expect("create original fixture directory");
+        let path = TestTempDir::new("hex-cli-fades");
         let mut wav = Vec::new();
         wav.extend_from_slice(b"RIFF");
         wav.extend_from_slice(&(36 + frames * 2).to_le_bytes());
@@ -57,7 +51,7 @@ impl Fixture {
         hex_storage::save_new(self.0.join(&metadata), project).unwrap();
         assert_eq!(hex_storage::load(self.0.join(&metadata)).unwrap(), *project);
         let result = ProcessCommand::new(env!("CARGO_BIN_EXE_hex-cli"))
-            .current_dir(&self.0)
+            .current_dir(self.0.path())
             .args(["render-project", &metadata, &output])
             .output()
             .unwrap();
@@ -67,11 +61,6 @@ impl Fixture {
             String::from_utf8_lossy(&result.stderr)
         );
         fs::read(self.0.join(output)).unwrap()
-    }
-}
-impl Drop for Fixture {
-    fn drop(&mut self) {
-        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
