@@ -243,14 +243,21 @@ use std::{
     thread::{self, JoinHandle},
     time::Instant,
 };
+static PROCESS_START_NANOS: std::sync::OnceLock<u128> = std::sync::OnceLock::new();
 static NEXT: AtomicU64 = AtomicU64::new(0);
 struct Case {
     root: PathBuf,
 }
 impl Case {
     fn new() -> Self {
+        let start_nanos = *PROCESS_START_NANOS.get_or_init(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        });
         let root = std::env::temp_dir().join(format!(
-            "hex-instance-client-{}-{}",
+            "hex-instance-client-{}-{start_nanos}-{}",
             std::process::id(),
             NEXT.fetch_add(1, AtomicOrdering::Relaxed)
         ));
