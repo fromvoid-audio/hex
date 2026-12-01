@@ -24,6 +24,8 @@ fn detector_peak_f64(l: f64, r: f64, env_key_routing: u32) -> f64 {
     raw.min(1.0)
 }
 
+const SVF_SPECULATIVE_CHUNK: usize = 256;
+
 #[inline(always)]
 fn step_envelope_no_hold_stereo(dry: [f64; 2], env_level: &mut f64, atk: f64, rel: f64) {
     let peak = dry[0].abs().max(dry[1].abs()).min(1.0);
@@ -32,9 +34,10 @@ fn step_envelope_no_hold_stereo(dry: [f64; 2], env_level: &mut f64, atk: f64, re
     *env_level = flush_quiet(env + (peak - env) * coeff);
 }
 
+#[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn run_svf_stereo_no_hold_clean(
+fn run_svf_stereo_no_hold_clean_exact(
     frames: &mut [StereoFrame],
     s0_ic1_io: &mut [f64; 2],
     s0_ic2_io: &mut [f64; 2],
@@ -75,6 +78,222 @@ fn run_svf_stereo_no_hold_clean(
     *s1_ic1_io = s1_ic1;
     *s1_ic2_io = s1_ic2;
     *env_level = env;
+}
+
+/// Zero-call leaf kernel for speculative unflushed stereo low-pass SVF +
+/// no-hold envelope. Writes `out_buf[..chunk.len()]` without mutating `chunk`
+/// and returns `true` iff every integrator state, `v2`, and `env` stayed
+/// finite with magnitude `>= QUIET_FLOOR` (matching the flushing path bit-for-bit).
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn svf_lowpass_speculative_leaf(
+    chunk: &[StereoFrame],
+    out_buf: &mut [StereoFrame],
+    s0_ic1_io: &mut [f64; 2],
+    s0_ic2_io: &mut [f64; 2],
+    s1_ic1_io: &mut [f64; 2],
+    s1_ic2_io: &mut [f64; 2],
+    env_level: &mut f64,
+    atk: f64,
+    rel: f64,
+    g: f64,
+    svf_a: f64,
+    cascade: f64,
+    wet: f64,
+    mix_norm: f64,
+    dry_mix: f64,
+) -> bool {
+    let mut s0_ic1 = *s0_ic1_io;
+    let mut s0_ic2 = *s0_ic2_io;
+    let mut s1_ic1 = *s1_ic1_io;
+    let mut s1_ic2 = *s1_ic2_io;
+    let mut env = *env_level;
+    let mut min_s = [f64::INFINITY; 2];
+    let mut min_env = f64::INFINITY;
+    for (&frame, dst) in chunk.iter().zip(out_buf.iter_mut()) {
+        let dry = [f64::from(frame[0]), f64::from(frame[1])];
+        let peak = dry[0].abs().max(dry[1].abs()).min(1.0);
+        let coeff = if peak > env { atk } else { rel };
+        env += (peak - env) * coeff;
+        min_env = min_env.min(env.abs());
+
+        let (w, mag) = SvfFilter::step_stereo_lowpass_precomputed_unflushed(
+            dry,
+            &mut s0_ic1,
+            &mut s0_ic2,
+            &mut s1_ic1,
+            &mut s1_ic2,
+            g,
+            svf_a,
+            cascade,
+            wet,
+        );
+        min_s = [min_s[0].min(mag[0]), min_s[1].min(mag[1])];
+        *dst = [
+            clamp_f32(dry[0] * dry_mix + w[0] * mix_norm),
+            clamp_f32(dry[1] * dry_mix + w[1] * mix_norm),
+        ];
+    }
+    if min_s[0] >= hex_dsp::QUIET_FLOOR
+        && min_s[1] >= hex_dsp::QUIET_FLOOR
+        && min_env >= hex_dsp::QUIET_FLOOR
+        && s0_ic1[0].is_finite()
+        && s0_ic1[1].is_finite()
+        && s0_ic2[0].is_finite()
+        && s0_ic2[1].is_finite()
+        && s1_ic1[0].is_finite()
+        && s1_ic1[1].is_finite()
+        && s1_ic2[0].is_finite()
+        && s1_ic2[1].is_finite()
+        && env.is_finite()
+    {
+        *s0_ic1_io = s0_ic1;
+        *s0_ic2_io = s0_ic2;
+        *s1_ic1_io = s1_ic1;
+        *s1_ic2_io = s1_ic2;
+        *env_level = env;
+        true
+    } else {
+        false
+    }
+}
+
+/// Zero-call leaf kernel for speculative unflushed stereo general-mode SVF +
+/// no-hold envelope.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn svf_general_speculative_leaf(
+    chunk: &[StereoFrame],
+    out_buf: &mut [StereoFrame],
+    s0_ic1_io: &mut [f64; 2],
+    s0_ic2_io: &mut [f64; 2],
+    s1_ic1_io: &mut [f64; 2],
+    s1_ic2_io: &mut [f64; 2],
+    env_level: &mut f64,
+    atk: f64,
+    rel: f64,
+    full_wet: SvfFrame,
+    svf_a: f64,
+    mix_norm: f64,
+    dry_mix: f64,
+) -> bool {
+    let mut s0_ic1 = *s0_ic1_io;
+    let mut s0_ic2 = *s0_ic2_io;
+    let mut s1_ic1 = *s1_ic1_io;
+    let mut s1_ic2 = *s1_ic2_io;
+    let mut env = *env_level;
+    let mut min_s = [f64::INFINITY; 2];
+    let mut min_env = f64::INFINITY;
+    for (&frame, dst) in chunk.iter().zip(out_buf.iter_mut()) {
+        let dry = [f64::from(frame[0]), f64::from(frame[1])];
+        let peak = dry[0].abs().max(dry[1].abs()).min(1.0);
+        let coeff = if peak > env { atk } else { rel };
+        env += (peak - env) * coeff;
+        min_env = min_env.min(env.abs());
+
+        let (w, mag) = SvfFilter::step_stereo_precomputed_unflushed(
+            dry,
+            &mut s0_ic1,
+            &mut s0_ic2,
+            &mut s1_ic1,
+            &mut s1_ic2,
+            full_wet,
+            svf_a,
+        );
+        min_s = [min_s[0].min(mag[0]), min_s[1].min(mag[1])];
+        *dst = [
+            clamp_f32(dry[0] * dry_mix + w[0] * mix_norm),
+            clamp_f32(dry[1] * dry_mix + w[1] * mix_norm),
+        ];
+    }
+    if min_s[0] >= hex_dsp::QUIET_FLOOR
+        && min_s[1] >= hex_dsp::QUIET_FLOOR
+        && min_env >= hex_dsp::QUIET_FLOOR
+        && s0_ic1[0].is_finite()
+        && s0_ic1[1].is_finite()
+        && s0_ic2[0].is_finite()
+        && s0_ic2[1].is_finite()
+        && s1_ic1[0].is_finite()
+        && s1_ic1[1].is_finite()
+        && s1_ic2[0].is_finite()
+        && s1_ic2[1].is_finite()
+        && env.is_finite()
+    {
+        *s0_ic1_io = s0_ic1;
+        *s0_ic2_io = s0_ic2;
+        *s1_ic1_io = s1_ic1;
+        *s1_ic2_io = s1_ic2;
+        *env_level = env;
+        true
+    } else {
+        false
+    }
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn run_svf_stereo_no_hold_clean(
+    frames: &mut [StereoFrame],
+    s0_ic1_io: &mut [f64; 2],
+    s0_ic2_io: &mut [f64; 2],
+    s1_ic1_io: &mut [f64; 2],
+    s1_ic2_io: &mut [f64; 2],
+    env_level: &mut f64,
+    atk: f64,
+    rel: f64,
+    full_wet: SvfFrame,
+    svf_a: f64,
+    mix_norm: f64,
+    dry_mix: f64,
+) {
+    let is_lowpass = full_wet.weights() == [1.0, 0.0, 0.0];
+    let mut out_buf = [[0.0_f32; 2]; SVF_SPECULATIVE_CHUNK];
+    for chunk in frames.chunks_mut(SVF_SPECULATIVE_CHUNK) {
+        let n = chunk.len();
+        let ok = if is_lowpass {
+            svf_lowpass_speculative_leaf(
+                chunk,
+                &mut out_buf[..n],
+                s0_ic1_io,
+                s0_ic2_io,
+                s1_ic1_io,
+                s1_ic2_io,
+                env_level,
+                atk,
+                rel,
+                full_wet.g(),
+                svf_a,
+                full_wet.cascade(),
+                full_wet.wet(),
+                mix_norm,
+                dry_mix,
+            )
+        } else {
+            svf_general_speculative_leaf(
+                chunk,
+                &mut out_buf[..n],
+                s0_ic1_io,
+                s0_ic2_io,
+                s1_ic1_io,
+                s1_ic2_io,
+                env_level,
+                atk,
+                rel,
+                full_wet,
+                svf_a,
+                mix_norm,
+                dry_mix,
+            )
+        };
+        if ok {
+            chunk.copy_from_slice(&out_buf[..n]);
+        } else {
+            run_svf_stereo_no_hold_clean_exact(
+                chunk, s0_ic1_io, s0_ic2_io, s1_ic1_io, s1_ic2_io, env_level, atk, rel, full_wet,
+                svf_a, mix_norm, dry_mix,
+            );
+        }
+    }
 }
 
 #[inline(never)]

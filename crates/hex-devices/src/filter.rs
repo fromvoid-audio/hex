@@ -1670,4 +1670,55 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn speculative_unflushed_svf_matches_oracle_across_active_and_quiet_replay() {
+        let base = DEFINITION.default_state().unwrap();
+        let mut input = Vec::with_capacity(706);
+        // Active chunk (256), quiet/zero/-0.0 chunk forcing cold replay (257),
+        // then warm re-excitation across uneven partitions (193).
+        for i in 0..256 {
+            input.push([
+                0.45 * ((i as f32) * 0.13 + 0.1).sin(),
+                -0.40 * ((i as f32) * 0.17 + 0.2).cos(),
+            ]);
+        }
+        input.push([-0.0, 0.0]);
+        for _ in 1..257 {
+            input.push([0.0, 0.0]);
+        }
+        for i in 0..193 {
+            let amp = if i < 32 { 1.0e-12_f32 } else { 0.35_f32 };
+            input.push([
+                amp * ((i as f32) * 0.23 + 0.05).sin(),
+                -amp * ((i as f32) * 0.19 + 0.15).cos(),
+            ]);
+        }
+        let chunks = [0, 1, 255, 257, 64, 129];
+        assert_eq!(chunks.iter().sum::<usize>(), input.len());
+
+        for mode_choice in [0_u32, 1, 2, 3, 4] {
+            let state = patch(&base, TYPE, ParameterValue::Choice(mode_choice));
+            let prepared = FilterDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
+            let mut fast = prepared.create_runtime();
+            let oracle_box = prepared.create_runtime();
+            let mut oracle = *oracle_box.as_any().downcast_ref::<FilterRuntime>().unwrap();
+
+            let mut fast_out = input.clone();
+            let mut oracle_out = input.clone();
+            let mut pos = 0;
+            for &n in &chunks {
+                fast.process_block(&mut fast_out[pos..pos + n], &EMPTY_DEVICE_RESOURCES);
+                oracle.process_frames_scalar_oracle(&mut oracle_out[pos..pos + n], false);
+                pos += n;
+            }
+            for i in 0..input.len() {
+                assert_eq!(
+                    fast_out[i].map(f32::to_bits),
+                    oracle_out[i].map(f32::to_bits),
+                    "mode={mode_choice} diverged at frame {i}"
+                );
+            }
+        }
+    }
 }
