@@ -206,7 +206,6 @@ pub(super) const DIRTY_PENDING_ROUTING: u8 = 1 << 6;
 #[derive(Clone, Debug)]
 pub(super) struct Eq8Rollback {
     pub(super) open: bool,
-    pub(super) committed_quiescent: bool,
     pub(super) dirty_flags: u8,
     pub(super) dirty_history: u16,
     pub(super) mode: ChannelMode,
@@ -229,12 +228,10 @@ pub(super) struct Eq8Rollback {
 impl Default for Eq8Rollback {
     fn default() -> Self {
         // Every data field is only read when `open` and its corresponding dirty
-        // bit are set (and `committed_quiescent` is written by `begin_block`
-        // before `open` becomes `true`), so all-zero initialization is exact
-        // and lets heap construction lower to zeroed allocation.
+        // bit are set, so all-zero initialization is exact and lets heap
+        // construction lower to zeroed allocation.
         Self {
             open: false,
-            committed_quiescent: false,
             dirty_flags: 0,
             dirty_history: 0,
             mode: ChannelMode::Stereo,
