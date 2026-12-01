@@ -195,8 +195,11 @@ impl TempoMap {
             return None;
         }
         let end_frame = start_frame.checked_add((out.len() - 1) as u64)?;
-        let factor = FRAME_FACTOR_NUMERATOR * u128::from(self.sample_rate);
-        let segment = {
+        let factor_u64 = (FRAME_FACTOR_NUMERATOR as u64) * u64::from(self.sample_rate);
+        let factor = u128::from(factor_u64);
+        let segment = if self.points.len() == 1 {
+            0
+        } else {
             let mut low = 0_usize;
             let mut high = self.points.len();
             while low < high {
@@ -222,14 +225,17 @@ impl TempoMap {
         let first_expected = self.frame_to_beat(start_frame).ok()?;
         let last_expected = self.frame_to_beat(end_frame).ok()?;
         let tempo = self.points[segment].tempo;
-        let micro_bpm = u128::from(tempo.micro_bpm());
+        let micro_bpm_u64 = u64::from(tempo.micro_bpm());
+        let micro_bpm = u128::from(micro_bpm_u64);
         let base_raw = u128::from(self.points[segment].beat.raw());
         let delta_frame_q32 = (u128::from(start_frame) << FRAME_FRACTION_BITS)
             .checked_sub(self.frame_prefix_q32[segment])?;
         let scaled = delta_frame_q32.checked_mul(micro_bpm)?;
-        let step_num = micro_bpm << FRAME_FRACTION_BITS;
-        let step_q = step_num / factor;
-        let step_r = step_num % factor;
+        // `micro_bpm_u64 <= u32::MAX`, so `micro_bpm_u64 << 32` fits in `u64`
+        // and computes `(step_q, step_r)` with a single hardware 64-bit divide.
+        let step_num_u64 = micro_bpm_u64 << FRAME_FRACTION_BITS;
+        let step_q_u64 = step_num_u64 / factor_u64;
+        let step_r_u64 = step_num_u64 % factor_u64;
         let mut q = scaled / factor;
         let mut r = scaled % factor;
         let first_raw = base_raw.checked_add(q + u128::from(r >= factor - r))?;
@@ -237,15 +243,106 @@ impl TempoMap {
             return None;
         }
         out[0] = first_expected;
-        for slot in &mut out[1..] {
-            q += step_q;
-            r += step_r;
-            if r >= factor {
-                r -= factor;
-                q += 1;
+
+        // `sample_rate <= 192_000` => `factor_u64 <= 11.52e12 << u64::MAX / 2`
+        // and `factor_u64` is even (`half_factor = factor_u64 / 2`), so
+        // `r >= factor_u64 - r` iff `r >= half_factor`. When the hoisted upper
+        // bound on `base_raw + q + round_bit` fits in `u64`, step 4 independent
+        // Euclidean streams in pure branchless 64-bit arithmetic.
+        let steps = (out.len() - 1) as u128;
+        let base_plus_q = base_raw.checked_add(q)?;
+        let fits_u64 = steps
+            .checked_mul(u128::from(step_q_u64) + 1)
+            .and_then(|max_delta| base_plus_q.checked_add(max_delta))
+            .and_then(|max_bq| max_bq.checked_add(1))
+            .is_some_and(|max_raw| max_raw <= u128::from(u64::MAX));
+        if fits_u64 {
+            let half_factor = factor_u64 / 2;
+            let mut bq0 = base_plus_q as u64;
+            let mut r0 = r as u64;
+            if out.len() >= 4 {
+                let step_once = |bq: u64, rem: u64| -> (u64, u64) {
+                    let mut nbq = bq + step_q_u64;
+                    let mut nrem = rem + step_r_u64;
+                    if nrem >= factor_u64 {
+                        nrem -= factor_u64;
+                        nbq += 1;
+                    }
+                    (nbq, nrem)
+                };
+                let (mut bq1, mut r1) = step_once(bq0, r0);
+                let (mut bq2, mut r2) = step_once(bq1, r1);
+                let (mut bq3, mut r3) = step_once(bq2, r2);
+                out[1] = BeatTime::from_raw(bq1 + u64::from(r1 >= half_factor));
+                out[2] = BeatTime::from_raw(bq2 + u64::from(r2 >= half_factor));
+                out[3] = BeatTime::from_raw(bq3 + u64::from(r3 >= half_factor));
+
+                let step4_r_raw = step_r_u64 * 4;
+                let step4_q = step_q_u64 * 4 + step4_r_raw / factor_u64;
+                let step4_r = step4_r_raw % factor_u64;
+                let mut chunks = out[4..].chunks_exact_mut(4);
+                for chunk in &mut chunks {
+                    bq0 += step4_q;
+                    r0 += step4_r;
+                    if r0 >= factor_u64 {
+                        r0 -= factor_u64;
+                        bq0 += 1;
+                    }
+                    bq1 += step4_q;
+                    r1 += step4_r;
+                    if r1 >= factor_u64 {
+                        r1 -= factor_u64;
+                        bq1 += 1;
+                    }
+                    bq2 += step4_q;
+                    r2 += step4_r;
+                    if r2 >= factor_u64 {
+                        r2 -= factor_u64;
+                        bq2 += 1;
+                    }
+                    bq3 += step4_q;
+                    r3 += step4_r;
+                    if r3 >= factor_u64 {
+                        r3 -= factor_u64;
+                        bq3 += 1;
+                    }
+                    chunk[0] = BeatTime::from_raw(bq0 + u64::from(r0 >= half_factor));
+                    chunk[1] = BeatTime::from_raw(bq1 + u64::from(r1 >= half_factor));
+                    chunk[2] = BeatTime::from_raw(bq2 + u64::from(r2 >= half_factor));
+                    chunk[3] = BeatTime::from_raw(bq3 + u64::from(r3 >= half_factor));
+                }
+                let mut bq = bq3;
+                let mut rem = r3;
+                for slot in chunks.into_remainder() {
+                    let (nbq, nrem) = step_once(bq, rem);
+                    bq = nbq;
+                    rem = nrem;
+                    *slot = BeatTime::from_raw(bq + u64::from(rem >= half_factor));
+                }
+            } else {
+                for slot in &mut out[1..] {
+                    bq0 += step_q_u64;
+                    r0 += step_r_u64;
+                    if r0 >= factor_u64 {
+                        r0 -= factor_u64;
+                        bq0 += 1;
+                    }
+                    *slot = BeatTime::from_raw(bq0 + u64::from(r0 >= half_factor));
+                }
             }
-            let raw = base_raw + q + u128::from(r >= factor - r);
-            *slot = BeatTime::from_raw(u64::try_from(raw).ok()?);
+        } else {
+            let step_q = u128::from(step_q_u64);
+            let step_r = u128::from(step_r_u64);
+            for slot in &mut out[1..] {
+                q += step_q;
+                r += step_r;
+                if r >= factor {
+                    r -= factor;
+                    q += 1;
+                }
+                let raw = base_raw + q + u128::from(r >= factor - r);
+                *slot = BeatTime::from_raw(u64::try_from(raw).ok()?);
+            }
         }
         if out[out.len() - 1] != last_expected {
             return None;
@@ -707,5 +804,46 @@ mod tests {
                 assert_eq!(beat, map.frame_to_beat(boundary + 1 + i as u64).unwrap());
             }
         }
+    }
+
+    #[test]
+    fn fill_constant_segment_beats_u64_and_u128_paths_match_frame_to_beat_across_rates_and_lengths()
+    {
+        for sample_rate in [8_000, 44_100, 48_000, 96_000, 192_000] {
+            for micro_bpm in [20_000_000, 120_000_000, 137_654_321, 999_000_000] {
+                let map = TempoMap::constant(sample_rate, tempo(micro_bpm)).unwrap();
+                for len in [1, 2, 3, 4, 5, 7, 8, 9, 255, 256, 257] {
+                    let mut beats = vec![BeatTime::ZERO; len];
+                    let start_frame = 12_345_u64;
+                    let found = map
+                        .fill_constant_segment_beats(start_frame, &mut beats)
+                        .unwrap();
+                    assert_eq!(found.micro_bpm(), micro_bpm);
+                    for (i, &beat) in beats.iter().enumerate() {
+                        assert_eq!(
+                            beat,
+                            map.frame_to_beat(start_frame + i as u64).unwrap(),
+                            "mismatch rate={sample_rate} bpm={micro_bpm} len={len} i={i}"
+                        );
+                    }
+                }
+            }
+        }
+
+        // Exercise the `u128` fallback path near `u64::MAX` beat raw.
+        let map = TempoMap::constant(48_000, tempo(120_000_000)).unwrap();
+        let max_frame = map.beat_to_frame(BeatTime::from_raw(u64::MAX)).unwrap();
+        let near_max_start = max_frame - 8;
+        let mut beats = [BeatTime::ZERO; 8];
+        if let Some(found) = map.fill_constant_segment_beats(near_max_start, &mut beats) {
+            assert_eq!(found.micro_bpm(), 120_000_000);
+            for (i, &beat) in beats.iter().enumerate() {
+                assert_eq!(beat, map.frame_to_beat(near_max_start + i as u64).unwrap());
+            }
+        }
+        assert!(
+            map.fill_constant_segment_beats(max_frame - 2, &mut beats)
+                .is_none()
+        );
     }
 }
