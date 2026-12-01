@@ -1,0 +1,273 @@
+//! Audio-endpoint MIDI take arming and bounded receipt polling.
+use super::*;
+
+impl EditorView {
+    pub(super) fn arm_prepared_midi_take(&mut self) -> Result<bool, &'static str> {
+        if !self.computer_keyboard.prepared || !self.controller_capture_ready() {
+            return Ok(false);
+        }
+        let binding = self
+            .midi_editor
+            .recorder
+            .binding
+            .as_ref()
+            .ok_or("midi take binding is missing")?;
+        let input = self
+            .computer_keyboard
+            .input
+            .as_ref()
+            .ok_or("midi recording input was cancelled")?;
+        let hardware = self.controller_capture_activation(input)?;
+        let audio = self.audio.as_mut().ok_or("midi recording output closed")?;
+        let status = audio
+            .control
+            .status()
+            .ok_or("midi recording output closed")?;
+        let Some(source) = status.recording_source().filter(|s| {
+            s.context.project_generation == self.midi_editor.recorder.generation
+                && s.context.editor_revision == self.midi_editor.recorder.revision
+                && Some(s.output_identity) == self.midi_editor.recorder.output_identity
+                && self
+                    .midi_editor
+                    .recorder
+                    .prepared_audio_revision
+                    .is_some_and(|revision| s.audio_revision >= revision)
+        }) else {
+            return Ok(false);
+        };
+        let Some(take_id) = self
+            .midi_editor
+            .recorder
+            .serial
+            .checked_add(1)
+            .filter(|id| *id <= u64::MAX >> 2)
+        else {
+            return Err("midi take identity exhausted");
+        };
+        let output_epoch = input
+            .output_epoch_on_control()
+            .ok_or("midi recording output activation is unavailable")?;
+        let keys = input
+            .begin_ordered_keys_on_control()
+            .map_err(|_| "midi recording input could not be activated")?;
+        let target = Target {
+            capture: MidiCaptureBinding {
+                take_id,
+                track: binding.track(),
+                device: binding.instrument(),
+                sample_rate: binding.sample_rate(),
+                output_epoch,
+                keys,
+                hardware,
+                first_frame: binding.first_frame(),
+                end_frame: binding.end_frame(),
+                loop_region: binding.loop_region(),
+                route: binding.capture_route(),
+            },
+            project_generation: self.midi_editor.recorder.generation,
+            canonical_revision: self.midi_editor.recorder.revision,
+            audio_revision: source.audio_revision,
+            output_identity: source.output_identity,
+            transport_epoch: status.transport_epoch.load(Acquire),
+        };
+        if let Err(reason) = audio.control.midi_begin(target) {
+            let _ = input.seal_ordered_keys_on_control(keys);
+            return Err(reason);
+        }
+        self.midi_editor.recorder.serial = take_id;
+        self.midi_editor.recorder.keys = Some(keys);
+        self.midi_editor.recorder.input = Some(Arc::clone(input));
+        self.midi_editor.recorder.target = Some(target);
+        self.midi_editor.recorder.mode = Mode::Capturing;
+        self.status = "midi recording requested · waiting for output".into();
+        Ok(true)
+    }
+    pub(in crate::editor) fn tick_midi_recording(&mut self) -> bool {
+        if !self.midi_editor.recorder.blocks_edits() {
+            // An explicit discard can precede a late terminal on a faulted
+            // output. Drain that cancelled take so admission can be released.
+            let mut changed = false;
+            for _ in 0..1026 {
+                if self
+                    .audio
+                    .as_mut()
+                    .and_then(|audio| audio.control.midi_receipt())
+                    .is_none()
+                {
+                    break;
+                }
+                changed = true;
+            }
+            return changed;
+        }
+        if matches!(
+            self.midi_editor.recorder.mode,
+            Mode::Preparing | Mode::Capturing | Mode::Finishing
+        ) && self.midi_editor.recorder.output_identity.is_some()
+            && self.audio.as_ref().is_none_or(|audio| {
+                audio.control.output_identity() != self.midi_editor.recorder.output_identity
+                    || audio.control.status().is_none()
+            })
+        {
+            self.midi_editor.recorder.seal();
+            if let Some(take) = &mut self.midi_editor.recorder.take {
+                take.interrupt();
+            }
+            self.midi_editor.recorder.mode = Mode::Interrupted;
+            self.error = Some("midi output changed · incomplete take retained".into());
+            return true;
+        }
+        if self.midi_editor.recorder.preparing() {
+            if self.computer_keyboard.suspended {
+                self.midi_editor.recorder.clear();
+                self.error = Some("midi recording input preparation refused".into());
+                return true;
+            }
+            match self.arm_prepared_midi_take() {
+                Ok(changed) => {
+                    if changed {
+                        return true;
+                    }
+                }
+                Err(reason) => {
+                    self.midi_editor.recorder.clear();
+                    self.error = Some(reason.into());
+                    return true;
+                }
+            }
+        }
+        if self.midi_editor.recorder.mode == Mode::Ready
+            && self.midi_editor.recorder.commit_deferred_for_restore
+            && self.midi_editor.recorder.pending_commit.is_none()
+            && self.audio_pub.stopped_playback_restore.is_none()
+            && self.audio_pub.recovery.generation().is_none()
+            && !self.has_output_fault_requiring_recovery()
+        {
+            self.midi_editor.recorder.commit_deferred_for_restore = false;
+            self.commit_midi_take();
+            return true;
+        }
+        let mut changed = false;
+        // The callback's bounded ring is drained on control, without taking any
+        // project/audio owner into GPUI. Terminal has independent queue capacity.
+        for _ in 0..1026 {
+            let receipt = self
+                .audio
+                .as_mut()
+                .and_then(|audio| audio.control.midi_receipt());
+            let Some(receipt) = receipt else {
+                break;
+            };
+            if Some(receipt.target()) != self.midi_editor.recorder.target {
+                continue;
+            }
+            changed = true;
+            if self.midi_editor.recorder.mode == Mode::Interrupted {
+                if matches!(receipt, Receipt::Finished { .. } | Receipt::Aborted { .. }) {
+                    self.midi_editor.recorder.seal();
+                }
+                continue;
+            }
+            match receipt {
+                Receipt::Armed {
+                    target,
+                    clock,
+                    latency_frames,
+                } => {
+                    match MidiTake::new_with_latency_and_loop(
+                        target.capture.first_frame,
+                        target.capture.end_frame,
+                        clock,
+                        latency_frames,
+                        target.capture.loop_region,
+                    ) {
+                        Ok(take) => {
+                            self.midi_editor.recorder.take = Some(take);
+                            self.status = "midi recording · next-block input timing".into();
+                        }
+                        Err(reason) => {
+                            self.error = Some(reason.into());
+                            if let Some(audio) = &self.audio {
+                                audio.control.midi_cancel();
+                            }
+                            self.midi_editor.recorder.mode = Mode::Finishing;
+                        }
+                    }
+                }
+                Receipt::Note {
+                    note,
+                    content_frame,
+                    ..
+                } => {
+                    if let Some(take) = &mut self.midi_editor.recorder.take
+                        && let Err(reason) = take.push(note, content_frame)
+                    {
+                        self.error = Some(reason.into());
+                        if let Some(audio) = &self.audio {
+                            audio.control.midi_cancel();
+                        }
+                        self.midi_editor.recorder.mode = Mode::Finishing;
+                    }
+                }
+                Receipt::Finished { clock, .. } => {
+                    self.midi_editor.recorder.seal();
+                    if clock.is_none() && self.midi_editor.recorder.take.is_none() {
+                        self.midi_editor.recorder.clear();
+                        continue;
+                    }
+                    let result = clock
+                        .zip(self.midi_editor.recorder.take.as_mut())
+                        .ok_or("midi take completion is missing delivered notes")
+                        .and_then(|(clock, take)| take.finish(clock));
+                    match result {
+                        Ok(end) => {
+                            self.midi_editor.recorder.stop_frame = Some(end);
+                            self.midi_editor.recorder.notes = self
+                                .midi_editor
+                                .recorder
+                                .take
+                                .as_ref()
+                                .map(|take| Arc::from(take.notes()));
+                            self.midi_editor.recorder.expressions = self
+                                .midi_editor
+                                .recorder
+                                .take
+                                .as_ref()
+                                .map(|take| Arc::from(take.note_expressions()));
+                            self.midi_editor.recorder.mode = Mode::Ready;
+                            self.commit_midi_take();
+                        }
+                        Err(reason) => {
+                            self.midi_editor.recorder.mode = Mode::Interrupted;
+                            self.error = Some(reason.into());
+                        }
+                    }
+                }
+                Receipt::Aborted { reason, .. } => {
+                    self.status = "midi recording interrupted · take retained".into();
+                    self.midi_editor.recorder.seal();
+                    if let Some(take) = &mut self.midi_editor.recorder.take {
+                        take.interrupt();
+                    }
+                    self.midi_editor.recorder.mode = Mode::Interrupted;
+                    self.error = Some(
+                        format!(
+                            "midi recording interrupted · {} · take retained; discard explicitly",
+                            crate::editor::user_errors::midi_abort(reason)
+                        )
+                        .into(),
+                    );
+                }
+            }
+        }
+        if self.midi_editor.recorder.mode == Mode::Capturing
+            && self.midi_editor.recorder.take.is_some()
+            && let Some(pos) = self.audio_status().map(|s| s.position.load(Acquire))
+            && self.midi_editor.recorder.last_live_preview_frame != Some(pos)
+        {
+            self.midi_editor.recorder.last_live_preview_frame = Some(pos);
+            changed = true;
+        }
+        changed
+    }
+}
