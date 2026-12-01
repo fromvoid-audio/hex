@@ -371,16 +371,31 @@ fn mature_settled_block_matches_per_frame_oracle_bit_for_bit() {
             CHORUS_TAP_SIN_COS[i].1.to_bits()
         );
     }
-    for (density, spin_on, chorus_on) in [
-        (0.0, 0.0, 0.0),
-        (1.0, 1.0, 0.0),
-        (1.0, 0.0, 1.0),
-        (2.0, 1.0, 1.0),
+    for (density, spin_on, chorus_on, size, scale, spin_amt, spin_rate, chorus_amt, chorus_rate) in [
+        (0.0, 0.0, 0.0, 100.0, 100.0, 17.5, 0.3, 0.02, 0.02),
+        (1.0, 1.0, 0.0, 100.0, 100.0, 17.5, 0.3, 0.02, 0.02),
+        (1.0, 0.0, 1.0, 100.0, 100.0, 17.5, 0.3, 0.02, 0.02),
+        (2.0, 1.0, 1.0, 100.0, 100.0, 17.5, 0.3, 0.02, 0.02),
+        // Moderate LFO sweep crosses single integer sample boundaries inside a
+        // 64-frame chunk (`w_max == w_min + 1` branchless 2-slice NEON path).
+        (2.0, 1.0, 1.0, 100.0, 100.0, 30.0, 2.0, 0.5, 2.0),
+        // Maximum LFO depth & rate crosses multiple integer sample boundaries
+        // inside a chunk (cold multi-step wrap fallback).
+        (2.0, 1.0, 1.0, 100.0, 100.0, 100.0, 10.0, 4.0, 10.0),
+        // Minimum room size / early scale exercises short-delay non-overlap
+        // fallbacks across input taps, FDN lines, and allpass stages.
+        (2.0, 1.0, 1.0, 0.0, 0.0, 17.5, 0.3, 0.02, 0.02),
     ] {
         let mut settings = Settings::default_values();
         settings.0[super::super::index(p::DENSITY).unwrap()] = density;
         settings.0[super::super::index(p::SPIN).unwrap()] = spin_on;
         settings.0[super::super::index(p::CHORUS).unwrap()] = chorus_on;
+        settings.0[super::super::index(p::SIZE).unwrap()] = size;
+        settings.0[super::super::index(p::SCALE).unwrap()] = scale;
+        settings.0[super::super::index(p::SPIN_AMOUNT).unwrap()] = spin_amt;
+        settings.0[super::super::index(p::SPIN_RATE).unwrap()] = spin_rate;
+        settings.0[super::super::index(p::CHORUS_AMOUNT).unwrap()] = chorus_amt;
+        settings.0[super::super::index(p::CHORUS_RATE).unwrap()] = chorus_rate;
         let prepared = PreparedReverb::new(48_000, settings).unwrap();
         let mut fast = prepared.runtime().unwrap();
         let mut oracle = prepared.runtime().unwrap();
@@ -404,22 +419,25 @@ fn mature_settled_block_matches_per_frame_oracle_bit_for_bit() {
         oracle.commit_block();
         assert!(fast.inputs[0].filled, "expected mature input ring");
 
-        // Exercise rollback + two consecutive mature settled blocks.
+        // Exercise rollback + irregular block sizes across chunk boundaries
+        // (1, 17, 63, 64, 65, 130) to validate ring wrap and tail handling.
         let mut junk = vec![[0.9_f32, -0.9]; 64];
         fast.begin_block();
         fast.process_block(&mut junk, &hex_lattice::EMPTY_DEVICE_RESOURCES);
         fast.rollback_block();
 
-        for block_idx in 0..2 {
-            let mut fast_buf: Vec<StereoFrame> = (0..128)
+        let mut offset = warmup_len;
+        for (block_idx, block_len) in [1_usize, 17, 63, 64, 65, 130].into_iter().enumerate() {
+            let mut fast_buf: Vec<StereoFrame> = (0..block_len)
                 .map(|i| {
-                    let n = (warmup_len + block_idx * 128 + i) as f32;
+                    let n = (offset + i) as f32;
                     [
                         (n * 0.041).sin() * 0.25 + 0.01,
                         (n * 0.073).cos() * 0.25 - 0.01,
                     ]
                 })
                 .collect();
+            offset += block_len;
             let mut oracle_buf = fast_buf.clone();
             fast.begin_block();
             fast.process_block(&mut fast_buf, &hex_lattice::EMPTY_DEVICE_RESOURCES);
@@ -435,7 +453,7 @@ fn mature_settled_block_matches_per_frame_oracle_bit_for_bit() {
                 assert_eq!(
                     a.map(f32::to_bits),
                     b.map(f32::to_bits),
-                    "mature mismatch density={density} spin={spin_on} chorus={chorus_on} block={block_idx} frame={i}: {a:?} != {b:?}"
+                    "mature mismatch density={density} spin={spin_on} chorus={chorus_on} size={size} scale={scale} block={block_idx} (len={block_len}) frame={i}: {a:?} != {b:?}"
                 );
             }
         }
