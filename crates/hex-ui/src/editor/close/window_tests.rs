@@ -1,0 +1,751 @@
+// Run with --features ui-test-support. These exercise the actual asynchronous
+// prompt completion and window lifecycle without opening a user's project.
+
+use super::*;
+use gpui::{
+    AnyWindowHandle, AppContext, Empty, Entity, MouseButton, MouseDownEvent, MouseUpEvent,
+    TestAppContext, VisualTestContext, point,
+};
+use hex_session::service::{Event, Request, Service, ViewState};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+fn settle_close(cx: &mut TestAppContext) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        cx.run_until_parked();
+        let mut pending = false;
+        for handle in cx.windows() {
+            let _ = cx.update_window(handle, |_, window, cx| {
+                if let Some(editor) = window.root::<EditorView>().flatten() {
+                    editor.update(cx, |view, cx| {
+                        if matches!(
+                            view.persistence.automation_close_preflight.state,
+                            PreflightState::Draining { .. }
+                                | PreflightState::Waiting { .. }
+                                | PreflightState::Ready { .. }
+                                | PreflightState::Dispatching { .. }
+                        ) {
+                            pending = true;
+                            view.tick(cx);
+                        }
+                    });
+                }
+            });
+        }
+        if !pending {
+            break;
+        }
+        assert!(Instant::now() < deadline, "close preflight did not settle");
+        std::thread::yield_now();
+    }
+    cx.run_until_parked();
+}
+
+fn next_service_event(service: &Service) -> Event {
+    let start = Instant::now();
+    loop {
+        match service.try_event() {
+            Ok(event) => return event,
+            Err(std::sync::mpsc::TryRecvError::Empty)
+                if start.elapsed() < Duration::from_secs(2) =>
+            {
+                std::thread::yield_now();
+            }
+            Err(error) => panic!("project worker event unavailable: {error}"),
+        }
+    }
+}
+
+fn next_editor_service_event(editor: &Entity<EditorView>, cx: &mut TestAppContext) -> Event {
+    let start = Instant::now();
+    loop {
+        match editor.read_with(cx, |view, _| view.service.try_event()) {
+            Ok(event) => return event,
+            Err(std::sync::mpsc::TryRecvError::Empty)
+                if start.elapsed() < Duration::from_secs(3) =>
+            {
+                std::thread::yield_now();
+            }
+            Err(error) => panic!("project worker event unavailable: {error}"),
+        }
+    }
+}
+
+fn dirty_replaced_window(cx: &mut TestAppContext) -> (AnyWindowHandle, Entity<EditorView>) {
+    let bootstrap = cx.add_window(|_, _| Empty);
+    let handle = *bootstrap;
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            let service = Service::new(48_000, 32, 8_000_000).expect("disposable service");
+            let _ = next_service_event(&service);
+            service
+                .submit(Request::Edit(hex_project::Command::AddTrack {
+                    name: "close fixture".into(),
+                }))
+                .unwrap();
+            let dirty = next_service_event(&service);
+            let editor = window.replace_root(cx, |window, cx| {
+                EditorView::new(window, cx, service, Err("test offline output".into()))
+            });
+            super::super::install_close_guard(window, cx, editor.downgrade());
+            editor.update(cx, |view, cx| {
+                view.receive(dirty);
+                cx.notify();
+            });
+            editor
+        })
+        .expect("bootstrap window");
+    (handle, editor)
+}
+
+#[gpui::test]
+fn unresolved_retiring_editor_cancels_quit_and_keeps_session_open(cx: &mut TestAppContext) {
+    use hex_session::service::{DeviceAutomationTakeProgress, RetiringEditorCloseBlocker};
+    let (handle, editor) = dirty_replaced_window(cx);
+    let request = cx
+        .update_window(handle, |_, window, cx| {
+            editor.update(cx, |view, cx| {
+                view.request_quit(window, cx);
+                assert!(view.tick_automation_close(cx));
+                let PreflightState::Waiting {
+                    request,
+                    quit: true,
+                    ..
+                } = view.persistence.automation_close_preflight.state
+                else {
+                    panic!("quit did not query the Session");
+                };
+                request
+            })
+        })
+        .unwrap();
+    let mut event = next_editor_service_event(&editor, cx);
+    let completion = event.device_automation_take_complete.as_mut().unwrap();
+    assert_eq!(completion.request_id, request);
+    completion.progress =
+        DeviceAutomationTakeProgress::CloseRetiringEditor(RetiringEditorCloseBlocker::Unresolved);
+    editor.update(cx, |view, cx| {
+        view.receive(event);
+        view.tick_automation_close(cx);
+    });
+    settle_close(cx);
+    assert_eq!(cx.windows().len(), 1);
+    assert!(!cx.has_pending_prompt());
+    editor.read_with(cx, |view, _| {
+        assert!(!view.persistence.automation_close_preflight.frozen());
+        assert_eq!(
+            view.error.as_deref(),
+            Some("original vst3 editor changes need recovery · close cancelled")
+        );
+        view.service
+            .submit(Request::QueryDeviceAutomationCloseSafety { request_id: 1003 })
+            .unwrap();
+    });
+    let response = next_editor_service_event(&editor, cx);
+    assert_eq!(
+        response.device_automation_take_complete.unwrap().request_id,
+        1003
+    );
+}
+
+#[gpui::test]
+fn invalidated_vst3_admission_keeps_the_window_open_after_discard(cx: &mut TestAppContext) {
+    let (handle, editor) = dirty_replaced_window(cx);
+    cx.update_window(handle, |_, window, cx| {
+        editor.update(cx, |view, cx| view.request_quit(window, cx));
+    })
+    .unwrap();
+    settle_close(cx);
+    assert!(cx.has_pending_prompt());
+    let attempt = editor.read_with(cx, |view, _| {
+        let owner = view
+            .persistence
+            .automation_close_preflight
+            .vst3
+            .as_ref()
+            .unwrap();
+        owner.invalidate();
+        Arc::downgrade(owner)
+    });
+    cx.simulate_prompt_answer("discard");
+    settle_close(cx);
+    assert!(attempt.upgrade().is_none());
+    assert_eq!(cx.windows().len(), 1);
+    assert!(editor.read_with(cx, |view, _| {
+        view.error.as_deref() == Some("vst3 editor or project changed · close cancelled")
+    }));
+}
+
+#[gpui::test]
+fn automation_close_freezes_admission_until_prompt_cancellation(cx: &mut TestAppContext) {
+    let (handle, editor) = dirty_replaced_window(cx);
+    cx.update_window(handle, |_, window, cx| {
+        editor.update(cx, |view, cx| {
+            view.request_quit(window, cx);
+            assert!(view.persistence.automation_close_preflight.frozen());
+            let track = view.state.as_ref().unwrap().project.tracks()[0].id();
+            let target = hex_session::device_gesture::GestureTarget::TrackGain { track };
+            assert!(
+                view.begin_device_gesture(target, hex_lattice_contract::ParameterValue::Float(0.5))
+                    .is_err()
+            );
+            assert!(
+                view.begin_native_automation_touch(
+                    target,
+                    hex_lattice_contract::ParameterValue::Float(0.5)
+                )
+                .is_err()
+            );
+        });
+    })
+    .unwrap();
+    settle_close(cx);
+    assert!(cx.has_pending_prompt());
+    let attempt = editor.read_with(cx, |view, _| {
+        assert!(view.persistence.automation_close_preflight.frozen());
+        Arc::downgrade(
+            view.persistence
+                .automation_close_preflight
+                .vst3
+                .as_ref()
+                .unwrap(),
+        )
+    });
+    cx.simulate_prompt_answer("cancel");
+    settle_close(cx);
+    editor.read_with(cx, |view, _| {
+        assert!(!view.persistence.automation_close_preflight.frozen())
+    });
+    assert!(attempt.upgrade().is_none());
+    assert_eq!(cx.windows().len(), 1);
+    editor.update(cx, |view, cx| {
+        let revision = view.state.as_ref().unwrap().revision;
+        view.persistence.automation_close_preflight.state = PreflightState::Waiting {
+            request: 1000,
+            quit: false,
+            generation: view.project_generation,
+            revision,
+            deadline: Instant::now(),
+        };
+        assert!(view.tick_automation_close(cx));
+        assert!(!view.persistence.automation_close_preflight.frozen());
+        view.persistence.automation_close_preflight.observe(
+            1000,
+            CloseSafety::Safe {
+                admitted_edits: false,
+            },
+            view.project_generation,
+            revision,
+        );
+        assert!(
+            !view.persistence.automation_close_preflight.frozen(),
+            "late safe response stays retired"
+        );
+        view.persistence.automation_close_preflight.state = PreflightState::Waiting {
+            request: 1001,
+            quit: false,
+            generation: view.project_generation,
+            revision,
+            deadline: Instant::now() + Duration::from_secs(1),
+        };
+        view.persistence.automation_close_preflight.observe(
+            1001,
+            CloseSafety::AutomationBlocked,
+            view.project_generation,
+            revision,
+        );
+        view.tick_automation_close(cx);
+    });
+    settle_close(cx);
+    assert!(!cx.has_pending_prompt());
+    editor.read_with(cx, |view, _| {
+        assert!(!view.persistence.automation_close_preflight.frozen())
+    });
+    assert_eq!(cx.windows().len(), 1);
+}
+
+fn click_custom_close(visual: &mut VisualTestContext) {
+    let bounds = visual
+        .debug_bounds("window-control-close")
+        .expect("custom close hitbox");
+    let position = point(
+        bounds.origin.x + bounds.size.width / 2.0,
+        bounds.origin.y + bounds.size.height / 2.0,
+    );
+    visual.simulate_event(MouseDownEvent {
+        position,
+        modifiers: Default::default(),
+        button: MouseButton::Left,
+        click_count: 1,
+        first_mouse: false,
+    });
+    visual.simulate_event(MouseUpEvent {
+        position,
+        modifiers: Default::default(),
+        button: MouseButton::Left,
+        click_count: 1,
+    });
+}
+
+#[gpui::test]
+fn custom_close_button_removes_a_clean_editor_window(cx: &mut TestAppContext) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let (handle, editor) = dirty_replaced_window(cx);
+    mark_clean(&editor, cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    click_custom_close(&mut visual);
+    visual.run_until_parked();
+    settle_close(cx);
+    assert!(cx.windows().is_empty());
+}
+
+#[gpui::test]
+fn custom_close_button_keeps_cancelled_dirty_window_and_discards_on_second_close(
+    cx: &mut TestAppContext,
+) {
+    if !cfg!(target_os = "macos") {
+        return;
+    }
+    let (handle, _) = dirty_replaced_window(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    click_custom_close(&mut visual);
+    settle_close(cx);
+    assert!(cx.has_pending_prompt());
+    click_custom_close(&mut visual);
+    settle_close(cx);
+    assert!(cx.has_pending_prompt());
+    settle_close(cx);
+    cx.simulate_prompt_answer("cancel");
+    settle_close(cx);
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(cx.windows().len(), 1);
+
+    visual.run_until_parked();
+    click_custom_close(&mut visual);
+    settle_close(cx);
+    assert!(cx.has_pending_prompt());
+    settle_close(cx);
+    cx.simulate_prompt_answer("discard");
+    settle_close(cx);
+    assert!(cx.windows().is_empty());
+}
+
+#[gpui::test]
+fn cancel_then_discard_closes_replaced_bootstrap_window(cx: &mut TestAppContext) {
+    let (handle, editor) = dirty_replaced_window(cx);
+    cx.update_window(handle, |_, window, cx| {
+        editor.update(cx, |view, cx| {
+            assert!(!view.request_window_close(window, cx));
+        });
+    })
+    .expect("dirty window");
+    settle_close(cx);
+    assert!(cx.has_pending_prompt());
+    settle_close(cx);
+    cx.simulate_prompt_answer("cancel");
+    settle_close(cx);
+    assert_eq!(cx.windows().len(), 1);
+    editor.read_with(cx, |view, _| {
+        assert!(!view.persistence.close_prompt_open);
+        assert!(view.state.as_ref().is_some_and(|state| state.unsaved));
+        assert_eq!(view.worker_requests_pending, 0);
+    });
+    cx.update_window(handle, |_, window, cx| {
+        editor.update(cx, |view, cx| {
+            assert!(!view.request_window_close(window, cx));
+            // A second close while the sheet is open must not create a second prompt.
+            assert!(!view.request_window_close(window, cx));
+        });
+    })
+    .expect("cancel preserved window");
+    settle_close(cx);
+    cx.simulate_prompt_answer("discard");
+    settle_close(cx);
+    assert!(!cx.has_pending_prompt());
+    assert!(cx.windows().is_empty());
+    assert!(cx.update_window(handle, |_, _, _| ()).is_err());
+}
+
+#[gpui::test]
+fn quit_cancel_then_discard_removes_confirmed_window(cx: &mut TestAppContext) {
+    let (handle, editor) = dirty_replaced_window(cx);
+    cx.update_window(handle, |_, window, cx| {
+        editor.update(cx, |view, cx| view.request_quit(window, cx));
+    })
+    .expect("dirty window");
+    settle_close(cx);
+    cx.simulate_prompt_answer("cancel");
+    settle_close(cx);
+    assert_eq!(cx.windows().len(), 1);
+    assert!(!editor.read_with(cx, |view, _| view.persistence.close_prompt_open));
+    cx.update_window(handle, |_, window, cx| {
+        editor.update(cx, |view, cx| view.request_quit(window, cx));
+    })
+    .expect("cancel preserved window");
+    settle_close(cx);
+    cx.simulate_prompt_answer("discard");
+    settle_close(cx);
+    assert!(!cx.has_pending_prompt());
+    assert!(cx.windows().is_empty());
+}
+
+#[gpui::test]
+fn clean_base_device_draft_is_committed_before_cancel_and_discard_prompt(cx: &mut TestAppContext) {
+    let bootstrap = cx.add_window(|_, _| Empty);
+    let handle = *bootstrap;
+    let service = Service::new(48_000, 32, 8_000_000).expect("disposable service");
+    let _ = next_service_event(&service);
+    service
+        .submit(Request::Edit(hex_project::Command::AddTrack {
+            name: "device draft".into(),
+        }))
+        .expect("add track");
+    let track = next_service_event(&service).state.project.tracks()[0].id();
+    let type_id = hex_session::device_gesture::DeviceTypeId::new("hex.utility").expect("type id");
+    service
+        .submit(Request::AddNativeDevice {
+            track,
+            class: hex_engine::NativeDeviceClass::Effect,
+            type_id: Box::new(type_id),
+            before: None,
+        })
+        .expect("add utility");
+    let device_event = next_service_event(&service);
+    let device = device_event.state.project.tracks()[0].devices()[0].id();
+    let path_guard = crate::test_temp::TestTempFile::new("hex-clean-device-draft", "hex");
+    let path = path_guard.path().to_path_buf();
+    service
+        .submit(Request::SaveNew(path.clone()))
+        .expect("save clean base");
+    let device_event = next_service_event(&service);
+    assert!(!device_event.state.unsaved);
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            let editor = window.replace_root(cx, |window, cx| {
+                EditorView::new(window, cx, service, Err("test offline output".into()))
+            });
+            super::super::install_close_guard(window, cx, editor.downgrade());
+            editor.update(cx, |view, cx| {
+                let state = &device_event.state;
+                view.state = Some(Arc::new(ViewState {
+                    canonical_audio_source: None,
+                    comparison_audio: None,
+                    project: Arc::clone(&state.project),
+                    waveforms: state.waveforms.clone(),
+                    source_overviews: state.source_overviews.clone(),
+                    audio_clip_waveforms: state.audio_clip_waveforms.clone(),
+                    midi_preview: Arc::clone(&state.midi_preview),
+                    gain_preview: Ok(Arc::new(hex_engine::GainAutomationPreview::default())),
+                    timeline_frames: state.timeline_frames,
+                    can_undo: false,
+                    can_redo: false,
+                    revision: state.revision,
+                    unsaved: false,
+                    document_path: None,
+                }));
+                view.begin_device_gesture(
+                    hex_session::device_gesture::GestureTarget::DeviceParameter {
+                        device,
+                        parameter: hex_session::device_gesture::ParameterId::new(1)
+                            .expect("gain parameter"),
+                    },
+                    hex_session::device_gesture::ParameterValue::Float(1.0),
+                )
+                .expect("begin clean-base gesture");
+                view.change_device_gesture(hex_session::device_gesture::ParameterValue::Float(2.0))
+                    .expect("draft parameter change");
+                cx.notify();
+            });
+            editor
+        })
+        .expect("device editor window");
+    cx.update_window(handle, |_, window, cx| {
+        editor.update(cx, |view, cx| {
+            assert!(!view.request_window_close(window, cx));
+        });
+    })
+    .expect("close with draft");
+    settle_close(cx);
+    assert!(cx.has_pending_prompt());
+    settle_close(cx);
+    cx.simulate_prompt_answer("cancel");
+    settle_close(cx);
+    assert_eq!(cx.windows().len(), 1);
+    editor.read_with(cx, |view, _| {
+        assert!(view.state.as_ref().is_some_and(|state| state.unsaved));
+        assert!(
+            view.device_panel.gesture.snapshot().is_none(),
+            "close finalized the draft"
+        );
+        view.service.submit(Request::Undo).unwrap();
+    });
+    let undone = next_editor_service_event(&editor, cx);
+    assert!(undone.error.is_none());
+    assert_eq!(undone.state.project, device_event.state.project);
+    editor.update(cx, |view, _| {
+        view.receive(undone);
+        view.service.submit(Request::Redo).unwrap();
+    });
+    let redone = next_editor_service_event(&editor, cx);
+    assert!(redone.error.is_none());
+    editor.update(cx, |view, _| {
+        view.receive(redone);
+    });
+    cx.update_window(handle, |_, window, cx| {
+        editor.update(cx, |view, cx| {
+            assert!(!view.request_window_close(window, cx));
+        });
+    })
+    .expect("second close");
+    settle_close(cx);
+    cx.simulate_prompt_answer("discard");
+    settle_close(cx);
+    assert!(cx.windows().is_empty());
+}
+
+#[gpui::test]
+fn failed_gesture_compile_refuses_deferred_save_and_export(cx: &mut TestAppContext) {
+    let service = Service::new(48_000, 64, 8_000_000).expect("disposable service");
+    let _ = next_service_event(&service);
+    service
+        .submit(Request::Edit(hex_project::Command::AddTrack {
+            name: "compile-limited chain".into(),
+        }))
+        .expect("add track");
+    let mut state = next_service_event(&service).state;
+    let track = state.project.tracks()[0].id();
+    let type_id = hex_session::device_gesture::DeviceTypeId::new("hex.utility").expect("type id");
+    let mut devices = Vec::new();
+    for _ in 0..24 {
+        service
+            .submit(Request::AddNativeDevice {
+                track,
+                class: hex_engine::NativeDeviceClass::Effect,
+                type_id: Box::new(type_id),
+                before: None,
+            })
+            .expect("add utility");
+        let event = next_service_event(&service);
+        devices.push(
+            event.state.project.tracks()[0]
+                .devices()
+                .last()
+                .unwrap()
+                .id(),
+        );
+        state = event.state;
+    }
+    let gain = hex_session::device_gesture::ParameterId::new(1).expect("gain parameter");
+    let invalid_value = hex_session::device_gesture::ParameterValue::Float(56.234_13);
+    let mut rejected_device = None;
+    for device in devices {
+        service
+            .submit(Request::SetDeviceParameter {
+                device,
+                parameter: gain,
+                value: invalid_value,
+            })
+            .expect("probe device capacity");
+        let event = next_service_event(&service);
+        if event.error.is_some() {
+            rejected_device = Some(device);
+            state = event.state;
+            break;
+        }
+        state = event.state;
+    }
+    let device = rejected_device.expect("dense chain rejects one candidate");
+    let save_guard = crate::test_temp::TestTempFile::new("hex-refused-gesture", "hex");
+    let export_guard = crate::test_temp::TestTempFile::new("hex-refused-gesture", "wav");
+    let save_path = save_guard.path().to_path_buf();
+    let export_path = export_guard.path().to_path_buf();
+
+    let bootstrap = cx.add_window(|_, _| Empty);
+    let handle = *bootstrap;
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            let editor = window.replace_root(cx, |window, cx| {
+                EditorView::new(window, cx, service, Err("test offline output".into()))
+            });
+            editor.update(cx, |view, cx| {
+                view.state = Some(Arc::clone(&state));
+                view.begin_device_gesture(
+                    hex_session::device_gesture::GestureTarget::DeviceParameter {
+                        device,
+                        parameter: gain,
+                    },
+                    hex_session::device_gesture::ParameterValue::Float(1.0),
+                )
+                .expect("begin parameter gesture");
+                cx.notify();
+            });
+            editor
+        })
+        .expect("device editor window");
+
+    editor.read_with(cx, |view, _| assert_eq!(view.worker_requests_pending, 1));
+    let begin = next_editor_service_event(&editor, cx);
+    let begin_ack = begin.gesture_ack.expect("begin acknowledgement");
+    assert!(begin_ack.accepted);
+    editor.update(cx, |view, _| {
+        assert!(view.acknowledge_device_gesture(&begin_ack))
+    });
+
+    editor.update(cx, |view, _| {
+        let pending_before = view.worker_requests_pending;
+        view.change_device_gesture(invalid_value)
+            .expect("stage invalid final value");
+        assert_eq!(view.worker_requests_pending, pending_before + 1);
+    });
+    let preview = next_editor_service_event(&editor, cx);
+    let preview_ack = preview.gesture_ack.expect("preview acknowledgement");
+    assert!(!preview_ack.accepted);
+    editor.update(cx, |view, _| {
+        assert!(view.acknowledge_device_gesture(&preview_ack))
+    });
+
+    let export_control = hex_session::service::ExportControl::default();
+    editor.update(cx, |view, _| {
+        let pending_before = view.worker_requests_pending;
+        assert!(view.enqueue_device_barrier(Request::SaveNew(save_path.clone())));
+        let owner = hex_session::service::preset::Owner {
+            project_generation: view.project_generation,
+            revision: view.state.as_ref().unwrap().revision,
+            device,
+            class: hex_engine::NativeDeviceClass::Effect,
+            type_id,
+        };
+        assert!(view.enqueue_device_barrier(Request::SaveDevicePreset {
+            owner,
+            path: save_path.with_extension("hex-device-preset.json"),
+        }));
+        assert!(view.enqueue_device_barrier(Request::LoadDevicePreset {
+            owner,
+            path: save_path.with_extension("hex-device-preset.json"),
+        }));
+        assert!(view.enqueue_device_barrier(Request::ExportRange {
+            path: export_path.clone(),
+            start: 0,
+            frames: Some(256),
+            signal: hex_session::service::ExportSignal::Main,
+            control: export_control.clone(),
+            format: hex_session::service::ExportFormat::Pcm16,
+            publication: hex_session::service::ExportPublication::CreateNew,
+        }));
+        view.persistence.export_control = Some(export_control.clone());
+        view.persistence.export_window = Some(handle);
+        view.persistence.saving_project = true;
+        view.persistence.export_pending = true;
+        assert_eq!(view.worker_requests_pending, pending_before + 1);
+    });
+    let commit = next_editor_service_event(&editor, cx);
+    let commit_ack = commit.gesture_ack.expect("commit acknowledgement");
+    assert!(!commit_ack.accepted);
+    editor.update(cx, |view, _| {
+        assert!(view.acknowledge_device_gesture(&commit_ack));
+        assert!(!view.persistence.saving_project);
+        assert!(!view.persistence.export_pending);
+        assert!(view.persistence.export_control.is_none());
+        assert!(view.persistence.export_window.is_none());
+        assert!(view.device_panel.gesture_barriers.is_empty());
+        assert!(view.pending_requests.is_empty());
+        assert!(view.error.is_some());
+    });
+
+    assert!(export_control.is_cancelled());
+    assert!(
+        !save_path.exists(),
+        "failed gesture must not save old value"
+    );
+    assert!(
+        !export_path.exists(),
+        "failed gesture must not export old value"
+    );
+    assert!(matches!(
+        editor.read_with(cx, |view, _| view.service.try_export_event()),
+        Err(std::sync::mpsc::TryRecvError::Empty)
+    ));
+    cx.update_window(handle, |_, window, _| window.remove_window())
+        .expect("remove test window");
+}
+
+fn mark_clean(editor: &Entity<EditorView>, cx: &mut TestAppContext) {
+    let path_guard = crate::test_temp::TestTempFile::new("hex-close-clean", "hex");
+    let path = path_guard.path().to_path_buf();
+    editor.update(cx, |view, _| {
+        view.service.submit(Request::SaveNew(path.clone())).unwrap()
+    });
+    let event = next_editor_service_event(editor, cx);
+    assert!(event.error.is_none(), "{:?}", event.error);
+    editor.update(cx, |view, _| {
+        view.receive(event);
+    });
+}
+
+#[gpui::test]
+fn os_quit_with_unsaved_work_waits_on_the_prompt(cx: &mut TestAppContext) {
+    cx.update(install_quit_gate);
+    let (_, editor) = dirty_replaced_window(cx);
+    assert!(cx.simulate_should_quit());
+    settle_close(cx);
+    assert!(cx.has_pending_prompt());
+    assert!(cx.quit_request_pending());
+    assert!(cx.quit_replies().is_empty(), "no answer before the prompt");
+    settle_close(cx);
+    cx.simulate_prompt_answer("cancel");
+    settle_close(cx);
+    assert_eq!(cx.quit_replies(), [false]);
+    assert_eq!(cx.windows().len(), 1);
+    assert!(!editor.read_with(cx, |view, _| view.persistence.close_prompt_open));
+
+    assert!(cx.simulate_should_quit());
+    settle_close(cx);
+    cx.simulate_prompt_answer("discard");
+    settle_close(cx);
+    assert_eq!(cx.quit_replies(), [false, true]);
+    assert!(cx.windows().is_empty());
+}
+
+#[gpui::test]
+fn os_quit_of_a_clean_project_terminates_at_once(cx: &mut TestAppContext) {
+    cx.update(install_quit_gate);
+    let (_, editor) = dirty_replaced_window(cx);
+    mark_clean(&editor, cx);
+    assert!(cx.simulate_should_quit());
+    settle_close(cx);
+    assert!(!cx.has_pending_prompt());
+    assert_eq!(cx.quit_replies(), [true]);
+    // The project workers were joined before terminate was answered.
+    assert!(editor.read_with(cx, |view, _| matches!(
+        view.service.submit(Request::Undo),
+        Err(hex_session::service::SubmitError::Closed(_))
+    )));
+    assert!(cx.windows().is_empty());
+}
+
+#[gpui::test]
+fn menu_quit_prompts_once_and_answers_its_own_terminate_request(cx: &mut TestAppContext) {
+    cx.update(install_quit_gate);
+    let (handle, editor) = dirty_replaced_window(cx);
+    cx.update_window(handle, |_, window, cx| {
+        editor.update(cx, |view, cx| view.request_quit(window, cx));
+    })
+    .expect("dirty window");
+    settle_close(cx);
+    cx.simulate_prompt_answer("discard");
+    settle_close(cx);
+    assert!(cx.windows().is_empty());
+    // On macOS that confirmed cx.quit() re-enters as a termination request.
+    assert!(cx.simulate_should_quit());
+    settle_close(cx);
+    assert!(
+        !cx.has_pending_prompt(),
+        "confirmed quit must not prompt again"
+    );
+    assert_eq!(cx.quit_replies(), [true]);
+}
