@@ -429,6 +429,22 @@ impl SignalRuntime {
             .process_edge_scaled_add(index, input, gain, output)
             .map_err(error)
     }
+    pub(crate) fn edge_scaled_write_block(
+        &mut self,
+        index: usize,
+        input: &[Frame],
+        gain: f32,
+        output: &mut [Frame],
+    ) -> Result<(), Invalid> {
+        let index = *self
+            .delay_graph
+            .pre_main_edges
+            .get(index)
+            .ok_or(Invalid("mapped delay edge is missing"))?;
+        self.delays
+            .process_edge_scaled_write(index, input, gain, output)
+            .map_err(error)
+    }
     pub(crate) fn fader(
         &self,
         track: &Track,

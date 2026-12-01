@@ -884,6 +884,7 @@ fn delay_pair_process_add_and_scaled_add_match_process_in_place_bitwise() {
         let mut opt_add = DelayPair::new(cap, CompensationLimits::default()).unwrap();
         let mut ref_scaled = DelayPair::new(cap, CompensationLimits::default()).unwrap();
         let mut opt_scaled = DelayPair::new(cap, CompensationLimits::default()).unwrap();
+        let mut opt_write = DelayPair::new(cap, CompensationLimits::default()).unwrap();
         let mut seed = 0x1234_5678_9abc_def0_u64;
         let mut next_sample = || -> f32 {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
@@ -919,6 +920,11 @@ fn delay_pair_process_add_and_scaled_add_match_process_in_place_bitwise() {
                 .process_scaled_add(&input, gain, &mut poison)
                 .unwrap();
             opt_scaled.rollback_transaction().unwrap();
+            opt_write.begin_transaction().unwrap();
+            opt_write
+                .process_scaled_write(&input, gain, &mut poison)
+                .unwrap();
+            opt_write.rollback_transaction().unwrap();
 
             // Reference vs opt for process_add.
             let mut ref_buf = input.clone();
@@ -979,6 +985,33 @@ fn delay_pair_process_add_and_scaled_add_match_process_in_place_bitwise() {
             );
             assert_eq!(
                 opt_scaled.history_is_silent(),
+                ref_scaled.history_is_silent()
+            );
+
+            // Reference (zeroed buffer + scaled add) vs opt for process_scaled_write.
+            let ref_wout: Vec<Frame> = ref_sbuf
+                .iter()
+                .map(|&src| [0.0 + src[0], 0.0 + src[1]])
+                .collect();
+            let mut opt_wout = vec![[123.0_f32, -456.0_f32]; chunk_len];
+            opt_write.begin_transaction().unwrap();
+            opt_write
+                .process_scaled_write(&input, gain, &mut opt_wout)
+                .unwrap();
+            opt_write.commit_transaction().unwrap();
+            assert_eq!(
+                opt_wout
+                    .iter()
+                    .map(|f| [f[0].to_bits(), f[1].to_bits()])
+                    .collect::<Vec<_>>(),
+                ref_wout
+                    .iter()
+                    .map(|f| [f[0].to_bits(), f[1].to_bits()])
+                    .collect::<Vec<_>>(),
+                "process_scaled_write cap={cap} len={chunk_len} gain={gain}"
+            );
+            assert_eq!(
+                opt_write.history_is_silent(),
                 ref_scaled.history_is_silent()
             );
         }

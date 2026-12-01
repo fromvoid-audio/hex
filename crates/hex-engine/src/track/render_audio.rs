@@ -238,6 +238,28 @@ impl Track {
     ) -> Result<(), Invalid> {
         self.render_raw_audio_excluding(start, output, pages, [None; 2])
     }
+
+    /// Overwrite `output` directly when this track has a single resident,
+    /// un-faded, unity-gain, non-sparse clip covering `[start, start + output.len())`,
+    /// avoiding a prior `output.fill([0.0; 2])` and read-modify-write.
+    pub(crate) fn try_render_raw_audio_overwrite(&self, start: u64, output: &mut [Frame]) -> bool {
+        if !self.audio_content_enabled() || self.clips.len() != 1 {
+            return false;
+        }
+        let Some(end) = start.checked_add(output.len() as u64) else {
+            return false;
+        };
+        let clip = &self.clips[0];
+        if clip.is_streamed() || clip.start > start || clip.end < end {
+            return false;
+        }
+        let metadata = clip.metadata.as_deref();
+        if metadata.is_some_and(|m| m.sparse.is_some() || m.fade.is_some() || m.gain != 1.0) {
+            return false;
+        }
+        let source_phase = metadata.map_or(0, |m| m.source_phase);
+        clip.render_neutral_overwrite(start, source_phase, output)
+    }
     pub(crate) fn render_raw_audio_excluding<P: MediaPages + ?Sized>(
         &self,
         start: u64,

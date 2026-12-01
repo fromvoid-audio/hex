@@ -109,8 +109,11 @@ impl SessionPlayback {
             &mut render_scratch.arr_beats,
             &mut render_scratch.perf_beats,
         )?;
-        for scratch in &mut self.return_scratch {
-            scratch[..count].fill([0.0; 2]);
+        let mut return_written_mask = 0_u64;
+        if self.return_scratch.len() > 64 {
+            for scratch in &mut self.return_scratch[64..] {
+                scratch[..count].fill([0.0; 2]);
+            }
         }
         let (detached, detached_sends) = if self.has_grouped_detached_tails() {
             let cells = self.route_scratch.len() * count;
@@ -209,6 +212,7 @@ impl SessionPlayback {
                     wave,
                     inputs,
                     external,
+                    &mut return_written_mask,
                 )?
             } else {
                 parallel_wave::StagedWave::none()
@@ -230,6 +234,7 @@ impl SessionPlayback {
                         capture,
                         wave,
                         &mut wave_err,
+                        &mut return_written_mask,
                     );
                     continue;
                 }
@@ -256,10 +261,18 @@ impl SessionPlayback {
                             inputs,
                             foreign,
                             external,
+                            &mut return_written_mask,
                         ),
                     crate::signal_graph::Owner::Return(index) => self
                         .render_compensated_return_inline(
-                            index, &ctx, scratch, observer, capture, foreign, external,
+                            index,
+                            &ctx,
+                            scratch,
+                            observer,
+                            capture,
+                            foreign,
+                            external,
+                            &mut return_written_mask,
                         ),
                 };
                 if let Err(err) = inline_res {

@@ -519,6 +519,19 @@ impl CompensationRuntime {
             .process_scaled_add(input, gain, output)
     }
 
+    pub(crate) fn process_edge_scaled_write(
+        &mut self,
+        edge_index: usize,
+        input: &[Frame],
+        gain: f32,
+        output: &mut [Frame],
+    ) -> Result<(), CompensationError> {
+        self.edges
+            .get_mut(edge_index)
+            .ok_or(CompensationError::InvalidIndex)?
+            .process_scaled_write(input, gain, output)
+    }
+
     /// Silence is ordinary input and still advances pending ring samples.
     pub fn process_edge_silence(
         &mut self,
