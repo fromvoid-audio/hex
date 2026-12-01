@@ -140,7 +140,12 @@ impl WaveClockWindow {
         stamps: &[Option<TransportStamp>],
         max_delay: usize,
     ) {
-        self.fill_from_compensated_delays(delays, stamps, max_delay, &mut []);
+        self.fill_from_compensated_delays(
+            delays,
+            crate::compensation::IncomingStamps::Slice(stamps),
+            max_delay,
+            &mut [],
+        );
     }
 
     /// Populate from a compensated delay ring for both low-delay stages
@@ -149,14 +154,15 @@ impl WaveClockWindow {
     pub(crate) fn fill_from_compensated_delays(
         &mut self,
         delays: &crate::compensation::CompensationRuntime,
-        stamps: &[Option<TransportStamp>],
+        stamps: crate::compensation::IncomingStamps<'_>,
         base_max_delay: usize,
         high_delays: &mut [u32],
     ) {
         let incoming_len = stamps.len().min(WAVE_MAX_FRAMES);
         self.incoming_len = incoming_len;
-        for (slot, stamp) in self.incoming[..incoming_len].iter_mut().zip(stamps) {
-            *slot = stamp
+        for (i, slot) in self.incoming[..incoming_len].iter_mut().enumerate() {
+            *slot = stamps
+                .stamp(i)
                 .map(WaveStamp::from_transport_stamp)
                 .unwrap_or_default();
         }
@@ -164,8 +170,7 @@ impl WaveClockWindow {
         self.history_len = history_len;
         for (delay, slot) in self.history[..history_len].iter_mut().enumerate() {
             *slot = delays
-                .stamp_at_delay_ref(delay as u32)
-                .copied()
+                .stamp_at_delay(delay as u32)
                 .map(WaveStamp::from_transport_stamp)
                 .unwrap_or_default();
         }
@@ -186,8 +191,7 @@ impl WaveClockWindow {
             window.len = len;
             for (i, slot) in window.stamps[..len].iter_mut().enumerate() {
                 *slot = delays
-                    .stamp_at_delay_ref(start + i as u32)
-                    .copied()
+                    .stamp_at_delay(start + i as u32)
                     .map(WaveStamp::from_transport_stamp)
                     .unwrap_or_default();
             }
@@ -832,7 +836,12 @@ mod tests {
         let mut window = WaveClockWindow::default();
         // Mix overlapping and disjoint high PDC arrival delays (>= 512 frames).
         let mut high = [4096, 512, 600, 2048, 512];
-        window.fill_from_compensated_delays(&runtime, &incoming, 64, &mut high);
+        window.fill_from_compensated_delays(
+            &runtime,
+            crate::compensation::IncomingStamps::Slice(&incoming),
+            64,
+            &mut high,
+        );
         assert!(window.high_delay_len >= 3);
 
         for delay in [64u32, 512, 600, 2048, 4096] {

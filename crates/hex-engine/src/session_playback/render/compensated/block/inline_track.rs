@@ -260,7 +260,8 @@ impl SessionPlayback {
                 let track = &self.revision.arrangement().tracks()[index];
                 let midi_route = effective_midi_route(&self.revision, &self.route_scratch, index)?;
                 for (i, dst) in generator.iter_mut().enumerate().take(count) {
-                    let clock = crate::signal_graph::OriginClock(ctx.stamps[i].as_ref());
+                    let stamp = ctx.stamps.stamp(i);
+                    let clock = crate::signal_graph::OriginClock(stamp.as_ref());
                     let mut wet = [[0.0; 2]];
                     self.foreign_arrangement.render_frame(
                         index,
@@ -302,7 +303,7 @@ impl SessionPlayback {
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
 
             if has_source_effects {
-                let clock = OriginWindow::with_summary(
+                let clock = OriginWindow::from_incoming(
                     &compensation.delays,
                     ctx.stamps,
                     0,

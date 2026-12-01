@@ -21,7 +21,7 @@ pub(super) struct RouteBlockContext<'a> {
     pub(super) loop_pass: u64,
     pub(super) count: usize,
     pub(super) frame_offset: usize,
-    pub(super) stamps: &'a [Option<TransportStamp>],
+    pub(super) stamps: IncomingStamps<'a>,
     pub(super) stamp_summary: Option<IncomingStampSummary>,
     pub(super) region: Option<hex_project::LoopRegion>,
     pub(super) loop_fade: Option<crate::loop_seam::LoopEndFade>,
@@ -101,7 +101,7 @@ impl SessionPlayback {
         if count == 0 || count > 256 {
             return Err(SessionPlaybackError::DeviceRuntime);
         }
-        let stamp_summary = self.fill_compensated_stamps(
+        let (stamps, stamp_summary) = self.fill_compensated_stamps_incoming(
             performance_frame,
             arrangement_frame,
             loop_pass,
@@ -109,7 +109,6 @@ impl SessionPlayback {
             &mut render_scratch.arr_beats,
             &mut render_scratch.perf_beats,
         )?;
-        let stamps = &render_scratch.stamps[..count];
         for scratch in &mut self.return_scratch {
             scratch[..count].fill([0.0; 2]);
         }
@@ -315,7 +314,7 @@ impl SessionPlayback {
         &mut self,
         output: &mut [Frame],
         frame_offset: usize,
-        stamps: &[Option<TransportStamp>],
+        stamps: IncomingStamps<'_>,
         stamp_summary: Option<IncomingStampSummary>,
         key_buf: &mut [Frame; 256],
         foreign: &mut dyn hex_lattice::ForeignProcessors,
@@ -352,7 +351,7 @@ impl SessionPlayback {
         // Both current Main and any retained suffix read the same history.
         compensation
             .delays
-            .push_transport_stamps_batch(stamps, stamp_summary)
+            .push_incoming_stamps(stamps, stamp_summary)
             .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
         Ok(())
     }

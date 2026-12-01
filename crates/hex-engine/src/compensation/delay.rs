@@ -52,6 +52,21 @@ impl<T: Copy + Default> RingPair<T> {
         self.dirty_len = 0;
     }
 
+    /// Reset scratch cursor to empty when demoting from `PureUniform` into
+    /// `RingWithBg` so subsequent writes populate `[0..n)` without clearing the
+    /// backing buffer. If an earlier write in the same transaction already
+    /// dirtied another interval, widen `dirty_len` to full capacity so rollback
+    /// remains exact.
+    pub(super) fn reset_cursor_for_demotion(&mut self) {
+        self.scratch_cursor = Cursor::default();
+        if self.dirty_len == 0 {
+            self.dirty_start = 0;
+        } else {
+            self.dirty_start = 0;
+            self.dirty_len = self.scratch.len();
+        }
+    }
+
     pub(super) fn push(&mut self, value: T) -> T {
         let capacity = self.scratch.len();
         if capacity == 0 {
@@ -105,6 +120,7 @@ impl<T: Copy + Default> RingPair<T> {
         self.scratch_cursor.valid
     }
 
+    #[cfg(test)]
     pub(super) fn at_delay(&self, delay: usize) -> Option<T> {
         self.at_delay_ref(delay).copied()
     }

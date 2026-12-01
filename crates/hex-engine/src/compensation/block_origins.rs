@@ -1,5 +1,5 @@
 //! Exact effect-stage origins without pre-pushing the upcoming transport stamps.
-use crate::compensation::{CompensationRuntime, TransportStamp};
+use crate::compensation::{CompensationRuntime, IncomingStamps, TransportStamp};
 use hex_lattice::NativeInstrumentClock;
 
 /// Certified uniform properties of an incoming block's transport stamps.
@@ -21,7 +21,7 @@ pub(crate) struct IncomingStampSummary {
 
 pub(crate) struct OriginWindow<'a> {
     pub(crate) history: &'a CompensationRuntime,
-    pub(crate) incoming: &'a [Option<TransportStamp>],
+    pub(crate) incoming: IncomingStamps<'a>,
     pub(crate) delay: u32,
     pub(crate) incoming_summary: Option<IncomingStampSummary>,
 }
@@ -35,16 +35,16 @@ impl<'a> OriginWindow<'a> {
     ) -> Self {
         Self {
             history,
-            incoming,
+            incoming: IncomingStamps::Slice(incoming),
             delay,
             incoming_summary: None,
         }
     }
 
     #[inline]
-    pub(crate) const fn with_summary(
+    pub(crate) const fn from_incoming(
         history: &'a CompensationRuntime,
-        incoming: &'a [Option<TransportStamp>],
+        incoming: IncomingStamps<'a>,
         delay: u32,
         incoming_summary: Option<IncomingStampSummary>,
     ) -> Self {
@@ -56,71 +56,160 @@ impl<'a> OriginWindow<'a> {
         }
     }
 
+    #[cfg(test)]
     #[inline]
-    pub(crate) fn stamp_ref(&self, offset: usize) -> Option<&TransportStamp> {
+    pub(crate) const fn with_summary(
+        history: &'a CompensationRuntime,
+        incoming: &'a [Option<TransportStamp>],
+        delay: u32,
+        incoming_summary: Option<IncomingStampSummary>,
+    ) -> Self {
+        Self::from_incoming(
+            history,
+            IncomingStamps::Slice(incoming),
+            delay,
+            incoming_summary,
+        )
+    }
+
+    #[inline]
+    pub(crate) fn stamp(&self, offset: usize) -> Option<TransportStamp> {
         let delay = self.delay as usize;
         if let Some(upcoming) = offset.checked_sub(delay) {
-            self.incoming.get(upcoming)?.as_ref()
+            self.incoming.stamp(upcoming)
         } else {
-            self.history.stamp_at_delay_ref((delay - offset - 1) as u32)
+            self.history.stamp_at_delay((delay - offset - 1) as u32)
         }
     }
 
-    pub(crate) fn stamp(&self, offset: usize) -> Option<TransportStamp> {
-        self.stamp_ref(offset).copied()
+    #[inline]
+    pub(crate) fn arrangement_frame_and_running(&self, offset: usize) -> Option<(u64, bool)> {
+        let delay = self.delay as usize;
+        if let Some(upcoming) = offset.checked_sub(delay) {
+            let arr = self.incoming.arrangement_frame(upcoming)?;
+            let running = self.incoming.transport_is_running(upcoming)?;
+            Some((arr, running))
+        } else {
+            self.history
+                .arrangement_frame_and_running_at_delay((delay - offset - 1) as u32)
+        }
+    }
+
+    #[inline]
+    fn running_frames(&self, offset: usize) -> Option<(u64, u64)> {
+        let delay = self.delay as usize;
+        if let Some(upcoming) = offset.checked_sub(delay) {
+            self.incoming.running_frames(upcoming)
+        } else {
+            self.history
+                .running_frames_at_delay((delay - offset - 1) as u32)
+        }
     }
 }
 
 impl NativeInstrumentClock for OriginWindow<'_> {
     fn arrangement_meter_at_offset(&self, offset: usize) -> Option<(u8, u8)> {
-        let meter = self.stamp_ref(offset)?.meter?;
-        Some((meter.numerator(), meter.denominator()))
+        let delay = self.delay as usize;
+        if let Some(upcoming) = offset.checked_sub(delay) {
+            self.incoming.meter(upcoming)
+        } else {
+            self.history.meter_at_delay((delay - offset - 1) as u32)
+        }
     }
     fn arrangement_cycle_at_offset(&self, offset: usize) -> Option<(u64, u64)> {
-        self.stamp_ref(offset)?.cycle_beats_raw
+        let delay = self.delay as usize;
+        if let Some(upcoming) = offset.checked_sub(delay) {
+            self.incoming.cycle_beats_raw(upcoming)
+        } else {
+            self.history
+                .cycle_beats_raw_at_delay((delay - offset - 1) as u32)
+        }
     }
     fn beat_at_offset(&self, offset: usize) -> Option<u64> {
-        self.stamp_ref(offset)
-            .map(|stamp| stamp.performance_beat_raw)
+        let delay = self.delay as usize;
+        if let Some(upcoming) = offset.checked_sub(delay) {
+            self.incoming.performance_beat_raw(upcoming)
+        } else {
+            self.history
+                .performance_beat_raw_at_delay((delay - offset - 1) as u32)
+        }
     }
     fn tempo_micro_bpm_at_offset(&self, offset: usize) -> Option<u32> {
-        self.stamp_ref(offset)?.tempo_micro_bpm
+        let delay = self.delay as usize;
+        if let Some(upcoming) = offset.checked_sub(delay) {
+            self.incoming.tempo_micro_bpm(upcoming)
+        } else {
+            self.history
+                .tempo_micro_bpm_at_delay((delay - offset - 1) as u32)
+        }
     }
     fn arrangement_beat_at_offset(&self, offset: usize) -> Option<u64> {
-        self.stamp_ref(offset)?.arrangement_beat_raw
+        let delay = self.delay as usize;
+        if let Some(upcoming) = offset.checked_sub(delay) {
+            self.incoming.arrangement_beat_raw(upcoming)
+        } else {
+            self.history
+                .arrangement_beat_raw_at_delay((delay - offset - 1) as u32)
+        }
     }
     fn arrangement_frame_at_offset(&self, offset: usize) -> Option<u64> {
-        self.stamp_ref(offset).map(|stamp| stamp.arrangement_frame)
+        let delay = self.delay as usize;
+        if let Some(upcoming) = offset.checked_sub(delay) {
+            self.incoming.arrangement_frame(upcoming)
+        } else {
+            self.history
+                .arrangement_frame_at_delay((delay - offset - 1) as u32)
+        }
     }
     fn authored_clock_epoch_at_offset(&self, offset: usize) -> Option<std::num::NonZeroU64> {
-        self.stamp_ref(offset)?.authored_clock_epoch
+        let delay = self.delay as usize;
+        if let Some(upcoming) = offset.checked_sub(delay) {
+            self.incoming.authored_clock_epoch(upcoming)
+        } else {
+            self.history
+                .authored_clock_epoch_at_delay((delay - offset - 1) as u32)
+        }
     }
     fn authored_arrangement_frame_at_offset(&self, offset: usize) -> Option<u64> {
-        self.stamp_ref(offset)
-            .filter(|stamp| stamp.transport_is_running)
-            .map(|stamp| stamp.arrangement_frame)
+        let delay = self.delay as usize;
+        if let Some(upcoming) = offset.checked_sub(delay) {
+            self.incoming.running_arrangement_frame(upcoming)
+        } else {
+            self.history
+                .running_arrangement_frame_at_delay((delay - offset - 1) as u32)
+        }
     }
     fn loop_pass_at_offset(&self, offset: usize) -> Option<u64> {
-        self.stamp_ref(offset).map(|stamp| stamp.loop_pass)
+        let delay = self.delay as usize;
+        if let Some(upcoming) = offset.checked_sub(delay) {
+            self.incoming.loop_pass(upcoming)
+        } else {
+            self.history.loop_pass_at_delay((delay - offset - 1) as u32)
+        }
     }
     fn performance_frame_at_offset(&self, offset: usize) -> Option<u64> {
-        self.stamp_ref(offset)
-            .filter(|stamp| stamp.transport_is_running)
-            .map(|stamp| stamp.performance_frame)
+        let delay = self.delay as usize;
+        if let Some(upcoming) = offset.checked_sub(delay) {
+            self.incoming.running_performance_frame(upcoming)
+        } else {
+            self.history
+                .running_performance_frame_at_delay((delay - offset - 1) as u32)
+        }
     }
     fn transport_is_running(&self) -> Option<bool> {
-        self.stamp_ref(0).map(|stamp| stamp.transport_is_running)
+        let delay = self.delay as usize;
+        if delay == 0 {
+            self.incoming.transport_is_running(0)
+        } else {
+            self.history
+                .transport_is_running_at_delay((delay - 1) as u32)
+        }
     }
     fn contiguous_running_frames(&self, first_offset: usize, len: usize) -> Option<(u64, u64)> {
-        if len == 0 || !self.stamp_ref(0)?.transport_is_running {
+        if len == 0 || !self.transport_is_running()? {
             return None;
         }
-        let first = self.stamp_ref(first_offset)?;
-        if !first.transport_is_running {
-            return None;
-        }
-        let arr0 = first.arrangement_frame;
-        let perf0 = first.performance_frame;
+        let (arr0, perf0) = self.running_frames(first_offset)?;
         arr0.checked_add((len - 1) as u64)?;
         perf0.checked_add((len - 1) as u64)?;
         let delay = self.delay as usize;
@@ -139,9 +228,9 @@ impl NativeInstrumentClock for OriginWindow<'_> {
                     .is_some_and(|summary| summary.contiguous_running));
         if hist_ok && inc_ok {
             if hist_needed > 0 && inc_needed {
-                if let Some(inc0) = self.incoming.first().and_then(Option::as_ref)
-                    && streak.last_arr_frame.checked_add(1) == Some(inc0.arrangement_frame)
-                    && streak.last_perf_frame.checked_add(1) == Some(inc0.performance_frame)
+                if let Some((inc0_arr, inc0_perf)) = self.incoming.frames_at(0)
+                    && streak.last_arr_frame.checked_add(1) == Some(inc0_arr)
+                    && streak.last_perf_frame.checked_add(1) == Some(inc0_perf)
                 {
                     return Some((arr0, perf0));
                 }
@@ -151,28 +240,21 @@ impl NativeInstrumentClock for OriginWindow<'_> {
         }
         let hist_end = end.min(delay);
         for offset in (first_offset + 1)..hist_end {
-            let stamp = self
+            let (arr, perf) = self
                 .history
-                .stamp_at_delay_ref((delay - offset - 1) as u32)?;
+                .running_frames_at_delay((delay - offset - 1) as u32)?;
             let delta = (offset - first_offset) as u64;
-            if !stamp.transport_is_running
-                || stamp.arrangement_frame != arr0 + delta
-                || stamp.performance_frame != perf0 + delta
-            {
+            if arr != arr0 + delta || perf != perf0 + delta {
                 return None;
             }
         }
         if end > delay {
             let inc_start = (first_offset + 1).max(delay);
-            let slice = self.incoming.get((inc_start - delay)..(end - delay))?;
             let mut expected_arr = arr0 + (inc_start - first_offset) as u64;
             let mut expected_perf = perf0 + (inc_start - first_offset) as u64;
-            for slot in slice {
-                let stamp = slot.as_ref()?;
-                if !stamp.transport_is_running
-                    || stamp.arrangement_frame != expected_arr
-                    || stamp.performance_frame != expected_perf
-                {
+            for upcoming in (inc_start - delay)..(end - delay) {
+                let (arr, perf) = self.incoming.running_frames(upcoming)?;
+                if arr != expected_arr || perf != expected_perf {
                     return None;
                 }
                 expected_arr += 1;
@@ -185,7 +267,7 @@ impl NativeInstrumentClock for OriginWindow<'_> {
         if len == 0 {
             return None;
         }
-        let tempo = self.stamp_ref(first_offset)?.tempo_micro_bpm?;
+        let tempo = self.tempo_micro_bpm_at_offset(first_offset)?;
         let delay = self.delay as usize;
         let end = first_offset.checked_add(len)?;
         let hist_needed = delay.saturating_sub(first_offset);
@@ -206,8 +288,7 @@ impl NativeInstrumentClock for OriginWindow<'_> {
         for offset in (first_offset + 1)..hist_end {
             if self
                 .history
-                .stamp_at_delay_ref((delay - offset - 1) as u32)?
-                .tempo_micro_bpm
+                .tempo_micro_bpm_at_delay((delay - offset - 1) as u32)
                 != Some(tempo)
             {
                 return None;
@@ -215,9 +296,8 @@ impl NativeInstrumentClock for OriginWindow<'_> {
         }
         if end > delay {
             let inc_start = (first_offset + 1).max(delay);
-            let slice = self.incoming.get((inc_start - delay)..(end - delay))?;
-            for slot in slice {
-                if slot.as_ref()?.tempo_micro_bpm != Some(tempo) {
+            for upcoming in (inc_start - delay)..(end - delay) {
+                if self.incoming.tempo_micro_bpm(upcoming) != Some(tempo) {
                     return None;
                 }
             }
@@ -228,7 +308,7 @@ impl NativeInstrumentClock for OriginWindow<'_> {
         if len == 0 {
             return None;
         }
-        let first = self.stamp_ref(first_offset)?.arrangement_beat_raw?;
+        let first = self.arrangement_beat_at_offset(first_offset)?;
         let delay = self.delay as usize;
         let end = first_offset.checked_add(len)?;
         let hist_needed = delay.saturating_sub(first_offset);
@@ -246,11 +326,9 @@ impl NativeInstrumentClock for OriginWindow<'_> {
                 || !inc_needed
                 || self
                     .incoming
-                    .first()
-                    .and_then(Option::as_ref)
-                    .and_then(|stamp| stamp.arrangement_beat_raw)
+                    .arrangement_beat_raw(0)
                     .is_some_and(|inc0_beat| inc0_beat >= streak.last_arr_beat);
-            if seam_ok && let Some(last) = self.stamp_ref(end - 1)?.arrangement_beat_raw {
+            if seam_ok && let Some(last) = self.arrangement_beat_at_offset(end - 1) {
                 return Some((first, last));
             }
         }
@@ -259,8 +337,7 @@ impl NativeInstrumentClock for OriginWindow<'_> {
         for offset in (first_offset + 1)..hist_end {
             let beat = self
                 .history
-                .stamp_at_delay_ref((delay - offset - 1) as u32)?
-                .arrangement_beat_raw?;
+                .arrangement_beat_raw_at_delay((delay - offset - 1) as u32)?;
             if beat < prev {
                 return None;
             }
@@ -268,9 +345,8 @@ impl NativeInstrumentClock for OriginWindow<'_> {
         }
         if end > delay {
             let inc_start = (first_offset + 1).max(delay);
-            let slice = self.incoming.get((inc_start - delay)..(end - delay))?;
-            for slot in slice {
-                let beat = slot.as_ref()?.arrangement_beat_raw?;
+            for upcoming in (inc_start - delay)..(end - delay) {
+                let beat = self.incoming.arrangement_beat_raw(upcoming)?;
                 if beat < prev {
                     return None;
                 }
