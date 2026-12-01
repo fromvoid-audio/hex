@@ -1,0 +1,386 @@
+//! Atomic adoption of planned bounce outputs into project history.
+use super::*;
+
+pub(crate) fn commit(
+    project: &mut Project,
+    target: BounceTarget,
+    in_place: bool,
+    adoption: crate::BounceAdoption,
+    files: Vec<BounceFile>,
+) -> Result<Created, Invalid> {
+    project.validate_bounce_adoption(&target, in_place, adoption)?;
+    if let BounceTarget::AudioGroup { clips, range } = &target {
+        if !in_place {
+            return Err(Invalid("audio grouping replaces its selected clips"));
+        }
+        return crate::clip_consolidate::render::commit(project, clips, range.as_ref(), files);
+    }
+    let plan = project.plan_arrangement_bounce(&target, in_place)?;
+    commit_planned(project, target, in_place, adoption, files, plan)
+}
+
+/// Adopt one already validated, current-project plan into a private candidate.
+/// The caller owns atomic commit and must discard the candidate on refusal.
+pub(super) fn commit_planned(
+    project: &mut Project,
+    target: BounceTarget,
+    in_place: bool,
+    adoption: crate::BounceAdoption,
+    files: Vec<BounceFile>,
+    plan: Vec<BounceTrack>,
+) -> Result<Created, Invalid> {
+    if files.len() != plan.len() {
+        return Err(Invalid("bounce output count changed"));
+    }
+    let mut paths = std::collections::BTreeSet::new();
+    for file in &files {
+        if !paths.insert(&file.path) {
+            return Err(Invalid("bounce outputs must have distinct media paths"));
+        }
+    }
+    let placements = match adoption {
+        BounceAdoption::Drop(drop) => Some(drop_placements(project, &plan, drop)?),
+        BounceAdoption::NewTracks | BounceAdoption::NewTracksMutingSources => None,
+    };
+    let mut first = None;
+    let mut last = None;
+    for (index, (item, file)) in plan.into_iter().zip(files).enumerate() {
+        if file.source != item.source
+            || file.track != item.track
+            || file.start != item.start
+            || file.frames == 0
+            || file.frames > MAX_ARRANGEMENT_BOUNCE_FRAMES
+            || file.start.checked_add(file.frames).is_none()
+            || match target {
+                BounceTarget::Range(_) | BounceTarget::MergedRange(_) => {
+                    file.frames != item.end - item.start
+                }
+                BounceTarget::Clips(_) | BounceTarget::Track(_) => {
+                    file.frames < item.end - item.start
+                }
+                BounceTarget::AudioGroup { .. } => true,
+            }
+        {
+            return Err(Invalid("bounce output differs from captured interval"));
+        }
+        if matches!(item.source, BounceSource::Console { .. }) {
+            if !in_place || !matches!(target, BounceTarget::Track(id) if id == item.track) {
+                return Err(Invalid(
+                    "console bounce requires complete in-place track intent",
+                ));
+            }
+            let clip = console::adopt(project, &item, file)?;
+            first.get_or_insert(clip);
+            last = Some(clip);
+            continue;
+        }
+        let original = project
+            .track(item.track)
+            .ok_or(Invalid("bounce track changed"))?
+            .clone();
+        if in_place && target.includes_tails() {
+            let output_end = file
+                .start
+                .checked_add(file.frames)
+                .ok_or(Invalid("bounce end overflows"))?;
+            let overlaps = original.clips().iter().any(|c| {
+                !item.clips.contains(&c.id())
+                    && c.start() < output_end
+                    && c.start()
+                        .checked_add(c.duration())
+                        .is_none_or(|end| end > file.start)
+            }) || original.midi_clips().iter().any(|c| {
+                !item.clips.contains(&c.id())
+                    && midi_frames(project, c)
+                        .map_or(true, |(s, e)| s < output_end && e > file.start)
+            });
+            if overlaps {
+                return Err(Invalid(
+                    "bounce tail overlaps unselected material · use b to bounce to a new track",
+                ));
+            }
+        }
+        let span = item.end - item.start;
+        let (destination, start) = if let Some(placements) = &placements {
+            let (track, start) = placements[index];
+            project.apply(Command::DeleteTimeRange {
+                range: TimeRange::new(vec![track], start, start + span)?,
+            })?;
+            (track, start)
+        } else if in_place && original.is_group() {
+            (adopt_group_playback_child(project, item.track)?, file.start)
+        } else if in_place {
+            match &target {
+                BounceTarget::Clips(_) | BounceTarget::Track(_) => {
+                    for clip in &item.clips {
+                        project.apply(if project.midi_clip(*clip).is_some() {
+                            Command::RemoveMidiClip(*clip)
+                        } else {
+                            Command::RemoveClip(*clip)
+                        })?;
+                    }
+                }
+                BounceTarget::Range(_) => {
+                    project.apply(Command::DeleteTimeRange {
+                        range: TimeRange::new(vec![item.track], item.start, item.end)?,
+                    })?;
+                }
+                BounceTarget::AudioGroup { .. } | BounceTarget::MergedRange(_) => {
+                    return Err(Invalid("special bounce cannot be adopted in place"));
+                }
+            }
+            if !matches!(target, BounceTarget::Track(_)) {
+                if project
+                    .track(item.track)
+                    .is_some_and(|owner| owner.instrument().is_some())
+                {
+                    project.apply(Command::RemoveInstrument { track: item.track })?;
+                }
+                let owner = project
+                    .tracks
+                    .iter_mut()
+                    .find(|t| t.id == item.track)
+                    .ok_or(Invalid("bounce track changed"))?;
+                owner.devices.clear();
+                owner.instrument = None;
+                owner.instrument_position = None;
+            }
+            (item.track, file.start)
+        } else if matches!(target, BounceTarget::MergedRange(_)) {
+            let selection = crate::TrackSelectionIds::new(&[item.track])?;
+            let destination = project.track_destination_after_selection(&selection)?;
+            let index = project.track_hierarchy()?.insertion(destination)?;
+            let mut track =
+                crate::edit::new_track(project, "bounce".into(), crate::TrackKind::Ordinary, None)?;
+            track.gain = 1.0;
+            let id = track.id();
+            project.tracks.insert(index, track);
+            (id, file.start)
+        } else {
+            let name = format!("{} bounce", original.name);
+            let id = if original.is_group() {
+                let selection = crate::TrackSelectionIds::new(&[item.track])?;
+                let destination = project.track_destination_after_selection(&selection)?;
+                let index = project.track_hierarchy()?.insertion(destination)?;
+                let track = crate::edit::new_track(
+                    project,
+                    name,
+                    crate::TrackKind::Ordinary,
+                    destination.parent_group,
+                )?;
+                let id = track.id();
+                project.tracks.insert(index, track);
+                id
+            } else {
+                let index = project
+                    .tracks
+                    .iter()
+                    .position(|t| t.id == item.track)
+                    .ok_or(Invalid("bounce track changed"))?;
+                let before_track = project.tracks.get(index + 1).map(|t| t.id);
+                crate::edit::insert_track_before(project, name, before_track)?
+            };
+            let owner = project
+                .tracks
+                .iter_mut()
+                .find(|t| t.id == id)
+                .ok_or(Invalid("bounce track missing"))?;
+            owner.color = original.color;
+            owner.gain = original.gain;
+            owner.balance = original.balance;
+            owner.gain_lane = original.gain_lane.clone();
+            owner.sends = original.sends.clone();
+            owner.muted = original.muted;
+            owner.soloed = original.soloed;
+            (id, file.start)
+        };
+        // No overwrite: a release tail intersecting unselected material refuses the
+        // entire private candidate instead of erasing or truncating either source.
+        let Created::Imported { clip, .. } = project.apply(Command::ImportPreparedAudioClip {
+            track: destination,
+            start,
+            path: file.path,
+            source_sample_rate: project.sample_rate(),
+            source_frames: file.frames,
+            playback_frames: file.frames,
+            conversion_version: crate::IDENTITY_CONVERSION,
+        })?
+        else {
+            return Err(Invalid("bounce output was not adopted"));
+        };
+        // A new-track clip bounce keeps the selected span; the rendered release
+        // tail stays in the file beyond the view end, revealed by extending it.
+        if !in_place && matches!(target, BounceTarget::Clips(_)) && file.frames > span {
+            project.apply(Command::TrimClip {
+                clip,
+                start,
+                duration: span,
+                source_offset: 0,
+                source_length: span,
+            })?;
+        }
+        first.get_or_insert(clip);
+        last = Some(clip);
+    }
+    // Same canonical deactivation as contextual `c`/`0`, but always inactive:
+    // a toggle could reactivate material that was already partly muted.
+    if adoption == BounceAdoption::NewTracksMutingSources {
+        match &target {
+            BounceTarget::Clips(clips) => project.apply(Command::EditClips {
+                clips: clips.clone(),
+                edit: crate::ClipEdit::Active { active: false },
+            })?,
+            BounceTarget::Range(range) => {
+                if let Some(group) = group_range_owner(project, range) {
+                    project.add_group_output_mute(
+                        group,
+                        crate::GroupOutputMuteRange::new(range.start(), range.end())?,
+                    )?;
+                    Created::None
+                } else {
+                    project.apply(Command::SetTimeRangeActive {
+                        range: range.clone(),
+                        active: false,
+                    })?
+                }
+            }
+            BounceTarget::MergedRange(range) => project.apply(Command::SetTimeRangeActive {
+                range: project.merged_bounce_range(range)?,
+                active: false,
+            })?,
+            BounceTarget::Track(_) | BounceTarget::AudioGroup { .. } => {
+                return Err(Invalid("bounce and mute target changed"));
+            }
+        };
+    }
+    if let BounceTarget::Track(track) = target
+        && project.track(track).is_some_and(|owner| !owner.is_group())
+    {
+        let retain = project.track(track).is_some_and(|owner| {
+            owner.retained_source_path()
+                || owner.source_id().is_some_and(|source| {
+                    owner.receives_source_audio()
+                        && project
+                            .tracks()
+                            .iter()
+                            .any(|peer| peer.id() != track && peer.source_id() == Some(source))
+                })
+        });
+        if retain {
+            project.track_mut(track)?.retained_source_path = true;
+        } else {
+            if project
+                .track(track)
+                .is_some_and(|owner| owner.instrument().is_some())
+            {
+                project.apply(Command::RemoveInstrument { track })?;
+            }
+            let owner = project
+                .tracks
+                .iter_mut()
+                .find(|t| t.id == track)
+                .ok_or(Invalid("bounce track changed"))?;
+            owner.devices.clear();
+            owner.instrument = None;
+            owner.instrument_position = None;
+        }
+    }
+    match (first, last) {
+        (Some(first), Some(last)) => Ok(Created::Clips { first, last }),
+        _ => Err(Invalid("bounce produced no clips")),
+    }
+}
+
+fn adopt_group_playback_child(project: &mut Project, group: TrackId) -> Result<TrackId, Invalid> {
+    let members = project.group_bounce_tracks(group)?;
+    let (root, children) = members
+        .split_first()
+        .ok_or(Invalid("bounce group is missing"))?;
+    let name = format!("{} bounce", root.name());
+    let color = root.color();
+    let children: Vec<_> = children.iter().map(crate::Track::id).collect();
+    let destination = crate::TrackDestination {
+        parent_group: Some(group),
+        before: children.first().copied(),
+    };
+    let index = project.track_hierarchy()?.insertion(destination)?;
+    let mut playback =
+        crate::edit::new_track(project, name, crate::TrackKind::Ordinary, Some(group))?;
+    playback.color = color;
+    let id = playback.id();
+    project.tracks.insert(index, playback);
+    // The child is pre-mixer PCM. Leave the group gain, pan, automation and
+    // sends live while retiring exactly the devices printed into its output.
+    project.track_mut(group)?.devices.clear();
+    for child in children {
+        project.track_mut(child)?.muted = true;
+    }
+    Ok(id)
+}
+
+/// Resolve each output's destination track and start from the anchor's drop.
+/// Track order and frames shift by the anchor's own offset; any destination
+/// outside the track list, or overlapping a bounced source, refuses.
+pub(super) fn drop_placements(
+    project: &Project,
+    plan: &[BounceTrack],
+    drop: BounceDrop,
+) -> Result<Vec<(TrackId, u64)>, Invalid> {
+    let index_of = |id| project.tracks().iter().position(|t| t.id() == id);
+    let interval = |id| -> Result<Option<(u64, u64)>, Invalid> {
+        if let Some(clip) = project.clip(id) {
+            return Ok(Some((clip.start(), clip.start() + clip.duration())));
+        }
+        project
+            .midi_clip(id)
+            .map(|clip| midi_frames(project, clip))
+            .transpose()
+    };
+    let anchor = plan
+        .iter()
+        .find(|item| item.clips.contains(&drop.anchor))
+        .ok_or(Invalid("bounce drop anchor is not a dragged clip"))?;
+    let (anchor_start, _) =
+        interval(drop.anchor)?.ok_or(Invalid("bounce drop anchor no longer exists"))?;
+    let destination = match drop.position {
+        crate::ClipGroupPosition::Audio(frame) => frame,
+        crate::ClipGroupPosition::Midi(beat) => project.tempo_map().beat_to_frame(beat)?,
+    };
+    let track_shift = index_of(drop.track)
+        .zip(index_of(anchor.track))
+        .map(|(to, from)| to as i128 - from as i128)
+        .ok_or(Invalid("bounce drop track no longer exists"))?;
+    let frame_shift = i128::from(destination) - i128::from(anchor_start);
+    let mut sources = Vec::new();
+    for item in plan {
+        for id in &item.clips {
+            if let Some(range) = interval(*id)? {
+                sources.push((item.track, range));
+            }
+        }
+    }
+    plan.iter()
+        .map(|item| {
+            let track = index_of(item.track)
+                .and_then(|i| usize::try_from(i as i128 + track_shift).ok())
+                .and_then(|i| project.tracks().get(i))
+                .filter(|t| t.kind() == crate::TrackKind::Ordinary)
+                .ok_or(Invalid("bounce drop lands outside the ordinary tracks"))?
+                .id();
+            let start = u64::try_from(i128::from(item.start) + frame_shift)
+                .map_err(|_| Invalid("bounce drop starts before the arrangement"))?;
+            let end = start
+                .checked_add(item.end - item.start)
+                .ok_or(Invalid("bounce drop end overflows"))?;
+            if sources
+                .iter()
+                .any(|(owner, (s, e))| *owner == track && *s < end && *e > start)
+            {
+                return Err(Invalid(
+                    "bounce drop would overwrite its own source · drop elsewhere",
+                ));
+            }
+            Ok((track, start))
+        })
+        .collect()
+}
