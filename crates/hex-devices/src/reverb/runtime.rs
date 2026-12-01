@@ -565,10 +565,9 @@ impl PreparedOwnedProcessorRuntime for PreparedReverb {
 
 mod processor;
 mod ring;
-#[cfg(test)]
-use processor::scatter;
+mod settled;
 pub use processor::{RUNTIME_HEAP_ALLOCATIONS, ReverbRuntime, ReverbRuntimeStorage};
-use processor::{Ramp, ReverbState, scatter_rotations, shaping_gains};
+use processor::{Ramp, ReverbState, scatter, scatter_rotations, shaping_gains};
 use ring::{RingPair, clean};
 
 #[cfg(test)]
