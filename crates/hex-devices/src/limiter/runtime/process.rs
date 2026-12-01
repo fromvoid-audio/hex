@@ -227,6 +227,23 @@ impl Runtime {
         let mid_side = config.mid_side;
         let true_peak = config.true_peak;
         let soft_clip = config.soft_clip;
+        if !mid_side
+            && !true_peak
+            && !soft_clip
+            && history.gain == parameters.gain
+            && history.output == parameters.output
+        {
+            history.first.process_standard_lr_block(
+                frames,
+                config,
+                &parameters,
+                history.gain,
+                history.output,
+                bypassed,
+                stats,
+            );
+            return;
+        }
         let guard_link = if mid_side { 1.0 } else { parameters.link };
 
         let mut in_samples = [Sample::default(); CHUNK];
