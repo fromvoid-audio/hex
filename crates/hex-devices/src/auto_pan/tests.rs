@@ -1375,3 +1375,114 @@ fn sin_turns_precision_and_hz_phase_fast_paths_match_scalar_process_frame_bit_fo
         }
     }
 }
+
+#[test]
+fn settled_sine_chunked_linear_silent_and_wrap_paths_match_oracle_bit_for_bit() {
+    let defaults = AUTO_PAN_DEFINITION.default_state().unwrap();
+    for &right_phase_deg in &[0.0_f32, 90.0, 180.0] {
+        for &bypassed in &[false, true] {
+            let state = patch(
+                &patch(
+                    &patch(&defaults, parameter::RIGHT_PHASE, right_phase_deg),
+                    parameter::AMOUNT,
+                    0.75,
+                ),
+                parameter::RATE,
+                20.0,
+            );
+            let prepared = AutoPanDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
+            let mut fast_rt =
+                crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prepared);
+            let mut oracle_rt = fast_rt;
+
+            // 1. Clean finite active blocks spanning multiple 64-frame chunks + remainder.
+            for &len in &[64usize, 131, 256] {
+                let mut fast_buf: Vec<StereoFrame> = (0..len)
+                    .map(|i| {
+                        let t = i as f32 * 0.037;
+                        [t.sin() * 0.7, (t * 1.3).cos() * 0.6]
+                    })
+                    .collect();
+                let mut oracle_buf = fast_buf.clone();
+                fast_rt.dsp.process_hz_phase_block(&mut fast_buf, bypassed);
+                for frame in &mut oracle_buf {
+                    let orig = *frame;
+                    oracle_rt.dsp.process_frame(frame, FALLBACK_TEMPO_BPM, None);
+                    if bypassed {
+                        *frame = orig;
+                    }
+                }
+                for (a, b) in fast_buf.iter().zip(&oracle_buf) {
+                    assert_eq!(
+                        [a[0].to_bits(), a[1].to_bits()],
+                        [b[0].to_bits(), b[1].to_bits()]
+                    );
+                }
+                assert_eq!(
+                    fast_rt.dsp.phase_cycles.to_bits(),
+                    oracle_rt.dsp.phase_cycles.to_bits()
+                );
+                assert_eq!(fast_rt.dsp.cycle_count, oracle_rt.dsp.cycle_count);
+            }
+
+            // 2. Pure +0.0 silent block and -0.0 block.
+            for &fill in &[0.0_f32, -0.0_f32] {
+                let mut fast_buf = vec![[fill, fill]; 256];
+                let mut oracle_buf = fast_buf.clone();
+                fast_rt.dsp.process_hz_phase_block(&mut fast_buf, bypassed);
+                for frame in &mut oracle_buf {
+                    let orig = *frame;
+                    oracle_rt.dsp.process_frame(frame, FALLBACK_TEMPO_BPM, None);
+                    if bypassed {
+                        *frame = orig;
+                    }
+                }
+                for (a, b) in fast_buf.iter().zip(&oracle_buf) {
+                    assert_eq!(
+                        [a[0].to_bits(), a[1].to_bits()],
+                        [b[0].to_bits(), b[1].to_bits()]
+                    );
+                }
+                assert_eq!(
+                    fast_rt.dsp.phase_cycles.to_bits(),
+                    oracle_rt.dsp.phase_cycles.to_bits()
+                );
+                assert_eq!(fast_rt.dsp.cycle_count, oracle_rt.dsp.cycle_count);
+            }
+
+            // 3. Wrap-crossing active block (phase crosses 1.0 mid-block, incrementing cycle_count).
+            fast_rt.dsp.phase_cycles = 0.995;
+            oracle_rt.dsp.phase_cycles = 0.995;
+            let mut fast_buf = vec![[0.5_f32, -0.25_f32]; 256];
+            let mut oracle_buf = fast_buf.clone();
+            fast_rt.dsp.process_hz_phase_block(&mut fast_buf, bypassed);
+            for frame in &mut oracle_buf {
+                let orig = *frame;
+                oracle_rt.dsp.process_frame(frame, FALLBACK_TEMPO_BPM, None);
+                if bypassed {
+                    *frame = orig;
+                }
+            }
+            for (a, b) in fast_buf.iter().zip(&oracle_buf) {
+                assert_eq!(
+                    [a[0].to_bits(), a[1].to_bits()],
+                    [b[0].to_bits(), b[1].to_bits()]
+                );
+            }
+            assert_eq!(
+                fast_rt.dsp.phase_cycles.to_bits(),
+                oracle_rt.dsp.phase_cycles.to_bits()
+            );
+            assert_eq!(fast_rt.dsp.cycle_count, oracle_rt.dsp.cycle_count);
+            assert!(fast_rt.dsp.cycle_count >= 1);
+            assert_eq!(
+                fast_rt.dsp.right_phase_cycles.to_bits(),
+                oracle_rt.dsp.right_phase_cycles.to_bits()
+            );
+            assert_eq!(
+                fast_rt.dsp.right_cycle_count,
+                oracle_rt.dsp.right_cycle_count
+            );
+        }
+    }
+}

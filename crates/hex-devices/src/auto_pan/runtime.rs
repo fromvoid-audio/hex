@@ -143,12 +143,18 @@ impl AutoPanDspState {
 
         if bypassed || (self.active_ramps == 0 && self.amount.value() == 0.0) {
             if self.active_ramps == 0 {
-                for frame in frames.iter() {
-                    if !frame[0].is_finite() || !frame[1].is_finite() {
-                        continue;
-                    }
+                let (all_finite, _) = scan_frames_finite_and_nonzero(frames);
+                if all_finite && !frames.is_empty() {
                     processed_any = true;
-                    advance_phase_step(&mut phase, &mut cycle, phase_step);
+                    advance_phase_n_all_finite(&mut phase, &mut cycle, phase_step, frames.len());
+                } else {
+                    for frame in frames.iter() {
+                        if !frame[0].is_finite() || !frame[1].is_finite() {
+                            continue;
+                        }
+                        processed_any = true;
+                        advance_phase_step(&mut phase, &mut cycle, phase_step);
+                    }
                 }
             } else {
                 for frame in frames.iter() {
