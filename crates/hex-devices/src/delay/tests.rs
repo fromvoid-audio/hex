@@ -424,8 +424,10 @@ fn settled_block_fast_paths_match_per_frame_oracle_bit_for_bit() {
         input.push(f);
     }
     input[8_100] = [f32::NAN, f32::INFINITY];
+    input[8_101] = [-0.0, 0.0];
+    input[8_102] = [1.0e-13, -1.0e-13];
 
-    let chunks = [257, 64, 13, 128, 300];
+    let chunks = [0, 1, 2, 63, 64, 65, 130, 257, 13, 128, 300];
     for (name, state, bypassed) in cases {
         let prepared = DelayDefinition::prepare_owned(&state, rate, &[]).unwrap();
         let mut fast = prepared.create_runtime().unwrap();
