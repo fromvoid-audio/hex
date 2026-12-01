@@ -633,6 +633,7 @@ impl EditorView {
             audio_recorder: Default::default(),
             record_mode: Default::default(),
             capture_midi: capture_midi::CaptureMidiState::new(),
+            capture_automation: capture_automation::CaptureAutomationState::new(),
             worker_requests_pending: 0,
             viewport: None,
             arranger_navigation: arranger_navigation::Extent::default(),

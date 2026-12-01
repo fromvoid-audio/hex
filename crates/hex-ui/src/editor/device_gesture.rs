@@ -291,6 +291,7 @@ impl EditorView {
         };
         match self.service.submit(Request::device_gesture(gesture)) {
             Ok(()) => {
+                self.record_capture_automation_gesture(&gesture);
                 self.device_panel.gesture.mark_submitted();
                 self.worker_submitted();
                 true

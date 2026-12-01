@@ -135,6 +135,7 @@ impl EditorView {
         visible_change |= self.tick_record_mode();
         visible_change |= self.tick_midi_recording();
         visible_change |= self.tick_capture_midi();
+        visible_change |= self.tick_capture_automation(cx);
         visible_change |= self.tick_audio_recording();
         visible_change |= self.tick_sampler_parameter();
         visible_change |= self.tick_computer_keyboard();

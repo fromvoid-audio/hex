@@ -2,14 +2,14 @@
 
 use super::super::device_automation::RangeEdit;
 use super::super::{
-    AddMidiClip, AddMidiTrack, AddTrack, AdditiveSolo, CaptureMidi, CopyArrangementTime,
-    CopyTimeSelection, CutArrangementTime, CutTimeSelection, DeleteArrangementTime, DeleteClip,
-    DeleteSectionMarker, DuplicateArrangementTime, DuplicateClip, EditorView, ExportProject,
-    FitTimeline, GroupSelection, InsertArrangementTime, InsertTimeSelection,
-    KeepRollingAudioCapture, LoopSelection, MidiOctaveDown, MidiOctaveUp, MoveLeft, MoveRight,
-    NextTrack, PanTimelineLeft, PanTimelineRight, PasteTimeSelection, PreviousTrack, Quit,
-    RemoveTrack, SplitClip, ToggleFocalPoint, ToggleLoop, ToggleRollingRecorderIsolation,
-    ToggleSolo, TrimLeft, TrimRight, ZoomIn, ZoomOut,
+    AddMidiClip, AddMidiTrack, AddTrack, AdditiveSolo, CaptureAutomation, CaptureMidi,
+    CopyArrangementTime, CopyTimeSelection, CutArrangementTime, CutTimeSelection,
+    DeleteArrangementTime, DeleteClip, DeleteSectionMarker, DuplicateArrangementTime,
+    DuplicateClip, EditorView, ExportProject, FitTimeline, GroupSelection, InsertArrangementTime,
+    InsertTimeSelection, KeepRollingAudioCapture, LoopSelection, MidiOctaveDown, MidiOctaveUp,
+    MoveLeft, MoveRight, NextTrack, PanTimelineLeft, PanTimelineRight, PasteTimeSelection,
+    PreviousTrack, Quit, RemoveTrack, SplitClip, ToggleFocalPoint, ToggleLoop,
+    ToggleRollingRecorderIsolation, ToggleSolo, TrimLeft, TrimRight, ZoomIn, ZoomOut,
 };
 use crate::diagnostics::ActionTraceContext as _;
 use gpui::{Context, prelude::*};
@@ -179,6 +179,10 @@ impl EditorView {
         }))
         .on_action(cx.trace(|view, _: &CaptureMidi, _, cx| {
             view.capture_midi();
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &CaptureAutomation, _, cx| {
+            view.capture_automation(cx);
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &CutArrangementTime, window, cx| {
