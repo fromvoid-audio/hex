@@ -477,3 +477,84 @@ fn precomputed_asymmetric_pedal_matches_direct_tanh_bits() {
     }
     assert_eq!(std::mem::size_of::<OverdriveRuntime>(), 1776);
 }
+
+#[test]
+fn settled_stereo_block_matches_scalar_frame_bit_for_bit() {
+    let base = state();
+    let mix_zero = patch(&base, parameter::DRY_WET, 0.0);
+    let dyn_zero = patch(&base, parameter::DYNAMICS, 0.0);
+    let full_drive = patch(
+        &patch(&base, parameter::DRIVE, 0.85),
+        parameter::DYNAMICS,
+        0.75,
+    );
+
+    let mut signal: Vec<StereoFrame> = (0..512)
+        .map(|i| {
+            let l = (i as f32 * 0.13 + 0.1).sin() * 0.55;
+            let r = (i as f32 * 0.19 + 0.2).cos() * 0.45;
+            if (200..235).contains(&i) {
+                [0.0, -0.0]
+            } else {
+                [l, r]
+            }
+        })
+        .collect();
+    signal[310] = [f32::NAN, 0.25];
+    signal[311] = [f32::INFINITY, f32::NEG_INFINITY];
+
+    let chunks = [17, 64, 129, 3, 256, 43];
+    assert_eq!(chunks.iter().sum::<usize>(), signal.len());
+
+    for (label, s) in [
+        ("default", &base),
+        ("mix_zero", &mix_zero),
+        ("dyn_zero", &dyn_zero),
+        ("full_drive", &full_drive),
+    ] {
+        for bypassed in [false, true] {
+            let prep = prepared(s, 48_000);
+            let fast_box = prep.create_runtime();
+            let oracle_box = prep.create_runtime();
+            let mut fast = *fast_box
+                .as_any()
+                .downcast_ref::<OverdriveRuntime>()
+                .unwrap();
+            let mut oracle = *oracle_box
+                .as_any()
+                .downcast_ref::<OverdriveRuntime>()
+                .unwrap();
+
+            let mut fast_out = signal.clone();
+            let mut oracle_out = signal.clone();
+            let mut pos = 0;
+            for &len in &chunks {
+                fast.process_block_settled(&mut fast_out[pos..pos + len], bypassed);
+                for frame in &mut oracle_out[pos..pos + len] {
+                    let original = *frame;
+                    oracle.frame(frame);
+                    if bypassed {
+                        *frame = original;
+                    }
+                }
+                pos += len;
+            }
+            for i in 0..signal.len() {
+                assert_eq!(
+                    fast_out[i].map(f32::to_bits),
+                    oracle_out[i].map(f32::to_bits),
+                    "{label} bypassed={bypassed} diverged at frame {i}"
+                );
+            }
+            assert_eq!(
+                fast.silent_frames, oracle.silent_frames,
+                "{label} bypassed={bypassed}: silent_frames mismatch"
+            );
+            assert_eq!(
+                fast.envelope.map(f64::to_bits),
+                oracle.envelope.map(f64::to_bits),
+                "{label} bypassed={bypassed}: envelope mismatch"
+            );
+        }
+    }
+}
