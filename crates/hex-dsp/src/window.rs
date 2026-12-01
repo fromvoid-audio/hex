@@ -421,33 +421,9 @@ pub fn fast_ln_cosh_f64_8(xs: &[f64; 8]) -> [f64; 8] {
 #[inline(always)]
 fn abs_bits_range_slice(xs: &[f64]) -> (u64, u64) {
     const ABS_MASK: u64 = 0x7fff_ffff_ffff_ffff;
-    let mut min0 = u64::MAX;
-    let mut min1 = u64::MAX;
-    let mut min2 = u64::MAX;
-    let mut min3 = u64::MAX;
-    let mut max0 = 0_u64;
-    let mut max1 = 0_u64;
-    let mut max2 = 0_u64;
-    let mut max3 = 0_u64;
-    let chunks = xs.chunks_exact(4);
-    let rem = chunks.remainder();
-    for c in chunks {
-        let a0 = c[0].to_bits() & ABS_MASK;
-        let a1 = c[1].to_bits() & ABS_MASK;
-        let a2 = c[2].to_bits() & ABS_MASK;
-        let a3 = c[3].to_bits() & ABS_MASK;
-        min0 = min0.min(a0);
-        max0 = max0.max(a0);
-        min1 = min1.min(a1);
-        max1 = max1.max(a1);
-        min2 = min2.min(a2);
-        max2 = max2.max(a2);
-        min3 = min3.min(a3);
-        max3 = max3.max(a3);
-    }
-    let mut min_b = min0.min(min1).min(min2.min(min3));
-    let mut max_b = max0.max(max1).max(max2.max(max3));
-    for &x in rem {
+    let mut min_b = u64::MAX;
+    let mut max_b = 0_u64;
+    for &x in xs {
         let a = x.to_bits() & ABS_MASK;
         min_b = min_b.min(a);
         max_b = max_b.max(a);
@@ -625,33 +601,9 @@ pub fn fast_ln_cosh_f64_slice(xs: &[f64], out: &mut [f64]) {
 #[inline(always)]
 fn abs_bits_range_shifted_slice(xs: &[f64], bias: f64) -> (u64, u64) {
     const ABS_MASK: u64 = 0x7fff_ffff_ffff_ffff;
-    let mut min0 = u64::MAX;
-    let mut min1 = u64::MAX;
-    let mut min2 = u64::MAX;
-    let mut min3 = u64::MAX;
-    let mut max0 = 0_u64;
-    let mut max1 = 0_u64;
-    let mut max2 = 0_u64;
-    let mut max3 = 0_u64;
-    let chunks = xs.chunks_exact(4);
-    let rem = chunks.remainder();
-    for c in chunks {
-        let a0 = (c[0] + bias).to_bits() & ABS_MASK;
-        let a1 = (c[1] + bias).to_bits() & ABS_MASK;
-        let a2 = (c[2] + bias).to_bits() & ABS_MASK;
-        let a3 = (c[3] + bias).to_bits() & ABS_MASK;
-        min0 = min0.min(a0);
-        max0 = max0.max(a0);
-        min1 = min1.min(a1);
-        max1 = max1.max(a1);
-        min2 = min2.min(a2);
-        max2 = max2.max(a2);
-        min3 = min3.min(a3);
-        max3 = max3.max(a3);
-    }
-    let mut min_b = min0.min(min1).min(min2.min(min3));
-    let mut max_b = max0.max(max1).max(max2.max(max3));
-    for &x in rem {
+    let mut min_b = u64::MAX;
+    let mut max_b = 0_u64;
+    for &x in xs {
         let a = (x + bias).to_bits() & ABS_MASK;
         min_b = min_b.min(a);
         max_b = max_b.max(a);
@@ -866,8 +818,10 @@ mod tests {
         let cases: Vec<Vec<f64>> = vec![
             vec![],
             vec![0.0, -0.0, 1e-320, -0.25, 0.25],
-            [0.5, -1.2, 4.7, 17.999].repeat(10),
+            [-0.06, 0.0, 0.05, -0.02].repeat(32),
+            [0.5, -1.2, 4.7, 17.999].repeat(32),
             [18.0, -25.0, 100.0, f64::MAX].repeat(9),
+            mixed.iter().copied().cycle().take(257).collect(),
             mixed,
             vec![
                 0.0,
