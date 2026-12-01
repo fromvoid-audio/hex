@@ -925,6 +925,7 @@ impl SessionPlayback {
             main_chain,
             return_scratch,
             resident_source_scratch,
+            render_scratch: Some(Box::new(RenderScratch::zeroed())),
             grouped_tail_scratch,
             meter_cells,
             return_effect_tails,

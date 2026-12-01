@@ -21,26 +21,41 @@ impl SessionPlayback {
         let work_start = self.render_work.track(index);
         let inline_res: Result<(), SessionPlaybackError> = (|| {
             let route = self.route_scratch[index];
-            let audio = &mut scratch.audio[..count];
             let generator = &mut scratch.generator[..count];
-            audio.fill([0.0; 2]);
 
-            let (has_instrument, has_midi_source, has_foreign_instrument, slot, device_count) = {
+            let (
+                has_instrument,
+                has_midi_source,
+                has_foreign_instrument,
+                slot,
+                device_count,
+                track_has_key,
+            ) = {
                 let track = &self.revision.arrangement().tracks()[index];
+                let compensation = self
+                    .compensation
+                    .as_ref()
+                    .ok_or(SessionPlaybackError::DeviceRuntime)?;
+                let devices = &compensation.graph.tracks[index].devices;
                 (
                     track.instrument.is_some(),
                     track.midi_source_index.is_some(),
                     track.foreign_instrument.is_some(),
                     track.instrument_position(),
-                    self.compensation
-                        .as_ref()
-                        .ok_or(SessionPlaybackError::DeviceRuntime)?
-                        .graph
-                        .tracks[index]
-                        .devices
-                        .len(),
+                    devices.len(),
+                    devices
+                        .iter()
+                        .any(|&node| compensation.graph.stage_has_key(node)),
                 )
             };
+            let has_live_audio_for_track = inputs
+                .live_audio
+                .is_some_and(|input| input.track == route.id);
+            let in_place_resident = !ctx.has_group_input[index]
+                && !track_has_key
+                && !has_live_audio_for_track
+                && index < self.resident_source_scratch.len();
+            let historical_floor = self.historical_floor_for(index);
             let has_mutable_instrument = self
                 .mutable_instruments
                 .get(index)
@@ -71,35 +86,44 @@ impl SessionPlayback {
                 || has_foreign_instrument
                 || has_source_effects;
 
-            render_route_source_chunk(
-                RouteSourceContext {
-                    revision: &self.revision,
-                    midi: crate::session_inventory::EffectiveSessionMidi::new(
-                        self.revision.session(),
-                        self.midi_admission.as_ref(),
-                    ),
-                    route,
-                    historical_floor: self.historical_floor_for(index),
-                    interactive_onset_floor: (ctx.loop_pass == 0)
-                        .then_some(self.interactive_onset_floor)
-                        .flatten(),
-                    suppressions: &self.suppression_scratch,
-                    continuations: &self.analytic_continuations,
-                    index,
-                    raw: true,
-                    loop_fade: ctx.loop_fade,
-                    timing: &ctx.timing,
-                    table: self.revision.session().sine_table(),
-                },
-                &mut self.spans,
-                ctx.performance_frame,
-                ctx.arrangement_frame,
-                audio,
-                pages.as_deref_mut(),
-                SourceStage::audio(self.browser_audition.voices.for_track(route.id)),
-            )?;
+            {
+                let audio = if in_place_resident {
+                    &mut self.resident_source_scratch[index][..count]
+                } else {
+                    &mut scratch.audio[..count]
+                };
+                audio.fill([0.0; 2]);
+                render_route_source_chunk(
+                    RouteSourceContext {
+                        revision: &self.revision,
+                        midi: crate::session_inventory::EffectiveSessionMidi::new(
+                            self.revision.session(),
+                            self.midi_admission.as_ref(),
+                        ),
+                        route,
+                        historical_floor,
+                        interactive_onset_floor: (ctx.loop_pass == 0)
+                            .then_some(self.interactive_onset_floor)
+                            .flatten(),
+                        suppressions: &self.suppression_scratch,
+                        continuations: &self.analytic_continuations,
+                        index,
+                        raw: true,
+                        loop_fade: ctx.loop_fade,
+                        timing: &ctx.timing,
+                        table: self.revision.session().sine_table(),
+                    },
+                    &mut self.spans,
+                    ctx.performance_frame,
+                    ctx.arrangement_frame,
+                    audio,
+                    pages.as_deref_mut(),
+                    SourceStage::audio(self.browser_audition.voices.for_track(route.id)),
+                )?;
+            }
 
             if let Some(input) = inputs.live_audio.filter(|input| input.track == route.id) {
+                let audio = &mut scratch.audio[..count];
                 for (i, (dst, src)) in audio
                     .iter_mut()
                     .zip(&input.frames[ctx.frame_offset..ctx.frame_offset + count])
@@ -302,11 +326,17 @@ impl SessionPlayback {
             let audio_merge_edge = compensation.graph.tracks[index].audio_merge;
             let generator_merge_edge = compensation.graph.tracks[index].generator_merge;
 
+            let (audio, key_taps): (&mut [Frame], &[[Frame; 256]]) = if in_place_resident {
+                (&mut self.resident_source_scratch[index][..count], &[])
+            } else {
+                (&mut scratch.audio[..count], &self.resident_source_scratch)
+            };
+
             compensation
                 .edge_block(source_input_edge, audio)
                 .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
             if ctx.has_group_input[index] {
-                add_main_track(audio, &self.resident_source_scratch[index][..count]);
+                add_main_track(audio, &key_taps[index][..count]);
             }
             if device_count == 0
                 && !has_generator
@@ -329,7 +359,7 @@ impl SessionPlayback {
                             ctx.frame_offset,
                             ctx.stamps,
                             ctx.stamp_summary,
-                            &self.resident_source_scratch,
+                            key_taps,
                             &mut scratch.key,
                             foreign,
                             observer,
@@ -379,7 +409,7 @@ impl SessionPlayback {
                             ctx.frame_offset,
                             ctx.stamps,
                             ctx.stamp_summary,
-                            &self.resident_source_scratch,
+                            key_taps,
                             &mut scratch.key,
                             foreign,
                             observer,
@@ -392,7 +422,7 @@ impl SessionPlayback {
                 }
             }
 
-            self.finish_compensated_track_block(index, ctx, scratch, capture)
+            self.finish_compensated_track_block(index, ctx, scratch, in_place_resident, capture)
         })();
         self.render_work.finish(work_start);
         inline_res

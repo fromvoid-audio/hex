@@ -880,6 +880,8 @@ impl SessionPlayback {
         arrangement_frame: u64,
         loop_pass: u64,
         out: &mut [Option<TransportStamp>],
+        arr_beats: &mut [hex_project::BeatTime; 256],
+        perf_beats: &mut [hex_project::BeatTime; 256],
     ) -> Result<Option<IncomingStampSummary>, SessionPlaybackError> {
         let count = out.len();
         if count == 0 {
@@ -899,7 +901,6 @@ impl SessionPlayback {
             .periodic_tempo_at(arrangement_frame + (count - 1) as u64)
             .map(|cycle| cycle.beat_range_raw());
         if count <= 256 && cycle_first == cycle_last {
-            let mut arr_beats = [hex_project::BeatTime::ZERO; 256];
             let canonical_aligned = self.periodic_tempo().is_none()
                 && self.anchor.is_none()
                 && performance_frame == arrangement_frame;
@@ -940,7 +941,6 @@ impl SessionPlayback {
                 }
             } else {
                 let timing = timing_view_for(session, self.periodic_tempo(), self.anchor);
-                let mut perf_beats = [hex_project::BeatTime::ZERO; 256];
                 if let Some(micro_bpm) =
                     timing.fill_constant_range_beats(performance_frame, &mut perf_beats[..count])
                     && session

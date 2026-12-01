@@ -1502,3 +1502,124 @@ fn block_compensated_route_handles_active_audio_release_and_scalar_automation() 
         );
     }
 }
+
+#[test]
+fn in_place_resident_tracks_and_zero_delay_static_sends_match_scalar_bit_for_bit() {
+    use hex_lattice_contract::DeviceTypeId;
+    use hex_project::{Command, Created};
+
+    // Track 0 has a lookahead limiter (establishing PDC); track 1 has no latency,
+    // so track 0's send edge to Return 0 is zero-delay (fused static send path)
+    // while track 1's send edge is delayed (non-zero PDC delay path).
+    let mut f = fixture(&[&[], &[]], 4096);
+    f.editor
+        .execute(Command::InsertDevice {
+            track: f.tracks[0],
+            before: None,
+            state: crate::default_native_device_state(DeviceTypeId::from_static("hex.limiter"))
+                .unwrap(),
+        })
+        .unwrap();
+    let Created::ReturnTrack(ret) = f
+        .editor
+        .execute(Command::AddReturnTrack {
+            name: "send-bus".into(),
+        })
+        .unwrap()
+    else {
+        panic!("return track");
+    };
+    f.editor
+        .execute(Command::SetReturnSend {
+            track: f.tracks[0],
+            return_track: ret,
+            gain: 0.4,
+        })
+        .unwrap();
+    f.editor
+        .execute(Command::SetReturnSend {
+            track: f.tracks[1],
+            return_track: ret,
+            gain: 0.35,
+        })
+        .unwrap();
+    f.editor
+        .execute(Command::InsertReturnDevice {
+            return_track: ret,
+            before: None,
+            state: crate::default_native_device_state(DeviceTypeId::from_static("hex.eq")).unwrap(),
+        })
+        .unwrap();
+
+    let revision = Arc::new(
+        PreparedRevision::prepare(
+            f.editor.project(),
+            &f.media,
+            Arc::new(crate::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let mut block = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    let mut scalar = SessionPlayback::new(revision).unwrap();
+    scalar.resident_source_scratch.clear();
+    for runtime in [&mut block, &mut scalar] {
+        runtime.apply(SessionPlaybackCommand::Play).unwrap();
+    }
+
+    let latency = block
+        .compensation
+        .as_ref()
+        .unwrap()
+        .graph
+        .plan
+        .max_latency_frames() as usize;
+    assert!(latency > 0, "limiter must establish positive PDC latency");
+    // Outside a render transaction, `edge_is_zero_delay` must stay false so
+    // inactive-transaction guards are never bypassed.
+    {
+        let comp = block.compensation.as_ref().unwrap();
+        let send0 = comp.graph.tracks[0].sends[0].edge;
+        let send1 = comp.graph.tracks[1].sends[0].edge;
+        assert!(!comp.edge_is_zero_delay(send0));
+        assert!(!comp.edge_is_zero_delay(send1));
+    }
+
+    let mut warm_a = vec![[0.0; 2]; latency + 64];
+    let mut warm_b = warm_a.clone();
+    block.render(&mut warm_a).unwrap();
+    scalar.render(&mut warm_b).unwrap();
+    assert_eq!(warm_a, warm_b);
+    assert!(block.can_block_compensated_route(256));
+
+    // Exercise mixed block sizes through the preallocated RenderScratch,
+    // in-place resident track buffer, and fused zero-delay static send path.
+    for size in [17usize, 64, 128, 256, 33, 256] {
+        let mut out_a = vec![[0.0; 2]; size];
+        let mut out_b = vec![[0.0; 2]; size];
+        let mut max_slice = 0usize;
+        block
+            .render_with_node_signal_observer(
+                &mut out_a,
+                Some(&mut |_, _, _, frames: &[Frame]| max_slice = max_slice.max(frames.len())),
+            )
+            .unwrap();
+        scalar.render(&mut out_b).unwrap();
+        assert_eq!(
+            out_a
+                .iter()
+                .map(|f| f.map(f32::to_bits))
+                .collect::<Vec<_>>(),
+            out_b
+                .iter()
+                .map(|f| f.map(f32::to_bits))
+                .collect::<Vec<_>>(),
+            "block size {size} must match scalar bit-for-bit"
+        );
+        assert!(max_slice > 1, "expected block slice > 1 for size {size}");
+        assert!(
+            block.render_scratch.is_some(),
+            "render_scratch must remain restored after every block"
+        );
+    }
+}

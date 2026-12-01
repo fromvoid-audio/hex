@@ -343,6 +343,7 @@ impl SessionPlayback {
             main_chain,
             return_scratch: _,
             resident_source_scratch: _,
+            render_scratch: _,
             grouped_tail_scratch: _,
             meter_cells: _,
             return_effect_tails,

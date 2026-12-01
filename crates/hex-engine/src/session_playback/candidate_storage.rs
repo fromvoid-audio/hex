@@ -58,6 +58,7 @@ impl SessionPlayback {
             main_chain,
             return_scratch,
             resident_source_scratch,
+            render_scratch,
             grouped_tail_scratch,
             meter_cells,
             return_effect_tails,
@@ -190,6 +191,13 @@ impl SessionPlayback {
             Location("session-route-transition-log", 0),
             std::mem::size_of::<route_transitions::RouteTransitionLog>(),
         )?;
+        if let Some(scratch) = render_scratch.as_ref() {
+            l.bytes(
+                Owner::exclusive(scratch.as_ref()),
+                Location("session-render-scratch", 0),
+                std::mem::size_of::<RenderScratch>(),
+            )?;
+        }
         l.vec(routes)?;
         l.vec(route_scratch)?;
         l.vec(device_chains)?;
