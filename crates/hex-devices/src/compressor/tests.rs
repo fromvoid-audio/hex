@@ -2170,3 +2170,78 @@ fn chunked_settled_linear_and_log_match_scalar_across_transitions_and_nonfinite(
         }
     }
 }
+
+#[test]
+fn settled_zero_reduction_decay_and_sign_crossing_makeup_match_scalar_bits() {
+    let base = COMPRESSOR_DEFINITION.default_state().unwrap();
+    // Drive a loud burst (pushing gdb negative despite +4.5 dB makeup), an
+    // oscillating knee region (crossing gdb == 0), and a long quiet tail where
+    // rdb flushes while ar_env keeps decaying and gdb settles at its fixed point.
+    let total = 1_600;
+    let input: Vec<[f32; 2]> = (0..total)
+        .map(|i| {
+            let amp = if i < 160 {
+                0.95
+            } else if i < 384 {
+                0.08 + 0.55 * (((i - 160) as f32) * 0.09).sin().abs()
+            } else {
+                0.002
+            };
+            [
+                amp * ((i as f32) * 0.23).sin(),
+                -amp * ((i as f32) * 0.31).cos(),
+            ]
+        })
+        .collect();
+
+    let partitions = [63_usize, 1, 64, 65, 131, 256, 319, 701];
+    assert_eq!(partitions.iter().sum::<usize>(), total);
+
+    for envelope in [0_u32, 1] {
+        for knee in [0.0_f32, 6.0] {
+            let state = patch(&base, parameter::THRESHOLD, -18.0);
+            let state = patch(&state, parameter::RATIO, 8.0);
+            let state = patch(&state, parameter::ATTACK, 0.5);
+            let state = patch(&state, parameter::RELEASE, 12.0);
+            let state = patch(&state, parameter::KNEE, knee);
+            let state = patch(&state, parameter::MAKEUP, 4.5);
+            let state = COMPRESSOR_DEFINITION
+                .patch_parameter(
+                    &state,
+                    parameter::ENVELOPE,
+                    ParameterValue::Choice(envelope),
+                )
+                .unwrap();
+            let mut chunked = runtime(&state, 48_000);
+            let mut per_frame = runtime(&state, 48_000);
+            let mut a = input.clone();
+            let mut b = input.clone();
+            let mut offset = 0;
+            for len in partitions {
+                chunked.process_block(
+                    &mut a[offset..offset + len],
+                    &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                );
+                offset += len;
+            }
+            for frame in &mut b {
+                per_frame.process_block(
+                    std::slice::from_mut(frame),
+                    &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                );
+            }
+            for (i, (lhs, rhs)) in a.iter().zip(b.iter()).enumerate() {
+                assert_eq!(
+                    [lhs[0].to_bits(), lhs[1].to_bits()],
+                    [rhs[0].to_bits(), rhs[1].to_bits()],
+                    "sign-crossing/decay mismatch env={envelope} knee={knee} frame={i}"
+                );
+            }
+            assert_eq!(
+                chunked.take_dynamics_meter(),
+                per_frame.take_dynamics_meter(),
+                "meter mismatch env={envelope} knee={knee}"
+            );
+        }
+    }
+}
