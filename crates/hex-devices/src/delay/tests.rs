@@ -426,6 +426,8 @@ fn settled_block_fast_paths_match_per_frame_oracle_bit_for_bit() {
     input[8_100] = [f32::NAN, f32::INFINITY];
     input[8_101] = [-0.0, 0.0];
     input[8_102] = [1.0e-13, -1.0e-13];
+    // Exercise the `SHIFTED_SAFE_MIX` clamping fallback (`|x| >= 2^125`) alongside normal spans.
+    input[8_150] = [1.0e38, -1.0e38];
 
     let chunks = [0, 1, 2, 63, 64, 65, 130, 257, 13, 128, 300];
     for (name, state, bypassed) in cases {
@@ -475,6 +477,83 @@ fn settled_block_fast_paths_match_per_frame_oracle_bit_for_bit() {
             fast.committed_is_quiescent(),
             oracle.committed_is_quiescent(),
             "case {name} quiescence mismatch"
+        );
+    }
+}
+
+#[test]
+fn undo_log_rollback_restores_wrapped_and_saturated_settled_spans() {
+    let rate = 8_000;
+    let default = DEFINITION.default_state().unwrap();
+    let state = [
+        (LEFT_SYNC, ParameterValue::Bool(false)),
+        (TIME, ParameterValue::Float(250.0)),
+        (FEEDBACK, ParameterValue::Float(0.65)),
+    ]
+    .into_iter()
+    .fold(default, |acc, (id, val)| {
+        DEFINITION.patch_parameter(&acc, id, val).unwrap()
+    });
+    let prepared = DelayDefinition::prepare_owned(&state, rate, &[]).unwrap();
+    let mut tested = prepared.create_runtime().unwrap();
+    let mut reference = prepared.create_runtime().unwrap();
+
+    // Warm both runtimes past one full 1 s ring (8,004 frames) so the settled
+    // integer-linked fast path is active and cursor sits near the wrap edge.
+    let mut warm: Vec<StereoFrame> = (0..7_900)
+        .map(|i| {
+            let t = i as f32 * 0.043;
+            [t.sin() * 0.35, (t * 1.19).cos() * 0.3]
+        })
+        .collect();
+    let mut warm_ref = warm.clone();
+    for (chunk, chunk_ref) in warm.chunks_mut(256).zip(warm_ref.chunks_mut(256)) {
+        tested.begin_block();
+        tested.process_block(chunk, &EMPTY_DEVICE_RESOURCES);
+        tested.commit_block();
+
+        reference.begin_block();
+        reference.process_block(chunk_ref, &EMPTY_DEVICE_RESOURCES);
+        reference.commit_block();
+    }
+
+    // 1. Speculative span crossing the ring wrap boundary, then rolled back.
+    let mut wrap_spec = vec![[0.9, -0.8]; 300];
+    tested.begin_block();
+    tested.process_block(&mut wrap_spec[..173], &EMPTY_DEVICE_RESOURCES);
+    tested.process_block(&mut wrap_spec[173..], &EMPTY_DEVICE_RESOURCES);
+    tested.rollback_block();
+
+    // 2. Multi-chunk uncommitted span saturating `dirty_len == ring_len`, then rolled back.
+    let mut sat_spec = vec![[-0.7, 0.6]; 9_000];
+    tested.begin_block();
+    for chunk in sat_spec.chunks_mut(256) {
+        tested.process_block(chunk, &EMPTY_DEVICE_RESOURCES);
+    }
+    tested.rollback_block();
+
+    // Subsequent committed blocks must match the untouched reference bit-for-bit.
+    let mut tail_tested: Vec<StereoFrame> = (0..1_024)
+        .map(|i| {
+            let t = i as f32 * 0.071;
+            [(t * 0.8).cos() * 0.25, t.sin() * 0.25]
+        })
+        .collect();
+    let mut tail_ref = tail_tested.clone();
+    for (chunk, chunk_ref) in tail_tested.chunks_mut(256).zip(tail_ref.chunks_mut(256)) {
+        tested.begin_block();
+        tested.process_block(chunk, &EMPTY_DEVICE_RESOURCES);
+        tested.commit_block();
+
+        reference.begin_block();
+        reference.process_block(chunk_ref, &EMPTY_DEVICE_RESOURCES);
+        reference.commit_block();
+    }
+    for i in 0..tail_tested.len() {
+        assert_eq!(
+            [tail_tested[i][0].to_bits(), tail_tested[i][1].to_bits()],
+            [tail_ref[i][0].to_bits(), tail_ref[i][1].to_bits()],
+            "rollback diverged at frame {i}"
         );
     }
 }

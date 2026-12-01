@@ -11,43 +11,69 @@ const CHUNK: usize = 256;
 
 #[inline(always)]
 fn count_nonzero_frames(slice: &[StereoFrame]) -> usize {
-    let mut count = 0_usize;
+    let mut count = 0_u32;
     for &[l, r] in slice {
         let bits = (l.to_bits() | r.to_bits()) & 0x7fff_ffff;
-        count += usize::from(bits != 0);
+        count = count.wrapping_add(u32::from(bits != 0));
     }
-    count
+    count as usize
 }
 
+/// Flushes ring samples with `|v| < 1e-12` to `+0.0` in place, returning
+/// `(nonzero_frame_count, all_finite)` in one vectorized pass.
 #[inline(always)]
-fn count_nonzero_and_all_finite(slice: &[StereoFrame]) -> (usize, bool) {
-    let mut count = 0_usize;
-    let mut any_nonfinite = 0_u32;
-    for &[l, r] in slice {
-        let lb = l.to_bits() & 0x7fff_ffff;
-        let rb = r.to_bits() & 0x7fff_ffff;
-        count += usize::from((lb | rb) != 0);
-        any_nonfinite |= u32::from(lb >= 0x7f80_0000) | u32::from(rb >= 0x7f80_0000);
+fn flush_and_count_ring_chunk(slice: &mut [StereoFrame]) -> (usize, bool) {
+    const SHIFTED_INF: u32 = 0xff00_0000;
+    let mut count = 0_u32;
+    let mut max_shifted = 0_u32;
+    for frame in slice {
+        let l = flush_ring_sample(frame[0]);
+        let r = flush_ring_sample(frame[1]);
+        *frame = [l, r];
+        let ls = l.to_bits() << 1;
+        let rs = r.to_bits() << 1;
+        count = count.wrapping_add(u32::from((ls | rs) != 0));
+        max_shifted = max_shifted.max(ls).max(rs);
     }
-    (count, any_nonfinite == 0)
+    (count as usize, max_shifted < SHIFTED_INF)
 }
 
+/// Returns the maximum `bits << 1` across all `f32` lanes in `a` and `b`.
+/// `< 0xff00_0000` proves every lane is finite; `< (0x7e00_0000 << 1)` proves
+/// every lane has `|x| < 2^125` so `dry * dry_gain + wet * wet_gain` cannot
+/// overflow `f32::MAX` when `|dry_gain| + |wet_gain| <= 4.0`.
 #[inline(always)]
-fn all_finite_pair(a: &[StereoFrame], b: &[StereoFrame]) -> bool {
-    let mut any_nonfinite = 0_u32;
-    for (&[a0, a1], &[b0, b1]) in a.iter().zip(b) {
-        let m0 = (a0.to_bits() & 0x7f80_0000) == 0x7f80_0000;
-        let m1 = (a1.to_bits() & 0x7f80_0000) == 0x7f80_0000;
-        let m2 = (b0.to_bits() & 0x7f80_0000) == 0x7f80_0000;
-        let m3 = (b1.to_bits() & 0x7f80_0000) == 0x7f80_0000;
-        any_nonfinite |= u32::from(m0) | u32::from(m1) | u32::from(m2) | u32::from(m3);
+fn pair_max_shifted_bits(a: &[StereoFrame], b: &[StereoFrame]) -> u32 {
+    let mut max_shifted = 0_u32;
+    for &sample in a.as_flattened() {
+        max_shifted = max_shifted.max(sample.to_bits() << 1);
     }
-    any_nonfinite == 0
+    for &sample in b.as_flattened() {
+        max_shifted = max_shifted.max(sample.to_bits() << 1);
+    }
+    max_shifted
 }
 
 #[inline(always)]
 fn flush_ring_sample(v: f32) -> f32 {
     if v.abs() < 1e-12 { 0.0 } else { v }
+}
+
+#[inline(always)]
+fn compute_loop_in<const PING_PONG: bool>(
+    fr: StereoFrame,
+    tp: StereoFrame,
+    feedback: f64,
+) -> [f64; 2] {
+    let dry0 = f64::from(fr[0]);
+    let dry1 = f64::from(fr[1]);
+    let wet0 = f64::from(tp[0]);
+    let wet1 = f64::from(tp[1]);
+    if PING_PONG {
+        [(dry0 + dry1) * 0.5 + wet1 * feedback, 0.0 + wet0 * feedback]
+    } else {
+        [dry0 + wet0 * feedback, dry1 + wet1 * feedback]
+    }
 }
 
 /// Unflushed stereo `[L, R]` TDF-II biquad step that tracks the minimum
@@ -158,7 +184,10 @@ fn run_delay_integer_linked_span<const PING_PONG: bool, const BYPASSED: bool>(
         let t_chunk = &taps[off..off + m];
         let d_chunk = &mut dst[off..off + m];
 
-        if !all_finite_pair(f_chunk, t_chunk) {
+        const SHIFTED_INF: u32 = 0xff00_0000;
+        const SHIFTED_SAFE_MIX: u32 = 0x7e00_0000 << 1;
+        let max_shifted = pair_max_shifted_bits(f_chunk, t_chunk);
+        if max_shifted >= SHIFTED_INF {
             run_delay_integer_linked_chunk_exact::<PING_PONG, BYPASSED>(
                 f_chunk,
                 t_chunk,
@@ -184,34 +213,54 @@ fn run_delay_integer_linked_span<const PING_PONG: bool, const BYPASSED: bool>(
         let mut hs1 = [high_l_io[1], high_r_io[1]];
         let mut ls0 = [low_l_io[0], low_r_io[0]];
         let mut ls1 = [low_l_io[1], low_r_io[1]];
-        let mut min_pair_mag = [f64::INFINITY; 2];
 
-        for k in 0..m {
-            let fr = f_chunk[k];
-            let tp = t_chunk[k];
-            let dry0 = f64::from(fr[0]);
-            let dry1 = f64::from(fr[1]);
-            let wet0 = f64::from(tp[0]);
-            let wet1 = f64::from(tp[1]);
-            let loop_in = if PING_PONG {
-                [(dry0 + dry1) * 0.5 + wet1 * feedback, 0.0 + wet0 * feedback]
-            } else {
-                [dry0 + wet0 * feedback, dry1 + wet1 * feedback]
-            };
-            let mid = tdf2_unflushed_stereo(high, loop_in, &mut hs0, &mut hs1, &mut min_pair_mag);
-            let filt = tdf2_unflushed_stereo(low, mid, &mut ls0, &mut ls1, &mut min_pair_mag);
-            let mixed0 = loop_in[0] * one_minus_filter_mix + filt[0] * filter_mix;
-            let mixed1 = loop_in[1] * one_minus_filter_mix + filt[1] * filter_mix;
-            d_chunk[k] = [
-                flush_ring_sample(mixed0 as f32),
-                flush_ring_sample(mixed1 as f32),
-            ];
+        // Software-pipeline `high` (frame `k`) and `low` (frame `k - 1`) by 1
+        // sample so both independent `f64x2` TDF-II recurrences execute
+        // concurrently on Apple Silicon's FP pipes (0-ULP bit-exact).
+        let mut loop_in_prev = compute_loop_in::<PING_PONG>(f_chunk[0], t_chunk[0], feedback);
+        let mut min_pair_mag_h = [f64::INFINITY, f64::INFINITY];
+        let mut min_pair_mag_l = [f64::INFINITY, f64::INFINITY];
+        let mut mid_prev =
+            tdf2_unflushed_stereo(high, loop_in_prev, &mut hs0, &mut hs1, &mut min_pair_mag_h);
+
+        for ((&fr, &tp), dst_slot) in f_chunk[1..m]
+            .iter()
+            .zip(&t_chunk[1..m])
+            .zip(&mut d_chunk[..m - 1])
+        {
+            let loop_in_cur = compute_loop_in::<PING_PONG>(fr, tp, feedback);
+            let mid_cur =
+                tdf2_unflushed_stereo(high, loop_in_cur, &mut hs0, &mut hs1, &mut min_pair_mag_h);
+            let filt_prev =
+                tdf2_unflushed_stereo(low, mid_prev, &mut ls0, &mut ls1, &mut min_pair_mag_l);
+            let mixed0 = loop_in_prev[0] * one_minus_filter_mix + filt_prev[0] * filter_mix;
+            let mixed1 = loop_in_prev[1] * one_minus_filter_mix + filt_prev[1] * filter_mix;
+            *dst_slot = [mixed0 as f32, mixed1 as f32];
+            loop_in_prev = loop_in_cur;
+            mid_prev = mid_cur;
         }
 
-        let (new_nz, out_all_finite) = count_nonzero_and_all_finite(d_chunk);
+        let filt_last =
+            tdf2_unflushed_stereo(low, mid_prev, &mut ls0, &mut ls1, &mut min_pair_mag_l);
+        let mixed0 = loop_in_prev[0] * one_minus_filter_mix + filt_last[0] * filter_mix;
+        let mixed1 = loop_in_prev[1] * one_minus_filter_mix + filt_last[1] * filter_mix;
+        d_chunk[m - 1] = [mixed0 as f32, mixed1 as f32];
+
+        let (new_nz, out_all_finite) = flush_and_count_ring_chunk(d_chunk);
+        let min_pair0 = min_pair_mag_h[0].min(min_pair_mag_l[0]);
+        let min_pair1 = min_pair_mag_h[1].min(min_pair_mag_l[1]);
+        let states_finite = hs0[0].is_finite()
+            && hs0[1].is_finite()
+            && hs1[0].is_finite()
+            && hs1[1].is_finite()
+            && ls0[0].is_finite()
+            && ls0[1].is_finite()
+            && ls1[0].is_finite()
+            && ls1[1].is_finite();
         let all_safe = out_all_finite
-            && min_pair_mag[0] >= hex_dsp::QUIET_FLOOR
-            && min_pair_mag[1] >= hex_dsp::QUIET_FLOOR;
+            && states_finite
+            && min_pair0 >= hex_dsp::QUIET_FLOOR
+            && min_pair1 >= hex_dsp::QUIET_FLOOR;
         if !all_safe {
             let mut replay_nz = m;
             run_delay_integer_linked_chunk_exact::<PING_PONG, BYPASSED>(
@@ -242,13 +291,22 @@ fn run_delay_integer_linked_span<const PING_PONG: bool, const BYPASSED: bool>(
             low_l_io[1] = ls1[0];
             low_r_io[1] = ls1[1];
             if !BYPASSED {
-                for k in 0..m {
-                    let fr = f_chunk[k];
-                    let tp = t_chunk[k];
-                    f_chunk[k] = [
-                        finite(f64::from(fr[0]) * dry_gain + f64::from(tp[0]) * wet_gain),
-                        finite(f64::from(fr[1]) * dry_gain + f64::from(tp[1]) * wet_gain),
-                    ];
+                if max_shifted < SHIFTED_SAFE_MIX && dry_gain.abs() + wet_gain.abs() <= 4.0 {
+                    for (fr, &tp) in f_chunk
+                        .as_flattened_mut()
+                        .iter_mut()
+                        .zip(t_chunk.as_flattened())
+                    {
+                        *fr = (f64::from(*fr) * dry_gain + f64::from(tp) * wet_gain) as f32;
+                    }
+                } else {
+                    for (fr, &tp) in f_chunk
+                        .as_flattened_mut()
+                        .iter_mut()
+                        .zip(t_chunk.as_flattened())
+                    {
+                        *fr = finite(f64::from(*fr) * dry_gain + f64::from(tp) * wet_gain);
+                    }
                 }
             }
             *nonzero = *nonzero - old_nz + new_nz;
@@ -648,6 +706,7 @@ impl Runtime {
         lfo_inc: f64,
         times: [f64; 2],
     ) {
+        self.record_undo_span(self.speculative.next, frames.len());
         let s = &mut self.speculative;
         let clamped_inc = lfo_inc.clamp(0.0, 0.49);
         s.lfo.advance_n_clamped(clamped_inc, frames.len());
@@ -663,7 +722,6 @@ impl Runtime {
         let mut next = s.next;
         let mut nonzero = s.nonzero;
         let ring = self.scratch.as_mut_slice();
-        let ring_len = ring.len();
 
         let whole0 = times[0].floor() as usize;
         let f0 = times[0] - whole0 as f64;
@@ -827,7 +885,6 @@ impl Runtime {
         s.filters[1].set_states(high_r, low_r);
         s.next = next;
         s.nonzero = nonzero;
-        self.dirty_len = self.dirty_len.saturating_add(frames.len()).min(ring_len);
     }
 
     #[inline(always)]
@@ -908,6 +965,7 @@ impl Runtime {
         min_time: f64,
         max_time: f64,
     ) {
+        self.record_undo_span(self.speculative.next, frames.len());
         let rate = self.rate;
         let s = &mut self.speculative;
         let wave = targets.lfo.wave;
@@ -1026,7 +1084,6 @@ impl Runtime {
         s.tuned_width = tuned_width;
         s.next = next;
         s.nonzero = nonzero;
-        self.dirty_len = self.dirty_len.saturating_add(frames.len()).min(ring_len);
     }
 
     #[allow(clippy::too_many_arguments)]
