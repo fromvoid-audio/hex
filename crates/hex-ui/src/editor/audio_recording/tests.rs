@@ -1,0 +1,952 @@
+use super::*;
+use crate::editor::clip_drag_ui_test::{audio_project, editor_window};
+use gpui::{AppContext, Modifiers, MouseButton, TestAppContext, VisualTestContext};
+use hex_audio::{input_capture::CoordinatedOutcome, input_devices::InputDevice};
+use hex_session::service::Request;
+use std::sync::mpsc;
+
+#[gpui::test]
+fn track_arm_is_exclusive_and_owns_recording_target_until_disarmed(cx: &mut TestAppContext) {
+    let (project, first, second, _) = audio_project();
+    let (window, editor) = editor_window(cx, project, Default::default());
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.run_until_parked();
+    let click_arm = |visual: &mut VisualTestContext, track: hex_project::TrackId| {
+        let selector = Box::leak(format!("track-audio-arm-{}", track.value()).into_boxed_str());
+        let point = visual.debug_bounds(selector).unwrap().center();
+        visual.simulate_click(point, Modifiers::default());
+        visual.run_until_parked();
+    };
+    click_arm(&mut visual, first);
+    editor.update(&mut visual, |view, _| {
+        view.selected_track = Some(second);
+        assert!(
+            view.audio_recorder
+                .is_audio_armed(view.project_generation, first)
+        );
+        assert_eq!(
+            view.audio_recorder.target_track(
+                view.project_generation,
+                &view.state.as_ref().unwrap().project,
+                view.selected_track
+            ),
+            Some(first)
+        );
+    });
+    click_arm(&mut visual, second);
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            !view
+                .audio_recorder
+                .is_audio_armed(view.project_generation, first)
+        );
+        assert!(
+            view.audio_recorder
+                .is_audio_armed(view.project_generation, second)
+        );
+    });
+    click_arm(&mut visual, second);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.audio_recorder.armed_track.is_none());
+        assert_eq!(
+            view.audio_recorder.target_track(
+                view.project_generation,
+                &view.state.as_ref().unwrap().project,
+                view.selected_track
+            ),
+            Some(second)
+        );
+    });
+}
+
+#[gpui::test]
+fn audio_arm_refuses_changes_during_preparation_and_clears_stale_target(cx: &mut TestAppContext) {
+    let (project, first, second, _) = audio_project();
+    let (window, editor) = editor_window(cx, project, Default::default());
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let (_sender, result) = mpsc::sync_channel(1);
+    editor.update(&mut visual, |view, _| {
+        view.toggle_audio_arm(first, view.project_generation);
+        let state = view.state.as_ref().unwrap();
+        let context = AudioBatchContext {
+            project_generation: view.project_generation,
+            revision: state.revision,
+            active_gesture: false,
+        };
+        view.audio_recorder.stage = Stage::Opening {
+            binding: Binding {
+                source: AppliedAudioSource {
+                    context: hex_engine::AudioSourceContext {
+                        project_generation: context.project_generation,
+                        editor_revision: context.revision,
+                    },
+                    audio_revision: 1,
+                    output_identity: 2,
+                },
+                track: first,
+                context,
+            },
+            cancel: Arc::new(AtomicBool::new(false)),
+            result,
+        };
+        view.toggle_audio_arm(second, view.project_generation);
+        assert!(
+            view.audio_recorder
+                .is_audio_armed(view.project_generation, first)
+        );
+        assert!(
+            view.error
+                .as_ref()
+                .unwrap()
+                .contains("finish the audio recording")
+        );
+        view.audio_recorder
+            .reconcile_audio_arm(&hex_project::Project::new(48_000).unwrap(), false);
+        assert!(view.audio_recorder.armed_track.is_none());
+        assert!(matches!(&view.audio_recorder.stage, Stage::Opening { binding, .. } if binding.track == first));
+        view.audio_recorder.stage = Stage::Idle;
+        view.toggle_audio_arm(second, view.project_generation);
+        let project = Arc::clone(&view.state.as_ref().unwrap().project);
+        view.audio_recorder.reconcile_audio_arm(&project, true);
+        assert!(view.audio_recorder.armed_track.is_none());
+        view.toggle_audio_arm(second, view.project_generation + 1);
+        assert!(view.audio_recorder.armed_track.is_none());
+        view.audio_pub.document_audio_mode = hex_session::DocumentAudioMode::VerifiedStreaming;
+        view.toggle_audio_arm(second, view.project_generation);
+        assert!(view.audio_recorder.armed_track.is_none());
+        assert!(
+            view.error
+                .as_ref()
+                .unwrap()
+                .contains("ordinary resident arrangement track")
+        );
+    });
+}
+
+fn monitored_fixture(
+    cx: &mut TestAppContext,
+) -> (
+    super::super::worker_ui_fixture::WorkerUiFixture,
+    hex_audio::worker_fixture::InputObserver,
+    PathBuf,
+) {
+    use hex_project::Command;
+    let mut fixture = super::super::worker_ui_fixture::open_with_section_support(
+        cx,
+        vec![Command::AddTrack {
+            name: "input".into(),
+        }],
+        false,
+        true,
+    );
+    let editor = fixture.editor.clone();
+    editor.update(cx, |view, _| {
+        let audio = view.audio.as_mut().unwrap();
+        audio
+            .control
+            .bind_resident_transport(view.project_generation);
+        audio
+            .control
+            .command(hex_engine::PlaybackCommand::Play)
+            .unwrap();
+        view.audio_recorder.software_monitor = true;
+    });
+    fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    let (binding, reader) = editor.update(cx, |view, _| {
+        let context = AudioBatchContext {
+            project_generation: view.project_generation,
+            revision: view.state.as_ref().unwrap().revision,
+            active_gesture: false,
+        };
+        let track = view.state.as_ref().unwrap().project.tracks()[0].id();
+        let audio = view.audio.as_mut().unwrap();
+        let source = audio.control.status().unwrap().recording_source().unwrap();
+        assert_eq!(
+            source.context.project_generation,
+            context.project_generation
+        );
+        assert_eq!(source.context.editor_revision, context.revision);
+        let reader = audio.control.start_bound_output_recording(source).unwrap();
+        (
+            Binding {
+                source,
+                track,
+                context,
+            },
+            reader,
+        )
+    });
+    let (input, monitor, observer) = hex_audio::worker_fixture::monitored_input().unwrap();
+    let monitor = Box::new(MonitorStream::new_on_control(monitor, 48_000).ok().unwrap());
+    let path = crate::test_temp::unique_file_path("hex-monitor-ui", "wav");
+    let job = spawn_coordinated_take_gated(input, reader, path.clone()).unwrap();
+    let (sender, result) = mpsc::sync_channel(1);
+    sender
+        .send(Ok(PreparedTake {
+            job,
+            monitor: Some(monitor),
+        }))
+        .unwrap();
+    editor.update(cx, |view, _| {
+        view.audio_recorder.stage = Stage::Opening {
+            binding,
+            cancel: Arc::new(AtomicBool::new(false)),
+            result,
+        };
+        assert!(view.tick_audio_recording());
+        assert!(matches!(
+            view.audio_recorder.stage,
+            Stage::Capturing {
+                monitoring: Monitoring::Waiting,
+                ..
+            }
+        ));
+    });
+    (fixture, observer, path)
+}
+
+#[cfg(target_os = "macos")]
+fn prime_recording_fixture(
+    fixture: &mut super::super::worker_ui_fixture::WorkerUiFixture,
+    observer: &hex_audio::worker_fixture::InputObserver,
+    cx: &mut TestAppContext,
+    deadline: std::time::Instant,
+) -> u32 {
+    let mut offset = 0;
+    loop {
+        fixture
+            .backend
+            .render_recording_fixture(&mut [[0.0; 2]; 64], offset)
+            .unwrap();
+        offset += 64;
+        assert!(!observer.started());
+        let capturing = fixture.editor.read_with(cx, |view, _| {
+            view.audio
+                .as_ref()
+                .unwrap()
+                .control
+                .sample_recording_phase()
+                == Some(hex_audio::sample_recording::Phase::Capturing)
+        });
+        if capturing {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "output timing did not start"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(observer.set_capture_frame(offset + 64));
+    let end = offset + 1536;
+    while offset < end {
+        fixture
+            .backend
+            .render_recording_fixture(&mut [[0.0; 2]; 64], offset)
+            .unwrap();
+        offset += 64;
+        assert!(!observer.started());
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    offset
+}
+
+#[cfg(target_os = "macos")]
+fn assert_fixture_take(path: &std::path::Path) {
+    let mut wav = hex_media::WavFrameReader::open(
+        path,
+        hex_media::WavReaderLimits::new(65_536, 2048, 32, 64),
+    )
+    .unwrap();
+    assert_eq!(wav.read_frames(0, 64).unwrap(), vec![[0.25; 2]; 64]);
+}
+
+fn assert_monitor_reusable(
+    fixture: &mut super::super::worker_ui_fixture::WorkerUiFixture,
+    cx: &mut TestAppContext,
+) {
+    let (input, monitor, _) = hex_audio::worker_fixture::monitored_input().unwrap();
+    let stream = Box::new(MonitorStream::new_on_control(monitor, 48_000).ok().unwrap());
+    fixture.editor.update(cx, |view, _| {
+        let track = view.state.as_ref().unwrap().project.tracks()[0].id();
+        let audio = view.audio.as_mut().unwrap();
+        let source = audio.control.status().unwrap().recording_source().unwrap();
+        let control = audio.control.input_monitor().unwrap();
+        assert!(
+            control
+                .publish(stream, source, hex_engine::OutputCaptureId::Track(track))
+                .is_ok()
+        );
+        control.stop();
+    });
+    fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    fixture.editor.update(cx, |view, _| {
+        assert!(
+            view.audio
+                .as_mut()
+                .unwrap()
+                .control
+                .input_monitor()
+                .unwrap()
+                .reclaim()
+                .is_some()
+        )
+    });
+    drop(input);
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn monitor_callback_acknowledgment_gates_recording_and_stop_reclaims(cx: &mut TestAppContext) {
+    let (mut fixture, observer, path) = monitored_fixture(cx);
+    let editor = fixture.editor.clone();
+    for _ in 0..4 {
+        editor.update(cx, |view, _| {
+            view.tick_audio_recording();
+        });
+        assert!(!observer.started());
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    // Continue output history while the editor withholds its permit.
+    let mut offset = prime_recording_fixture(&mut fixture, &observer, cx, deadline);
+    editor.update(cx, |view, _| {
+        assert_eq!(
+            view.audio
+                .as_mut()
+                .unwrap()
+                .control
+                .input_monitor()
+                .unwrap()
+                .status(),
+            MonitorStatus::Priming
+        );
+        view.tick_audio_recording();
+    });
+    let mut heard = false;
+    let mut capture_started = false;
+    while !capture_started || !heard {
+        let mut output = [[0.0; 2]; 64];
+        fixture
+            .backend
+            .render_recording_fixture(&mut output, offset)
+            .unwrap();
+        heard |= output.iter().any(|frame| *frame != [0.0; 2]);
+        offset += 64;
+        capture_started = editor.update(cx, |view, _| {
+            view.tick_audio_recording();
+            matches!(
+                view.audio_recorder.stage,
+                Stage::Capturing { started: true, .. }
+            )
+        });
+        assert!(
+            std::time::Instant::now() < deadline,
+            "recording did not start"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(observer.started());
+    assert!(heard, "monitored input did not reach output");
+    editor.update(cx, |view, _| view.toggle_audio_recording());
+    loop {
+        fixture
+            .backend
+            .render_recording_fixture(&mut [[0.0; 2]; 64], offset)
+            .unwrap();
+        offset += 64;
+        let done = editor.update(cx, |view, _| {
+            view.tick_audio_recording();
+            matches!(view.audio_recorder.stage, Stage::Idle)
+                && view.audio_recorder.retiring_monitor_output.is_none()
+        });
+        if done {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "recording did not stop"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(path.exists(), "completed take was not retained");
+    assert_fixture_take(&path);
+    assert_monitor_reusable(&mut fixture, cx);
+    editor.read_with(cx, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error)
+    });
+    fixture.finish(cx);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[gpui::test]
+fn cancel_before_monitor_ack_never_starts_input_and_retires_owner(cx: &mut TestAppContext) {
+    let (mut fixture, observer, path) = monitored_fixture(cx);
+    let editor = fixture.editor.clone();
+    editor.update(cx, |view, _| view.toggle_audio_recording());
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let mut offset = 0;
+    loop {
+        fixture
+            .backend
+            .render_recording_fixture(&mut [[0.0; 2]; 64], offset)
+            .unwrap();
+        offset += 64;
+        let done = editor.update(cx, |view, _| {
+            view.tick_audio_recording();
+            matches!(view.audio_recorder.stage, Stage::Idle)
+                && view.audio_recorder.retiring_monitor_output.is_none()
+        });
+        if done {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "canceled job did not stop"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(!observer.started());
+    assert!(!path.exists());
+    assert_monitor_reusable(&mut fixture, cx);
+    fixture.finish(cx);
+}
+
+#[gpui::test]
+fn output_fault_before_monitor_ack_stops_preparation_and_returns_owner(cx: &mut TestAppContext) {
+    let (mut fixture, observer, path) = monitored_fixture(cx);
+    let editor = fixture.editor.clone();
+    fixture.backend.report_device_error().unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let mut offset = 0;
+    loop {
+        let _ = fixture
+            .backend
+            .render_recording_fixture(&mut [[0.0; 2]; 64], offset);
+        offset += 64;
+        let done = editor.update(cx, |view, _| {
+            view.tick_audio_recording();
+            matches!(view.audio_recorder.stage, Stage::Idle)
+                && view.audio_recorder.retiring_monitor_output.is_none()
+        });
+        if done {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "faulted job did not stop"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(!observer.started());
+    assert!(!path.exists());
+    editor.read_with(cx, |view, _| assert!(view.error.is_some()));
+    assert_monitor_reusable(&mut fixture, cx);
+    fixture.finish(cx);
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn monitor_underrun_reports_error_without_discarding_input_take(cx: &mut TestAppContext) {
+    let (mut fixture, observer, path) = monitored_fixture(cx);
+    let editor = fixture.editor.clone();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let mut offset = prime_recording_fixture(&mut fixture, &observer, cx, deadline);
+    editor.update(cx, |view, _| {
+        view.tick_audio_recording();
+    });
+    loop {
+        fixture
+            .backend
+            .render_recording_fixture(&mut [[0.0; 2]; 64], offset)
+            .unwrap();
+        offset += 64;
+        let failed = editor.update(cx, |view, _| {
+            view.tick_audio_recording();
+            matches!(
+                view.audio_recorder.stage,
+                Stage::Capturing {
+                    started: true,
+                    stopping: false,
+                    monitoring: Monitoring::Failed,
+                    ..
+                }
+            )
+        });
+        if failed {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "monitor did not report underrun"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(observer.started());
+    editor.read_with(cx, |view, _| {
+        assert!(view.error.as_ref().unwrap().contains("underrun"))
+    });
+    editor.update(cx, |view, _| view.toggle_audio_recording());
+    loop {
+        fixture
+            .backend
+            .render_recording_fixture(&mut [[0.0; 2]; 64], offset)
+            .unwrap();
+        offset += 64;
+        let done = editor.update(cx, |view, _| {
+            view.tick_audio_recording();
+            matches!(view.audio_recorder.stage, Stage::Idle)
+                && view.audio_recorder.retiring_monitor_output.is_none()
+        });
+        if done {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "recording did not stop after monitor failure"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(path.exists(), "input take was lost after monitoring failed");
+    editor.read_with(cx, |view, _| {
+        assert!(view.error.as_ref().unwrap().contains("underrun"))
+    });
+    fixture.finish(cx);
+    std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn software_monitor_waits_for_priming_and_reports_terminal_states() {
+    assert_eq!(
+        monitor_action(Monitoring::Waiting, Some(MonitorStatus::Pending)),
+        MonitorAction::Wait
+    );
+    assert_eq!(
+        monitor_action(Monitoring::Waiting, Some(MonitorStatus::Priming)),
+        MonitorAction::StartInput
+    );
+    assert_eq!(
+        monitor_action(Monitoring::Active, Some(MonitorStatus::Running)),
+        MonitorAction::Continue
+    );
+    assert_eq!(
+        monitor_action(Monitoring::Active, Some(MonitorStatus::Underrun)),
+        MonitorAction::Failed("input monitor underrun")
+    );
+    assert_eq!(
+        monitor_action(Monitoring::Waiting, Some(MonitorStatus::SourceChanged)),
+        MonitorAction::Failed("audio source changed")
+    );
+    assert_eq!(
+        monitor_action(Monitoring::Waiting, None),
+        MonitorAction::Failed("audio output is unavailable")
+    );
+}
+
+#[gpui::test]
+fn software_monitor_toggle_is_explicit_and_locked_during_setup(cx: &mut TestAppContext) {
+    let (project, track, _, _) = audio_project();
+    let (window, editor) = editor_window(cx, project, Default::default());
+    let mut visual = VisualTestContext::from_window(window, cx);
+    editor.update(&mut visual, |view, _| {
+        assert!(!view.audio_recorder.software_monitor);
+        view.toggle_software_monitor();
+        assert!(view.audio_recorder.software_monitor);
+        let (_sender, result) = mpsc::sync_channel(1);
+        let context = AudioBatchContext {
+            project_generation: view.project_generation,
+            revision: view.state.as_ref().unwrap().revision,
+            active_gesture: false,
+        };
+        view.audio_recorder.stage = Stage::Opening {
+            binding: Binding {
+                source: AppliedAudioSource {
+                    context: hex_engine::AudioSourceContext {
+                        project_generation: context.project_generation,
+                        editor_revision: context.revision,
+                    },
+                    audio_revision: 1,
+                    output_identity: 2,
+                },
+                track,
+                context,
+            },
+            cancel: Arc::new(AtomicBool::new(false)),
+            result,
+        };
+        view.toggle_software_monitor();
+        assert!(view.audio_recorder.software_monitor);
+        assert!(
+            view.error
+                .as_ref()
+                .unwrap()
+                .contains("finish audio recording")
+        );
+        view.audio_recorder.stage = Stage::Idle;
+        view.audio_recorder.retiring_monitor_output = Some(2);
+        assert!(view.audio_recorder.needs_poll());
+        view.toggle_audio_recording();
+        assert!(
+            view.error
+                .as_ref()
+                .unwrap()
+                .contains("wait for software monitoring")
+        );
+        view.tick_audio_recording();
+        assert!(!view.audio_recorder.needs_poll());
+    });
+}
+
+#[gpui::test]
+fn audio_record_target_refuses_a_group_track(cx: &mut TestAppContext) {
+    let (project, first, _, _) = audio_project();
+    let mut editor = hex_project::Editor::new(project, 8).unwrap();
+    editor
+        .execute(hex_project::Command::GroupTracks {
+            tracks: hex_project::TrackSelectionIds::new(&[first]).unwrap(),
+            name: "group".into(),
+        })
+        .unwrap();
+    let project = editor.project();
+    let group = project
+        .tracks()
+        .iter()
+        .find(|track| track.is_group())
+        .unwrap()
+        .id();
+    assert_eq!(
+        Recorder::default().target_track(0, project, Some(group)),
+        None
+    );
+    let (window, view) = editor_window(cx, project.clone(), Default::default());
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.run_until_parked();
+    let selector = Box::leak(format!("track-audio-arm-{}", group.value()).into_boxed_str());
+    let position = visual.debug_bounds(selector).unwrap().center();
+    visual.simulate_click(position, Modifiers::default());
+    visual.run_until_parked();
+    view.read_with(&visual, |view, _| {
+        assert!(
+            !view
+                .audio_recorder
+                .is_audio_armed(view.project_generation, group)
+        );
+    });
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn input_menu_selects_exact_identity_and_preserves_device_name(cx: &mut TestAppContext) {
+    let (project, _, _, _) = audio_project();
+    let (window, editor) = editor_window(cx, project, Default::default());
+    let first: InputDeviceId = "coreaudio:interface-a".parse().unwrap();
+    let second: InputDeviceId = "coreaudio:interface-b".parse().unwrap();
+    cx.update_window(window, |_, window, cx| {
+        editor.update(cx, |view, cx| {
+            view.show_audio_input_menu(
+                vec![
+                    InputDevice {
+                        id: first.clone(),
+                        name: "Studio Input".into(),
+                        formats: vec![],
+                    },
+                    InputDevice {
+                        id: second.clone(),
+                        name: "Studio Input".into(),
+                        formats: vec![],
+                    },
+                ],
+                gpui::point(gpui::px(100.0), gpui::px(100.0)),
+                window,
+                cx,
+            );
+            assert_eq!(view.context_menu.as_ref().unwrap().items.len(), 3);
+            let label = super::super::context_menu::context_item_label(
+                &view.context_menu.as_ref().unwrap().items[2],
+            );
+            assert_eq!(
+                crate::theme::text(label).as_ref(),
+                "Studio Input · coreaudio:interface-b"
+            );
+            cx.notify();
+        });
+    })
+    .unwrap();
+    let mut visual = VisualTestContext::from_window(window, cx);
+    visual.run_until_parked();
+    let panel = visual.debug_bounds("context-menu-panel").unwrap();
+    let second_row = gpui::point(panel.left() + gpui::px(40.0), panel.top() + gpui::px(62.0));
+    visual.simulate_mouse_down(second_row, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(second_row, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert_eq!(
+            view.audio_recorder.input.as_ref().map(|(id, _)| id),
+            Some(&second)
+        );
+        assert_eq!(
+            view.audio_recorder.input_label().as_ref(),
+            "Studio Input · coreaudio:interface-b"
+        );
+    });
+    cx.update_window(window, |_, window, cx| {
+        editor.update(cx, |view, cx| {
+            view.show_audio_input_menu(
+                vec![InputDevice {
+                    id: first,
+                    name: "Studio Input".into(),
+                    formats: vec![],
+                }],
+                gpui::point(gpui::px(100.0), gpui::px(100.0)),
+                window,
+                cx,
+            );
+            assert_eq!(
+                view.audio_recorder.input.as_ref().map(|(id, _)| id),
+                Some(&second)
+            );
+            assert!(
+                view.error
+                    .as_ref()
+                    .unwrap()
+                    .contains("selected audio input is unavailable")
+            );
+        });
+    })
+    .unwrap();
+}
+
+#[gpui::test]
+fn transport_record_control_refuses_unavailable_output(cx: &mut TestAppContext) {
+    let (project, track, _, _) = audio_project();
+    let (window, editor) = editor_window(cx, project, Default::default());
+    let mut visual = VisualTestContext::from_window(window, cx);
+    editor.update(&mut visual, |view, _| {
+        view.mode = EditorMode::Arrangement;
+        view.selected_track = Some(track);
+        view.toggle_track_arm(track, view.project_generation, false);
+    });
+    visual.run_until_parked();
+    let button = visual.debug_bounds("record-toggle").unwrap().center();
+    visual.simulate_mouse_down(button, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_up(button, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        assert!(
+            view.error
+                .as_ref()
+                .unwrap()
+                .contains("audio output is unavailable")
+        );
+        assert!(!view.audio_recorder.blocks_edits());
+    });
+}
+
+#[gpui::test]
+fn close_is_refused_during_audio_preparation(cx: &mut TestAppContext) {
+    let (project, track, _, _) = audio_project();
+    let (window, editor) = editor_window(cx, project, Default::default());
+    let (_sender, result) = mpsc::sync_channel(1);
+    cx.update_window(window, |_, window, cx| {
+        editor.update(cx, |view, cx| {
+            let context = AudioBatchContext {
+                project_generation: view.project_generation,
+                revision: view.state.as_ref().unwrap().revision,
+                active_gesture: false,
+            };
+            view.audio_recorder.stage = Stage::Opening {
+                binding: Binding {
+                    source: AppliedAudioSource {
+                        context: hex_engine::AudioSourceContext {
+                            project_generation: context.project_generation,
+                            editor_revision: context.revision,
+                        },
+                        audio_revision: 1,
+                        output_identity: 2,
+                    },
+                    track,
+                    context,
+                },
+                cancel: Arc::new(AtomicBool::new(false)),
+                result,
+            };
+            view.request_window_close(window, cx);
+            assert!(view.error.as_ref().unwrap().contains("finish pending work"));
+        });
+    })
+    .unwrap();
+    assert!(!cx.windows().is_empty());
+}
+
+#[gpui::test]
+fn preparation_cancellation_and_failed_take_do_not_submit_a_clip(cx: &mut TestAppContext) {
+    let (project, track, _, _) = audio_project();
+    let (window, editor) = editor_window(cx, project, Default::default());
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let path_guard = crate::test_temp::TestTempFile::new("Hex-Audio-Take-MixedCase", "wav");
+    let path = path_guard.path().to_path_buf();
+    std::fs::write(&path, b"retained").unwrap();
+    let (sender, result) = mpsc::sync_channel(1);
+    let cancel = Arc::new(AtomicBool::new(false));
+    editor.update(&mut visual, |view, _| {
+        let binding = Binding {
+            source: AppliedAudioSource {
+                context: hex_engine::AudioSourceContext {
+                    project_generation: view.project_generation,
+                    editor_revision: view.state.as_ref().unwrap().revision,
+                },
+                audio_revision: 1,
+                output_identity: 2,
+            },
+            track,
+            context: AudioBatchContext {
+                project_generation: view.project_generation,
+                revision: view.state.as_ref().unwrap().revision,
+                active_gesture: false,
+            },
+        };
+        view.audio_recorder.stage = Stage::Opening {
+            binding,
+            cancel: Arc::clone(&cancel),
+            result,
+        };
+        assert!(view.audio_recorder.blocks_edits());
+        view.toggle_midi_recording();
+        assert!(!view.midi_editor.recorder.blocks_edits());
+        assert!(
+            view.error
+                .as_ref()
+                .unwrap()
+                .contains("before recording midi")
+        );
+        assert!(
+            view.begin_device_gesture(
+                hex_session::device_gesture::GestureTarget::TrackGain { track },
+                hex_session::device_gesture::ParameterValue::Float(1.0),
+            )
+            .is_err()
+        );
+        assert!(!view.enqueue(Request::Edit(hex_project::Command::AddTrack {
+            name: "blocked".into()
+        })));
+        assert!(!view.finish_audio_recording_before_stop());
+        assert!(cancel.load(Acquire));
+        sender.send(Err("canceled".into())).unwrap();
+        assert!(view.tick_audio_recording());
+        assert!(!view.audio_recorder.blocks_edits());
+        view.finish_audio_take(
+            binding,
+            CoordinatedOutcome::Failed {
+                path: path.clone(),
+                input: None,
+                reason: hex_audio::input_capture::CoordinatedFailure::InputInterrupted,
+            },
+            false,
+        );
+        assert!(
+            view.error
+                .as_ref()
+                .unwrap()
+                .contains("input recording was interrupted")
+        );
+        assert!(view.persistence.audio_batch.is_none());
+        assert!(view.audio_recorder.pending_commit_path.is_none());
+    });
+    assert_eq!(std::fs::read(&path).unwrap(), b"retained");
+    std::fs::remove_file(path).unwrap();
+}
+
+#[gpui::test]
+fn recorded_take_commits_at_captured_frame_without_import_auto_warp(cx: &mut TestAppContext) {
+    use hex_session::service::Service;
+    use std::time::{Duration, Instant};
+
+    fn next(service: &Service) -> hex_session::service::Event {
+        let deadline = crate::test_wait::hang_deadline();
+        loop {
+            if let Ok(event) = service.try_event() {
+                assert!(event.error.is_none(), "{:?}", event.error);
+                return event;
+            }
+            assert!(Instant::now() < deadline, "session setup timed out");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    let files = super::super::external_audio_drop_ui_test::BatchFiles::new();
+    let path = files.wav("Recorded.wav", 48_000, 480);
+    let service = Service::new(48_000, 32, 8_000_000).unwrap();
+    next(&service);
+    service
+        .submit(Request::Edit(hex_project::Command::AddTrack {
+            name: "record".into(),
+        }))
+        .unwrap();
+    let state = next(&service).state;
+    let track = state.project.tracks()[0].id();
+    let window = *cx.add_window(|_, _| gpui::Empty);
+    let editor = cx
+        .update_window(window, |_, window, cx| {
+            let editor = window.replace_root(cx, |window, cx| {
+                EditorView::new(window, cx, service, Err("offline ui test".into()))
+            });
+            editor.update(cx, |view, _| {
+                view.state = Some(state);
+                view.set_auto_warp_imports_for_test(true);
+                let context = AudioBatchContext {
+                    project_generation: view.project_generation,
+                    revision: view.state.as_ref().unwrap().revision,
+                    active_gesture: false,
+                };
+                let binding = Binding {
+                    source: AppliedAudioSource {
+                        context: hex_engine::AudioSourceContext {
+                            project_generation: context.project_generation,
+                            editor_revision: context.revision,
+                        },
+                        audio_revision: 1,
+                        output_identity: 2,
+                    },
+                    track,
+                    context,
+                };
+                view.commit_audio_take(binding, path.clone(), 128);
+                assert!(view.persistence.audio_batch.is_some());
+            });
+            editor
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(window, cx);
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        let done = editor.update(&mut visual, |view, cx| {
+            view.tick(cx);
+            view.persistence.audio_batch.is_none() && view.worker_requests_pending == 0
+        });
+        if done {
+            break;
+        }
+        assert!(Instant::now() < deadline, "recorded take commit timed out");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let clips = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .clips();
+        assert_eq!(clips.len(), 1);
+        assert_eq!(clips[0].start(), 128);
+        assert_eq!(clips[0].duration(), 480);
+        assert!(
+            clips[0]
+                .audio_edit()
+                .is_none_or(|edit| !edit.domain.warp_enabled)
+        );
+        assert!(view.audio_recorder.pending_commit_path.is_none());
+    });
+    assert!(path.exists());
+}

@@ -1,0 +1,149 @@
+//! Audio input device discovery, selection menu, and software monitoring toggle.
+use super::EditorView;
+use hex_audio::input_devices::{InputDevice, InputDeviceId, input_devices_on_control};
+
+impl EditorView {
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(in crate::editor) fn toggle_audio_arm(
+        &mut self,
+        track: hex_project::TrackId,
+        generation: u64,
+    ) {
+        self.toggle_track_arm(track, generation, false);
+    }
+
+    pub(in crate::editor) fn open_audio_input_menu(
+        &mut self,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.audio_recorder.blocks_edits() || self.audio_recorder.listing_inputs {
+            return;
+        }
+        self.audio_recorder.listing_inputs = true;
+        self.status = "scanning audio inputs".into();
+        let position = window.mouse_position();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_executor()
+                .spawn(async { input_devices_on_control() })
+                .await;
+            let _ = this.update_in(cx, |view, window, cx| {
+                view.audio_recorder.listing_inputs = false;
+                match result {
+                    Ok(inputs)
+                        if !view.audio_recorder.blocks_edits() && view.context_menu.is_none() =>
+                    {
+                        view.show_audio_input_menu(inputs.devices().to_vec(), position, window, cx);
+                    }
+                    Ok(_) => {}
+                    Err(error) => {
+                        view.error = Some(format!("audio input scan failed · {error}").into())
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn show_audio_input_menu(
+        &mut self,
+        inputs: Vec<InputDevice>,
+        position: gpui::Point<gpui::Pixels>,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        use crate::context_menu::{MenuItem, PopupMenu};
+        use crate::editor::context_menu::EditorContextAction;
+        let focus = cx.focus_handle();
+        let previous_focus = window.focused(cx);
+        focus.focus(window);
+        let selected = self.audio_recorder.input.as_ref().map(|(id, _)| id);
+        if let Some((id, name)) = &self.audio_recorder.input
+            && !inputs.iter().any(|device| &device.id == id)
+        {
+            self.error = Some(
+                format!(
+                    "selected audio input is unavailable · {}",
+                    hex_session::service::text::verbatim(name)
+                )
+                .into(),
+            );
+        }
+        let mut items = vec![MenuItem {
+            label: "system default",
+            swatch: None,
+            checked: selected.is_none(),
+            action: EditorContextAction::AudioInput {
+                id: None,
+                name: "system default".into(),
+            },
+        }];
+        let mut counts = std::collections::HashMap::<&str, usize>::new();
+        for device in &inputs {
+            *counts.entry(&device.name).or_default() += 1;
+        }
+        items.extend(inputs.iter().map(|device| {
+            let name = if counts.get(device.name.as_str()).copied().unwrap_or(0) > 1 {
+                format!("{} · {}", device.name, device.id)
+            } else {
+                device.name.clone()
+            };
+            MenuItem {
+                label: "audio input",
+                swatch: None,
+                checked: selected == Some(&device.id),
+                action: EditorContextAction::AudioInput {
+                    id: Some(device.id.clone()),
+                    name: name.into(),
+                },
+            }
+        }));
+        let selected = items.iter().position(|item| item.checked).unwrap_or(0);
+        self.context_menu = Some(PopupMenu {
+            scroll: gpui::ScrollHandle::new(),
+            position,
+            icon_grid: None,
+            selected,
+            focus,
+            previous_focus,
+            items,
+        });
+        self.status = "choose audio input".into();
+    }
+
+    pub(in crate::editor) fn select_audio_input(
+        &mut self,
+        id: Option<InputDeviceId>,
+        name: gpui::SharedString,
+    ) {
+        if self.audio_recorder.blocks_edits() {
+            return;
+        }
+        self.audio_recorder.input = id.map(|id| (id, name.clone()));
+        self.audio_recorder.paused_input.user_changed_target();
+        self.error = None;
+        self.status = format!(
+            "audio input · {}",
+            hex_session::service::text::verbatim(&name)
+        );
+        self.wake_poll();
+    }
+
+    pub(in crate::editor) fn toggle_software_monitor(&mut self) {
+        if self.audio_recorder.blocks_edits() {
+            self.error = Some("finish audio recording before changing monitoring".into());
+            return;
+        }
+        self.audio_recorder.software_monitor = !self.audio_recorder.software_monitor;
+        self.audio_recorder.paused_input.user_changed_target();
+        self.status = if self.audio_recorder.software_monitor {
+            "software monitoring enabled"
+        } else {
+            "hardware monitoring during recording"
+        }
+        .into();
+        self.wake_poll();
+    }
+}
