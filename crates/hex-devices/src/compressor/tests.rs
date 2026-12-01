@@ -2020,6 +2020,21 @@ fn fast_db_and_linear_match_canonical_hex_dsp_across_normal_and_edge_inputs() {
         );
     }
     assert_eq!(fast_linear_from_db(0.0), 1.0);
+    for quad in [
+        [-2_000.0, -48.25, -0.125, 0.0],
+        [0.0, 0.125, 12.5, 2_000.0],
+        [-144.0, -6.020_599_913_279_624, -1.0, 24.0],
+    ] {
+        let vec = fast_linear_from_db_in_range_4(quad);
+        for m in 0..4 {
+            assert_eq!(
+                vec[m].to_bits(),
+                fast_linear_from_db_in_range(quad[m]).to_bits(),
+                "fast_linear_from_db_in_range_4 lane {m} mismatch for {}",
+                quad[m]
+            );
+        }
+    }
     for edge in [
         -2_000.0,
         2_000.0,
@@ -2075,6 +2090,31 @@ fn fast_db_and_linear_match_canonical_hex_dsp_across_normal_and_edge_inputs() {
             (actual - expected).abs() <= expected.abs().max(1.0) * 1.0e-15,
             "anchor {anchor:e}: actual={actual}, expected={expected}"
         );
+    }
+    for quad in [
+        [
+            f64::MIN_POSITIVE,
+            std::f64::consts::FRAC_1_SQRT_2,
+            1.0,
+            std::f64::consts::SQRT_2,
+        ],
+        [
+            1.984_374_999_999_999_8,
+            1.984_375,
+            1.999_999_999_999_999_8,
+            2.0,
+        ],
+        [1.0e-9, 0.01, 0.5, 16.0],
+    ] {
+        let vec = fast_db_from_normal_positive_4(quad);
+        for m in 0..4 {
+            assert_eq!(
+                vec[m].to_bits(),
+                fast_db_from_normal_positive(quad[m]).to_bits(),
+                "fast_db_from_normal_positive_4 lane {m} mismatch for {:e}",
+                quad[m]
+            );
+        }
     }
     for edge in [
         0.0,
