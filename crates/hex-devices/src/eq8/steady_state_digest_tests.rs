@@ -235,3 +235,56 @@ fn steady_block_fast_path_matches_frame_by_frame_and_rollback_bit_for_bit() {
         }
     }
 }
+
+#[test]
+fn steady_block_exact_chunks_and_scan_boundaries_match_frame_by_frame() {
+    let just_below_limit = f32::from_bits(1.0e10_f32.to_bits() - 1);
+    let at_limit = 1.0e10_f32;
+    let mut with_below_limit = noise(256);
+    with_below_limit[13] = [just_below_limit, -just_below_limit];
+    let mut with_at_limit = noise(256);
+    with_at_limit[199] = [-at_limit, 0.1];
+    let mut with_nan = noise(256);
+    with_nan[255] = [0.1, f32::NAN];
+    let neg_zero_block = vec![[-0.0_f32, 0.0_f32]; 64];
+
+    for mode in [0_u32, 1, 2] {
+        let mut state = preset(mode, 1.25);
+        state = band(state, 0, 1, 4, 110.0, 0.0);
+        state = band(state, 0, 2, 0, 1_400.0, 4.0);
+        state = band(state, 0, 4, 0, 6_200.0, -3.5);
+        let prepared = PreparedEq8::new(decode(&state).unwrap(), 48_000).unwrap();
+        let mut block_rt = prepared.runtime();
+        let mut frame_rt = prepared.runtime();
+
+        let cases = [
+            neg_zero_block.clone(),
+            noise(1),
+            noise(63),
+            noise(64),
+            noise(65),
+            noise(255),
+            noise(256),
+            noise(257),
+            with_below_limit.clone(),
+            with_at_limit.clone(),
+            with_nan.clone(),
+        ];
+
+        for (case_idx, input) in cases.iter().enumerate() {
+            let mut block_out = input.clone();
+            let mut frame_out = input.clone();
+            block_rt.process(&mut block_out);
+            for sample in &mut frame_out {
+                *sample = frame_rt.process_frame(*sample);
+            }
+            for (i, (a, b)) in block_out.iter().zip(frame_out.iter()).enumerate() {
+                assert_eq!(
+                    [a[0].to_bits(), a[1].to_bits()],
+                    [b[0].to_bits(), b[1].to_bits()],
+                    "mode={mode} case={case_idx} frame={i}"
+                );
+            }
+        }
+    }
+}
