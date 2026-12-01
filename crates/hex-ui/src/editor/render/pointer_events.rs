@@ -1,0 +1,371 @@
+//! Root pointer, drag-move, modifier, and raw keyboard event handlers.
+
+use super::super::EditorView;
+use gpui::{Context, MouseButton, MouseUpEvent, prelude::*};
+
+impl EditorView {
+    pub(super) fn attach_root_pointer_and_key_handlers(
+        root: gpui::Div,
+        cx: &mut Context<Self>,
+    ) -> gpui::Div {
+        let modifier_entity = cx.entity();
+        let console_drag_entity = cx.entity();
+        let trim_pointer_entity = cx.entity();
+        let midi_trim_pointer_entity = cx.entity();
+        root.on_drag_move::<super::super::trim::TrimDrag>(move |event, _, cx| {
+            if let Some(drag) = event
+                .dragged_item()
+                .downcast_ref::<super::super::trim::TrimDrag>()
+            {
+                trim_pointer_entity.update(cx, |view, cx| {
+                    view.refresh_trim_pointer(drag, &event.event, cx);
+                });
+            }
+        })
+        .on_drag_move::<super::super::trim::MidiTrimDrag>(move |event, _, cx| {
+            if let Some(drag) = event
+                .dragged_item()
+                .downcast_ref::<super::super::trim::MidiTrimDrag>()
+            {
+                midi_trim_pointer_entity.update(cx, |view, cx| {
+                    view.refresh_midi_trim_pointer(drag, &event.event, cx);
+                });
+            }
+        })
+        .on_drag_move::<super::super::arrangement_sections::ConsoleSceneDrag>({
+            let scene_drag_root = cx.entity();
+            move |_, _, cx| {
+                scene_drag_root.update(cx, |view, cx| {
+                    if view.clear_console_scene_drag_preview() {
+                        cx.notify();
+                    }
+                });
+            }
+        })
+        .on_drag_move::<super::super::drag::BrowserAudioDrag>(move |_, _, cx| {
+            console_drag_entity.update(cx, |view, cx| {
+                if view.mode == super::super::EditorMode::Session
+                    && let Some(drag) = view.browser.active_audio_drag.as_ref()
+                    && matches!(
+                        drag.destination.get(),
+                        Some(super::super::drag::BrowserDropDestination::Console(_))
+                    )
+                {
+                    // Capture runs before child receivers: hover is rebuilt
+                    // from this event's actual hit surfaces, never old selection.
+                    drag.destination.set(None);
+                    cx.notify();
+                }
+            });
+        })
+        .capture_any_mouse_down(
+            cx.listener(|view, event: &gpui::MouseDownEvent, window, cx| {
+                // A fresh primary press cannot coexist with an unretired clip press.
+                if event.button == MouseButton::Left {
+                    view.interaction.pointer_down = None;
+                }
+                super::super::device_panel::capture_navigation_pointer_down(
+                    view, event, window, cx,
+                );
+            }),
+        )
+        .capture_any_mouse_up(cx.listener(|view, event: &MouseUpEvent, window, cx| {
+            if event.button == MouseButton::Left
+                && let Some((generation, scene)) = view.sections.scene_drag_identity()
+            {
+                cx.defer_in(window, move |view, _, cx| {
+                    view.clear_console_scene_drag(generation, scene);
+                    cx.notify();
+                });
+            }
+            if event.button == MouseButton::Left
+                && let Some(drag) = view.browser.active_audio_drag.clone()
+            {
+                cx.defer_in(window, move |view, _, cx| {
+                    // Child drop receivers run before this deferred cleanup.
+                    // Retire only the captured Browser payload, never Trim.
+                    view.clear_browser_audio_drag(&drag);
+                    cx.notify();
+                });
+            }
+            if view.finish_trim_pointer_release(event, false, window, cx) {
+                cx.stop_active_drag(window);
+                cx.set_active_drag_cursor_style(gpui::CursorStyle::Arrow, window);
+                cx.stop_propagation();
+            }
+        }))
+        .on_modifiers_changed(move |event, window, cx| {
+            modifier_entity.update(cx, |view, cx| {
+                let marker_only =
+                    crate::section_input::EditModifiers::from(event.modifiers).marker_only;
+                if view.section_marker_only_modifier != marker_only {
+                    view.section_marker_only_modifier = marker_only;
+                    if view.mode == super::super::EditorMode::Arrangement
+                        && view.has_arrangement_sections()
+                        && !view.sections.held()
+                        && !view.sections.pending()
+                        && !view.sections.naming()
+                        && view
+                            .timeline_caches
+                            .main_track_lane_bounds
+                            .is_some_and(|lane| {
+                                let pos = window.mouse_position();
+                                let x = f32::from(pos.x);
+                                let y = f32::from(pos.y);
+                                x >= lane.left
+                                    && x < lane.left + lane.width
+                                    && y >= lane.top
+                                    && y < lane.top + lane.height
+                            })
+                    {
+                        cx.notify();
+                    }
+                }
+                view.settings.tuning.shift = event.modifiers.shift;
+                if view.interaction.option_held != event.modifiers.alt {
+                    view.interaction.option_held = event.modifiers.alt;
+                    let pos = window.mouse_position();
+                    let px_x = f32::from(pos.x);
+                    let px_y = f32::from(pos.y);
+                    let over_track_lane = view.mode == super::super::EditorMode::Arrangement
+                        && view.timeline_caches.drag_lanes.values().any(|lane| {
+                            px_x >= lane.left
+                                && px_x < lane.left + lane.width
+                                && px_y >= lane.top
+                                && px_y < lane.top + lane.height
+                        });
+                    let over_audio_event_editor = view.audio_detail.clip_view_open
+                        && !view.device_panel.active
+                        && view
+                            .audio_detail
+                            .event
+                            .bounds
+                            .is_some_and(|bounds| bounds.contains(&pos));
+                    let option_affects_view = view.interaction.hovered_arrangement_clip.is_some()
+                        || view.interaction.hovered_fade_clip.is_some()
+                        || view.interaction.hovered_fade_handle.is_some()
+                        || view.interaction.time_selection.is_some()
+                        || view.interaction.clip_gain.has_displayed()
+                        || view.interaction.active_clip_drag.is_some()
+                        || view.browser.active_audio_drag.is_some()
+                        || view.interaction.active_trim_drag.is_some()
+                        || view.midi_editor.active_trim_drag.is_some()
+                        || view.device_panel.active_native_drag.is_some()
+                        || over_audio_event_editor
+                        || over_track_lane;
+                    if option_affects_view {
+                        cx.notify();
+                    }
+                }
+                if view
+                    .device_panel
+                    .active_native_drag
+                    .as_ref()
+                    .is_some_and(|drag| {
+                        matches!(
+                            drag.source,
+                            super::super::drag::NativeDeviceDragSource::Existing { .. }
+                        )
+                    })
+                {
+                    cx.set_active_drag_cursor_style(
+                        if event.modifiers.alt {
+                            gpui::CursorStyle::DragCopy
+                        } else {
+                            gpui::CursorStyle::ClosedHand
+                        },
+                        window,
+                    );
+                }
+                if view.sections.held() {
+                    let position = window.mouse_position();
+                    if view.update_section_pointer(
+                        f32::from(position.x),
+                        f32::from(position.y),
+                        event.modifiers,
+                    ) {
+                        cx.notify();
+                    }
+                }
+                if view.refresh_piano_note_modifiers(event.modifiers, window) {
+                    cx.notify();
+                }
+                if view.refresh_loop_rail_modifiers(event.modifiers, window) {
+                    cx.notify();
+                }
+                if view.refresh_locked_play_start_drag_modifiers(event.modifiers) {
+                    cx.notify();
+                }
+                view.refresh_drag_modifiers(
+                    event.modifiers.platform,
+                    event.modifiers.alt,
+                    window,
+                    cx,
+                );
+                if view
+                    .refresh_time_gesture_modifiers(event.modifiers.platform, event.modifiers.alt)
+                {
+                    cx.notify();
+                }
+                if view.refresh_audio_event_modifiers(event.modifiers.platform) {
+                    cx.notify();
+                }
+                view.update_fade_gesture(window.mouse_position(), event.modifiers.platform, cx);
+                view.refresh_trim_snap_modifier(
+                    event.modifiers.platform,
+                    event.modifiers.shift,
+                    cx,
+                );
+                view.refresh_midi_trim_snap_modifier(
+                    event.modifiers.platform,
+                    event.modifiers.shift,
+                    cx,
+                );
+            });
+        })
+        .on_mouse_up(
+            MouseButton::Left,
+            cx.listener(|view, _, window, cx| {
+                let device_drag_canceled = view.cancel_active_native_device_drag();
+                if device_drag_canceled {
+                    cx.set_active_drag_cursor_style(gpui::CursorStyle::Arrow, window);
+                    cx.notify();
+                }
+                if view.retire_active_clip_drag() {
+                    cx.set_active_drag_cursor_style(gpui::CursorStyle::Arrow, window);
+                    cx.notify();
+                }
+                if view.interaction.pointer_down.take().is_some() {
+                    cx.notify();
+                }
+                view.cancel_trim_gesture(cx);
+                if let Some(drag) = view.midi_editor.active_trim_drag.take() {
+                    drag.preview.borrow_mut().take();
+                    cx.notify();
+                }
+            }),
+        )
+        .on_mouse_up_out(
+            MouseButton::Left,
+            cx.listener(|view, _, window, cx| {
+                if view.interaction.pointer_down.take().is_some() {
+                    cx.notify();
+                }
+                if view.cancel_trim_gesture(cx) | view.cancel_active_native_device_drag() {
+                    cx.stop_active_drag(window);
+                    cx.set_active_drag_cursor_style(gpui::CursorStyle::Arrow, window);
+                    cx.notify();
+                }
+            }),
+        )
+        .capture_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+            if super::super::device_panel::picker_is_open(view) {
+                return;
+            }
+            if view.review_marker_key(event, window, cx) {
+                cx.stop_propagation();
+                return;
+            }
+            if event.keystroke.key == "space"
+                && event.keystroke.modifiers == gpui::Modifiers::default()
+                && !window.context_stack().iter().any(|context| {
+                    context.contains("hex_text_editing")
+                        || context.contains("hex_text_input")
+                        || context.contains("hex_browser_search")
+                        || context.contains("hex_modulator_slot")
+                })
+            {
+                if !event.is_held {
+                    let _scope = crate::diagnostics::action_scope(cx, "hex_editor::TogglePlay");
+                    view.toggle_play_with_clip_cursor(view.focused_clip_editor_play_start(window));
+                    cx.notify();
+                }
+                cx.stop_propagation();
+                return;
+            }
+            if view.section_loop_key_down(event, window) {
+                cx.stop_propagation();
+                return;
+            }
+            if view.focal_delete_key_down(event, window, cx) {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if !view.time_selection_key_down(event, window, cx)
+                && !view.tuning_audition_down(event, window, cx)
+                && !view.clip_gain_key_down(event, cx)
+                && !view.fade_key_down(event, window, cx)
+            {
+                view.computer_keyboard_down(event, window, cx);
+            }
+        }))
+        .capture_key_up(cx.listener(|view, event: &gpui::KeyUpEvent, window, cx| {
+            if view.section_loop_key_up(event, window, cx) {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if view.focal_delete_key_up(event, window) {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if view.drag_bounce_key_up(event) {
+                cx.notify();
+            }
+            if view.time_selection_key_up(event, cx) {
+                cx.stop_propagation();
+            }
+            super::super::device_panel::selection_key_up(view, event, window, cx);
+            if view.tuning_audition_up(&event.keystroke.key) {
+                cx.stop_propagation();
+                cx.notify();
+            }
+            if event.keystroke.key == "f" && view.audio_detail.event.fade_key_held {
+                view.audio_detail.event.fade_key_held = false;
+                cx.notify();
+                cx.stop_propagation();
+            }
+            if event.keystroke.key == "f" && view.interaction.fade_key_held {
+                view.interaction.fade_key_held = false;
+                cx.notify();
+                cx.stop_propagation();
+            }
+            if view.computer_keyboard_up(&event.keystroke.key) {
+                cx.stop_propagation();
+            }
+        }))
+        .on_key_down(cx.listener(|view, event: &gpui::KeyDownEvent, window, cx| {
+            if super::super::device_panel::picker_is_open(view) {
+                return;
+            }
+            if view.workspace_tab(event, window, cx) {
+                cx.stop_propagation();
+                return;
+            }
+            if view.arrangement_view_key(event, window, cx) {
+                cx.stop_propagation();
+                return;
+            }
+            if view.reverse_clip_key(event, window, cx) {
+                cx.stop_propagation();
+                return;
+            }
+            if view.activation_key(event, window, cx) {
+                cx.stop_propagation();
+                return;
+            }
+            if event.keystroke.key == "escape"
+                && (view.cancel_trim_gesture(cx)
+                    | view.cancel_active_native_device_drag()
+                    | view.device_panel.mapping_source.take().is_some())
+            {
+                cx.stop_active_drag(window);
+                cx.set_active_drag_cursor_style(gpui::CursorStyle::Arrow, window);
+                cx.stop_propagation();
+                cx.notify();
+            }
+        }))
+    }
+}
