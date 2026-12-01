@@ -1,10 +1,14 @@
 use super::*;
+use crate::multisample::{KeyZoneSpec, MultisampleLimits, PreparedMultisampleMap};
 use hex_lattice::{
-    BorrowedDeviceResources, DeviceResourceIdentity, DeviceResourcePcm, DeviceResourceView,
-    EMPTY_DEVICE_RESOURCES, NativeInstrumentEvent, NativeInstrumentRuntimeLimits,
-    NativeInstrumentRuntimePair, TuningTable,
+    BorrowedDeviceResources, DevicePreparationContext, DeviceResourceIdentity, DeviceResourcePcm,
+    DeviceResourceView, EMPTY_DEVICE_RESOURCES, NativeInstrumentDefinition, NativeInstrumentEvent,
+    NativeInstrumentRuntimeError, NativeInstrumentRuntimeLimits, NativeInstrumentRuntimePair,
+    TuningTable,
 };
-use hex_lattice_contract::{DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot};
+use hex_lattice_contract::{
+    DeviceAssetKey, DeviceAssetReference, DeviceAssetSlot, NativeDeviceMetadata, NativeDeviceState,
+};
 
 fn identity(asset: u64, derivation_version: u32) -> DeviceResourceIdentity {
     DeviceResourceIdentity {
