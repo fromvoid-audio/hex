@@ -395,6 +395,37 @@ fn shape_all_linear_speculative_matches_exact_across_active_quiet_and_zero_cross
             }),
         ),
         (
+            "pow2_f32_full_chunk_and_tail_matches_exact",
+            8.0,
+            0.25,
+            64,
+            std::array::from_fn(|i| {
+                std::array::from_fn(|p| {
+                    let s = ((i * 8 + p) as f32 + 1.0) * 0.0007;
+                    if (i + p) % 3 == 0 { -s - 0.0002 } else { s }
+                })
+            }),
+        ),
+        (
+            "pow2_f32_odd_remainder_and_sub_unit_scale",
+            0.5,
+            -0.125,
+            13,
+            std::array::from_fn(|i| {
+                std::array::from_fn(|p| {
+                    let s = ((i * 8 + p) as f32 + 3.0) * 0.0021;
+                    if p % 2 == 0 { s } else { -s * 0.75 }
+                })
+            }),
+        ),
+        (
+            "pow2_f32_non_f32_prev_uses_general_f64_path",
+            8.0,
+            0.1,
+            16,
+            std::array::from_fn(|i| std::array::from_fn(|p| 0.015 + ((i * 8 + p) as f32) * 0.0003)),
+        ),
+        (
             "zero_scale_guard_falls_back_cleanly",
             0.0,
             0.1,
