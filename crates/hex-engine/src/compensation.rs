@@ -420,15 +420,6 @@ impl CompensationRuntime {
             .process(input, output)
     }
 
-    #[inline]
-    pub(crate) fn edge_is_active_zero_delay(&self, edge_index: usize) -> bool {
-        self.transaction_active
-            && self
-                .edges
-                .get(edge_index)
-                .is_some_and(|edge| edge.delay_frames() == 0)
-    }
-
     pub fn process_edge_in_place(
         &mut self,
         edge_index: usize,
@@ -438,6 +429,31 @@ impl CompensationRuntime {
             .get_mut(edge_index)
             .ok_or(CompensationError::InvalidIndex)?
             .process_in_place(frames)
+    }
+
+    pub(crate) fn process_edge_add(
+        &mut self,
+        edge_index: usize,
+        input: &[Frame],
+        output: &mut [Frame],
+    ) -> Result<(), CompensationError> {
+        self.edges
+            .get_mut(edge_index)
+            .ok_or(CompensationError::InvalidIndex)?
+            .process_add(input, output)
+    }
+
+    pub(crate) fn process_edge_scaled_add(
+        &mut self,
+        edge_index: usize,
+        input: &[Frame],
+        gain: f32,
+        output: &mut [Frame],
+    ) -> Result<(), CompensationError> {
+        self.edges
+            .get_mut(edge_index)
+            .ok_or(CompensationError::InvalidIndex)?
+            .process_scaled_add(input, gain, output)
     }
 
     /// Silence is ordinary input and still advances pending ring samples.

@@ -388,13 +388,6 @@ impl SignalRuntime {
         self.edge_block(index, &mut frames)?;
         Ok(frames[0])
     }
-    #[inline]
-    pub(crate) fn edge_is_zero_delay(&self, index: usize) -> bool {
-        self.delay_graph
-            .pre_main_edges
-            .get(index)
-            .is_some_and(|&edge_index| self.delays.edge_is_active_zero_delay(edge_index))
-    }
     pub(crate) fn edge_block(&mut self, index: usize, frames: &mut [Frame]) -> Result<(), Invalid> {
         let index = *self
             .delay_graph
@@ -403,6 +396,37 @@ impl SignalRuntime {
             .ok_or(Invalid("mapped delay edge is missing"))?;
         self.delays
             .process_edge_in_place(index, frames)
+            .map_err(error)
+    }
+    pub(crate) fn edge_add_block(
+        &mut self,
+        index: usize,
+        input: &[Frame],
+        output: &mut [Frame],
+    ) -> Result<(), Invalid> {
+        let index = *self
+            .delay_graph
+            .pre_main_edges
+            .get(index)
+            .ok_or(Invalid("mapped delay edge is missing"))?;
+        self.delays
+            .process_edge_add(index, input, output)
+            .map_err(error)
+    }
+    pub(crate) fn edge_scaled_add_block(
+        &mut self,
+        index: usize,
+        input: &[Frame],
+        gain: f32,
+        output: &mut [Frame],
+    ) -> Result<(), Invalid> {
+        let index = *self
+            .delay_graph
+            .pre_main_edges
+            .get(index)
+            .ok_or(Invalid("mapped delay edge is missing"))?;
+        self.delays
+            .process_edge_scaled_add(index, input, gain, output)
             .map_err(error)
     }
     pub(crate) fn fader(

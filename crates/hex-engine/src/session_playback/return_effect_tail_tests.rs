@@ -1282,6 +1282,7 @@ fn check_compensated_track_tail(group_send: Option<bool>) {
         playback.tail_output_active[0] = true;
         playback.tail_route_sends[0] = group_send == Some(true);
         playback.has_tail_route_sends = playback.tail_route_sends[0];
+        playback.refresh_detached_tail_group_limit();
         let mut first = [[0.0; 2]; 2];
         let mut width = 0;
         playback
@@ -1327,6 +1328,7 @@ fn check_compensated_track_tail(group_send: Option<bool>) {
             std::mem::size_of::<HoldRuntime>(),
         ));
         playback.tail_output_active[0] = true;
+        playback.refresh_detached_tail_group_limit();
         let mut wide = [[0.0; 2]; 256];
         let mut first_width = None;
         playback
@@ -1751,6 +1753,7 @@ fn detached_track_tail_reaches_group_once_and_unsafe_reparent_refuses() {
     old.tail_mixes[0] = crate::PreparedTrackMix::new(1.0, 0.0, false).unwrap();
     old.tail_suffix_starts[0] = 0;
     old.tail_output_active[0] = true;
+    old.refresh_detached_tail_group_limit();
     let mut refused = SessionPlayback::new(prepare(false)).unwrap();
     assert!(matches!(
         refused.preview_stream_handoff_with_report(&mut old, 1, None, &mut |_| Ok(())),

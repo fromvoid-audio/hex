@@ -109,6 +109,7 @@ fn seed(playback: &mut SessionPlayback, slot: usize, entries: usize, bounds: &[u
     playback.tail_output_active[slot] = true;
     playback.tail_suffix_starts[slot] = 0;
     playback.tail_mixes[slot] = crate::PreparedTrackMix::identity();
+    playback.refresh_detached_tail_group_limit();
 }
 
 #[test]

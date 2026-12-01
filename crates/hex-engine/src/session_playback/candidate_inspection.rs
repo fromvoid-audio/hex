@@ -289,6 +289,7 @@ impl SessionPlayback {
     #[cfg(test)]
     pub(crate) fn test_populate_unsupported_tail(&mut self) {
         self.tail_groups[0] = Some(hex_lattice::NativeRuntimeChain::empty());
+        self.refresh_detached_tail_group_limit();
     }
     /// Constructor-bound inventory of independently movable runtime owner
     /// locations, adapted from original177 owner_groups.rs. No callback visitor

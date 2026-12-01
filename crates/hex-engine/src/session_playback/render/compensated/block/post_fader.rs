@@ -149,34 +149,29 @@ impl SessionPlayback {
         for send_index in 0..sends.len() {
             let send = &compensation.graph.tracks[index].sends[send_index];
             let (target, static_gain, edge) = (send.target, send.gain, send.edge);
-            if !send_automated && compensation.edge_is_zero_delay(edge) {
-                for (dst, &src) in self.return_scratch[target][..count]
-                    .iter_mut()
-                    .zip(send_audio)
-                {
-                    dst[0] += src[0] * static_gain;
-                    dst[1] += src[1] * static_gain;
-                }
+            if !send_automated {
+                compensation
+                    .edge_scaled_add_block(
+                        edge,
+                        send_audio,
+                        static_gain,
+                        &mut self.return_scratch[target][..count],
+                    )
+                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                 continue;
             }
             let buf = &mut scratch.send[..count];
-            if send_automated {
-                let send_origin = OriginWindow::with_summary(
-                    &compensation.delays,
-                    ctx.stamps,
-                    fader_arrival_send,
-                    ctx.stamp_summary,
-                );
-                for (i, (dst, &src)) in buf.iter_mut().zip(send_audio).enumerate() {
-                    let gain = send_origin.stamp_ref(i).map_or(static_gain, |s| {
-                        track.send_gain_at(send_index, s.arrangement_frame)
-                    });
-                    *dst = [src[0] * gain, src[1] * gain];
-                }
-            } else {
-                for (dst, &src) in buf.iter_mut().zip(send_audio) {
-                    *dst = [src[0] * static_gain, src[1] * static_gain];
-                }
+            let send_origin = OriginWindow::with_summary(
+                &compensation.delays,
+                ctx.stamps,
+                fader_arrival_send,
+                ctx.stamp_summary,
+            );
+            for (i, (dst, &src)) in buf.iter_mut().zip(send_audio).enumerate() {
+                let gain = send_origin.stamp_ref(i).map_or(static_gain, |s| {
+                    track.send_gain_at(send_index, s.arrangement_frame)
+                });
+                *dst = [src[0] * gain, src[1] * gain];
             }
             compensation
                 .edge_block(edge, buf)
@@ -376,27 +371,33 @@ impl SessionPlayback {
                 .compensation
                 .as_mut()
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
-            let routed: &mut [Frame] = if main_has_key {
-                let routed = &mut scratch.audio[..count];
-                routed.copy_from_slice(&self.resident_source_scratch[index][..count]);
-                routed
+            if capture.is_none() && ctx.detached.is_none() {
+                compensation
+                    .edge_add_block(edge, &self.resident_source_scratch[index][..count], output)
+                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
             } else {
-                &mut self.resident_source_scratch[index][..count]
-            };
-            if let Some(tails) = ctx.detached {
-                add_main_track(routed, &tails[index * count..(index + 1) * count]);
+                let routed: &mut [Frame] = if main_has_key {
+                    let routed = &mut scratch.audio[..count];
+                    routed.copy_from_slice(&self.resident_source_scratch[index][..count]);
+                    routed
+                } else {
+                    &mut self.resident_source_scratch[index][..count]
+                };
+                if let Some(tails) = ctx.detached {
+                    add_main_track(routed, &tails[index * count..(index + 1) * count]);
+                }
+                compensation
+                    .edge_block(edge, routed)
+                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                if let Some(capture) = capture.as_mut() {
+                    capture.add(
+                        OutputCaptureId::Track(self.route_scratch[index].id),
+                        ctx.frame_offset,
+                        routed,
+                    )?;
+                }
+                add_main_track(output, routed);
             }
-            compensation
-                .edge_block(edge, routed)
-                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-            if let Some(capture) = capture.as_mut() {
-                capture.add(
-                    OutputCaptureId::Track(self.route_scratch[index].id),
-                    ctx.frame_offset,
-                    routed,
-                )?;
-            }
-            add_main_track(output, routed);
             self.render_work.finish(work_start);
         }
         for scratch in &self.return_scratch {
