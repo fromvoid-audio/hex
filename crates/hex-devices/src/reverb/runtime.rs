@@ -319,6 +319,16 @@ impl InputFilter {
     fn apply(self, state: &mut [f32; 2], x: f32, high: bool) -> f32 {
         self.0.apply_bounded(state, x, high, 32.0)
     }
+    #[inline(always)]
+    fn apply_stereo(
+        self,
+        s0: &mut [f32; 2],
+        s1: &mut [f32; 2],
+        x: [f32; 2],
+        high: bool,
+    ) -> [f32; 2] {
+        self.0.apply_bounded_stereo(s0, s1, x, high, 32.0)
+    }
 }
 fn alpha(hz: f32, rate: f32) -> f32 {
     hex_dsp::frequency_pole(f64::from(hz.min(rate * 0.45)), f64::from(rate)).unwrap_or(0.0) as f32

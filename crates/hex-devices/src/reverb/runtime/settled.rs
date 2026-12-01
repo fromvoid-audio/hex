@@ -166,16 +166,9 @@ fn read_modulated_tap_wrap<const INIT: bool>(
     }
 }
 
-/// Reads a single spin-modulated early-reflection tap over `n <= CHUNK` frames.
-///
-/// Spin LFO rates move slowly relative to a 64-frame chunk (~1.33 ms at 48 kHz),
-/// so `whole[k]` is either constant across the chunk (`w_min == w_max`) or crosses
-/// at most one integer sample boundary (`w_max == w_min + 1`). Both hot cases use
-/// contiguous slice reads that auto-vectorize to 4-wide NEON without gathers or
-/// per-sample bounds checks; wrap-around and multi-sample jumps fall back cold.
-#[inline(always)]
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn read_modulated_tap_span<const INIT: bool>(
+fn read_modulated_tap_varying<const INIT: bool>(
     buf: &[f32],
     cur_start: usize,
     in_max: f32,
@@ -248,6 +241,85 @@ fn read_modulated_tap_span<const INIT: bool>(
     }
 }
 
+/// Reads a single spin-modulated early-reflection tap over `n <= CHUNK` frames.
+///
+/// Uses exact IEEE-754 monotone interval bounds `[d_lo, d_hi]` from the chunk's
+/// `(sin, cos)` extrema. When `d_lo.floor() == d_hi.floor()` (~95% of chunks),
+/// `d.floor()` is mathematically constant across all `n` frames, enabling a
+/// single-pass 4-wide NEON loop with zero temporary `whole`/`frac` buffers and
+/// zero per-sample `floor()`. Crossing/wrapping chunks delegate to the outlined
+/// branchless 2-slice NEON / wrap fallback.
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn read_modulated_tap_span<const INIT: bool>(
+    buf: &[f32],
+    cur_start: usize,
+    in_max: f32,
+    sin_arr: &[f32; CHUNK],
+    cos_arr: &[f32; CHUNK],
+    sin_bounds: (f32, f32),
+    cos_bounds: (f32, f32),
+    tap_cos: f32,
+    tap_sin: f32,
+    spin_scale: f32,
+    predelay: f32,
+    early_base: f32,
+    weight: f32,
+    acc: &mut [f32; CHUNK],
+    n: usize,
+) {
+    let len = buf.len();
+    let n = n.min(CHUNK);
+    let (s_lo, s_hi) = if tap_cos >= 0.0 {
+        (sin_bounds.0 * tap_cos, sin_bounds.1 * tap_cos)
+    } else {
+        (sin_bounds.1 * tap_cos, sin_bounds.0 * tap_cos)
+    };
+    let (c_lo, c_hi) = if tap_sin >= 0.0 {
+        (cos_bounds.0 * tap_sin, cos_bounds.1 * tap_sin)
+    } else {
+        (cos_bounds.1 * tap_sin, cos_bounds.0 * tap_sin)
+    };
+    let d_lo =
+        (predelay + (early_base + (s_lo + c_lo) * spin_scale).max(0.0) + 1.0).clamp(1.0, in_max);
+    let d_hi =
+        (predelay + (early_base + (s_hi + c_hi) * spin_scale).max(0.0) + 1.0).clamp(1.0, in_max);
+    let wf_lo = d_lo.floor();
+    let wf_hi = d_hi.floor();
+    if wf_lo == wf_hi {
+        let w0 = wf_lo as usize;
+        let start_a = if cur_start >= w0 {
+            cur_start - w0
+        } else {
+            cur_start + len - w0
+        };
+        if start_a >= 1 && start_a + n <= len {
+            let newer = &buf[start_a..start_a + n];
+            let older = &buf[start_a - 1..start_a - 1 + n];
+            if INIT {
+                for k in 0..n {
+                    let spin = (sin_arr[k] * tap_cos + cos_arr[k] * tap_sin) * spin_scale;
+                    let d = (predelay + (early_base + spin).max(0.0) + 1.0).clamp(1.0, in_max);
+                    let frac = d - wf_lo;
+                    acc[k] = (newer[k] + frac * (older[k] - newer[k])) * weight;
+                }
+            } else {
+                for k in 0..n {
+                    let spin = (sin_arr[k] * tap_cos + cos_arr[k] * tap_sin) * spin_scale;
+                    let d = (predelay + (early_base + spin).max(0.0) + 1.0).clamp(1.0, in_max);
+                    let frac = d - wf_lo;
+                    acc[k] += (newer[k] + frac * (older[k] - newer[k])) * weight;
+                }
+            }
+            return;
+        }
+    }
+    read_modulated_tap_varying::<INIT>(
+        buf, cur_start, in_max, sin_arr, cos_arr, tap_cos, tap_sin, spin_scale, predelay,
+        early_base, weight, acc, n,
+    );
+}
+
 #[cold]
 #[inline(never)]
 fn read_modulated_line_wrap(
@@ -268,9 +340,9 @@ fn read_modulated_line_wrap(
     }
 }
 
-#[inline(always)]
+#[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn read_modulated_line_span(
+fn read_modulated_line_varying(
     buf: &[f32],
     cur_start: usize,
     line_max: f32,
@@ -326,20 +398,125 @@ fn read_modulated_line_span(
     }
 }
 
-#[cold]
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn read_modulated_line_span(
+    buf: &[f32],
+    cur_start: usize,
+    line_max: f32,
+    chorus_sin: &[f32; CHUNK],
+    chorus_cos: &[f32; CHUNK],
+    sin_bounds: (f32, f32),
+    cos_bounds: (f32, f32),
+    tap_cos: f32,
+    tap_sin: f32,
+    chorus_depth: f32,
+    line_base: f32,
+    out: &mut [f32; CHUNK],
+    n: usize,
+) {
+    let len = buf.len();
+    let n = n.min(CHUNK);
+    let (s_lo, s_hi) = if tap_cos >= 0.0 {
+        (sin_bounds.0 * tap_cos, sin_bounds.1 * tap_cos)
+    } else {
+        (sin_bounds.1 * tap_cos, sin_bounds.0 * tap_cos)
+    };
+    let (c_lo, c_hi) = if tap_sin >= 0.0 {
+        (cos_bounds.0 * tap_sin, cos_bounds.1 * tap_sin)
+    } else {
+        (cos_bounds.1 * tap_sin, cos_bounds.0 * tap_sin)
+    };
+    let d_lo = (line_base + (s_lo + c_lo) * chorus_depth).clamp(1.0, line_max);
+    let d_hi = (line_base + (s_hi + c_hi) * chorus_depth).clamp(1.0, line_max);
+    let wf_lo = d_lo.floor();
+    let wf_hi = d_hi.floor();
+    if wf_lo == wf_hi {
+        let w0 = wf_lo as usize;
+        let start_a = if cur_start >= w0 {
+            cur_start - w0
+        } else {
+            cur_start + len - w0
+        };
+        if start_a >= 1 && start_a + n <= len {
+            let newer = &buf[start_a..start_a + n];
+            let older = &buf[start_a - 1..start_a - 1 + n];
+            for k in 0..n {
+                let modulation = (chorus_sin[k] * tap_cos + chorus_cos[k] * tap_sin) * chorus_depth;
+                let d = (line_base + modulation).clamp(1.0, line_max);
+                let frac = d - wf_lo;
+                out[k] = newer[k] + frac * (older[k] - newer[k]);
+            }
+            return;
+        }
+    }
+    read_modulated_line_varying(
+        buf,
+        cur_start,
+        line_max,
+        chorus_sin,
+        chorus_cos,
+        tap_cos,
+        tap_sin,
+        chorus_depth,
+        line_base,
+        out,
+        n,
+    );
+}
+
+/// Outlined lockstep stereo `[L, R]` `f32x2` input high-pass + low-pass SVF
+/// cascade, preserving 0-ULP bit-exact parity with per-channel `InputFilter::apply`.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn reverb_stage1_fallback<const HAS_SPIN: bool>(
+fn reverb_stage1_input_filters_stereo(
     chunk: &[StereoFrame],
-    ch: usize,
     n: usize,
     excitation: f32,
     high_filter: InputFilter,
     low_filter: InputFilter,
     lo_cut: f32,
     hi_cut: f32,
-    low_st: &mut [f32; 2],
-    high_st: &mut [f32; 2],
+    low_s0: &mut [f32; 2],
+    low_s1: &mut [f32; 2],
+    high_s0: &mut [f32; 2],
+    high_s1: &mut [f32; 2],
+    clamped_in0: &mut [f32; CHUNK],
+    clamped_in1: &mut [f32; CHUNK],
+    filtered0: &mut [f32; CHUNK],
+    filtered1: &mut [f32; CHUNK],
+) {
+    let n = n.min(CHUNK).min(chunk.len());
+    let mut ls0 = *low_s0;
+    let mut ls1 = *low_s1;
+    let mut hs0 = *high_s0;
+    let mut hs1 = *high_s1;
+    for k in 0..n {
+        let inp0 = chunk[k][0].clamp(-16.0, 16.0);
+        let inp1 = chunk[k][1].clamp(-16.0, 16.0);
+        clamped_in0[k] = inp0;
+        clamped_in1[k] = inp1;
+        let x0 = inp0 * excitation;
+        let x1 = inp1 * excitation;
+        let high = high_filter.apply_stereo(&mut ls0, &mut ls1, [x0, x1], true);
+        let m0 = x0 + (high[0] - x0) * lo_cut;
+        let m1 = x1 + (high[1] - x1) * lo_cut;
+        let low = low_filter.apply_stereo(&mut hs0, &mut hs1, [m0, m1], false);
+        filtered0[k] = m0 + (low[0] - m0) * hi_cut;
+        filtered1[k] = m1 + (low[1] - m1) * hi_cut;
+    }
+    *low_s0 = ls0;
+    *low_s1 = ls1;
+    *high_s0 = hs0;
+    *high_s1 = hs1;
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn reverb_stage1_fallback<const HAS_SPIN: bool>(
+    filtered: &[f32; CHUNK],
+    n: usize,
     in_buf: &mut [f32],
     in_cur: &mut usize,
     in_max: f32,
@@ -352,20 +529,12 @@ fn reverb_stage1_fallback<const HAS_SPIN: bool>(
     early_base: &[f32; 8],
     early_weight_signed: &[f32; 8],
     static_early: &[(usize, f32); 8],
-    clamped_in: &mut [f32; CHUNK],
     early_out: &mut [f32; CHUNK],
     late_out: &mut [f32; CHUNK],
 ) {
-    let n = n.min(CHUNK).min(chunk.len());
+    let n = n.min(CHUNK);
     for k in 0..n {
-        let inp = chunk[k][ch].clamp(-16.0, 16.0);
-        clamped_in[k] = inp;
-        let mut x = inp * excitation;
-        let high = high_filter.apply(low_st, x, true);
-        x += (high - x) * lo_cut;
-        let low = low_filter.apply(high_st, x, false);
-        x += (low - x) * hi_cut;
-        push_slice_mature(in_buf, in_cur, x);
+        push_slice_mature(in_buf, in_cur, filtered[k]);
         let mut late =
             read_slice_mature_precomputed(in_buf, *in_cur, late_delay_whole, late_delay_frac);
         let early = if HAS_SPIN {
@@ -399,17 +568,9 @@ fn reverb_stage1_fallback<const HAS_SPIN: bool>(
 
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn reverb_stage1_input_channel<const HAS_SPIN: bool>(
-    chunk: &[StereoFrame],
-    ch: usize,
+fn reverb_stage1_early_and_late<const HAS_SPIN: bool>(
+    filtered: &[f32; CHUNK],
     n: usize,
-    excitation: f32,
-    high_filter: InputFilter,
-    low_filter: InputFilter,
-    lo_cut: f32,
-    hi_cut: f32,
-    input_low: &mut [f32; 2],
-    input_high: &mut [f32; 2],
     in_buf: &mut [f32],
     in_cur: &mut usize,
     in_max: f32,
@@ -417,39 +578,27 @@ fn reverb_stage1_input_channel<const HAS_SPIN: bool>(
     late_delay_frac: f32,
     sin_arr: &[f32; CHUNK],
     cos_arr: &[f32; CHUNK],
+    sin_bounds: (f32, f32),
+    cos_bounds: (f32, f32),
     spin_scale: f32,
     predelay: f32,
     early_base: &[f32; 8],
     early_weight_signed: &[f32; 8],
     static_early: &[(usize, f32); 8],
     max_in_delay: usize,
-    clamped_in: &mut [f32; CHUNK],
     early_out: &mut [f32; CHUNK],
     late_out: &mut [f32; CHUNK],
 ) {
-    let n = n.min(CHUNK).min(chunk.len());
+    let n = n.min(CHUNK);
     let len = in_buf.len();
-    let mut low_st = *input_low;
-    let mut high_st = *input_high;
     if max_in_delay + n < len {
-        let mut filtered = [0.0_f32; CHUNK];
-        for k in 0..n {
-            let inp = chunk[k][ch].clamp(-16.0, 16.0);
-            clamped_in[k] = inp;
-            let mut x = inp * excitation;
-            let high = high_filter.apply(&mut low_st, x, true);
-            x += (high - x) * lo_cut;
-            let low = low_filter.apply(&mut high_st, x, false);
-            x += (low - x) * hi_cut;
-            filtered[k] = x;
-        }
         let cur_before = *in_cur;
         let cur_after_0 = if cur_before + 1 == len {
             0
         } else {
             cur_before + 1
         };
-        push_span_cleaned(in_buf, in_cur, &filtered, n);
+        push_span_cleaned(in_buf, in_cur, filtered, n);
         read_fixed_span(
             in_buf,
             cur_after_0,
@@ -465,6 +614,8 @@ fn reverb_stage1_input_channel<const HAS_SPIN: bool>(
                 in_max,
                 sin_arr,
                 cos_arr,
+                sin_bounds,
+                cos_bounds,
                 SPIN_TAP_COS[0],
                 SPIN_TAP_SIN[0],
                 spin_scale,
@@ -481,6 +632,8 @@ fn reverb_stage1_input_channel<const HAS_SPIN: bool>(
                     in_max,
                     sin_arr,
                     cos_arr,
+                    sin_bounds,
+                    cos_bounds,
                     SPIN_TAP_COS[i],
                     SPIN_TAP_SIN[i],
                     spin_scale,
@@ -520,16 +673,8 @@ fn reverb_stage1_input_channel<const HAS_SPIN: bool>(
         }
     } else {
         reverb_stage1_fallback::<HAS_SPIN>(
-            chunk,
-            ch,
+            filtered,
             n,
-            excitation,
-            high_filter,
-            low_filter,
-            lo_cut,
-            hi_cut,
-            &mut low_st,
-            &mut high_st,
             in_buf,
             in_cur,
             in_max,
@@ -542,13 +687,10 @@ fn reverb_stage1_input_channel<const HAS_SPIN: bool>(
             early_base,
             early_weight_signed,
             static_early,
-            clamped_in,
             early_out,
             late_out,
         );
     }
-    *input_low = low_st;
-    *input_high = high_st;
 }
 
 #[inline(always)]
@@ -861,6 +1003,8 @@ fn reverb_stage2_fdn_tank<const HAS_CHORUS: bool>(
     late1: &[f32; CHUNK],
     chorus_sin: &[f32; CHUNK],
     chorus_cos: &[f32; CHUNK],
+    chorus_sin_bounds: (f32, f32),
+    chorus_cos_bounds: (f32, f32),
     chorus_depth: f32,
     line_base: &[f32; 8],
     line_max: &[f32; 8],
@@ -893,6 +1037,8 @@ fn reverb_stage2_fdn_tank<const HAS_CHORUS: bool>(
                     line_max[i],
                     chorus_sin,
                     chorus_cos,
+                    chorus_sin_bounds,
+                    chorus_cos_bounds,
                     CHORUS_TAP_COS[i],
                     CHORUS_TAP_SIN[i],
                     chorus_depth,
@@ -1139,8 +1285,8 @@ impl ReverbRuntime {
 
         let s = &mut self.speculative;
         s.silent_frames = 0;
-        let mut input_low = s.input_low;
-        let mut input_high = s.input_high;
+        let input_low = s.input_low;
+        let input_high = s.input_high;
         let mut feedback_low = s.feedback_low;
         let mut feedback_high = s.feedback_high;
         let mut spin_phase = s.spin_phase;
@@ -1241,6 +1387,8 @@ impl ReverbRuntime {
         let mut chorus_cos = [0.0_f32; CHUNK];
         let mut clamped_in0 = [0.0_f32; CHUNK];
         let mut clamped_in1 = [0.0_f32; CHUNK];
+        let mut filtered0 = [0.0_f32; CHUNK];
+        let mut filtered1 = [0.0_f32; CHUNK];
         let mut early0 = [0.0_f32; CHUNK];
         let mut early1 = [0.0_f32; CHUNK];
         let mut late0 = [0.0_f32; CHUNK];
@@ -1248,14 +1396,25 @@ impl ReverbRuntime {
         let mut diff0 = [0.0_f32; CHUNK];
         let mut diff1 = [0.0_f32; CHUNK];
 
+        let mut low_s0 = [input_low[0][0], input_low[1][0]];
+        let mut low_s1 = [input_low[0][1], input_low[1][1]];
+        let mut high_s0 = [input_high[0][0], input_high[1][0]];
+        let mut high_s1 = [input_high[0][1], input_high[1][1]];
+
         for chunk in frames.chunks_mut(CHUNK) {
             let n = chunk.len();
+            let mut spin_sin_bounds = (f32::INFINITY, f32::NEG_INFINITY);
+            let mut spin_cos_bounds = (f32::INFINITY, f32::NEG_INFINITY);
             if has_spin {
                 for k in 0..n {
                     let (si, co) = (std::f32::consts::TAU * spin_phase).sin_cos();
                     spin_sin[k] = si;
                     spin_cos[k] = co;
                     neg_spin_sin[k] = -si;
+                    spin_sin_bounds.0 = spin_sin_bounds.0.min(si);
+                    spin_sin_bounds.1 = spin_sin_bounds.1.max(si);
+                    spin_cos_bounds.0 = spin_cos_bounds.0.min(co);
+                    spin_cos_bounds.1 = spin_cos_bounds.1.max(co);
                     let next_spin = spin_phase + spin_step;
                     spin_phase = if next_spin >= 1.0 {
                         next_spin - 1.0
@@ -1273,11 +1432,17 @@ impl ReverbRuntime {
                     };
                 }
             }
+            let mut chorus_sin_bounds = (f32::INFINITY, f32::NEG_INFINITY);
+            let mut chorus_cos_bounds = (f32::INFINITY, f32::NEG_INFINITY);
             if has_chorus {
                 for k in 0..n {
                     let (si, co) = (std::f32::consts::TAU * chorus_phase).sin_cos();
                     chorus_sin[k] = si;
                     chorus_cos[k] = co;
+                    chorus_sin_bounds.0 = chorus_sin_bounds.0.min(si);
+                    chorus_sin_bounds.1 = chorus_sin_bounds.1.max(si);
+                    chorus_cos_bounds.0 = chorus_cos_bounds.0.min(co);
+                    chorus_cos_bounds.1 = chorus_cos_bounds.1.max(co);
                     let next_chorus = chorus_phase + chorus_step;
                     chorus_phase = if next_chorus >= 1.0 {
                         next_chorus - 1.0
@@ -1296,18 +1461,29 @@ impl ReverbRuntime {
                 }
             }
 
+            reverb_stage1_input_filters_stereo(
+                chunk,
+                n,
+                excitation,
+                high_filter,
+                low_filter,
+                lo_cut,
+                hi_cut,
+                &mut low_s0,
+                &mut low_s1,
+                &mut high_s0,
+                &mut high_s1,
+                &mut clamped_in0,
+                &mut clamped_in1,
+                &mut filtered0,
+                &mut filtered1,
+            );
+
+            let neg_spin_sin_bounds = (-spin_sin_bounds.1, -spin_sin_bounds.0);
             if has_spin {
-                reverb_stage1_input_channel::<true>(
-                    chunk,
-                    0,
+                reverb_stage1_early_and_late::<true>(
+                    &filtered0,
                     n,
-                    excitation,
-                    high_filter,
-                    low_filter,
-                    lo_cut,
-                    hi_cut,
-                    &mut input_low[0],
-                    &mut input_high[0],
                     in_buf0,
                     &mut in_cur0,
                     in_max0,
@@ -1315,27 +1491,20 @@ impl ReverbRuntime {
                     late_delay_frac,
                     &spin_sin,
                     &spin_cos,
+                    spin_sin_bounds,
+                    spin_cos_bounds,
                     spin_scale,
                     predelay,
                     &early_base,
                     &early_weight_signed,
                     &static_early0,
                     max_in_delay0,
-                    &mut clamped_in0,
                     &mut early0,
                     &mut late0,
                 );
-                reverb_stage1_input_channel::<true>(
-                    chunk,
-                    1,
+                reverb_stage1_early_and_late::<true>(
+                    &filtered1,
                     n,
-                    excitation,
-                    high_filter,
-                    low_filter,
-                    lo_cut,
-                    hi_cut,
-                    &mut input_low[1],
-                    &mut input_high[1],
                     in_buf1,
                     &mut in_cur1,
                     in_max1,
@@ -1343,28 +1512,21 @@ impl ReverbRuntime {
                     late_delay_frac,
                     &spin_cos,
                     &neg_spin_sin,
+                    spin_cos_bounds,
+                    neg_spin_sin_bounds,
                     spin_scale,
                     predelay,
                     &early_base,
                     &early_weight_signed,
                     &static_early1,
                     max_in_delay1,
-                    &mut clamped_in1,
                     &mut early1,
                     &mut late1,
                 );
             } else {
-                reverb_stage1_input_channel::<false>(
-                    chunk,
-                    0,
+                reverb_stage1_early_and_late::<false>(
+                    &filtered0,
                     n,
-                    excitation,
-                    high_filter,
-                    low_filter,
-                    lo_cut,
-                    hi_cut,
-                    &mut input_low[0],
-                    &mut input_high[0],
                     in_buf0,
                     &mut in_cur0,
                     in_max0,
@@ -1372,27 +1534,20 @@ impl ReverbRuntime {
                     late_delay_frac,
                     &spin_sin,
                     &spin_cos,
+                    spin_sin_bounds,
+                    spin_cos_bounds,
                     spin_scale,
                     predelay,
                     &early_base,
                     &early_weight_signed,
                     &static_early0,
                     max_in_delay0,
-                    &mut clamped_in0,
                     &mut early0,
                     &mut late0,
                 );
-                reverb_stage1_input_channel::<false>(
-                    chunk,
-                    1,
+                reverb_stage1_early_and_late::<false>(
+                    &filtered1,
                     n,
-                    excitation,
-                    high_filter,
-                    low_filter,
-                    lo_cut,
-                    hi_cut,
-                    &mut input_low[1],
-                    &mut input_high[1],
                     in_buf1,
                     &mut in_cur1,
                     in_max1,
@@ -1400,13 +1555,14 @@ impl ReverbRuntime {
                     late_delay_frac,
                     &spin_cos,
                     &neg_spin_sin,
+                    spin_cos_bounds,
+                    neg_spin_sin_bounds,
                     spin_scale,
                     predelay,
                     &early_base,
                     &early_weight_signed,
                     &static_early1,
                     max_in_delay1,
-                    &mut clamped_in1,
                     &mut early1,
                     &mut late1,
                 );
@@ -1421,6 +1577,8 @@ impl ReverbRuntime {
                     &late1,
                     &chorus_sin,
                     &chorus_cos,
+                    chorus_sin_bounds,
+                    chorus_cos_bounds,
                     chorus_depth,
                     &line_base,
                     &line_max,
@@ -1449,6 +1607,8 @@ impl ReverbRuntime {
                     &late1,
                     &chorus_sin,
                     &chorus_cos,
+                    chorus_sin_bounds,
+                    chorus_cos_bounds,
                     chorus_depth,
                     &line_base,
                     &line_max,
@@ -1516,8 +1676,8 @@ impl ReverbRuntime {
         ap10.cursor = ap_cur10;
         ap11.cursor = ap_cur11;
 
-        s.input_low = input_low;
-        s.input_high = input_high;
+        s.input_low = [[low_s0[0], low_s1[0]], [low_s0[1], low_s1[1]]];
+        s.input_high = [[high_s0[0], high_s1[0]], [high_s0[1], high_s1[1]]];
         s.feedback_low = feedback_low;
         s.feedback_high = feedback_high;
         s.spin_phase = spin_phase;

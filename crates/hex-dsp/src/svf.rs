@@ -4,7 +4,7 @@
 //! strictly validated, allocation-free filter primitive supporting both
 //! single-stage TPT SVF sections and two-stage 12/24 dB morphing filters.
 
-use crate::denormal::{flush_quiet, flush_quiet_f32};
+use crate::denormal::{QUIET_FLOOR_F32, flush_quiet, flush_quiet_f32};
 use std::f64::consts::{FRAC_1_SQRT_2, PI};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,6 +174,47 @@ impl SvfSectionF32 {
         state[0] = clean(2.0 * v1 - state[0]);
         state[1] = clean(2.0 * v2 - state[1]);
         clean(if high { x - self.damping * v1 - v2 } else { v2 })
+    }
+
+    /// Apply one lockstep stereo `[L, R]` sample pair to separate `[L, R]`
+    /// integrator states (`s0 = [L.s0, R.s0]`, `s1 = [L.s1, R.s1]`), matching
+    /// two independent [`Self::apply_bounded`] calls bit-for-bit across all
+    /// `f32` inputs (including `NaN`, `-0.0`, subnormals, and `±inf`).
+    #[inline(always)]
+    pub fn apply_bounded_stereo(
+        self,
+        s0: &mut [f32; 2],
+        s1: &mut [f32; 2],
+        x: [f32; 2],
+        high: bool,
+        bound: f32,
+    ) -> [f32; 2] {
+        #[inline(always)]
+        fn clean_bounded(value: f32, bound: f32) -> f32 {
+            if value.abs() >= QUIET_FLOOR_F32 {
+                value.clamp(-bound, bound)
+            } else {
+                0.0
+            }
+        }
+        let v3_0 = x[0] - s1[0];
+        let v3_1 = x[1] - s1[1];
+        let v1_0 = self.a1 * s0[0] + self.a2 * v3_0;
+        let v1_1 = self.a1 * s0[1] + self.a2 * v3_1;
+        let v2_0 = s1[0] + self.a2 * s0[0] + self.a3 * v3_0;
+        let v2_1 = s1[1] + self.a2 * s0[1] + self.a3 * v3_1;
+        s0[0] = clean_bounded(2.0 * v1_0 - s0[0], bound);
+        s0[1] = clean_bounded(2.0 * v1_1 - s0[1], bound);
+        s1[0] = clean_bounded(2.0 * v2_0 - s1[0], bound);
+        s1[1] = clean_bounded(2.0 * v2_1 - s1[1], bound);
+        if high {
+            [
+                clean_bounded(x[0] - self.damping * v1_0 - v2_0, bound),
+                clean_bounded(x[1] - self.damping * v1_1 - v2_1, bound),
+            ]
+        } else {
+            [clean_bounded(v2_0, bound), clean_bounded(v2_1, bound)]
+        }
     }
 }
 
@@ -716,6 +757,50 @@ mod tests {
                 assert_eq!(r.states(), [[s0_ic1[1], s0_ic2[1]], [s1_ic1[1], s1_ic2[1]]]);
                 assert_eq!(sec_l.state(), [sec_s1[0], sec_s2[0]]);
                 assert_eq!(sec_r.state(), [sec_s1[1], sec_s2[1]]);
+            }
+        }
+    }
+
+    #[test]
+    fn svf_section_f32_stereo_matches_scalar_bit_for_bit() {
+        let sec = SvfSectionF32::new(0.18, 1.15).unwrap();
+        for high in [false, true] {
+            let mut st_l = [0.0_f32; 2];
+            let mut st_r = [0.0_f32; 2];
+            let mut s0 = [0.0_f32; 2];
+            let mut s1 = [0.0_f32; 2];
+            let inputs: [[f32; 2]; 12] = [
+                [0.0, -0.0],
+                [1.0e-30, -1.0e-22],
+                [0.45, -0.72],
+                [12.0, -15.5],
+                [100.0, -100.0],
+                [f32::NAN, 0.25],
+                [0.3, f32::INFINITY],
+                [f32::NEG_INFINITY, f32::NAN],
+                [0.0, 0.0],
+                [-0.15, 0.22],
+                [1.0e-20, -1.0e-20],
+                [0.8, -0.8],
+            ];
+            for (idx, x) in inputs.into_iter().enumerate() {
+                let got = sec.apply_bounded_stereo(&mut s0, &mut s1, x, high, 32.0);
+                let want = [
+                    sec.apply_bounded(&mut st_l, x[0], high, 32.0),
+                    sec.apply_bounded(&mut st_r, x[1], high, 32.0),
+                ];
+                assert_eq!(
+                    got[0].to_bits(),
+                    want[0].to_bits(),
+                    "high={high} idx={idx} L"
+                );
+                assert_eq!(
+                    got[1].to_bits(),
+                    want[1].to_bits(),
+                    "high={high} idx={idx} R"
+                );
+                assert_eq!([s0[0].to_bits(), s1[0].to_bits()], st_l.map(f32::to_bits));
+                assert_eq!([s0[1].to_bits(), s1[1].to_bits()], st_r.map(f32::to_bits));
             }
         }
     }
