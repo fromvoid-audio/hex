@@ -277,6 +277,7 @@ impl SessionPlayback {
                         foreign,
                         external,
                         &mut tail_scratch,
+                        &mut stamps,
                     );
                     self.grouped_tail_scratch = tail_scratch;
                     rendered?;

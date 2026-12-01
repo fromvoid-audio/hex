@@ -870,6 +870,13 @@ impl ForeignArrangement {
     }
 
     pub(super) fn begin(&mut self) {
+        if self.generators.is_empty()
+            && self.keyboard.is_none()
+            && self.capture.is_none()
+            && !self.hardware_batch.has_notes()
+        {
+            return;
+        }
         self.hardware_batch.begin(self.keyboard.as_ref());
         self.begin_capture_block();
         for generator in self.generators.iter_mut().flatten() {

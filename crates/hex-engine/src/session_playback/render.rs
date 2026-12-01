@@ -855,16 +855,16 @@ impl SessionPlayback {
         } else {
             foreign
         };
-        // Lend the per-voice miss-fade table to the page view for this render
-        // (`crate::stream_miss_fade`); it is a plain array, so nothing allocates.
-        let mut fades = self.stream_miss_fades;
-        let result = match pages {
+        match pages {
             Some(pages) => {
+                // Lend the per-voice miss-fade table to the page view for this render
+                // (`crate::stream_miss_fade`); it is a plain array, so nothing allocates.
+                let mut fades = self.stream_miss_fades;
                 let mut faded = crate::stream_miss_fade::MissFadedPages {
                     pages,
                     fades: &mut fades,
                 };
-                self.render_internal_metered(
+                let result = self.render_internal_metered(
                     output,
                     Some(&mut faded),
                     observer,
@@ -872,14 +872,14 @@ impl SessionPlayback {
                     foreign,
                     inputs,
                     wave,
-                )
+                );
+                self.stream_miss_fades = fades;
+                result
             }
             None => self.render_internal_metered::<P>(
                 output, None, observer, capture, foreign, inputs, wave,
             ),
-        };
-        self.stream_miss_fades = fades;
-        result
+        }
     }
 
     #[allow(clippy::too_many_arguments)]

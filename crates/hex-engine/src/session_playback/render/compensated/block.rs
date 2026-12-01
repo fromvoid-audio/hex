@@ -64,12 +64,12 @@ impl SessionPlayback {
         foreign: &mut dyn hex_lattice::ForeignProcessors,
         external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
         tail_scratch: &mut [[Frame; 256]],
+        stamps: &mut [Option<TransportStamp>; 256],
     ) -> Result<(), SessionPlaybackError> {
         let count = output.len();
         if count == 0 || count > 256 {
             return Err(SessionPlaybackError::DeviceRuntime);
         }
-        let mut stamps = [None; 256];
         let stamp_summary = self.fill_compensated_stamps(
             performance_frame,
             arrangement_frame,
@@ -1553,8 +1553,14 @@ impl SessionPlayback {
                                 .as_mut()
                                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
                             let bus = &self.revision.arrangement().return_buses()[index];
-                            let buf = &mut send_buf[..count];
-                            buf.copy_from_slice(&self.return_scratch[index][..count]);
+                            let has_feeds = !compensation.graph.returns[index].feeds.is_empty();
+                            let buf: &mut [Frame] = if has_feeds {
+                                let buf = &mut send_buf[..count];
+                                buf.copy_from_slice(&self.return_scratch[index][..count]);
+                                buf
+                            } else {
+                                &mut self.return_scratch[index][..count]
+                            };
                             let device_count = compensation.graph.returns[index].devices.len();
                             for stage in 0..device_count {
                                 let node = compensation.graph.returns[index].devices[stage];
@@ -1602,25 +1608,44 @@ impl SessionPlayback {
                                     frame[1] *= bus.gain;
                                 }
                             }
-                            for feed_index in 0..compensation.graph.returns[index].feeds.len() {
-                                let feed = &compensation.graph.returns[index].feeds[feed_index];
-                                let (target, gain, edge) = (feed.target, feed.gain, feed.edge);
-                                let fed = &mut audio_buf[..count];
-                                for (dst, &src) in fed.iter_mut().zip(buf.iter()) {
-                                    *dst = [src[0] * gain, src[1] * gain];
+                            if has_feeds {
+                                let buf = &mut send_buf[..count];
+                                for feed_index in 0..compensation.graph.returns[index].feeds.len() {
+                                    let feed = &compensation.graph.returns[index].feeds[feed_index];
+                                    let (target, gain, edge) = (feed.target, feed.gain, feed.edge);
+                                    let fed = &mut audio_buf[..count];
+                                    for (dst, &src) in fed.iter_mut().zip(buf.iter()) {
+                                        *dst = [src[0] * gain, src[1] * gain];
+                                    }
+                                    compensation.edge_block(edge, fed).map_err(|error| {
+                                        SessionPlaybackError::Arrangement(error.0)
+                                    })?;
+                                    add_main_track(&mut self.return_scratch[target][..count], fed);
                                 }
+                                let main_edge = compensation.graph.returns[index].main;
                                 compensation
-                                    .edge_block(edge, fed)
+                                    .edge_block(main_edge, buf)
                                     .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                                add_main_track(&mut self.return_scratch[target][..count], fed);
-                            }
-                            let main_edge = compensation.graph.returns[index].main;
-                            compensation
-                                .edge_block(main_edge, buf)
-                                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                            self.return_scratch[index][..count].copy_from_slice(buf);
-                            if let Some(capture) = capture.as_mut() {
-                                capture.add(OutputCaptureId::Return(bus.id), frame_offset, buf)?;
+                                self.return_scratch[index][..count].copy_from_slice(buf);
+                                if let Some(capture) = capture.as_mut() {
+                                    capture.add(
+                                        OutputCaptureId::Return(bus.id),
+                                        frame_offset,
+                                        buf,
+                                    )?;
+                                }
+                            } else {
+                                let main_edge = compensation.graph.returns[index].main;
+                                compensation
+                                    .edge_block(main_edge, buf)
+                                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                                if let Some(capture) = capture.as_mut() {
+                                    capture.add(
+                                        OutputCaptureId::Return(bus.id),
+                                        frame_offset,
+                                        buf,
+                                    )?;
+                                }
                             }
                             Ok(())
                         })(
@@ -1641,8 +1666,15 @@ impl SessionPlayback {
         }
 
         // Advance each track's Main alignment edge and sum in canonical track
-        // index order, keeping `resident_source_scratch` intact for any Main
-        // sidechain key tap below.
+        // index order, keeping `resident_source_scratch` intact when Main has
+        // any sidechain key tap below.
+        let main_has_key = self.compensation.as_ref().is_some_and(|compensation| {
+            compensation
+                .graph
+                .main_devices
+                .iter()
+                .any(|&node| compensation.graph.stage_has_key(node))
+        });
         let track_count = self.route_scratch.len();
         for index in 0..track_count {
             let edge = {
@@ -1662,8 +1694,13 @@ impl SessionPlayback {
                 .compensation
                 .as_mut()
                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
-            let routed = &mut audio_buf[..count];
-            routed.copy_from_slice(&self.resident_source_scratch[index][..count]);
+            let routed: &mut [Frame] = if main_has_key {
+                let routed = &mut audio_buf[..count];
+                routed.copy_from_slice(&self.resident_source_scratch[index][..count]);
+                routed
+            } else {
+                &mut self.resident_source_scratch[index][..count]
+            };
             if let Some(tails) = &detached {
                 add_main_track(routed, &tails[index * count..(index + 1) * count]);
             }

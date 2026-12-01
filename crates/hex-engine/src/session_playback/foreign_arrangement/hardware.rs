@@ -17,7 +17,15 @@ pub(super) struct Batch {
 }
 
 impl Batch {
+    pub(super) fn has_notes(&self) -> bool {
+        self.notes.is_some()
+    }
+
     pub(super) fn begin(&mut self, input: Option<&Input>) {
+        if input.is_none() && self.notes.is_none() {
+            self.consumed = 0;
+            return;
+        }
         self.notes = input
             .filter(|input| !input.detached)
             .and_then(|input| input.root.live_monitor_input())

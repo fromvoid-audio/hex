@@ -794,3 +794,85 @@ fn delay_pair_chunked_paths_match_fifo_oracle_across_turns_special_floats_and_ro
         }
     }
 }
+
+#[test]
+fn delay_pair_stack_staged_boundaries_match_fifo_oracle_and_rollback_across_capacities() {
+    let limits = CompensationLimits::default();
+    for delay_frames in [1_u32, 11, 16, 17, 64, 65] {
+        let cap = delay_frames as usize;
+        let mut in_place = DelayPair::new(delay_frames, limits).unwrap();
+        let mut out_of_place = DelayPair::new(delay_frames, limits).unwrap();
+        let mut fifo = VecDeque::from(vec![[0.0_f32; 2]; cap]);
+
+        // Seed with a partial turn so `next != 0` before entering `len >= capacity`.
+        let seed_len = (cap / 2).max(1);
+        let seed: Vec<Frame> = (0..seed_len).map(sample).collect();
+        let mut seed_ip = seed.clone();
+        let mut seed_oop = vec![[0.0_f32; 2]; seed_len];
+        in_place.begin_transaction().unwrap();
+        in_place.process_in_place(&mut seed_ip).unwrap();
+        in_place.commit_transaction().unwrap();
+        out_of_place.begin_transaction().unwrap();
+        out_of_place.process(&seed, &mut seed_oop).unwrap();
+        out_of_place.commit_transaction().unwrap();
+        for &f in &seed {
+            fifo.push_back(f);
+            let expected = fifo.pop_front().unwrap();
+            assert_eq!(expected, [0.0; 2]);
+        }
+
+        for (step, chunk_len) in [cap, cap + 1, 256, 3, 256].into_iter().enumerate() {
+            let base = 1_000 + step * 500;
+            let src: Vec<Frame> = (base..base + chunk_len).map(sample).collect();
+
+            // Roll back a full-ring overwrite and verify committed history survives intact.
+            let mut poison_ip = vec![[-99.0_f32, 99.0]; chunk_len];
+            in_place.begin_transaction().unwrap();
+            in_place.process_in_place(&mut poison_ip).unwrap();
+            in_place.rollback_transaction().unwrap();
+
+            let mut poison_oop = vec![[0.0_f32; 2]; chunk_len];
+            out_of_place.begin_transaction().unwrap();
+            out_of_place
+                .process(&vec![[-99.0_f32, 99.0]; chunk_len], &mut poison_oop)
+                .unwrap();
+            out_of_place.rollback_transaction().unwrap();
+
+            // Commit the real chunk and compare output + committed ring order.
+            let mut got_ip = src.clone();
+            in_place.begin_transaction().unwrap();
+            in_place.process_in_place(&mut got_ip).unwrap();
+            in_place.commit_transaction().unwrap();
+
+            let mut got_oop = vec![[0.0_f32; 2]; chunk_len];
+            out_of_place.begin_transaction().unwrap();
+            out_of_place.process(&src, &mut got_oop).unwrap();
+            out_of_place.commit_transaction().unwrap();
+
+            let expected: Vec<Frame> = src
+                .iter()
+                .map(|&f| {
+                    fifo.push_back(f);
+                    fifo.pop_front().unwrap()
+                })
+                .collect();
+            assert_eq!(got_ip, expected, "in_place delay={cap} len={chunk_len}");
+            assert_eq!(
+                got_oop, expected,
+                "out_of_place delay={cap} len={chunk_len}"
+            );
+
+            let (ring_frames, next) = in_place.committed_main_pass_pcm().unwrap();
+            let ordered: Vec<Frame> = ring_frames[next..]
+                .iter()
+                .chain(&ring_frames[..next])
+                .copied()
+                .collect();
+            let expected_ring: Vec<Frame> = fifo.iter().copied().collect();
+            assert_eq!(
+                ordered, expected_ring,
+                "committed ring delay={cap} len={chunk_len}"
+            );
+        }
+    }
+}
