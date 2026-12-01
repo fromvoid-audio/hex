@@ -475,7 +475,7 @@ fn precomputed_asymmetric_pedal_matches_direct_tanh_bits() {
     for (i, &x) in batch.iter().enumerate() {
         assert_eq!(batch_ad[i].to_bits(), shaper.antiderivative(x).to_bits());
     }
-    assert_eq!(std::mem::size_of::<OverdriveRuntime>(), 1776);
+    assert_eq!(std::mem::size_of::<OverdriveRuntime>(), 1712);
 }
 
 #[test]
