@@ -840,11 +840,7 @@ mod tests {
                 window: &window,
                 delay,
             };
-            let origin = crate::compensation::OriginWindow {
-                history: &runtime,
-                incoming: &incoming,
-                delay,
-            };
+            let origin = crate::compensation::OriginWindow::new(&runtime, &incoming, delay);
             for offset in 0..incoming.len() {
                 assert_eq!(
                     clock.arrangement_frame_at_offset(offset),

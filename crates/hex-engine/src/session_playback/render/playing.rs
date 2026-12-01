@@ -561,7 +561,7 @@ impl SessionPlayback {
                 })
             {
                 let window = &mut stamps[..chunk_frames];
-                self.fill_compensated_stamps(
+                let stamp_summary = self.fill_compensated_stamps(
                     performance_frame,
                     arrangement_frame,
                     arrangement_loop_pass,
@@ -571,6 +571,7 @@ impl SessionPlayback {
                     &mut output[output_offset..chunk_end],
                     output_offset,
                     window,
+                    stamp_summary,
                     &mut [[0.0; 2]; 256],
                     foreign,
                     observer,

@@ -9,7 +9,7 @@ use crate::Frame;
 use std::{fmt, mem::size_of, num::NonZeroU64};
 
 mod block_origins;
-pub(crate) use block_origins::OriginWindow;
+pub(crate) use block_origins::{IncomingStampSummary, OriginWindow};
 mod delay;
 mod plan;
 pub use delay::DelayPair;
@@ -141,6 +141,131 @@ pub struct TransportStamp {
     pub cycle_beats_raw: Option<(u64, u64)>,
 }
 
+/// O(1) transactional streak summary at the newest end of `CompensationRuntime::stamps`.
+/// Enables O(1) steady-state warm-up and `OriginWindow` block queries without
+/// scanning the ring buffer per device stage.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct StampStreak {
+    /// Consecutive `transport_is_running` stamps at the newest end.
+    pub(crate) running_streak: u32,
+    /// Consecutive stamps sharing `last_tempo` (clamped to ring capacity).
+    pub(crate) constant_tempo_streak: u32,
+    pub(crate) last_tempo: Option<u32>,
+    /// Consecutive running stamps with `+1` arrangement and performance frames
+    /// (clamped to ring capacity).
+    pub(crate) contiguous_running_streak: u32,
+    pub(crate) last_arr_frame: u64,
+    pub(crate) last_perf_frame: u64,
+    /// Consecutive stamps with `Some(arrangement_beat_raw)` non-decreasing
+    /// (clamped to ring capacity).
+    pub(crate) monotonic_arr_beat_streak: u32,
+    pub(crate) last_arr_beat: u64,
+}
+
+impl StampStreak {
+    #[inline]
+    fn push_one(&mut self, stamp: &TransportStamp, cap: u32) {
+        if stamp.transport_is_running {
+            self.running_streak = self.running_streak.saturating_add(1);
+            let contiguous = self.contiguous_running_streak > 0
+                && self.last_arr_frame.checked_add(1) == Some(stamp.arrangement_frame)
+                && self.last_perf_frame.checked_add(1) == Some(stamp.performance_frame);
+            self.contiguous_running_streak = if contiguous {
+                self.contiguous_running_streak.saturating_add(1).min(cap)
+            } else {
+                1_u32.min(cap)
+            };
+            self.last_arr_frame = stamp.arrangement_frame;
+            self.last_perf_frame = stamp.performance_frame;
+        } else {
+            self.running_streak = 0;
+            self.contiguous_running_streak = 0;
+        }
+        if let Some(tempo) = stamp.tempo_micro_bpm {
+            self.constant_tempo_streak = if self.last_tempo == Some(tempo) {
+                self.constant_tempo_streak.saturating_add(1).min(cap)
+            } else {
+                1_u32.min(cap)
+            };
+            self.last_tempo = Some(tempo);
+        } else {
+            self.constant_tempo_streak = 0;
+            self.last_tempo = None;
+        }
+        if let Some(beat) = stamp.arrangement_beat_raw {
+            let monotonic = self.monotonic_arr_beat_streak > 0 && beat >= self.last_arr_beat;
+            self.monotonic_arr_beat_streak = if monotonic {
+                self.monotonic_arr_beat_streak.saturating_add(1).min(cap)
+            } else {
+                1_u32.min(cap)
+            };
+            self.last_arr_beat = beat;
+        } else {
+            self.monotonic_arr_beat_streak = 0;
+        }
+    }
+
+    #[inline]
+    fn push_uniform_batch(
+        &mut self,
+        first: &TransportStamp,
+        last: &TransportStamp,
+        count: u32,
+        summary: IncomingStampSummary,
+        cap: u32,
+    ) {
+        if summary.transport_is_running {
+            self.running_streak = self.running_streak.saturating_add(count);
+        } else {
+            self.running_streak = 0;
+        }
+        if summary.contiguous_running {
+            let continues = self.contiguous_running_streak > 0
+                && self.last_arr_frame.checked_add(1) == Some(first.arrangement_frame)
+                && self.last_perf_frame.checked_add(1) == Some(first.performance_frame);
+            self.contiguous_running_streak = if continues {
+                self.contiguous_running_streak
+                    .saturating_add(count)
+                    .min(cap)
+            } else {
+                count.min(cap)
+            };
+            self.last_arr_frame = last.arrangement_frame;
+            self.last_perf_frame = last.performance_frame;
+        } else {
+            self.contiguous_running_streak = 0;
+        }
+        if let Some(tempo) = summary.constant_tempo_micro_bpm {
+            let continues = self.last_tempo == Some(tempo);
+            self.constant_tempo_streak = if continues {
+                self.constant_tempo_streak.saturating_add(count).min(cap)
+            } else {
+                count.min(cap)
+            };
+            self.last_tempo = Some(tempo);
+        } else {
+            self.constant_tempo_streak = 0;
+            self.last_tempo = None;
+        }
+        if summary.monotonic_arr_beats
+            && let (Some(first_beat), Some(last_beat)) =
+                (first.arrangement_beat_raw, last.arrangement_beat_raw)
+        {
+            let continues = self.monotonic_arr_beat_streak > 0 && first_beat >= self.last_arr_beat;
+            self.monotonic_arr_beat_streak = if continues {
+                self.monotonic_arr_beat_streak
+                    .saturating_add(count)
+                    .min(cap)
+            } else {
+                count.min(cap)
+            };
+            self.last_arr_beat = last_beat;
+        } else {
+            self.monotonic_arr_beat_streak = 0;
+        }
+    }
+}
+
 /// One fixed prepared graph. Every edge uses the plan's stable-key sorted index.
 /// A single transport history is sufficient because every branch shares the same
 /// source clock. Append a stamp before rendering that frame, then query input or
@@ -151,9 +276,8 @@ pub struct CompensationRuntime {
     edges: Vec<DelayPair>,
     stamps: delay::RingPair<Option<TransportStamp>>,
     storage_bytes: usize,
-    /// Consecutive running transport stamps at the newest end of `stamps`:
-    /// `(committed, speculative)`. Enables O(1) steady-state warm-up checks.
-    running_streak: (u32, u32),
+    /// Transactional newest-end stamp streaks: `(committed, speculative)`.
+    stamp_streak: (StampStreak, StampStreak),
     transaction_active: bool,
 }
 
@@ -168,7 +292,7 @@ impl CompensationRuntime {
             edges,
             stamps,
             storage_bytes: _,
-            running_streak: _,
+            stamp_streak: _,
             transaction_active,
         } = self;
         if *transaction_active {
@@ -242,7 +366,7 @@ impl CompensationRuntime {
             edges,
             stamps,
             storage_bytes,
-            running_streak: (0, 0),
+            stamp_streak: (StampStreak::default(), StampStreak::default()),
             transaction_active: false,
         })
     }
@@ -259,12 +383,16 @@ impl CompensationRuntime {
         self.transaction_active
     }
 
-    pub(crate) const fn running_stamp_streak(&self) -> u32 {
+    pub(crate) const fn stamp_streak(&self) -> &StampStreak {
         if self.transaction_active {
-            self.running_streak.1
+            &self.stamp_streak.1
         } else {
-            self.running_streak.0
+            &self.stamp_streak.0
         }
+    }
+
+    pub(crate) const fn running_stamp_streak(&self) -> u32 {
+        self.stamp_streak().running_streak
     }
 
     pub fn begin_transaction(&mut self) -> Result<(), CompensationError> {
@@ -275,7 +403,7 @@ impl CompensationRuntime {
             edge.begin_transaction()?;
         }
         self.stamps.begin();
-        self.running_streak.1 = self.running_streak.0;
+        self.stamp_streak.1 = self.stamp_streak.0;
         self.transaction_active = true;
         Ok(())
     }
@@ -317,12 +445,42 @@ impl CompensationRuntime {
         if !self.transaction_active {
             return Err(CompensationError::TransactionInactive);
         }
-        if stamp.transport_is_running {
-            self.running_streak.1 = self.running_streak.1.saturating_add(1);
-        } else {
-            self.running_streak.1 = 0;
-        }
+        let cap = self.stamps.capacity().min(u32::MAX as usize) as u32;
+        self.stamp_streak.1.push_one(&stamp, cap);
         self.stamps.push(Some(stamp));
+        Ok(())
+    }
+
+    /// Push a slice of populated transport stamps in order, writing only the
+    /// surviving ring tail when `stamps.len() > capacity` and updating streaks
+    /// in O(1) when `summary` certifies uniform block properties.
+    pub(crate) fn push_transport_stamps_batch(
+        &mut self,
+        stamps: &[Option<TransportStamp>],
+        summary: Option<IncomingStampSummary>,
+    ) -> Result<(), CompensationError> {
+        if !self.transaction_active {
+            return Err(CompensationError::TransactionInactive);
+        }
+        if stamps.is_empty() {
+            return Ok(());
+        }
+        let cap = self.stamps.capacity().min(u32::MAX as usize) as u32;
+        if let Some(summary) = summary
+            && let (Some(Some(first)), Some(Some(last))) = (stamps.first(), stamps.last())
+            && let Ok(count) = u32::try_from(stamps.len())
+        {
+            self.stamp_streak
+                .1
+                .push_uniform_batch(first, last, count, summary, cap);
+            self.stamps.push_slice(stamps);
+            return Ok(());
+        }
+        for slot in stamps {
+            let stamp = slot.as_ref().ok_or(CompensationError::BufferLength)?;
+            self.stamp_streak.1.push_one(stamp, cap);
+        }
+        self.stamps.push_slice(stamps);
         Ok(())
     }
 
@@ -406,7 +564,7 @@ impl CompensationRuntime {
             edge.commit_transaction()?;
         }
         self.stamps.commit();
-        self.running_streak.0 = self.running_streak.1;
+        self.stamp_streak.0 = self.stamp_streak.1;
         self.transaction_active = false;
         Ok(())
     }
@@ -419,7 +577,7 @@ impl CompensationRuntime {
             edge.rollback_transaction()?;
         }
         self.stamps.rollback();
-        self.running_streak.1 = self.running_streak.0;
+        self.stamp_streak.1 = self.stamp_streak.0;
         self.transaction_active = false;
         Ok(())
     }
@@ -511,7 +669,7 @@ impl CompensationRuntime {
             return Err(CompensationError::StorageLimit);
         }
         self.stamps.copy_history_from(&source.stamps);
-        self.running_streak = source.running_streak;
+        self.stamp_streak = source.stamp_streak;
         Ok(())
     }
     /// Discard both speculative and committed history at a transport epoch change.
@@ -521,7 +679,7 @@ impl CompensationRuntime {
             edge.reset_epoch();
         }
         self.stamps.reset();
-        self.running_streak = (0, 0);
+        self.stamp_streak = (StampStreak::default(), StampStreak::default());
         self.transaction_active = false;
     }
 }

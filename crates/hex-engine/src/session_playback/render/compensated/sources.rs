@@ -714,11 +714,7 @@ impl SessionPlayback {
                 }) else {
                     continue;
                 };
-                Some(OriginWindow {
-                    history: &compensation.delays,
-                    incoming,
-                    delay: arrival,
-                })
+                Some(OriginWindow::new(&compensation.delays, incoming, arrival))
             };
             let work_start = self.render_work.track(index);
             let samples = &mut scratch[..frames];
@@ -884,10 +880,10 @@ impl SessionPlayback {
         arrangement_frame: u64,
         loop_pass: u64,
         out: &mut [Option<TransportStamp>],
-    ) -> Result<(), SessionPlaybackError> {
+    ) -> Result<Option<IncomingStampSummary>, SessionPlaybackError> {
         let count = out.len();
         if count == 0 {
-            return Ok(());
+            return Ok(None);
         }
         performance_frame
             .checked_add((count - 1) as u64)
@@ -896,53 +892,98 @@ impl SessionPlayback {
             .checked_add((count - 1) as u64)
             .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
         let session = self.revision.session();
-        let timing = timing_view_for(session, self.periodic_tempo(), self.anchor);
-        let mut perf_beats = [hex_project::BeatTime::ZERO; 256];
-        let mut arr_beats = [hex_project::BeatTime::ZERO; 256];
         let cycle_first = self
             .periodic_tempo_at(arrangement_frame)
             .map(|cycle| cycle.beat_range_raw());
         let cycle_last = self
             .periodic_tempo_at(arrangement_frame + (count - 1) as u64)
             .map(|cycle| cycle.beat_range_raw());
-        if count <= 256
-            && cycle_first == cycle_last
-            && let Some(micro_bpm) =
-                timing.fill_constant_range_beats(performance_frame, &mut perf_beats[..count])
-            && session
-                .timing()
-                .fill_constant_segment_beats(arrangement_frame, &mut arr_beats[..count])
-                .is_some()
-        {
-            let meter_map = session.meter_map();
-            let constant_meter =
-                (meter_map.points().len() <= 1).then(|| meter_map.meter_at(arr_beats[0]));
-            let epoch = Some(self.authored_clock_epoch);
-            let playing = self.playing;
-            for (i, slot) in out.iter_mut().enumerate() {
-                let arr_beat = arr_beats[i];
-                let meter = constant_meter.unwrap_or_else(|| meter_map.meter_at(arr_beat));
-                *slot = Some(TransportStamp {
-                    authored_clock_epoch: epoch,
-                    tempo_micro_bpm: Some(micro_bpm),
-                    performance_frame: performance_frame + i as u64,
-                    transport_is_running: playing,
-                    arrangement_frame: arrangement_frame + i as u64,
-                    loop_pass,
-                    performance_beat_raw: perf_beats[i].raw(),
-                    arrangement_beat_raw: Some(arr_beat.raw()),
-                    meter: Some(meter),
-                    cycle_beats_raw: cycle_first,
-                });
+        if count <= 256 && cycle_first == cycle_last {
+            let mut arr_beats = [hex_project::BeatTime::ZERO; 256];
+            let canonical_aligned = self.periodic_tempo().is_none()
+                && self.anchor.is_none()
+                && performance_frame == arrangement_frame;
+            if canonical_aligned {
+                if let Some(micro_bpm) = session
+                    .timing()
+                    .fill_constant_segment_beats(arrangement_frame, &mut arr_beats[..count])
+                {
+                    let meter_map = session.meter_map();
+                    let constant_meter =
+                        (meter_map.points().len() <= 1).then(|| meter_map.meter_at(arr_beats[0]));
+                    let epoch = Some(self.authored_clock_epoch);
+                    let playing = self.playing;
+                    for (i, slot) in out.iter_mut().enumerate() {
+                        let arr_beat = arr_beats[i];
+                        let beat_raw = arr_beat.raw();
+                        let meter = constant_meter.unwrap_or_else(|| meter_map.meter_at(arr_beat));
+                        let frame = arrangement_frame + i as u64;
+                        *slot = Some(TransportStamp {
+                            authored_clock_epoch: epoch,
+                            tempo_micro_bpm: Some(micro_bpm),
+                            performance_frame: frame,
+                            transport_is_running: playing,
+                            arrangement_frame: frame,
+                            loop_pass,
+                            performance_beat_raw: beat_raw,
+                            arrangement_beat_raw: Some(beat_raw),
+                            meter: Some(meter),
+                            cycle_beats_raw: cycle_first,
+                        });
+                    }
+                    return Ok(Some(IncomingStampSummary {
+                        transport_is_running: playing,
+                        constant_tempo_micro_bpm: Some(micro_bpm),
+                        contiguous_running: playing,
+                        monotonic_arr_beats: true,
+                    }));
+                }
+            } else {
+                let timing = timing_view_for(session, self.periodic_tempo(), self.anchor);
+                let mut perf_beats = [hex_project::BeatTime::ZERO; 256];
+                if let Some(micro_bpm) =
+                    timing.fill_constant_range_beats(performance_frame, &mut perf_beats[..count])
+                    && session
+                        .timing()
+                        .fill_constant_segment_beats(arrangement_frame, &mut arr_beats[..count])
+                        .is_some()
+                {
+                    let meter_map = session.meter_map();
+                    let constant_meter =
+                        (meter_map.points().len() <= 1).then(|| meter_map.meter_at(arr_beats[0]));
+                    let epoch = Some(self.authored_clock_epoch);
+                    let playing = self.playing;
+                    for (i, slot) in out.iter_mut().enumerate() {
+                        let arr_beat = arr_beats[i];
+                        let meter = constant_meter.unwrap_or_else(|| meter_map.meter_at(arr_beat));
+                        *slot = Some(TransportStamp {
+                            authored_clock_epoch: epoch,
+                            tempo_micro_bpm: Some(micro_bpm),
+                            performance_frame: performance_frame + i as u64,
+                            transport_is_running: playing,
+                            arrangement_frame: arrangement_frame + i as u64,
+                            loop_pass,
+                            performance_beat_raw: perf_beats[i].raw(),
+                            arrangement_beat_raw: Some(arr_beat.raw()),
+                            meter: Some(meter),
+                            cycle_beats_raw: cycle_first,
+                        });
+                    }
+                    return Ok(Some(IncomingStampSummary {
+                        transport_is_running: playing,
+                        constant_tempo_micro_bpm: Some(micro_bpm),
+                        contiguous_running: playing,
+                        monotonic_arr_beats: true,
+                    }));
+                }
             }
-            return Ok(());
         }
         for (offset, slot) in out.iter_mut().enumerate() {
             let perf = performance_frame + offset as u64;
             let arr = arrangement_frame + offset as u64;
             *slot = Some(self.compensated_stamp(perf, arr, loop_pass)?);
         }
-        Ok(())
+        Ok(None)
     }
 
     /// Append a stamp immediately before consuming that frame. Pre-pushing

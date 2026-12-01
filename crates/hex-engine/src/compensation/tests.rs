@@ -354,11 +354,7 @@ fn stage_origin_preview_matches_actual_pushes_and_rollback() {
         let predicted: Vec<_> = (0..9)
             .map(|offset| preview(&runtime, delay, offset, 7))
             .collect();
-        let window = OriginWindow {
-            history: &runtime,
-            incoming: &incoming,
-            delay,
-        };
+        let window = OriginWindow::new(&runtime, &incoming, delay);
         let projected = std::array::from_fn::<_, 9, _>(|index| window.stamp(index));
         runtime.begin_transaction().unwrap();
         for (offset, expected) in predicted.into_iter().enumerate() {
@@ -390,11 +386,7 @@ fn authored_origins_use_running_content_after_compensation_and_epoch_reset() {
     let graph = plan(&[node(1, 3), node(2, 0)], &[edge(1, 1, 2)]);
     let mut runtime = CompensationRuntime::new(graph, CompensationLimits::default()).unwrap();
     let incoming = std::array::from_fn::<_, 8, _>(|index| Some(stamp(index)));
-    let window = OriginWindow {
-        history: &runtime,
-        incoming: &incoming,
-        delay: 3,
-    };
+    let window = OriginWindow::new(&runtime, &incoming, 3);
     let expected = [None, None, None, None, Some(1), Some(2), None, Some(0)];
     assert_eq!(
         std::array::from_fn(|offset| window.authored_arrangement_frame_at_offset(offset)),

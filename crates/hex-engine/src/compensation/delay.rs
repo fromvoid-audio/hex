@@ -69,6 +69,35 @@ impl<T: Copy + Default> RingPair<T> {
         previous
     }
 
+    /// Push `values` in order, writing only the surviving tail when
+    /// `values.len() > capacity` while preserving exact cursor and dirty-window
+    /// invariants identical to calling `push` for each item.
+    pub(super) fn push_slice(&mut self, values: &[T]) {
+        let capacity = self.scratch.len();
+        let n = values.len();
+        if capacity == 0 || n == 0 {
+            return;
+        }
+        let end_next = (self.scratch_cursor.next + n) % capacity;
+        if n >= capacity {
+            let tail = &values[n - capacity..];
+            let first = capacity - end_next;
+            self.scratch[end_next..].copy_from_slice(&tail[..first]);
+            self.scratch[..end_next].copy_from_slice(&tail[first..]);
+        } else {
+            let start = self.scratch_cursor.next;
+            let first = n.min(capacity - start);
+            self.scratch[start..start + first].copy_from_slice(&values[..first]);
+            let second = n - first;
+            if second > 0 {
+                self.scratch[..second].copy_from_slice(&values[first..]);
+            }
+        }
+        self.scratch_cursor.next = end_next;
+        self.scratch_cursor.valid = self.scratch_cursor.valid.saturating_add(n).min(capacity);
+        self.dirty_len = self.dirty_len.saturating_add(n).min(capacity);
+    }
+
     pub(super) fn valid_len(&self) -> usize {
         self.scratch_cursor.valid
     }

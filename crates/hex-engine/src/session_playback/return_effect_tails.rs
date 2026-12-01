@@ -281,10 +281,8 @@ impl ReturnEffectTailBank {
                         process(&origin(arrival), Some(&origin(output_arrival)))
                     }
                     MainTailClock::Window(runtime, stamps) => {
-                        let origin = |delay| crate::compensation::OriginWindow {
-                            history: &runtime.delays,
-                            incoming: stamps,
-                            delay,
+                        let origin = |delay| {
+                            crate::compensation::OriginWindow::new(&runtime.delays, stamps, delay)
                         };
                         process(&origin(arrival), Some(&origin(output_arrival)))
                     }
