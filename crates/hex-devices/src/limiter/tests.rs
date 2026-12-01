@@ -1403,3 +1403,113 @@ fn true_peak_lazy_argmax_matches_across_transitions_rollbacks_and_block_splits()
         assert_eq!(out, reference, "routing={routing} split/rollback mismatch");
     }
 }
+
+#[test]
+fn chunked_block_path_matches_single_frame_oracle_bit_for_bit() {
+    let mut input = Vec::new();
+    // 1. Below-ceiling audio (exercises below-ceiling unity fast path)
+    for i in 0..160usize {
+        let t = i as f32 * 0.13;
+        input.push([0.18 * t.sin(), -0.15 * (t * 1.7).cos()]);
+    }
+    // 2. Heavy limiting + asymmetric stereo + near-Nyquist peaks
+    for i in 0..192usize {
+        let v = if i.is_multiple_of(13) {
+            2.4
+        } else if i.is_multiple_of(2) {
+            1.15
+        } else {
+            -1.25
+        };
+        input.push([v, -0.75 * v + 0.1 * (i as f32 * 0.29).sin()]);
+    }
+    // 3. Recovery back below ceiling + silence + final burst
+    for i in 0..160usize {
+        input.push([
+            0.08 * (i as f32 * 0.09).sin(),
+            0.06 * (i as f32 * 0.11).cos(),
+        ]);
+    }
+    input.extend(std::iter::repeat_n([0.0, 0.0], 96));
+    for i in 0..96usize {
+        let s = if i.is_multiple_of(5) { 1.9 } else { -0.4 };
+        input.push([s, 0.8 * s]);
+    }
+
+    for (mode, routing, auto_rel, bypassed) in [
+        (0, 0, true, false),
+        (0, 0, false, false),
+        (0, 1, true, false),
+        (1, 0, true, false),
+        (1, 1, false, false),
+        (2, 0, true, false),
+        (2, 0, false, false),
+        (2, 1, true, false),
+        (2, 0, true, true),
+    ] {
+        let st = state(&[
+            (MODE, ParameterValue::Choice(mode)),
+            (ROUTING, ParameterValue::Choice(routing)),
+            (CEILING, ParameterValue::Float(-3.0)),
+            (AUTO_RELEASE, ParameterValue::Bool(auto_rel)),
+            (RELEASE, ParameterValue::Float(40.0)),
+            (LINK, ParameterValue::Float(0.7)),
+        ]);
+        let prepared = LimiterDefinition::prepare_owned(&st, 48_000, &[]).unwrap();
+        let mut fast = prepared.create_concrete_runtime().unwrap();
+        let mut oracle = prepared.create_concrete_runtime().unwrap();
+
+        let splits = [1usize, 7, 31, 32, 63, 64, 65, 130];
+        let mut offset = 0usize;
+        let mut step = 0usize;
+        while offset < input.len() {
+            let len = splits[step % splits.len()].min(input.len() - offset);
+            if step.is_multiple_of(4) {
+                let mut bogus = vec![[8.0_f32, -8.0]; len];
+                fast.begin_block();
+                fast.process_block(&mut bogus, &EMPTY_DEVICE_RESOURCES);
+                fast.rollback_block();
+            }
+            let mut fast_blk = input[offset..offset + len].to_vec();
+            let mut oracle_blk = fast_blk.clone();
+
+            fast.begin_block();
+            if bypassed {
+                fast.process_bypassed_block_with_clock(
+                    &mut fast_blk,
+                    None,
+                    &EMPTY_DEVICE_RESOURCES,
+                );
+            } else {
+                fast.process_block(&mut fast_blk, &EMPTY_DEVICE_RESOURCES);
+            }
+            fast.commit_block();
+
+            oracle.begin_block();
+            oracle.process_scalar_oracle(&mut oracle_blk, bypassed);
+            oracle.commit_block();
+
+            for (i, (a, b)) in fast_blk.iter().zip(&oracle_blk).enumerate() {
+                assert_eq!(
+                    a.map(f32::to_bits),
+                    b.map(f32::to_bits),
+                    "mode={mode} routing={routing} auto_rel={auto_rel} bypassed={bypassed} step={step} len={len} frame={i}: {a:?} != {b:?}"
+                );
+            }
+            let fast_meter = fast.take_dynamics_meter().unwrap();
+            let oracle_meter = oracle.take_dynamics_meter().unwrap();
+            assert_eq!(
+                fast_meter.post_input_peak.to_bits(),
+                oracle_meter.post_input_peak.to_bits(),
+                "post_input_peak mismatch mode={mode} routing={routing} step={step}"
+            );
+            assert_eq!(
+                fast_meter.reduction_db.map(f32::to_bits),
+                oracle_meter.reduction_db.map(f32::to_bits),
+                "reduction_db mismatch mode={mode} routing={routing} step={step}"
+            );
+            offset += len;
+            step += 1;
+        }
+    }
+}

@@ -219,6 +219,16 @@ impl Factory {
             admitted,
         }
     }
+    #[cfg(test)]
+    pub(super) fn create_concrete_runtime(&self) -> Result<Runtime, DeviceContractError> {
+        Ok(Runtime {
+            config: self.config,
+            primary: History::new(self.config, self.admitted)?,
+            scratch: History::new(self.config, self.admitted)?,
+            open: false,
+            releasing: false,
+        })
+    }
 }
 impl PreparedOwnedProcessorRuntime for Factory {
     fn supports_parameter_automation(&self, id: hex_lattice_contract::ParameterId) -> bool {

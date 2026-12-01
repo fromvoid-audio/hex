@@ -79,13 +79,13 @@ impl Runtime {
             return;
         }
         let mut stats = BlockStats::new();
-        for frame in frames {
-            let dry = *frame;
-            Self::process_frame(&self.config, &mut self.scratch, frame, &mut stats);
-            if bypassed {
-                *frame = dry;
-            }
-        }
+        Self::process_block_chunked(
+            &self.config,
+            &mut self.scratch,
+            frames,
+            bypassed,
+            &mut stats,
+        );
         stats.finish(&mut self.scratch);
     }
     pub(super) fn process_automation(
@@ -114,13 +114,13 @@ impl Runtime {
                 }
                 self.scratch.controls.install(next);
             }
-            for frame in frames.iter_mut() {
-                let dry = *frame;
-                Self::process_frame(&self.config, &mut self.scratch, frame, &mut stats);
-                if bypassed {
-                    *frame = dry;
-                }
-            }
+            Self::process_block_chunked(
+                &self.config,
+                &mut self.scratch,
+                frames,
+                bypassed,
+                &mut stats,
+            );
             stats.finish(&mut self.scratch);
             return Ok(());
         }
@@ -144,6 +144,232 @@ impl Runtime {
         }
         stats.finish(&mut self.scratch);
         Ok(())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn process_scalar_oracle(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
+        if !self.open {
+            return;
+        }
+        if !self.releasing && !frames.is_empty() {
+            self.restore_controls();
+        }
+        let mut stats = BlockStats::new();
+        for frame in frames {
+            let dry = *frame;
+            Self::process_frame(&self.config, &mut self.scratch, frame, &mut stats);
+            if bypassed {
+                *frame = dry;
+            }
+        }
+        stats.finish(&mut self.scratch);
+    }
+
+    #[inline(never)]
+    fn run_ms_final_stage_chunk(
+        final_stage: &mut Stage,
+        stage_out: &mut [Sample; super::stage::CHUNK],
+        stage_gains: &[[f64; 2]; super::stage::CHUNK],
+        n: usize,
+        config: &Config,
+        parameters: &Parameters,
+        att_buf: &mut [[f64; 2]; super::stage::CHUNK],
+    ) {
+        use super::stage::CHUNK;
+        let mut final_out = [Sample::default(); CHUNK];
+        let mut final_gains = [[1.0_f64; 2]; CHUNK];
+        for k in 0..n {
+            let a0 = meter_factor(stage_gains[k][0]);
+            let a1 = meter_factor(stage_gains[k][1]);
+            stage_out[k].attenuation = [a0 as f32, a1 as f32];
+            let sig = stage_out[k].signal;
+            stage_out[k].signal = [sig[0] + sig[1], sig[0] - sig[1]];
+        }
+        final_stage.process_chunk(
+            stage_out,
+            n,
+            config,
+            parameters,
+            1.0,
+            true,
+            &mut final_out,
+            &mut final_gains,
+        );
+        for k in 0..n {
+            let stored = final_out[k].attenuation;
+            att_buf[k] = [
+                (if stored[0] == 0.0 {
+                    1.0
+                } else {
+                    f64::from(stored[0])
+                }) * meter_factor(final_gains[k][0]),
+                (if stored[1] == 0.0 {
+                    1.0
+                } else {
+                    f64::from(stored[1])
+                }) * meter_factor(final_gains[k][1]),
+            ];
+            stage_out[k] = final_out[k];
+        }
+    }
+
+    #[inline(never)]
+    fn process_block_chunked(
+        config: &Config,
+        history: &mut History,
+        frames: &mut [StereoFrame],
+        bypassed: bool,
+        stats: &mut BlockStats,
+    ) {
+        use super::stage::CHUNK;
+
+        let parameters = history.parameters;
+        let mid_side = config.mid_side;
+        let true_peak = config.true_peak;
+        let soft_clip = config.soft_clip;
+        let guard_link = if mid_side { 1.0 } else { parameters.link };
+
+        let mut in_samples = [Sample::default(); CHUNK];
+        let mut stage_out = [Sample::default(); CHUNK];
+        let mut stage_gains = [[1.0_f64; 2]; CHUNK];
+        let mut att_buf = [[1.0_f64; 2]; CHUNK];
+        let mut out_gain_buf = [0.0_f64; CHUNK];
+
+        for chunk in frames.chunks_mut(CHUNK) {
+            let n = chunk.len();
+            let settled_ramps =
+                history.gain == parameters.gain && history.output == parameters.output;
+            if settled_ramps {
+                let g = history.gain;
+                let mut peak = stats.post_input_peak;
+                for (k, &frame) in chunk.iter().enumerate() {
+                    let s0 = if frame[0].is_finite() {
+                        f64::from(frame[0]) * g
+                    } else {
+                        0.0
+                    };
+                    let s1 = if frame[1].is_finite() {
+                        f64::from(frame[1]) * g
+                    } else {
+                        0.0
+                    };
+                    peak = peak.max(s0.abs()).max(s1.abs());
+                    let signal = if mid_side {
+                        [(s0 + s1) * 0.5, (s0 - s1) * 0.5]
+                    } else {
+                        [s0, s1]
+                    };
+                    in_samples[k].signal = signal;
+                }
+                stats.post_input_peak = peak;
+            } else {
+                for (k, &frame) in chunk.iter().enumerate() {
+                    let mut signal = Self::prepare_input(config, history, frame, stats);
+                    out_gain_buf[k] = history.output;
+                    if mid_side {
+                        signal = [(signal[0] + signal[1]) * 0.5, (signal[0] - signal[1]) * 0.5];
+                    }
+                    in_samples[k].signal = signal;
+                }
+            }
+
+            history.first.process_chunk(
+                &in_samples,
+                n,
+                config,
+                &parameters,
+                parameters.link,
+                false,
+                &mut stage_out,
+                &mut stage_gains,
+            );
+
+            if mid_side && let Some(final_stage) = &mut history.final_stage {
+                Self::run_ms_final_stage_chunk(
+                    final_stage,
+                    &mut stage_out,
+                    &stage_gains,
+                    n,
+                    config,
+                    &parameters,
+                    &mut att_buf,
+                );
+            } else {
+                for k in 0..n {
+                    att_buf[k] = [
+                        meter_factor(stage_gains[k][0]),
+                        meter_factor(stage_gains[k][1]),
+                    ];
+                }
+            }
+
+            if true_peak {
+                for k in 0..n {
+                    let (guarded_signal, guarded_attenuation) = history.output_guard.process(
+                        stage_out[k].signal,
+                        att_buf[k],
+                        config,
+                        &parameters,
+                        guard_link,
+                    );
+                    stage_out[k].signal = guarded_signal;
+                    att_buf[k] = guarded_attenuation;
+                }
+            }
+
+            if soft_clip {
+                let mut clipped = history.meter.clipped;
+                for k in 0..n {
+                    let sig = stage_out[k].signal;
+                    let ratios = sig.map(|v| {
+                        if v == 0.0 {
+                            1.0
+                        } else {
+                            let normalized = v.abs() / parameters.output_ceiling;
+                            (normalized * normalized).tanh().sqrt() / normalized
+                        }
+                    });
+                    let ratios = if mid_side {
+                        [ratios[0].min(ratios[1]); 2]
+                    } else {
+                        ratios
+                    };
+                    clipped |= sig[0].abs() > parameters.output_ceiling
+                        || sig[1].abs() > parameters.output_ceiling;
+                    stage_out[k].signal[0] = sig[0] * ratios[0];
+                    stage_out[k].signal[1] = sig[1] * ratios[1];
+                    att_buf[k][0] *= meter_factor(ratios[0]);
+                    att_buf[k][1] *= meter_factor(ratios[1]);
+                }
+                history.meter.clipped = clipped;
+            }
+
+            let mut min_att0 = stats.min_attenuation[0];
+            let mut min_att1 = stats.min_attenuation[1];
+            if bypassed {
+                for att in &att_buf[..n] {
+                    min_att0 = min_att0.min(att[0]);
+                    min_att1 = min_att1.min(att[1]);
+                }
+            } else if settled_ramps {
+                let out_g = history.output;
+                for (k, frame) in chunk.iter_mut().enumerate() {
+                    let sig = stage_out[k].signal;
+                    *frame = [(sig[0] * out_g) as f32, (sig[1] * out_g) as f32];
+                    min_att0 = min_att0.min(att_buf[k][0]);
+                    min_att1 = min_att1.min(att_buf[k][1]);
+                }
+            } else {
+                for (k, frame) in chunk.iter_mut().enumerate() {
+                    let sig = stage_out[k].signal;
+                    let out_g = out_gain_buf[k];
+                    *frame = [(sig[0] * out_g) as f32, (sig[1] * out_g) as f32];
+                    min_att0 = min_att0.min(att_buf[k][0]);
+                    min_att1 = min_att1.min(att_buf[k][1]);
+                }
+            }
+            stats.min_attenuation = [min_att0, min_att1];
+        }
     }
     // Keep the canonical block loop optimized while sharing exact frame laws.
     #[inline(always)]
