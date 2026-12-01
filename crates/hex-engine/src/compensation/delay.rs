@@ -78,22 +78,25 @@ impl<T: Copy + Default> RingPair<T> {
         if capacity == 0 || n == 0 {
             return;
         }
-        let end_next = (self.scratch_cursor.next + n) % capacity;
         if n >= capacity {
-            let tail = &values[n - capacity..];
-            let first = capacity - end_next;
-            self.scratch[end_next..].copy_from_slice(&tail[..first]);
-            self.scratch[..end_next].copy_from_slice(&tail[first..]);
-        } else {
-            let start = self.scratch_cursor.next;
-            let first = n.min(capacity - start);
-            self.scratch[start..start + first].copy_from_slice(&values[..first]);
-            let second = n - first;
-            if second > 0 {
-                self.scratch[..second].copy_from_slice(&values[first..]);
-            }
+            self.scratch.copy_from_slice(&values[n - capacity..]);
+            self.scratch_cursor.next = 0;
+            self.scratch_cursor.valid = capacity;
+            self.dirty_start = 0;
+            self.dirty_len = capacity;
+            return;
         }
-        self.scratch_cursor.next = end_next;
+        let start = self.scratch_cursor.next;
+        let first = n.min(capacity - start);
+        self.scratch[start..start + first].copy_from_slice(&values[..first]);
+        let second = n - first;
+        if second > 0 {
+            self.scratch[..second].copy_from_slice(&values[first..]);
+            self.scratch_cursor.next = second;
+        } else {
+            let next = start + first;
+            self.scratch_cursor.next = if next == capacity { 0 } else { next };
+        }
         self.scratch_cursor.valid = self.scratch_cursor.valid.saturating_add(n).min(capacity);
         self.dirty_len = self.dirty_len.saturating_add(n).min(capacity);
     }
@@ -120,10 +123,15 @@ impl<T: Copy + Default> RingPair<T> {
     }
 
     fn copy_dirty(source: &[T], destination: &mut [T], start: usize, len: usize) {
+        if len == 0 {
+            return;
+        }
         let first = len.min(source.len() - start);
         destination[start..start + first].copy_from_slice(&source[start..start + first]);
         let second = len - first;
-        destination[..second].copy_from_slice(&source[..second]);
+        if second > 0 {
+            destination[..second].copy_from_slice(&source[..second]);
+        }
     }
 
     pub(super) fn commit(&mut self) {
@@ -301,16 +309,16 @@ impl DelayPair {
         if len >= capacity {
             let first = capacity - next;
             output[..first].copy_from_slice(&scratch[next..]);
-            output[first..capacity].copy_from_slice(&scratch[..next]);
+            if next > 0 {
+                output[first..capacity].copy_from_slice(&scratch[..next]);
+            }
             output[capacity..].copy_from_slice(&input[..len - capacity]);
-            let end_next = (next + len) % capacity;
             let tail = &input[len - capacity..];
-            let tail_first = capacity - end_next;
-            scratch[end_next..].copy_from_slice(&tail[..tail_first]);
-            scratch[..end_next].copy_from_slice(&tail[tail_first..]);
+            scratch.copy_from_slice(tail);
             let (nonzero, any_bits) = Self::count_slice_activity(tail);
-            self.ring.scratch_cursor.next = end_next;
+            self.ring.scratch_cursor.next = 0;
             self.ring.scratch_cursor.valid = capacity;
+            self.ring.dirty_start = 0;
             self.ring.dirty_len = capacity;
             self.scratch_nonzero = nonzero;
             self.scratch_any_bits = any_bits;
@@ -366,6 +374,27 @@ impl DelayPair {
         Ok(())
     }
 
+    #[inline]
+    fn process_in_place_small<const N: usize>(
+        frames: &mut [Frame],
+        scratch: &mut [Frame],
+        next: usize,
+    ) -> (usize, usize) {
+        let capacity = scratch.len();
+        let len = frames.len();
+        let mut tail = [[0.0_f32; 2]; N];
+        let tail = &mut tail[..capacity];
+        tail.copy_from_slice(&frames[len - capacity..]);
+        frames.copy_within(..len - capacity, capacity);
+        let first = capacity - next;
+        frames[..first].copy_from_slice(&scratch[next..]);
+        if next > 0 {
+            frames[first..capacity].copy_from_slice(&scratch[..next]);
+        }
+        scratch.copy_from_slice(tail);
+        Self::count_slice_activity(tail)
+    }
+
     pub fn process_in_place(&mut self, frames: &mut [Frame]) -> Result<(), CompensationError> {
         if !self.transaction_active {
             return Err(CompensationError::TransactionInactive);
@@ -397,14 +426,21 @@ impl DelayPair {
         let mut next = self.ring.scratch_cursor.next;
         let scratch = &mut self.ring.scratch;
         if len >= capacity {
-            let end_next = (next + len) % capacity;
-            frames.rotate_right(capacity);
-            scratch.rotate_left(next);
-            frames[..capacity].swap_with_slice(scratch);
-            scratch.rotate_right(end_next);
-            let (nonzero, any_bits) = Self::count_slice_activity(scratch);
-            self.ring.scratch_cursor.next = end_next;
+            let (nonzero, any_bits) = if capacity <= 16 {
+                Self::process_in_place_small::<16>(frames, scratch, next)
+            } else if capacity <= 64 {
+                Self::process_in_place_small::<64>(frames, scratch, next)
+            } else {
+                frames.rotate_right(capacity);
+                if next > 0 {
+                    scratch.rotate_left(next);
+                }
+                frames[..capacity].swap_with_slice(scratch);
+                Self::count_slice_activity(scratch)
+            };
+            self.ring.scratch_cursor.next = 0;
             self.ring.scratch_cursor.valid = capacity;
+            self.ring.dirty_start = 0;
             self.ring.dirty_len = capacity;
             self.scratch_nonzero = nonzero;
             self.scratch_any_bits = any_bits;
