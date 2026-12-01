@@ -304,6 +304,89 @@ impl SaturatorRuntime {
         }
     }
 
+    /// Fast 256-frame settled path for full-wet clean curves (`wet == 1.0`,
+    /// `!bypassed`, no active Base/Color/DC IIR stages). Amortizes
+    /// `Oversampler::process_stereo_block` stack scratch zeroing 4x across the
+    /// full 256-frame block, updates `self.delay` from only the final
+    /// `LATENCY_FRAMES` (11) inputs, and skips intermediate `[f64; 64]` dry/wet
+    /// staging buffers.
+    #[inline(never)]
+    fn process_block_settled_clean_full_wet(&mut self, frames: &mut [StereoFrame]) {
+        const CLEAN_CHUNK: usize = 256;
+        let settings = self.settings;
+        let drive = self.drive_gain();
+        let output_gain = self.output_gain();
+        let soft_clip_out = settings.soft_clip_out;
+        let kernel = self.kernel;
+        let ws_tag = self.ws_tag;
+        let mut left = [0.0_f32; CLEAN_CHUNK];
+        let mut right = [0.0_f32; CLEAN_CHUNK];
+
+        for chunk in frames.chunks_mut(CLEAN_CHUNK) {
+            let n = chunk.len();
+            if !chunk.iter().all(|f| f[0].is_finite() && f[1].is_finite()) {
+                for frame in chunk {
+                    self.render_frame(frame, false);
+                }
+                continue;
+            }
+            if let Some(last_nz) = chunk.iter().rposition(|f| f[0] != 0.0 || f[1] != 0.0) {
+                self.silent_frames = ((n - 1 - last_nz) as u32).min(self.tail_limit);
+            } else {
+                self.silent_frames = self
+                    .silent_frames
+                    .saturating_add(n as u32)
+                    .min(self.tail_limit);
+            }
+            let start_copy = n.saturating_sub(LATENCY_FRAMES);
+            let mut idx = (self.delay_index + start_copy) % LATENCY_FRAMES;
+            for frame in &chunk[start_copy..] {
+                self.delay[idx] = [f64::from(frame[0]), f64::from(frame[1])];
+                idx += 1;
+                if idx == LATENCY_FRAMES {
+                    idx = 0;
+                }
+            }
+            self.delay_index = idx;
+
+            for ((dst_l, dst_r), frame) in left[..n]
+                .iter_mut()
+                .zip(right[..n].iter_mut())
+                .zip(chunk.iter())
+            {
+                *dst_l = frame[0];
+                *dst_r = frame[1];
+            }
+
+            Self::shape_stereo_block(
+                &mut self.channels,
+                &mut left[..n],
+                &mut right[..n],
+                drive,
+                kernel,
+                settings,
+                ws_tag,
+            );
+
+            if !soft_clip_out && output_gain == 1.0 {
+                for (frame, (&l, &r)) in chunk.iter_mut().zip(left[..n].iter().zip(&right[..n])) {
+                    frame[0] = l;
+                    frame[1] = r;
+                }
+            } else if !soft_clip_out {
+                for (frame, (&l, &r)) in chunk.iter_mut().zip(left[..n].iter().zip(&right[..n])) {
+                    frame[0] = (f64::from(l) * output_gain) as f32;
+                    frame[1] = (f64::from(r) * output_gain) as f32;
+                }
+            } else {
+                for (frame, (&l, &r)) in chunk.iter_mut().zip(left[..n].iter().zip(&right[..n])) {
+                    frame[0] = soft_clip(f64::from(l) * output_gain) as f32;
+                    frame[1] = soft_clip(f64::from(r) * output_gain) as f32;
+                }
+            }
+        }
+    }
+
     fn process_block_settled(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
         if self.is_quiescent()
             && frames
@@ -325,11 +408,15 @@ impl SaturatorRuntime {
         }
         let settings = self.settings;
         let wet = f64::from(settings.dry_wet);
+        let has_iir_tail = settings.has_active_filters() || settings.dc_filter;
+        if !bypassed && !has_iir_tail && wet == 1.0 {
+            self.process_block_settled_clean_full_wet(frames);
+            return;
+        }
         let dry_mix = 1.0 - wet;
         let drive = self.drive_gain();
         let output_gain = self.output_gain();
         let soft_clip_out = settings.soft_clip_out;
-        let has_iir_tail = settings.has_active_filters() || settings.dc_filter;
         let mut wet_l = [0.0_f64; BLOCK_CHUNK];
         let mut wet_r = [0.0_f64; BLOCK_CHUNK];
         let mut dry_l = [0.0_f64; BLOCK_CHUNK];
