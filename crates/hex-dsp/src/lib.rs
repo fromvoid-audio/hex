@@ -51,5 +51,6 @@ pub use stereo::{InvalidMatrix, StereoFrame, StereoMatrix};
 pub use svf::{InvalidSvf, SvfFilter, SvfFrame, SvfMode, SvfOutputs, SvfSection, SvfSectionF32};
 pub use window::{
     bessel_i0, blackman_window, blackman_window_centered, fast_ln_cosh_f64, fast_ln_cosh_f64_8,
-    fast_ln_f64, fast_ln_f64_8, kaiser_window, sinc, warm_ln_cosh_table,
+    fast_ln_cosh_f64_shifted_slice, fast_ln_cosh_f64_slice, fast_ln_f64, fast_ln_f64_8,
+    kaiser_window, sinc, warm_ln_cosh_table,
 };
