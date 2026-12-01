@@ -1,0 +1,299 @@
+//! Real-time host audio callback rendering, CPAL stream building, and output clock sampling.
+use super::{
+    BridgeStreamPlan, finish_host_chunk, record_callback_timing_optional, valid_transport_buffer,
+};
+use crate::audio_diagnostics::AudioDiagnosticsFlags;
+use crate::prepared;
+use cpal::{FromSample, SizedSample, traits::DeviceTrait};
+use hex_engine::Frame;
+use std::{
+    sync::atomic::Ordering::{Acquire, Relaxed},
+    time::Instant,
+};
+
+fn callback_quantum_frames(
+    callback: &prepared::Callback,
+    bridge_quantum: Option<u16>,
+    max_block_frames: usize,
+) -> usize {
+    bridge_quantum
+        .map(usize::from)
+        .into_iter()
+        .chain(callback.output_transport_quantum())
+        .chain(callback.native_effect_quantum())
+        .filter(|&quantum| quantum > 0)
+        .min()
+        .unwrap_or(max_block_frames)
+        .min(max_block_frames)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn render_host_callback<T: SizedSample + FromSample<f32>>(
+    callback: &mut prepared::Callback,
+    status: &prepared::Status,
+    data: &mut [T],
+    info: &cpal::OutputCallbackInfo,
+    channels: usize,
+    rate: u32,
+    bridge_quantum: Option<u16>,
+    callback_clock: crate::callback_clock::CallbackClock,
+    previous_callback_start: &mut Option<Instant>,
+) where
+    f32: FromSample<T>,
+{
+    let start_ns = callback_clock.try_now_ns();
+    let start = callback_clock.now_instant().unwrap_or_else(Instant::now);
+    callback.with_host_callback_entry(start, |callback| {
+        let timing = status
+            .audio_diagnostics_flags()
+            .contains(AudioDiagnosticsFlags::TIMING);
+        let start_interval_ns = callback_start_interval(
+            previous_callback_start,
+            (timing && start_ns.is_some()).then_some(start),
+        );
+        callback.begin_block();
+        if status.device_fault.load(Acquire) {
+            callback.fence_device_fault();
+            data.fill(T::from_sample(0.0));
+            status.peak_left.store(0, Relaxed);
+            status.peak_right.store(0, Relaxed);
+            return;
+        }
+        if channels == 0 {
+            callback.revoke_output_transport();
+            data.fill(T::from_sample(0.0));
+            callback.report_render_fault(
+                Some(&hex_engine::Invalid("output host buffer has zero channels")),
+                status.position.load(Relaxed),
+            );
+            return;
+        }
+        let mut block: [Frame; 256] = [[0.0; 2]; 256];
+        let mut peaks = [0.0_f32; 2];
+        let complete = data.len() / channels * channels;
+        data[complete..].fill(T::from_sample(0.0));
+        let has_plugin_quantum = bridge_quantum.is_some()
+            || callback.output_transport_quantum().is_some()
+            || callback.native_effect_quantum().is_some();
+        if has_plugin_quantum && complete != data.len() {
+            callback.revoke_output_transport();
+            data.fill(T::from_sample(0.0));
+            callback.report_render_fault(
+                Some(&hex_engine::Invalid(
+                    "plugin physical callback buffer is not channel-aligned",
+                )),
+                status.position.load(Relaxed),
+            );
+            return;
+        }
+        let chunk_frames = callback_quantum_frames(callback, bridge_quantum, block.len());
+        let mut faulted = false;
+        for (index, chunk) in data[..complete]
+            .chunks_mut(channels * chunk_frames)
+            .enumerate()
+        {
+            if faulted {
+                chunk.fill(T::from_sample(0.0));
+                continue;
+            }
+            if index > 0 {
+                callback.begin_block();
+                if status.device_fault.load(Acquire) {
+                    callback.fence_device_fault();
+                    chunk.fill(T::from_sample(0.0));
+                    faulted = true;
+                    continue;
+                }
+            }
+            let frames = chunk.len() / channels;
+            if !valid_transport_buffer(callback, chunk.len(), channels) {
+                callback.revoke_output_transport();
+                chunk.fill(T::from_sample(0.0));
+                callback.report_render_fault(
+                    Some(&hex_engine::Invalid(
+                        "plugin callback sub-slice exceeds its fixed quantum",
+                    )),
+                    status.position.load(Relaxed),
+                );
+                faulted = true;
+                continue;
+            }
+            if let Err(error) = callback.begin_native_effect_callback(frames) {
+                chunk.fill(T::from_sample(0.0));
+                callback.report_render_fault(Some(&error), status.position.load(Relaxed));
+                faulted = true;
+                continue;
+            }
+            let block_start_frame = status.position.load(Relaxed);
+            let rendered = callback.render(&mut block[..frames]);
+            let clock = sample_output_clock(info, index, chunk_frames);
+            callback.set_sample_recording_output_clock(clock);
+            if !finish_host_chunk(
+                callback,
+                chunk,
+                &mut block[..frames],
+                channels,
+                &rendered,
+                block_start_frame,
+                start,
+            ) {
+                faulted = true;
+                continue;
+            }
+            for stereo in &block[..frames] {
+                for channel in 0..2 {
+                    peaks[channel] = peaks[channel].max(stereo[channel].abs());
+                }
+            }
+        }
+        status.record_output_peaks(peaks);
+        let frames = data.len() / channels;
+        let elapsed = callback_clock.try_elapsed_ns(start_ns);
+        let deadline = record_callback_timing_optional(status, elapsed, frames, rate);
+        if timing && let Some(elapsed) = elapsed {
+            callback.trace_callback_timing(
+                elapsed,
+                deadline.unwrap_or(0),
+                frames,
+                start_interval_ns,
+            );
+        }
+    });
+}
+
+pub(super) fn build<T: SizedSample + FromSample<f32>>(
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    bridge: Option<BridgeStreamPlan>,
+    mut data_guard: crate::native_callback_owner::Guard<
+        crate::native_callback_owner::NativeCallbackOwner,
+    >,
+    mut error_guard: crate::native_callback_owner::Guard<
+        crate::native_callback_owner::ErrorCallbackOwner,
+    >,
+) -> Result<cpal::Stream, cpal::BuildStreamError>
+where
+    f32: FromSample<T>,
+{
+    let channels = usize::from(config.channels);
+    let rate = config.sample_rate;
+    let bridge_quantum = bridge.map(|plan| plan.project_quantum);
+    #[cfg(target_os = "macos")]
+    let bounded_bridge =
+        bridge.and_then(|plan| Some((plan.converting_device_rate?, plan.project_quantum)));
+    // Prewarm the monotonic clock once on control before any callback executes.
+    let callback_clock = crate::callback_clock::CallbackClock::prewarm_monotonic();
+    let mut previous_callback_start = None;
+    let data_callback = move |data: &mut [T], info: &cpal::OutputCallbackInfo| {
+        let Some(owner) = data_guard.owner_mut() else {
+            data.fill(T::from_sample(0.0));
+            return;
+        };
+        owner.run(|callback, status| {
+            render_host_callback(
+                callback,
+                status,
+                data,
+                info,
+                channels,
+                rate,
+                bridge_quantum,
+                callback_clock,
+                &mut previous_callback_start,
+            );
+        });
+    };
+    let error_callback = move |_| {
+        if let Some(owner) = error_guard.owner_mut() {
+            owner.report();
+        }
+    };
+    #[cfg(target_os = "macos")]
+    if let Some((device_rate, limit)) = bounded_bridge {
+        match device.as_inner() {
+            cpal::platform::DeviceInner::CoreAudio(device) => {
+                let stream = device.build_bounded_output_stream(
+                    config,
+                    device_rate,
+                    limit,
+                    data_callback,
+                    error_callback,
+                )?;
+                return Ok(cpal::platform::StreamInner::CoreAudio(stream).into());
+            }
+            #[allow(unreachable_patterns)]
+            _ => return Err(cpal::BuildStreamError::StreamConfigNotSupported),
+        }
+    }
+    device.build_output_stream(config, data_callback, error_callback, None)
+}
+
+pub(super) fn callback_start_interval(
+    previous: &mut Option<Instant>,
+    observed: Option<Instant>,
+) -> Option<u64> {
+    let before = std::mem::replace(previous, observed);
+    let elapsed = observed?.checked_duration_since(before?)?;
+    u64::try_from(elapsed.as_nanos()).ok()
+}
+
+fn sample_output_clock(
+    info: &cpal::OutputCallbackInfo,
+    chunk: usize,
+    chunk_frames: usize,
+) -> Option<crate::sample_recording::OutputClock> {
+    Some(crate::sample_recording::OutputClock {
+        playback: info.timestamp().playback,
+        offset_frames: u32::try_from(chunk.checked_mul(chunk_frames)?).ok()?,
+        graph_latency_frames: None,
+        origin: if cfg!(target_os = "macos") {
+            crate::sample_recording::OutputClockOrigin::CoreAudioHostTime
+        } else {
+            crate::sample_recording::OutputClockOrigin::Unknown
+        },
+    })
+}
+
+#[cfg(test)]
+mod output_clock_tests {
+    use super::*;
+
+    #[test]
+    fn preserves_native_playback_instant_and_checked_chunk_offsets() {
+        let playback = cpal::StreamInstant::new(25, 123);
+        let info = cpal::OutputCallbackInfo::new(cpal::OutputStreamTimestamp {
+            callback: cpal::StreamInstant::new(25, 100),
+            playback,
+        });
+        assert_eq!(sample_output_clock(&info, 0, 256).unwrap().offset_frames, 0);
+        let second = sample_output_clock(&info, 1, 256).unwrap();
+        assert_eq!((second.playback, second.offset_frames), (playback, 256));
+        #[cfg(target_os = "macos")]
+        assert_eq!(
+            second.origin,
+            crate::sample_recording::OutputClockOrigin::CoreAudioHostTime
+        );
+        #[cfg(not(target_os = "macos"))]
+        assert_eq!(
+            second.origin,
+            crate::sample_recording::OutputClockOrigin::Unknown
+        );
+        assert!(sample_output_clock(&info, usize::MAX, 256).is_none());
+        assert!(sample_output_clock(&info, u32::MAX as usize, 2).is_none());
+        #[cfg(feature = "allocation-probe")]
+        {
+            let measured = allocation_counter::measure(|| {
+                assert!(sample_output_clock(&info, 1, 256).is_some());
+            });
+            assert_eq!(
+                (
+                    measured.count_total,
+                    measured.bytes_total,
+                    measured.count_current,
+                    measured.bytes_current
+                ),
+                (0, 0, 0, 0)
+            );
+        }
+    }
+}
