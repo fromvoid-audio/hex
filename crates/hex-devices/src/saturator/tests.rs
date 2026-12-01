@@ -1460,3 +1460,94 @@ fn vectorized_shaper_antiderivative_8_matches_scalar_bitwise() {
         );
     }
 }
+
+#[test]
+fn clean_full_wet_fast_path_matches_per_frame_output_delay_and_silence_state() {
+    let base = SATURATOR_DEFINITION.default_state().unwrap();
+    let variants = [
+        patch(&base, parameter::DRIVE, ParameterValue::Float(12.0)),
+        patch(
+            &patch(&base, parameter::DRIVE, ParameterValue::Float(15.0)),
+            parameter::OUTPUT,
+            ParameterValue::Float(-3.5),
+        ),
+        patch(
+            &patch(
+                &patch(&base, parameter::DRIVE, ParameterValue::Float(18.0)),
+                parameter::OUTPUT,
+                ParameterValue::Float(4.0),
+            ),
+            parameter::SOFT_CLIP_OUT,
+            ParameterValue::Bool(true),
+        ),
+    ];
+    let partitions = [1_usize, 5, 11, 12, 64, 255, 256, 300];
+    let total: usize = partitions.iter().sum();
+    let finite_input: Vec<StereoFrame> = (0..total)
+        .map(|i| {
+            if (380..410).contains(&i) || i + 17 >= total {
+                [0.0, 0.0]
+            } else {
+                let t = i as f32 * 0.19;
+                [0.45 * t.sin(), -0.38 * (t * 1.3).cos()]
+            }
+        })
+        .collect();
+
+    let resources = &hex_lattice::EMPTY_DEVICE_RESOURCES;
+    for (v_idx, state) in variants.iter().enumerate() {
+        let mut oracle = runtime(state);
+        let mut expected = finite_input.clone();
+        for frame in &mut expected {
+            oracle.process_block(std::slice::from_mut(frame), resources);
+        }
+
+        let mut fast = runtime(state);
+        let mut actual = finite_input.clone();
+        let mut pos = 0;
+        for &len in &partitions {
+            fast.process_block(&mut actual[pos..pos + len], resources);
+            pos += len;
+        }
+
+        assert_eq!(actual.len(), expected.len());
+        for (i, (&a, &e)) in actual.iter().zip(&expected).enumerate() {
+            assert_eq!(a[0].to_bits(), e[0].to_bits(), "v={v_idx} L[{i}]");
+            assert_eq!(a[1].to_bits(), e[1].to_bits(), "v={v_idx} R[{i}]");
+        }
+
+        let fast_rt = fast.as_any().downcast_ref::<SaturatorRuntime>().unwrap();
+        let oracle_rt = oracle.as_any().downcast_ref::<SaturatorRuntime>().unwrap();
+        assert_eq!(fast_rt.delay_index, oracle_rt.delay_index, "v={v_idx}");
+        assert_eq!(fast_rt.silent_frames, oracle_rt.silent_frames, "v={v_idx}");
+        assert_eq!(fast_rt.delay, oracle_rt.delay, "v={v_idx}");
+
+        // Switch to dry_wet = 0.0 with history copy to confirm dry-delay readback parity.
+        let dry_only = patch(state, parameter::DRY_WET, ParameterValue::Float(0.0));
+        let mut fast_dry = runtime(&dry_only);
+        fast_dry.copy_history_from(fast.as_ref());
+        let mut oracle_dry = runtime(&dry_only);
+        oracle_dry.copy_history_from(oracle.as_ref());
+        let mut tail_fast = [[0.25_f32, -0.15]; 32];
+        let mut tail_oracle = tail_fast;
+        fast_dry.process_block(&mut tail_fast, resources);
+        oracle_dry.process_block(&mut tail_oracle, resources);
+        assert_eq!(tail_fast, tail_oracle, "v={v_idx} dry readback");
+    }
+
+    // Verify non-finite injection inside a 256-frame chunk falls back identically.
+    let mut nan_input = finite_input.clone();
+    nan_input[420] = [f32::NAN, 0.1];
+    let mut oracle_nan = runtime(&variants[0]);
+    let mut expected_nan = nan_input.clone();
+    for frame in &mut expected_nan {
+        oracle_nan.process_block(std::slice::from_mut(frame), resources);
+    }
+    let mut fast_nan = runtime(&variants[0]);
+    let mut actual_nan = nan_input;
+    fast_nan.process_block(&mut actual_nan, resources);
+    for (i, (&a, &e)) in actual_nan.iter().zip(&expected_nan).enumerate() {
+        assert_eq!(a[0].to_bits(), e[0].to_bits(), "nan L[{i}]");
+        assert_eq!(a[1].to_bits(), e[1].to_bits(), "nan R[{i}]");
+    }
+}
