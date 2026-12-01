@@ -1,0 +1,562 @@
+//! Audio event editing, retained-root warp updates, and range placement/copy.
+use super::*;
+
+impl AudioEvents {
+    pub fn edited(&self, operation: AudioEventEdit, length: u64) -> Result<Self, Invalid> {
+        // Cropped views may add two virtual boundary fragments. Only the final
+        // canonical result consumes the event limit, so reducing edits stay usable.
+        if self.events.len() > MAX_AUDIO_EVENTS + 2 {
+            return Err(Invalid("audio event view limit reached"));
+        }
+        if matches!(
+            operation,
+            AudioEventEdit::Place { .. } | AudioEventEdit::PlaceRange { .. }
+        ) {
+            return Err(Invalid(
+                "free audio event placement edits the clip's whole timeline",
+            ));
+        }
+        let next = self.edited_inner(operation, length)?;
+        next.validate(length)?;
+        Ok(next)
+    }
+
+    pub(super) fn edited_in_root(
+        &self,
+        operation: AudioEventEdit,
+        root: &AudioClipEdit,
+    ) -> Result<Self, Invalid> {
+        let length = root.domain.clock.length();
+        match operation {
+            AudioEventEdit::SetRetainedWarp { event, settings } if self.sources.is_empty() => {
+                let mut next = self.clone();
+                next.set_split_warp(event, settings, root)?;
+                next.validate(length)?;
+                Ok(next)
+            }
+            operation => self.edited(operation, length),
+        }
+    }
+    // Retained leaf metadata keeps its original processing/source custody. The
+    // command owner validates the restored leaf against project media before commit.
+    fn edit_retained(&mut self, source: u64, operation: AudioEventEdit) -> Result<(), Invalid> {
+        let root = self
+            .sources
+            .iter_mut()
+            .find(|root| root.id == source)
+            .ok_or(Invalid("retained audio source no longer exists"))?;
+        let mut edit = root.clip.audio_event_root();
+        let original = root.clip.editable_audio_events()?;
+        let changed = original.edited(operation, edit.domain.clock.length())?;
+        if changed != original {
+            Arc::make_mut(&mut edit.domain).events = Some(Arc::new(changed));
+            root.clip.edit = Some(Arc::new(edit));
+        }
+        Ok(())
+    }
+    fn set_retained_warp(&mut self, event: u64, settings: WarpSettings) -> Result<(), Invalid> {
+        let index = self
+            .events
+            .iter()
+            .position(|candidate| candidate.id == event && candidate.active)
+            .ok_or(Invalid("active audio event no longer exists"))?;
+        let source_id = self.events[index].source;
+        let source_index = self
+            .sources
+            .iter()
+            .position(|root| root.id == source_id)
+            .ok_or(Invalid("audio event has no retained warp source"))?;
+        let original = &self.sources[source_index];
+        let mut edit = original.clip.audio_event_root();
+        let current = edit
+            .domain
+            .warp
+            .as_ref()
+            .filter(|_| edit.domain.warp_enabled)
+            .ok_or(Invalid(
+                "enable warp on the retained source before editing markers",
+            ))?;
+        if original.clip.has_retained_audio_roots()
+            || current.mode != settings.mode
+            || current.markers.first() != settings.markers.first()
+            || current.markers.last() != settings.markers.last()
+        {
+            return Err(Invalid(
+                "grouped marker edits must keep the retained source bounds and mode",
+            ));
+        }
+        if current == &settings {
+            return Ok(());
+        }
+        Arc::make_mut(&mut edit.domain).warp = Some(settings);
+        let edit = Some(Arc::new(edit));
+        if self
+            .events
+            .iter()
+            .enumerate()
+            .any(|(other, event)| other != index && event.source == source_id)
+        {
+            if self.sources.len() >= MAX_AUDIO_EVENTS {
+                return Err(Invalid("grouped audio source limit reached"));
+            }
+            let mut fork = original.clone();
+            fork.id = self
+                .sources
+                .iter()
+                .map(|root| root.id)
+                .max()
+                .unwrap_or(0)
+                .checked_add(1)
+                .ok_or(Invalid("retained audio source identity exhausted"))?;
+            fork.clip.edit = edit;
+            self.events[index].source = fork.id;
+            self.sources.push(fork);
+        } else {
+            self.sources[source_index].clip.edit = edit;
+        }
+        Ok(())
+    }
+
+    fn set_split_warp(
+        &mut self,
+        event: u64,
+        settings: WarpSettings,
+        root: &AudioClipEdit,
+    ) -> Result<(), Invalid> {
+        let index = self
+            .events
+            .iter()
+            .position(|candidate| candidate.id == event && candidate.active)
+            .ok_or(Invalid("active audio event no longer exists"))?;
+        let base = root
+            .domain
+            .warp
+            .as_ref()
+            .filter(|_| root.domain.warp_enabled)
+            .ok_or(Invalid("enable warp before editing split event markers"))?;
+        let source_id = self.events[index].source;
+        let source_index = self
+            .warp_sources
+            .iter()
+            .position(|source| source.id == source_id);
+        let current = source_index
+            .map(|index| self.warp_sources[index].markers.as_ref())
+            .unwrap_or(&base.markers);
+        if base.mode != settings.mode
+            || current.first() != settings.markers.first()
+            || current.last() != settings.markers.last()
+        {
+            return Err(Invalid(
+                "event marker edits must keep the source bounds and mode",
+            ));
+        }
+        if current == settings.markers.as_slice() {
+            return Ok(());
+        }
+        let source_end = root
+            .domain
+            .source_offset
+            .checked_add(root.domain.source_length)
+            .ok_or(Invalid("audio domain source end overflow"))?;
+        crate::audio_edit::validate_warp_markers(
+            &settings.markers,
+            root.domain.source_offset,
+            source_end,
+        )?;
+        if let Some(source_index) = source_index
+            && !self
+                .events
+                .iter()
+                .enumerate()
+                .any(|(other, event)| other != index && event.source == source_id)
+        {
+            self.warp_sources[source_index].markers = settings.markers.into();
+        } else {
+            if self.warp_sources.len() >= MAX_AUDIO_EVENTS {
+                return Err(Invalid("event warp source limit reached"));
+            }
+            let id = self
+                .warp_sources
+                .iter()
+                .map(|source| source.id)
+                .max()
+                .unwrap_or(0)
+                .checked_add(1)
+                .ok_or(Invalid("event warp source identity exhausted"))?;
+            self.warp_sources.push(AudioEventWarpSource {
+                id,
+                markers: settings.markers.into(),
+            });
+            self.events[index].source = id;
+        }
+        Ok(())
+    }
+
+    pub(super) fn edited_inner(
+        &self,
+        operation: AudioEventEdit,
+        length: u64,
+    ) -> Result<Self, Invalid> {
+        self.validate_geometry(length)?;
+        let mut next = self.clone();
+        match operation {
+            AudioEventEdit::Place { .. } | AudioEventEdit::PlaceRange { .. } => {
+                return Err(Invalid(
+                    "free audio event placement edits the clip's whole timeline",
+                ));
+            }
+            AudioEventEdit::SetRetainedPathActive {
+                sources,
+                events,
+                active,
+            } => {
+                if sources.is_empty()
+                    || sources.len() > crate::retained_audio::MAX_RETAINED_AUDIO_DEPTH
+                {
+                    return Err(Invalid("invalid retained audio source path"));
+                }
+                let root = next
+                    .sources
+                    .iter_mut()
+                    .find(|root| root.id == sources[0])
+                    .ok_or(Invalid("retained audio source no longer exists"))?;
+                let mut edit = root.clip.audio_event_root();
+                let original = root.clip.editable_audio_events()?;
+                let operation = if sources.len() == 1 {
+                    AudioEventEdit::SetActive { events, active }
+                } else {
+                    AudioEventEdit::SetRetainedPathActive {
+                        sources: sources[1..].to_vec(),
+                        events,
+                        active,
+                    }
+                };
+                let changed = original.edited(operation, edit.domain.clock.length())?;
+                if changed != original {
+                    Arc::make_mut(&mut edit.domain).events = Some(Arc::new(changed));
+                    root.clip.edit = Some(Arc::new(edit));
+                }
+            }
+            AudioEventEdit::SetRetainedActive {
+                source,
+                events,
+                active,
+            } => {
+                next.edit_retained(source, AudioEventEdit::SetActive { events, active })?;
+            }
+            AudioEventEdit::SetRetainedGain {
+                sources,
+                event,
+                gain,
+            } => {
+                if sources.len() > crate::MAX_RETAINED_AUDIO_DEPTH {
+                    return Err(Invalid("invalid retained audio source path"));
+                }
+                let Some((&source, rest)) = sources.split_first() else {
+                    return Err(Invalid("invalid retained audio source path"));
+                };
+                let operation = if rest.is_empty() {
+                    AudioEventEdit::SetGain { event, gain }
+                } else {
+                    AudioEventEdit::SetRetainedGain {
+                        sources: rest.to_vec(),
+                        event,
+                        gain,
+                    }
+                };
+                next.edit_retained(source, operation)?;
+            }
+            AudioEventEdit::SetRetainedWarp { event, settings } => {
+                next.set_retained_warp(event, settings)?;
+            }
+            AudioEventEdit::SetGain { event, gain } => {
+                next.events
+                    .iter_mut()
+                    .find(|candidate| candidate.id == event)
+                    .ok_or(Invalid("audio event no longer exists"))?
+                    .gain = gain;
+            }
+            AudioEventEdit::SetActive { mut events, active } => {
+                if events.is_empty() || events.len() > MAX_AUDIO_EVENTS {
+                    return Err(Invalid("invalid audio event activation batch"));
+                }
+                events.sort_unstable();
+                if events.windows(2).any(|pair| pair[0] == pair[1]) {
+                    return Err(Invalid("duplicate audio event identity"));
+                }
+                let mut matched = 0;
+                for event in &mut next.events {
+                    if events.binary_search(&event.id).is_ok() {
+                        event.active = active;
+                        matched += 1;
+                    }
+                }
+                if matched != events.len() {
+                    return Err(Invalid("audio event no longer exists"));
+                }
+            }
+            AudioEventEdit::SetFade { event, fade } => {
+                let index = next
+                    .events
+                    .iter()
+                    .position(|e| e.id == event)
+                    .ok_or(Invalid("audio event no longer exists"))?;
+                let target = next
+                    .events
+                    .get(index)
+                    .ok_or(Invalid("audio event no longer exists"))?;
+                let source_length = next
+                    .source_length(target.source, length)
+                    .ok_or(Invalid("audio event source is missing"))?;
+                if let Some(fade) = fade {
+                    fade.validate(source_length, target.source_start, target.length())?;
+                }
+                next.events
+                    .get_mut(index)
+                    .ok_or(Invalid("audio event no longer exists"))?
+                    .fade = fade.filter(|fade| !fade.shape().is_neutral());
+            }
+            AudioEventEdit::Split { at } => {
+                if let Some(index) = next.events.iter().position(|e| e.start < at && at < e.end) {
+                    let event = next.events[index];
+                    let right = AudioEvent {
+                        id: next.id()?,
+                        start: at,
+                        source_start: event.source_start + (at - event.start),
+                        ..event
+                    };
+                    next.events[index].end = at;
+                    next.events.insert(index + 1, right);
+                }
+            }
+            AudioEventEdit::SplitRange { start, end } => {
+                if start >= end || end > length {
+                    return Err(Invalid("invalid audio event split range"));
+                }
+                next = next.edited_inner(AudioEventEdit::Split { at: start }, length)?;
+                next = next.edited_inner(AudioEventEdit::Split { at: end }, length)?;
+            }
+            AudioEventEdit::Insert {
+                at,
+                length: span,
+                events,
+            } => {
+                if at > length || span == 0 {
+                    return Err(Invalid("invalid audio event insert range"));
+                }
+                next = next.edited_inner(AudioEventEdit::Split { at }, length)?;
+                for event in &mut next.events {
+                    if event.start >= at {
+                        event.end = event
+                            .end
+                            .checked_add(span)
+                            .filter(|end| *end <= length)
+                            .ok_or(Invalid(
+                                "audio event insert needs free time inside the clip",
+                            ))?;
+                        event.start = event
+                            .start
+                            .checked_add(span)
+                            .ok_or(Invalid("audio event insert position overflow"))?;
+                    }
+                }
+                next = next.edited_inner(
+                    AudioEventEdit::Paste {
+                        at,
+                        length: span,
+                        events,
+                    },
+                    length,
+                )?;
+            }
+            AudioEventEdit::Duplicate { event, start } => {
+                let source = next
+                    .events
+                    .iter()
+                    .find(|item| item.id == event)
+                    .copied()
+                    .ok_or(Invalid("audio event no longer exists"))?;
+                let start = u64::try_from(start)
+                    .map_err(|_| Invalid("audio event duplicate precedes its container"))?;
+                let end = start
+                    .checked_add(source.length())
+                    .filter(|end| *end <= length)
+                    .ok_or(Invalid("audio event duplicate exceeds its container"))?;
+                if start < source.end && source.start < end {
+                    return Err(Invalid("audio event duplicate overlaps its source"));
+                }
+                next.carve(start, end)?;
+                let id = next.id()?;
+                next.events.push(AudioEvent {
+                    id,
+                    start,
+                    end,
+                    ..source
+                });
+            }
+            AudioEventEdit::Move { event, start } => {
+                let index = next
+                    .events
+                    .iter()
+                    .position(|e| e.id == event)
+                    .ok_or(Invalid("audio event no longer exists"))?;
+                let mut moved = next.events.remove(index);
+                let end = start
+                    .checked_add(moved.length())
+                    .filter(|end| *end <= length)
+                    .ok_or(Invalid("audio event move exceeds its container"))?;
+                if start == moved.start {
+                    return Ok(self.clone());
+                }
+                next.carve(start, end)?;
+                moved.start = start;
+                moved.end = end;
+                next.events.push(moved);
+            }
+            AudioEventEdit::Trim { event, start, end } => {
+                let index = next
+                    .events
+                    .iter()
+                    .position(|e| e.id == event)
+                    .ok_or(Invalid("audio event no longer exists"))?;
+                let original = next.events[index];
+                if start >= end || end > length {
+                    return Err(Invalid("invalid audio event trim"));
+                }
+                let source_start = if start < original.start {
+                    original.source_start.checked_sub(original.start - start)
+                } else {
+                    original.source_start.checked_add(start - original.start)
+                }
+                .ok_or(Invalid("audio event trim exceeds original source"))?;
+                next.events.remove(index);
+                next.carve(start, end)?;
+                next.events.push(AudioEvent {
+                    start,
+                    end,
+                    source_start,
+                    fade: original
+                        .fade
+                        .map(|fade| fade.reanchor(source_start, end - start))
+                        .transpose()?,
+                    ..original
+                });
+            }
+            AudioEventEdit::MoveRange {
+                start,
+                end,
+                destination,
+            } => {
+                if start >= end || end > length {
+                    return Err(Invalid("invalid audio event time range"));
+                }
+                let span = end - start;
+                if destination == start {
+                    return Ok(self.clone());
+                }
+                destination
+                    .checked_add(span)
+                    .filter(|end| *end <= length)
+                    .ok_or(Invalid("audio event range move exceeds its container"))?;
+                let copied = next.copy_range(start, end);
+                next = next.edited_inner(AudioEventEdit::Delete { start, end }, length)?;
+                next = next.edited_inner(
+                    AudioEventEdit::Paste {
+                        at: destination,
+                        length: span,
+                        events: copied,
+                    },
+                    length,
+                )?;
+            }
+            AudioEventEdit::Delete { start, end } => {
+                if start >= end || end > length {
+                    return Err(Invalid("invalid audio event time range"));
+                }
+                next.carve(start, end)?;
+            }
+            AudioEventEdit::Paste {
+                at,
+                length: span,
+                events,
+            } => {
+                let end = at
+                    .checked_add(span)
+                    .filter(|end| *end <= length && span > 0)
+                    .ok_or(Invalid("audio event paste exceeds its container"))?;
+                if events.len() > MAX_AUDIO_EVENTS {
+                    return Err(Invalid("audio event clipboard limit reached"));
+                }
+                // Validate untrusted clipboard geometry before carving anything.
+                let mut prior = 0;
+                for event in &events {
+                    if event.start < prior
+                        || event.start >= event.end
+                        || event.end > span
+                        || event
+                            .source_start
+                            .checked_add(event.length())
+                            .is_none_or(|end| {
+                                end > self.source_length(event.source, length).unwrap_or(0)
+                            })
+                    {
+                        return Err(Invalid("invalid audio event clipboard"));
+                    }
+                    prior = event.end;
+                }
+                next.carve(at, end)?;
+                for event in events {
+                    let id = next.id()?;
+                    next.events.push(AudioEvent {
+                        id,
+                        start: at + event.start,
+                        end: at + event.end,
+                        ..event
+                    });
+                }
+            }
+        }
+        next.events.sort_by_key(|e| e.start);
+        next.validate_geometry(length)?;
+        Ok(next)
+    }
+    pub(crate) fn place_range(
+        self,
+        start: u64,
+        end: u64,
+        destination: u64,
+        length: u64,
+    ) -> Result<Self, Invalid> {
+        // Split before removing the selection so complete events and
+        // untouched left fragments keep their original identities.
+        let mut next = self.edited_inner(AudioEventEdit::SplitRange { start, end }, length)?;
+        let first = next.events.partition_point(|event| event.start < start);
+        let last = next.events.partition_point(|event| event.start < end);
+        let moved: Vec<_> = next.events.drain(first..last).collect();
+        next.carve(destination, destination + (end - start))?;
+        next.events
+            .extend(moved.into_iter().map(|event| AudioEvent {
+                start: destination + (event.start - start),
+                end: destination + (event.end - start),
+                ..event
+            }));
+        next.events.sort_by_key(|event| event.start);
+        next.validate(length)?;
+        Ok(next)
+    }
+    pub fn copy_range(&self, start: u64, end: u64) -> Vec<AudioEvent> {
+        self.events
+            .iter()
+            .filter_map(|event| {
+                let a = start.max(event.start);
+                let b = end.min(event.end);
+                (a < b).then(|| AudioEvent {
+                    start: a - start,
+                    end: b - start,
+                    source_start: event.source_start + (a - event.start),
+                    ..*event
+                })
+            })
+            .collect()
+    }
+}
