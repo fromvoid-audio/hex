@@ -99,6 +99,22 @@ impl Shaper for AsymmetricPedal {
             (lc[7] - x[7] * tb) * inv,
         ]
     }
+    #[inline(always)]
+    fn prefers_slice_antiderivative(&self) -> bool {
+        true
+    }
+    #[inline]
+    fn antiderivative_slice(&self, xs: &[f64], out: &mut [f64]) {
+        let n = xs.len().min(out.len());
+        let src = &xs[..n];
+        let dst = &mut out[..n];
+        hex_dsp::fast_ln_cosh_f64_shifted_slice(src, ASYMMETRY_BIAS, dst);
+        let tb = self.tb;
+        let inv = self.inv_sech2;
+        for (d, &x) in dst.iter_mut().zip(src) {
+            *d = (*d - x * tb) * inv;
+        }
+    }
 }
 
 pub const OVERDRIVE_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.overdrive");

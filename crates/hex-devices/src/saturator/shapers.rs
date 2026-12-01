@@ -119,6 +119,14 @@ impl Shaper for MediumCurve {
     fn antiderivative_8(&self, x: &[f64; 8]) -> [f64; 8] {
         hex_dsp::fast_ln_cosh_f64_8(x)
     }
+    #[inline(always)]
+    fn prefers_slice_antiderivative(&self) -> bool {
+        true
+    }
+    #[inline]
+    fn antiderivative_slice(&self, xs: &[f64], out: &mut [f64]) {
+        hex_dsp::fast_ln_cosh_f64_slice(xs, out);
+    }
 }
 
 /// Curve 4 (`hard curve`): linear inside `|x| <= 0.75`, tight hyperbolic knee
@@ -244,6 +252,20 @@ impl Shaper for BassShaper {
             (lc[6] - BASS_SHAPER_F0 - x[6] * BASS_SHAPER_TB) * BASS_SHAPER_INV_SECH2,
             (lc[7] - BASS_SHAPER_F0 - x[7] * BASS_SHAPER_TB) * BASS_SHAPER_INV_SECH2,
         ]
+    }
+    #[inline(always)]
+    fn prefers_slice_antiderivative(&self) -> bool {
+        true
+    }
+    #[inline]
+    fn antiderivative_slice(&self, xs: &[f64], out: &mut [f64]) {
+        let n = xs.len().min(out.len());
+        let src = &xs[..n];
+        let dst = &mut out[..n];
+        hex_dsp::fast_ln_cosh_f64_shifted_slice(src, BASS_SHAPER_BIAS, dst);
+        for (d, &x) in dst.iter_mut().zip(src) {
+            *d = (*d - BASS_SHAPER_F0 - x * BASS_SHAPER_TB) * BASS_SHAPER_INV_SECH2;
+        }
     }
 }
 
