@@ -70,6 +70,7 @@ pub(super) fn is_graph_republishing_edit(request: &Request) -> bool {
         | Request::CutClips(_)
         | Request::CutTimeRange(_)
         | Request::PasteTimeRange { .. }
+        | Request::PasteTimeRangeInto(_)
         | Request::InsertTimeRange { .. }
         | Request::InsertProjectSample { .. }
         | Request::BindUnassignedNativeSource { .. }

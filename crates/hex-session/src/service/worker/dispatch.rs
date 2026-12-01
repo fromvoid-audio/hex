@@ -480,6 +480,7 @@ impl WorkerLoop {
                 | Request::MoveExistingClips { .. }
                 | Request::PaintMidiClip(..)
                 | Request::PasteTimeRange { .. }
+                | Request::PasteTimeRangeInto(_)
                 | Request::ReorderTracks { .. }
                 | Request::ReparentTracks { .. }
                 | Request::TrackClipboard { .. }) => clip_ops::handle(&mut ctx, req),

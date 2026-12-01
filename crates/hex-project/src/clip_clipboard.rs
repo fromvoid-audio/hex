@@ -231,6 +231,410 @@ pub(crate) fn paste(
     })
 }
 
+/// Fill `target` with `clipboard`, aligning multi-track copies to their
+/// original source tracks (single-track copies may paste onto any single target
+/// track), extending continuous looped-only single-clip rows directly, and
+/// tiling non-looping or multi-clip/gapped patterns until `target` is filled.
+pub(crate) fn paste_into(
+    project: &mut Project,
+    clipboard: &ClipClipboard,
+    target: &crate::TimeRange,
+) -> Result<Created, Invalid> {
+    if clipboard.sample_rate != project.sample_rate() {
+        return Err(Invalid("clip clipboard belongs to another sample rate"));
+    }
+    for (id, expected) in &clipboard.assets {
+        if project.asset(*id) != Some(expected) {
+            return Err(Invalid("copied media no longer matches the project"));
+        }
+    }
+    target.validate(project)?;
+
+    let matched = crate::time_range::match_target_tracks(&clipboard.tracks, target.tracks());
+    if matched.is_empty() {
+        return Ok(Created::None);
+    }
+
+    let mut matched_clips: Vec<(TrackId, &Captured)> = Vec::new();
+    for captured in &clipboard.clips {
+        if let Some((_, dst)) = matched
+            .iter()
+            .find(|(row, _)| clipboard.tracks.get(*row) == Some(&captured.track))
+        {
+            matched_clips
+                .try_reserve(1)
+                .map_err(|_| Invalid("could not reserve clip fill clipboard"))?;
+            matched_clips.push((*dst, captured));
+        }
+    }
+    if matched_clips.is_empty() {
+        return Ok(Created::None);
+    }
+
+    let matched_dst: Vec<TrackId> = matched.iter().map(|&(_, dst)| dst).collect();
+    project.refuse_automation_transform(&matched_dst)?;
+
+    let mut cuts = Vec::new();
+    cuts.try_reserve_exact(matched.len())
+        .map_err(|_| Invalid("could not reserve clip fill cuts"))?;
+    cuts.extend(
+        matched
+            .iter()
+            .map(|&(_, dst)| (dst, target.start(), target.end())),
+    );
+
+    let incoming = if can_extend_clips_as_looped(project, target, &matched_clips)? {
+        build_looped_clip_fill(project, target, &matched_clips)?
+    } else {
+        build_tiled_clip_fill(project, target, &matched_clips)?
+    };
+
+    let created = crate::clip_group::place_batch(project, incoming, &cuts)?;
+    Project::from_snapshot(project.snapshot())?;
+    Ok(match created {
+        Created::Clips { first, last } if first == last => Created::Clip(first),
+        other => other,
+    })
+}
+
+fn is_captured_looping(captured: &Captured) -> bool {
+    match &captured.content {
+        Content::Audio(clip) => clip.looping(),
+        Content::Midi(clip) => clip.looping(),
+    }
+}
+
+fn can_extend_clips_as_looped(
+    project: &Project,
+    target: &crate::TimeRange,
+    matched_clips: &[(TrackId, &Captured)],
+) -> Result<bool, Invalid> {
+    if matched_clips.is_empty() {
+        return Ok(false);
+    }
+    let mut seen_tracks = BTreeSet::new();
+    for &(dst, captured) in matched_clips {
+        if !is_captured_looping(captured) || !seen_tracks.insert(dst) {
+            return Ok(false);
+        }
+    }
+    if matched_clips.len() == 1 {
+        return Ok(true);
+    }
+    if matched_clips
+        .iter()
+        .all(|(_, c)| matches!(c.content, Content::Midi(_)))
+    {
+        let first = matched_clips[0].1.offset;
+        return Ok(matched_clips.iter().all(|(_, c)| c.offset == first));
+    }
+    let anchor_beat = project.tempo_map().frame_to_beat(target.start())?;
+    let mut first_start = None;
+    for &(_, captured) in matched_clips {
+        let start = match &captured.content {
+            Content::Audio(_) => target
+                .start()
+                .checked_add(captured.offset)
+                .ok_or(Invalid("paste clip start overflow"))?,
+            Content::Midi(_) => {
+                let beat = anchor_beat
+                    .raw()
+                    .checked_add(captured.offset)
+                    .ok_or(Invalid("paste clip start overflow"))?;
+                project
+                    .tempo_map()
+                    .beat_to_frame(BeatTime::from_raw(beat))?
+            }
+        };
+        match first_start {
+            None => first_start = Some(start),
+            Some(expected) if expected != start => return Ok(false),
+            Some(_) => {}
+        }
+    }
+    Ok(true)
+}
+
+fn build_looped_clip_fill(
+    project: &Project,
+    target: &crate::TimeRange,
+    matched_clips: &[(TrackId, &Captured)],
+) -> Result<Vec<crate::ClipGroupPreview>, Invalid> {
+    let mut incoming = Vec::new();
+    incoming
+        .try_reserve_exact(matched_clips.len())
+        .map_err(|_| Invalid("could not reserve looped clip fill"))?;
+    let target_start_beat = project.tempo_map().frame_to_beat(target.start())?;
+    let target_end_beat = project.tempo_map().frame_to_beat(target.end())?;
+
+    for &(dst, captured) in matched_clips {
+        match &captured.content {
+            Content::Audio(original) => {
+                let mut clip = original.clone();
+                clip.id = ClipId(0);
+                clip.start = target.start();
+                crate::audio_edit::move_clip(&mut clip, target.start(), project.tempo_map())?;
+                let resized =
+                    crate::time_range::resize_looping_audio_clip(&clip, target.end(), project)?;
+                incoming.push(crate::ClipGroupPreview {
+                    track: dst,
+                    content: crate::ClipGroupContent::Audio(resized),
+                });
+            }
+            Content::Midi(original) => {
+                if target_end_beat <= target_start_beat {
+                    return Err(Invalid("pasted midi interval collapsed"));
+                }
+                let mut clip = original.clone();
+                clip.id = ClipId(0);
+                clip.start = target_start_beat;
+                let resized = crate::time_range::resize_looping_midi_clip(&clip, target_end_beat)?;
+                incoming.push(crate::ClipGroupPreview {
+                    track: dst,
+                    content: crate::ClipGroupContent::Midi(resized),
+                });
+            }
+        }
+    }
+    Ok(incoming)
+}
+
+fn build_tiled_clip_fill(
+    project: &Project,
+    target: &crate::TimeRange,
+    matched_clips: &[(TrackId, &Captured)],
+) -> Result<Vec<crate::ClipGroupPreview>, Invalid> {
+    if matched_clips
+        .iter()
+        .all(|(_, c)| matches!(c.content, Content::Midi(_)))
+    {
+        return build_tiled_midi_clip_fill(project, target, matched_clips);
+    }
+
+    let anchor_beat = project.tempo_map().frame_to_beat(target.start())?;
+    let mut base_entries = Vec::new();
+    base_entries
+        .try_reserve_exact(matched_clips.len())
+        .map_err(|_| Invalid("could not reserve clip fill entries"))?;
+    let mut min_base_start = u64::MAX;
+    let mut max_base_end = 0_u64;
+
+    for &(dst, captured) in matched_clips {
+        match &captured.content {
+            Content::Audio(clip) => {
+                let start = target
+                    .start()
+                    .checked_add(captured.offset)
+                    .ok_or(Invalid("paste clip start overflow"))?;
+                let mut projected = clip.clone();
+                crate::audio_edit::move_clip(&mut projected, start, project.tempo_map())?;
+                let end = start
+                    .checked_add(projected.duration())
+                    .ok_or(Invalid("paste clip end overflow"))?;
+                min_base_start = min_base_start.min(start);
+                max_base_end = max_base_end.max(end);
+                base_entries.push((dst, captured, start, BeatTime::ZERO));
+            }
+            Content::Midi(clip) => {
+                let beat_raw = anchor_beat
+                    .raw()
+                    .checked_add(captured.offset)
+                    .ok_or(Invalid("paste clip start overflow"))?;
+                let end_raw = beat_raw
+                    .checked_add(clip.length().raw())
+                    .ok_or(Invalid("paste midi end overflow"))?;
+                let beat = BeatTime::from_raw(beat_raw);
+                let start = project.tempo_map().beat_to_frame(beat)?;
+                let end = project
+                    .tempo_map()
+                    .beat_to_frame(BeatTime::from_raw(end_raw))?;
+                min_base_start = min_base_start.min(start);
+                max_base_end = max_base_end.max(end);
+                base_entries.push((dst, captured, start, beat));
+            }
+        }
+    }
+
+    let period_frames = max_base_end
+        .checked_sub(min_base_start)
+        .filter(|n| *n > 0)
+        .ok_or(Invalid("pasted clip span collapsed"))?;
+    let min_base_beat = project.tempo_map().frame_to_beat(min_base_start)?;
+    let mut incoming = Vec::new();
+    let mut tile_start = target.start();
+
+    while tile_start < target.end() {
+        let next_tile_start = tile_start.saturating_add(period_frames).min(target.end());
+        let tile_beat = project.tempo_map().frame_to_beat(tile_start)?;
+        let next_tile_beat = project.tempo_map().frame_to_beat(next_tile_start)?;
+
+        for &(dst, captured, base_start, base_beat) in &base_entries {
+            match &captured.content {
+                Content::Audio(original) => {
+                    let rel_frame = base_start - min_base_start;
+                    let clip_start = tile_start
+                        .checked_add(rel_frame)
+                        .ok_or(Invalid("paste clip start overflow"))?;
+                    if clip_start >= next_tile_start {
+                        continue;
+                    }
+                    if incoming.len() >= MAX_CLIPS {
+                        return Err(Invalid("clip limit reached"));
+                    }
+                    let mut clip = original.clone();
+                    clip.id = ClipId(0);
+                    clip.start = clip_start;
+                    crate::audio_edit::move_clip(&mut clip, clip_start, project.tempo_map())?;
+                    let clip_end = clip
+                        .start
+                        .checked_add(clip.duration)
+                        .ok_or(Invalid("paste clip end overflow"))?;
+                    if clip_end > next_tile_start {
+                        clip = crate::edit::split_clip_at_tempo(
+                            &clip,
+                            next_tile_start,
+                            ClipId(0),
+                            project.tempo_map(),
+                        )?
+                        .0;
+                    }
+                    incoming
+                        .try_reserve(1)
+                        .map_err(|_| Invalid("could not reserve tiled clip paste"))?;
+                    incoming.push(crate::ClipGroupPreview {
+                        track: dst,
+                        content: crate::ClipGroupContent::Audio(clip),
+                    });
+                }
+                Content::Midi(original) => {
+                    let rel_beat = base_beat.raw().saturating_sub(min_base_beat.raw());
+                    let clip_start_raw = tile_beat
+                        .raw()
+                        .checked_add(rel_beat)
+                        .ok_or(Invalid("paste clip start overflow"))?;
+                    if clip_start_raw >= next_tile_beat.raw() {
+                        continue;
+                    }
+                    if incoming.len() >= MAX_CLIPS {
+                        return Err(Invalid("clip limit reached"));
+                    }
+                    let mut clip = original.clone();
+                    clip.id = ClipId(0);
+                    clip.start = BeatTime::from_raw(clip_start_raw);
+                    let clip_end_raw = clip_start_raw
+                        .checked_add(clip.length.raw())
+                        .ok_or(Invalid("paste midi end overflow"))?;
+                    if clip_end_raw > next_tile_beat.raw() {
+                        crate::time_range::trim_midi_clip_edge(
+                            &mut clip,
+                            crate::TrimEdge::Right,
+                            next_tile_beat,
+                        )?;
+                    }
+                    incoming
+                        .try_reserve(1)
+                        .map_err(|_| Invalid("could not reserve tiled clip paste"))?;
+                    incoming.push(crate::ClipGroupPreview {
+                        track: dst,
+                        content: crate::ClipGroupContent::Midi(clip),
+                    });
+                }
+            }
+        }
+
+        let Some(next) = tile_start.checked_add(period_frames) else {
+            break;
+        };
+        tile_start = next;
+    }
+
+    Ok(incoming)
+}
+
+fn build_tiled_midi_clip_fill(
+    project: &Project,
+    target: &crate::TimeRange,
+    matched_clips: &[(TrackId, &Captured)],
+) -> Result<Vec<crate::ClipGroupPreview>, Invalid> {
+    let min_offset = matched_clips
+        .iter()
+        .map(|(_, c)| c.offset)
+        .min()
+        .unwrap_or(0);
+    let mut period_beats = 0_u64;
+    for &(_, captured) in matched_clips {
+        if let Content::Midi(clip) = &captured.content {
+            let rel = captured.offset - min_offset;
+            let end = rel
+                .checked_add(clip.length().raw())
+                .ok_or(Invalid("paste midi end overflow"))?;
+            period_beats = period_beats.max(end);
+        }
+    }
+    if period_beats == 0 {
+        return Err(Invalid("pasted clip span collapsed"));
+    }
+
+    let target_start_beat = project.tempo_map().frame_to_beat(target.start())?;
+    let target_end_beat = project.tempo_map().frame_to_beat(target.end())?;
+    if target_end_beat <= target_start_beat {
+        return Err(Invalid("pasted midi interval collapsed"));
+    }
+
+    let mut incoming = Vec::new();
+    let mut tile_offset = 0_u64;
+    while let Some(tile_start_raw) = target_start_beat.raw().checked_add(tile_offset)
+        && tile_start_raw < target_end_beat.raw()
+    {
+        let next_tile_beat = BeatTime::from_raw(
+            tile_start_raw
+                .saturating_add(period_beats)
+                .min(target_end_beat.raw()),
+        );
+        for &(dst, captured) in matched_clips {
+            let Content::Midi(original) = &captured.content else {
+                continue;
+            };
+            let rel = captured.offset - min_offset;
+            let clip_start_raw = tile_start_raw
+                .checked_add(rel)
+                .ok_or(Invalid("paste clip start overflow"))?;
+            if clip_start_raw >= next_tile_beat.raw() {
+                continue;
+            }
+            if incoming.len() >= MAX_CLIPS {
+                return Err(Invalid("clip limit reached"));
+            }
+            let mut clip = original.clone();
+            clip.id = ClipId(0);
+            clip.start = BeatTime::from_raw(clip_start_raw);
+            let clip_end_raw = clip_start_raw
+                .checked_add(clip.length.raw())
+                .ok_or(Invalid("paste midi end overflow"))?;
+            if clip_end_raw > next_tile_beat.raw() {
+                crate::time_range::trim_midi_clip_edge(
+                    &mut clip,
+                    crate::TrimEdge::Right,
+                    next_tile_beat,
+                )?;
+            }
+            incoming
+                .try_reserve(1)
+                .map_err(|_| Invalid("could not reserve tiled clip paste"))?;
+            incoming.push(crate::ClipGroupPreview {
+                track: dst,
+                content: crate::ClipGroupContent::Midi(clip),
+            });
+        }
+        let Some(next) = tile_offset.checked_add(period_beats) else {
+            break;
+        };
+        tile_offset = next;
+    }
+
+    Ok(incoming)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

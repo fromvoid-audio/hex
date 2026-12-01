@@ -100,6 +100,7 @@ impl EditorView {
             } | Request::CutClips(_)
                 | Request::CutTimeRange(_)
                 | Request::PasteTimeRange { .. }
+                | Request::PasteTimeRangeInto(_)
                 | Request::InsertTimeRange { .. }
         )
     }
@@ -342,6 +343,12 @@ impl EditorView {
             }
             Request::PasteTimeRange { track, frame } => {
                 self.test_probes.last_time_request = Some(("paste", Some((*track, *frame))))
+            }
+            Request::PasteTimeRangeInto(range) => {
+                if let Some(&track) = range.tracks().first() {
+                    self.test_probes.last_time_request =
+                        Some(("paste", Some((track, range.start()))))
+                }
             }
             Request::InsertTimeRange { track, frame } => {
                 self.test_probes.last_time_request = Some(("insert", Some((*track, *frame))))

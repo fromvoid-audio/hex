@@ -125,6 +125,23 @@ impl FrameVolume {
         start_frame: u64,
         end_frame: u64,
     ) -> Result<MidiClipVolume, Invalid> {
+        self.paste_inner(tempo, start_frame, end_frame, false)
+    }
+    pub(super) fn paste_prefix(
+        &self,
+        tempo: &TempoMap,
+        start_frame: u64,
+        end_frame: u64,
+    ) -> Result<MidiClipVolume, Invalid> {
+        self.paste_inner(tempo, start_frame, end_frame, true)
+    }
+    fn paste_inner(
+        &self,
+        tempo: &TempoMap,
+        start_frame: u64,
+        end_frame: u64,
+        crop_to_duration: bool,
+    ) -> Result<MidiClipVolume, Invalid> {
         if self.points.is_empty() {
             return Ok(MidiClipVolume::default().with_clip_gain(self.clip_gain));
         }
@@ -140,11 +157,19 @@ impl FrameVolume {
             .filter(|n| *n > 0)
             .ok_or(Invalid("volume beat range collapsed"))?;
         let mut frames = BTreeSet::new();
+        let mut cropped = false;
         for point in &self.points {
             if point.frame > duration {
+                if crop_to_duration {
+                    cropped = true;
+                    continue;
+                }
                 return Err(Invalid("volume point exceeds pasted range"));
             }
             boundary(&mut frames, point.frame)?;
+        }
+        if cropped {
+            boundary(&mut frames, duration)?;
         }
         for point in tempo.points() {
             let frame = tempo.beat_to_frame(point.beat())?;

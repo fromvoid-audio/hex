@@ -550,7 +550,9 @@ impl Command {
             | Self::DeleteTimeRange { .. }
             | Self::PasteTimeRange { .. }
             | Self::PasteClips { .. }
+            | Self::PasteClipsInto { .. }
             | Self::PasteTimeRangeOnSourceTracks { .. }
+            | Self::PasteTimeRangeInto { .. }
             | Self::InsertTimeRange { .. }
             | Self::InsertTimeRangeOnSourceTracks { .. }
             | Self::MoveTimeRange { .. }

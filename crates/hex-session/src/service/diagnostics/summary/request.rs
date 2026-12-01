@@ -681,6 +681,9 @@ pub(in super::super) fn request(value: &Request) -> Description {
         Request::PasteTimeRange { track, frame } => {
             describe!("paste_time_range"; ["track" => track.value(), "frame" => frame]; omitted="")
         }
+        Request::PasteTimeRangeInto(range) => {
+            describe!("paste_time_range_into"; ["track_count" => range.tracks().len(), "start" => range.start(), "end" => range.end()]; omitted="")
+        }
         Request::InsertTimeRange { track, frame } => {
             describe!("insert_time_range"; ["track" => track.value(), "frame" => frame]; omitted="")
         }

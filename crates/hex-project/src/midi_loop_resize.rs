@@ -36,7 +36,7 @@ pub enum MidiViewResizeOperation {
 /// current canonical clip; this value grants no mutation or validation authority.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MidiClipLoopResize {
-    content_view: Option<crate::ContentWindow>,
+    pub(crate) content_view: Option<crate::ContentWindow>,
     start: BeatTime,
     length: BeatTime,
     source_length: BeatTime,

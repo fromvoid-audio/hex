@@ -220,3 +220,77 @@ fn cut_clips_captures_and_removes_atomically_supports_paste_undo_and_refuses_inv
             .is_empty()
     );
 }
+
+#[test]
+fn paste_time_range_into_fills_selection_reports_births_and_noops_when_unaligned() {
+    let service = Service::new(48_000, 32, 0).unwrap();
+    next_event(&service);
+    let mut tracks = Vec::new();
+    for name in ["a", "b", "c"] {
+        let added = run(
+            &service,
+            Request::Edit(Command::AddTrack { name: name.into() }),
+        );
+        let Some(Created::Track(track)) = added.created else {
+            panic!("track")
+        };
+        tracks.push(track);
+    }
+    let (t1, t2, t3) = (tracks[0], tracks[1], tracks[2]);
+    let c1 = match run(
+        &service,
+        Request::Edit(Command::PlaceMidiClip {
+            track: t1,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        }),
+    )
+    .created
+    {
+        Some(Created::Clip(id)) => id,
+        _ => panic!("c1"),
+    };
+    let c2 = match run(
+        &service,
+        Request::Edit(Command::PlaceMidiClip {
+            track: t2,
+            start: BeatTime::ZERO,
+            length: BeatTime::ONE,
+        }),
+    )
+    .created
+    {
+        Some(Created::Clip(id)) => id,
+        _ => panic!("c2"),
+    };
+
+    // Single-track copy fills another single track and reports created clip births.
+    run(&service, Request::CopyClips(vec![c1]));
+    let filled = run(
+        &service,
+        Request::PasteTimeRangeInto(
+            hex_project::TimeRange::new(vec![t3], 48_000, 120_000).unwrap(),
+        ),
+    );
+    assert_eq!(filled.status.as_deref(), Some("clips pasted"));
+    assert!(matches!(filled.created, Some(Created::Clips { .. })));
+    assert_eq!(
+        filled.state.project.track(t3).unwrap().midi_clips().len(),
+        3
+    );
+
+    // Multi-track copy pasted into unaligned [t3] is a clean no-op with no revision bump.
+    run(&service, Request::CopyClips(vec![c1, c2]));
+    let before_rev = filled.state.revision;
+    let noop = run(
+        &service,
+        Request::PasteTimeRangeInto(
+            hex_project::TimeRange::new(vec![t3], 144_000, 192_000).unwrap(),
+        ),
+    );
+    assert_eq!(noop.state.revision, before_rev);
+    assert!(noop.created.is_none());
+    assert!(noop.error.is_none());
+    assert!(noop.status.is_none());
+    assert_eq!(noop.state.project.track(t3).unwrap().midi_clips().len(), 3);
+}

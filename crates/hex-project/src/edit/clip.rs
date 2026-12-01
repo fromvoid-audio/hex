@@ -808,6 +808,9 @@ impl Project {
                 track,
                 frame,
             } => crate::time_range::paste_on_source_tracks(self, &clipboard, track, frame),
+            Command::PasteTimeRangeInto { clipboard, target } => {
+                crate::time_range::paste_into(self, &clipboard, &target)
+            }
             Command::InsertTimeRange {
                 clipboard,
                 track,
@@ -1301,6 +1304,9 @@ impl Project {
                 frame,
                 insert,
             } => crate::clip_clipboard::paste(self, &clipboard, track, frame, insert),
+            Command::PasteClipsInto { clipboard, target } => {
+                crate::clip_clipboard::paste_into(self, &clipboard, &target)
+            }
             Command::CopyClipTo { clip, track, start } => {
                 crate::clip_copy::audio_to(self, clip, track, start)
             }

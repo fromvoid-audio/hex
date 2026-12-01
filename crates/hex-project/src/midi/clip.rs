@@ -215,7 +215,7 @@ pub struct MidiClip {
 /// Metadata-only edge candidate. A silent source prefix is materialized only on commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MidiClipTrim {
-    pub(super) content_view: Option<crate::ContentWindow>,
+    pub(crate) content_view: Option<crate::ContentWindow>,
     pub(super) playback_offset: BeatTime,
     pub(super) start: BeatTime,
     pub(super) length: BeatTime,
