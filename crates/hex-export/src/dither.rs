@@ -62,6 +62,7 @@ impl Pcm16Quantiser {
 
     /// Quantise one finite sample at an absolute timeline frame and channel,
     /// reporting whether the input exceeded full scale.
+    #[cfg(test)]
     #[inline]
     pub(crate) fn quantise(self, sample: f32, frame: u64, channel: usize) -> (i16, bool) {
         let over = sample.abs() > 1.0;
@@ -69,11 +70,39 @@ impl Pcm16Quantiser {
             return (0, over);
         }
         let position = frame.wrapping_mul(2).wrapping_add(channel as u64);
-        let bits = mix(self.seed ^ mix(position));
-        let first = ((bits >> 40) as u32) as f32 * UNIT_SCALE;
-        let second = (((bits >> 16) & 0xff_ffff) as u32) as f32 * UNIT_SCALE;
-        let scaled = sample.clamp(-1.0, 1.0) * FULL_SCALE + (first - second);
+        let dither = self.tpdf_offset(position);
+        let scaled = sample.clamp(-1.0, 1.0) * FULL_SCALE + dither;
         (scaled.round().clamp(-FULL_SCALE, FULL_SCALE) as i16, over)
+    }
+
+    /// Exact TPDF dither offset in `(-1, +1)` LSB for a packed channel position
+    /// `frame * 2 + channel`.
+    ///
+    /// Both 24-bit draws `first` and `second` lie in `[0, 2^24 - 1]`, so their
+    /// signed integer difference fits in 24 significand bits and multiplies by
+    /// `2^-24` bit-identically to `(first as f32 * 2^-24) - (second as f32 * 2^-24)`.
+    #[inline(always)]
+    pub(crate) fn tpdf_offset(self, position: u64) -> f32 {
+        let bits = mix(self.seed ^ mix(position));
+        let first = (bits >> 40) as i32;
+        let second = ((bits >> 16) & 0xff_ffff) as i32;
+        (first - second) as f32 * UNIT_SCALE
+    }
+
+    /// Branchless, bit-exact quantisation of a known-finite sample using a
+    /// precomputed TPDF dither offset; exact `±0.0` remains `0`.
+    ///
+    /// Uses `.min().max()` on known-finite values so LLVM emits branchless
+    /// NEON `fminnm`/`fmaxnm` instead of `clamp`'s NaN-preserving `fcmp`/`fcsel`.
+    #[allow(clippy::manual_clamp)]
+    #[inline(always)]
+    pub(crate) fn quantise_finite_with_offset(sample: f32, dither: f32) -> (i16, bool) {
+        let over = sample.abs() > 1.0;
+        let clamped = sample.min(1.0).max(-1.0);
+        let scaled = clamped * FULL_SCALE + dither;
+        let rounded = scaled.round().min(FULL_SCALE).max(-FULL_SCALE);
+        let q = (rounded as i32) as i16;
+        (if sample == 0.0 { 0 } else { q }, over)
     }
 }
 
