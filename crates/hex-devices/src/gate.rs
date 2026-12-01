@@ -1025,10 +1025,122 @@ impl GateRuntime {
 
     pub(super) fn process_frames(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
         let mut meter = GateBlockMeter::new();
-        for frame in frames {
-            self.process_frame_metered(frame, *frame, bypassed, &mut meter);
+        let sc_mix = f64::from(self.settings.sidechain_mix);
+        let simple_key = self.lookahead_frames == 0
+            && self.settings.sidechain_eq_mode == SidechainEqMode::Off
+            && self.sidechain_gain_linear == 1.0
+            && (sc_mix == 1.0 || sc_mix == 0.0);
+        if simple_key {
+            const CHUNK: usize = 256;
+            for chunk in frames.chunks_mut(CHUNK) {
+                if self.try_process_settled_chunk(chunk, bypassed, &mut meter) {
+                    continue;
+                }
+                for frame in chunk {
+                    self.process_frame_metered(frame, *frame, bypassed, &mut meter);
+                }
+            }
+        } else {
+            for frame in frames {
+                self.process_frame_metered(frame, *frame, bypassed, &mut meter);
+            }
         }
         meter.finish(&mut self.meter, bypassed);
+    }
+
+    #[inline(always)]
+    fn try_process_settled_chunk(
+        &mut self,
+        chunk: &mut [StereoFrame],
+        bypassed: bool,
+        meter: &mut GateBlockMeter,
+    ) -> bool {
+        if !self.gain_ramp.is_settled() {
+            return false;
+        }
+        let Some(max_abs) = scan_finite_and_max_abs(chunk.as_flattened()) else {
+            return false;
+        };
+        let gain = self.gain_ramp.value();
+        if self.open {
+            if u64::from(self.hold_elapsed) + chunk.len() as u64 > u64::from(self.hold_frames) {
+                return false;
+            }
+            let threshold = self.threshold;
+            let return_level = self.return_level;
+            let resets_hold = |frame: &StereoFrame| {
+                let peak = f64::from(frame[0]).abs().max(f64::from(frame[1]).abs());
+                peak >= threshold || peak > return_level
+            };
+            if let Some(last_reset) = chunk.iter().rposition(resets_hold) {
+                self.hold_elapsed = (chunk.len() - 1 - last_reset) as u32;
+            } else {
+                self.hold_elapsed += chunk.len() as u32;
+            }
+        } else if f64::from(max_abs) >= self.threshold {
+            return false;
+        }
+        if !bypassed {
+            meter.min_gain = meter.min_gain.min(gain);
+            meter.post_input_peak = meter.post_input_peak.max(max_abs);
+            if gain != 1.0 {
+                apply_constant_gain_f32(chunk.as_flattened_mut(), gain);
+            }
+        }
+        true
+    }
+}
+
+#[inline(always)]
+fn scan_finite_and_max_abs(samples: &[f32]) -> Option<f32> {
+    const EXP_MASK: u32 = 0x7f80_0000;
+    const ABS_MASK: u32 = 0x7fff_ffff;
+    let mut bad = 0u32;
+    let mut max0 = 0u32;
+    let mut max1 = 0u32;
+    let mut max2 = 0u32;
+    let mut max3 = 0u32;
+    let chunks = samples.chunks_exact(8);
+    let remainder = chunks.remainder();
+    for chunk in chunks {
+        let b0 = chunk[0].to_bits();
+        let b1 = chunk[1].to_bits();
+        let b2 = chunk[2].to_bits();
+        let b3 = chunk[3].to_bits();
+        let b4 = chunk[4].to_bits();
+        let b5 = chunk[5].to_bits();
+        let b6 = chunk[6].to_bits();
+        let b7 = chunk[7].to_bits();
+        bad |= u32::from((b0 & EXP_MASK) == EXP_MASK)
+            | u32::from((b1 & EXP_MASK) == EXP_MASK)
+            | u32::from((b2 & EXP_MASK) == EXP_MASK)
+            | u32::from((b3 & EXP_MASK) == EXP_MASK)
+            | u32::from((b4 & EXP_MASK) == EXP_MASK)
+            | u32::from((b5 & EXP_MASK) == EXP_MASK)
+            | u32::from((b6 & EXP_MASK) == EXP_MASK)
+            | u32::from((b7 & EXP_MASK) == EXP_MASK);
+        max0 = max0.max((b0 & ABS_MASK).max(b4 & ABS_MASK));
+        max1 = max1.max((b1 & ABS_MASK).max(b5 & ABS_MASK));
+        max2 = max2.max((b2 & ABS_MASK).max(b6 & ABS_MASK));
+        max3 = max3.max((b3 & ABS_MASK).max(b7 & ABS_MASK));
+    }
+    let mut max_bits = max0.max(max1).max(max2.max(max3));
+    for &sample in remainder {
+        let bits = sample.to_bits();
+        bad |= u32::from((bits & EXP_MASK) == EXP_MASK);
+        max_bits = max_bits.max(bits & ABS_MASK);
+    }
+    if bad != 0 {
+        None
+    } else {
+        Some(f32::from_bits(max_bits))
+    }
+}
+
+#[inline(always)]
+fn apply_constant_gain_f32(samples: &mut [f32], gain: f64) {
+    for sample in samples {
+        *sample = (f64::from(*sample) * gain) as f32;
     }
 }
 

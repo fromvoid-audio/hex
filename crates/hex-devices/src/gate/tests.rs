@@ -693,3 +693,116 @@ fn sidechain_auxiliary_gain_mix_and_eq_filter_drive_gate_detector() {
     assert!((out_no_eq[4095][0] - 0.05).abs() < 1e-5);
     assert!(out_hp[4095][0] < 0.001);
 }
+
+#[test]
+fn settled_block_fast_paths_match_scalar_frame_oracle_bit_for_bit() {
+    let base = GATE_DEFINITION.default_state().unwrap();
+    let flip = GATE_DEFINITION
+        .patch_parameter(&base, parameter::FLIP, ParameterValue::Bool(true))
+        .unwrap();
+    let return_eq_threshold = patch(
+        &patch(&base, parameter::THRESHOLD, -30.0),
+        parameter::RETURN,
+        -30.0,
+    );
+    let short_hold = patch(&base, parameter::HOLD, 5.0);
+
+    // Exercise: closed -> open ramp -> sustained open with zero crossings ->
+    // silence long enough to close across chunk boundaries -> re-open ->
+    // signed zeros and non-finite inputs.
+    let mut signal: Vec<[f32; 2]> = Vec::with_capacity(2_048);
+    for i in 0..300 {
+        signal.push([((i as f32 * 0.1).sin()) * 0.001, -0.0005]);
+    }
+    for i in 0..400 {
+        let l = (i as f32 * 0.13).sin() * 0.5;
+        let r = (i as f32 * 0.17).cos() * 0.4;
+        signal.push([if i % 37 == 0 { -0.0 } else { l }, r]);
+    }
+    for _ in 0..500 {
+        signal.push([0.0, -0.0]);
+    }
+    for i in 0..400 {
+        signal.push([((i as f32 * 0.21).sin()) * 0.35, 0.25]);
+    }
+    signal.push([f32::NAN, 0.2]);
+    signal.push([f32::INFINITY, f32::NEG_INFINITY]);
+    for i in 0..446 {
+        signal.push([((i as f32 * 0.09).cos()) * 0.002, 0.001]);
+    }
+
+    let partitions: &[usize] = &[17, 256, 300, 1, 513, 128, 255, 578];
+    assert_eq!(partitions.iter().sum::<usize>(), signal.len());
+
+    for (label, state) in [
+        ("default", &base),
+        ("flip", &flip),
+        ("return_eq_threshold", &return_eq_threshold),
+        ("short_hold", &short_hold),
+    ] {
+        for bypassed in [false, true] {
+            let fast_box = runtime(state, 48_000);
+            let oracle_box = runtime(state, 48_000);
+            let mut fast = fast_box
+                .as_any()
+                .downcast_ref::<GateRuntime>()
+                .copied()
+                .unwrap();
+            let mut oracle = oracle_box
+                .as_any()
+                .downcast_ref::<GateRuntime>()
+                .copied()
+                .unwrap();
+
+            let mut pos = 0;
+            for &len in partitions {
+                let mut fast_buf = signal[pos..pos + len].to_vec();
+                let mut oracle_buf = fast_buf.clone();
+                fast.process_frames(&mut fast_buf, bypassed);
+
+                let mut meter = GateBlockMeter::new();
+                for frame in &mut oracle_buf {
+                    oracle.process_frame_metered(frame, *frame, bypassed, &mut meter);
+                }
+                meter.finish(&mut oracle.meter, bypassed);
+
+                for (i, (f, o)) in fast_buf.iter().zip(&oracle_buf).enumerate() {
+                    assert_eq!(
+                        f.map(f32::to_bits),
+                        o.map(f32::to_bits),
+                        "{label} bypassed={bypassed} pos={pos} frame={i}: audio mismatch"
+                    );
+                }
+                assert_eq!(
+                    fast.open, oracle.open,
+                    "{label} bypassed={bypassed} pos={pos}: open mismatch"
+                );
+                assert_eq!(
+                    fast.hold_elapsed, oracle.hold_elapsed,
+                    "{label} bypassed={bypassed} pos={pos}: hold_elapsed mismatch"
+                );
+                assert_eq!(
+                    fast.gain_ramp.value().to_bits(),
+                    oracle.gain_ramp.value().to_bits(),
+                    "{label} bypassed={bypassed} pos={pos}: gain_ramp value mismatch"
+                );
+                let fm = fast.take_dynamics_meter().unwrap();
+                let om = oracle.take_dynamics_meter().unwrap();
+                assert_eq!(
+                    (
+                        fm.reduction_db.map(f32::to_bits),
+                        fm.clipped,
+                        fm.post_input_peak.to_bits()
+                    ),
+                    (
+                        om.reduction_db.map(f32::to_bits),
+                        om.clipped,
+                        om.post_input_peak.to_bits()
+                    ),
+                    "{label} bypassed={bypassed} pos={pos}: meter mismatch"
+                );
+                pos += len;
+            }
+        }
+    }
+}
