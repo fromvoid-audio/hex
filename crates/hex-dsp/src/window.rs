@@ -418,17 +418,44 @@ pub fn fast_ln_cosh_f64_8(xs: &[f64; 8]) -> [f64; 8] {
     }
 }
 
+/// Computes `(min_hi32, max_hi32)` over the top 32 bits of `|x|` (`bit 31 = 0`).
+/// Using `u32` lets ARM64 lower the reduction to `uzp2.4s` + `umin.4s` /
+/// `umax.4s` instead of `cmhi.2d` + `bit.16b` while staying exact for `Inf`/`NaN`
+/// (`>= 0x7ff0_0000`) and sound at `0.25` (`0x3fd0_0000`) / `18.0` (`0x4032_0000`).
 #[inline(always)]
-fn abs_bits_range_slice(xs: &[f64]) -> (u64, u64) {
-    const ABS_MASK: u64 = 0x7fff_ffff_ffff_ffff;
-    let mut min_b = u64::MAX;
-    let mut max_b = 0_u64;
+fn abs_hi32_range_slice(xs: &[f64]) -> (u32, u32) {
+    let mut min_hi = u32::MAX;
+    let mut max_hi = 0_u32;
     for &x in xs {
-        let a = x.to_bits() & ABS_MASK;
-        min_b = min_b.min(a);
-        max_b = max_b.max(a);
+        let hi = (x.abs().to_bits() >> 32) as u32;
+        min_hi = min_hi.min(hi);
+        max_hi = max_hi.max(hi);
     }
-    (min_b, max_b)
+    (min_hi, max_hi)
+}
+
+#[inline(always)]
+fn abs_hi32_range_32(xs: &[f64; 32]) -> (u32, u32) {
+    let mut min_hi = u32::MAX;
+    let mut max_hi = 0_u32;
+    for &x in xs {
+        let hi = (x.abs().to_bits() >> 32) as u32;
+        min_hi = min_hi.min(hi);
+        max_hi = max_hi.max(hi);
+    }
+    (min_hi, max_hi)
+}
+
+#[inline(always)]
+fn fast_ln1p_cosh_finish_f64(a: f64, y: f64) -> f64 {
+    let t = y / (2.0 + y);
+    let t2 = t * t;
+    let ln1p_y = 2.0
+        * t
+        * (1.0
+            + t2 * (1.0 / 3.0
+                + t2 * (1.0 / 5.0 + t2 * (1.0 / 7.0 + t2 * (1.0 / 9.0 + t2 * (1.0 / 11.0))))));
+    a + ln1p_y - std::f64::consts::LN_2
 }
 
 #[inline(never)]
@@ -448,15 +475,7 @@ fn fast_exp_neg_clamped_slice(xs: &[f64], out: &mut [f64]) {
 #[inline(never)]
 fn fast_ln1p_cosh_finish_slice(xs: &[f64], out: &mut [f64]) {
     for (dst, &x) in out.iter_mut().zip(xs) {
-        let y = *dst;
-        let t = y / (2.0 + y);
-        let t2 = t * t;
-        let ln1p_y = 2.0
-            * t
-            * (1.0
-                + t2 * (1.0 / 3.0
-                    + t2 * (1.0 / 5.0 + t2 * (1.0 / 7.0 + t2 * (1.0 / 9.0 + t2 * (1.0 / 11.0))))));
-        *dst = x.abs() + ln1p_y - std::f64::consts::LN_2;
+        *dst = fast_ln1p_cosh_finish_f64(x.abs(), *dst);
     }
 }
 
@@ -473,6 +492,33 @@ fn fast_ln_cosh_blend_small_slice(xs: &[f64], out: &mut [f64]) {
         let a = x.abs();
         let small = fast_ln_cosh_small_f64(a);
         *dst = if a <= 0.25 { small } else { *dst };
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn fast_ln_cosh_large_slice(xs: &[f64], out: &mut [f64]) {
+    for (dst, &x) in out.iter_mut().zip(xs) {
+        *dst = x.abs() - std::f64::consts::LN_2;
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn fast_ln_cosh_blend_large_slice(xs: &[f64], out: &mut [f64]) {
+    for (dst, &x) in out.iter_mut().zip(xs) {
+        let a = x.abs();
+        if a >= 18.0 {
+            *dst = a - std::f64::consts::LN_2;
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn fast_ln_cosh_nonfinite_slice(xs: &[f64], out: &mut [f64]) {
+    for (dst, &x) in out.iter_mut().zip(xs) {
+        *dst = fast_ln_cosh_f64(x);
     }
 }
 
@@ -493,15 +539,7 @@ fn fast_exp_neg_shifted_clamped_slice(xs: &[f64], bias: f64, out: &mut [f64]) {
 #[inline(never)]
 fn fast_ln1p_cosh_shifted_finish_slice(xs: &[f64], bias: f64, out: &mut [f64]) {
     for (dst, &x) in out.iter_mut().zip(xs) {
-        let y = *dst;
-        let t = y / (2.0 + y);
-        let t2 = t * t;
-        let ln1p_y = 2.0
-            * t
-            * (1.0
-                + t2 * (1.0 / 3.0
-                    + t2 * (1.0 / 5.0 + t2 * (1.0 / 7.0 + t2 * (1.0 / 9.0 + t2 * (1.0 / 11.0))))));
-        *dst = (x + bias).abs() + ln1p_y - std::f64::consts::LN_2;
+        *dst = fast_ln1p_cosh_finish_f64((x + bias).abs(), *dst);
     }
 }
 
@@ -521,47 +559,118 @@ fn fast_ln_cosh_shifted_blend_small_slice(xs: &[f64], bias: f64, out: &mut [f64]
     }
 }
 
+#[cold]
+#[inline(never)]
+fn fast_ln_cosh_shifted_large_slice(xs: &[f64], bias: f64, out: &mut [f64]) {
+    for (dst, &x) in out.iter_mut().zip(xs) {
+        *dst = (x + bias).abs() - std::f64::consts::LN_2;
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn fast_ln_cosh_shifted_blend_large_slice(xs: &[f64], bias: f64, out: &mut [f64]) {
+    for (dst, &x) in out.iter_mut().zip(xs) {
+        let a = (x + bias).abs();
+        if a >= 18.0 {
+            *dst = a - std::f64::consts::LN_2;
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn fast_ln_cosh_shifted_nonfinite_slice(xs: &[f64], bias: f64, out: &mut [f64]) {
+    for (dst, &x) in out.iter_mut().zip(xs) {
+        *dst = fast_ln_cosh_f64(x + bias);
+    }
+}
+
+const EXP_MASK_HI: u32 = (0x7ff0_0000_0000_0000_u64 >> 32) as u32;
+const SMALL_LIMIT_HI: u32 = (0.25_f64.to_bits() >> 32) as u32;
+const LARGE_LIMIT_HI: u32 = (18.0_f64.to_bits() >> 32) as u32;
+
+const CLASS_SMALL: u8 = 0;
+const CLASS_LARGE: u8 = 1;
+const CLASS_MID: u8 = 2;
+const CLASS_MIXED_SMALL: u8 = 3;
+const CLASS_MIXED_LARGE: u8 = 4;
+const CLASS_MIXED_BOTH: u8 = 5;
+
 #[inline(always)]
-fn eval_ln_cosh_tile(xs: &[f64], out: &mut [f64], min_b: u64, max_b: u64) {
-    const SMALL_LIMIT_BITS: u64 = 0.25_f64.to_bits();
-    const LARGE_LIMIT_BITS: u64 = 18.0_f64.to_bits();
-    if max_b <= SMALL_LIMIT_BITS {
-        fast_ln_cosh_small_slice(xs, out);
-    } else if min_b >= LARGE_LIMIT_BITS {
-        for (dst, &x) in out.iter_mut().zip(xs) {
-            *dst = x.abs() - std::f64::consts::LN_2;
-        }
-    } else if min_b > SMALL_LIMIT_BITS && max_b < LARGE_LIMIT_BITS {
-        fast_exp_neg_abs_slice(xs, out);
-        fast_ln1p_cosh_finish_slice(xs, out);
+fn classify_hi32_range(min_hi: u32, max_hi: u32) -> u8 {
+    if max_hi < SMALL_LIMIT_HI {
+        CLASS_SMALL
+    } else if min_hi >= LARGE_LIMIT_HI {
+        CLASS_LARGE
+    } else if min_hi > SMALL_LIMIT_HI && max_hi < LARGE_LIMIT_HI {
+        CLASS_MID
+    } else if min_hi <= SMALL_LIMIT_HI && max_hi >= LARGE_LIMIT_HI {
+        CLASS_MIXED_BOTH
+    } else if min_hi <= SMALL_LIMIT_HI {
+        CLASS_MIXED_SMALL
     } else {
-        fast_exp_neg_clamped_slice(xs, out);
-        fast_ln1p_cosh_finish_slice(xs, out);
-        if min_b <= SMALL_LIMIT_BITS {
-            fast_ln_cosh_blend_small_slice(xs, out);
+        CLASS_MIXED_LARGE
+    }
+}
+
+#[inline(always)]
+fn eval_ln_cosh_class(xs: &[f64], out: &mut [f64], class: u8) {
+    match class {
+        CLASS_SMALL => fast_ln_cosh_small_slice(xs, out),
+        CLASS_LARGE => fast_ln_cosh_large_slice(xs, out),
+        CLASS_MID => {
+            fast_exp_neg_abs_slice(xs, out);
+            fast_ln1p_cosh_finish_slice(xs, out);
         }
-        if max_b >= LARGE_LIMIT_BITS {
-            for (dst, &x) in out.iter_mut().zip(xs) {
-                let a = x.abs();
-                if a >= 18.0 {
-                    *dst = a - std::f64::consts::LN_2;
-                }
+        _ => {
+            fast_exp_neg_clamped_slice(xs, out);
+            fast_ln1p_cosh_finish_slice(xs, out);
+            if class == CLASS_MIXED_SMALL || class == CLASS_MIXED_BOTH {
+                fast_ln_cosh_blend_small_slice(xs, out);
+            }
+            if class == CLASS_MIXED_LARGE || class == CLASS_MIXED_BOTH {
+                fast_ln_cosh_blend_large_slice(xs, out);
             }
         }
     }
 }
 
+#[cold]
+#[inline(never)]
+fn fast_ln_cosh_f64_slice_general(xs: &[f64], out: &mut [f64]) {
+    const SUB_TILE: usize = 32;
+    let n = xs.len();
+    let (min_hi, max_hi) = abs_hi32_range_slice(xs);
+    if max_hi >= EXP_MASK_HI {
+        fast_ln_cosh_nonfinite_slice(xs, out);
+        return;
+    }
+    let whole_cls = classify_hi32_range(min_hi, max_hi);
+    if whole_cls <= CLASS_MID || n <= SUB_TILE {
+        eval_ln_cosh_class(xs, out, whole_cls);
+        return;
+    }
+    let mut off = 0;
+    while off < n {
+        let len = (n - off).min(SUB_TILE);
+        let sub_x = &xs[off..off + len];
+        let sub_out = &mut out[off..off + len];
+        let (s_min, s_max) = abs_hi32_range_slice(sub_x);
+        eval_ln_cosh_class(sub_x, sub_out, classify_hi32_range(s_min, s_max));
+        off += len;
+    }
+}
+
 /// Outlined slice-level [`fast_ln_cosh_f64`] that splits `exp(-2|x|)` and
-/// `ln(1 + y)` into separate register-resident passes (<= 11 constants per
-/// pass, zero NEON register spills, constants hoisted once per chunk) while
-/// preserving exact bitwise (`to_bits()`) parity with scalar
+/// `ln(1 + y)` into separate register-resident passes (zero NEON register
+/// spills, single-pass `u32` sub-tile classification with adjacent same-class
+/// coalescing) while preserving exact bitwise (`to_bits()`) parity with scalar
 /// [`fast_ln_cosh_f64`] for all inputs.
 #[inline(never)]
 pub fn fast_ln_cosh_f64_slice(xs: &[f64], out: &mut [f64]) {
-    const EXP_MASK: u64 = 0x7ff0_0000_0000_0000;
-    const SMALL_LIMIT_BITS: u64 = 0.25_f64.to_bits();
-    const LARGE_LIMIT_BITS: u64 = 18.0_f64.to_bits();
     const SUB_TILE: usize = 32;
+    const TRACKED_TILES: usize = 4;
 
     let n = xs.len().min(out.len());
     let xs = &xs[..n];
@@ -570,74 +679,110 @@ pub fn fast_ln_cosh_f64_slice(xs: &[f64], out: &mut [f64]) {
         return;
     }
 
-    let (min_b, max_b) = abs_bits_range_slice(xs);
-    if max_b >= EXP_MASK {
-        for (dst, &x) in out.iter_mut().zip(xs) {
-            *dst = fast_ln_cosh_f64(x);
+    if let Ok(tile128) = <&[f64; SUB_TILE * TRACKED_TILES]>::try_from(xs) {
+        let (chunks, _) = tile128.as_chunks::<SUB_TILE>();
+        let mut classes = [0_u8; TRACKED_TILES];
+        let mut any_max = 0_u32;
+        for i in 0..TRACKED_TILES {
+            let (s_min, s_max) = abs_hi32_range_32(&chunks[i]);
+            any_max = any_max.max(s_max);
+            classes[i] = classify_hi32_range(s_min, s_max);
+        }
+        if any_max >= EXP_MASK_HI {
+            fast_ln_cosh_nonfinite_slice(xs, out);
+            return;
+        }
+        if classes[0] == classes[1] && classes[1] == classes[2] && classes[2] == classes[3] {
+            eval_ln_cosh_class(xs, out, classes[0]);
+            return;
+        }
+        let mut t = 0;
+        while t < TRACKED_TILES {
+            let cls = classes[t];
+            let mut end_t = t + 1;
+            while end_t < TRACKED_TILES && classes[end_t] == cls {
+                end_t += 1;
+            }
+            let start = t * SUB_TILE;
+            let end = end_t * SUB_TILE;
+            eval_ln_cosh_class(&xs[start..end], &mut out[start..end], cls);
+            t = end_t;
         }
         return;
     }
 
-    if max_b <= SMALL_LIMIT_BITS
-        || min_b >= LARGE_LIMIT_BITS
-        || (min_b > SMALL_LIMIT_BITS && max_b < LARGE_LIMIT_BITS)
-        || n <= SUB_TILE
-    {
-        eval_ln_cosh_tile(xs, out, min_b, max_b);
+    fast_ln_cosh_f64_slice_general(xs, out);
+}
+
+#[inline(always)]
+fn abs_hi32_range_shifted_slice(xs: &[f64], bias: f64) -> (u32, u32) {
+    let mut min_hi = u32::MAX;
+    let mut max_hi = 0_u32;
+    for &x in xs {
+        let hi = ((x + bias).abs().to_bits() >> 32) as u32;
+        min_hi = min_hi.min(hi);
+        max_hi = max_hi.max(hi);
+    }
+    (min_hi, max_hi)
+}
+
+#[inline(always)]
+fn abs_hi32_range_shifted_32(xs: &[f64; 32], bias: f64) -> (u32, u32) {
+    let mut min_hi = u32::MAX;
+    let mut max_hi = 0_u32;
+    for &x in xs {
+        let hi = ((x + bias).abs().to_bits() >> 32) as u32;
+        min_hi = min_hi.min(hi);
+        max_hi = max_hi.max(hi);
+    }
+    (min_hi, max_hi)
+}
+
+#[inline(always)]
+fn eval_ln_cosh_shifted_class(xs: &[f64], bias: f64, out: &mut [f64], class: u8) {
+    match class {
+        CLASS_SMALL => fast_ln_cosh_shifted_small_slice(xs, bias, out),
+        CLASS_LARGE => fast_ln_cosh_shifted_large_slice(xs, bias, out),
+        CLASS_MID => {
+            fast_exp_neg_shifted_abs_slice(xs, bias, out);
+            fast_ln1p_cosh_shifted_finish_slice(xs, bias, out);
+        }
+        _ => {
+            fast_exp_neg_shifted_clamped_slice(xs, bias, out);
+            fast_ln1p_cosh_shifted_finish_slice(xs, bias, out);
+            if class == CLASS_MIXED_SMALL || class == CLASS_MIXED_BOTH {
+                fast_ln_cosh_shifted_blend_small_slice(xs, bias, out);
+            }
+            if class == CLASS_MIXED_LARGE || class == CLASS_MIXED_BOTH {
+                fast_ln_cosh_shifted_blend_large_slice(xs, bias, out);
+            }
+        }
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn fast_ln_cosh_f64_shifted_slice_general(xs: &[f64], bias: f64, out: &mut [f64]) {
+    const SUB_TILE: usize = 32;
+    let n = xs.len();
+    let (min_hi, max_hi) = abs_hi32_range_shifted_slice(xs, bias);
+    if max_hi >= EXP_MASK_HI {
+        fast_ln_cosh_shifted_nonfinite_slice(xs, bias, out);
         return;
     }
-
+    let whole_cls = classify_hi32_range(min_hi, max_hi);
+    if whole_cls <= CLASS_MID || n <= SUB_TILE {
+        eval_ln_cosh_shifted_class(xs, bias, out, whole_cls);
+        return;
+    }
     let mut off = 0;
     while off < n {
         let len = (n - off).min(SUB_TILE);
         let sub_x = &xs[off..off + len];
         let sub_out = &mut out[off..off + len];
-        let (s_min, s_max) = abs_bits_range_slice(sub_x);
-        eval_ln_cosh_tile(sub_x, sub_out, s_min, s_max);
+        let (s_min, s_max) = abs_hi32_range_shifted_slice(sub_x, bias);
+        eval_ln_cosh_shifted_class(sub_x, bias, sub_out, classify_hi32_range(s_min, s_max));
         off += len;
-    }
-}
-
-#[inline(always)]
-fn abs_bits_range_shifted_slice(xs: &[f64], bias: f64) -> (u64, u64) {
-    const ABS_MASK: u64 = 0x7fff_ffff_ffff_ffff;
-    let mut min_b = u64::MAX;
-    let mut max_b = 0_u64;
-    for &x in xs {
-        let a = (x + bias).to_bits() & ABS_MASK;
-        min_b = min_b.min(a);
-        max_b = max_b.max(a);
-    }
-    (min_b, max_b)
-}
-
-#[inline(always)]
-fn eval_ln_cosh_shifted_tile(xs: &[f64], bias: f64, out: &mut [f64], min_b: u64, max_b: u64) {
-    const SMALL_LIMIT_BITS: u64 = 0.25_f64.to_bits();
-    const LARGE_LIMIT_BITS: u64 = 18.0_f64.to_bits();
-    if max_b <= SMALL_LIMIT_BITS {
-        fast_ln_cosh_shifted_small_slice(xs, bias, out);
-    } else if min_b >= LARGE_LIMIT_BITS {
-        for (dst, &x) in out.iter_mut().zip(xs) {
-            *dst = (x + bias).abs() - std::f64::consts::LN_2;
-        }
-    } else if min_b > SMALL_LIMIT_BITS && max_b < LARGE_LIMIT_BITS {
-        fast_exp_neg_shifted_abs_slice(xs, bias, out);
-        fast_ln1p_cosh_shifted_finish_slice(xs, bias, out);
-    } else {
-        fast_exp_neg_shifted_clamped_slice(xs, bias, out);
-        fast_ln1p_cosh_shifted_finish_slice(xs, bias, out);
-        if min_b <= SMALL_LIMIT_BITS {
-            fast_ln_cosh_shifted_blend_small_slice(xs, bias, out);
-        }
-        if max_b >= LARGE_LIMIT_BITS {
-            for (dst, &x) in out.iter_mut().zip(xs) {
-                let a = (x + bias).abs();
-                if a >= 18.0 {
-                    *dst = a - std::f64::consts::LN_2;
-                }
-            }
-        }
     }
 }
 
@@ -645,10 +790,8 @@ fn eval_ln_cosh_shifted_tile(xs: &[f64], bias: f64, out: &mut [f64], min_b: u64,
 /// shifted buffers for asymmetric shapers (`Overdrive`, `BassShaper`).
 #[inline(never)]
 pub fn fast_ln_cosh_f64_shifted_slice(xs: &[f64], bias: f64, out: &mut [f64]) {
-    const EXP_MASK: u64 = 0x7ff0_0000_0000_0000;
-    const SMALL_LIMIT_BITS: u64 = 0.25_f64.to_bits();
-    const LARGE_LIMIT_BITS: u64 = 18.0_f64.to_bits();
     const SUB_TILE: usize = 32;
+    const TRACKED_TILES: usize = 4;
 
     let n = xs.len().min(out.len());
     let xs = &xs[..n];
@@ -657,32 +800,39 @@ pub fn fast_ln_cosh_f64_shifted_slice(xs: &[f64], bias: f64, out: &mut [f64]) {
         return;
     }
 
-    let (min_b, max_b) = abs_bits_range_shifted_slice(xs, bias);
-    if max_b >= EXP_MASK {
-        for (dst, &x) in out.iter_mut().zip(xs) {
-            *dst = fast_ln_cosh_f64(x + bias);
+    if let Ok(tile128) = <&[f64; SUB_TILE * TRACKED_TILES]>::try_from(xs) {
+        let (chunks, _) = tile128.as_chunks::<SUB_TILE>();
+        let mut classes = [0_u8; TRACKED_TILES];
+        let mut any_max = 0_u32;
+        for i in 0..TRACKED_TILES {
+            let (s_min, s_max) = abs_hi32_range_shifted_32(&chunks[i], bias);
+            any_max = any_max.max(s_max);
+            classes[i] = classify_hi32_range(s_min, s_max);
+        }
+        if any_max >= EXP_MASK_HI {
+            fast_ln_cosh_shifted_nonfinite_slice(xs, bias, out);
+            return;
+        }
+        if classes[0] == classes[1] && classes[1] == classes[2] && classes[2] == classes[3] {
+            eval_ln_cosh_shifted_class(xs, bias, out, classes[0]);
+            return;
+        }
+        let mut t = 0;
+        while t < TRACKED_TILES {
+            let cls = classes[t];
+            let mut end_t = t + 1;
+            while end_t < TRACKED_TILES && classes[end_t] == cls {
+                end_t += 1;
+            }
+            let start = t * SUB_TILE;
+            let end = end_t * SUB_TILE;
+            eval_ln_cosh_shifted_class(&xs[start..end], bias, &mut out[start..end], cls);
+            t = end_t;
         }
         return;
     }
 
-    if max_b <= SMALL_LIMIT_BITS
-        || min_b >= LARGE_LIMIT_BITS
-        || (min_b > SMALL_LIMIT_BITS && max_b < LARGE_LIMIT_BITS)
-        || n <= SUB_TILE
-    {
-        eval_ln_cosh_shifted_tile(xs, bias, out, min_b, max_b);
-        return;
-    }
-
-    let mut off = 0;
-    while off < n {
-        let len = (n - off).min(SUB_TILE);
-        let sub_x = &xs[off..off + len];
-        let sub_out = &mut out[off..off + len];
-        let (s_min, s_max) = abs_bits_range_shifted_slice(sub_x, bias);
-        eval_ln_cosh_shifted_tile(sub_x, bias, sub_out, s_min, s_max);
-        off += len;
-    }
+    fast_ln_cosh_f64_shifted_slice_general(xs, bias, out);
 }
 
 #[cfg(test)]
@@ -815,12 +965,47 @@ mod tests {
             };
             mixed.push(amp * phase.sin());
         }
+        // Exact n = 128 coalescing & hi32 boundary cases (0.25 / 18.0 / +/-Inf / NaN).
+        let mut tile128_coalesced = Vec::with_capacity(128);
+        tile128_coalesced.extend(std::iter::repeat_n(0.12_f64, 64)); // 2 adjacent SMALL tiles
+        tile128_coalesced.extend(std::iter::repeat_n(1.75_f64, 32)); // 1 MID tile
+        tile128_coalesced.extend(std::iter::repeat_n(24.0_f64, 32)); // 1 LARGE tile
+
+        let mut tile128_edges = vec![1.25_f64; 128];
+        // Tile 0: exact 0.25 and 1-ULP neighbors -> tests SMALL_LIMIT_HI soundness.
+        tile128_edges[0] = 0.25_f64;
+        tile128_edges[1] = f64::from_bits(0.25_f64.to_bits() - 1);
+        tile128_edges[2] = f64::from_bits(0.25_f64.to_bits() + 1);
+        tile128_edges[3] = -0.25_f64;
+        // Tile 1: exact 18.0 and 1-ULP neighbors -> tests LARGE_LIMIT_HI soundness.
+        tile128_edges[32] = 18.0_f64;
+        tile128_edges[33] = f64::from_bits(18.0_f64.to_bits() - 1);
+        tile128_edges[34] = f64::from_bits(18.0_f64.to_bits() + 1);
+        tile128_edges[35] = -18.0_f64;
+        // Tile 2: mixed small + large in same 32-sample tile.
+        tile128_edges[64] = 0.05_f64;
+        tile128_edges[95] = 30.0_f64;
+        // Tile 3: pure small with exact 0.25 boundary.
+        for x in &mut tile128_edges[96..128] {
+            *x = 0.25_f64;
+        }
+
+        let mut tile128_nan_last = vec![0.1_f64; 128];
+        tile128_nan_last[127] = f64::NAN;
+        let mut tile128_inf_mid = vec![1.5_f64; 128];
+        tile128_inf_mid[63] = f64::NEG_INFINITY;
+
         let cases: Vec<Vec<f64>> = vec![
             vec![],
             vec![0.0, -0.0, 1e-320, -0.25, 0.25],
             [-0.06, 0.0, 0.05, -0.02].repeat(32),
             [0.5, -1.2, 4.7, 17.999].repeat(32),
+            [18.0, -25.0, 100.0, f64::MAX].repeat(32),
             [18.0, -25.0, 100.0, f64::MAX].repeat(9),
+            tile128_coalesced,
+            tile128_edges,
+            tile128_nan_last,
+            tile128_inf_mid,
             mixed.iter().copied().cycle().take(257).collect(),
             mixed,
             vec![
