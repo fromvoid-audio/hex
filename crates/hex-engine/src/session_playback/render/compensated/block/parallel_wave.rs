@@ -1,0 +1,632 @@
+//! Wave eligibility analysis, parallel task staging, execution, and reclamation
+//! for steady-state compensated block routing.
+use super::*;
+
+pub(super) struct StagedWave {
+    pub(super) slots: [Option<usize>; crate::wave_executor::MAX_WAVE_TASKS],
+    pub(super) owners: [Option<crate::signal_graph::Owner>; crate::wave_executor::MAX_WAVE_TASKS],
+    pub(super) used_parallel: bool,
+}
+
+impl StagedWave {
+    #[inline]
+    pub(super) fn none() -> Self {
+        Self {
+            slots: [None; crate::wave_executor::MAX_WAVE_TASKS],
+            owners: [None; crate::wave_executor::MAX_WAVE_TASKS],
+            used_parallel: false,
+        }
+    }
+}
+
+impl SessionPlayback {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn try_execute_parallel_wave<P: MediaPages + ?Sized>(
+        &mut self,
+        owner_wave: crate::signal_graph::OwnerWave,
+        ctx: &RouteBlockContext<'_>,
+        scratch: &mut RouteBlockScratch,
+        mut pages: Option<&mut P>,
+        observer: &Option<&mut crate::NodeSignalObserver<'_>>,
+        wave: &mut Option<&mut dyn crate::wave_executor::WaveExecutor>,
+        inputs: RenderBlockInputs<'_>,
+        external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
+    ) -> Result<StagedWave, SessionPlaybackError> {
+        let mut staged = StagedWave::none();
+        let wave_len = owner_wave.end - owner_wave.start;
+        if !(crate::wave_executor::PARALLEL_WAVE_MIN_TASKS..=crate::wave_executor::MAX_WAVE_TASKS)
+            .contains(&wave_len)
+        {
+            return Ok(staged);
+        }
+
+        let mut eligible = [false; crate::wave_executor::MAX_WAVE_TASKS];
+        let mut eligible_count = 0usize;
+        let mut base_max_delay = 0usize;
+        let mut high_delays = [0u32; crate::wave_executor::WAVE_CLOCK_HIGH_DELAY_WINDOWS];
+        let mut high_delay_count = 0usize;
+        {
+            let compensation = self
+                .compensation
+                .as_ref()
+                .ok_or(SessionPlaybackError::DeviceRuntime)?;
+            let base_limit_u32 = crate::wave_executor::WAVE_CLOCK_HISTORY_FRAMES as u32;
+            let horizon = compensation.horizon();
+            let owner_has_external = |owner: crate::ProcessorChainOwner| {
+                external.is_some()
+                    && self
+                        .revision
+                        .scalar_automation
+                        .as_deref()
+                        .is_some_and(|bindings| {
+                            bindings
+                                .iter()
+                                .any(|binding| binding.input.identity().owner() == owner)
+                        })
+            };
+            let check_stage_delays =
+                |devices: &[usize],
+                 high_delays: &mut [u32; crate::wave_executor::WAVE_CLOCK_HIGH_DELAY_WINDOWS],
+                 high_delay_count: &mut usize,
+                 base_max_delay: &mut usize|
+                 -> bool {
+                    let mut pending = [0u32; crate::wave_executor::MAX_WAVE_STAGES * 2];
+                    let mut pending_len = 0usize;
+                    let mut local_base = 0usize;
+                    for &node in devices {
+                        if compensation.graph.stage_has_key(node) {
+                            return false;
+                        }
+                        let planned = &compensation.graph.plan.nodes()[node];
+                        for delay in [planned.input_arrival_frames, planned.output_arrival_frames] {
+                            if delay > horizon {
+                                return false;
+                            }
+                            if delay <= base_limit_u32 {
+                                local_base = local_base.max(delay as usize);
+                            } else if !high_delays[..*high_delay_count].contains(&delay)
+                                && !pending[..pending_len].contains(&delay)
+                            {
+                                if *high_delay_count + pending_len >= high_delays.len() {
+                                    return false;
+                                }
+                                pending[pending_len] = delay;
+                                pending_len += 1;
+                            }
+                        }
+                    }
+                    for &delay in &pending[..pending_len] {
+                        high_delays[*high_delay_count] = delay;
+                        *high_delay_count += 1;
+                    }
+                    *base_max_delay = (*base_max_delay).max(local_base);
+                    true
+                };
+            for (local, is_eligible) in eligible.iter_mut().enumerate().take(wave_len) {
+                let owner = compensation.graph.owner_order[owner_wave.start + local];
+                match owner {
+                    crate::signal_graph::Owner::Track(index) => {
+                        let track = &self.revision.arrangement().tracks()[index];
+                        let route = self.route_scratch[index];
+                        let chain_owner = crate::ProcessorChainOwner::Track(route.id.value());
+                        let observed = observer
+                            .as_deref()
+                            .is_some_and(|obs| obs.observes_owner(chain_owner));
+                        let keyboard_track = self
+                            .computer_keyboard
+                            .as_ref()
+                            .is_some_and(|kb| !kb.is_source_input() && kb.track() == route.id);
+                        let devices = &compensation.graph.tracks[index].devices;
+                        if !observed
+                            && !owner_has_external(chain_owner)
+                            && track.instrument_position() == 0
+                            && !keyboard_track
+                            && ctx.source_input_receiver != Some(index)
+                            && track.foreign_instrument.is_none()
+                            && !self.source_effects.has_chain(index)
+                            && !devices.is_empty()
+                            && devices.len() <= crate::wave_executor::MAX_WAVE_STAGES
+                            && self.device_chains[index]
+                                .foreign_bindings()
+                                .next()
+                                .is_none()
+                            && check_stage_delays(
+                                devices,
+                                &mut high_delays,
+                                &mut high_delay_count,
+                                &mut base_max_delay,
+                            )
+                        {
+                            *is_eligible = true;
+                            eligible_count += 1;
+                        }
+                    }
+                    crate::signal_graph::Owner::Return(index) => {
+                        let bus_id = self.revision.arrangement().return_buses()[index].id.value();
+                        let chain_owner = crate::ProcessorChainOwner::Return(bus_id);
+                        let observed = observer
+                            .as_deref()
+                            .is_some_and(|obs| obs.observes_owner(chain_owner));
+                        let devices = &compensation.graph.returns[index].devices;
+                        if !observed
+                            && !owner_has_external(chain_owner)
+                            && !devices.is_empty()
+                            && devices.len() <= crate::wave_executor::MAX_WAVE_STAGES
+                            && self.return_chains[index]
+                                .foreign_bindings()
+                                .next()
+                                .is_none()
+                            && check_stage_delays(
+                                devices,
+                                &mut high_delays,
+                                &mut high_delay_count,
+                                &mut base_max_delay,
+                            )
+                        {
+                            *is_eligible = true;
+                            eligible_count += 1;
+                        }
+                    }
+                }
+            }
+        }
+
+        if eligible_count < crate::wave_executor::PARALLEL_WAVE_MIN_TASKS {
+            return Ok(staged);
+        }
+        let Some(exec) = wave.as_deref_mut() else {
+            return Ok(staged);
+        };
+        let Some(clock_window) = exec.prepare_clock() else {
+            return Ok(staged);
+        };
+        let Some(compensation) = self.compensation.as_ref() else {
+            exec.finish_wave();
+            return Err(SessionPlaybackError::DeviceRuntime);
+        };
+        clock_window.fill_from_compensated_delays(
+            &compensation.delays,
+            ctx.stamps,
+            base_max_delay,
+            &mut high_delays[..high_delay_count],
+        );
+
+        let mut prep_err: Option<SessionPlaybackError> = None;
+        for (local, &is_eligible) in eligible.iter().enumerate().take(wave_len) {
+            if !is_eligible {
+                continue;
+            }
+            let Some(owner) = self
+                .compensation
+                .as_ref()
+                .map(|c| c.graph.owner_order[owner_wave.start + local])
+            else {
+                prep_err = Some(SessionPlaybackError::DeviceRuntime);
+                break;
+            };
+            match owner {
+                crate::signal_graph::Owner::Track(index) => {
+                    match self.stage_parallel_track_task(
+                        index,
+                        ctx,
+                        scratch,
+                        pages.as_deref_mut(),
+                        exec,
+                        inputs,
+                    ) {
+                        Ok(slot) => {
+                            staged.slots[local] = Some(slot);
+                            staged.owners[local] = Some(owner);
+                        }
+                        Err(err) => {
+                            prep_err = Some(err);
+                            break;
+                        }
+                    }
+                }
+                crate::signal_graph::Owner::Return(index) => {
+                    match self.stage_parallel_return_task(index, ctx, exec) {
+                        Ok(slot) => {
+                            staged.slots[local] = Some(slot);
+                            staged.owners[local] = Some(owner);
+                        }
+                        Err(err) => {
+                            prep_err = Some(err);
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+
+        if let Some(err) = prep_err {
+            let mut discard = [[0.0; 2]; 256];
+            for local in 0..wave_len {
+                if let Some(slot) = staged.slots[local] {
+                    let (owner_index, chain, _) = exec.reclaim_task(slot, &mut discard[..1]);
+                    match staged.owners[local] {
+                        Some(crate::signal_graph::Owner::Track(_)) => {
+                            self.device_chains[owner_index] = chain;
+                        }
+                        Some(crate::signal_graph::Owner::Return(_)) => {
+                            self.return_chains[owner_index] = chain;
+                        }
+                        None => {}
+                    }
+                }
+            }
+            exec.finish_wave();
+            return Err(err);
+        }
+
+        exec.execute_staged();
+        staged.used_parallel = true;
+        Ok(staged)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn stage_parallel_track_task<P: MediaPages + ?Sized>(
+        &mut self,
+        index: usize,
+        ctx: &RouteBlockContext<'_>,
+        scratch: &mut RouteBlockScratch,
+        mut pages: Option<&mut P>,
+        exec: &mut dyn crate::wave_executor::WaveExecutor,
+        inputs: RenderBlockInputs<'_>,
+    ) -> Result<usize, SessionPlaybackError> {
+        let count = ctx.count;
+        let work_start = self.render_work.track(index);
+        let route = self.route_scratch[index];
+        let audio = &mut scratch.audio[..count];
+        let generator = &mut scratch.generator[..count];
+        audio.fill([0.0; 2]);
+        let (has_instrument, has_midi_source, device_count) = {
+            let track = &self.revision.arrangement().tracks()[index];
+            let Some(compensation) = self.compensation.as_ref() else {
+                self.render_work.finish(work_start);
+                return Err(SessionPlaybackError::DeviceRuntime);
+            };
+            (
+                track.instrument.is_some(),
+                track.midi_source_index.is_some(),
+                compensation.graph.tracks[index].devices.len(),
+            )
+        };
+        let has_mutable_instrument = self
+            .mutable_instruments
+            .get(index)
+            .and_then(Option::as_ref)
+            .is_some();
+        let has_analytic_source = has_instrument
+            || has_midi_source
+            || self.revision.source_routing().is_shared(index)
+            || !matches!(route.owner, RouteOwner::Arrangement);
+        let first_release = self
+            .release_scratch
+            .partition_point(|entry| entry.location.track_index() < index);
+        let release_end = first_release
+            + self.release_scratch[first_release..]
+                .partition_point(|entry| entry.location.track_index() == index);
+        let has_generator =
+            first_release < release_end || has_analytic_source || has_mutable_instrument;
+
+        let prep_res: Result<(), SessionPlaybackError> = (|| {
+            render_route_source_chunk(
+                RouteSourceContext {
+                    revision: &self.revision,
+                    midi: crate::session_inventory::EffectiveSessionMidi::new(
+                        self.revision.session(),
+                        self.midi_admission.as_ref(),
+                    ),
+                    route,
+                    historical_floor: self.historical_floor_for(index),
+                    interactive_onset_floor: (ctx.loop_pass == 0)
+                        .then_some(self.interactive_onset_floor)
+                        .flatten(),
+                    suppressions: &self.suppression_scratch,
+                    continuations: &self.analytic_continuations,
+                    index,
+                    raw: true,
+                    loop_fade: ctx.loop_fade,
+                    timing: &ctx.timing,
+                    table: self.revision.session().sine_table(),
+                },
+                &mut self.spans,
+                ctx.performance_frame,
+                ctx.arrangement_frame,
+                audio,
+                pages.as_deref_mut(),
+                SourceStage::audio(self.browser_audition.voices.for_track(route.id)),
+            )?;
+            if let Some(input) = inputs.live_audio.filter(|input| input.track == route.id) {
+                for (i, (dst, src)) in audio
+                    .iter_mut()
+                    .zip(&input.frames[ctx.frame_offset..ctx.frame_offset + count])
+                    .enumerate()
+                {
+                    if self.track_monitors_live_audio(index, ctx.arrangement_frame + i as u64, true)
+                    {
+                        dst[0] += src[0];
+                        dst[1] += src[1];
+                    }
+                }
+            }
+            if has_generator {
+                generator.fill([0.0; 2]);
+            }
+            if has_analytic_source {
+                render_source_instrument_chunk(
+                    RouteSourceContext {
+                        revision: &self.revision,
+                        midi: crate::session_inventory::EffectiveSessionMidi::new(
+                            self.revision.session(),
+                            self.midi_admission.as_ref(),
+                        ),
+                        route: effective_midi_route(&self.revision, &self.route_scratch, index)?,
+                        historical_floor: self.historical_floor_for(index),
+                        interactive_onset_floor: (ctx.loop_pass == 0)
+                            .then_some(self.interactive_onset_floor)
+                            .flatten(),
+                        suppressions: &self.suppression_scratch,
+                        continuations: &self.analytic_continuations,
+                        index,
+                        raw: true,
+                        loop_fade: None,
+                        timing: &ctx.timing,
+                        table: self.revision.session().sine_table(),
+                    },
+                    &self.route_scratch,
+                    self.historical_floor,
+                    &self.route_historical_floors,
+                    &mut self.spans,
+                    ctx.performance_frame,
+                    ctx.arrangement_frame,
+                    generator,
+                )?;
+            }
+            if has_mutable_instrument {
+                render_mutable_instrument_chunk(
+                    MutableInstrumentChunkContext {
+                        revision: &self.revision,
+                        midi: crate::session_inventory::EffectiveSessionMidi::new(
+                            self.revision.session(),
+                            self.midi_admission.as_ref(),
+                        ),
+                        sources: inputs.sources,
+                        routes: &self.route_scratch,
+                        runtimes: &mut self.mutable_instruments,
+                        onsets: &mut self.mutable_onsets,
+                        suppressions: &self.suppression_scratch,
+                        events: &mut self.mutable_events,
+                        spans: &mut self.spans,
+                        performance_frame: ctx.performance_frame,
+                        arrangement_frame: ctx.arrangement_frame,
+                        arrangement_loop_pass: ctx.loop_pass,
+                        transient: None,
+                        chase_at_start: self.interactive_start_frame == Some(ctx.performance_frame),
+                        interactive_onset_floor: (ctx.loop_pass == 0)
+                            .then_some(self.interactive_onset_floor)
+                            .flatten(),
+                        pending_shared_chase: self.pending_shared_chase,
+                        loop_region: if self.linear_arrangement_export {
+                            None
+                        } else {
+                            ctx.region.filter(|region| region.enabled())
+                        },
+                        timing: &ctx.timing,
+                    },
+                    index,
+                    generator,
+                    None,
+                )?;
+            }
+            for release in &self.release_scratch[first_release..release_end] {
+                let remaining = release.end_frame().saturating_sub(ctx.performance_frame);
+                let frames = count.min(usize::try_from(remaining).unwrap_or(usize::MAX));
+                render_release_raw(
+                    release,
+                    self.revision.arrangement().shared_contexts(),
+                    &self.retained_contexts,
+                    &self.analytic_continuations,
+                    ctx.performance_frame,
+                    true,
+                    &mut generator[..frames],
+                )?;
+            }
+            let compensation = self
+                .compensation
+                .as_mut()
+                .ok_or(SessionPlaybackError::DeviceRuntime)?;
+            let track = &self.revision.arrangement().tracks()[index];
+            let source_input_edge = compensation.graph.tracks[index].source_input;
+            let audio_merge_edge = compensation.graph.tracks[index].audio_merge;
+            let generator_merge_edge = compensation.graph.tracks[index].generator_merge;
+            compensation
+                .edge_block(source_input_edge, audio)
+                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+            if ctx.has_group_input[index] {
+                add_main_track(audio, &self.resident_source_scratch[index][..count]);
+            }
+            track.apply_instrument_input_gain(audio);
+            if self.device_metering {
+                track.instrument_meter.observe_input(audio);
+            }
+            compensation
+                .edge_block(audio_merge_edge, audio)
+                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+            if let Some(edge) = generator_merge_edge {
+                if !has_generator {
+                    generator.fill([0.0; 2]);
+                }
+                compensation
+                    .edge_block(edge, generator)
+                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                for i in 0..count {
+                    audio[i][0] += generator[i][0];
+                    audio[i][1] += generator[i][1];
+                }
+            } else if has_generator {
+                for i in 0..count {
+                    audio[i][0] += generator[i][0];
+                    audio[i][1] += generator[i][1];
+                }
+            }
+            track.apply_instrument_output_gain(audio);
+            if self.device_metering {
+                track.instrument_meter.observe_output(audio);
+            }
+            Ok(())
+        })();
+        self.render_work.finish(work_start);
+        prep_res?;
+
+        let mut arrivals = [crate::wave_executor::WaveStageArrival::default();
+            crate::wave_executor::MAX_WAVE_STAGES];
+        {
+            let compensation = self
+                .compensation
+                .as_ref()
+                .ok_or(SessionPlaybackError::DeviceRuntime)?;
+            for (s, &node) in compensation.graph.tracks[index].devices.iter().enumerate() {
+                let planned = &compensation.graph.plan.nodes()[node];
+                arrivals[s] = crate::wave_executor::WaveStageArrival {
+                    input_delay: planned.input_arrival_frames,
+                    output_delay: planned.output_arrival_frames,
+                };
+            }
+        }
+        let moved = std::mem::replace(
+            &mut self.device_chains[index],
+            hex_lattice::NativeRuntimeChain::empty(),
+        );
+        match exec.push_task(
+            index,
+            moved,
+            audio,
+            ctx.frame_offset,
+            0,
+            device_count,
+            true,
+            &arrivals[..device_count],
+        ) {
+            Ok(slot) => Ok(slot),
+            Err(returned) => {
+                self.device_chains[index] = returned;
+                Err(SessionPlaybackError::DeviceRuntime)
+            }
+        }
+    }
+
+    fn stage_parallel_return_task(
+        &mut self,
+        index: usize,
+        ctx: &RouteBlockContext<'_>,
+        exec: &mut dyn crate::wave_executor::WaveExecutor,
+    ) -> Result<usize, SessionPlaybackError> {
+        let mut arrivals = [crate::wave_executor::WaveStageArrival::default();
+            crate::wave_executor::MAX_WAVE_STAGES];
+        let device_count = {
+            let compensation = self
+                .compensation
+                .as_ref()
+                .ok_or(SessionPlaybackError::DeviceRuntime)?;
+            let devices = &compensation.graph.returns[index].devices;
+            for (s, &node) in devices.iter().enumerate() {
+                let planned = &compensation.graph.plan.nodes()[node];
+                arrivals[s] = crate::wave_executor::WaveStageArrival {
+                    input_delay: planned.input_arrival_frames,
+                    output_delay: planned.output_arrival_frames,
+                };
+            }
+            devices.len()
+        };
+        let moved = std::mem::replace(
+            &mut self.return_chains[index],
+            hex_lattice::NativeRuntimeChain::empty(),
+        );
+        match exec.push_task(
+            index,
+            moved,
+            &self.return_scratch[index][..ctx.count],
+            ctx.frame_offset,
+            0,
+            device_count,
+            true,
+            &arrivals[..device_count],
+        ) {
+            Ok(slot) => Ok(slot),
+            Err(returned) => {
+                self.return_chains[index] = returned;
+                Err(SessionPlaybackError::DeviceRuntime)
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn reclaim_parallel_wave_owner(
+        &mut self,
+        slot: usize,
+        owner: crate::signal_graph::Owner,
+        ctx: &RouteBlockContext<'_>,
+        scratch: &mut RouteBlockScratch,
+        capture: &mut Option<&mut dyn CaptureSink>,
+        wave: &mut Option<&mut dyn crate::wave_executor::WaveExecutor>,
+        wave_err: &mut Option<SessionPlaybackError>,
+    ) {
+        let count = ctx.count;
+        match owner {
+            crate::signal_graph::Owner::Track(index) => {
+                let Some(exec) = wave.as_deref_mut() else {
+                    if wave_err.is_none() {
+                        *wave_err = Some(SessionPlaybackError::DeviceRuntime);
+                    }
+                    return;
+                };
+                let (owner_index, chain, err) =
+                    exec.reclaim_task(slot, &mut scratch.audio[..count]);
+                self.device_chains[owner_index] = chain;
+                if wave_err.is_some() {
+                    return;
+                }
+                if err.is_some() {
+                    *wave_err = Some(SessionPlaybackError::Arrangement(
+                        "native effect processing failed",
+                    ));
+                    return;
+                }
+                let work_start = self.render_work.track(index);
+                let res = self.finish_compensated_track_block(index, ctx, scratch, capture);
+                self.render_work.finish(work_start);
+                if let Err(err) = res {
+                    *wave_err = Some(err);
+                }
+            }
+            crate::signal_graph::Owner::Return(index) => {
+                let Some(exec) = wave.as_deref_mut() else {
+                    if wave_err.is_none() {
+                        *wave_err = Some(SessionPlaybackError::DeviceRuntime);
+                    }
+                    return;
+                };
+                let (owner_index, chain, err) = exec.reclaim_task(slot, &mut scratch.send[..count]);
+                self.return_chains[owner_index] = chain;
+                if wave_err.is_some() {
+                    return;
+                }
+                if err.is_some() {
+                    *wave_err = Some(SessionPlaybackError::Arrangement(
+                        "native effect processing failed",
+                    ));
+                    return;
+                }
+                let work_start = self.render_work.return_bus(index);
+                let res =
+                    self.finish_compensated_return_from_send_buf(index, ctx, scratch, capture);
+                self.render_work.finish(work_start);
+                if let Err(err) = res {
+                    *wave_err = Some(err);
+                }
+            }
+        }
+    }
+}
