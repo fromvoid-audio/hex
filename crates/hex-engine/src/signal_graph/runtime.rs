@@ -699,6 +699,7 @@ impl SignalRuntime {
         frames: &mut [Frame],
         offset: usize,
         stamps: &[Option<TransportStamp>],
+        stamp_summary: Option<crate::compensation::IncomingStampSummary>,
         key_taps: &[[Frame; 256]],
         key_buf: &mut [Frame; 256],
         foreign: &mut dyn hex_lattice::ForeignProcessors,
@@ -719,16 +720,18 @@ impl SignalRuntime {
             false
         };
         let planned = &self.graph.plan.nodes()[node];
-        let input_clock = crate::compensation::OriginWindow {
-            history: &self.delays,
-            incoming: stamps,
-            delay: planned.input_arrival_frames,
-        };
-        let output_clock = crate::compensation::OriginWindow {
-            history: &self.delays,
-            incoming: stamps,
-            delay: planned.output_arrival_frames,
-        };
+        let input_clock = crate::compensation::OriginWindow::with_summary(
+            &self.delays,
+            stamps,
+            planned.input_arrival_frames,
+            stamp_summary,
+        );
+        let output_clock = crate::compensation::OriginWindow::with_summary(
+            &self.delays,
+            stamps,
+            planned.output_arrival_frames,
+            stamp_summary,
+        );
         crate::native_parameter_input::process_range_with_key(
             input,
             external,
@@ -753,6 +756,7 @@ impl SignalRuntime {
         frames: &mut [Frame],
         offset: usize,
         stamps: &[Option<TransportStamp>],
+        stamp_summary: Option<crate::compensation::IncomingStampSummary>,
         key_taps: &[[Frame; 256]],
         key_buf: &mut [Frame; 256],
         foreign: &mut dyn hex_lattice::ForeignProcessors,
@@ -772,6 +776,7 @@ impl SignalRuntime {
                 frames,
                 offset,
                 stamps,
+                stamp_summary,
                 key_taps,
                 key_buf,
                 foreign,

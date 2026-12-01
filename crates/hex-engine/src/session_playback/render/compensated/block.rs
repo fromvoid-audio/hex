@@ -70,7 +70,7 @@ impl SessionPlayback {
             return Err(SessionPlaybackError::DeviceRuntime);
         }
         let mut stamps = [None; 256];
-        self.fill_compensated_stamps(
+        let stamp_summary = self.fill_compensated_stamps(
             performance_frame,
             arrangement_frame,
             loop_pass,
@@ -735,11 +735,12 @@ impl SessionPlayback {
                                     let fader_arrival = compensation.graph.plan.nodes()
                                         [compensation.graph.tracks[index].fader]
                                         .output_arrival_frames;
-                                    let fader_origin = OriginWindow {
-                                        history: &compensation.delays,
-                                        incoming: stamps,
-                                        delay: fader_arrival,
-                                    };
+                                    let fader_origin = OriginWindow::with_summary(
+                                        &compensation.delays,
+                                        stamps,
+                                        fader_arrival,
+                                        stamp_summary,
+                                    );
                                     let automated =
                                         track.has_gain_automation() || override_gain.is_some();
                                     for (i, frame) in audio.iter_mut().enumerate() {
@@ -812,11 +813,12 @@ impl SessionPlayback {
                                         (send.target, send.gain, send.edge);
                                     let buf = &mut send_buf[..count];
                                     if send_automated {
-                                        let send_origin = OriginWindow {
-                                            history: &compensation.delays,
-                                            incoming: stamps,
-                                            delay: fader_arrival_send,
-                                        };
+                                        let send_origin = OriginWindow::with_summary(
+                                            &compensation.delays,
+                                            stamps,
+                                            fader_arrival_send,
+                                            stamp_summary,
+                                        );
                                         for (i, (dst, &src)) in
                                             buf.iter_mut().zip(send_audio).enumerate()
                                         {
@@ -1258,11 +1260,12 @@ impl SessionPlayback {
                                 .ok_or(SessionPlaybackError::DeviceRuntime)?;
 
                             if has_source_effects {
-                                let clock = OriginWindow {
-                                    history: &compensation.delays,
-                                    incoming: stamps,
-                                    delay: 0,
-                                };
+                                let clock = OriginWindow::with_summary(
+                                    &compensation.delays,
+                                    stamps,
+                                    0,
+                                    stamp_summary,
+                                );
                                 self.source_effects
                                     .process_with_live_input(
                                         index,
@@ -1311,6 +1314,7 @@ impl SessionPlayback {
                                             audio,
                                             frame_offset,
                                             stamps,
+                                            stamp_summary,
                                             &self.resident_source_scratch,
                                             &mut key_buf,
                                             foreign,
@@ -1362,6 +1366,7 @@ impl SessionPlayback {
                                             audio,
                                             frame_offset,
                                             stamps,
+                                            stamp_summary,
                                             &self.resident_source_scratch,
                                             &mut key_buf,
                                             foreign,
@@ -1402,11 +1407,12 @@ impl SessionPlayback {
                                 let fader_arrival = compensation.graph.plan.nodes()
                                     [compensation.graph.tracks[index].fader]
                                     .output_arrival_frames;
-                                let fader_origin = OriginWindow {
-                                    history: &compensation.delays,
-                                    incoming: stamps,
-                                    delay: fader_arrival,
-                                };
+                                let fader_origin = OriginWindow::with_summary(
+                                    &compensation.delays,
+                                    stamps,
+                                    fader_arrival,
+                                    stamp_summary,
+                                );
                                 let automated =
                                     track.has_gain_automation() || override_gain.is_some();
                                 for (i, frame) in audio.iter_mut().enumerate() {
@@ -1480,11 +1486,12 @@ impl SessionPlayback {
                                     (send.target, send.gain, send.edge);
                                 let buf = &mut send_buf[..count];
                                 if send_automated {
-                                    let send_origin = OriginWindow {
-                                        history: &compensation.delays,
-                                        incoming: stamps,
-                                        delay: fader_arrival_send,
-                                    };
+                                    let send_origin = OriginWindow::with_summary(
+                                        &compensation.delays,
+                                        stamps,
+                                        fader_arrival_send,
+                                        stamp_summary,
+                                    );
                                     for (i, (dst, &src)) in
                                         buf.iter_mut().zip(send_audio).enumerate()
                                     {
@@ -1559,6 +1566,7 @@ impl SessionPlayback {
                                         buf,
                                         frame_offset,
                                         stamps,
+                                        stamp_summary,
                                         &self.resident_source_scratch,
                                         &mut key_buf,
                                         foreign,
@@ -1699,6 +1707,7 @@ impl SessionPlayback {
             output,
             frame_offset,
             stamps,
+            stamp_summary,
             &mut key_buf,
             foreign,
             observer,
@@ -1712,6 +1721,7 @@ impl SessionPlayback {
         output: &mut [Frame],
         frame_offset: usize,
         stamps: &[Option<TransportStamp>],
+        stamp_summary: Option<IncomingStampSummary>,
         key_buf: &mut [Frame; 256],
         foreign: &mut dyn hex_lattice::ForeignProcessors,
         observer: &mut Option<&mut crate::NodeSignalObserver<'_>>,
@@ -1727,6 +1737,7 @@ impl SessionPlayback {
                 output,
                 frame_offset,
                 stamps,
+                stamp_summary,
                 &self.resident_source_scratch,
                 key_buf,
                 foreign,
@@ -1744,13 +1755,10 @@ impl SessionPlayback {
             foreign,
         )?;
         // Both current Main and any retained suffix read the same history.
-        for stamp in stamps {
-            let stamp = stamp.ok_or(SessionPlaybackError::DeviceRuntime)?;
-            compensation
-                .delays
-                .push_transport_stamp(stamp)
-                .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
-        }
+        compensation
+            .delays
+            .push_transport_stamps_batch(stamps, stamp_summary)
+            .map_err(|_| SessionPlaybackError::DeviceRuntime)?;
         Ok(())
     }
 }
