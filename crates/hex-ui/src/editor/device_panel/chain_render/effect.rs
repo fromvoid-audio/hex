@@ -1,0 +1,393 @@
+//! MIDI processor, audio effect card, and automation trim strip rendering.
+use super::*;
+
+pub(in crate::editor) fn render_midi_processor(
+    view: &mut EditorView,
+    window: Option<&Window>,
+    cx: &mut Context<EditorView>,
+    device: &hex_project::Device,
+) -> Stateful<Div> {
+    let device_id = device.id();
+    let selected = view.device_panel.is_selected(device_id);
+    let device_view = view
+        .device_panel
+        .views
+        .remove(&device_id)
+        .filter(|(class, cached, _)| {
+            *class == NativeDeviceClass::MidiProcessor && cached == device.state()
+        })
+        .map(|(_, _, result)| result)
+        .unwrap_or_else(|| {
+            hex_engine::native_device_view_for_class(
+                NativeDeviceClass::MidiProcessor,
+                device.state(),
+            )
+            .map_err(|error| {
+                hex_session::service::text::lowercase_outside_verbatim(&error.to_string())
+            })
+        });
+    let leading = bypass_action(view, device, NativeDeviceClass::MidiProcessor, cx);
+    let header_actions = device_actions(view, device, selected, device_view.is_ok(), cx);
+    let rendered = match &device_view {
+        _ if view.device_panel.collapsed.contains(&device_id) => fold::frame(
+            view,
+            cx,
+            device,
+            NativeDeviceClass::MidiProcessor,
+            device_view.as_ref().ok(),
+            leading,
+            header_actions,
+        ),
+        Ok(device_view) => {
+            let body = parameter_rows::body(
+                view,
+                window,
+                cx,
+                device_id,
+                DeviceControlIdentity {
+                    class: NativeDeviceClass::MidiProcessor,
+                    type_id: device_view.type_id,
+                },
+                device_view,
+            );
+            device_frame(
+                device_drag_title(
+                    view,
+                    cx,
+                    device,
+                    NativeDeviceClass::MidiProcessor,
+                    theme::text(device_view.name.clone()),
+                ),
+                theme::device_frame_style(selected),
+                leading,
+                header_actions,
+                body,
+            )
+        }
+        Err(error) => {
+            let body = crate::device_composition::unsupported_body(theme::text(format!(
+                "unsupported midi processor state · {error}"
+            )))
+            .id(ElementId::Name(
+                format!("device-body-{}", device_id.value()).into(),
+            ))
+            .debug_selector(move || format!("device-body-{}", device_id.value()));
+            let title = theme::text(
+                device
+                    .state()
+                    .type_id()
+                    .as_str()
+                    .unwrap_or("unknown midi processor"),
+            );
+            device_frame(
+                device_drag_title(view, cx, device, NativeDeviceClass::MidiProcessor, title),
+                theme::device_frame_style(selected),
+                leading,
+                header_actions,
+                body,
+            )
+        }
+    };
+    let rendered = rendered
+        .h_full()
+        .debug_selector(move || format!("device-shell-{}", device_id.value()));
+    view.device_panel.views.insert(
+        device_id,
+        (
+            NativeDeviceClass::MidiProcessor,
+            device.state().clone(),
+            device_view,
+        ),
+    );
+    let selector = format!("midi-processor-device-{}", device_id.value());
+    let card_width = device_card_width(view, NativeDeviceClass::MidiProcessor, device);
+    div()
+        .id(ElementId::Name(selector.clone().into()))
+        .debug_selector(move || selector.clone())
+        .min_w(px(card_width))
+        .h(px(DEVICE_FRAME_HEIGHT))
+        .flex()
+        .flex_shrink_0()
+        .capture_any_mouse_down(device_selection_listener(
+            device_id,
+            view.project_generation,
+            view.device_panel.owner,
+            cx,
+        ))
+        .child(rendered)
+}
+
+pub(in crate::editor) fn render_effect(
+    view: &mut EditorView,
+    window: Option<&Window>,
+    cx: &mut Context<EditorView>,
+    track: TrackId,
+    device: &hex_project::Device,
+) -> Stateful<Div> {
+    let device_id = device.id();
+    let selected = view.device_panel.is_selected(device_id);
+    let device_view = view
+        .device_panel
+        .views
+        .remove(&device_id)
+        .filter(|(class, cached, _)| {
+            *class == NativeDeviceClass::Effect && cached == device.state()
+        })
+        .map(|(_, _, result)| result)
+        .unwrap_or_else(|| {
+            hex_engine::native_device_view_for_class(NativeDeviceClass::Effect, device.state())
+                .map_err(|error| {
+                    hex_session::service::text::lowercase_outside_verbatim(&error.to_string())
+                })
+        });
+    automation_playback::sample(
+        view,
+        device,
+        NativeDeviceClass::Effect,
+        device_view.as_ref().ok(),
+    );
+    let leading = bypass_action(view, device, NativeDeviceClass::Effect, cx);
+    let header_actions = device_actions(view, device, selected, device_view.is_ok(), cx);
+    let output = device_meter::render(view, device, cx);
+    let rendered = match &device_view {
+        _ if view.device_panel.collapsed.contains(&device_id) => fold::frame(
+            view,
+            cx,
+            device,
+            NativeDeviceClass::Effect,
+            device_view.as_ref().ok(),
+            leading,
+            header_actions,
+        ),
+        _ if device.state().type_id().as_str() == Ok("hex.vst3") => {
+            let body = vst3_status_body(view, device, cx);
+            hex_widgets::device_frame_with_panels(
+                device_drag_title(
+                    view,
+                    cx,
+                    device,
+                    NativeDeviceClass::Effect,
+                    view.vst3_device_title(device),
+                ),
+                theme::device_frame_style(selected),
+                leading,
+                header_actions,
+                body,
+                modulators::vst3_macro_panel(view, cx, device),
+                modulators::vst3_panel(view, cx, device),
+            )
+        }
+        Ok(device_view) => {
+            let body = if device_view.type_id.as_str() == Ok("hex.utility") {
+                utility_panel::render_body(view, cx, device_id, device_view)
+            } else if device_view.type_id.as_str() == Ok("hex.limiter") {
+                limiter_panel::render_body(view, cx, device, device_view)
+            } else if device_view.type_id.as_str() == Ok("hex.compressor") {
+                compressor_panel::render_body(view, cx, device, device_view)
+            } else if device_view.type_id.as_str() == Ok("hex.saturator") {
+                saturator_panel::render_body(view, cx, device_id, device.state(), device_view)
+            } else if device_view.type_id.as_str() == Ok("hex.reverb") {
+                reverb_panel::render_body(view, cx, device_id, device_view)
+            } else if device_view.type_id.as_str() == Ok("hex.delay") {
+                delay_panel::render_body(view, cx, device_id, device.state(), device_view)
+            } else if device_view.type_id.as_str() == Ok("hex.overdrive") {
+                overdrive_panel::render_body(view, cx, device_id, device.state(), device_view)
+            } else if device_view.type_id.as_str() == Ok("hex.rattle") {
+                rattle_panel::render_body(view, cx, device, device_view)
+            } else if device_view.type_id.as_str() == Ok("hex.filter") {
+                filter_panel::render_body(view, cx, device, device_view)
+            } else if device_view.type_id.as_str() == Ok("hex.gate") {
+                gate_panel::render_body(view, cx, device_id, device_view)
+            } else if device_view.type_id.as_str() == Ok("hex.auto-pan") {
+                auto_pan_panel::render_body(view, cx, device_id, device_view)
+            } else if device_view.type_id.as_str() == Ok("hex.chorus") {
+                chorus_panel::render_body(view, cx, device_id, device_view)
+            } else if device_view.type_id.as_str() == Ok("hex.shifter") {
+                shifter_panel::render_body(view, cx, device_id, device_view)
+            } else if device_view.type_id.as_str() == Ok("hex.eq") {
+                let sample_rate = view
+                    .state
+                    .as_ref()
+                    .map_or(48000, |state| state.project.sample_rate());
+                eq_panel::render_body(
+                    view,
+                    cx,
+                    device_id,
+                    hex_engine::ProcessorChainOwner::Track(track.value()),
+                    device.state(),
+                    device_view,
+                    sample_rate,
+                )
+            } else if device_view.type_id.as_str() == Ok("hex.eq8") {
+                let sample_rate = view
+                    .state
+                    .as_ref()
+                    .map_or(48_000, |state| state.project.sample_rate());
+                eq8_panel::render_body(
+                    view,
+                    cx,
+                    device_id,
+                    hex_engine::ProcessorChainOwner::Track(track.value()),
+                    device.state(),
+                    device_view,
+                    sample_rate,
+                )
+            } else if let Some(schema) = view.device_panel.package_schemas.get(&device_id).cloned()
+            {
+                let snapshot = view.device_panel.package_snapshots.get(&device_id).cloned();
+                package_panel::render_body(
+                    view,
+                    window,
+                    cx,
+                    device_id,
+                    DeviceControlIdentity {
+                        class: NativeDeviceClass::Effect,
+                        type_id: device_view.type_id,
+                    },
+                    device_view,
+                    schema.as_ref().map_err(String::as_str),
+                    snapshot.as_ref(),
+                )
+            } else {
+                parameter_rows::body(
+                    view,
+                    window,
+                    cx,
+                    device_id,
+                    DeviceControlIdentity {
+                        class: NativeDeviceClass::Effect,
+                        type_id: device_view.type_id,
+                    },
+                    device_view,
+                )
+            };
+            hex_widgets::device_frame_with_panels(
+                device_drag_title(
+                    view,
+                    cx,
+                    device,
+                    NativeDeviceClass::Effect,
+                    theme::text(device_view.name.clone()),
+                ),
+                theme::device_frame_style(selected),
+                leading,
+                header_actions,
+                body,
+                modulators::macro_panel(view, cx, device, device_view, true),
+                modulators::panel(view, cx, device, device_view, true),
+            )
+        }
+        Err(error) => {
+            let body = crate::device_composition::unsupported_body(theme::text(format!(
+                "unsupported device state · {error}"
+            )))
+            .id(ElementId::Name(
+                format!("device-body-{}", device_id.value()).into(),
+            ))
+            .debug_selector(move || format!("device-body-{}", device_id.value()));
+            let title = theme::text(
+                device
+                    .state()
+                    .type_id()
+                    .as_str()
+                    .unwrap_or("unknown device"),
+            );
+            device_frame(
+                device_drag_title(view, cx, device, NativeDeviceClass::Effect, title),
+                theme::device_frame_style(selected),
+                leading,
+                header_actions,
+                body,
+            )
+        }
+    };
+    let rendered = rendered
+        .h_full()
+        .debug_selector(move || format!("device-shell-{}", device_id.value()));
+    view.device_panel.views.insert(
+        device_id,
+        (
+            NativeDeviceClass::Effect,
+            device.state().clone(),
+            device_view,
+        ),
+    );
+    let selector = format!("effect-device-{}", device_id.value());
+    let card_width = device_card_width(view, NativeDeviceClass::Effect, device);
+    let nest_depth = view
+        .state
+        .as_ref()
+        .map_or(0, |state| nested::depth(&state.project, device_id));
+    let marker = nested::membership_marker(device, nest_depth);
+    let rendered = div()
+        .relative()
+        .min_w(px(card_width - device_meter::WIDTH))
+        .flex_shrink_0()
+        .child(rendered)
+        .children(marker);
+    div()
+        .id(ElementId::Name(selector.clone().into()))
+        .debug_selector(move || selector.clone())
+        .min_w(px(card_width))
+        .h(px(DEVICE_FRAME_HEIGHT))
+        .flex()
+        .flex_shrink_0()
+        .capture_any_mouse_down(device_selection_listener(
+            device_id,
+            view.project_generation,
+            view.device_panel.owner,
+            cx,
+        ))
+        .child(rendered)
+        .child(output)
+}
+
+pub(in crate::editor) fn render_automation_trim(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+) -> Option<Div> {
+    use hex_lattice_contract::DeviceAutomationTarget;
+    let target = view.selected_automation_trim()?;
+    let descriptor = match target.kind {
+        DeviceAutomationTarget::HostInputGain => hex_engine::DEVICE_INPUT_GAIN,
+        DeviceAutomationTarget::HostOutputGain => hex_engine::DEVICE_OUTPUT_GAIN,
+        _ => return None,
+    };
+    let state = view.state.as_ref()?;
+    let device = target.current(&state.project, view.project_generation)?;
+    let identity = DeviceControlIdentity {
+        class: target.class,
+        type_id: device.state().type_id(),
+    };
+    let value =
+        hex_engine::native_device_parameter_for_class(target.class, device.state(), descriptor.id)
+            .ok()?;
+    let control = bindings::render_parameter(
+        view,
+        cx,
+        target.device,
+        identity,
+        &NativeDeviceParameterView {
+            descriptor,
+            semantics: None,
+            value,
+            enabled: true,
+        },
+        bindings::BindingPresentation {
+            kind: ControlPresentation::InlineValue,
+            text: ControlText::default(),
+            label_override: None,
+            policy: binding_policy,
+            compact_toggle_width: 0.0,
+        },
+    );
+    Some(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(3.0))
+            .flex_shrink_0()
+            .child(theme::text(descriptor.label))
+            .child(control),
+    )
+}
