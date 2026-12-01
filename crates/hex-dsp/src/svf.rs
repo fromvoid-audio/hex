@@ -261,6 +261,42 @@ impl SvfSectionF32 {
         ];
         std::array::from_fn(|i| clean_bounded(raw_out[i], bound))
     }
+
+    /// Unbounded, unflushed 4-lane `[high_L, high_R, low_L, low_R]` step matching
+    /// [`Self::apply_bounded_stereo_high_low`] bit-for-bit whenever every resulting
+    /// state element (`s0`, `s1`) and output element stays within
+    /// `[QUIET_FLOOR_F32, bound]` in magnitude. Intended for speculative block
+    /// loops that verify range bounds off the critical recurrence path and replay
+    /// with [`Self::apply_bounded_stereo_high_low`] if any sample leaves that range.
+    #[inline(always)]
+    pub fn apply_unbounded_stereo_high_low(
+        self,
+        low_section: Self,
+        s0: &mut [f32; 4],
+        s1: &mut [f32; 4],
+        x: [f32; 4],
+    ) -> [f32; 4] {
+        let a1 = [self.a1, self.a1, low_section.a1, low_section.a1];
+        let a2 = [self.a2, self.a2, low_section.a2, low_section.a2];
+        let a3 = [self.a3, self.a3, low_section.a3, low_section.a3];
+        let mut v1 = [0.0_f32; 4];
+        let mut v2 = [0.0_f32; 4];
+        for i in 0..4 {
+            let v3 = x[i] - s1[i];
+            let t1 = a1[i] * s0[i] + a2[i] * v3;
+            let t2 = s1[i] + a2[i] * s0[i] + a3[i] * v3;
+            v1[i] = t1;
+            v2[i] = t2;
+            s0[i] = 2.0 * t1 - s0[i];
+            s1[i] = 2.0 * t2 - s1[i];
+        }
+        [
+            x[0] - self.damping * v1[0] - v2[0],
+            x[1] - self.damping * v1[1] - v2[1],
+            v2[2],
+            v2[3],
+        ]
+    }
 }
 
 /// Prepared TPT SVF coefficient frame for one or two cascaded 2-pole sections
@@ -1130,5 +1166,61 @@ mod tests {
             lp.wet(),
         );
         assert!(mag[0] < crate::QUIET_FLOOR && mag[1] < crate::QUIET_FLOOR);
+    }
+
+    #[test]
+    fn svf_section_f32_unbounded_stereo_high_low_matches_bounded_within_range() {
+        let high_sec = SvfSectionF32::new(0.18, 1.1).unwrap();
+        let low_sec = SvfSectionF32::new(0.42, 0.85).unwrap();
+        let mut s0_ref = [0.12_f32, -0.15, 0.08, -0.09];
+        let mut s1_ref = [0.05_f32, -0.06, 0.03, -0.04];
+        let mut s0_unb = s0_ref;
+        let mut s1_unb = s1_ref;
+        let quiet_bits = QUIET_FLOOR_F32.to_bits();
+        let bound_bits = 32.0_f32.to_bits();
+
+        for i in 0..64 {
+            let x = [
+                0.45 * ((i as f32) * 0.21 + 0.1).sin(),
+                -0.40 * ((i as f32) * 0.17 + 0.3).cos(),
+                0.35 * ((i as f32) * 0.13 + 0.5).sin(),
+                -0.30 * ((i as f32) * 0.19 + 0.2).cos(),
+            ];
+            let want =
+                high_sec.apply_bounded_stereo_high_low(low_sec, &mut s0_ref, &mut s1_ref, x, 32.0);
+            let got =
+                high_sec.apply_unbounded_stereo_high_low(low_sec, &mut s0_unb, &mut s1_unb, x);
+            for lane in 0..4 {
+                for v in [s0_unb[lane], s1_unb[lane], got[lane]] {
+                    let abs_bits = v.to_bits() & 0x7FFF_FFFF;
+                    assert!(
+                        (quiet_bits..=bound_bits).contains(&abs_bits),
+                        "i={i} lane={lane} v={v}"
+                    );
+                }
+            }
+            assert_eq!(got.map(f32::to_bits), want.map(f32::to_bits));
+            assert_eq!(s0_unb.map(f32::to_bits), s0_ref.map(f32::to_bits));
+            assert_eq!(s1_unb.map(f32::to_bits), s1_ref.map(f32::to_bits));
+        }
+
+        // Verify quiet, overflow, and non-finite edge cases fall outside
+        // `[QUIET_BITS, BOUND_BITS]` so callers deterministically trigger exact replay.
+        for edge in [
+            [0.0_f32, -0.0, 0.0, -0.0],
+            [100.0, -100.0, 100.0, -100.0],
+            [f32::NAN, 0.2, 0.3, f32::INFINITY],
+        ] {
+            let mut s0 = [0.0_f32; 4];
+            let mut s1 = [0.0_f32; 4];
+            let out = high_sec.apply_unbounded_stereo_high_low(low_sec, &mut s0, &mut s1, edge);
+            let any_out_of_range = (0..4).any(|lane| {
+                [s0[lane], s1[lane], out[lane]].into_iter().any(|v| {
+                    let abs_bits = v.to_bits() & 0x7FFF_FFFF;
+                    abs_bits < quiet_bits || abs_bits > bound_bits
+                })
+            });
+            assert!(any_out_of_range, "edge={edge:?} should exceed bit bounds");
+        }
     }
 }

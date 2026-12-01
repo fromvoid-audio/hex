@@ -12,10 +12,84 @@ fn scatter_pair_chunk(a: &mut [f32; CHUNK], b: &mut [f32; CHUNK], sin: f32, cos:
     }
 }
 
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn reverb_fdn_shape_8lanes_replay(
+    n: usize,
+    line_buf: &[[f32; CHUNK]; 8],
+    lanes0: &mut [[f32; 4]; CHUNK],
+    lanes1: &mut [[f32; 4]; CHUNK],
+    late0: &[f32; CHUNK],
+    late1: &[f32; CHUNK],
+    lo_alpha: f32,
+    one_minus_lo_alpha: f32,
+    hi_alpha: f32,
+    one_minus_hi_alpha: f32,
+    mid0: [f32; 4],
+    mid1: [f32; 4],
+    lmm0: [f32; 4],
+    lmm1: [f32; 4],
+    hrat0: [f32; 4],
+    hrat1: [f32; 4],
+    norm0: [f32; 4],
+    norm1: [f32; 4],
+    lo0: &mut [f32; 4],
+    lo1: &mut [f32; 4],
+    hi0: &mut [f32; 4],
+    hi1: &mut [f32; 4],
+) {
+    let n = n.min(CHUNK);
+    for k in 0..n {
+        let s0 = [
+            line_buf[0][k],
+            line_buf[1][k],
+            line_buf[2][k],
+            line_buf[3][k],
+        ];
+        let s1 = [
+            line_buf[4][k],
+            line_buf[5][k],
+            line_buf[6][k],
+            line_buf[7][k],
+        ];
+        let l0 = late0[k];
+        let l1 = late1[k];
+        let ex = [
+            (l0 + l1) * 0.25,
+            (-l0 + l1) * 0.25,
+            (l0 - l1) * 0.25,
+            (-l0 - l1) * 0.25,
+        ];
+        let mut out0 = [0.0_f32; 4];
+        let mut out1 = [0.0_f32; 4];
+        for i in 0..4 {
+            let low_state0 = clean(lo_alpha * lo0[i] + one_minus_lo_alpha * s0[i]);
+            lo0[i] = low_state0;
+            let low_shaped0 = s0[i] * mid0[i] + low_state0 * lmm0[i];
+            let high_state0 = clean(hi_alpha * hi0[i] + one_minus_hi_alpha * low_shaped0);
+            hi0[i] = high_state0;
+            let shaped0 = (high_state0 + (low_shaped0 - high_state0) * hrat0[i]) * norm0[i];
+            out0[i] = shaped0 + ex[i];
+
+            let low_state1 = clean(lo_alpha * lo1[i] + one_minus_lo_alpha * s1[i]);
+            lo1[i] = low_state1;
+            let low_shaped1 = s1[i] * mid1[i] + low_state1 * lmm1[i];
+            let high_state1 = clean(hi_alpha * hi1[i] + one_minus_hi_alpha * low_shaped1);
+            hi1[i] = high_state1;
+            let shaped1 = (high_state1 + (low_shaped1 - high_state1) * hrat1[i]) * norm1[i];
+            out1[i] = shaped1 + ex[i];
+        }
+        lanes0[k] = out0;
+        lanes1[k] = out1;
+    }
+}
+
 /// Lockstep dual-4-lane (`[0..4]` and `[4..8]`) FDN feedback shelf shaping and
 /// late excitation injection. Runs both independent 4-lane NEON recurrences in
-/// parallel per frame and updates `line_buf` and `lanes0`/`lanes1` in place
-/// without per-chunk stack zeroing.
+/// parallel per frame using a speculative unflushed/unclamped pass verified via
+/// off-critical-path IEEE-754 magnitude bit bounds, falling back to exact
+/// `clean()` replay if any state exits `[QUIET_FLOOR_F32, 32.0]`.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn reverb_fdn_shape_8lanes(
@@ -36,6 +110,9 @@ fn reverb_fdn_shape_8lanes(
     feedback_low_io: &mut [f32; 8],
     feedback_high_io: &mut [f32; 8],
 ) {
+    const QUIET_BITS: u32 = hex_dsp::QUIET_FLOOR_F32.to_bits();
+    const BOUND_BITS: u32 = 32.0_f32.to_bits();
+
     let n = n.min(CHUNK);
     for k in 0..n {
         lanes0[k] = [
@@ -83,30 +160,39 @@ fn reverb_fdn_shape_8lanes(
     let norm0 = [fb_norm[0], fb_norm[1], fb_norm[2], fb_norm[3]];
     let norm1 = [fb_norm[4], fb_norm[5], fb_norm[6], fb_norm[7]];
 
-    let mut lo0 = [
+    let saved_lo0 = [
         feedback_low_io[0],
         feedback_low_io[1],
         feedback_low_io[2],
         feedback_low_io[3],
     ];
-    let mut lo1 = [
+    let saved_lo1 = [
         feedback_low_io[4],
         feedback_low_io[5],
         feedback_low_io[6],
         feedback_low_io[7],
     ];
-    let mut hi0 = [
+    let saved_hi0 = [
         feedback_high_io[0],
         feedback_high_io[1],
         feedback_high_io[2],
         feedback_high_io[3],
     ];
-    let mut hi1 = [
+    let saved_hi1 = [
         feedback_high_io[4],
         feedback_high_io[5],
         feedback_high_io[6],
         feedback_high_io[7],
     ];
+
+    let mut lo0 = saved_lo0;
+    let mut lo1 = saved_lo1;
+    let mut hi0 = saved_hi0;
+    let mut hi1 = saved_hi1;
+    let mut min_bits0 = [u32::MAX; 4];
+    let mut max_bits0 = [0_u32; 4];
+    let mut min_bits1 = [u32::MAX; 4];
+    let mut max_bits1 = [0_u32; 4];
 
     for k in 0..n {
         let s0 = lanes0[k];
@@ -122,24 +208,79 @@ fn reverb_fdn_shape_8lanes(
         let mut out0 = [0.0_f32; 4];
         let mut out1 = [0.0_f32; 4];
         for i in 0..4 {
-            let low_state0 = clean(lo_alpha * lo0[i] + one_minus_lo_alpha * s0[i]);
+            let low_state0 = lo_alpha * lo0[i] + one_minus_lo_alpha * s0[i];
             lo0[i] = low_state0;
             let low_shaped0 = s0[i] * mid0[i] + low_state0 * lmm0[i];
-            let high_state0 = clean(hi_alpha * hi0[i] + one_minus_hi_alpha * low_shaped0);
+            let high_state0 = hi_alpha * hi0[i] + one_minus_hi_alpha * low_shaped0;
             hi0[i] = high_state0;
             let shaped0 = (high_state0 + (low_shaped0 - high_state0) * hrat0[i]) * norm0[i];
             out0[i] = shaped0 + ex[i];
+            let a_lo0 = low_state0.to_bits() & 0x7FFF_FFFF;
+            let a_hi0 = high_state0.to_bits() & 0x7FFF_FFFF;
+            min_bits0[i] = min_bits0[i].min(a_lo0).min(a_hi0);
+            max_bits0[i] = max_bits0[i].max(a_lo0).max(a_hi0);
 
-            let low_state1 = clean(lo_alpha * lo1[i] + one_minus_lo_alpha * s1[i]);
+            let low_state1 = lo_alpha * lo1[i] + one_minus_lo_alpha * s1[i];
             lo1[i] = low_state1;
             let low_shaped1 = s1[i] * mid1[i] + low_state1 * lmm1[i];
-            let high_state1 = clean(hi_alpha * hi1[i] + one_minus_hi_alpha * low_shaped1);
+            let high_state1 = hi_alpha * hi1[i] + one_minus_hi_alpha * low_shaped1;
             hi1[i] = high_state1;
             let shaped1 = (high_state1 + (low_shaped1 - high_state1) * hrat1[i]) * norm1[i];
             out1[i] = shaped1 + ex[i];
+            let a_lo1 = low_state1.to_bits() & 0x7FFF_FFFF;
+            let a_hi1 = high_state1.to_bits() & 0x7FFF_FFFF;
+            min_bits1[i] = min_bits1[i].min(a_lo1).min(a_hi1);
+            max_bits1[i] = max_bits1[i].max(a_lo1).max(a_hi1);
         }
         lanes0[k] = out0;
         lanes1[k] = out1;
+    }
+
+    let min_all = min_bits0[0]
+        .min(min_bits0[1])
+        .min(min_bits0[2])
+        .min(min_bits0[3])
+        .min(min_bits1[0])
+        .min(min_bits1[1])
+        .min(min_bits1[2])
+        .min(min_bits1[3]);
+    let max_all = max_bits0[0]
+        .max(max_bits0[1])
+        .max(max_bits0[2])
+        .max(max_bits0[3])
+        .max(max_bits1[0])
+        .max(max_bits1[1])
+        .max(max_bits1[2])
+        .max(max_bits1[3]);
+    if n > 0 && (min_all < QUIET_BITS || max_all > BOUND_BITS) {
+        lo0 = saved_lo0;
+        lo1 = saved_lo1;
+        hi0 = saved_hi0;
+        hi1 = saved_hi1;
+        reverb_fdn_shape_8lanes_replay(
+            n,
+            line_buf,
+            lanes0,
+            lanes1,
+            late0,
+            late1,
+            lo_alpha,
+            one_minus_lo_alpha,
+            hi_alpha,
+            one_minus_hi_alpha,
+            mid0,
+            mid1,
+            lmm0,
+            lmm1,
+            hrat0,
+            hrat1,
+            norm0,
+            norm1,
+            &mut lo0,
+            &mut lo1,
+            &mut hi0,
+            &mut hi1,
+        );
     }
 
     feedback_low_io[0..4].copy_from_slice(&lo0);
