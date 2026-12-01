@@ -109,7 +109,7 @@ pub(super) fn read_fixed_span_scaled<const INIT: bool>(
     }
 }
 
-#[inline(always)]
+#[inline(never)]
 pub(super) fn push_span_cleaned(buf: &mut [f32], cursor: &mut usize, src: &[f32; CHUNK], n: usize) {
     let len = buf.len();
     let n = n.min(CHUNK);
@@ -271,10 +271,10 @@ pub(super) fn read_modulated_tap_span<const INIT: bool>(
     } else {
         (cos_bounds.1 * tap_sin, cos_bounds.0 * tap_sin)
     };
-    let d_lo =
-        (predelay + (early_base + (s_lo + c_lo) * spin_scale).max(0.0) + 1.0).clamp(1.0, in_max);
-    let d_hi =
-        (predelay + (early_base + (s_hi + c_hi) * spin_scale).max(0.0) + 1.0).clamp(1.0, in_max);
+    let raw_lo = early_base + (s_lo + c_lo) * spin_scale;
+    let raw_hi = early_base + (s_hi + c_hi) * spin_scale;
+    let d_lo = (predelay + raw_lo.max(0.0) + 1.0).clamp(1.0, in_max);
+    let d_hi = (predelay + raw_hi.max(0.0) + 1.0).clamp(1.0, in_max);
     let wf_lo = d_lo.floor();
     let wf_hi = d_hi.floor();
     if wf_lo == wf_hi {
@@ -287,7 +287,26 @@ pub(super) fn read_modulated_tap_span<const INIT: bool>(
         if start_a >= 1 && start_a + n <= len {
             let newer = &buf[start_a..start_a + n];
             let older = &buf[start_a - 1..start_a - 1 + n];
-            if INIT {
+            let unclamped = raw_lo >= 0.0
+                && (predelay + raw_lo + 1.0) >= 1.0
+                && (predelay + raw_hi + 1.0) <= in_max;
+            if unclamped {
+                if INIT {
+                    for k in 0..n {
+                        let spin = (sin_arr[k] * tap_cos + cos_arr[k] * tap_sin) * spin_scale;
+                        let d = predelay + (early_base + spin) + 1.0;
+                        let frac = d - wf_lo;
+                        acc[k] = (newer[k] + frac * (older[k] - newer[k])) * weight;
+                    }
+                } else {
+                    for k in 0..n {
+                        let spin = (sin_arr[k] * tap_cos + cos_arr[k] * tap_sin) * spin_scale;
+                        let d = predelay + (early_base + spin) + 1.0;
+                        let frac = d - wf_lo;
+                        acc[k] += (newer[k] + frac * (older[k] - newer[k])) * weight;
+                    }
+                }
+            } else if INIT {
                 for k in 0..n {
                     let spin = (sin_arr[k] * tap_cos + cos_arr[k] * tap_sin) * spin_scale;
                     let d = (predelay + (early_base + spin).max(0.0) + 1.0).clamp(1.0, in_max);
@@ -418,8 +437,10 @@ pub(super) fn read_modulated_line_span(
     } else {
         (cos_bounds.1 * tap_sin, cos_bounds.0 * tap_sin)
     };
-    let d_lo = (line_base + (s_lo + c_lo) * chorus_depth).clamp(1.0, line_max);
-    let d_hi = (line_base + (s_hi + c_hi) * chorus_depth).clamp(1.0, line_max);
+    let raw_lo = line_base + (s_lo + c_lo) * chorus_depth;
+    let raw_hi = line_base + (s_hi + c_hi) * chorus_depth;
+    let d_lo = raw_lo.clamp(1.0, line_max);
+    let d_hi = raw_hi.clamp(1.0, line_max);
     let wf_lo = d_lo.floor();
     let wf_hi = d_hi.floor();
     if wf_lo == wf_hi {
@@ -432,11 +453,21 @@ pub(super) fn read_modulated_line_span(
         if start_a >= 1 && start_a + n <= len {
             let newer = &buf[start_a..start_a + n];
             let older = &buf[start_a - 1..start_a - 1 + n];
-            for k in 0..n {
-                let modulation = (chorus_sin[k] * tap_cos + chorus_cos[k] * tap_sin) * chorus_depth;
-                let d = (line_base + modulation).clamp(1.0, line_max);
-                let frac = d - wf_lo;
-                out[k] = newer[k] + frac * (older[k] - newer[k]);
+            if raw_lo >= 1.0 && raw_hi <= line_max {
+                for k in 0..n {
+                    let modulation =
+                        (chorus_sin[k] * tap_cos + chorus_cos[k] * tap_sin) * chorus_depth;
+                    let frac = (line_base + modulation) - wf_lo;
+                    out[k] = newer[k] + frac * (older[k] - newer[k]);
+                }
+            } else {
+                for k in 0..n {
+                    let modulation =
+                        (chorus_sin[k] * tap_cos + chorus_cos[k] * tap_sin) * chorus_depth;
+                    let d = (line_base + modulation).clamp(1.0, line_max);
+                    let frac = d - wf_lo;
+                    out[k] = newer[k] + frac * (older[k] - newer[k]);
+                }
             }
             return;
         }

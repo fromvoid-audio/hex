@@ -570,3 +570,111 @@ fn mature_settled_speculative_and_replay_match_per_frame_oracle_bit_for_bit() {
         );
     }
 }
+
+#[test]
+fn fused_early_8tap_and_unclamped_modulation_match_per_frame_oracle_bit_for_bit() {
+    // Verify clean() matches the canonical IEEE-754 clamp(-32, 32) / quiet-floor
+    // contract bit-for-bit on special and boundary values.
+    let quiet = hex_dsp::QUIET_FLOOR_F32;
+    for value in [
+        0.0_f32,
+        -0.0,
+        quiet * 0.5,
+        -quiet * 0.5,
+        quiet,
+        -quiet,
+        1.0,
+        -1.0,
+        32.0,
+        -32.0,
+        32.5,
+        -32.5,
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+    ] {
+        let expected = if value.abs() >= quiet {
+            value.clamp(-32.0, 32.0)
+        } else {
+            0.0
+        };
+        assert_eq!(
+            clean(value).to_bits(),
+            expected.to_bits(),
+            "clean({value:?}) mismatch"
+        );
+    }
+
+    // Exercise both spin-modulated (fused 8-tap + per-tap integer-crossing/wrap
+    // fallback) and static 8-tap early reflections, with chorus on/off, across
+    // odd/boundary chunk sizes.
+    for (spin_on, chorus_on, spin_rate) in [
+        (false, false, 0.0_f32),
+        (true, true, 0.35_f32),
+        (true, false, 6.0_f32),
+    ] {
+        let mut settings = Settings::default_values();
+        settings.0[super::super::index(p::SPIN).unwrap()] = if spin_on { 1.0 } else { 0.0 };
+        settings.0[super::super::index(p::SPIN_RATE).unwrap()] = spin_rate;
+        settings.0[super::super::index(p::SPIN_AMOUNT).unwrap()] = 0.5;
+        settings.0[super::super::index(p::CHORUS).unwrap()] = if chorus_on { 1.0 } else { 0.0 };
+        settings.0[super::super::index(p::CHORUS_RATE).unwrap()] = 1.25;
+        settings.0[super::super::index(p::CHORUS_AMOUNT).unwrap()] = 0.6;
+        settings.0[super::super::index(p::DRY_WET).unwrap()] = 0.65;
+
+        let prepared = PreparedReverb::new(48_000, settings).unwrap();
+        let mut fast = prepared.runtime().unwrap();
+        let mut oracle = prepared.runtime().unwrap();
+
+        // Warm past ring maturity (~2,500 frames) so both paths enter settled mature mode.
+        let warmup: Vec<StereoFrame> = (0..2_600)
+            .map(|i| {
+                let t = i as f32;
+                [(t * 0.037).sin() * 0.35, (t * 0.053).cos() * 0.35]
+            })
+            .collect();
+        for chunk in warmup.chunks(128) {
+            let mut f = chunk.to_vec();
+            let mut o = chunk.to_vec();
+            fast.begin_block();
+            fast.process_block(&mut f, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+            fast.commit_block();
+            oracle.begin_block();
+            for frame in &mut o {
+                oracle.frame(frame, None);
+            }
+            oracle.commit_block();
+        }
+
+        let mut phase = 0usize;
+        for block_len in [1usize, 3, 17, 63, 64, 65, 127, 128, 193] {
+            let src: Vec<StereoFrame> = (0..block_len)
+                .map(|i| {
+                    let t = (phase + i) as f32;
+                    [(t * 0.041).sin() * 0.4, (t * 0.067).cos() * 0.4]
+                })
+                .collect();
+            phase += block_len;
+            let mut f = src.clone();
+            let mut o = src;
+
+            fast.begin_block();
+            fast.process_block(&mut f, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+            fast.commit_block();
+
+            oracle.begin_block();
+            for frame in &mut o {
+                oracle.frame(frame, None);
+            }
+            oracle.commit_block();
+
+            for (i, (a, b)) in f.iter().zip(&o).enumerate() {
+                assert_eq!(
+                    a.map(f32::to_bits),
+                    b.map(f32::to_bits),
+                    "spin={spin_on} chorus={chorus_on} block_len={block_len} frame={i}: {a:?} != {b:?}"
+                );
+            }
+        }
+    }
+}
