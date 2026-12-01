@@ -1,0 +1,718 @@
+//! `EditorView` constructors and test-fixture builder entry points.
+
+use super::*;
+
+impl EditorView {
+    pub(super) fn new_with_backend(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        backend: crate::EditorBackend,
+    ) -> Self {
+        let mut view = Self::new(
+            window,
+            cx,
+            backend.service,
+            Err("preparing audio output".into()),
+        );
+        view.attach_service_wake();
+        view.audio_events = backend.audio_events;
+        view.audio_pub.source_reservation = Some(backend.source_reservation);
+        view.status = "preparing audio output".into();
+        // A session that ended unexpectedly may have left untitled work.
+        view.check_leftover_recovery(None);
+        view
+    }
+
+    /// Wire the session service worker to wake this editor's poll loop immediately.
+    pub(super) fn attach_service_wake(&self) {
+        self.service
+            .set_wake_callback(Some(self.poll_cadence.wake_callback()));
+    }
+
+    pub(super) fn new(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        service: Service,
+        output: Result<crate::EditorAudio, String>,
+    ) -> Self {
+        #[cfg(not(test))]
+        {
+            Self::new_with_optional_browser_paths(
+                window,
+                cx,
+                service,
+                output,
+                (
+                    browser::default_preferences_path(),
+                    recent_projects::default_preferences_path(),
+                    theme_settings::default_preferences_path(),
+                    project_directory::default_preferences_path(),
+                ),
+                #[cfg(feature = "ui-test-support")]
+                None,
+            )
+        }
+        #[cfg(test)]
+        {
+            Self::new_with_browser_paths(
+                window,
+                cx,
+                service,
+                output,
+                (
+                    std::path::PathBuf::new(),
+                    std::path::PathBuf::new(),
+                    std::path::PathBuf::new(),
+                    std::path::PathBuf::new(),
+                ),
+                #[cfg(feature = "ui-test-support")]
+                None,
+                test_environment::Inputs {
+                    defaults: [true; 4],
+                    ..Default::default()
+                },
+            )
+        }
+    }
+
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn new_for_test(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        service: Service,
+        output: Result<crate::EditorAudio, String>,
+        preferences_path: std::path::PathBuf,
+        recent_projects_path: std::path::PathBuf,
+    ) -> Self {
+        Self::new_with_browser_paths(
+            window,
+            cx,
+            service,
+            output,
+            (
+                preferences_path,
+                recent_projects_path,
+                std::path::PathBuf::new(),
+                std::path::PathBuf::new(),
+            ),
+            #[cfg(feature = "ui-test-support")]
+            None,
+            test_environment::Inputs {
+                defaults: [false, false, true, true],
+                ..Default::default()
+            },
+        )
+    }
+
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn new_for_test_with_theme_preferences_path(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        service: Service,
+        output: Result<crate::EditorAudio, String>,
+        preferences_path: std::path::PathBuf,
+        recent_projects_path: std::path::PathBuf,
+        theme_preferences_path: std::path::PathBuf,
+    ) -> Self {
+        Self::new_with_browser_preferences_path(
+            window,
+            cx,
+            service,
+            output,
+            preferences_path,
+            recent_projects_path,
+            theme_preferences_path,
+        )
+    }
+
+    /// Bound all filesystem discovery before any worker starts.
+    #[cfg(feature = "ui-test-support")]
+    pub(super) fn new_for_test_with_browser_directory(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        service: Service,
+        directory: &std::path::Path,
+    ) -> Self {
+        Self::new_for_test_with_project_preferences(
+            window,
+            cx,
+            service,
+            directory,
+            directory.join("project-directory.json"),
+        )
+    }
+
+    #[cfg(feature = "ui-test-support")]
+    pub(super) fn new_for_test_with_project_preferences(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        service: Service,
+        directory: &std::path::Path,
+        project_preferences: std::path::PathBuf,
+    ) -> Self {
+        Self::new_with_browser_paths(
+            window,
+            cx,
+            service,
+            Err("offline ui test".into()),
+            (
+                directory.join("browser.json"),
+                directory.join("recent-projects.json"),
+                directory.join("theme.json"),
+                project_preferences,
+            ),
+            #[cfg(test)]
+            None,
+            #[cfg(not(test))]
+            Some(sampler_load::FixturePaths {
+                home: directory.to_path_buf(),
+                directory: directory.join("samples"),
+            }),
+            #[cfg(test)]
+            test_environment::Inputs {
+                directory: Some(directory.join("samples")),
+                ..Default::default()
+            },
+        )
+    }
+
+    /// Reuse the fixture's actual path owner before any startup work escapes.
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn new_for_test_with_environment(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        service: Service,
+        environment: Arc<test_environment::Environment>,
+    ) -> Self {
+        let directory = environment.root().join("samples");
+        Self::new_with_browser_paths(
+            window,
+            cx,
+            service,
+            Err("offline ui test".into()),
+            (
+                std::path::PathBuf::new(),
+                std::path::PathBuf::new(),
+                std::path::PathBuf::new(),
+                std::path::PathBuf::new(),
+            ),
+            #[cfg(feature = "ui-test-support")]
+            None,
+            test_environment::Inputs {
+                existing_environment: Some(environment),
+                directory: Some(directory),
+                defaults: [true; 4],
+                ..Default::default()
+            },
+        )
+    }
+
+    #[cfg(any(all(test, feature = "ui-test-support"), feature = "profiling-tools"))]
+    pub(super) fn new_with_browser_preferences_path(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        service: Service,
+        output: Result<crate::EditorAudio, String>,
+        preferences_path: std::path::PathBuf,
+        recent_projects_path: std::path::PathBuf,
+        theme_preferences_path: std::path::PathBuf,
+    ) -> Self {
+        #[cfg(test)]
+        {
+            Self::new_with_browser_paths(
+                window,
+                cx,
+                service,
+                output,
+                (
+                    preferences_path,
+                    recent_projects_path,
+                    theme_preferences_path,
+                    std::path::PathBuf::new(),
+                ),
+                #[cfg(feature = "ui-test-support")]
+                None,
+                test_environment::Inputs {
+                    defaults: [false, false, false, true],
+                    ..Default::default()
+                },
+            )
+        }
+        #[cfg(not(test))]
+        {
+            Self::new_with_optional_browser_paths(
+                window,
+                cx,
+                service,
+                output,
+                (
+                    Some(preferences_path),
+                    Some(recent_projects_path),
+                    Some(theme_preferences_path),
+                    project_directory::default_preferences_path(),
+                ),
+                #[cfg(feature = "ui-test-support")]
+                None,
+            )
+        }
+    }
+
+    #[cfg(any(test, feature = "ui-test-support"))]
+    pub(super) fn new_with_browser_paths(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        service: Service,
+        output: Result<crate::EditorAudio, String>,
+        paths: (
+            std::path::PathBuf,
+            std::path::PathBuf,
+            std::path::PathBuf,
+            std::path::PathBuf,
+        ),
+        #[cfg(feature = "ui-test-support")] fixture_paths: Option<sampler_load::FixturePaths>,
+        #[cfg(test)] test_paths: test_environment::Inputs,
+    ) -> Self {
+        #[cfg(test)]
+        let test_environment = test_paths.existing_environment.unwrap_or_else(|| {
+            test_environment::Environment::new()
+                .expect("could not create private editor test environment; no ambient fallback")
+        });
+        #[cfg(test)]
+        let paths = test_environment.resolve_paths(paths, test_paths.defaults);
+        Self::new_with_optional_browser_paths(
+            window,
+            cx,
+            service,
+            output,
+            (Some(paths.0), Some(paths.1), Some(paths.2), Some(paths.3)),
+            #[cfg(feature = "ui-test-support")]
+            fixture_paths,
+            #[cfg(test)]
+            test_environment,
+            #[cfg(test)]
+            test_paths.home,
+            #[cfg(test)]
+            test_paths.directory,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn new_with_optional_browser_paths(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        mut service: Service,
+        output: Result<crate::EditorAudio, String>,
+        paths: (
+            Option<std::path::PathBuf>,
+            Option<std::path::PathBuf>,
+            Option<std::path::PathBuf>,
+            Option<std::path::PathBuf>,
+        ),
+        #[cfg(feature = "ui-test-support")] fixture_paths: Option<sampler_load::FixturePaths>,
+        #[cfg(test)] test_environment: std::sync::Arc<test_environment::Environment>,
+        #[cfg(test)] test_home: Option<std::path::PathBuf>,
+        #[cfg(test)] test_directory: Option<std::path::PathBuf>,
+    ) -> Self {
+        #[cfg(all(test, feature = "ui-test-support"))]
+        cx.use_test_assets(crate::assets::HexAssets);
+        crate::diagnostics::attach_service(cx, &service);
+
+        let (
+            preferences_path,
+            recent_projects_path,
+            theme_preferences_path,
+            project_directory_path,
+        ) = paths;
+        let device_defaults_error = preferences_path
+            .as_deref()
+            .and_then(|path| path.parent())
+            .filter(|path| !path.as_os_str().is_empty())
+            .ok_or_else(|| "device default data folder is unavailable".to_owned())
+            .and_then(|root| service.set_device_defaults_directory(root.to_path_buf()))
+            .err();
+        let (audio, status) = match output {
+            Ok(audio) => (Some(audio), "loading project · audio ready".into()),
+            Err(error) => (
+                None,
+                format!(
+                    "audio unavailable · offline editing · {}",
+                    error.to_lowercase()
+                ),
+            ),
+        };
+        let poll_cadence = Self::spawn_poll(window, cx);
+        // Production attaches the worker wake callback unconditionally so solicited
+        // edits wake the UI without waiting for the 16 ms timer. Under `#[cfg(test)]`,
+        // GPUI's virtual-clock `TestDispatcher` runs delayed-ACK and disposable-service
+        // fixtures that expect `run_until_parked()` not to race the OS worker thread;
+        // `new_with_backend` (the production entrypoint) and wake-focused UI tests
+        // attach the callback directly.
+        #[cfg(not(test))]
+        service.set_wake_callback(Some(poll_cadence.wake_callback()));
+        let keyboard_window_id = window.window_handle().window_id();
+        let keyboard_entity = cx.entity().downgrade();
+        let computer_keyboard_keys = cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle().window_id() != keyboard_window_id {
+                return;
+            }
+            crate::diagnostics::record_key(cx, event);
+            if let Some(entity) = keyboard_entity.upgrade() {
+                entity.update(cx, |view, _| view.wake_poll());
+            }
+            // A key during the potentially slow helper handshake cancels the
+            // pending quit before the key can alter a project or local draft.
+            if let Some(entity) = keyboard_entity.upgrade()
+                && entity.read(cx).update_preparing()
+            {
+                entity.update(cx, |view, cx| view.cancel_requested_update(cx));
+            }
+            // A completed drag can leave this window with no mounted editor
+            // focus. Restore it and deliver the first Space press here;
+            // subsequent keys, including repeats, take the normal raw-key path.
+            if event.keystroke.key == "space"
+                && event.keystroke.modifiers == gpui::Modifiers::default()
+                && let Some(entity) = keyboard_entity.upgrade()
+                && !entity.read(cx).focus.contains_focused(window, cx)
+                && !event.context_stack.iter().any(|context| {
+                    context.contains("hex_text_editing")
+                        || context.contains("hex_text_input")
+                        || context.contains("hex_browser_search")
+                })
+            {
+                entity.update(cx, |view, cx| {
+                    let cursor = view.focused_clip_editor_play_start(window);
+                    view.focus.focus(window);
+                    let _scope = crate::diagnostics::action_scope(cx, "hex_editor::TogglePlay");
+                    view.toggle_play_with_clip_cursor(cursor);
+                    cx.notify();
+                });
+                cx.stop_propagation();
+                return;
+            }
+            if window.window_handle().window_id() == keyboard_window_id
+                && let Some(entity) = keyboard_entity.upgrade()
+                && (entity.read(cx).tuning_audition_accepts(
+                    &event.keystroke.key,
+                    event.keystroke.modifiers,
+                    window,
+                ) || entity.read(cx).computer_keyboard_accepts(
+                    &event.keystroke.key,
+                    event.keystroke.modifiers,
+                    window,
+                    cx,
+                ))
+            {
+                cx.stop_propagation();
+            }
+        });
+        let focus = cx.focus_handle();
+        let scrub_focus_blur = cx.on_blur(&focus, window, |view, window, cx| {
+            view.clear_time_selection_key_on_blur(window, cx);
+            if !view.focus.is_focused(window) {
+                view.cancel_fade_gesture(cx);
+                view.cancel_clip_gain(cx);
+                view.cancel_project_spectrum_resize(cx);
+                view.cancel_clip_detail_resize(cx);
+                if view.cancel_trim_gesture(cx) {
+                    cx.stop_active_drag(window);
+                    // Blur runs after paint in GPUI's focus phase. Notify again
+                    // through the normal effect queue so the canceled overlay
+                    // is removed in the next frame, without another input.
+                    cx.defer_in(window, |_, _, cx| cx.notify());
+                }
+                view.cancel_track_resize(cx);
+            }
+            view.blur_computer_keyboard(window);
+            view.midi_editor.step.cancel_pending();
+            view.invalidate_hardware_step();
+            if view.cancel_loop_rail_gesture()
+                | view.cancel_locked_play_start_drag()
+                | view.cancel_focal_delete()
+            {
+                cx.defer_in(window, |_, _, cx| cx.notify());
+            }
+            if view.cancel_scrub() | view.cancel_clip_paint() | view.cancel_section_pointer() {
+                cx.notify();
+            }
+        });
+        let audio_event_focus = cx.focus_handle();
+        let audio_event_blur = cx.on_blur(&audio_event_focus, window, |view, window, cx| {
+            view.clear_time_selection_key_on_blur(window, cx);
+            view.audio_detail.event.gesture = None;
+            view.cancel_audio_loop_gesture();
+            view.audio_detail.event.fade_key_held = false;
+            cx.notify();
+        });
+        let midi_focus = cx.focus_handle();
+        let focus_blur = cx.on_blur(&midi_focus, window, |view, window, cx| {
+            view.clear_time_selection_key_on_blur(window, cx);
+            view.blur_computer_keyboard(window);
+            view.midi_editor.step.cancel_pending();
+            view.invalidate_hardware_step();
+            let midi_cancelled = view.cancel_midi_note_gesture();
+            if midi_cancelled {
+                // Focus listeners run after frame swap; invalidate once the
+                // normal effect queue resumes so stationary previews disappear.
+                cx.defer_in(window, |_, _, cx| cx.notify());
+            }
+        });
+        let window_activation = cx.observe_window_activation(window, |view, window, cx| {
+            if !window.is_window_active() {
+                view.interaction.time_selection_key_held = false;
+                view.section_loop_key = Default::default();
+                let focal_delete_cancelled = view.cancel_focal_delete();
+                let boundary_cancelled = device_panel::cancel_sampler_boundary(view);
+                let browser_cancelled = view.cancel_active_browser_audio_drag();
+                view.cancel_tuning_audition();
+                view.cancel_fade_gesture(cx);
+                view.cancel_clip_gain(cx);
+                view.cancel_project_spectrum_resize(cx);
+                view.cancel_clip_detail_resize(cx);
+                if view.cancel_trim_gesture(cx) {
+                    cx.stop_active_drag(window);
+                }
+                view.cancel_track_resize(cx);
+                view.release_computer_keyboard_on_deactivate();
+                view.midi_editor.step.cancel_pending();
+                view.invalidate_hardware_step();
+                view.audio_detail.event.gesture = None;
+                view.audio_detail.event.fade_key_held = false;
+                let midi_cancelled = view.cancel_midi_note_gesture();
+                let scrub_cancelled = view.cancel_scrub();
+                let paint_cancelled = view.cancel_audio_loop_gesture()
+                    | view.cancel_clip_paint()
+                    | view.cancel_section_pointer()
+                    | view.cancel_track_reorder()
+                    | view.locators.cancel_drag()
+                    | view.cancel_locked_play_start_drag();
+                if let Some(audio) = view.audio.as_mut() {
+                    let _ = audio.control.audition_cancel();
+                }
+                device_panel::clear_eq8_audition_gesture_flags(view);
+                if boundary_cancelled
+                    || browser_cancelled
+                    || focal_delete_cancelled
+                    || midi_cancelled
+                    || scrub_cancelled
+                    || paint_cancelled
+                {
+                    cx.notify();
+                }
+            }
+        });
+        let window_bounds = cx.observe_window_bounds(window, |view, window, cx| {
+            device_panel::cancel_sampler_boundary(view);
+            view.locators.cancel_drag();
+            view.cancel_fade_gesture(cx);
+            view.cancel_clip_gain(cx);
+            view.cancel_project_spectrum_resize(cx);
+            view.cancel_clip_detail_resize(cx);
+            if view.cancel_trim_gesture(cx) {
+                cx.stop_active_drag(window);
+            }
+            view.cancel_track_resize(cx);
+            view.audio_detail.event.gesture = None;
+            view.audio_detail.event.fade_key_held = false;
+            if view.cancel_midi_note_gesture()
+                | view.cancel_audio_loop_gesture()
+                | view.cancel_track_reorder()
+                | view.cancel_scrub()
+                | view.cancel_locked_play_start_drag()
+                | view.cancel_clip_paint()
+                | view.cancel_section_pointer()
+                | view.cancel_focal_delete()
+            {
+                cx.notify();
+            }
+        });
+        focus.focus(window);
+        let browser = browser::BrowserState::new(
+            cx,
+            preferences_path,
+            #[cfg(test)]
+            Some(test_home.unwrap_or_else(|| test_environment.home.clone())),
+        );
+        let recent_projects = RecentProjectsState::new(recent_projects_path);
+        let project_directory = project_directory::State::new(project_directory_path);
+        let playback_settings = playback_settings::State::new(
+            theme_preferences_path
+                .as_ref()
+                .map(|path| path.with_file_name("playback.json")),
+        );
+        let audio_device_settings = audio_device_settings::State::new(
+            theme_preferences_path
+                .as_ref()
+                .map(|path| path.with_file_name("audio-device.json")),
+        );
+        let audio_import_settings = audio_import_settings::State::new(
+            theme_preferences_path
+                .as_ref()
+                .map(|path| path.with_file_name("audio-import.json")),
+        );
+        let track_defaults = track_defaults::State::new(
+            theme_preferences_path
+                .as_ref()
+                .map(|path| path.with_file_name("track-defaults.json")),
+        );
+        let controller_input = controller_input::ControllerInput::new(
+            theme_preferences_path
+                .as_ref()
+                .map(|path| path.with_file_name("midi-input.json")),
+        );
+        let theme_settings =
+            theme_settings::ThemeSettingsState::new(theme_preferences_path, window, cx);
+        let waveform_geometry = Rc::new(std::cell::RefCell::new(
+            waveform_geometry::WaveformGeometryCache::default(),
+        ));
+        let mut view = Self {
+            transport_trace: crate::diagnostics::TransportTrace::from_app(cx),
+            service,
+            track_switch_observation: None,
+            audio,
+            audio_events: std::sync::mpsc::channel().1,
+            state: None,
+            leftover_recovery: Default::default(),
+            truncated_import: Default::default(),
+            selected_track: None,
+            track_selection: selection::TrackSelection::default(),
+            gain_lane: gain_lane::GainLane::default(),
+            automation_view: automation_view::AutomationView::default(),
+            project_tempo_control: None,
+            track_gain_controls: track_gain::Controls::default(),
+            gain_recorder: gain_recording::Recorder::default(),
+            native_automation_recorder: native_automation_recording::Recorder::default(),
+            automation_take_recovery: automation_take_recovery::Recovery::default(),
+            selected_clip: None,
+            clip_selection: clip_selection::ClipSelection::default(),
+            submitted_clip_cuts: Vec::new(),
+            clip_name_edit: None,
+            sections: arrangement_sections::Sections::default(),
+            locators: arrangement_locators::Locators::new(cx),
+            section_autoplay: false,
+            section_loop_key: Default::default(),
+            focal_delete: Default::default(),
+            track_name: track_name::TrackNameState::default(),
+            track_tags: track_tags::State::default(),
+            mode: EditorMode::Arrangement,
+            browser,
+            device_panel: device_panel::DevicePanelState::default(),
+            midi_editor: domains::MidiEditorState::new(
+                midi_focus,
+                [focus_blur, window_activation, window_bounds],
+            ),
+            audio_detail: domains::AudioEventEditorState::new(
+                audio_event_focus,
+                audio_event_blur,
+                Rc::new(waveform_geometry::WaveformViewCache::new(Rc::clone(
+                    &waveform_geometry,
+                ))),
+            ),
+            session_grid: domains::SessionGridState::default(),
+            settings: domains::SettingsState {
+                recent_projects,
+                project_directory,
+                changelog: changelog::State::new(cx),
+                issue_report: issue_report::State::new(cx),
+                missing_media: None,
+                theme: theme_settings,
+                audio_device: audio_device_settings,
+                project_rate: project_rate_settings::State::default(),
+                audio_import: audio_import_settings,
+                playback: playback_settings,
+                track_defaults,
+                tuning: tuning::TuningState::new(cx),
+            },
+            persistence: domains::PersistenceState::default(),
+            audio_pub: domains::AudioPublicationState::default(),
+            timeline_caches: domains::TimelineCacheState::new(Rc::new(
+                waveform_geometry::WaveformViewCache::new(waveform_geometry),
+            )),
+            interaction: domains::ArrangementInteractionState::default(),
+            poll_cadence,
+            pending_requests: VecDeque::new(),
+            audio_recorder: Default::default(),
+            record_mode: Default::default(),
+            capture_midi: capture_midi::CaptureMidiState::new(),
+            worker_requests_pending: 0,
+            viewport: None,
+            arranger_navigation: arranger_navigation::Extent::default(),
+            zoom_fit: zoom_fit::State::default(),
+            show_track_latency: false,
+            track_meters: Default::default(),
+            track_performance: Default::default(),
+            play_intent: play_intent::Tracker::default(),
+            duplicate_intent: DuplicateIntent::default(),
+            pending_track_clipboard: None,
+            pending_empty_tracks: Vec::new(),
+            next_empty_track_id: 0,
+            track_clipboard_context: None,
+            pending_group_copy: None,
+            committed_paste_view: None,
+            committed_time_range_copy_view: None,
+            group_selection_history: group_selection::SelectionHistory::default(),
+            pending_clip_move: None,
+            expected_clip_preview: None,
+            applied_clip_preview: None,
+            clip_preview_may_apply: false,
+            status,
+            error: device_defaults_error.map(Into::into),
+            stream_source_warning: false,
+            recovery_failure: None,
+            recovery_prompt_open: false,
+            computer_keyboard: computer_keyboard::ComputerKeyboard::default(),
+            controller_input,
+            _computer_keyboard_keys: computer_keyboard_keys,
+            focus,
+            _scrub_focus_lifecycle: scrub_focus_blur,
+            track_scroll: track_layout::TrackScroll::new(),
+            track_layout: track_layout::TrackLayout::default(),
+            arrangement_focus: arrangement_focus::State::default(),
+            track_hierarchy_indent: track_hierarchy_indent::HierarchyIndent::default(),
+            track_reorder: track_reorder::TrackReorder::default(),
+            #[cfg(all(test, feature = "ui-test-support"))]
+            track_row_builds: 0,
+            redraw_gate: RedrawGate::default(),
+            cpu_meter: cpu_meter::CpuMeter::default(),
+            output_meter_frame: None,
+            playback_subviews: playback_subviews::PlaybackSubviews::new(
+                cx.entity().downgrade(),
+                cx,
+            ),
+            section_marker_only_modifier: false,
+            #[cfg(all(test, feature = "ui-test-support"))]
+            render_count: 0,
+            disk_overload: disk_overload::DiskOverload::default(),
+            project_generation: 0,
+            track_io: track_io::TrackIoUiState::default(),
+            #[cfg(test)]
+            test_probes: domains::EditorTestProbes::default(),
+            snap_grid: musical_time::SnapGrid::default(),
+            input_quantization: hex_project::InputQuantization::Sixteenth,
+            #[cfg(test)]
+            test_environment,
+            context_menu: None,
+        };
+        let view_entity = cx.entity().downgrade();
+        issue_report::register_opener(cx, view_entity, window.window_handle());
+        #[cfg(test)]
+        if let Some(directory) = test_directory {
+            view.browser.directory = directory.clone();
+            view.browser.places = vec![directory];
+        }
+        #[cfg(feature = "ui-test-support")]
+        if let Some(paths) = fixture_paths {
+            view.browser
+                .set_native_sampler_fixture_paths(paths.home, paths.directory);
+        }
+        view.browser_scan_initial(cx);
+        view.start_recent_projects_load(cx);
+        view.start_project_directory_load(cx);
+        view.start_theme_preferences_load(cx);
+        view.start_audio_device_preferences_load(cx);
+        view.start_audio_import_preferences_load(cx);
+        view.start_playback_preferences_load(cx);
+        view.start_track_defaults_load(cx);
+        view.start_controller_preferences_load(cx);
+        view
+    }
+}

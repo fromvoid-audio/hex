@@ -1,9 +1,10 @@
 #[cfg(all(test, not(feature = "ui-test-support")))]
 #[test]
 fn timeline_shortcuts_parse() {
+    use super::keybindings::escape_binding;
     use super::{
         FitTimeline, KeyBinding, PanTimelineLeft, PanTimelineRight, SaveAsProject, SaveProject,
-        SelectAllMidiNotes, ToggleMidiDrawMode, ZoomIn, ZoomOut, escape_binding,
+        SelectAllMidiNotes, ToggleMidiDrawMode, ZoomIn, ZoomOut,
     };
 
     let _zoom_in = KeyBinding::new("cmd-=", ZoomIn, Some("hex_editor"));
