@@ -117,6 +117,239 @@ impl ExportFormat {
     }
 }
 
+/// Branchless exponent-carry finiteness, nonzero, all-nonzero, and in-range
+/// (`|sample| <= 1.0`) scan over stereo frames.
+///
+/// For any IEEE-754 `f32`, `(bits & 0x7f80_0000).wrapping_add(0x0080_0000) & 0x8000_0000`
+/// is nonzero iff all 8 exponent bits are set (`NaN` or `±Inf`), independent of
+/// CPU FTZ/DAZ mode. Returns `(all_finite, any_nonzero, all_nonzero, no_overs)`.
+#[inline]
+fn scan_frames_flags(frames: &[Frame]) -> (bool, bool, bool, bool) {
+    const EXP_MASK: u32 = 0x7f80_0000;
+    const EXP_LSB: u32 = 0x0080_0000;
+    const SIGN_BIT: u32 = 0x8000_0000;
+    const MAG_MASK: u32 = 0x7fff_ffff;
+    const ONE_BITS: u32 = 0x3f80_0000;
+    let samples = frames.as_flattened();
+    let (chunks, rem) = samples.as_chunks::<16>();
+    let mut bad = [0_u32; 16];
+    let mut nz = [0_u32; 16];
+    let mut has_zero = [0_u32; 16];
+    let mut has_over = [0_u32; 16];
+    for chunk in chunks {
+        for i in 0..16 {
+            let bits = chunk[i].to_bits();
+            let mag = bits & MAG_MASK;
+            bad[i] |= (bits & EXP_MASK).wrapping_add(EXP_LSB);
+            nz[i] |= mag;
+            has_zero[i] |= u32::from(mag == 0);
+            has_over[i] |= u32::from(mag > ONE_BITS);
+        }
+    }
+    let mut bad_acc = 0_u32;
+    let mut nz_acc = 0_u32;
+    let mut zero_acc = 0_u32;
+    let mut over_acc = 0_u32;
+    for i in 0..16 {
+        bad_acc |= bad[i];
+        nz_acc |= nz[i];
+        zero_acc |= has_zero[i];
+        over_acc |= has_over[i];
+    }
+    for &sample in rem {
+        let bits = sample.to_bits();
+        let mag = bits & MAG_MASK;
+        bad_acc |= (bits & EXP_MASK).wrapping_add(EXP_LSB);
+        nz_acc |= mag;
+        zero_acc |= u32::from(mag == 0);
+        over_acc |= u32::from(mag > ONE_BITS);
+    }
+    (
+        (bad_acc & SIGN_BIT) == 0,
+        nz_acc != 0,
+        zero_acc == 0,
+        over_acc == 0,
+    )
+}
+
+#[inline(always)]
+fn fill_tpdf_offsets_array<const N: usize>(dither: Pcm16Quantiser, mut pos: u64) -> [f32; N] {
+    let mut dst = [0.0_f32; N];
+    let (chunks, rem) = dst.as_chunks_mut::<4>();
+    for chunk in chunks {
+        let p0 = pos;
+        let p1 = pos.wrapping_add(1);
+        let p2 = pos.wrapping_add(2);
+        let p3 = pos.wrapping_add(3);
+        pos = pos.wrapping_add(4);
+        chunk[0] = dither.tpdf_offset(p0);
+        chunk[1] = dither.tpdf_offset(p1);
+        chunk[2] = dither.tpdf_offset(p2);
+        chunk[3] = dither.tpdf_offset(p3);
+    }
+    for slot in rem {
+        *slot = dither.tpdf_offset(pos);
+        pos = pos.wrapping_add(1);
+    }
+    dst
+}
+
+#[inline(never)]
+fn fill_tpdf_offsets_slice(dither: Pcm16Quantiser, mut pos: u64, dst: &mut [f32]) {
+    let (chunks, rem) = dst.as_chunks_mut::<4>();
+    for chunk in chunks {
+        let p0 = pos;
+        let p1 = pos.wrapping_add(1);
+        let p2 = pos.wrapping_add(2);
+        let p3 = pos.wrapping_add(3);
+        pos = pos.wrapping_add(4);
+        chunk[0] = dither.tpdf_offset(p0);
+        chunk[1] = dither.tpdf_offset(p1);
+        chunk[2] = dither.tpdf_offset(p2);
+        chunk[3] = dither.tpdf_offset(p3);
+    }
+    for slot in rem {
+        *slot = dither.tpdf_offset(pos);
+        pos = pos.wrapping_add(1);
+    }
+}
+
+// Inputs are pre-validated finite by `scan_frames_flags`; `.min().max()` maps
+// directly to branchless NEON `fminnm.4s`/`fmaxnm.4s`.
+#[allow(clippy::manual_clamp)]
+#[inline(never)]
+fn quantise_pcm16_nonzero_in_range(samples: &[f32], offsets: &[f32], out: &mut [u8]) {
+    let n = samples.len().min(offsets.len()).min(out.len() / 2);
+    let samples = &samples[..n];
+    let offsets = &offsets[..n];
+    let (out_chunks, _) = out[..n * 2].as_chunks_mut::<2>();
+    for ((&sample, &dither), dst) in samples.iter().zip(offsets).zip(out_chunks) {
+        let scaled = sample * 32_767.0 + dither;
+        let rounded = scaled.round().min(32_767.0).max(-32_767.0);
+        let q = (rounded as i32) as i16;
+        *dst = q.to_le_bytes();
+    }
+}
+
+#[allow(clippy::manual_clamp)]
+#[inline(never)]
+fn quantise_pcm16_nonzero_chunk(samples: &[f32], offsets: &[f32], out: &mut [u8]) -> u64 {
+    let n = samples.len().min(offsets.len()).min(out.len() / 2);
+    let samples = &samples[..n];
+    let offsets = &offsets[..n];
+    let (out_chunks, _) = out[..n * 2].as_chunks_mut::<2>();
+    let mut clipped = 0_u64;
+    for ((&sample, &dither), dst) in samples.iter().zip(offsets).zip(out_chunks) {
+        let over = sample.abs() > 1.0;
+        let clamped = sample.min(1.0).max(-1.0);
+        let scaled = clamped * 32_767.0 + dither;
+        let rounded = scaled.round().min(32_767.0).max(-32_767.0);
+        let q = (rounded as i32) as i16;
+        clipped += u64::from(over);
+        *dst = q.to_le_bytes();
+    }
+    clipped
+}
+
+#[inline(never)]
+fn encode_pcm16_wav_block(
+    dither: Pcm16Quantiser,
+    frames: &[Frame],
+    start: u64,
+    out: &mut [u8],
+    any_nonzero: bool,
+    all_nonzero: bool,
+    no_overs: bool,
+) -> u64 {
+    let n = frames.len().min(out.len() / 4);
+    let frames = &frames[..n];
+    let out = &mut out[..n * 4];
+    if !any_nonzero {
+        out.fill(0);
+        return 0;
+    }
+    if all_nonzero {
+        const CHUNK_SAMPLES: usize = 64;
+        let samples = frames.as_flattened();
+        let (s_chunks, s_rem) = samples.as_chunks::<CHUNK_SAMPLES>();
+        let (o_chunks, o_rem) = out.as_chunks_mut::<{ CHUNK_SAMPLES * 2 }>();
+        let mut clipped = 0_u64;
+        let mut pos = start.wrapping_mul(2);
+        if no_overs {
+            for (s_chunk, o_chunk) in s_chunks.iter().zip(o_chunks.iter_mut()) {
+                let offsets = fill_tpdf_offsets_array::<CHUNK_SAMPLES>(dither, pos);
+                quantise_pcm16_nonzero_in_range(s_chunk, &offsets, o_chunk);
+                pos = pos.wrapping_add(CHUNK_SAMPLES as u64);
+            }
+            if !s_rem.is_empty() {
+                let mut offsets = [0.0_f32; CHUNK_SAMPLES];
+                fill_tpdf_offsets_slice(dither, pos, &mut offsets[..s_rem.len()]);
+                quantise_pcm16_nonzero_in_range(s_rem, &offsets[..s_rem.len()], o_rem);
+            }
+            return 0;
+        }
+        for (s_chunk, o_chunk) in s_chunks.iter().zip(o_chunks.iter_mut()) {
+            let offsets = fill_tpdf_offsets_array::<CHUNK_SAMPLES>(dither, pos);
+            clipped += quantise_pcm16_nonzero_chunk(s_chunk, &offsets, o_chunk);
+            pos = pos.wrapping_add(CHUNK_SAMPLES as u64);
+        }
+        if !s_rem.is_empty() {
+            let mut offsets = [0.0_f32; CHUNK_SAMPLES];
+            fill_tpdf_offsets_slice(dither, pos, &mut offsets[..s_rem.len()]);
+            clipped += quantise_pcm16_nonzero_chunk(s_rem, &offsets[..s_rem.len()], o_rem);
+        }
+        return clipped;
+    }
+    let (chunks, _) = out.as_chunks_mut::<4>();
+    let mut clipped = 0_u64;
+    let mut pos = start.wrapping_mul(2);
+    for (&[left, right], dst) in frames.iter().zip(chunks) {
+        let (ql, ol) = if left == 0.0 {
+            (0_i16, false)
+        } else {
+            Pcm16Quantiser::quantise_finite_with_offset(left, dither.tpdf_offset(pos))
+        };
+        let (qr, or) = if right == 0.0 {
+            (0_i16, false)
+        } else {
+            Pcm16Quantiser::quantise_finite_with_offset(
+                right,
+                dither.tpdf_offset(pos.wrapping_add(1)),
+            )
+        };
+        pos = pos.wrapping_add(2);
+        clipped += u64::from(ol) + u64::from(or);
+        let packed = u32::from(ql as u16) | (u32::from(qr as u16) << 16);
+        *dst = packed.to_le_bytes();
+    }
+    clipped
+}
+
+#[inline(never)]
+fn encode_pcm24_wav_block(frames: &[Frame], out: &mut [u8]) -> u64 {
+    let mut clipped = 0_u64;
+    let (chunks, _) = out.as_chunks_mut::<6>();
+    for (&[left, right], dst) in frames.iter().zip(chunks) {
+        let (ql, ol) = quantise_pcm24(left);
+        let (qr, or) = quantise_pcm24(right);
+        clipped += u64::from(ol) + u64::from(or);
+        let l = ql.to_le_bytes();
+        let r = qr.to_le_bytes();
+        *dst = [l[0], l[1], l[2], r[0], r[1], r[2]];
+    }
+    clipped
+}
+
+#[inline(never)]
+fn encode_float32_wav_block(frames: &[Frame], out: &mut [u8]) {
+    let (chunks, _) = out.as_chunks_mut::<8>();
+    for (&[left, right], dst) in frames.iter().zip(chunks) {
+        let l = left.to_le_bytes();
+        let r = right.to_le_bytes();
+        *dst = [l[0], l[1], l[2], l[3], r[0], r[1], r[2], r[3]];
+    }
+}
+
 /// Encode a block of stereo frames into packed WAV bytes (`out.len() == frames.len() * format.frame_bytes()`),
 /// returning the clipped channel-sample count or `ExportError::Invalid` on any non-finite sample.
 /// Format dispatch is hoisted outside the inner frame loop for fixed-width chunk encoding.
@@ -127,49 +360,25 @@ pub(crate) fn encode_wav_block(
     start: u64,
     out: &mut [u8],
 ) -> Result<u64, ExportError> {
-    let mut non_finite = false;
-    for &[left, right] in frames {
-        non_finite |= !left.is_finite() | !right.is_finite();
-    }
-    if non_finite {
+    let (all_finite, any_nonzero, all_nonzero, no_overs) = scan_frames_flags(frames);
+    if !all_finite {
         return Err(ExportError::Invalid("render produced a non-finite sample"));
     }
     match format {
         ExportFormat::Float32 => {
-            let (chunks, _) = out.as_chunks_mut::<8>();
-            for (&[left, right], dst) in frames.iter().zip(chunks) {
-                let l = left.to_le_bytes();
-                let r = right.to_le_bytes();
-                *dst = [l[0], l[1], l[2], l[3], r[0], r[1], r[2], r[3]];
-            }
+            encode_float32_wav_block(frames, out);
             Ok(0)
         }
-        ExportFormat::Pcm16 | ExportFormat::Flac16 => {
-            let mut clipped = 0_u64;
-            let (chunks, _) = out.as_chunks_mut::<4>();
-            for ((&[left, right], dst), at) in frames.iter().zip(chunks).zip(start..) {
-                let (ql, ol) = dither.quantise(left, at, 0);
-                let (qr, or) = dither.quantise(right, at, 1);
-                clipped += u64::from(ol) + u64::from(or);
-                let l = ql.to_le_bytes();
-                let r = qr.to_le_bytes();
-                *dst = [l[0], l[1], r[0], r[1]];
-            }
-            Ok(clipped)
-        }
-        ExportFormat::Pcm24 | ExportFormat::Flac24 => {
-            let mut clipped = 0_u64;
-            let (chunks, _) = out.as_chunks_mut::<6>();
-            for (&[left, right], dst) in frames.iter().zip(chunks) {
-                let (ql, ol) = quantise_pcm24(left);
-                let (qr, or) = quantise_pcm24(right);
-                clipped += u64::from(ol) + u64::from(or);
-                let l = ql.to_le_bytes();
-                let r = qr.to_le_bytes();
-                *dst = [l[0], l[1], l[2], r[0], r[1], r[2]];
-            }
-            Ok(clipped)
-        }
+        ExportFormat::Pcm16 | ExportFormat::Flac16 => Ok(encode_pcm16_wav_block(
+            dither,
+            frames,
+            start,
+            out,
+            any_nonzero,
+            all_nonzero,
+            no_overs,
+        )),
+        ExportFormat::Pcm24 | ExportFormat::Flac24 => Ok(encode_pcm24_wav_block(frames, out)),
     }
 }
 
@@ -182,19 +391,25 @@ pub(crate) fn quantise_integer_block(
     start: u64,
     out: &mut [[i32; 2]],
 ) -> Result<u64, ExportError> {
-    let mut non_finite = false;
-    for &[left, right] in frames {
-        non_finite |= !left.is_finite() | !right.is_finite();
-    }
-    if non_finite {
+    let (all_finite, any_nonzero, _, _) = scan_frames_flags(frames);
+    if !all_finite {
         return Err(ExportError::Invalid("render produced a non-finite sample"));
     }
     match format {
         ExportFormat::Pcm16 | ExportFormat::Flac16 => {
+            if !any_nonzero {
+                let n = frames.len().min(out.len());
+                out[..n].fill([0, 0]);
+                return Ok(0);
+            }
             let mut clipped = 0_u64;
-            for ((&[left, right], dst), at) in frames.iter().zip(out).zip(start..) {
-                let (ql, ol) = dither.quantise(left, at, 0);
-                let (qr, or) = dither.quantise(right, at, 1);
+            let mut pos = start.wrapping_mul(2);
+            for (&[left, right], dst) in frames.iter().zip(out) {
+                let d0 = dither.tpdf_offset(pos);
+                let d1 = dither.tpdf_offset(pos.wrapping_add(1));
+                pos = pos.wrapping_add(2);
+                let (ql, ol) = Pcm16Quantiser::quantise_finite_with_offset(left, d0);
+                let (qr, or) = Pcm16Quantiser::quantise_finite_with_offset(right, d1);
                 clipped += u64::from(ol) + u64::from(or);
                 *dst = [i32::from(ql), i32::from(qr)];
             }
@@ -369,5 +584,131 @@ mod tests {
                 .iter()
                 .all(|f| f.frame_bytes() as usize <= MAX_FRAME_BYTES)
         );
+    }
+
+    #[test]
+    fn pcm16_block_encoders_match_scalar_oracle_across_all_subpaths_and_edges() {
+        let dither = Pcm16Quantiser::main();
+        let start = 12_345_u64;
+
+        let build_case = |len: usize, kind: u8| -> Vec<Frame> {
+            (0..len)
+                .map(|i| {
+                    let phase = (i as f32 * 0.137).sin();
+                    match kind {
+                        // All zero (including -0.0).
+                        0 => [if i % 2 == 0 { 0.0 } else { -0.0 }, 0.0],
+                        // All nonzero, strictly in [-1.0, 1.0].
+                        1 => {
+                            let l = if phase == 0.0 { 1e-6 } else { phase * 0.99 };
+                            let r = if i == 0 {
+                                1.0
+                            } else if i == 1 {
+                                -1.0
+                            } else {
+                                (phase * 0.75 + 0.1).clamp(-1.0, 1.0)
+                            };
+                            [l, if r == 0.0 { -1e-6 } else { r }]
+                        }
+                        // All nonzero with overs > 1.0 and < -1.0.
+                        2 => {
+                            let l = if i % 7 == 0 {
+                                1.25
+                            } else {
+                                0.5 + 0.001 * i as f32
+                            };
+                            let r = if i % 11 == 0 {
+                                -1.4
+                            } else {
+                                -0.3 - 0.001 * i as f32
+                            };
+                            [l, r]
+                        }
+                        // Mixed zeros, subnormals, in-range, and overs.
+                        _ => match i % 5 {
+                            0 => [0.0, -0.0],
+                            1 => [f32::from_bits(1), -f32::from_bits(1)],
+                            2 => [1.000_001, -1.000_001],
+                            3 => [0.0, 0.42],
+                            _ => [-0.88, 0.0],
+                        },
+                    }
+                })
+                .collect()
+        };
+
+        for len in [0usize, 1, 3, 15, 16, 31, 32, 33, 63, 64, 65, 256] {
+            for kind in 0..4 {
+                let frames = build_case(len, kind);
+                let mut expected_bytes = vec![0_u8; len * 4];
+                let mut expected_ints = vec![[0_i32; 2]; len];
+                let mut expected_clipped = 0_u64;
+                for (i, &[l, r]) in frames.iter().enumerate() {
+                    let frame_idx = start + i as u64;
+                    let (ql, ol) = dither.quantise(l, frame_idx, 0);
+                    let (qr, or) = dither.quantise(r, frame_idx, 1);
+                    expected_clipped += u64::from(ol) + u64::from(or);
+                    expected_bytes[i * 4..i * 4 + 2].copy_from_slice(&ql.to_le_bytes());
+                    expected_bytes[i * 4 + 2..i * 4 + 4].copy_from_slice(&qr.to_le_bytes());
+                    expected_ints[i] = [i32::from(ql), i32::from(qr)];
+                }
+
+                let mut actual_bytes = vec![0xaa_u8; len * 4];
+                let actual_clipped = encode_wav_block(
+                    ExportFormat::Pcm16,
+                    dither,
+                    &frames,
+                    start,
+                    &mut actual_bytes,
+                )
+                .expect("finite frames");
+                assert_eq!(
+                    actual_clipped, expected_clipped,
+                    "wav clipped mismatch len={len} kind={kind}"
+                );
+                assert_eq!(
+                    actual_bytes, expected_bytes,
+                    "wav bytes mismatch len={len} kind={kind}"
+                );
+
+                let mut actual_ints = vec![[99_i32; 2]; len];
+                let actual_int_clipped = quantise_integer_block(
+                    ExportFormat::Flac16,
+                    dither,
+                    &frames,
+                    start,
+                    &mut actual_ints,
+                )
+                .expect("finite frames");
+                assert_eq!(
+                    actual_int_clipped, expected_clipped,
+                    "flac clipped mismatch len={len} kind={kind}"
+                );
+                assert_eq!(
+                    actual_ints, expected_ints,
+                    "flac ints mismatch len={len} kind={kind}"
+                );
+            }
+        }
+
+        // Non-finite samples must be rejected in both 16-wide chunk and remainder lanes.
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for pos in [0usize, 7, 8, 17] {
+                let mut frames = vec![[0.25_f32, -0.25_f32]; 19];
+                frames[pos][pos % 2] = bad;
+                let mut out = vec![0_u8; frames.len() * 4];
+                assert!(
+                    encode_wav_block(ExportFormat::Pcm16, dither, &frames, start, &mut out)
+                        .is_err(),
+                    "must reject {bad:?} at frame {pos}"
+                );
+                let mut ints = vec![[0_i32; 2]; frames.len()];
+                assert!(
+                    quantise_integer_block(ExportFormat::Flac16, dither, &frames, start, &mut ints)
+                        .is_err(),
+                    "must reject {bad:?} at frame {pos}"
+                );
+            }
+        }
     }
 }
