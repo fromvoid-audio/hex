@@ -439,9 +439,8 @@ impl SessionPlayback {
                             .as_mut()
                             .ok_or(SessionPlaybackError::DeviceRuntime)?;
                         if track.foreign_instrument.is_some() {
-                            let clock = crate::signal_graph::OriginClock(
-                                compensation.delays.stamp_at_delay_ref(0),
-                            );
+                            let stamp0 = compensation.delays.stamp_at_delay(0);
+                            let clock = crate::signal_graph::OriginClock(stamp0.as_ref());
                             let mut wet = [[0.0; 2]];
                             self.foreign_arrangement.render_frame(
                                 index,
@@ -479,9 +478,8 @@ impl SessionPlayback {
                             generator[0][1] += wet[0][1];
                         }
                         if self.source_effects.has_chain(index) {
-                            let clock = crate::signal_graph::OriginClock(
-                                compensation.delays.stamp_at_delay_ref(0),
-                            );
+                            let stamp0 = compensation.delays.stamp_at_delay(0);
+                            let clock = crate::signal_graph::OriginClock(stamp0.as_ref());
                             self.source_effects
                                 .process_with_live_input(
                                     index,

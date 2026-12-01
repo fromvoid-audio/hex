@@ -3,7 +3,9 @@
 //! from the same upcoming block before its stamps enter the history ring.
 //! Pre-roll and sources requiring frame routing use the scalar path.
 use super::*;
-use crate::compensation::{IncomingStampSummary, OriginWindow, TransportStamp};
+use crate::compensation::{
+    IncomingStampSummary, IncomingStamps, OriginWindow, TransportStamp, UniformStampRun,
+};
 
 mod block;
 mod frame;

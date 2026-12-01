@@ -23,7 +23,7 @@ pub(super) enum MainTailClock<'a> {
     Current(&'a crate::signal_graph::SignalRuntime),
     Window(
         &'a crate::signal_graph::SignalRuntime,
-        &'a [Option<crate::compensation::TransportStamp>],
+        crate::compensation::IncomingStamps<'a>,
     ),
 }
 
@@ -273,16 +273,24 @@ impl ReturnEffectTailBank {
                         if output.len() != 1 {
                             return Err(SessionPlaybackError::DeviceRuntime);
                         }
-                        let origin = |delay| {
-                            crate::signal_graph::OriginClock(
-                                runtime.delays.stamp_at_delay_ref(delay),
-                            )
+                        let in_stamp = runtime.delays.stamp_at_delay(arrival);
+                        let out_stamp = if output_arrival == arrival {
+                            in_stamp
+                        } else {
+                            runtime.delays.stamp_at_delay(output_arrival)
                         };
-                        process(&origin(arrival), Some(&origin(output_arrival)))
+                        let in_clock = crate::signal_graph::OriginClock(in_stamp.as_ref());
+                        let out_clock = crate::signal_graph::OriginClock(out_stamp.as_ref());
+                        process(&in_clock, Some(&out_clock))
                     }
                     MainTailClock::Window(runtime, stamps) => {
                         let origin = |delay| {
-                            crate::compensation::OriginWindow::new(&runtime.delays, stamps, delay)
+                            crate::compensation::OriginWindow::from_incoming(
+                                &runtime.delays,
+                                stamps,
+                                delay,
+                                None,
+                            )
                         };
                         process(&origin(arrival), Some(&origin(output_arrival)))
                     }

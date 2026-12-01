@@ -77,7 +77,7 @@ impl SessionPlayback {
             let fader_arrival = compensation.graph.plan.nodes()
                 [compensation.graph.tracks[index].fader]
                 .output_arrival_frames;
-            let fader_origin = OriginWindow::with_summary(
+            let fader_origin = OriginWindow::from_incoming(
                 &compensation.delays,
                 ctx.stamps,
                 fader_arrival,
@@ -85,13 +85,13 @@ impl SessionPlayback {
             );
             let automated = track.has_gain_automation() || override_gain.is_some();
             for (i, frame) in audio.iter_mut().enumerate() {
-                let stamp = fader_origin
-                    .stamp_ref(i)
+                let (arrangement_frame, transport_is_running) = fader_origin
+                    .arrangement_frame_and_running(i)
                     .ok_or(SessionPlaybackError::DeviceRuntime)?;
                 let live_gain = if recording_track {
                     self.live_gain_scratch.next(
                         track,
-                        stamp.arrangement_frame,
+                        arrangement_frame,
                         override_gain,
                         sample_rate,
                     )
@@ -99,15 +99,14 @@ impl SessionPlayback {
                     None
                 };
                 let mut mix = live_gain.map_or_else(
-                    || track.mix_at(stamp.arrangement_frame),
+                    || track.mix_at(arrangement_frame),
                     |gain| track.recording_mix(gain),
                 );
-                if stamp.transport_is_running && !ranges.is_empty() {
-                    let next =
-                        ranges.partition_point(|range| range.end() <= stamp.arrangement_frame);
+                if transport_is_running && !ranges.is_empty() {
+                    let next = ranges.partition_point(|range| range.end() <= arrangement_frame);
                     if ranges
                         .get(next)
-                        .is_some_and(|range| range.contains(stamp.arrangement_frame))
+                        .is_some_and(|range| range.contains(arrangement_frame))
                     {
                         mix.muted = true;
                     }
@@ -161,16 +160,18 @@ impl SessionPlayback {
                 continue;
             }
             let buf = &mut scratch.send[..count];
-            let send_origin = OriginWindow::with_summary(
+            let send_origin = OriginWindow::from_incoming(
                 &compensation.delays,
                 ctx.stamps,
                 fader_arrival_send,
                 ctx.stamp_summary,
             );
             for (i, (dst, &src)) in buf.iter_mut().zip(send_audio).enumerate() {
-                let gain = send_origin.stamp_ref(i).map_or(static_gain, |s| {
-                    track.send_gain_at(send_index, s.arrangement_frame)
-                });
+                let gain = send_origin
+                    .arrangement_frame_and_running(i)
+                    .map_or(static_gain, |(arr_frame, _)| {
+                        track.send_gain_at(send_index, arr_frame)
+                    });
                 *dst = [src[0] * gain, src[1] * gain];
             }
             compensation

@@ -577,7 +577,7 @@ impl SessionPlayback {
                     runtime.delays.running_stamp_streak() >= runtime.horizon()
                 })
             {
-                let stamp_summary = self.fill_compensated_stamps(
+                let (stamps, stamp_summary) = self.fill_compensated_stamps_incoming(
                     performance_frame,
                     arrangement_frame,
                     arrangement_loop_pass,
@@ -588,7 +588,7 @@ impl SessionPlayback {
                 self.render_compensated_main_block(
                     &mut output[output_offset..chunk_end],
                     output_offset,
-                    &render_scratch.stamps[..chunk_frames],
+                    stamps,
                     stamp_summary,
                     &mut render_scratch.route.key,
                     foreign,

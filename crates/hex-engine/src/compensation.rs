@@ -12,8 +12,11 @@ mod block_origins;
 pub(crate) use block_origins::{IncomingStampSummary, OriginWindow};
 mod delay;
 mod plan;
+mod uniform_stamps;
 pub use delay::DelayPair;
 pub use plan::{LatencyEdge, LatencyNode, LatencyPlan, PlannedEdge, PlannedNode};
+pub(crate) use uniform_stamps::{IncomingStamps, UniformBeatFormula, UniformStampRun};
+use uniform_stamps::{StampHistoryState, StampStorageMode};
 
 pub const MAX_COMPENSATION_FRAMES: u32 = 65_536;
 pub const MAX_COMPENSATION_BYTES: usize = 16 * 1024 * 1024;
@@ -264,6 +267,52 @@ impl StampStreak {
             self.monotonic_arr_beat_streak = 0;
         }
     }
+
+    #[inline]
+    fn push_uniform_run(&mut self, run: &UniformStampRun, cap: u32) {
+        let Ok(count) = u32::try_from(run.len) else {
+            return;
+        };
+        let first_frame = run.start_frame;
+        let last_frame = run.start_frame + (run.len - 1) as u64;
+        if run.transport_is_running {
+            self.running_streak = self.running_streak.saturating_add(count);
+            let continues = self.contiguous_running_streak > 0
+                && self.last_arr_frame.checked_add(1) == Some(first_frame)
+                && self.last_perf_frame.checked_add(1) == Some(first_frame);
+            self.contiguous_running_streak = if continues {
+                self.contiguous_running_streak
+                    .saturating_add(count)
+                    .min(cap)
+            } else {
+                count.min(cap)
+            };
+            self.last_arr_frame = last_frame;
+            self.last_perf_frame = last_frame;
+        } else {
+            self.running_streak = 0;
+            self.contiguous_running_streak = 0;
+        }
+        let continues_tempo = self.last_tempo == Some(run.tempo_micro_bpm);
+        self.constant_tempo_streak = if continues_tempo {
+            self.constant_tempo_streak.saturating_add(count).min(cap)
+        } else {
+            count.min(cap)
+        };
+        self.last_tempo = Some(run.tempo_micro_bpm);
+
+        let first_beat = run.beats.beat_raw_at(0);
+        let last_beat = run.beats.beat_raw_at(run.len - 1);
+        let continues_beat = self.monotonic_arr_beat_streak > 0 && first_beat >= self.last_arr_beat;
+        self.monotonic_arr_beat_streak = if continues_beat {
+            self.monotonic_arr_beat_streak
+                .saturating_add(count)
+                .min(cap)
+        } else {
+            count.min(cap)
+        };
+        self.last_arr_beat = last_beat;
+    }
 }
 
 /// One fixed prepared graph. Every edge uses the plan's stable-key sorted index.
@@ -278,6 +327,8 @@ pub struct CompensationRuntime {
     storage_bytes: usize,
     /// Transactional newest-end stamp streaks: `(committed, speculative)`.
     stamp_streak: (StampStreak, StampStreak),
+    /// Transactional uniform-run stamp history overlay: `(committed, speculative)`.
+    stamp_history: (StampHistoryState, StampHistoryState),
     transaction_active: bool,
 }
 
@@ -293,6 +344,7 @@ impl CompensationRuntime {
             stamps,
             storage_bytes: _,
             stamp_streak: _,
+            stamp_history: _,
             transaction_active,
         } = self;
         if *transaction_active {
@@ -367,6 +419,7 @@ impl CompensationRuntime {
             stamps,
             storage_bytes,
             stamp_streak: (StampStreak::default(), StampStreak::default()),
+            stamp_history: (StampHistoryState::default(), StampHistoryState::default()),
             transaction_active: false,
         })
     }
@@ -391,6 +444,15 @@ impl CompensationRuntime {
         }
     }
 
+    #[inline]
+    const fn history_state(&self) -> &StampHistoryState {
+        if self.transaction_active {
+            &self.stamp_history.1
+        } else {
+            &self.stamp_history.0
+        }
+    }
+
     pub(crate) const fn running_stamp_streak(&self) -> u32 {
         self.stamp_streak().running_streak
     }
@@ -404,6 +466,7 @@ impl CompensationRuntime {
         }
         self.stamps.begin();
         self.stamp_streak.1 = self.stamp_streak.0;
+        self.stamp_history.1 = self.stamp_history.0;
         self.transaction_active = true;
         Ok(())
     }
@@ -466,13 +529,26 @@ impl CompensationRuntime {
         self.process_edge_in_place(edge_index, output)
     }
 
+    #[inline]
+    fn demote_if_pure_uniform(&mut self) {
+        if let StampStorageMode::PureUniform(cur) = self.stamp_history.1.mode {
+            self.stamp_history.1.mode = StampStorageMode::RingWithBg(cur);
+            self.stamps.reset_cursor_for_demotion();
+        }
+    }
+
     pub fn push_transport_stamp(&mut self, stamp: TransportStamp) -> Result<(), CompensationError> {
         if !self.transaction_active {
             return Err(CompensationError::TransactionInactive);
         }
         let cap = self.stamps.capacity().min(u32::MAX as usize) as u32;
         self.stamp_streak.1.push_one(&stamp, cap);
+        self.demote_if_pure_uniform();
+        self.stamp_history.1.tail_run = None;
         self.stamps.push(Some(stamp));
+        if self.stamps.valid_len() == self.stamps.capacity() {
+            self.stamp_history.1.mode = StampStorageMode::Ring;
+        }
         Ok(())
     }
 
@@ -498,37 +574,298 @@ impl CompensationRuntime {
             self.stamp_streak
                 .1
                 .push_uniform_batch(first, last, count, summary, cap);
-            self.stamps.push_slice(stamps);
-            return Ok(());
+        } else {
+            for slot in stamps {
+                let stamp = slot.as_ref().ok_or(CompensationError::BufferLength)?;
+                self.stamp_streak.1.push_one(stamp, cap);
+            }
         }
-        for slot in stamps {
-            let stamp = slot.as_ref().ok_or(CompensationError::BufferLength)?;
-            self.stamp_streak.1.push_one(stamp, cap);
-        }
+        self.demote_if_pure_uniform();
+        self.stamp_history.1.tail_run = None;
         self.stamps.push_slice(stamps);
+        if self.stamps.valid_len() == self.stamps.capacity() {
+            self.stamp_history.1.mode = StampStorageMode::Ring;
+        }
         Ok(())
     }
 
-    pub fn stamp_at_delay(&self, delay_frames: u32) -> Option<TransportStamp> {
-        self.stamps.at_delay(delay_frames as usize).flatten()
+    /// Push a compact uniform stamp run without materializing or copying into
+    /// the backing `RingPair` once the full compensation horizon is uniform.
+    pub(crate) fn push_uniform_transport_stamps(
+        &mut self,
+        run: UniformStampRun,
+    ) -> Result<(), CompensationError> {
+        if !self.transaction_active {
+            return Err(CompensationError::TransactionInactive);
+        }
+        if run.len == 0 {
+            return Ok(());
+        }
+        let cap = self.stamps.capacity();
+        let cap_u32 = cap.min(u32::MAX as usize) as u32;
+        self.stamp_streak.1.push_uniform_run(&run, cap_u32);
+        if cap == 0 {
+            return Ok(());
+        }
+        if run.len >= cap {
+            let full = run.tail(cap);
+            self.stamp_history.1.mode = StampStorageMode::PureUniform(full);
+            self.stamp_history.1.tail_run = Some(full);
+            return Ok(());
+        }
+        match self.stamp_history.1.mode {
+            StampStorageMode::PureUniform(mut cur) => {
+                if cur.try_extend(&run, cap) {
+                    self.stamp_history.1.mode = StampStorageMode::PureUniform(cur);
+                    self.stamp_history.1.tail_run = Some(cur);
+                    return Ok(());
+                }
+                self.stamp_history.1.mode = StampStorageMode::RingWithBg(cur);
+                self.stamp_history.1.tail_run = Some(run);
+                self.stamps.reset_cursor_for_demotion();
+                for i in 0..run.len {
+                    self.stamps.push(run.stamp(i));
+                }
+                if self.stamps.valid_len() == cap {
+                    self.stamp_history.1.mode = StampStorageMode::Ring;
+                }
+            }
+            StampStorageMode::Ring | StampStorageMode::RingWithBg(_) => {
+                let updated_tail = match self.stamp_history.1.tail_run {
+                    Some(mut prev) => {
+                        if prev.try_extend(&run, cap) {
+                            prev
+                        } else {
+                            run.tail(cap)
+                        }
+                    }
+                    None => run.tail(cap),
+                };
+                self.stamp_history.1.tail_run = Some(updated_tail);
+                if updated_tail.len == cap {
+                    self.stamp_history.1.mode = StampStorageMode::PureUniform(updated_tail);
+                    return Ok(());
+                }
+                for i in 0..run.len {
+                    self.stamps.push(run.stamp(i));
+                }
+                if self.stamps.valid_len() == cap {
+                    self.stamp_history.1.mode = StampStorageMode::Ring;
+                }
+            }
+        }
+        Ok(())
     }
 
-    pub(crate) fn stamp_at_delay_ref(&self, delay_frames: u32) -> Option<&TransportStamp> {
-        self.stamps.at_delay_ref(delay_frames as usize)?.as_ref()
+    pub(crate) fn push_incoming_stamps(
+        &mut self,
+        incoming: IncomingStamps<'_>,
+        summary: Option<IncomingStampSummary>,
+    ) -> Result<(), CompensationError> {
+        match incoming {
+            IncomingStamps::Uniform(run) => self.push_uniform_transport_stamps(run),
+            IncomingStamps::Slice(slice) => self.push_transport_stamps_batch(slice, summary),
+        }
+    }
+
+    #[inline]
+    fn query_delay<R>(
+        &self,
+        delay_frames: u32,
+        from_run: impl FnOnce(&UniformStampRun, usize) -> Option<R>,
+        from_stamp: impl FnOnce(&TransportStamp) -> Option<R>,
+    ) -> Option<R> {
+        let delay = delay_frames as usize;
+        match self.history_state().mode {
+            StampStorageMode::PureUniform(ref run) => from_run(run, delay),
+            StampStorageMode::Ring => self
+                .stamps
+                .at_delay_ref(delay)?
+                .as_ref()
+                .and_then(from_stamp),
+            StampStorageMode::RingWithBg(ref bg) => {
+                let ring_valid = self.stamps.valid_len();
+                if delay < ring_valid {
+                    self.stamps
+                        .at_delay_ref(delay)?
+                        .as_ref()
+                        .and_then(from_stamp)
+                } else if delay < self.stamps.capacity() {
+                    from_run(bg, delay - ring_valid)
+                } else {
+                    None
+                }
+            }
+        }
+    }
+
+    pub fn stamp_at_delay(&self, delay_frames: u32) -> Option<TransportStamp> {
+        self.query_delay(
+            delay_frames,
+            |run, d| run.stamp_at_delay(d),
+            |stamp| Some(*stamp),
+        )
+    }
+
+    #[inline]
+    pub(crate) fn meter_at_delay(&self, delay_frames: u32) -> Option<(u8, u8)> {
+        self.query_delay(
+            delay_frames,
+            |run, d| (d < run.len).then_some((run.meter.numerator(), run.meter.denominator())),
+            |stamp| {
+                let meter = stamp.meter?;
+                Some((meter.numerator(), meter.denominator()))
+            },
+        )
+    }
+
+    #[inline]
+    pub(crate) fn cycle_beats_raw_at_delay(&self, delay_frames: u32) -> Option<(u64, u64)> {
+        self.query_delay(
+            delay_frames,
+            |run, d| (d < run.len).then_some(run.cycle_beats_raw).flatten(),
+            |stamp| stamp.cycle_beats_raw,
+        )
+    }
+
+    #[inline]
+    pub(crate) fn performance_beat_raw_at_delay(&self, delay_frames: u32) -> Option<u64> {
+        self.query_delay(
+            delay_frames,
+            |run, d| run.beat_raw_at_delay(d),
+            |stamp| Some(stamp.performance_beat_raw),
+        )
+    }
+
+    #[inline]
+    pub(crate) fn arrangement_beat_raw_at_delay(&self, delay_frames: u32) -> Option<u64> {
+        self.query_delay(
+            delay_frames,
+            |run, d| run.beat_raw_at_delay(d),
+            |stamp| stamp.arrangement_beat_raw,
+        )
+    }
+
+    #[inline]
+    pub(crate) fn tempo_micro_bpm_at_delay(&self, delay_frames: u32) -> Option<u32> {
+        self.query_delay(
+            delay_frames,
+            |run, d| (d < run.len).then_some(run.tempo_micro_bpm),
+            |stamp| stamp.tempo_micro_bpm,
+        )
+    }
+
+    #[inline]
+    pub(crate) fn arrangement_frame_at_delay(&self, delay_frames: u32) -> Option<u64> {
+        self.query_delay(
+            delay_frames,
+            |run, d| run.frame_at_delay(d),
+            |stamp| Some(stamp.arrangement_frame),
+        )
+    }
+
+    #[inline]
+    pub(crate) fn authored_clock_epoch_at_delay(&self, delay_frames: u32) -> Option<NonZeroU64> {
+        self.query_delay(
+            delay_frames,
+            |run, d| (d < run.len).then_some(run.authored_clock_epoch).flatten(),
+            |stamp| stamp.authored_clock_epoch,
+        )
+    }
+
+    #[inline]
+    pub(crate) fn running_arrangement_frame_at_delay(&self, delay_frames: u32) -> Option<u64> {
+        self.query_delay(
+            delay_frames,
+            |run, d| {
+                run.transport_is_running
+                    .then(|| run.frame_at_delay(d))
+                    .flatten()
+            },
+            |stamp| {
+                stamp
+                    .transport_is_running
+                    .then_some(stamp.arrangement_frame)
+            },
+        )
+    }
+
+    #[inline]
+    pub(crate) fn running_performance_frame_at_delay(&self, delay_frames: u32) -> Option<u64> {
+        self.query_delay(
+            delay_frames,
+            |run, d| {
+                run.transport_is_running
+                    .then(|| run.frame_at_delay(d))
+                    .flatten()
+            },
+            |stamp| {
+                stamp
+                    .transport_is_running
+                    .then_some(stamp.performance_frame)
+            },
+        )
+    }
+
+    #[inline]
+    pub(crate) fn loop_pass_at_delay(&self, delay_frames: u32) -> Option<u64> {
+        self.query_delay(
+            delay_frames,
+            |run, d| (d < run.len).then_some(run.loop_pass),
+            |stamp| Some(stamp.loop_pass),
+        )
+    }
+
+    #[inline]
+    pub(crate) fn transport_is_running_at_delay(&self, delay_frames: u32) -> Option<bool> {
+        self.query_delay(
+            delay_frames,
+            |run, d| (d < run.len).then_some(run.transport_is_running),
+            |stamp| Some(stamp.transport_is_running),
+        )
+    }
+
+    #[inline]
+    pub(crate) fn running_frames_at_delay(&self, delay_frames: u32) -> Option<(u64, u64)> {
+        self.query_delay(
+            delay_frames,
+            |run, d| {
+                run.transport_is_running
+                    .then(|| run.frame_at_delay(d).map(|f| (f, f)))
+                    .flatten()
+            },
+            |stamp| {
+                stamp
+                    .transport_is_running
+                    .then_some((stamp.arrangement_frame, stamp.performance_frame))
+            },
+        )
+    }
+
+    #[inline]
+    pub(crate) fn arrangement_frame_and_running_at_delay(
+        &self,
+        delay_frames: u32,
+    ) -> Option<(u64, bool)> {
+        self.query_delay(
+            delay_frames,
+            |run, d| run.frame_at_delay(d).map(|f| (f, run.transport_is_running)),
+            |stamp| Some((stamp.arrangement_frame, stamp.transport_is_running)),
+        )
     }
 
     /// Oldest already-staged frame the input can still see after a compatible
     /// handoff. At the next render one new stamp is pushed before this read.
     pub(crate) fn oldest_pending_stage_clock(&self, input_delay: u32) -> Option<NonZeroU64> {
-        let index = self
-            .stamps
-            .valid_len()
-            .min(input_delay as usize)
-            .checked_sub(1)?;
-        self.stamps
-            .at_delay_ref(index)?
-            .as_ref()?
-            .authored_clock_epoch
+        let valid_len = match self.history_state().mode {
+            StampStorageMode::PureUniform(run) => run.len,
+            StampStorageMode::Ring => self.stamps.valid_len(),
+            StampStorageMode::RingWithBg(bg) => {
+                (self.stamps.valid_len() + bg.len).min(self.stamps.capacity())
+            }
+        };
+        let index = valid_len.min(input_delay as usize).checked_sub(1)?;
+        self.authored_clock_epoch_at_delay(index as u32)
     }
 
     /// Preview an upcoming stage's Arrangement frame before its stamp is pushed.
@@ -545,9 +882,9 @@ impl CompensationRuntime {
         if upcoming_offset >= delay {
             incoming(upcoming_offset - delay)
         } else {
-            Ok(history
-                .and_then(|history| history.stamp_at_delay((delay - upcoming_offset - 1) as u32))
-                .map(|stamp| stamp.arrangement_frame))
+            Ok(history.and_then(|history| {
+                history.arrangement_frame_at_delay((delay - upcoming_offset - 1) as u32)
+            }))
         }
     }
 
@@ -577,7 +914,7 @@ impl CompensationRuntime {
 
     /// True once timeline history covers every output's cumulative latency.
     pub fn history_ready(&self) -> bool {
-        self.stamp_at_delay(self.plan.max_latency_frames())
+        self.arrangement_frame_at_delay(self.plan.max_latency_frames())
             .is_some()
     }
 
@@ -590,6 +927,7 @@ impl CompensationRuntime {
         }
         self.stamps.commit();
         self.stamp_streak.0 = self.stamp_streak.1;
+        self.stamp_history.0 = self.stamp_history.1;
         self.transaction_active = false;
         Ok(())
     }
@@ -603,6 +941,7 @@ impl CompensationRuntime {
         }
         self.stamps.rollback();
         self.stamp_streak.1 = self.stamp_streak.0;
+        self.stamp_history.1 = self.stamp_history.0;
         self.transaction_active = false;
         Ok(())
     }
@@ -693,7 +1032,44 @@ impl CompensationRuntime {
         {
             return Err(CompensationError::StorageLimit);
         }
-        self.stamps.copy_history_from(&source.stamps);
+        let target_cap = self.stamps.capacity();
+        let source_cap = source.stamps.capacity();
+        match source.stamp_history.0.mode {
+            StampStorageMode::Ring => {
+                self.stamps.copy_history_from(&source.stamps);
+                self.stamp_history = source.stamp_history;
+            }
+            StampStorageMode::PureUniform(run) => {
+                self.stamps.reset();
+                let state = if target_cap == source_cap {
+                    StampHistoryState {
+                        mode: StampStorageMode::PureUniform(run),
+                        tail_run: Some(run),
+                    }
+                } else {
+                    StampHistoryState {
+                        mode: StampStorageMode::RingWithBg(run),
+                        tail_run: Some(run),
+                    }
+                };
+                self.stamp_history = (state, state);
+            }
+            StampStorageMode::RingWithBg(bg) => {
+                self.stamps.copy_history_from(&source.stamps);
+                let keep = source_cap.saturating_sub(source.stamps.valid_len());
+                let trimmed = bg.tail(keep);
+                let mode = if trimmed.len == 0 {
+                    StampStorageMode::Ring
+                } else {
+                    StampStorageMode::RingWithBg(trimmed)
+                };
+                let state = StampHistoryState {
+                    mode,
+                    tail_run: source.stamp_history.0.tail_run,
+                };
+                self.stamp_history = (state, state);
+            }
+        }
         self.stamp_streak = source.stamp_streak;
         Ok(())
     }
@@ -705,6 +1081,7 @@ impl CompensationRuntime {
         }
         self.stamps.reset();
         self.stamp_streak = (StampStreak::default(), StampStreak::default());
+        self.stamp_history = (StampHistoryState::default(), StampHistoryState::default());
         self.transaction_active = false;
     }
 }

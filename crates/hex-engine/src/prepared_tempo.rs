@@ -194,6 +194,62 @@ impl PreparedTempoMap {
             .map(|tempo| tempo.micro_bpm())
     }
 
+    /// Return an exact O(1) Euclidean beat formula for `[start_frame, start_frame + count)`
+    /// when the canonical map has a single constant tempo segment (beginning at beat/frame 0)
+    /// and both endpoints validate against `TempoMap::beat_to_frame`.
+    pub(crate) fn single_constant_tempo_beat_formula(
+        &self,
+        start_frame: u64,
+        count: usize,
+    ) -> Option<(u32, crate::compensation::UniformBeatFormula)> {
+        if count == 0 || start_frame == 0 || self.canonical.points().len() != 1 {
+            return None;
+        }
+        let end_frame = start_frame.checked_add((count - 1) as u64)?;
+        let micro_bpm = self.canonical.points()[0].tempo().micro_bpm();
+        let micro_bpm_u64 = u64::from(micro_bpm);
+        let factor_u64 = 60_000_000_u64 * u64::from(self.canonical.sample_rate());
+        let factor = u128::from(factor_u64);
+        let scaled = (u128::from(start_frame) << 32).checked_mul(u128::from(micro_bpm_u64))?;
+        let base_q = u64::try_from(scaled / factor).ok()?;
+        let base_r = (scaled % factor) as u64;
+        let step_num = micro_bpm_u64 << 32;
+        let step_q = step_num / factor_u64;
+        let step_r = step_num % factor_u64;
+        let steps = (count - 1) as u128;
+        let fits_u64 = steps
+            .checked_mul(u128::from(step_q) + 1)
+            .and_then(|delta| u128::from(base_q).checked_add(delta))
+            .and_then(|max_bq| max_bq.checked_add(1))
+            .is_some_and(|max_raw| max_raw <= u128::from(u64::MAX));
+        if !fits_u64 {
+            return None;
+        }
+        let formula = crate::compensation::UniformBeatFormula {
+            factor_u64,
+            step_q,
+            step_r,
+            base_q,
+            base_r,
+        };
+        let first_raw = formula.beat_raw_at(0);
+        let last_raw = formula.beat_raw_at(count - 1);
+        if self
+            .canonical
+            .beat_to_frame(BeatTime::from_raw(first_raw))
+            .ok()
+            != Some(start_frame)
+            || self
+                .canonical
+                .beat_to_frame(BeatTime::from_raw(last_raw))
+                .ok()
+                != Some(end_frame)
+        {
+            return None;
+        }
+        Some((micro_bpm, formula))
+    }
+
     /// Find the first raw Q32.32 beat whose canonical forward conversion is at
     /// least `frame`. Returns `u64::MAX + 1` when no representable beat reaches
     /// the requested frame. This is distinct from the latest-boundary inverse.

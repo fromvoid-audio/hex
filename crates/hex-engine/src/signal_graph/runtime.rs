@@ -691,15 +691,14 @@ impl SignalRuntime {
             None
         };
         let planned = &self.graph.plan.nodes()[node];
-        let input_stamp = self.delays.stamp_at_delay_ref(planned.input_arrival_frames);
-        let clock = OriginClock(input_stamp);
+        let input_stamp = self.delays.stamp_at_delay(planned.input_arrival_frames);
+        let clock = OriginClock(input_stamp.as_ref());
         let output_stamp = if planned.input_arrival_frames == planned.output_arrival_frames {
             input_stamp
         } else {
-            self.delays
-                .stamp_at_delay_ref(planned.output_arrival_frames)
+            self.delays.stamp_at_delay(planned.output_arrival_frames)
         };
-        let output_clock = OriginClock(output_stamp);
+        let output_clock = OriginClock(output_stamp.as_ref());
         crate::native_parameter_input::process_range_with_key(
             input,
             external,
@@ -729,7 +728,7 @@ impl SignalRuntime {
         chain: &mut hex_lattice::NativeRuntimeChain,
         frames: &mut [Frame],
         offset: usize,
-        stamps: &[Option<TransportStamp>],
+        stamps: crate::compensation::IncomingStamps<'_>,
         stamp_summary: Option<crate::compensation::IncomingStampSummary>,
         key_taps: &[[Frame; 256]],
         key_buf: &mut [Frame; 256],
@@ -751,13 +750,13 @@ impl SignalRuntime {
             false
         };
         let planned = &self.graph.plan.nodes()[node];
-        let input_clock = crate::compensation::OriginWindow::with_summary(
+        let input_clock = crate::compensation::OriginWindow::from_incoming(
             &self.delays,
             stamps,
             planned.input_arrival_frames,
             stamp_summary,
         );
-        let output_clock = crate::compensation::OriginWindow::with_summary(
+        let output_clock = crate::compensation::OriginWindow::from_incoming(
             &self.delays,
             stamps,
             planned.output_arrival_frames,
@@ -786,7 +785,7 @@ impl SignalRuntime {
         chain: &mut hex_lattice::NativeRuntimeChain,
         frames: &mut [Frame],
         offset: usize,
-        stamps: &[Option<TransportStamp>],
+        stamps: crate::compensation::IncomingStamps<'_>,
         stamp_summary: Option<crate::compensation::IncomingStampSummary>,
         key_taps: &[[Frame; 256]],
         key_buf: &mut [Frame; 256],

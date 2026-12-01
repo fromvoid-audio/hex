@@ -874,6 +874,74 @@ impl SessionPlayback {
         })
     }
 
+    /// Prepare the upcoming block's transport stamps either as an O(1) affine
+    /// `IncomingStamps::Uniform` run (when canonical-aligned within a single
+    /// constant-tempo segment and constant meter) or as a materialized slice in
+    /// `out`.
+    pub(in super::super) fn fill_compensated_stamps_incoming<'a>(
+        &self,
+        performance_frame: u64,
+        arrangement_frame: u64,
+        loop_pass: u64,
+        out: &'a mut [Option<TransportStamp>],
+        arr_beats: &mut [hex_project::BeatTime; 256],
+        perf_beats: &mut [hex_project::BeatTime; 256],
+    ) -> Result<(IncomingStamps<'a>, Option<IncomingStampSummary>), SessionPlaybackError> {
+        let count = out.len();
+        if count == 0 {
+            return Ok((IncomingStamps::Slice(out), None));
+        }
+        performance_frame
+            .checked_add((count - 1) as u64)
+            .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
+        arrangement_frame
+            .checked_add((count - 1) as u64)
+            .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
+        let session = self.revision.session();
+        let cycle_first = self
+            .periodic_tempo_at(arrangement_frame)
+            .map(|cycle| cycle.beat_range_raw());
+        let cycle_last = self
+            .periodic_tempo_at(arrangement_frame + (count - 1) as u64)
+            .map(|cycle| cycle.beat_range_raw());
+        if count <= 256
+            && cycle_first == cycle_last
+            && self.periodic_tempo().is_none()
+            && self.anchor.is_none()
+            && performance_frame == arrangement_frame
+        {
+            let meter_map = session.meter_map();
+            if meter_map.points().len() <= 1
+                && let Some((micro_bpm, beats)) = session
+                    .timing()
+                    .single_constant_tempo_beat_formula(arrangement_frame, count)
+            {
+                let meter = meter_map.meter_at(hex_project::BeatTime::ZERO);
+                let run = UniformStampRun {
+                    len: count,
+                    authored_clock_epoch: Some(self.authored_clock_epoch),
+                    tempo_micro_bpm: micro_bpm,
+                    transport_is_running: self.playing,
+                    meter,
+                    cycle_beats_raw: cycle_first,
+                    loop_pass,
+                    start_frame: arrangement_frame,
+                    beats,
+                };
+                return Ok((IncomingStamps::Uniform(run), Some(run.summary())));
+            }
+        }
+        let summary = self.fill_compensated_stamps(
+            performance_frame,
+            arrangement_frame,
+            loop_pass,
+            out,
+            arr_beats,
+            perf_beats,
+        )?;
+        Ok((IncomingStamps::Slice(out), summary))
+    }
+
     pub(in super::super) fn fill_compensated_stamps(
         &self,
         performance_frame: u64,
