@@ -1,0 +1,150 @@
+//! Flat automated parameter snapshot consumed by Reverb's parameter bindings.
+use super::super::*;
+
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::reverb::runtime) struct AutomatedSettings {
+    pub(super) lo_cut: bool,
+    pub(super) hi_cut: bool,
+    pub(super) spin: bool,
+    pub(super) high: bool,
+    pub(super) low: bool,
+    pub(super) chorus: bool,
+    pub(super) freeze: bool,
+    pub(super) flat: bool,
+    pub(super) cut: bool,
+    pub(super) decay: f32,
+    pub(super) dry_wet: f32,
+    pub(super) lo_freq: f32,
+    pub(super) hi_freq: f32,
+    pub(super) predelay: f32,
+    pub(super) spin_amount: f32,
+    pub(super) spin_rate: f32,
+    pub(super) shape: f32,
+    pub(super) high_freq: f32,
+    pub(super) high_ratio: f32,
+    pub(super) low_freq: f32,
+    pub(super) low_ratio: f32,
+    pub(super) diffusion: f32,
+    pub(super) scale: f32,
+    pub(super) size: f32,
+    pub(super) chorus_amount: f32,
+    pub(super) chorus_rate: f32,
+    pub(super) smooth: u32,
+    pub(super) density: u32,
+    pub(super) stereo: f32,
+    pub(super) reflect: f32,
+    pub(super) diffuse: f32,
+    pub(super) lo_q: f32,
+    pub(super) hi_q: f32,
+}
+impl AutomatedSettings {
+    pub(in crate::reverb::runtime) fn new(settings: Settings) -> Self {
+        Self {
+            lo_cut: settings.on(p::LO_CUT),
+            hi_cut: settings.on(p::HI_CUT),
+            spin: settings.on(p::SPIN),
+            high: settings.on(p::HIGH),
+            low: settings.on(p::LOW),
+            chorus: settings.on(p::CHORUS),
+            freeze: settings.on(p::FREEZE),
+            flat: settings.on(p::FLAT),
+            cut: settings.on(p::CUT),
+            decay: settings.get(p::DECAY),
+            dry_wet: settings.get(p::DRY_WET),
+            lo_freq: settings.get(p::LO_FREQ),
+            hi_freq: settings.get(p::HI_FREQ),
+            predelay: settings.get(p::PREDELAY),
+            spin_amount: settings.get(p::SPIN_AMOUNT),
+            spin_rate: settings.get(p::SPIN_RATE),
+            shape: settings.get(p::SHAPE),
+            high_freq: settings.get(p::HIGH_FREQ),
+            high_ratio: settings.get(p::HIGH_RATIO),
+            low_freq: settings.get(p::LOW_FREQ),
+            low_ratio: settings.get(p::LOW_RATIO),
+            diffusion: settings.get(p::DIFFUSION),
+            scale: settings.get(p::SCALE),
+            size: settings.get(p::SIZE),
+            chorus_amount: settings.get(p::CHORUS_AMOUNT),
+            chorus_rate: settings.get(p::CHORUS_RATE),
+            smooth: settings.get(p::SMOOTH) as u32,
+            density: settings.get(p::DENSITY) as u32,
+            stereo: settings.get(p::STEREO),
+            reflect: settings.get(p::REFLECT),
+            diffuse: settings.get(p::DIFFUSE),
+            lo_q: settings.get(p::LO_Q),
+            hi_q: settings.get(p::HI_Q),
+        }
+    }
+    pub(in crate::reverb::runtime) fn check_inline(&self) {
+        let Self {
+            lo_cut,
+            hi_cut,
+            spin,
+            high,
+            low,
+            chorus,
+            freeze,
+            flat,
+            cut,
+            decay,
+            dry_wet,
+            lo_freq,
+            hi_freq,
+            predelay,
+            spin_amount,
+            spin_rate,
+            shape,
+            high_freq,
+            high_ratio,
+            low_freq,
+            low_ratio,
+            diffusion,
+            scale,
+            size,
+            chorus_amount,
+            chorus_rate,
+            smooth,
+            density,
+            stereo,
+            reflect,
+            diffuse,
+            lo_q,
+            hi_q,
+        } = self;
+        let _: [&f32; 22] = [
+            decay,
+            dry_wet,
+            lo_freq,
+            hi_freq,
+            predelay,
+            spin_amount,
+            spin_rate,
+            shape,
+            high_freq,
+            high_ratio,
+            low_freq,
+            low_ratio,
+            diffusion,
+            scale,
+            size,
+            chorus_amount,
+            chorus_rate,
+            stereo,
+            reflect,
+            diffuse,
+            lo_q,
+            hi_q,
+        ];
+        let _: &bool = lo_cut;
+        let _: &bool = hi_cut;
+        let _: &bool = spin;
+        let _: &bool = high;
+        let _: &bool = low;
+        let _: &bool = chorus;
+        let _: &bool = freeze;
+        let _: &bool = flat;
+        let _: &bool = cut;
+        let _: &u32 = smooth;
+        let _: &u32 = density;
+    }
+}
