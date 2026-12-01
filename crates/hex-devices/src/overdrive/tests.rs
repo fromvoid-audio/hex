@@ -555,6 +555,160 @@ fn settled_stereo_block_matches_scalar_frame_bit_for_bit() {
                 oracle.envelope.map(f64::to_bits),
                 "{label} bypassed={bypassed}: envelope mismatch"
             );
+            assert_eq!(
+                fast.delay_index, oracle.delay_index,
+                "{label} bypassed={bypassed}: delay_index mismatch"
+            );
+            assert_eq!(
+                fast.delay.map(|row| row.map(f64::to_bits)),
+                oracle.delay.map(|row| row.map(f64::to_bits)),
+                "{label} bypassed={bypassed}: delay buffer mismatch"
+            );
         }
+    }
+}
+
+#[test]
+fn settled_256_speculative_and_replay_match_scalar_state_and_nonfinite() {
+    let base = OVERDRIVE_DEFINITION.default_state().unwrap();
+    let mix_zero = patch(&base, parameter::DRY_WET, 0.0);
+    let dyn_zero = patch(&base, parameter::DYNAMICS, 0.0);
+    let full_drive = patch(&patch(&base, parameter::DRIVE, 1.0), parameter::TONE, 0.85);
+
+    // 784 frames spanning active audio (speculative fast path), tiny sub-QUIET_FLOOR
+    // samples + exact zero crossings (cold exact flushing replay), and short tail chunks.
+    let mut signal = Vec::with_capacity(784);
+    for i in 0..256 {
+        let t = i as f32 / 48_000.0;
+        signal.push([
+            0.55 * (t * 440.0 * std::f32::consts::TAU).sin()
+                + 0.2 * (t * 1_130.0 * std::f32::consts::TAU).cos(),
+            -0.48 * (t * 330.0 * std::f32::consts::TAU).cos()
+                + 0.15 * (t * 890.0 * std::f32::consts::TAU).sin(),
+        ]);
+    }
+    for i in 0..256 {
+        let v = if i % 17 == 0 {
+            0.0_f32
+        } else if i % 19 == 0 {
+            -0.0_f32
+        } else if i < 128 {
+            1.0e-22_f32 * ((i as f32) - 64.0)
+        } else {
+            0.35 * ((i as f32) * 0.09).sin()
+        };
+        signal.push([v, -v * 0.75]);
+    }
+    for i in 0..272 {
+        let t = (512 + i) as f32 / 48_000.0;
+        signal.push([
+            0.4 * (t * 520.0 * std::f32::consts::TAU).sin(),
+            0.3 * (t * 260.0 * std::f32::consts::TAU).cos(),
+        ]);
+    }
+
+    let chunks = [256, 256, 7, 11, 254];
+    assert_eq!(chunks.iter().sum::<usize>(), signal.len());
+
+    for (label, s) in [
+        ("default", &base),
+        ("mix_zero", &mix_zero),
+        ("dyn_zero", &dyn_zero),
+        ("full_drive", &full_drive),
+    ] {
+        for bypassed in [false, true] {
+            let prep = prepared(s, 48_000);
+            let mut fast = *prep
+                .create_runtime()
+                .as_any()
+                .downcast_ref::<OverdriveRuntime>()
+                .unwrap();
+            let mut oracle = *prep
+                .create_runtime()
+                .as_any()
+                .downcast_ref::<OverdriveRuntime>()
+                .unwrap();
+
+            let mut fast_out = signal.clone();
+            let mut oracle_out = signal.clone();
+            let mut pos = 0;
+            for &len in &chunks {
+                fast.process_block_settled(&mut fast_out[pos..pos + len], bypassed);
+                for frame in &mut oracle_out[pos..pos + len] {
+                    let original = *frame;
+                    oracle.frame(frame);
+                    if bypassed {
+                        *frame = original;
+                    }
+                }
+                pos += len;
+            }
+            for i in 0..signal.len() {
+                assert_eq!(
+                    fast_out[i].map(f32::to_bits),
+                    oracle_out[i].map(f32::to_bits),
+                    "{label} bypassed={bypassed} diverged at frame {i}"
+                );
+            }
+            assert_eq!(fast.delay_index, oracle.delay_index);
+            assert_eq!(
+                fast.delay.map(|r| r.map(f64::to_bits)),
+                oracle.delay.map(|r| r.map(f64::to_bits))
+            );
+            assert_eq!(fast.silent_frames, oracle.silent_frames);
+            assert_eq!(
+                fast.envelope.map(f64::to_bits),
+                oracle.envelope.map(f64::to_bits)
+            );
+            for ch in 0..2 {
+                assert_eq!(
+                    fast.channels[ch].high.map(f64::to_bits),
+                    oracle.channels[ch].high.map(f64::to_bits)
+                );
+                assert_eq!(
+                    fast.channels[ch].low.map(f64::to_bits),
+                    oracle.channels[ch].low.map(f64::to_bits)
+                );
+                assert_eq!(
+                    fast.channels[ch].dc_in.to_bits(),
+                    oracle.channels[ch].dc_in.to_bits()
+                );
+                assert_eq!(
+                    fast.channels[ch].dc_out.to_bits(),
+                    oracle.channels[ch].dc_out.to_bits()
+                );
+                assert_eq!(
+                    fast.channels[ch].tone.to_bits(),
+                    oracle.channels[ch].tone.to_bits()
+                );
+            }
+        }
+    }
+
+    // Non-finite injection inside a 256-frame settled chunk must fall back cleanly.
+    let prep = prepared(&base, 48_000);
+    let mut fast = *prep
+        .create_runtime()
+        .as_any()
+        .downcast_ref::<OverdriveRuntime>()
+        .unwrap();
+    let mut oracle = *prep
+        .create_runtime()
+        .as_any()
+        .downcast_ref::<OverdriveRuntime>()
+        .unwrap();
+    let mut bad_fast = signal[..256].to_vec();
+    bad_fast[137] = [f32::NAN, 0.25];
+    let mut bad_oracle = bad_fast.clone();
+    fast.process_block_settled(&mut bad_fast, false);
+    for frame in &mut bad_oracle {
+        oracle.frame(frame);
+    }
+    for i in 0..256 {
+        assert_eq!(
+            bad_fast[i].map(f32::to_bits),
+            bad_oracle[i].map(f32::to_bits),
+            "non-finite fallback diverged at frame {i}"
+        );
     }
 }

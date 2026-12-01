@@ -629,9 +629,12 @@ fn samples_all_finite(samples: &[f32]) -> bool {
     bad == 0
 }
 
+const SETTLED_BLOCK_CHUNK: usize = 256;
+
+#[cold]
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn run_overdrive_pre_band_stereo(
+fn run_overdrive_pre_band_stereo_exact(
     chunk: &[StereoFrame],
     hp: f64,
     lp: f64,
@@ -639,20 +642,15 @@ fn run_overdrive_pre_band_stereo(
     h1_io: &mut [f64; 2],
     l0_io: &mut [f64; 2],
     l1_io: &mut [f64; 2],
-    delay: &mut [[f64; 3]; LATENCY_FRAMES],
-    delay_index_io: &mut usize,
-    band_l: &mut [f32; BLOCK_CHUNK],
-    band_r: &mut [f32; BLOCK_CHUNK],
-    dry_lr: &mut [[f64; 2]; BLOCK_CHUNK],
-    delayed_peak: &mut [f64; BLOCK_CHUNK],
+    band_l: &mut [f32],
+    band_r: &mut [f32],
+    band_peak: &mut [f64],
 ) {
     let mut h0 = *h0_io;
     let mut h1 = *h1_io;
     let mut l0 = *l0_io;
     let mut l1 = *l1_io;
-    let mut delay_idx = (*delay_index_io) % LATENCY_FRAMES;
-    let n = chunk.len().min(BLOCK_CHUNK);
-    for i in 0..n {
+    for i in 0..chunk.len() {
         let frame = chunk[i];
         let input = [f64::from(frame[0]), f64::from(frame[1])];
         h0 = [
@@ -675,30 +673,159 @@ fn run_overdrive_pre_band_stereo(
         ];
         band_l[i] = l1[0] as f32;
         band_r[i] = l1[1] as f32;
-        let input_peak = l1[0].abs().max(l1[1].abs());
-        let slot = &mut delay[delay_idx];
-        let [dl, dr, bp] = *slot;
-        *slot = [input[0], input[1], input_peak];
-        let next = delay_idx + 1;
-        delay_idx = if next == LATENCY_FRAMES { 0 } else { next };
-        dry_lr[i] = [dl, dr];
-        delayed_peak[i] = bp;
+        band_peak[i] = l1[0].abs().max(l1[1].abs());
     }
     *h0_io = h0;
     *h1_io = h1;
     *l0_io = l0;
     *l1_io = l1;
-    *delay_index_io = delay_idx;
 }
 
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn run_overdrive_post_stereo_settled<const MIX_MODE: u8>(
+fn run_overdrive_pre_band_stereo(
+    chunk: &[StereoFrame],
+    hp: f64,
+    lp: f64,
+    h0_io: &mut [f64; 2],
+    h1_io: &mut [f64; 2],
+    l0_io: &mut [f64; 2],
+    l1_io: &mut [f64; 2],
+    delay: &mut [[f64; 3]; LATENCY_FRAMES],
+    delay_index_io: &mut usize,
+    band_l: &mut [f32],
+    band_r: &mut [f32],
+    dry_lr: &mut [StereoFrame],
+    delayed_peak: &mut [f64],
+) {
+    let n = chunk
+        .len()
+        .min(band_l.len())
+        .min(band_r.len())
+        .min(dry_lr.len())
+        .min(delayed_peak.len());
+    let chunk = &chunk[..n];
+    let band_l = &mut band_l[..n];
+    let band_r = &mut band_r[..n];
+    let dry_lr = &mut dry_lr[..n];
+    let delayed_peak = &mut delayed_peak[..n];
+
+    let orig_h0 = *h0_io;
+    let orig_h1 = *h1_io;
+    let orig_l0 = *l0_io;
+    let orig_l1 = *l1_io;
+    let mut h0 = orig_h0;
+    let mut h1 = orig_h1;
+    let mut l0 = orig_l0;
+    let mut l1 = orig_l1;
+    let mut min_abs = [f64::INFINITY; 2];
+    for i in 0..n {
+        let frame = chunk[i];
+        let input = [f64::from(frame[0]), f64::from(frame[1])];
+        h0 = [
+            input[0] + hp * (h0[0] - input[0]),
+            input[1] + hp * (h0[1] - input[1]),
+        ];
+        let s0 = [input[0] - h0[0], input[1] - h0[1]];
+        h1 = [s0[0] + hp * (h1[0] - s0[0]), s0[1] + hp * (h1[1] - s0[1])];
+        let s1 = [s0[0] - h1[0], s0[1] - h1[1]];
+        l0 = [s1[0] + lp * (l0[0] - s1[0]), s1[1] + lp * (l0[1] - s1[1])];
+        l1 = [l0[0] + lp * (l1[0] - l0[0]), l0[1] + lp * (l1[1] - l0[1])];
+        min_abs[0] = min_abs[0]
+            .min(h0[0].abs())
+            .min(h1[0].abs())
+            .min(l0[0].abs())
+            .min(l1[0].abs());
+        min_abs[1] = min_abs[1]
+            .min(h0[1].abs())
+            .min(h1[1].abs())
+            .min(l0[1].abs())
+            .min(l1[1].abs());
+        band_l[i] = l1[0] as f32;
+        band_r[i] = l1[1] as f32;
+        delayed_peak[i] = l1[0].abs().max(l1[1].abs());
+    }
+    if min_abs[0].min(min_abs[1]) >= hex_dsp::QUIET_FLOOR
+        && (h0[0] + h0[1] + h1[0] + h1[1] + l0[0] + l0[1] + l1[0] + l1[1]).is_finite()
+    {
+        *h0_io = h0;
+        *h1_io = h1;
+        *l0_io = l0;
+        *l1_io = l1;
+    } else {
+        *h0_io = orig_h0;
+        *h1_io = orig_h1;
+        *l0_io = orig_l0;
+        *l1_io = orig_l1;
+        run_overdrive_pre_band_stereo_exact(
+            chunk,
+            hp,
+            lp,
+            h0_io,
+            h1_io,
+            l0_io,
+            l1_io,
+            band_l,
+            band_r,
+            delayed_peak,
+        );
+    }
+
+    let old_idx = (*delay_index_io) % LATENCY_FRAMES;
+    if n >= LATENCY_FRAMES {
+        let mut tail_peak = [0.0_f64; LATENCY_FRAMES];
+        tail_peak.copy_from_slice(&delayed_peak[n - LATENCY_FRAMES..n]);
+        delayed_peak.copy_within(..n - LATENCY_FRAMES, LATENCY_FRAMES);
+        dry_lr[LATENCY_FRAMES..n].copy_from_slice(&chunk[..n - LATENCY_FRAMES]);
+        let mut idx = old_idx;
+        for i in 0..LATENCY_FRAMES {
+            let [dl, dr, bp] = delay[idx];
+            dry_lr[i] = [dl as f32, dr as f32];
+            delayed_peak[i] = bp;
+            idx += 1;
+            if idx == LATENCY_FRAMES {
+                idx = 0;
+            }
+        }
+        let new_idx = (old_idx + n) % LATENCY_FRAMES;
+        let mut write_idx = new_idx;
+        let tail_chunk = &chunk[n - LATENCY_FRAMES..n];
+        for i in 0..LATENCY_FRAMES {
+            let frame = tail_chunk[i];
+            delay[write_idx] = [f64::from(frame[0]), f64::from(frame[1]), tail_peak[i]];
+            write_idx += 1;
+            if write_idx == LATENCY_FRAMES {
+                write_idx = 0;
+            }
+        }
+        *delay_index_io = new_idx;
+    } else {
+        let mut delay_idx = old_idx;
+        for i in 0..n {
+            let frame = chunk[i];
+            let slot = &mut delay[delay_idx];
+            let [dl, dr, bp] = *slot;
+            *slot = [f64::from(frame[0]), f64::from(frame[1]), delayed_peak[i]];
+            delay_idx += 1;
+            if delay_idx == LATENCY_FRAMES {
+                delay_idx = 0;
+            }
+            dry_lr[i] = [dl as f32, dr as f32];
+            delayed_peak[i] = bp;
+        }
+        *delay_index_io = delay_idx;
+    }
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn run_overdrive_post_stereo_settled_exact<const MIX_MODE: u8>(
     chunk: &mut [StereoFrame],
-    band_l: &[f32; BLOCK_CHUNK],
-    band_r: &[f32; BLOCK_CHUNK],
-    dry_lr: &[[f64; 2]; BLOCK_CHUNK],
-    delayed_peak: &[f64; BLOCK_CHUNK],
+    band_l: &[f32],
+    band_r: &[f32],
+    dry_lr: &[StereoFrame],
+    delayed_peak: &[f64],
     dc_pole: f64,
     tone: f64,
     attack: f64,
@@ -715,8 +842,7 @@ fn run_overdrive_post_stereo_settled<const MIX_MODE: u8>(
     let mut dc_out = *dc_out_io;
     let mut tone_state = *tone_io;
     let mut env = *env_io;
-    let n = chunk.len().min(BLOCK_CHUNK);
-    for i in 0..n {
+    for i in 0..chunk.len() {
         let inp = [f64::from(band_l[i]), f64::from(band_r[i])];
         dc_out = [
             quiet(inp[0] - dc_in[0] + dc_pole * dc_out[0]),
@@ -738,13 +864,12 @@ fn run_overdrive_post_stereo_settled<const MIX_MODE: u8>(
             quiet(peaks[1] + p[1] * (env[1] - peaks[1])),
         ];
         if MIX_MODE == 1 {
-            let dry = dry_lr[i];
-            chunk[i] = [dry[0] as f32, dry[1] as f32];
+            chunk[i] = dry_lr[i];
         } else if MIX_MODE == 2 {
             let dry = dry_lr[i];
             chunk[i] = [
-                (dry[0] * dry_mix + tone_state[0] * mix) as f32,
-                (dry[1] * dry_mix + tone_state[1] * mix) as f32,
+                (f64::from(dry[0]) * dry_mix + tone_state[0] * mix) as f32,
+                (f64::from(dry[1]) * dry_mix + tone_state[1] * mix) as f32,
             ];
         } else if MIX_MODE == 3 {
             let restore = if env[1] > hex_dsp::QUIET_FLOOR {
@@ -755,8 +880,8 @@ fn run_overdrive_post_stereo_settled<const MIX_MODE: u8>(
             let gain = 1.0 + dynamics * (restore - 1.0);
             let dry = dry_lr[i];
             chunk[i] = [
-                (dry[0] * dry_mix + tone_state[0] * gain * mix) as f32,
-                (dry[1] * dry_mix + tone_state[1] * gain * mix) as f32,
+                (f64::from(dry[0]) * dry_mix + tone_state[0] * gain * mix) as f32,
+                (f64::from(dry[1]) * dry_mix + tone_state[1] * gain * mix) as f32,
             ];
         }
     }
@@ -764,6 +889,145 @@ fn run_overdrive_post_stereo_settled<const MIX_MODE: u8>(
     *dc_out_io = dc_out;
     *tone_io = tone_state;
     *env_io = env;
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn run_overdrive_post_stereo_settled<const MIX_MODE: u8>(
+    chunk: &mut [StereoFrame],
+    band_l: &[f32],
+    band_r: &[f32],
+    dry_lr: &[StereoFrame],
+    delayed_peak: &[f64],
+    dc_pole: f64,
+    tone: f64,
+    attack: f64,
+    release: f64,
+    dynamics: f64,
+    mix: f64,
+    dry_mix: f64,
+    dc_in_io: &mut [f64; 2],
+    dc_out_io: &mut [f64; 2],
+    tone_io: &mut [f64; 2],
+    env_io: &mut [f64; 2],
+) {
+    let n = chunk
+        .len()
+        .min(band_l.len())
+        .min(band_r.len())
+        .min(dry_lr.len())
+        .min(delayed_peak.len())
+        .min(SETTLED_BLOCK_CHUNK);
+    let chunk = &mut chunk[..n];
+    let band_l = &band_l[..n];
+    let band_r = &band_r[..n];
+    let dry_lr = &dry_lr[..n];
+    let delayed_peak = &delayed_peak[..n];
+
+    let orig_dc_in = *dc_in_io;
+    let orig_dc_out = *dc_out_io;
+    let orig_tone = *tone_io;
+    let orig_env = *env_io;
+    let mut dc_in = orig_dc_in;
+    let mut dc_out = orig_dc_out;
+    let mut tone_state = orig_tone;
+    let mut env = orig_env;
+    let mut min_abs = [f64::INFINITY; 2];
+
+    for i in 0..n {
+        let inp = [f64::from(band_l[i]), f64::from(band_r[i])];
+        dc_out = [
+            inp[0] - dc_in[0] + dc_pole * dc_out[0],
+            inp[1] - dc_in[1] + dc_pole * dc_out[1],
+        ];
+        dc_in = inp;
+        tone_state = [
+            dc_out[0] + tone * (tone_state[0] - dc_out[0]),
+            dc_out[1] + tone * (tone_state[1] - dc_out[1]),
+        ];
+        let wet_peak = tone_state[0].abs().max(tone_state[1].abs());
+        let peaks = [delayed_peak[i], wet_peak];
+        let p = [
+            if peaks[0] > env[0] { attack } else { release },
+            if peaks[1] > env[1] { attack } else { release },
+        ];
+        env = [
+            peaks[0] + p[0] * (env[0] - peaks[0]),
+            peaks[1] + p[1] * (env[1] - peaks[1]),
+        ];
+        min_abs[0] = min_abs[0]
+            .min(inp[0].abs())
+            .min(dc_out[0].abs())
+            .min(tone_state[0].abs())
+            .min(env[0].abs());
+        min_abs[1] = min_abs[1]
+            .min(inp[1].abs())
+            .min(dc_out[1].abs())
+            .min(tone_state[1].abs())
+            .min(env[1].abs());
+        if MIX_MODE == 1 {
+            chunk[i] = dry_lr[i];
+        } else if MIX_MODE == 2 {
+            let dry = dry_lr[i];
+            chunk[i] = [
+                (f64::from(dry[0]) * dry_mix + tone_state[0] * mix) as f32,
+                (f64::from(dry[1]) * dry_mix + tone_state[1] * mix) as f32,
+            ];
+        } else if MIX_MODE == 3 {
+            let restore = (env[0] / env[1]).clamp(0.0, 4.0);
+            let gain = 1.0 + dynamics * (restore - 1.0);
+            let dry = dry_lr[i];
+            chunk[i] = [
+                (f64::from(dry[0]) * dry_mix + tone_state[0] * gain * mix) as f32,
+                (f64::from(dry[1]) * dry_mix + tone_state[1] * gain * mix) as f32,
+            ];
+        }
+    }
+    let quiet_ok = if MIX_MODE == 3 {
+        min_abs[0].min(min_abs[1]) > hex_dsp::QUIET_FLOOR
+    } else {
+        min_abs[0].min(min_abs[1]) >= hex_dsp::QUIET_FLOOR
+    };
+    if quiet_ok
+        && (dc_in[0]
+            + dc_in[1]
+            + dc_out[0]
+            + dc_out[1]
+            + tone_state[0]
+            + tone_state[1]
+            + env[0]
+            + env[1])
+            .is_finite()
+    {
+        *dc_in_io = dc_in;
+        *dc_out_io = dc_out;
+        *tone_io = tone_state;
+        *env_io = env;
+        return;
+    }
+
+    *dc_in_io = orig_dc_in;
+    *dc_out_io = orig_dc_out;
+    *tone_io = orig_tone;
+    *env_io = orig_env;
+    run_overdrive_post_stereo_settled_exact::<MIX_MODE>(
+        chunk,
+        band_l,
+        band_r,
+        dry_lr,
+        delayed_peak,
+        dc_pole,
+        tone,
+        attack,
+        release,
+        dynamics,
+        mix,
+        dry_mix,
+        dc_in_io,
+        dc_out_io,
+        tone_io,
+        env_io,
+    );
 }
 
 #[inline(never)]
@@ -859,10 +1123,10 @@ impl OverdriveRuntime {
         hp: f64,
         lp: f64,
         drive: f64,
-        band_l: &mut [f32; BLOCK_CHUNK],
-        band_r: &mut [f32; BLOCK_CHUNK],
-        dry_lr: &mut [[f64; 2]; BLOCK_CHUNK],
-        delayed_peak: &mut [f64; BLOCK_CHUNK],
+        band_l: &mut [f32],
+        band_r: &mut [f32],
+        dry_lr: &mut [StereoFrame],
+        delayed_peak: &mut [f64],
     ) {
         let n = chunk.len();
         let limit = self.rate * 4;
@@ -923,7 +1187,7 @@ impl OverdriveRuntime {
         let n = chunk.len();
         let mut band_l = [0.0_f32; BLOCK_CHUNK];
         let mut band_r = [0.0_f32; BLOCK_CHUNK];
-        let mut dry_lr = [[0.0_f64; 2]; BLOCK_CHUNK];
+        let mut dry_lr = [[0.0_f32; 2]; BLOCK_CHUNK];
         let mut delayed_peak = [0.0_f64; BLOCK_CHUNK];
         self.process_chunk_pre_and_shape(
             chunk,
@@ -936,8 +1200,8 @@ impl OverdriveRuntime {
             &mut delayed_peak,
         );
         for i in 0..n {
-            dry_l[i] = dry_lr[i][0];
-            dry_r[i] = dry_lr[i][1];
+            dry_l[i] = f64::from(dry_lr[i][0]);
+            dry_r[i] = f64::from(dry_lr[i][1]);
         }
         let dc_pole = self.dc_pole;
         let attack = self.attack;
@@ -994,11 +1258,11 @@ impl OverdriveRuntime {
         }
         let [hp, lp, drive, tone, dynamics, mix] = self.ramps.map(hex_dsp::LinearRamp::target);
         let dry_mix = 1.0 - mix;
-        let mut band_l = [0.0_f32; BLOCK_CHUNK];
-        let mut band_r = [0.0_f32; BLOCK_CHUNK];
-        let mut dry_lr = [[0.0_f64; 2]; BLOCK_CHUNK];
-        let mut delayed_peak = [0.0_f64; BLOCK_CHUNK];
-        for chunk in frames.chunks_mut(BLOCK_CHUNK) {
+        let mut band_l = [0.0_f32; SETTLED_BLOCK_CHUNK];
+        let mut band_r = [0.0_f32; SETTLED_BLOCK_CHUNK];
+        let mut dry_lr = [[0.0_f32; 2]; SETTLED_BLOCK_CHUNK];
+        let mut delayed_peak = [0.0_f64; SETTLED_BLOCK_CHUNK];
+        for chunk in frames.chunks_mut(SETTLED_BLOCK_CHUNK) {
             let n = chunk.len();
             let near_flush = self.silent_frames.saturating_add(n as u32) >= limit;
             if near_flush || !samples_all_finite(chunk.as_flattened()) {
