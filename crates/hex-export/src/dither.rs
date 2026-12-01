@@ -89,6 +89,28 @@ impl Pcm16Quantiser {
         (first - second) as f32 * UNIT_SCALE
     }
 
+    /// Four consecutive exact TPDF dither offsets for packed channel positions
+    /// `pos..pos + 4`, kept completely in registers without stack staging.
+    #[inline(always)]
+    pub(crate) fn tpdf_offsets_4(self, pos: u64) -> [f32; 4] {
+        let b0 = mix(self.seed ^ mix(pos));
+        let b1 = mix(self.seed ^ mix(pos.wrapping_add(1)));
+        let b2 = mix(self.seed ^ mix(pos.wrapping_add(2)));
+        let b3 = mix(self.seed ^ mix(pos.wrapping_add(3)));
+        let diffs = [
+            ((b0 >> 40) as i32) - (((b0 >> 16) & 0xff_ffff) as i32),
+            ((b1 >> 40) as i32) - (((b1 >> 16) & 0xff_ffff) as i32),
+            ((b2 >> 40) as i32) - (((b2 >> 16) & 0xff_ffff) as i32),
+            ((b3 >> 40) as i32) - (((b3 >> 16) & 0xff_ffff) as i32),
+        ];
+        [
+            diffs[0] as f32 * UNIT_SCALE,
+            diffs[1] as f32 * UNIT_SCALE,
+            diffs[2] as f32 * UNIT_SCALE,
+            diffs[3] as f32 * UNIT_SCALE,
+        ]
+    }
+
     /// Branchless, bit-exact quantisation of a known-finite sample using a
     /// precomputed TPDF dither offset; exact `±0.0` remains `0`.
     ///
