@@ -1,0 +1,249 @@
+//! Browser selected item label, mini-tags strip, and audition preview bar.
+use super::*;
+
+impl EditorView {
+    pub(in crate::editor::browser) fn browser_selected_label(&self, cx: &App) -> String {
+        match self.browser_item_at(self.browser.selected_index, cx) {
+            Some(key @ BrowserItemKey::ProjectSample(..)) => self
+                .browser_history_index(&key, cx)
+                .and_then(|index| {
+                    self.browser_project_samples(cx)
+                        .get(index)
+                        .map(|row| row.name.clone())
+                })
+                .unwrap_or_else(|| "no item selected".into()),
+            Some(BrowserItemKey::Plugin(path, id)) => self
+                .browser_visible_plugins(cx)
+                .iter()
+                .find(|row| row.module == path && row.cid == id)
+                .map_or_else(|| "no item selected".into(), |row| row.name.clone()),
+            Some(BrowserItemKey::File(path)) => path.file_name().map_or_else(
+                || "no item selected".into(),
+                |name| name.to_string_lossy().into_owned(),
+            ),
+            Some(BrowserItemKey::Device(class, id)) => self
+                .browser_visible_devices(cx)
+                .iter()
+                .find(|(candidate, entry)| *candidate == class && entry.type_id == id)
+                .map_or_else(
+                    || "no item selected".into(),
+                    |(_, entry)| entry.name.to_string(),
+                ),
+            None => "no item selected".into(),
+        }
+    }
+
+    pub(in crate::editor::browser) fn browser_selection_preview(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let entry = if self.browser.section == BrowserSection::Instruments {
+            None
+        } else {
+            self.browser_selected_entry(cx)
+        };
+        let target_path = self.browser_tag_target_sample(cx);
+        let assigned_tags: Vec<String> = target_path
+            .as_deref()
+            .and_then(|path| self.browser.samples.catalog.tags_for(path))
+            .map(|set| set.iter().cloned().collect())
+            .unwrap_or_default();
+        let mini_height = self.browser.layout.mini_tags_height;
+        let resize_entity = cx.entity();
+        let resize_handle = div()
+            .id("browser-mini-tags-resize")
+            .debug_selector(|| "browser-mini-tags-resize".to_owned())
+            .absolute()
+            .top(px(-2.0))
+            .left_0()
+            .right_0()
+            .h(px(4.0))
+            .cursor_row_resize()
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |view, event: &MouseDownEvent, window, cx| {
+                    let initial = view.browser.layout.mini_tags_height;
+                    view.begin_browser_resize(
+                        crate::editor::browser::resize::Divider::MiniTags,
+                        event,
+                        initial,
+                        window,
+                        cx,
+                    );
+                    cx.stop_propagation();
+                }),
+            )
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, (), window, cx| {
+                        resize_entity.read(cx).renew_browser_resize(
+                            crate::editor::browser::resize::Divider::MiniTags,
+                            window,
+                            resize_entity.entity_id(),
+                        );
+                    },
+                )
+                .size_full(),
+            );
+
+        let mut chips = div()
+            .id("browser-mini-tags-chips")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_y_scroll()
+            .flex()
+            .flex_wrap()
+            .items_center()
+            .gap_1();
+        for (idx, tag) in assigned_tags.into_iter().enumerate() {
+            let path_for_remove = target_path.clone();
+            let tag_remove = tag.clone();
+            let selector_tag = tag.clone();
+            chips = chips.child(
+                div()
+                    .id(("browser-mini-tag", idx))
+                    .debug_selector(move || format!("browser-mini-tag-remove-{selector_tag}"))
+                    .cursor_pointer()
+                    .px_1()
+                    .rounded(px(2.0))
+                    .bg(rgb(theme::color(theme::PaletteRole::Raised)))
+                    .border_1()
+                    .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                    .text_xs()
+                    .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, _, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            if let Some(ref path) = path_for_remove {
+                                view.remove_sample_tag(path, &tag_remove, cx);
+                            }
+                            cx.notify();
+                        }),
+                    )
+                    .child(theme::text(format!("{tag} ×"))),
+            );
+        }
+        if let Some(input) = self.browser.layout.mini_tag_input.clone() {
+            let path_for_commit = target_path.clone();
+            let input_for_keys = input.clone();
+            chips = chips.child(
+                div()
+                    .id("browser-mini-tag-input")
+                    .debug_selector(|| "browser-mini-tag-input".to_owned())
+                    .w(px(72.0))
+                    .on_key_down(cx.listener(move |view, event: &gpui::KeyDownEvent, _, cx| {
+                        match event.keystroke.key.as_str() {
+                            "enter" => {
+                                let raw = input_for_keys.read(cx).text().to_owned();
+                                if let Some(ref path) = path_for_commit {
+                                    match view.add_sample_tag(path, &raw, cx) {
+                                        Ok(_) => {
+                                            view.browser.layout.mini_tag_error = None;
+                                            view.browser.layout.mini_tag_input = None;
+                                        }
+                                        Err(err) => {
+                                            view.browser.layout.mini_tag_error = Some(err.into());
+                                        }
+                                    }
+                                } else {
+                                    view.browser.layout.mini_tag_input = None;
+                                }
+                                cx.stop_propagation();
+                                cx.notify();
+                            }
+                            "escape" => {
+                                view.browser.layout.mini_tag_input = None;
+                                view.browser.layout.mini_tag_error = None;
+                                cx.stop_propagation();
+                                cx.notify();
+                            }
+                            _ => {}
+                        }
+                    }))
+                    .child(input),
+            );
+        } else {
+            let can_add = target_path.is_some();
+            chips = chips.child(
+                div()
+                    .id("browser-mini-tag-add")
+                    .debug_selector(|| "browser-mini-tag-add".to_owned())
+                    .whitespace_nowrap()
+                    .flex_shrink_0()
+                    .px_1()
+                    .rounded(px(2.0))
+                    .bg(rgb(theme::color(theme::PaletteRole::Background)))
+                    .border_1()
+                    .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                    .text_xs()
+                    .text_color(rgb(theme::color(if can_add {
+                        theme::PaletteRole::Text
+                    } else {
+                        theme::PaletteRole::Muted
+                    })))
+                    .when(can_add, |btn| btn.cursor_pointer())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |view, _, window, cx| {
+                            window.prevent_default();
+                            cx.stop_propagation();
+                            if !can_add {
+                                return;
+                            }
+                            let input = cx.new(browser_input::tag_input);
+                            let focus = input.read(cx).focus_handle().clone();
+                            view.browser.layout.mini_tag_input = Some(input);
+                            view.browser.layout.mini_tag_error = None;
+                            focus.focus(window);
+                            cx.notify();
+                        }),
+                    )
+                    .child(theme::text("add…")),
+            );
+        }
+        if let Some(ref err) = self.browser.layout.mini_tag_error {
+            chips = chips.child(
+                browser_caption(err).text_color(rgb(theme::color(theme::PaletteRole::Primary))),
+            );
+        }
+
+        browser_divider()
+            .h(px(mini_height + 24.0))
+            .flex_shrink_0()
+            .min_w_0()
+            .overflow_hidden()
+            .flex()
+            .flex_col()
+            .border_t_1()
+            .debug_selector(|| "browser-selection-preview".to_owned())
+            .child(
+                browser_divider()
+                    .relative()
+                    .h(px(mini_height))
+                    .flex_shrink_0()
+                    .min_w_0()
+                    .px_1()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(resize_handle)
+                    .child(browser_caption("tags:").whitespace_nowrap().flex_shrink_0())
+                    .child(chips)
+                    .child(self.browser_icon(
+                        "⋯",
+                        "show or hide tag editor",
+                        |view, _, cx| {
+                            view.browser.layout.editor_visible =
+                                !view.browser.layout.editor_visible;
+                            cx.notify();
+                        },
+                        cx,
+                    )),
+            )
+            .child(self.browser_audition_row(entry, cx))
+    }
+}
