@@ -1128,7 +1128,57 @@ impl Stage {
             ),
         }
     }
+}
 
+#[cold]
+#[inline(never)]
+fn convert_chunk_to_in_sig_nonfinite_cold(
+    chunk: &[StereoFrame],
+    in_gain: f64,
+    in_sig: &mut [[f64; 2]],
+) -> f64 {
+    let mut chunk_max_det = 0.0_f64;
+    for (dst, &frame) in in_sig.iter_mut().zip(chunk) {
+        let s0 = if frame[0].is_finite() {
+            f64::from(frame[0]) * in_gain
+        } else {
+            0.0
+        };
+        let s1 = if frame[1].is_finite() {
+            f64::from(frame[1]) * in_gain
+        } else {
+            0.0
+        };
+        *dst = [s0, s1];
+        chunk_max_det = chunk_max_det.max(s0.abs().max(s1.abs()));
+    }
+    chunk_max_det
+}
+
+#[inline]
+fn convert_chunk_to_in_sig(chunk: &[StereoFrame], in_gain: f64, in_sig: &mut [[f64; 2]]) -> f64 {
+    const ABS_MASK: u32 = 0x7fff_ffff;
+    const CARRY: u32 = 0x0080_0000;
+    const SIGN_BIT: u32 = 0x8000_0000;
+
+    let flat = chunk.as_flattened();
+    let mut bad = 0_u32;
+    let mut max_bits = 0_u32;
+    for &s in flat {
+        let a = s.to_bits() & ABS_MASK;
+        bad |= a.wrapping_add(CARRY);
+        max_bits = max_bits.max(a);
+    }
+    if (bad & SIGN_BIT) != 0 {
+        return convert_chunk_to_in_sig_nonfinite_cold(chunk, in_gain, in_sig);
+    }
+    for (dst, &src) in in_sig.as_flattened_mut().iter_mut().zip(flat) {
+        *dst = f64::from(src) * in_gain;
+    }
+    (f64::from(f32::from_bits(max_bits)) * in_gain).abs()
+}
+
+impl Stage {
     #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     fn process_standard_lr_block_impl<const AUTO_RELEASE: bool, const BYPASSED: bool>(
@@ -1157,25 +1207,8 @@ impl Stage {
 
         for chunk in frames.chunks_mut(BLOCK_CHUNK) {
             let n = chunk.len();
-            let mut post_peak = stats.post_input_peak;
-            let mut chunk_max_det = 0.0_f64;
-            for (k, &frame) in chunk.iter().enumerate() {
-                let s0 = if frame[0].is_finite() {
-                    f64::from(frame[0]) * in_gain
-                } else {
-                    0.0
-                };
-                let s1 = if frame[1].is_finite() {
-                    f64::from(frame[1]) * in_gain
-                } else {
-                    0.0
-                };
-                in_sig[k] = [s0, s1];
-                let m = s0.abs().max(s1.abs());
-                post_peak = post_peak.max(m);
-                chunk_max_det = chunk_max_det.max(m);
-            }
-            stats.post_input_peak = post_peak;
+            let chunk_max_det = convert_chunk_to_in_sig(chunk, in_gain, &mut in_sig[..n]);
+            stats.post_input_peak = stats.post_input_peak.max(chunk_max_det);
 
             if n >= TAPS {
                 let tail = n - TAPS;
@@ -1228,7 +1261,8 @@ impl Stage {
             let mut attack_step = self.scalar.attack_step;
             let mut program = self.scalar.program;
 
-            let full_overwrite = n >= window && n >= cap0 && n >= cap1;
+            let full_overwrite =
+                n >= window && n >= cap0 && n >= cap1 && window <= cap0 && window <= cap1;
             let prev_worst = (if len0 > 0 { peaks0[head0].value } else { 0.0 }).max(if len1 > 0 {
                 peaks1[head1].value
             } else {
@@ -1242,100 +1276,115 @@ impl Stage {
                 // frames once after the loop.
                 self.dirty.full = true;
                 if chunk_max_det <= ceiling && prev_worst <= ceiling && gain == [1.0, 1.0] {
-                    let mut st0 = stamp;
-                    for sig in &in_sig[..n] {
-                        if len0 > 0 && st0.wrapping_sub(peaks0[head0].stamp) >= window_u64 {
-                            let nh = head0 + 1;
-                            head0 = if nh == cap0 { 0 } else { nh };
-                            len0 -= 1;
+                    // Every sample pushed before `n - window` expires by the end
+                    // of the chunk. Scanning backwards over the trailing `window`
+                    // frames constructs the exact monotonic suffix deque directly
+                    // into `peaks[pos..cap]` in chronological order with zero
+                    // inner pops, zero wraparound, and zero reverse pass.
+                    let win_start = n - window;
+                    let mut pos0 = cap0;
+                    let mut max0 = -1.0_f64;
+                    let mut pos1 = cap1;
+                    let mut max1 = -1.0_f64;
+                    for off in (win_start..n).rev() {
+                        let s = in_sig[off];
+                        let d0 = s[0].abs();
+                        if d0 > max0 {
+                            max0 = d0;
+                            pos0 -= 1;
+                            peaks0[pos0] = Peak {
+                                value: d0,
+                                stamp: stamp.wrapping_add(off as u64),
+                            };
                         }
-                        let d0 = sig[0].abs();
-                        while len0 > 0 {
-                            let mut last = head0 + (len0 - 1);
-                            if last >= cap0 {
-                                last -= cap0;
-                            }
-                            if peaks0[last].value > d0 {
-                                break;
-                            }
-                            len0 -= 1;
+                        let d1 = s[1].abs();
+                        if d1 > max1 {
+                            max1 = d1;
+                            pos1 -= 1;
+                            peaks1[pos1] = Peak {
+                                value: d1,
+                                stamp: stamp.wrapping_add(off as u64),
+                            };
                         }
-                        if len0 >= cap0 {
-                            break;
-                        }
-                        let mut tail0 = head0 + len0;
-                        if tail0 >= cap0 {
-                            tail0 -= cap0;
-                        }
-                        peaks0[tail0] = Peak {
-                            value: d0,
-                            stamp: st0,
-                        };
-                        len0 += 1;
-                        st0 = st0.wrapping_add(1);
                     }
-                    let mut st1 = stamp;
-                    for sig in &in_sig[..n] {
-                        if len1 > 0 && st1.wrapping_sub(peaks1[head1].stamp) >= window_u64 {
-                            let nh = head1 + 1;
-                            head1 = if nh == cap1 { 0 } else { nh };
-                            len1 -= 1;
+                    head0 = pos0;
+                    len0 = cap0 - pos0;
+                    head1 = pos1;
+                    len1 = cap1 - pos1;
+
+                    let delay = window - 1;
+                    if !BYPASSED {
+                        // First `delay` outputs read the existing ring history
+                        // starting at `(next + 1) % window` in at most two
+                        // contiguous slices.
+                        let read_start = if next + 1 == window { 0 } else { next + 1 };
+                        let first_len = (window - read_start).min(delay);
+                        for (frame, sample) in chunk[..first_len]
+                            .iter_mut()
+                            .zip(&signal_buf[read_start..read_start + first_len])
+                        {
+                            *frame = [
+                                (sample.signal[0] * out_gain) as f32,
+                                (sample.signal[1] * out_gain) as f32,
+                            ];
                         }
-                        let d1 = sig[1].abs();
-                        while len1 > 0 {
-                            let mut last = head1 + (len1 - 1);
-                            if last >= cap1 {
-                                last -= cap1;
+                        let rem_len = delay - first_len;
+                        if rem_len > 0 {
+                            for (frame, sample) in chunk[first_len..delay]
+                                .iter_mut()
+                                .zip(&signal_buf[..rem_len])
+                            {
+                                *frame = [
+                                    (sample.signal[0] * out_gain) as f32,
+                                    (sample.signal[1] * out_gain) as f32,
+                                ];
                             }
-                            if peaks1[last].value > d1 {
-                                break;
-                            }
-                            len1 -= 1;
                         }
-                        if len1 >= cap1 {
-                            break;
+                        // Remaining `n - delay` outputs read straight from
+                        // `in_sig[..n - delay]` without touching `signal_buf`.
+                        for (frame, &s) in chunk[delay..n].iter_mut().zip(&in_sig[..n - delay]) {
+                            *frame = [(s[0] * out_gain) as f32, (s[1] * out_gain) as f32];
                         }
-                        let mut tail1 = head1 + len1;
-                        if tail1 >= cap1 {
-                            tail1 -= cap1;
-                        }
-                        peaks1[tail1] = Peak {
-                            value: d1,
-                            stamp: st1,
-                        };
-                        len1 += 1;
-                        st1 = st1.wrapping_add(1);
                     }
-                    for (sig, frame) in in_sig[..n].iter().zip(chunk.iter_mut()) {
-                        let s = *sig;
-                        let old_next = next;
-                        signal_buf[old_next] = Sample {
+
+                    // Write only the surviving trailing `delay` frames into
+                    // `signal_buf` starting at `(final_next + 1) % window`.
+                    let final_next = (next + n) % window;
+                    let write_start = if final_next + 1 == window {
+                        0
+                    } else {
+                        final_next + 1
+                    };
+                    let tail_sig = &in_sig[n - delay..n];
+                    let w_first = (window - write_start).min(delay);
+                    let mut nz = 0_usize;
+                    for (slot, &s) in signal_buf[write_start..write_start + w_first]
+                        .iter_mut()
+                        .zip(&tail_sig[..w_first])
+                    {
+                        nz += usize::from(s != [0.0; 2]);
+                        *slot = Sample {
                             signal: s,
                             attenuation: [0.0; 2],
                             detector: [s[0].abs(), s[1].abs()],
                         };
-                        next = if old_next + 1 == window {
-                            0
-                        } else {
-                            old_next + 1
-                        };
-                        if !BYPASSED {
-                            let delayed = signal_buf[next].signal;
-                            *frame = [
-                                (delayed[0] * out_gain) as f32,
-                                (delayed[1] * out_gain) as f32,
-                            ];
+                    }
+                    let w_rem = delay - w_first;
+                    if w_rem > 0 {
+                        for (slot, &s) in signal_buf[..w_rem].iter_mut().zip(&tail_sig[w_first..]) {
+                            nz += usize::from(s != [0.0; 2]);
+                            *slot = Sample {
+                                signal: s,
+                                attenuation: [0.0; 2],
+                                detector: [s[0].abs(), s[1].abs()],
+                            };
                         }
                     }
-                    signal_buf[next] = Sample::default();
-                    nonzero = in_sig[n + 1 - window..n]
-                        .iter()
-                        .filter(|&&s| s != [0.0; 2])
-                        .count();
+                    signal_buf[final_next] = Sample::default();
 
-                    self.scalar.next = next;
-                    self.scalar.stamp = st0;
-                    self.scalar.nonzero = nonzero;
+                    self.scalar.next = final_next;
+                    self.scalar.stamp = stamp.wrapping_add(n as u64);
+                    self.scalar.nonzero = nz;
                     self.scalar.head = [head0, head1];
                     self.scalar.len = [len0, len1];
                     self.scalar.attack_step = [0.0, 0.0];

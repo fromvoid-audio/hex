@@ -1516,11 +1516,28 @@ fn chunked_block_path_matches_single_frame_oracle_bit_for_bit() {
 
 #[test]
 fn standard_lr_fused_block_matches_oracle_across_full_and_partial_windows() {
-    let mut input = Vec::with_capacity(1_024);
-    // 1. 256-frame below-ceiling audio (exercises full-window unity path).
+    let mut input = Vec::with_capacity(1_280);
+    // 0. 17-frame prefix so `signal_buf` `next` starts non-zero before the
+    //    full-window below-ceiling block (exercises split-slice wraparound).
+    for i in 0..17usize {
+        let t = i as f32 * 0.21;
+        input.push([0.15 * t.cos(), -0.14 * t.sin()]);
+    }
+    // 1. 256-frame below-ceiling audio with equal-peak plateaus and zero
+    //    frames inside the trailing `window` (exercises backward suffix-max
+    //    deque tie-breaking, `nonzero` count, and split-slice ring transfer).
     for i in 0..256usize {
-        let t = i as f32 * 0.11;
-        input.push([0.2 * t.sin(), -0.18 * (t * 1.3).cos()]);
+        let frame = match i {
+            190..=195 => [0.42, -0.42],
+            200..=210 => [0.0, 0.0],
+            220 | 235 => [0.42, -0.35],
+            245..=250 => [-0.18, 0.35],
+            _ => {
+                let t = i as f32 * 0.11;
+                [0.2 * t.sin(), -0.18 * (t * 1.3).cos()]
+            }
+        };
+        input.push(frame);
     }
     // 2. 256-frame heavy asymmetric limiting + extreme Sterbenz-edge ratios.
     for i in 0..256usize {
@@ -1581,7 +1598,7 @@ fn standard_lr_fused_block_matches_oracle_across_full_and_partial_windows() {
 
         // Mix full-window (>= 73) and partial-window (< 73) block lengths plus
         // rollbacks to cover both `full_overwrite` and cyclic fallback paths.
-        let splits = [256usize, 37, 256, 13, 73, 256, 17, 116];
+        let splits = [17usize, 256, 37, 256, 13, 73, 256, 17, 116];
         let mut offset = 0usize;
         for (step, &split) in splits.iter().enumerate() {
             let len = split.min(input.len() - offset);
