@@ -68,7 +68,7 @@ mod tests;
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 pub(crate) use encoding::write_fault;
-pub(crate) use encoding::{map_flac_encode_error, write_all, write_header_encoded};
+pub(crate) use encoding::{map_flac_encode_error, write_header_encoded};
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 pub(crate) use staging::after_exchange_hook;
 #[cfg(all(test, unix))]
