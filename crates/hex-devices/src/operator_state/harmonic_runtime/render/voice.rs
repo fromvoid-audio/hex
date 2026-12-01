@@ -1,0 +1,490 @@
+//! Per-voice sample synthesis, filter modulation, and ramping-spectrum dispatch.
+use super::*;
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+pub(super) fn render_voice_sample_dispatch(
+    voice: &mut Voice,
+    factory: &Factory,
+    source_spectrum: &Spectrum,
+    ctx: &SubBlockSample,
+    base_steps: [u64; OPERATORS],
+    static_steps: [u64; OPERATORS],
+    pitch_ratio: Option<f64>,
+    timbre_boost: Option<f64>,
+    has_modulation: bool,
+    effective_filter_rate: u32,
+    completion_frame: Option<u64>,
+    gate_held: Option<[f64; 4]>,
+    voice_cached_filter: &mut Option<([f32; 3], crate::operator_filter::Frame)>,
+) -> StereoFrame {
+    if let Some(amount) = ctx.spectrum_amount {
+        render_voice_sample_ramping_spectrum(
+            voice,
+            factory,
+            source_spectrum,
+            amount,
+            ctx,
+            base_steps,
+            static_steps,
+            pitch_ratio,
+            timbre_boost,
+            has_modulation,
+            effective_filter_rate,
+            completion_frame,
+            gate_held,
+            voice_cached_filter,
+        )
+    } else {
+        render_voice_sample(
+            voice,
+            factory,
+            &factory.target,
+            ctx,
+            base_steps,
+            static_steps,
+            pitch_ratio,
+            timbre_boost,
+            has_modulation,
+            effective_filter_rate,
+            completion_frame,
+            gate_held,
+            voice_cached_filter,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+#[cold]
+#[inline(never)]
+fn render_voice_sample_ramping_spectrum(
+    voice: &mut Voice,
+    factory: &Factory,
+    source_spectrum: &Spectrum,
+    amount: f64,
+    ctx: &SubBlockSample,
+    base_steps: [u64; OPERATORS],
+    static_steps: [u64; OPERATORS],
+    pitch_ratio: Option<f64>,
+    timbre_boost: Option<f64>,
+    has_modulation: bool,
+    effective_filter_rate: u32,
+    completion_frame: Option<u64>,
+    gate_held: Option<[f64; 4]>,
+    voice_cached_filter: &mut Option<([f32; 3], crate::operator_filter::Frame)>,
+) -> StereoFrame {
+    let interpolated = Spectrum::at(*source_spectrum, factory.target, amount);
+    render_voice_sample(
+        voice,
+        factory,
+        &interpolated,
+        ctx,
+        base_steps,
+        static_steps,
+        pitch_ratio,
+        timbre_boost,
+        has_modulation,
+        effective_filter_rate,
+        completion_frame,
+        gate_held,
+        voice_cached_filter,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+#[inline]
+fn render_voice_sample(
+    voice: &mut Voice,
+    factory: &Factory,
+    spectrum: &Spectrum,
+    ctx: &SubBlockSample,
+    base_steps: [u64; OPERATORS],
+    static_steps: [u64; OPERATORS],
+    pitch_ratio: Option<f64>,
+    timbre_boost: Option<f64>,
+    has_modulation: bool,
+    effective_filter_rate: u32,
+    completion_frame: Option<u64>,
+    gate_held: Option<[f64; 4]>,
+    voice_cached_filter: &mut Option<([f32; 3], crate::operator_filter::Frame)>,
+) -> StereoFrame {
+    let law = factory.settings.lfo;
+    let quality = factory.settings.global.active;
+    let parameters = ctx.parameters;
+    let age = if quality {
+        voice.envelope_frame()
+    } else {
+        voice.age
+    };
+    let lfo_ext = factory.settings.lfo_ext;
+    let phase = if law.retrigger() || quality {
+        (voice.lfo_fraction, voice.lfo_cycle)
+    } else {
+        ctx.phase
+    };
+    let (lfo_signal, multiplier) = if law.active() {
+        let wave = if quality {
+            factory.lfo_table.sample(
+                law.0[1],
+                phase.0,
+                phase.1,
+                factory.settings.global.interpolation,
+            )
+        } else {
+            lfo::waveform(law.0[1], phase.0, phase.1)
+        };
+        let raw_depth = (ctx.lfo_amount
+            + if quality {
+                voice.effective.lfo_amount_delta / 100.0
+            } else {
+                0.0
+            })
+        .clamp(-1.0, 1.0);
+        let depth = if lfo_ext.is_neutral() {
+            raw_depth
+        } else {
+            let vel_scale = lfo_ext.amount_vel_scale(voice.note.midi_origin().1);
+            let env_scale = voice
+                .lfo_env
+                .as_ref()
+                .map_or(1.0, |le| (le.value(age) / 100.0).clamp(0.0, 1.0));
+            (raw_depth * vel_scale * env_scale).clamp(-1.0, 1.0)
+        };
+        let sig = wave * depth;
+        (sig, sig.exp2())
+    } else {
+        (0.0, 1.0)
+    };
+    let steps = if let Some((scales, fine_deltas)) = ctx.pitch_mod {
+        let modulated = std::array::from_fn(|op| {
+            let s = (base_steps[op] as f64) * scales[op] + fine_deltas[op];
+            (s.round() as u64).clamp(1, (1_u64 << 63) - 1)
+        });
+        if let Some(ratio) = pitch_ratio {
+            modulated
+                .map(|step| (((step as f64) * ratio).round() as u64).clamp(1, (1_u64 << 63) - 1))
+        } else {
+            modulated
+        }
+    } else {
+        static_steps
+    };
+    let pitch_env_st = voice.pitch_env.as_ref().map_or(0.0, |pe| {
+        factory.settings.pitch_env.semitone_offset(
+            pe,
+            age,
+            voice.note.midi_origin().1,
+            ctx.pitch_env_amount_pct,
+        )
+    });
+    let pitch_perf_st = ctx.transpose_st + voice.glide_semitones;
+    let steps = if pitch_perf_st != 0.0 || pitch_env_st != 0.0 {
+        let keytrack = factory.settings.pitch_keytrack.values();
+        let base_scaled = if pitch_perf_st != 0.0 {
+            pitch_perf::scale_steps_by_semitones(steps, pitch_perf_st, keytrack)
+        } else {
+            steps
+        };
+        if pitch_env_st != 0.0 {
+            let pe_settings = factory.settings.pitch_env;
+            std::array::from_fn(|op| {
+                if !pe_settings.dest_operator(op) {
+                    return base_scaled[op];
+                }
+                let kt = f64::from(keytrack[op]);
+                if kt <= 0.0 {
+                    base_scaled[op]
+                } else {
+                    let ratio = (pitch_env_st * (kt / 100.0) / 12.0).exp2();
+                    (((base_scaled[op] as f64) * ratio).round() as u64).clamp(1, (1_u64 << 63) - 1)
+                }
+            })
+        } else {
+            base_scaled
+        }
+    } else {
+        steps
+    };
+    let gate = if quality {
+        voice.envelope_gate.unwrap_or(u64::MAX)
+    } else {
+        voice.gate.unwrap_or(u64::MAX)
+    };
+    let mut amplitudes = if factory.companion_active {
+        if factory.uniform_companion {
+            [voice.machines[0]
+                .as_ref()
+                .map_or(0.0, |machine| machine.level(age)); 4]
+        } else if factory.partial_companion {
+            partial_levels(&voice.machines, factory.companion_sources, age)
+        } else {
+            let independent = || {
+                std::array::from_fn(|i| {
+                    voice.machines[i]
+                        .as_ref()
+                        .map_or(0.0, |machine| machine.level(age))
+                })
+            };
+            if factory.shared_loop_timing {
+                companion::Machine::shared_loop_levels(&voice.machines, age)
+                    .unwrap_or_else(independent)
+            } else {
+                independent()
+            }
+        }
+    } else if factory.uniform_envelopes {
+        if let Some(held) = gate_held {
+            [factory
+                .configuration
+                .uniform_level_with_gate_held(age, gate, held[0]); 4]
+        } else {
+            factory.configuration.uniform_envelope_levels(age, gate)
+        }
+    } else if let Some(held) = gate_held {
+        factory.configuration.levels_with_gate_held(age, gate, held)
+    } else {
+        factory.configuration.envelope_levels(age, gate)
+    };
+    if quality && voice.drain > 0 {
+        amplitudes = [0.0; 4];
+    } else if let Some(boost) = timbre_boost {
+        for (op, amp) in amplitudes.iter_mut().enumerate() {
+            if parameters[4 + op] == 0.0 {
+                *amp *= boost;
+            }
+        }
+    }
+    let lfo_filter_oct = if law.active() && lfo_ext.dest_filter() {
+        lfo_signal * 4.0
+    } else {
+        0.0
+    };
+    let filter_env_oct = voice.filter_env.as_ref().map_or(0.0, |fe| {
+        filter_env::Settings::envelope_octaves(fe, age, ctx.filter_env_amount_st)
+    }) + lfo_filter_oct;
+    let voice_filter_frame = if filter_env_oct != 0.0 && factory.settings.filter.armed {
+        let triplet = ctx
+            .automated_filter_triplet
+            .unwrap_or(ctx.base_filter_triplet);
+        let mod_oct = if quality {
+            voice.effective.cutoff_octaves
+        } else {
+            0.0
+        };
+        let freq =
+            (f64::from(triplet[0]) * (mod_oct + filter_env_oct).exp2()).clamp(20.0, 20_000.0);
+        let res = (f64::from(triplet[1])
+            + if quality {
+                voice.effective.resonance_delta
+            } else {
+                0.0
+            })
+        .clamp(0.0, 100.0);
+        let morph = (f64::from(triplet[2])
+            + if quality {
+                voice.effective.morph_delta
+            } else {
+                0.0
+            })
+        .clamp(0.0, 100.0);
+        factory
+            .settings
+            .filter
+            .frame_with_overrides(effective_filter_rate, freq, res, morph)
+            .or(ctx.filter_frame)
+    } else if let Some(triplet) = ctx.automated_filter_triplet {
+        if quality
+            && voice.modulated_filter.is_some_and(|f| f.armed)
+            && (voice.effective.cutoff_octaves != 0.0
+                || voice.effective.resonance_delta != 0.0
+                || voice.effective.morph_delta != 0.0)
+        {
+            if let Some((prev, frame)) = *voice_cached_filter
+                && prev == triplet
+            {
+                Some(frame)
+            } else {
+                let freq = (f64::from(triplet[0]) * voice.effective.cutoff_octaves.exp2())
+                    .clamp(20.0, 20_000.0);
+                let res =
+                    (f64::from(triplet[1]) + voice.effective.resonance_delta).clamp(0.0, 100.0);
+                let morph = (f64::from(triplet[2]) + voice.effective.morph_delta).clamp(0.0, 100.0);
+                factory
+                    .settings
+                    .filter
+                    .frame_with_overrides(effective_filter_rate, freq, res, morph)
+                    .inspect(|&frame| {
+                        *voice_cached_filter = Some((triplet, frame));
+                    })
+                    .or(ctx.automated_filter_frame)
+            }
+        } else {
+            ctx.automated_filter_frame
+        }
+    } else if quality {
+        voice
+            .modulated_filter
+            .filter(|f| f.armed)
+            .map(|f| f.frame())
+    } else {
+        ctx.filter_frame
+    };
+    let mut rendered = 0.0;
+    let filter_enabled = factory.settings.filter.enabled();
+    let filter_circuit = factory.settings.filter.circuit();
+    let shaper_type = factory.settings.filter_shaper.shaper_type;
+    let nonlinear_active = (filter_enabled && filter_circuit != 0) || shaper_type != 0;
+    let levels = std::array::from_fn(|i| {
+        (parameters[i]
+            * if quality {
+                voice.effective.level_gain[i]
+            } else {
+                1.0
+            })
+        .clamp(0.0, 8.0)
+    });
+    let carriers = [parameters[4], parameters[5], parameters[6], parameters[7]];
+    let feedback = [parameters[8], parameters[9], parameters[10], parameters[11]];
+    let interpolate = !quality || factory.settings.global.interpolation;
+    for subframe in 0..if quality { 2 } else { 1 } {
+        let (mut sample, previous) = factory.configuration.sample_with_waveform_sampler(
+            &voice.note,
+            amplitudes,
+            &voice.phases,
+            voice.previous,
+            levels,
+            carriers,
+            feedback,
+            has_modulation,
+            voice_filter_frame.map(|frame| (&mut voice.filters, frame)),
+            |operator, phase, base_step| {
+                spectrum.sample_policy(
+                    operator,
+                    phase,
+                    voice.age,
+                    || {
+                        let step = steps[operator];
+                        let render_step = match (law.active(), quality) {
+                            (true, false) => step.saturating_mul(2),
+                            (false, true) => step / 2,
+                            _ => step,
+                        };
+                        (render_step, base_step)
+                    },
+                    factory.table,
+                    factory.bank,
+                    factory.phase_table,
+                    interpolate,
+                )
+            },
+        );
+        if nonlinear_active {
+            sample = filter_shaper::process_subframe(
+                sample,
+                filter_enabled,
+                filter_circuit,
+                ctx.filter_drive_db,
+                shaper_type,
+                ctx.shaper_drive_pct,
+                ctx.shaper_wet_pct,
+            );
+        }
+        let filtered = if quality {
+            voice.decimator.sample(sample)
+        } else {
+            sample
+        };
+        rendered = if quality && factory.settings.global.antialias {
+            filtered
+        } else {
+            sample
+        };
+        voice.previous = previous;
+        if quality && !law.active() {
+            for (phase, step) in voice.phases.iter_mut().zip(steps) {
+                let step = step / 2 + if subframe == 1 { step % 2 } else { 0 };
+                *phase = phase.wrapping_add(step);
+            }
+        } else {
+            for (i, step) in steps.iter().enumerate() {
+                let step = if law.active() && law.selected(i) {
+                    (*step as f64 * multiplier).round() as u64
+                } else {
+                    *step
+                };
+                let step = if quality {
+                    step / 2 + if subframe == 1 { step % 2 } else { 0 }
+                } else {
+                    step
+                };
+                voice.phases[i] = voice.phases[i].wrapping_add(step);
+            }
+        }
+    }
+    let pan_gains = if let Some(pan) = ctx.pan_override {
+        let mut g = factory.settings.global;
+        g.pan = (f64::from(pan)
+            + if quality {
+                voice.effective.pan_delta
+            } else {
+                0.0
+            })
+        .clamp(-50.0, 50.0) as f32;
+        g.gains(voice.note.midi_origin().0, voice.sequence)
+    } else if quality {
+        voice.pan_gains
+    } else {
+        [1.0, 1.0]
+    };
+    let gain_scale = if quality {
+        voice.effective.gain as f32
+    } else {
+        1.0
+    };
+    let left = rendered * pan_gains[0] * gain_scale;
+    let right = rendered * pan_gains[1] * gain_scale;
+    if law.active() {
+        let pe_lfo_mult = if pitch_env_st != 0.0 && factory.settings.pitch_env.dest_lfo() {
+            (pitch_env_st / 12.0).exp2().clamp(0.0625, 16.0)
+        } else {
+            1.0
+        };
+        let step_delta = (ctx.delta
+            * pe_lfo_mult
+            * if quality {
+                voice.lfo_rate_multiplier
+            } else {
+                1.0
+            })
+        .clamp(0.0, 0.45);
+        let next = voice.lfo_fraction + step_delta;
+        voice.lfo_cycle = voice.lfo_cycle.wrapping_add(next.floor() as u64);
+        voice.lfo_fraction = next.fract();
+    }
+    if quality {
+        let rate = if ctx.time_scale == 1.0 {
+            voice.effective.time_rate
+        } else {
+            (voice.effective.time_rate * ctx.time_scale).clamp(0.25, 16.0)
+        };
+        voice.envelope_age = (voice.envelope_age + rate).min(u64::MAX as f64);
+        if let Some(filter) = &mut voice.modulated_filter {
+            filter.advance();
+        }
+    }
+    if voice.glide_semitones != 0.0 {
+        voice.glide_semitones *= ctx.glide_decay;
+        if voice.glide_semitones.abs() < 1e-4 {
+            voice.glide_semitones = 0.0;
+        }
+    }
+    voice.age = voice.age.saturating_add(1);
+    if quality {
+        if completion_frame.is_some_and(|end| voice.envelope_age as u64 >= end) {
+            voice.drain = voice.drain.saturating_add(1);
+        } else {
+            voice.drain = 0;
+        }
+    }
+    [left, right]
+}
