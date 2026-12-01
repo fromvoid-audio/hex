@@ -228,19 +228,18 @@ impl Eq8Runtime {
             }
         }
 
-        let mut all_zero = true;
-        for frame in frames.iter() {
-            if !frame[0].is_finite()
-                || !frame[1].is_finite()
-                || frame[0].abs() >= 1e10
-                || frame[1].abs() >= 1e10
-            {
-                return false;
-            }
-            if (frame[0].to_bits() | frame[1].to_bits()) != 0 {
-                all_zero = false;
-            }
+        const LIMIT_BITS: u32 = 1.0e10_f32.to_bits();
+        let mut max_abs_bits = 0_u32;
+        let mut or_bits = 0_u32;
+        for &sample in frames.as_flattened() {
+            let bits = sample.to_bits();
+            max_abs_bits = max_abs_bits.max(bits & 0x7fff_ffff);
+            or_bits |= bits;
         }
+        if max_abs_bits >= LIMIT_BITS {
+            return false;
+        }
+        let all_zero = or_bits == 0;
 
         if all_zero {
             let history_quiet = (0..2).all(|channel| {
@@ -286,197 +285,130 @@ impl Eq8Runtime {
             }
         }
 
-        let mut working = [[0.0_f64; 2]; 256];
         let is_mid_side = self.mode == ChannelMode::MidSide;
-        for chunk in frames.chunks_mut(256) {
-            let working = &mut working[..chunk.len()];
-            if is_mid_side {
-                for (dst, src) in working.iter_mut().zip(chunk.iter()) {
-                    let l = f64::from(src[0]);
-                    let r = f64::from(src[1]);
-                    *dst = [(l + r) * 0.5, (l - r) * 0.5];
-                }
+        let (exact_chunks, tail) = frames.as_chunks_mut::<256>();
+        for chunk in exact_chunks {
+            let mut working: [[f64; 2]; 256] = if is_mid_side {
+                std::array::from_fn(|i| {
+                    let l = f64::from(chunk[i][0]);
+                    let r = f64::from(chunk[i][1]);
+                    [(l + r) * 0.5, (l - r) * 0.5]
+                })
             } else {
-                for (dst, src) in working.iter_mut().zip(chunk.iter()) {
-                    *dst = [f64::from(src[0]), f64::from(src[1])];
-                }
-            }
-
-            let mut pending: Option<(usize, usize, Coefficients)> = None;
-            for (band, (&used_l, &used_r)) in
-                stages_used[0].iter().zip(stages_used[1].iter()).enumerate()
-            {
-                let paired = used_l.min(used_r);
-                for stage in 0..paired {
-                    let cl = self.coefficients[0][band][stage];
-                    let cr = self.coefficients[1][band][stage];
-                    if cl == cr {
-                        if let Some((pb, ps, c0)) = pending.take() {
-                            let mut h0_l0 = self.history[0][pb][ps][0];
-                            let mut h1_l0 = self.history[0][pb][ps][1];
-                            let mut h0_r0 = self.history[1][pb][ps][0];
-                            let mut h1_r0 = self.history[1][pb][ps][1];
-                            let mut h0_l1 = self.history[0][band][stage][0];
-                            let mut h1_l1 = self.history[0][band][stage][1];
-                            let mut h0_r1 = self.history[1][band][stage][0];
-                            let mut h1_r1 = self.history[1][band][stage][1];
-                            for frame in working.iter_mut() {
-                                let x_l0 = frame[0];
-                                let y_l0 = c0.b0 * x_l0 + h0_l0;
-                                h0_l0 = quiet(c0.b1 * x_l0 - c0.a1 * y_l0 + h1_l0);
-                                h1_l0 = quiet(c0.b2 * x_l0 - c0.a2 * y_l0);
-                                let x_l1 = quiet(y_l0);
-                                let y_l1 = cl.b0 * x_l1 + h0_l1;
-                                h0_l1 = quiet(cl.b1 * x_l1 - cl.a1 * y_l1 + h1_l1);
-                                h1_l1 = quiet(cl.b2 * x_l1 - cl.a2 * y_l1);
-                                frame[0] = quiet(y_l1);
-
-                                let x_r0 = frame[1];
-                                let y_r0 = c0.b0 * x_r0 + h0_r0;
-                                h0_r0 = quiet(c0.b1 * x_r0 - c0.a1 * y_r0 + h1_r0);
-                                h1_r0 = quiet(c0.b2 * x_r0 - c0.a2 * y_r0);
-                                let x_r1 = quiet(y_r0);
-                                let y_r1 = cl.b0 * x_r1 + h0_r1;
-                                h0_r1 = quiet(cl.b1 * x_r1 - cl.a1 * y_r1 + h1_r1);
-                                h1_r1 = quiet(cl.b2 * x_r1 - cl.a2 * y_r1);
-                                frame[1] = quiet(y_r1);
-                            }
-                            self.history[0][pb][ps] = [h0_l0, h1_l0];
-                            self.history[1][pb][ps] = [h0_r0, h1_r0];
-                            self.history[0][band][stage] = [h0_l1, h1_l1];
-                            self.history[1][band][stage] = [h0_r1, h1_r1];
-                        } else {
-                            pending = Some((band, stage, cl));
-                        }
-                    } else {
-                        if let Some((pb, ps, c0)) = pending.take() {
-                            let mut h0_l = self.history[0][pb][ps][0];
-                            let mut h1_l = self.history[0][pb][ps][1];
-                            let mut h0_r = self.history[1][pb][ps][0];
-                            let mut h1_r = self.history[1][pb][ps][1];
-                            for frame in working.iter_mut() {
-                                let x_l = frame[0];
-                                let y_l = c0.b0 * x_l + h0_l;
-                                h0_l = quiet(c0.b1 * x_l - c0.a1 * y_l + h1_l);
-                                h1_l = quiet(c0.b2 * x_l - c0.a2 * y_l);
-                                frame[0] = quiet(y_l);
-
-                                let x_r = frame[1];
-                                let y_r = c0.b0 * x_r + h0_r;
-                                h0_r = quiet(c0.b1 * x_r - c0.a1 * y_r + h1_r);
-                                h1_r = quiet(c0.b2 * x_r - c0.a2 * y_r);
-                                frame[1] = quiet(y_r);
-                            }
-                            self.history[0][pb][ps] = [h0_l, h1_l];
-                            self.history[1][pb][ps] = [h0_r, h1_r];
-                        }
-                        let mut h0_l = self.history[0][band][stage][0];
-                        let mut h1_l = self.history[0][band][stage][1];
-                        let mut h0_r = self.history[1][band][stage][0];
-                        let mut h1_r = self.history[1][band][stage][1];
-                        for frame in working.iter_mut() {
-                            let x_l = frame[0];
-                            let y_l = cl.b0 * x_l + h0_l;
-                            h0_l = quiet(cl.b1 * x_l - cl.a1 * y_l + h1_l);
-                            h1_l = quiet(cl.b2 * x_l - cl.a2 * y_l);
-                            frame[0] = quiet(y_l);
-
-                            let x_r = frame[1];
-                            let y_r = cr.b0 * x_r + h0_r;
-                            h0_r = quiet(cr.b1 * x_r - cr.a1 * y_r + h1_r);
-                            h1_r = quiet(cr.b2 * x_r - cr.a2 * y_r);
-                            frame[1] = quiet(y_r);
-                        }
-                        self.history[0][band][stage] = [h0_l, h1_l];
-                        self.history[1][band][stage] = [h0_r, h1_r];
+                std::array::from_fn(|i| [f64::from(chunk[i][0]), f64::from(chunk[i][1])])
+            };
+            self.process_steady_working_chunk(&mut working, &stages_used);
+            write_steady_output(chunk, &working, is_mid_side, gain);
+        }
+        if !tail.is_empty() {
+            let mut working = [[0.0_f64; 2]; 64];
+            for chunk in tail.chunks_mut(64) {
+                let working = &mut working[..chunk.len()];
+                if is_mid_side {
+                    for (dst, src) in working.iter_mut().zip(chunk.iter()) {
+                        let l = f64::from(src[0]);
+                        let r = f64::from(src[1]);
+                        *dst = [(l + r) * 0.5, (l - r) * 0.5];
+                    }
+                } else {
+                    for (dst, src) in working.iter_mut().zip(chunk.iter()) {
+                        *dst = [f64::from(src[0]), f64::from(src[1])];
                     }
                 }
-                if (paired < used_l || paired < used_r)
-                    && let Some((pb, ps, c0)) = pending.take()
-                {
-                    let mut h0_l = self.history[0][pb][ps][0];
-                    let mut h1_l = self.history[0][pb][ps][1];
-                    let mut h0_r = self.history[1][pb][ps][0];
-                    let mut h1_r = self.history[1][pb][ps][1];
-                    for frame in working.iter_mut() {
-                        let x_l = frame[0];
-                        let y_l = c0.b0 * x_l + h0_l;
-                        h0_l = quiet(c0.b1 * x_l - c0.a1 * y_l + h1_l);
-                        h1_l = quiet(c0.b2 * x_l - c0.a2 * y_l);
-                        frame[0] = quiet(y_l);
-
-                        let x_r = frame[1];
-                        let y_r = c0.b0 * x_r + h0_r;
-                        h0_r = quiet(c0.b1 * x_r - c0.a1 * y_r + h1_r);
-                        h1_r = quiet(c0.b2 * x_r - c0.a2 * y_r);
-                        frame[1] = quiet(y_r);
-                    }
-                    self.history[0][pb][ps] = [h0_l, h1_l];
-                    self.history[1][pb][ps] = [h0_r, h1_r];
-                }
-                for stage in paired..used_l {
-                    let c = self.coefficients[0][band][stage];
-                    let mut h0 = self.history[0][band][stage][0];
-                    let mut h1 = self.history[0][band][stage][1];
-                    for frame in working.iter_mut() {
-                        let x = frame[0];
-                        let y = c.b0 * x + h0;
-                        h0 = quiet(c.b1 * x - c.a1 * y + h1);
-                        h1 = quiet(c.b2 * x - c.a2 * y);
-                        frame[0] = quiet(y);
-                    }
-                    self.history[0][band][stage] = [h0, h1];
-                }
-                for stage in paired..used_r {
-                    let c = self.coefficients[1][band][stage];
-                    let mut h0 = self.history[1][band][stage][0];
-                    let mut h1 = self.history[1][band][stage][1];
-                    for frame in working.iter_mut() {
-                        let x = frame[1];
-                        let y = c.b0 * x + h0;
-                        h0 = quiet(c.b1 * x - c.a1 * y + h1);
-                        h1 = quiet(c.b2 * x - c.a2 * y);
-                        frame[1] = quiet(y);
-                    }
-                    self.history[1][band][stage] = [h0, h1];
-                }
-            }
-            if let Some((pb, ps, c0)) = pending.take() {
-                let mut h0_l = self.history[0][pb][ps][0];
-                let mut h1_l = self.history[0][pb][ps][1];
-                let mut h0_r = self.history[1][pb][ps][0];
-                let mut h1_r = self.history[1][pb][ps][1];
-                for frame in working.iter_mut() {
-                    let x_l = frame[0];
-                    let y_l = c0.b0 * x_l + h0_l;
-                    h0_l = quiet(c0.b1 * x_l - c0.a1 * y_l + h1_l);
-                    h1_l = quiet(c0.b2 * x_l - c0.a2 * y_l);
-                    frame[0] = quiet(y_l);
-
-                    let x_r = frame[1];
-                    let y_r = c0.b0 * x_r + h0_r;
-                    h0_r = quiet(c0.b1 * x_r - c0.a1 * y_r + h1_r);
-                    h1_r = quiet(c0.b2 * x_r - c0.a2 * y_r);
-                    frame[1] = quiet(y_r);
-                }
-                self.history[0][pb][ps] = [h0_l, h1_l];
-                self.history[1][pb][ps] = [h0_r, h1_r];
-            }
-
-            if is_mid_side {
-                for (dst, src) in chunk.iter_mut().zip(working.iter()) {
-                    *dst = [
-                        finite_f32((src[0] + src[1]) * gain),
-                        finite_f32((src[0] - src[1]) * gain),
-                    ];
-                }
-            } else {
-                for (dst, src) in chunk.iter_mut().zip(working.iter()) {
-                    *dst = [finite_f32(src[0] * gain), finite_f32(src[1] * gain)];
-                }
+                self.process_steady_working_chunk(working, &stages_used);
+                write_steady_output(chunk, working, is_mid_side, gain);
             }
         }
         true
+    }
+
+    fn process_steady_working_chunk(
+        &mut self,
+        working: &mut [[f64; 2]],
+        stages_used: &[[usize; BAND_COUNT]; 2],
+    ) {
+        let mut pending: Option<(usize, usize, Coefficients)> = None;
+        for (band, (&used_l, &used_r)) in
+            stages_used[0].iter().zip(stages_used[1].iter()).enumerate()
+        {
+            let paired = used_l.min(used_r);
+            for stage in 0..paired {
+                let cl = self.coefficients[0][band][stage];
+                let cr = self.coefficients[1][band][stage];
+                if cl == cr {
+                    if let Some((pb, ps, c0)) = pending.take() {
+                        let mut h0_l = self.history[0][pb][ps];
+                        let mut h0_r = self.history[1][pb][ps];
+                        let mut h1_l = self.history[0][band][stage];
+                        let mut h1_r = self.history[1][band][stage];
+                        run_eq8_stereo_stage_pair(
+                            working, c0, cl, &mut h0_l, &mut h0_r, &mut h1_l, &mut h1_r,
+                        );
+                        self.history[0][pb][ps] = h0_l;
+                        self.history[1][pb][ps] = h0_r;
+                        self.history[0][band][stage] = h1_l;
+                        self.history[1][band][stage] = h1_r;
+                    } else {
+                        pending = Some((band, stage, cl));
+                    }
+                } else {
+                    if let Some((pb, ps, c0)) = pending.take() {
+                        let mut h_l = self.history[0][pb][ps];
+                        let mut h_r = self.history[1][pb][ps];
+                        run_eq8_stereo_stage_single(working, c0, &mut h_l, &mut h_r);
+                        self.history[0][pb][ps] = h_l;
+                        self.history[1][pb][ps] = h_r;
+                    }
+                    let mut h_l = self.history[0][band][stage];
+                    let mut h_r = self.history[1][band][stage];
+                    run_eq8_dual_stage_single(working, cl, cr, &mut h_l, &mut h_r);
+                    self.history[0][band][stage] = h_l;
+                    self.history[1][band][stage] = h_r;
+                }
+            }
+            if (paired < used_l || paired < used_r)
+                && let Some((pb, ps, c0)) = pending.take()
+            {
+                let mut h_l = self.history[0][pb][ps];
+                let mut h_r = self.history[1][pb][ps];
+                run_eq8_stereo_stage_single(working, c0, &mut h_l, &mut h_r);
+                self.history[0][pb][ps] = h_l;
+                self.history[1][pb][ps] = h_r;
+            }
+            for stage in paired..used_l {
+                let c = self.coefficients[0][band][stage];
+                let mut h0 = self.history[0][band][stage][0];
+                let mut h1 = self.history[0][band][stage][1];
+                for frame in working.iter_mut() {
+                    let x = frame[0];
+                    let y = c.b0 * x + h0;
+                    h0 = quiet(c.b1 * x - c.a1 * y + h1);
+                    h1 = quiet(c.b2 * x - c.a2 * y);
+                    frame[0] = quiet(y);
+                }
+                self.history[0][band][stage] = [h0, h1];
+            }
+            for stage in paired..used_r {
+                let c = self.coefficients[1][band][stage];
+                let mut h0 = self.history[1][band][stage][0];
+                let mut h1 = self.history[1][band][stage][1];
+                for frame in working.iter_mut() {
+                    let x = frame[1];
+                    let y = c.b0 * x + h0;
+                    h0 = quiet(c.b1 * x - c.a1 * y + h1);
+                    h1 = quiet(c.b2 * x - c.a2 * y);
+                    frame[1] = quiet(y);
+                }
+                self.history[1][band][stage] = [h0, h1];
+            }
+        }
+        if let Some((pb, ps, c0)) = pending.take() {
+            let mut h_l = self.history[0][pb][ps];
+            let mut h_r = self.history[1][pb][ps];
+            run_eq8_stereo_stage_single(working, c0, &mut h_l, &mut h_r);
+            self.history[0][pb][ps] = h_l;
+            self.history[1][pb][ps] = h_r;
+        }
     }
 
     pub fn reset(&mut self) {
@@ -947,6 +879,116 @@ impl NativeProcessorAudition for Eq8Runtime {
             self.rollback.audition_request = None;
             self.rollback.audition_mix = 0.0;
             self.rollback.audition_history = [[[0.0; 2]; 4]; 2];
+        }
+    }
+}
+
+#[inline(always)]
+fn quiet_pair(v: [f64; 2]) -> [f64; 2] {
+    [quiet(v[0]), quiet(v[1])]
+}
+
+#[inline(never)]
+fn run_eq8_stereo_stage_pair(
+    working: &mut [[f64; 2]],
+    c0: Coefficients,
+    c1: Coefficients,
+    h0_l: &mut [f64; 2],
+    h0_r: &mut [f64; 2],
+    h1_l: &mut [f64; 2],
+    h1_r: &mut [f64; 2],
+) {
+    let mut s0_h0 = [h0_l[0], h0_r[0]];
+    let mut s0_h1 = [h0_l[1], h0_r[1]];
+    let mut s1_h0 = [h1_l[0], h1_r[0]];
+    let mut s1_h1 = [h1_l[1], h1_r[1]];
+    for frame in working.iter_mut() {
+        let x0 = *frame;
+        let y0 = [c0.b0 * x0[0] + s0_h0[0], c0.b0 * x0[1] + s0_h0[1]];
+        s0_h0 = quiet_pair([
+            c0.b1 * x0[0] - c0.a1 * y0[0] + s0_h1[0],
+            c0.b1 * x0[1] - c0.a1 * y0[1] + s0_h1[1],
+        ]);
+        s0_h1 = quiet_pair([c0.b2 * x0[0] - c0.a2 * y0[0], c0.b2 * x0[1] - c0.a2 * y0[1]]);
+        let x1 = quiet_pair(y0);
+        let y1 = [c1.b0 * x1[0] + s1_h0[0], c1.b0 * x1[1] + s1_h0[1]];
+        s1_h0 = quiet_pair([
+            c1.b1 * x1[0] - c1.a1 * y1[0] + s1_h1[0],
+            c1.b1 * x1[1] - c1.a1 * y1[1] + s1_h1[1],
+        ]);
+        s1_h1 = quiet_pair([c1.b2 * x1[0] - c1.a2 * y1[0], c1.b2 * x1[1] - c1.a2 * y1[1]]);
+        *frame = quiet_pair(y1);
+    }
+    *h0_l = [s0_h0[0], s0_h1[0]];
+    *h0_r = [s0_h0[1], s0_h1[1]];
+    *h1_l = [s1_h0[0], s1_h1[0]];
+    *h1_r = [s1_h0[1], s1_h1[1]];
+}
+
+#[inline(never)]
+fn run_eq8_stereo_stage_single(
+    working: &mut [[f64; 2]],
+    c0: Coefficients,
+    h_l: &mut [f64; 2],
+    h_r: &mut [f64; 2],
+) {
+    let mut h0 = [h_l[0], h_r[0]];
+    let mut h1 = [h_l[1], h_r[1]];
+    for frame in working.iter_mut() {
+        let x = *frame;
+        let y = [c0.b0 * x[0] + h0[0], c0.b0 * x[1] + h0[1]];
+        h0 = quiet_pair([
+            c0.b1 * x[0] - c0.a1 * y[0] + h1[0],
+            c0.b1 * x[1] - c0.a1 * y[1] + h1[1],
+        ]);
+        h1 = quiet_pair([c0.b2 * x[0] - c0.a2 * y[0], c0.b2 * x[1] - c0.a2 * y[1]]);
+        *frame = quiet_pair(y);
+    }
+    *h_l = [h0[0], h1[0]];
+    *h_r = [h0[1], h1[1]];
+}
+
+#[inline(never)]
+fn run_eq8_dual_stage_single(
+    working: &mut [[f64; 2]],
+    cl: Coefficients,
+    cr: Coefficients,
+    h_l: &mut [f64; 2],
+    h_r: &mut [f64; 2],
+) {
+    let mut h0 = [h_l[0], h_r[0]];
+    let mut h1 = [h_l[1], h_r[1]];
+    for frame in working.iter_mut() {
+        let x = *frame;
+        let y = [cl.b0 * x[0] + h0[0], cr.b0 * x[1] + h0[1]];
+        h0 = quiet_pair([
+            cl.b1 * x[0] - cl.a1 * y[0] + h1[0],
+            cr.b1 * x[1] - cr.a1 * y[1] + h1[1],
+        ]);
+        h1 = quiet_pair([cl.b2 * x[0] - cl.a2 * y[0], cr.b2 * x[1] - cr.a2 * y[1]]);
+        *frame = quiet_pair(y);
+    }
+    *h_l = [h0[0], h1[0]];
+    *h_r = [h0[1], h1[1]];
+}
+
+#[inline]
+fn write_steady_output(
+    chunk: &mut [StereoFrame],
+    working: &[[f64; 2]],
+    is_mid_side: bool,
+    gain: f64,
+) {
+    if is_mid_side {
+        for (dst, src) in chunk.iter_mut().zip(working.iter()) {
+            *dst = [
+                finite_f32((src[0] + src[1]) * gain),
+                finite_f32((src[0] - src[1]) * gain),
+            ];
+        }
+    } else {
+        for (dst, src) in chunk.iter_mut().zip(working.iter()) {
+            *dst = [finite_f32(src[0] * gain), finite_f32(src[1] * gain)];
         }
     }
 }
