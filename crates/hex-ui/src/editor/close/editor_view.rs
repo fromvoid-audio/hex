@@ -1,0 +1,553 @@
+use super::super::EditorView;
+use super::{
+    CloseSafety, PreflightState, QUIT_SHUTDOWN_BOUND, quit_confirmed, quit_refused,
+    requires_close_confirmation,
+};
+use gpui::{AppContext, Context, PromptButton, PromptLevel, Window};
+use hex_engine::AudioSourceContext;
+use hex_session::service::PluginEditorCloseAdmission;
+use std::sync::Arc;
+use std::time::Duration;
+
+impl EditorView {
+    fn release_automation_close(&mut self, cx: &Context<Self>) {
+        let update = self.persistence.automation_close_preflight.update.take();
+        self.persistence.automation_close_preflight.state = PreflightState::Idle;
+        self.persistence.automation_close_preflight.vst3 = None;
+        if let Some(id) = update {
+            self.cancel_update(id, cx);
+        }
+    }
+
+    pub(in crate::editor) fn begin_update_automation_close(
+        &mut self,
+        id: u64,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
+        if self.persistence.automation_close_preflight.frozen() {
+            return Err("another close decision is pending");
+        }
+        let deadline = std::time::Instant::now()
+            .checked_add(Duration::from_secs(5))
+            .ok_or("automation safety deadline unavailable")?;
+        self.persistence.automation_close_preflight.update = Some(id);
+        self.persistence.automation_close_preflight.window = Some(window.window_handle());
+        self.persistence.automation_close_preflight.state = PreflightState::Draining {
+            quit: false,
+            deadline,
+        };
+        self.wake_poll();
+        cx.notify();
+        Ok(())
+    }
+    pub(in crate::editor) fn request_window_close(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.begin_automation_close(false, window, cx);
+        false
+    }
+
+    pub(in crate::editor) fn request_quit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.begin_automation_close(true, window, cx);
+    }
+
+    fn begin_automation_close(&mut self, quit: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.persistence.automation_close_preflight.frozen() {
+            let quit_already_pending = matches!(
+                self.persistence.automation_close_preflight.state,
+                PreflightState::Draining { quit: true, .. }
+                    | PreflightState::Waiting { quit: true, .. }
+                    | PreflightState::Ready { quit: true, .. }
+                    | PreflightState::Dispatching { quit: true, .. }
+                    | PreflightState::Held { quit: true, .. }
+            );
+            if quit && !quit_already_pending {
+                quit_refused(cx);
+            }
+            return;
+        }
+        if self.update_blocks_close()
+            || super::super::device_panel::source_naming(self)
+            || self.gain_recorder.blocks_edits()
+            || self.midi_editor.recorder.blocks_edits()
+            || self.audio_recorder.blocks_edits()
+            || self.native_automation_recorder.busy()
+            || self.automation_take_recovery.unresolved()
+            || self.persistence.close_prompt_open
+            || self.persistence.save_dialog_open
+            || self.persistence.project_open.busy()
+            || self.persistence.pending_open_path.is_some()
+        {
+            self.error =
+                Some("finish pending work or recover the automation take before closing".into());
+            cx.notify();
+            if quit {
+                quit_refused(cx);
+            }
+            return;
+        }
+        if !self.prepare_theme_window_close(window, cx) {
+            if quit {
+                quit_refused(cx);
+            }
+            return;
+        }
+        let _ = super::super::device_panel::finalize_controls(self, cx);
+        self.finalize_device_gesture_for_close();
+        if let Err(reason) = self.finalize_tuning_gesture() {
+            self.error = Some(reason.into());
+        }
+        let Some(deadline) = std::time::Instant::now().checked_add(Duration::from_secs(5)) else {
+            self.error = Some("close safety deadline unavailable".into());
+            if quit {
+                quit_refused(cx);
+            }
+            return;
+        };
+        self.persistence.automation_close_preflight.window = Some(window.window_handle());
+        self.persistence.automation_close_preflight.state =
+            PreflightState::Draining { quit, deadline };
+        self.wake_poll();
+        cx.notify();
+    }
+
+    fn submit_automation_close_query(
+        &mut self,
+        quit: bool,
+        deadline: std::time::Instant,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(revision) = self.state.as_ref().map(|state| state.revision) else {
+            self.release_automation_close(cx);
+            self.error = Some("project is still loading".into());
+            if quit {
+                quit_refused(cx);
+            }
+            cx.notify();
+            return;
+        };
+        let Ok(request) = self.native_automation_recorder.reserve_request() else {
+            self.release_automation_close(cx);
+            self.error = Some("automation request limit reached".into());
+            if quit {
+                quit_refused(cx);
+            }
+            cx.notify();
+            return;
+        };
+        self.persistence.automation_close_preflight.state = PreflightState::Waiting {
+            request,
+            quit,
+            generation: self.project_generation,
+            revision,
+            deadline,
+        };
+        let attempt = self
+            .persistence
+            .automation_close_preflight
+            .vst3
+            .get_or_insert_with(Arc::default);
+        if self
+            .service
+            .submit(hex_session::service::Request::PreparePluginEditorClose {
+                request_id: request,
+                context: AudioSourceContext {
+                    project_generation: self.project_generation,
+                    editor_revision: revision,
+                },
+                attempt: Arc::downgrade(attempt),
+            })
+            .is_err()
+        {
+            self.release_automation_close(cx);
+            self.error = Some("automation safety check unavailable · close cancelled".into());
+            if quit {
+                quit_refused(cx);
+            }
+        } else {
+            self.wake_poll();
+        }
+        cx.notify();
+    }
+
+    pub(in crate::editor) fn observe_automation_close(
+        &mut self,
+        event: &hex_session::service::Event,
+    ) {
+        let Some(completion) = event.device_automation_take_complete.as_ref() else {
+            return;
+        };
+        use hex_session::service::{
+            DeviceAutomationTakeProgress as Progress, RetiringEditorCloseBlocker,
+        };
+        let safety = match (&event.error, &completion.progress) {
+            (
+                None,
+                Progress::ClosePluginEditor(PluginEditorCloseAdmission::Held { admitted_edits }),
+            ) => CloseSafety::Safe {
+                admitted_edits: *admitted_edits,
+            },
+            (None, Progress::ClosePluginEditor(PluginEditorCloseAdmission::Pending)) => {
+                CloseSafety::EditorTransferring
+            }
+            (None, Progress::ClosePluginEditor(PluginEditorCloseAdmission::Refused)) => {
+                CloseSafety::EditorAdmissionRefused
+            }
+            (None, Progress::CloseRetiringEditor(RetiringEditorCloseBlocker::Transferring)) => {
+                CloseSafety::EditorTransferring
+            }
+            (None, Progress::CloseRetiringEditor(RetiringEditorCloseBlocker::Unresolved)) => {
+                CloseSafety::EditorUnresolved
+            }
+            _ => CloseSafety::AutomationBlocked,
+        };
+        self.persistence.automation_close_preflight.observe(
+            completion.request_id,
+            safety,
+            self.project_generation,
+            event.state.revision,
+        );
+    }
+
+    pub(in crate::editor) fn tick_automation_close(&mut self, cx: &mut Context<Self>) -> bool {
+        if let PreflightState::Draining { quit, deadline }
+        | PreflightState::Waiting { quit, deadline, .. } =
+            self.persistence.automation_close_preflight.state
+            && std::time::Instant::now() >= deadline
+        {
+            self.release_automation_close(cx);
+            self.error = Some("close safety check timed out · close cancelled".into());
+            if quit {
+                quit_refused(cx);
+            }
+            return true;
+        }
+        if let PreflightState::Draining { quit, deadline } =
+            self.persistence.automation_close_preflight.state
+            && self.pending_requests.is_empty()
+            && self.worker_requests_pending == 0
+            && !self.device_gesture_pending()
+            && !self.native_automation_recorder.busy()
+            && !self.automation_take_recovery.unresolved()
+            && self.settings.tuning.client.snapshot().is_none()
+        {
+            self.submit_automation_close_query(quit, deadline, cx);
+            return true;
+        }
+        if let PreflightState::Ready {
+            request,
+            quit,
+            generation,
+            revision,
+            safety,
+        } = self.persistence.automation_close_preflight.state
+        {
+            let Some(handle) = self.persistence.automation_close_preflight.window else {
+                self.release_automation_close(cx);
+                if quit {
+                    quit_refused(cx);
+                }
+                self.error = Some("close window unavailable · close cancelled".into());
+                return true;
+            };
+            self.persistence.automation_close_preflight.state = PreflightState::Dispatching {
+                request,
+                quit,
+                generation,
+                revision,
+                safety,
+            };
+            let editor = cx.entity();
+            let error_editor = editor.clone();
+            cx.spawn(async move |_, cx| {
+                if cx
+                    .update_window(handle, move |_, window, cx| {
+                        editor.update(cx, |view, cx| {
+                            view.finish_automation_close(request, window, cx)
+                        });
+                    })
+                    .is_err()
+                {
+                    let _ = cx.update(|cx| {
+                        error_editor.update(cx, |view, cx| {
+                            view.release_automation_close(cx);
+                            view.error = Some("close window unavailable · close cancelled".into());
+                            cx.notify();
+                        });
+                        if quit {
+                            quit_refused(cx);
+                        }
+                    });
+                }
+            })
+            .detach();
+            return true;
+        }
+        if let PreflightState::Held { quit, .. } = self.persistence.automation_close_preflight.state
+            && !self.persistence.close_prompt_open
+            && !self.update_preparing()
+        {
+            self.release_automation_close(cx);
+            if quit {
+                quit_refused(cx);
+            }
+        }
+        false
+    }
+
+    pub(in crate::editor) fn automation_close_disconnected(
+        &mut self,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let quit = match self.persistence.automation_close_preflight.state {
+            PreflightState::Draining { quit, .. }
+            | PreflightState::Waiting { quit, .. }
+            | PreflightState::Ready { quit, .. }
+            | PreflightState::Dispatching { quit, .. }
+            | PreflightState::Held { quit, .. } => quit,
+            PreflightState::Idle => return false,
+        };
+        self.release_automation_close(cx);
+        self.error = Some("project worker stopped · close cancelled".into());
+        if quit {
+            quit_refused(cx);
+        }
+        true
+    }
+
+    fn finish_automation_close(
+        &mut self,
+        request: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let PreflightState::Dispatching {
+            request: current,
+            quit,
+            generation,
+            revision,
+            safety,
+        } = self.persistence.automation_close_preflight.state
+        else {
+            return;
+        };
+        if current != request {
+            return;
+        }
+        let valid = matches!(safety, CloseSafety::Safe { .. })
+            && self
+                .persistence
+                .automation_close_preflight
+                .native_hold_valid()
+            && self.project_generation == generation
+            && self
+                .state
+                .as_ref()
+                .is_some_and(|state| state.revision == revision)
+            && self.pending_requests.is_empty()
+            && self.worker_requests_pending == 0
+            && !self.native_automation_recorder.busy()
+            && !self.automation_take_recovery.unresolved()
+            && !self.device_gesture_pending();
+        if !valid {
+            self.release_automation_close(cx);
+            if matches!(safety, CloseSafety::AutomationBlocked | CloseSafety::Stale) {
+                self.probe_failed_plugin_automation();
+            }
+            let reason = match safety {
+                CloseSafety::EditorUnresolved => {
+                    "original vst3 editor changes need recovery · close cancelled"
+                }
+                CloseSafety::EditorAdmissionRefused | CloseSafety::Safe { .. } => {
+                    "vst3 editor or project changed · close cancelled"
+                }
+                _ => "automation take needs recovery or pending work changed · close cancelled",
+            };
+            self.error = Some(reason.into());
+            if quit {
+                quit_refused(cx);
+            }
+            cx.notify();
+            return;
+        }
+        self.persistence.automation_close_preflight.state = PreflightState::Held {
+            quit,
+            context: AudioSourceContext {
+                project_generation: generation,
+                editor_revision: revision,
+            },
+            admitted_edits: matches!(
+                safety,
+                CloseSafety::Safe {
+                    admitted_edits: true
+                }
+            ),
+        };
+        if self.persistence.automation_close_preflight.update.is_some() {
+            self.reconcile_update_ready(window, cx);
+            cx.notify();
+            return;
+        }
+        if self.requires_close_confirmation(cx)
+            || self
+                .persistence
+                .automation_close_preflight
+                .admitted_vst3_edits()
+        {
+            self.show_close_prompt(window, cx, quit);
+        } else if self.prepare_update_quit(false, cx) {
+            // Keep the admission freeze until update preparation succeeds or fails.
+        } else {
+            self.cancel_browser_sample_playback();
+            self.stop();
+            if quit {
+                self.shutdown_service_for_quit(cx);
+            }
+            window.remove_window();
+            if quit {
+                quit_confirmed(cx);
+            }
+        }
+    }
+
+    /// Join the session and export workers within [`QUIT_SHUTDOWN_BOUND`]
+    /// before a confirmed quit. A timeout is logged and quitting continues;
+    /// the workers stay signalled.
+    pub(in crate::editor) fn shutdown_service_for_quit(&mut self, cx: &mut Context<Self>) {
+        if let Err(error) = self.service.shutdown(QUIT_SHUTDOWN_BOUND) {
+            let error = error.to_string();
+            eprintln!("hex: {error}");
+            if let Some(unavailable) =
+                crate::diagnostics::record_state(cx, "quit shutdown incomplete", Some(&error))
+            {
+                eprintln!("{unavailable}");
+            }
+        }
+    }
+
+    fn requires_close_confirmation(&self, cx: &Context<Self>) -> bool {
+        requires_close_confirmation(
+            self.state.as_ref().is_some_and(|state| state.unsaved),
+            self.worker_requests_pending,
+            self.pending_requests.len(),
+            self.duplicate_intent.is_pending(),
+            self.persistence.opening_project,
+            self.persistence.export_pending,
+            self.device_gesture_pending()
+                || self.device_panel.pending_plugin_effect.is_some()
+                || self.device_panel.has_pending_draft(cx)
+                || self.settings.tuning.client.snapshot().is_some(),
+        )
+    }
+
+    fn finalize_device_gesture_for_close(&mut self) {
+        if self.device_panel.gesture.has_pending_terminal() {
+            return;
+        }
+        if self.device_panel.gesture.snapshot().is_some() {
+            match self.device_panel.gesture.finish_current() {
+                Ok(()) => {
+                    self.pump_device_gesture();
+                }
+                Err(error) => {
+                    self.error = Some(error.into());
+                }
+            }
+        }
+    }
+
+    fn show_close_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>, quit: bool) {
+        self.invalidate_prepared_seek();
+        self.persistence.close_prompt_open = true;
+        let answer = window.prompt(
+            PromptLevel::Warning,
+            "discard unsaved work?",
+            Some(if self.persistence.export_pending {
+                "pending edits or project changes will be discarded. an export may not finish."
+            } else if self
+                .persistence
+                .automation_close_preflight
+                .admitted_vst3_edits()
+            {
+                "vst3 editor changes may be unsaved."
+            } else {
+                "pending edits or project changes will be discarded."
+            }),
+            &[PromptButton::cancel("cancel"), PromptButton::new("discard")],
+            cx,
+        );
+        // The window can retain its bootstrap handle type after replace_root.
+        // Update the editor entity directly instead of downcasting that
+        // handle, otherwise the dialog opens but its answer is never consumed.
+        let handle = window.window_handle();
+        // Keep the prompt's editor alive until its answer is handled. Closing
+        // the confirmed window must not depend on a weak entity update succeeding.
+        let editor = cx.entity();
+        let error_editor = editor.clone();
+        cx.spawn(async move |_, cx| {
+            let discard_requested = answer.await.ok() == Some(1);
+            if let Err(error) = cx.update_window(handle, move |_, window, cx| {
+                let (discard, preparing_update) = editor.update(cx, |view, cx| {
+                    view.persistence.close_prompt_open = false;
+                    let discard = discard_requested
+                        && view.state.as_ref().is_some_and(|state| {
+                            view.persistence.automation_close_preflight.held_for(
+                                AudioSourceContext {
+                                    project_generation: view.project_generation,
+                                    editor_revision: state.revision,
+                                },
+                            )
+                        });
+                    if discard {
+                        if view.update_armed() {
+                            return (true, view.prepare_update_quit(true, cx));
+                        }
+                        view.cancel_plugin_effect();
+                        view.cancel_browser_sample_playback();
+                        if let Some(control) = &view.persistence.export_control {
+                            control.cancel();
+                        }
+                        view.stop();
+                        if quit {
+                            view.shutdown_service_for_quit(cx);
+                        }
+                    } else {
+                        view.release_automation_close(cx);
+                        if quit {
+                            quit_refused(cx);
+                        }
+                        if discard_requested {
+                            view.error =
+                                Some("vst3 editor or project changed · close cancelled".into());
+                        }
+                        cx.notify();
+                    }
+                    (discard, false)
+                });
+                // Release the prompt's extra handle inside this app update,
+                // so removing the last window also flushes editor/Service drops.
+                drop(editor);
+                if discard && !preparing_update {
+                    window.remove_window();
+                    if quit {
+                        quit_confirmed(cx);
+                    }
+                }
+            }) {
+                // A window that was already removed needs no second close.
+                // Other lifecycle failures must be observable during diagnosis.
+                eprintln!("hex: could not handle close prompt: {error}");
+                let _ = cx.update(|cx| {
+                    error_editor.update(cx, |view, cx| view.release_automation_close(cx));
+                    if quit {
+                        quit_refused(cx);
+                    }
+                });
+            }
+        })
+        .detach();
+    }
+}
