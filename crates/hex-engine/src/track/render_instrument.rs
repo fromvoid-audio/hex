@@ -1,0 +1,407 @@
+//! Instrument, MIDI span, expression-event, and occurrence-suppression rendering
+//! for compiled tracks.
+
+use super::{PreparedTrackMix, Track};
+use crate::{
+    Frame, Invalid, midi_clip_volume, midi_compile, midi_note_bank, midi_template, prepared_tempo,
+};
+
+impl Track {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn render_instrument_additive_with_suppressions(
+        &self,
+        start_frame: u64,
+        performance_frame: u64,
+        output: &mut [Frame],
+        suppressions: &[midi_template::MidiOccurrenceSuppression],
+        continuations: &[Option<hex_lattice::AnalyticContinuation>],
+        timing: Option<&dyn prepared_tempo::MidiTempoBreaks>,
+        interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
+    ) -> Result<(), Invalid> {
+        let length = u64::try_from(output.len()).map_err(|_| Invalid("render length overflow"))?;
+        let end_frame = start_frame
+            .checked_add(length)
+            .ok_or(Invalid("render range overflow"))?;
+        self.render_instrument_range_with_suppressions(
+            (start_frame, end_frame),
+            output,
+            None,
+            performance_frame,
+            suppressions,
+            None,
+            continuations,
+            timing,
+            interactive_onset_floor,
+        )
+    }
+
+    /// Frame coordinates are (Arrangement source start, performance start).
+    pub(crate) fn render_raw_instrument(
+        &self,
+        frames: (u64, u64),
+        output: &mut [Frame],
+        suppressions: &[midi_template::MidiOccurrenceSuppression],
+        continuations: &[Option<hex_lattice::AnalyticContinuation>],
+        timing: Option<&dyn prepared_tempo::MidiTempoBreaks>,
+        interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
+    ) -> Result<(), Invalid> {
+        let (start, performance) = frames;
+        let end = start
+            .checked_add(output.len() as u64)
+            .ok_or(Invalid("raw instrument range overflow"))?;
+        self.render_instrument_range_with_mix(
+            (start, end),
+            output,
+            None,
+            performance,
+            suppressions,
+            None,
+            continuations,
+            PreparedTrackMix::identity(),
+            timing,
+            interactive_onset_floor,
+        )
+    }
+    /// Queries analytic source occurrences for reconstruction. Audible capture
+    /// supplies its action's onset floor; structural/capability proofs pass None
+    /// and remain conservative. Already-owned release ledgers are independent.
+    pub(crate) fn for_each_active_midi_span(
+        &self,
+        frame: u64,
+        interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
+        mut visit: impl FnMut(&midi_compile::CompiledNoteSpan, midi_note_bank::PreparedMidiNote),
+    ) -> Result<(), Invalid> {
+        let end = frame
+            .checked_add(1)
+            .ok_or(Invalid("midi span frame overflow"))?;
+        if let Some(instrument) = &self.instrument {
+            instrument.for_each_intersecting(frame, end, None, |span| {
+                if !span.admitted_at_interactive_start(interactive_onset_floor) {
+                    return;
+                }
+                if let Some(sampler) = instrument.bank.sampler(span.sampler_index) {
+                    visit(span, sampler);
+                }
+            });
+        }
+        Ok(())
+    }
+
+    pub(crate) fn for_each_mutable_midi_span(
+        &self,
+        start: u64,
+        end: u64,
+        mut visit: impl FnMut(&midi_compile::CompiledNoteSpan),
+    ) -> Result<(), Invalid> {
+        if start > end {
+            return Err(Invalid("midi span frame range is invalid"));
+        }
+        if let Some(instrument) = self
+            .instrument
+            .as_ref()
+            .filter(|instrument| instrument.mutable)
+        {
+            instrument.for_each_intersecting(start, end, None, &mut visit);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn expression_events_in_range(
+        &self,
+        start: u64,
+        end: u64,
+    ) -> &[midi_compile::CompiledExpressionEvent] {
+        let Some(instrument) = self.instrument.as_ref() else {
+            return &[];
+        };
+        if instrument.expression_events.is_empty() || start >= end {
+            return &[];
+        }
+        let lo = instrument
+            .expression_events
+            .partition_point(|event| event.frame < start);
+        let hi = instrument
+            .expression_events
+            .partition_point(|event| event.frame < end);
+        &instrument.expression_events[lo..hi]
+    }
+
+    pub(crate) fn render_instrument_range(
+        &self,
+        start_frame: u64,
+        end_frame: u64,
+        output: &mut [Frame],
+        midi_onset_floor_exclusive: Option<u64>,
+        timing: Option<&dyn prepared_tempo::MidiTempoBreaks>,
+    ) -> Result<(), Invalid> {
+        self.render_instrument_range_with_suppressions(
+            (start_frame, end_frame),
+            output,
+            midi_onset_floor_exclusive,
+            0,
+            &[],
+            None,
+            &[],
+            timing,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn render_instrument_range_with_suppressions(
+        &self,
+        (start_frame, end_frame): (u64, u64),
+        output: &mut [Frame],
+        midi_onset_floor_exclusive: Option<u64>,
+        performance_frame: u64,
+        suppressions: &[midi_template::MidiOccurrenceSuppression],
+        capture: Option<&mut [Frame]>,
+        continuations: &[Option<hex_lattice::AnalyticContinuation>],
+        timing: Option<&dyn prepared_tempo::MidiTempoBreaks>,
+        interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
+    ) -> Result<(), Invalid> {
+        self.render_instrument_range_with_mix(
+            (start_frame, end_frame),
+            output,
+            midi_onset_floor_exclusive,
+            performance_frame,
+            suppressions,
+            capture,
+            continuations,
+            self.source_mix,
+            timing,
+            interactive_onset_floor,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)] // Existing source render plus explicit gap-stage mix.
+    pub(crate) fn render_instrument_range_with_mix(
+        &self,
+        (start_frame, end_frame): (u64, u64),
+        output: &mut [Frame],
+        midi_onset_floor_exclusive: Option<u64>,
+        performance_frame: u64,
+        suppressions: &[midi_template::MidiOccurrenceSuppression],
+        mut capture: Option<&mut [Frame]>,
+        continuations: &[Option<hex_lattice::AnalyticContinuation>],
+        source_mix: PreparedTrackMix,
+        timing: Option<&dyn prepared_tempo::MidiTempoBreaks>,
+        interactive_onset_floor: Option<crate::midi_compile::InteractiveOnsetFloor>,
+    ) -> Result<(), Invalid> {
+        self.require_volume_timing(timing)?;
+        if let Some(instrument) = &self.instrument {
+            if instrument.mutable {
+                return Ok(());
+            }
+            for chunk_start in (start_frame..end_frame).step_by(256) {
+                let chunk_end = chunk_start.saturating_add(256).min(end_frame);
+                let output_start = (chunk_start - start_frame) as usize;
+                let output_end = (chunk_end - start_frame) as usize;
+                let target = &mut output[output_start..output_end];
+                let chunk_performance_frame = performance_frame
+                    .checked_add(chunk_start - start_frame)
+                    .ok_or(Invalid("midi performance frame overflow"))?;
+                let mut failure = None;
+                instrument.for_each_intersecting(
+                    chunk_start,
+                    chunk_end,
+                    midi_onset_floor_exclusive,
+                    |span| {
+                        if failure.is_some()
+                            || !span.admitted_at_interactive_start(interactive_onset_floor)
+                        {
+                            return;
+                        }
+                        let carried = !suppressions.is_empty()
+                            && self.track_id.is_some_and(|track| {
+                                suppressions
+                                    .binary_search_by(|entry| {
+                                        (entry.track, entry.clip, entry.note, entry.iteration)
+                                            .cmp(&(track, span.clip, span.note, span.iteration))
+                                    })
+                                    .ok()
+                                    .and_then(|index| suppressions.get(index))
+                                    .is_some_and(|entry| {
+                                        entry.until_frame > chunk_performance_frame
+                                    })
+                            });
+                        if carried {
+                            return;
+                        }
+                        let start = span.start.max(chunk_start);
+                        let end = span.end.min(chunk_end);
+                        if start >= end {
+                            return;
+                        }
+                        let Some(voice) = instrument.bank.sampler_ref(span.sampler_index) else {
+                            return;
+                        };
+                        let volume = instrument.volumes.as_ref().and_then(|v| v.clip(span.clip));
+                        if chunk_performance_frame
+                            .checked_add(end - 1 - chunk_start)
+                            .is_none()
+                        {
+                            failure = Some(Invalid("midi performance frame overflow"));
+                            return;
+                        }
+                        let resolved =
+                            match voice.resolve(&instrument.shared_contexts, &[], continuations) {
+                                Ok(resolved) => resolved,
+                                Err(error) => {
+                                    failure = Some(error);
+                                    return;
+                                }
+                            };
+                        let gate = span.gate_end - span.start;
+                        if volume.is_none() && capture.is_none() {
+                            if source_mix.muted() {
+                                return;
+                            }
+                            let offset = (start - chunk_start) as usize;
+                            let len = (end - start) as usize;
+                            let dst = &mut target[offset..offset + len];
+                            let mut age = start - span.start;
+                            match resolved {
+                                midi_note_bank::ResolvedMidiNote::Inline(note) => {
+                                    if let Some([gl, gr]) = source_mix.direct_channel_gains() {
+                                        for frame in dst.iter_mut() {
+                                            let sample = note.sample(
+                                                age,
+                                                gate,
+                                                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                                            );
+                                            frame[0] += sample[0] * gl;
+                                            frame[1] += sample[1] * gr;
+                                            age += 1;
+                                        }
+                                    } else {
+                                        for frame in dst.iter_mut() {
+                                            let sample = note.sample(
+                                                age,
+                                                gate,
+                                                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                                            );
+                                            source_mix.add_frame(frame, sample);
+                                            age += 1;
+                                        }
+                                    }
+                                    return;
+                                }
+                                midi_note_bank::ResolvedMidiNote::SharedStatic {
+                                    context,
+                                    note,
+                                } => {
+                                    if let Some([gl, gr]) = source_mix.direct_channel_gains() {
+                                        for frame in dst.iter_mut() {
+                                            let sample = context.sample(
+                                                note,
+                                                age,
+                                                gate,
+                                                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                                            );
+                                            frame[0] += sample[0] * gl;
+                                            frame[1] += sample[1] * gr;
+                                            age += 1;
+                                        }
+                                    } else {
+                                        for frame in dst.iter_mut() {
+                                            let sample = context.sample(
+                                                note,
+                                                age,
+                                                gate,
+                                                &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                                            );
+                                            source_mix.add_frame(frame, sample);
+                                            age += 1;
+                                        }
+                                    }
+                                    return;
+                                }
+                                midi_note_bank::ResolvedMidiNote::SharedTransition { .. } => {
+                                    let mut abs = chunk_performance_frame + (start - chunk_start);
+                                    for frame in dst.iter_mut() {
+                                        match resolved.sample_at(abs, age, gate) {
+                                            Ok(sample) => source_mix.add_frame(frame, sample),
+                                            Err(error) => {
+                                                failure = Some(error);
+                                                return;
+                                            }
+                                        }
+                                        abs += 1;
+                                        age += 1;
+                                    }
+                                    return;
+                                }
+                            }
+                        }
+                        let mut volume_ramp: Option<midi_clip_volume::VolumeRamp> = None;
+                        for frame_position in start..end {
+                            let gain = if let Some(volume) = volume {
+                                if volume_ramp.is_none_or(|ramp| {
+                                    ramp.next_boundary
+                                        .is_some_and(|next| frame_position >= next)
+                                }) {
+                                    let Some(timing) = timing else {
+                                        failure = Some(Invalid(
+                                            "clip volume requires project rendering timing",
+                                        ));
+                                        return;
+                                    };
+                                    match volume.segment_or_hold(
+                                        timing,
+                                        frame_position,
+                                        (end - frame_position) as usize,
+                                    ) {
+                                        Ok(ramp) => volume_ramp = Some(ramp),
+                                        Err(error) => {
+                                            failure = Some(error);
+                                            return;
+                                        }
+                                    }
+                                }
+                                match volume_ramp.map(|ramp| ramp.gain_at(frame_position)) {
+                                    Some(Ok(gain)) => gain,
+                                    Some(Err(error)) => {
+                                        failure = Some(error);
+                                        return;
+                                    }
+                                    None => {
+                                        failure = Some(Invalid("clip volume ramp is unavailable"));
+                                        return;
+                                    }
+                                }
+                            } else {
+                                1.0
+                            };
+                            let relative = frame_position - span.start;
+                            let absolute = chunk_performance_frame + (frame_position - chunk_start);
+                            match resolved.sample_at(absolute, relative, gate) {
+                                Ok(mut sample) => {
+                                    if gain != 1.0 {
+                                        sample[0] = (f64::from(sample[0]) * gain) as f32;
+                                        sample[1] = (f64::from(sample[1]) * gain) as f32;
+                                    }
+                                    source_mix.add_captured(
+                                        &mut target[(frame_position - chunk_start) as usize],
+                                        sample,
+                                        capture.as_deref_mut().and_then(|frames| {
+                                            frames.get_mut((frame_position - start_frame) as usize)
+                                        }),
+                                    );
+                                }
+                                Err(error) => {
+                                    failure = Some(error);
+                                    return;
+                                }
+                            }
+                        }
+                    },
+                );
+                if let Some(error) = failure {
+                    return Err(error);
+                }
+            }
+        }
+        Ok(())
+    }
+}
