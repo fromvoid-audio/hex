@@ -172,28 +172,6 @@ fn scan_frames_flags(frames: &[Frame]) -> (bool, bool, bool, bool) {
     )
 }
 
-#[inline(always)]
-fn fill_tpdf_offsets_array<const N: usize>(dither: Pcm16Quantiser, mut pos: u64) -> [f32; N] {
-    let mut dst = [0.0_f32; N];
-    let (chunks, rem) = dst.as_chunks_mut::<4>();
-    for chunk in chunks {
-        let p0 = pos;
-        let p1 = pos.wrapping_add(1);
-        let p2 = pos.wrapping_add(2);
-        let p3 = pos.wrapping_add(3);
-        pos = pos.wrapping_add(4);
-        chunk[0] = dither.tpdf_offset(p0);
-        chunk[1] = dither.tpdf_offset(p1);
-        chunk[2] = dither.tpdf_offset(p2);
-        chunk[3] = dither.tpdf_offset(p3);
-    }
-    for slot in rem {
-        *slot = dither.tpdf_offset(pos);
-        pos = pos.wrapping_add(1);
-    }
-    dst
-}
-
 #[inline(never)]
 fn fill_tpdf_offsets_slice(dither: Pcm16Quantiser, mut pos: u64, dst: &mut [f32]) {
     let (chunks, rem) = dst.as_chunks_mut::<4>();
@@ -269,34 +247,25 @@ fn encode_pcm16_wav_block(
         return 0;
     }
     if all_nonzero {
-        const CHUNK_SAMPLES: usize = 64;
+        const CHUNK_SAMPLES: usize = crate::FRAMES_PER_BLOCK * 2;
         let samples = frames.as_flattened();
-        let (s_chunks, s_rem) = samples.as_chunks::<CHUNK_SAMPLES>();
-        let (o_chunks, o_rem) = out.as_chunks_mut::<{ CHUNK_SAMPLES * 2 }>();
+        let mut offsets = [0.0_f32; CHUNK_SAMPLES];
         let mut clipped = 0_u64;
         let mut pos = start.wrapping_mul(2);
-        if no_overs {
-            for (s_chunk, o_chunk) in s_chunks.iter().zip(o_chunks.iter_mut()) {
-                let offsets = fill_tpdf_offsets_array::<CHUNK_SAMPLES>(dither, pos);
-                quantise_pcm16_nonzero_in_range(s_chunk, &offsets, o_chunk);
-                pos = pos.wrapping_add(CHUNK_SAMPLES as u64);
+        let mut sample_off = 0;
+        while sample_off < samples.len() {
+            let len = (samples.len() - sample_off).min(CHUNK_SAMPLES);
+            let s_slice = &samples[sample_off..sample_off + len];
+            let o_slice = &mut out[sample_off * 2..(sample_off + len) * 2];
+            let off_slice = &mut offsets[..len];
+            fill_tpdf_offsets_slice(dither, pos, off_slice);
+            if no_overs {
+                quantise_pcm16_nonzero_in_range(s_slice, off_slice, o_slice);
+            } else {
+                clipped += quantise_pcm16_nonzero_chunk(s_slice, off_slice, o_slice);
             }
-            if !s_rem.is_empty() {
-                let mut offsets = [0.0_f32; CHUNK_SAMPLES];
-                fill_tpdf_offsets_slice(dither, pos, &mut offsets[..s_rem.len()]);
-                quantise_pcm16_nonzero_in_range(s_rem, &offsets[..s_rem.len()], o_rem);
-            }
-            return 0;
-        }
-        for (s_chunk, o_chunk) in s_chunks.iter().zip(o_chunks.iter_mut()) {
-            let offsets = fill_tpdf_offsets_array::<CHUNK_SAMPLES>(dither, pos);
-            clipped += quantise_pcm16_nonzero_chunk(s_chunk, &offsets, o_chunk);
-            pos = pos.wrapping_add(CHUNK_SAMPLES as u64);
-        }
-        if !s_rem.is_empty() {
-            let mut offsets = [0.0_f32; CHUNK_SAMPLES];
-            fill_tpdf_offsets_slice(dither, pos, &mut offsets[..s_rem.len()]);
-            clipped += quantise_pcm16_nonzero_chunk(s_rem, &offsets[..s_rem.len()], o_rem);
+            pos = pos.wrapping_add(len as u64);
+            sample_off += len;
         }
         return clipped;
     }
