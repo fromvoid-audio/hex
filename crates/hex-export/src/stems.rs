@@ -858,9 +858,16 @@ mod tests {
                 )
                 .unwrap(),
             );
-            let error =
-                render_stems_new(&path, revision, 0, 4096, &stems, &ExportControl::default())
-                    .unwrap_err();
+            let mid_write_frames = (crate::IO_BUFFER_BYTES / 4 + 1_024) as u64;
+            let error = render_stems_new(
+                &path,
+                revision,
+                0,
+                mid_write_frames,
+                &stems,
+                &ExportControl::default(),
+            )
+            .unwrap_err();
             assert!(
                 matches!(error, ExportError::Io { operation: "write staged stem samples", source }
                 if source.kind() == io::ErrorKind::FileTooLarge)

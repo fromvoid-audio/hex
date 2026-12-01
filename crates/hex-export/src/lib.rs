@@ -44,7 +44,12 @@ pub const PCM16_WAV_HEADER_BYTES: u64 = 44;
 /// Byte length of the stereo float32 WAV header (18-byte `fmt `, `fact`, `data`)
 /// written by bounces and resident source publication.
 pub const FLOAT32_WAV_HEADER_BYTES: u64 = 58;
-const IO_BUFFER_BYTES: usize = 8 * 1024;
+/// Buffered file I/O window per WAV/FLAC export writer (128 KiB).
+///
+/// Reduces `write(2)` syscall traffic 16x over the previous 8 KiB buffer while
+/// remaining bounded in `control_storage_allowance` (at most 8 MiB across the
+/// 64-stem cap).
+const IO_BUFFER_BYTES: usize = 128 * 1024;
 const MAX_TEMP_ATTEMPTS: usize = 16;
 static NEXT_TEMP_ID: AtomicU64 = AtomicU64::new(0);
 

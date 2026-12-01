@@ -429,10 +429,11 @@ fn full_disk_during_staged_wav_write_preserves_existing_files() {
             Ok(())
         }
     }
+    let mid_write_frames = (IO_BUFFER_BYTES / 4 + 1_024) as u64;
     for replace in [false, true] {
         for (frames, limit, operation) in [
             (2, 0, "flush the temporary wav"),
-            (5_000, 3_000, "write samples"),
+            (mid_write_frames, 3_000, "write samples"),
         ] {
             let dir = TestDir::new();
             let path = dir.0.join("output.wav");
