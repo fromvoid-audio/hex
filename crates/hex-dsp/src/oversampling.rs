@@ -25,9 +25,14 @@ pub const OVERSAMPLE_8X_FACTOR: usize = 8;
 pub const OVERSAMPLE_8X_TAPS: usize = 96;
 pub const OVERSAMPLE_8X_PHASE_TAPS: usize = OVERSAMPLE_8X_TAPS / OVERSAMPLE_8X_FACTOR;
 const PHASE_HIST: usize = OVERSAMPLE_8X_PHASE_TAPS - 1;
+/// 1-float leading pad so `PHASE_PAD + PHASE_HIST == 12` (`0x30` bytes, a
+/// multiple of 16) while `1 + 11 + 64 == 76` fits in the exact same row size.
+/// Every forward (`+0x00`) and backward (`+0x30`) phase row offset inside
+/// `decimate_8x_chunk` is then a 16-byte-aligned `ldp q, q` immediate.
+const PHASE_PAD: usize = 1;
 /// Phase-major row stride padded to a 4-`f32` (16-byte) boundary so every
 /// phase row starts at an aligned 16-byte offset for ARM64 `ldp q`/`ldr q`.
-const PHASE_ROWS: usize = (PHASE_HIST + OVERSAMPLE_BLOCK_CHUNK).next_multiple_of(4);
+const PHASE_ROWS: usize = (PHASE_PAD + PHASE_HIST + OVERSAMPLE_BLOCK_CHUNK).next_multiple_of(4);
 const HALF_TAPS: usize = OVERSAMPLE_8X_TAPS / 2;
 /// Declared base-rate latency of the 8x oversampled stage (11.0625 rounded).
 pub const OVERSAMPLE_8X_LATENCY_FRAMES: usize = 11;
@@ -241,45 +246,84 @@ fn scale_up_tile_to_driven(
 }
 
 /// Outlined sparse cold patcher for individual oversampled steps with
-/// `|d_curr - d_prev| < ADAA_EPSILON`, leaving all vectorized `fdiv.2d`
-/// samples untouched and keeping `shaper.value()` (`tanh`/`sin`) out of
-/// the hot NEON register file.
+/// `|d_curr - d_prev| < ADAA_EPSILON`, patching `phase_buf` directly for any
+/// 4-frame sub-block flagged in `small_mask` and keeping `shaper.value()`
+/// (`tanh`/`sin`) out of the hot vectorized ADAA kernel.
 #[cold]
 #[inline(never)]
-fn patch_adaa_small_deltas_cold<S: AdaaShaper>(
+fn patch_adaa_small_deltas_to_phase_cold<S: AdaaShaper>(
     shaper: &S,
-    d_prev: &[f64],
-    d_curr: &[f64],
-    y_flat: &mut [f32],
+    driven_buf: &[f64; 1 + ADAA_TILE_SAMPLES],
+    blocks4: usize,
+    small_mask: u8,
+    phase_buf: &mut [[f32; PHASE_ROWS]; OVERSAMPLE_8X_FACTOR],
+    row_start: usize,
 ) {
-    for (dst, (&dc, &dp)) in y_flat.iter_mut().zip(d_curr.iter().zip(d_prev.iter())) {
-        if (dc - dp).abs() < ADAA_EPSILON {
-            *dst = flush_quiet(shaper.value((dc + dp) * 0.5)) as f32;
+    let blocks4 = blocks4.min(ADAA_TILE_FRAMES / 4);
+    for b in 0..blocks4 {
+        if (small_mask & (1_u8 << b)) == 0 {
+            continue;
+        }
+        let s0 = b * 32;
+        let row = row_start + b * 4;
+        for f in 0..4 {
+            let base = s0 + f * OVERSAMPLE_8X_FACTOR;
+            for p in 0..OVERSAMPLE_8X_FACTOR {
+                let dp = driven_buf[base + p];
+                let dc = driven_buf[base + p + 1];
+                if (dc - dp).abs() < ADAA_EPSILON {
+                    phase_buf[p][row + f] = flush_quiet(shaper.value((dc + dp) * 0.5)) as f32;
+                }
+            }
         }
     }
 }
 
-/// Monomorphic branchless NEON `fdiv.2d` ADAA pass for a 4-frame (32-sample)
-/// block. Computes all 32 quotients into `y4` in one pass and returns `true`
-/// iff every step satisfied `|delta| >= ADAA_EPSILON`.
+/// Monomorphic branchless NEON `fdiv.2d` ADAA pass over all `blocks4` 4-frame
+/// (32-sample) sub-blocks of a tile, transposing each 4x8 block directly into
+/// `phase_buf[0..8][row..row+4]` without an intermediate stack round-trip.
+/// Returns a bitmask where bit `b` is set iff sub-block `b` contained any
+/// step with `|delta| < ADAA_EPSILON`.
 #[inline(never)]
-fn adaa_block4_one_pass(
-    d_prev: &[f64; 32],
-    d_curr: &[f64; 32],
-    a_prev: &[f64; 32],
-    a_curr: &[f64; 32],
-    y4: &mut [[f32; OVERSAMPLE_8X_FACTOR]; 4],
-) -> bool {
-    let mut small_mask = 0_u64;
-    let y_flat = y4.as_flattened_mut();
-    for i in 0..32 {
-        let delta = d_curr[i] - d_prev[i];
-        let is_fast = delta.abs() >= ADAA_EPSILON;
-        small_mask |= u64::from(!is_fast);
-        let safe_delta = if is_fast { delta } else { 1.0 };
-        y_flat[i] = flush_quiet((a_curr[i] - a_prev[i]) / safe_delta) as f32;
+fn adaa_tile_block4_to_phase_buf(
+    driven_buf: &[f64; 1 + ADAA_TILE_SAMPLES],
+    ad_buf: &[f64; 1 + ADAA_TILE_SAMPLES],
+    blocks4: usize,
+    phase_buf: &mut [[f32; PHASE_ROWS]; OVERSAMPLE_8X_FACTOR],
+    row_start: usize,
+) -> u8 {
+    let blocks4 = blocks4.min(ADAA_TILE_FRAMES / 4);
+    let mut small_mask = 0_u8;
+    let [p0, p1, p2, p3, p4, p5, p6, p7] = phase_buf;
+    for b in 0..blocks4 {
+        let s0 = b * 32;
+        let row = row_start + b * 4;
+        let d_prev = &driven_buf[s0..s0 + 32];
+        let d_curr = &driven_buf[s0 + 1..s0 + 33];
+        let a_prev = &ad_buf[s0..s0 + 32];
+        let a_curr = &ad_buf[s0 + 1..s0 + 33];
+        let mut block_small = 0_u64;
+        let mut y = [0.0_f32; 32];
+        for i in 0..32 {
+            let delta = d_curr[i] - d_prev[i];
+            let is_fast = delta.abs() >= ADAA_EPSILON;
+            block_small |= u64::from(!is_fast);
+            let safe_delta = if is_fast { delta } else { 1.0 };
+            y[i] = flush_quiet((a_curr[i] - a_prev[i]) / safe_delta) as f32;
+        }
+        if block_small != 0 {
+            small_mask |= 1_u8 << b;
+        }
+        p0[row..row + 4].copy_from_slice(&[y[0], y[8], y[16], y[24]]);
+        p1[row..row + 4].copy_from_slice(&[y[1], y[9], y[17], y[25]]);
+        p2[row..row + 4].copy_from_slice(&[y[2], y[10], y[18], y[26]]);
+        p3[row..row + 4].copy_from_slice(&[y[3], y[11], y[19], y[27]]);
+        p4[row..row + 4].copy_from_slice(&[y[4], y[12], y[20], y[28]]);
+        p5[row..row + 4].copy_from_slice(&[y[5], y[13], y[21], y[29]]);
+        p6[row..row + 4].copy_from_slice(&[y[6], y[14], y[22], y[30]]);
+        p7[row..row + 4].copy_from_slice(&[y[7], y[15], y[23], y[31]]);
     }
-    small_mask == 0
+    small_mask
 }
 
 #[inline(always)]
@@ -352,13 +396,15 @@ fn write_phase_block4(
     row: usize,
     y: &[[f32; OVERSAMPLE_8X_FACTOR]; 4],
 ) {
-    for p in 0..OVERSAMPLE_8X_FACTOR {
-        let dst = &mut phase_buf[p][row..row + 4];
-        dst[0] = y[0][p];
-        dst[1] = y[1][p];
-        dst[2] = y[2][p];
-        dst[3] = y[3][p];
-    }
+    let [p0, p1, p2, p3, p4, p5, p6, p7] = phase_buf;
+    p0[row..row + 4].copy_from_slice(&[y[0][0], y[1][0], y[2][0], y[3][0]]);
+    p1[row..row + 4].copy_from_slice(&[y[0][1], y[1][1], y[2][1], y[3][1]]);
+    p2[row..row + 4].copy_from_slice(&[y[0][2], y[1][2], y[2][2], y[3][2]]);
+    p3[row..row + 4].copy_from_slice(&[y[0][3], y[1][3], y[2][3], y[3][3]]);
+    p4[row..row + 4].copy_from_slice(&[y[0][4], y[1][4], y[2][4], y[3][4]]);
+    p5[row..row + 4].copy_from_slice(&[y[0][5], y[1][5], y[2][5], y[3][5]]);
+    p6[row..row + 4].copy_from_slice(&[y[0][6], y[1][6], y[2][6], y[3][6]]);
+    p7[row..row + 4].copy_from_slice(&[y[0][7], y[1][7], y[2][7], y[3][7]]);
 }
 
 /// Exact flushing fallback for [`shape_all_linear_to_phase_buf`] when any
@@ -395,7 +441,7 @@ fn shape_all_linear_to_phase_buf_exact(
             }
             p_cur = d[OVERSAMPLE_8X_FACTOR - 1];
         }
-        write_phase_block4(phase_buf, PHASE_HIST + i, &y);
+        write_phase_block4(phase_buf, PHASE_PAD + PHASE_HIST + i, &y);
         i += 4;
     }
     while i < n {
@@ -415,7 +461,7 @@ fn shape_all_linear_to_phase_buf_exact(
         for p in 0..OVERSAMPLE_8X_FACTOR {
             out[p] = flush_quiet((d[p] + prev_d[p]) * 0.5) as f32;
         }
-        write_phase_row(phase_buf, PHASE_HIST + i, out);
+        write_phase_row(phase_buf, PHASE_PAD + PHASE_HIST + i, out);
         p_cur = d[OVERSAMPLE_8X_FACTOR - 1];
         i += 1;
     }
@@ -435,11 +481,11 @@ fn shape_all_linear_to_phase_buf(
     up_buf: &[[f32; OVERSAMPLE_8X_FACTOR]; OVERSAMPLE_BLOCK_CHUNK],
     n: usize,
     scale: f64,
+    max_up: f32,
     prev: &mut f64,
     phase_buf: &mut [[f32; PHASE_ROWS]; OVERSAMPLE_8X_FACTOR],
 ) {
     const ABS_MASK_F32: u32 = 0x7fff_ffff;
-    const INF_BITS_F32: u32 = 0x7f80_0000;
     const Y_FLOOR_BITS: u32 = (crate::denormal::QUIET_FLOOR_F32 * 1.0001_f32).to_bits();
 
     let n = n.min(OVERSAMPLE_BLOCK_CHUNK);
@@ -453,7 +499,9 @@ fn shape_all_linear_to_phase_buf(
         && half_scale * 2.0 == scale
         && p_start.is_finite()
         && p_start.abs() >= crate::denormal::QUIET_FLOOR
-        && (crate::denormal::QUIET_FLOOR / scale) < f64::from(f32::MAX) * 0.5;
+        && (crate::denormal::QUIET_FLOOR / scale) < f64::from(f32::MAX) * 0.5
+        && max_up.is_finite()
+        && (f64::from(max_up) * scale) < f64::from(f32::MAX) * 0.25;
     if !can_speculate {
         shape_all_linear_to_phase_buf_exact(up_buf, n, scale, prev, phase_buf);
         return;
@@ -461,7 +509,6 @@ fn shape_all_linear_to_phase_buf(
 
     let up_floor_bits = (((crate::denormal::QUIET_FLOOR / scale) as f32) * 1.0001_f32).to_bits();
     let mut min_up_bits = [u32::MAX; OVERSAMPLE_8X_FACTOR];
-    let mut max_up_bits = [0_u32; OVERSAMPLE_8X_FACTOR];
     let mut min_y_bits = [u32::MAX; OVERSAMPLE_8X_FACTOR];
 
     let mut p_half = p_start * 0.5;
@@ -474,7 +521,6 @@ fn shape_all_linear_to_phase_buf(
             for p in 0..OVERSAMPLE_8X_FACTOR {
                 let ub = up[p].to_bits() & ABS_MASK_F32;
                 min_up_bits[p] = min_up_bits[p].min(ub);
-                max_up_bits[p] = max_up_bits[p].max(ub);
                 h[p] = f64::from(up[p]) * half_scale;
             }
             let prev_h = [p_half, h[0], h[1], h[2], h[3], h[4], h[5], h[6]];
@@ -487,7 +533,7 @@ fn shape_all_linear_to_phase_buf(
             }
             p_half = h[OVERSAMPLE_8X_FACTOR - 1];
         }
-        write_phase_block4(phase_buf, PHASE_HIST + i, &y);
+        write_phase_block4(phase_buf, PHASE_PAD + PHASE_HIST + i, &y);
         i += 4;
     }
     while i < n {
@@ -496,7 +542,6 @@ fn shape_all_linear_to_phase_buf(
         for p in 0..OVERSAMPLE_8X_FACTOR {
             let ub = up[p].to_bits() & ABS_MASK_F32;
             min_up_bits[p] = min_up_bits[p].min(ub);
-            max_up_bits[p] = max_up_bits[p].max(ub);
             h[p] = f64::from(up[p]) * half_scale;
         }
         let prev_h = [p_half, h[0], h[1], h[2], h[3], h[4], h[5], h[6]];
@@ -507,21 +552,15 @@ fn shape_all_linear_to_phase_buf(
             min_y_bits[p] = min_y_bits[p].min(yb);
             out[p] = v;
         }
-        write_phase_row(phase_buf, PHASE_HIST + i, out);
+        write_phase_row(phase_buf, PHASE_PAD + PHASE_HIST + i, out);
         p_half = h[OVERSAMPLE_8X_FACTOR - 1];
         i += 1;
     }
 
     let min_up = min_up_bits.into_iter().reduce(u32::min).unwrap_or(0);
-    let max_up = max_up_bits
-        .into_iter()
-        .reduce(u32::max)
-        .unwrap_or(INF_BITS_F32);
     let min_y = min_y_bits.into_iter().reduce(u32::min).unwrap_or(0);
-    let y_bound_safe = max_up < INF_BITS_F32
-        && (f64::from(f32::from_bits(max_up)) * scale) < f64::from(f32::MAX) * 0.25;
 
-    if min_up >= up_floor_bits && y_bound_safe && min_y >= Y_FLOOR_BITS {
+    if min_up >= up_floor_bits && min_y >= Y_FLOOR_BITS {
         *prev = p_half * 2.0;
     } else {
         *prev = p_start;
@@ -530,9 +569,9 @@ fn shape_all_linear_to_phase_buf(
 }
 
 /// Shared monomorphic 8x lag-major polyphase interpolator (2-frame lockstep).
-/// Keeping 2 frames in flight uses 24 table vectors + 4 accumulator vectors + 2
-/// input scalars (30 NEON registers <= 32 on ARM64), avoiding table stack spills
-/// while keeping 4 independent `f32x4` FMA chains saturated every lag.
+/// Keeping 2 frames in flight uses 24 table vectors + 4 accumulator vectors +
+/// 1 folded `max_v` vector (`<= 31` NEON registers on ARM64), eliminating table
+/// stack spills while keeping 4 independent `f32x4` chains saturated every lag.
 /// When `TRACK_MAX` is true, tracks the chunk's maximum `|up|` in registers
 /// during interpolation so `all_linear` avoids a separate memory pass over `up_buf`.
 #[inline(never)]
@@ -543,7 +582,7 @@ fn interpolate_8x_chunk<const TRACK_MAX: bool>(
     up_buf: &mut [[f32; OVERSAMPLE_8X_FACTOR]; OVERSAMPLE_BLOCK_CHUNK],
 ) -> f32 {
     let n = n.min(OVERSAMPLE_BLOCK_CHUNK);
-    let mut max_v = [0.0_f32; OVERSAMPLE_8X_FACTOR];
+    let mut max_v = [0.0_f32; 4];
     let mut i = 0;
     while i + 2 <= n {
         let s0 = &in_buf[i..i + OVERSAMPLE_8X_PHASE_TAPS + 1];
@@ -583,8 +622,10 @@ fn interpolate_8x_chunk<const TRACK_MAX: bool>(
         up_buf[i] = up0;
         up_buf[i + 1] = up1;
         if TRACK_MAX {
-            for p in 0..OVERSAMPLE_8X_FACTOR {
-                max_v[p] = max_v[p].max(up0[p].abs()).max(up1[p].abs());
+            for p in 0..4 {
+                let m0 = up0[p].abs().max(up0[p + 4].abs());
+                let m1 = up1[p].abs().max(up1[p + 4].abs());
+                max_v[p] = max_v[p].max(m0.max(m1));
             }
         }
         i += 2;
@@ -612,15 +653,13 @@ fn interpolate_8x_chunk<const TRACK_MAX: bool>(
         }
         up_buf[i] = up;
         if TRACK_MAX {
-            for p in 0..OVERSAMPLE_8X_FACTOR {
-                max_v[p] = max_v[p].max(up[p].abs());
+            for p in 0..4 {
+                max_v[p] = max_v[p].max(up[p].abs().max(up[p + 4].abs()));
             }
         }
     }
     if TRACK_MAX {
-        let a = max_v[0].max(max_v[1]).max(max_v[2].max(max_v[3]));
-        let b = max_v[4].max(max_v[5]).max(max_v[6].max(max_v[7]));
-        a.max(b)
+        max_v[0].max(max_v[1]).max(max_v[2].max(max_v[3]))
     } else {
         0.0
     }
@@ -640,60 +679,81 @@ const DECIMATE_WIN: usize = PHASE_HIST + 8;
 /// and zero inner-loop bounds checks across the 6 symmetric lags.
 #[inline(never)]
 fn decimate_8x_chunk(
-    phase: &[[f32; PHASE_ROWS]; OVERSAMPLE_8X_FACTOR],
+    phase_lo: &[[f32; PHASE_ROWS]; 4],
+    phase_hi: &[[f32; PHASE_ROWS]; 4],
     half_taps: &[f32; HALF_TAPS],
     samples: &mut [f32],
 ) {
-    const HALF_LAGS: usize = HALF_TAPS / OVERSAMPLE_8X_FACTOR;
-
     let n = samples.len();
     if n == 0 || n > OVERSAMPLE_BLOCK_CHUNK {
         return;
     }
 
     let mut i = 0;
-    while i + 8 <= n && i + DECIMATE_WIN <= PHASE_ROWS {
-        let (Some(w0), Some(w1), Some(w2), Some(w3), Some(w4), Some(w5), Some(w6), Some(w7)) = (
-            phase[0][i..].first_chunk::<DECIMATE_WIN>(),
-            phase[1][i..].first_chunk::<DECIMATE_WIN>(),
-            phase[2][i..].first_chunk::<DECIMATE_WIN>(),
-            phase[3][i..].first_chunk::<DECIMATE_WIN>(),
-            phase[4][i..].first_chunk::<DECIMATE_WIN>(),
-            phase[5][i..].first_chunk::<DECIMATE_WIN>(),
-            phase[6][i..].first_chunk::<DECIMATE_WIN>(),
-            phase[7][i..].first_chunk::<DECIMATE_WIN>(),
-        ) else {
-            break;
-        };
+    while i + 8 <= n && PHASE_PAD + i + DECIMATE_WIN <= PHASE_ROWS {
         let mut acc0 = [0.0_f32; 8];
         let mut acc1 = [0.0_f32; 8];
         let mut acc2 = [0.0_f32; 8];
         let mut acc3 = [0.0_f32; 8];
-        for (lag, taps) in half_taps.chunks_exact(OVERSAMPLE_8X_FACTOR).enumerate() {
-            let f_off = lag;
-            let b_off = PHASE_HIST - lag;
-
+        let mut f_idx = PHASE_PAD + i;
+        let mut b_idx = PHASE_PAD + i + PHASE_HIST;
+        for taps in half_taps.chunks_exact(OVERSAMPLE_8X_FACTOR) {
+            let (Some(fl0), Some(fl1), Some(fl2), Some(fl3)) = (
+                phase_lo[0][f_idx..].first_chunk::<8>(),
+                phase_lo[1][f_idx..].first_chunk::<8>(),
+                phase_lo[2][f_idx..].first_chunk::<8>(),
+                phase_lo[3][f_idx..].first_chunk::<8>(),
+            ) else {
+                break;
+            };
+            let (Some(bh0), Some(bh1), Some(bh2), Some(bh3)) = (
+                phase_hi[0][b_idx..].first_chunk::<8>(),
+                phase_hi[1][b_idx..].first_chunk::<8>(),
+                phase_hi[2][b_idx..].first_chunk::<8>(),
+                phase_hi[3][b_idx..].first_chunk::<8>(),
+            ) else {
+                break;
+            };
             let t0 = taps[0];
             let t1 = taps[1];
             let t2 = taps[2];
             let t3 = taps[3];
             for m in 0..8 {
-                acc0[m] += (w0[f_off + m] + w7[b_off + m]) * t0;
-                acc1[m] += (w1[f_off + m] + w6[b_off + m]) * t1;
-                acc2[m] += (w2[f_off + m] + w5[b_off + m]) * t2;
-                acc3[m] += (w3[f_off + m] + w4[b_off + m]) * t3;
+                acc0[m] += (fl0[m] + bh3[m]) * t0;
+                acc1[m] += (fl1[m] + bh2[m]) * t1;
+                acc2[m] += (fl2[m] + bh1[m]) * t2;
+                acc3[m] += (fl3[m] + bh0[m]) * t3;
             }
 
+            let (Some(fh0), Some(fh1), Some(fh2), Some(fh3)) = (
+                phase_hi[0][f_idx..].first_chunk::<8>(),
+                phase_hi[1][f_idx..].first_chunk::<8>(),
+                phase_hi[2][f_idx..].first_chunk::<8>(),
+                phase_hi[3][f_idx..].first_chunk::<8>(),
+            ) else {
+                break;
+            };
+            let (Some(bl0), Some(bl1), Some(bl2), Some(bl3)) = (
+                phase_lo[0][b_idx..].first_chunk::<8>(),
+                phase_lo[1][b_idx..].first_chunk::<8>(),
+                phase_lo[2][b_idx..].first_chunk::<8>(),
+                phase_lo[3][b_idx..].first_chunk::<8>(),
+            ) else {
+                break;
+            };
             let t4 = taps[4];
             let t5 = taps[5];
             let t6 = taps[6];
             let t7 = taps[7];
             for m in 0..8 {
-                acc0[m] += (w4[f_off + m] + w3[b_off + m]) * t4;
-                acc1[m] += (w5[f_off + m] + w2[b_off + m]) * t5;
-                acc2[m] += (w6[f_off + m] + w1[b_off + m]) * t6;
-                acc3[m] += (w7[f_off + m] + w0[b_off + m]) * t7;
+                acc0[m] += (fh0[m] + bl3[m]) * t4;
+                acc1[m] += (fh1[m] + bl2[m]) * t5;
+                acc2[m] += (fh2[m] + bl1[m]) * t6;
+                acc3[m] += (fh3[m] + bl0[m]) * t7;
             }
+
+            f_idx += 1;
+            b_idx -= 1;
         }
         let dst = &mut samples[i..i + 8];
         for m in 0..8 {
@@ -701,23 +761,38 @@ fn decimate_8x_chunk(
         }
         i += 8;
     }
-    while i < n {
+    if i < n {
+        decimate_8x_tail_cold(phase_lo, phase_hi, half_taps, samples, i);
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn decimate_8x_tail_cold(
+    phase_lo: &[[f32; PHASE_ROWS]; 4],
+    phase_hi: &[[f32; PHASE_ROWS]; 4],
+    half_taps: &[f32; HALF_TAPS],
+    samples: &mut [f32],
+    start: usize,
+) {
+    const HALF_LAGS: usize = HALF_TAPS / OVERSAMPLE_8X_FACTOR;
+    let n = samples.len();
+    for (i, out) in samples.iter_mut().enumerate().take(n).skip(start) {
         let mut acc = [0.0_f32; 4];
         for lag in 0..HALF_LAGS {
-            let f_off = i + lag;
-            let b_off = i + (PHASE_HIST - lag);
+            let f_off = PHASE_PAD + i + lag;
+            let b_off = PHASE_PAD + i + (PHASE_HIST - lag);
             let k_base = lag * OVERSAMPLE_8X_FACTOR;
-            acc[0] += (phase[0][f_off] + phase[7][b_off]) * half_taps[k_base];
-            acc[1] += (phase[1][f_off] + phase[6][b_off]) * half_taps[k_base + 1];
-            acc[2] += (phase[2][f_off] + phase[5][b_off]) * half_taps[k_base + 2];
-            acc[3] += (phase[3][f_off] + phase[4][b_off]) * half_taps[k_base + 3];
-            acc[0] += (phase[4][f_off] + phase[3][b_off]) * half_taps[k_base + 4];
-            acc[1] += (phase[5][f_off] + phase[2][b_off]) * half_taps[k_base + 5];
-            acc[2] += (phase[6][f_off] + phase[1][b_off]) * half_taps[k_base + 6];
-            acc[3] += (phase[7][f_off] + phase[0][b_off]) * half_taps[k_base + 7];
+            acc[0] += (phase_lo[0][f_off] + phase_hi[3][b_off]) * half_taps[k_base];
+            acc[1] += (phase_lo[1][f_off] + phase_hi[2][b_off]) * half_taps[k_base + 1];
+            acc[2] += (phase_lo[2][f_off] + phase_hi[1][b_off]) * half_taps[k_base + 2];
+            acc[3] += (phase_lo[3][f_off] + phase_hi[0][b_off]) * half_taps[k_base + 3];
+            acc[0] += (phase_hi[0][f_off] + phase_lo[3][b_off]) * half_taps[k_base + 4];
+            acc[1] += (phase_hi[1][f_off] + phase_lo[2][b_off]) * half_taps[k_base + 5];
+            acc[2] += (phase_hi[2][f_off] + phase_lo[1][b_off]) * half_taps[k_base + 6];
+            acc[3] += (phase_hi[3][f_off] + phase_lo[0][b_off]) * half_taps[k_base + 7];
         }
-        samples[i] = (acc[0] + acc[1]) + (acc[2] + acc[3]);
-        i += 1;
+        *out = (acc[0] + acc[1]) + (acc[2] + acc[3]);
     }
 }
 
@@ -1153,11 +1228,11 @@ impl Oversampler8x {
         self.in_hist
             .copy_from_slice(&scratch.in_buf[n..n + PHASE_HIST]);
 
-        // 2. Phase-major 8x shaped buffer: [11 history | n new samples] per phase.
+        // 2. Phase-major 8x shaped buffer: [1 pad | 11 history | n new samples] per phase.
         //    Written directly by ADAA and consumed directly by `decimate_8x_chunk`
         //    with zero intermediate interleaved buffer and zero deinterleave pass.
         for (dst_row, src_hist) in scratch.phase_buf.iter_mut().zip(&self.shaped_phase_hist) {
-            dst_row[..PHASE_HIST].copy_from_slice(src_hist);
+            dst_row[PHASE_PAD..PHASE_PAD + PHASE_HIST].copy_from_slice(src_hist);
         }
 
         let scale = OVERSAMPLE_8X_FACTOR as f64 * drive;
@@ -1197,6 +1272,7 @@ impl Oversampler8x {
                 &scratch.up_buf,
                 n,
                 scale,
+                max_up,
                 &mut prev,
                 &mut scratch.phase_buf,
             );
@@ -1220,35 +1296,26 @@ impl Oversampler8x {
                     &mut tile.ad_buf[1..1 + tile_samples],
                 );
                 if linear_limit <= 0.0 {
-                    let mut local_i = 0;
-                    while local_i + 4 <= tile_frames {
-                        let s0 = local_i * OVERSAMPLE_8X_FACTOR;
-                        let (d_prev_blocks, _) = tile.driven_buf[s0..s0 + 32].as_chunks::<32>();
-                        let (d_curr_blocks, _) = tile.driven_buf[s0 + 1..s0 + 33].as_chunks::<32>();
-                        let (a_prev_blocks, _) = tile.ad_buf[s0..s0 + 32].as_chunks::<32>();
-                        let (a_curr_blocks, _) = tile.ad_buf[s0 + 1..s0 + 33].as_chunks::<32>();
-                        let mut y4 = [[0.0_f32; OVERSAMPLE_8X_FACTOR]; 4];
-                        let all_fast = adaa_block4_one_pass(
-                            &d_prev_blocks[0],
-                            &d_curr_blocks[0],
-                            &a_prev_blocks[0],
-                            &a_curr_blocks[0],
-                            &mut y4,
+                    let blocks4 = tile_frames / 4;
+                    let mut local_i = blocks4 * 4;
+                    if blocks4 > 0 {
+                        let small_mask = adaa_tile_block4_to_phase_buf(
+                            &tile.driven_buf,
+                            &tile.ad_buf,
+                            blocks4,
+                            &mut scratch.phase_buf,
+                            PHASE_PAD + PHASE_HIST + frame_off,
                         );
-                        if !all_fast {
-                            patch_adaa_small_deltas_cold(
+                        if small_mask != 0 {
+                            patch_adaa_small_deltas_to_phase_cold(
                                 shaper,
-                                &d_prev_blocks[0],
-                                &d_curr_blocks[0],
-                                y4.as_flattened_mut(),
+                                &tile.driven_buf,
+                                blocks4,
+                                small_mask,
+                                &mut scratch.phase_buf,
+                                PHASE_PAD + PHASE_HIST + frame_off,
                             );
                         }
-                        write_phase_block4(
-                            &mut scratch.phase_buf,
-                            PHASE_HIST + frame_off + local_i,
-                            &y4,
-                        );
-                        local_i += 4;
                     }
                     prev = tile.driven_buf[local_i * OVERSAMPLE_8X_FACTOR];
                     prev_ad = tile.ad_buf[local_i * OVERSAMPLE_8X_FACTOR];
@@ -1268,7 +1335,7 @@ impl Oversampler8x {
                         );
                         write_phase_row(
                             &mut scratch.phase_buf,
-                            PHASE_HIST + frame_off + local_i,
+                            PHASE_PAD + PHASE_HIST + frame_off + local_i,
                             out,
                         );
                         local_i += 1;
@@ -1291,7 +1358,7 @@ impl Oversampler8x {
                         );
                         write_phase_row(
                             &mut scratch.phase_buf,
-                            PHASE_HIST + frame_off + local_i,
+                            PHASE_PAD + PHASE_HIST + frame_off + local_i,
                             out,
                         );
                     }
@@ -1310,7 +1377,7 @@ impl Oversampler8x {
                     flush_quiet(f64::from(up[6]) * scale),
                     flush_quiet(f64::from(up[7]) * scale),
                 ];
-                let row = PHASE_HIST + i;
+                let row = PHASE_PAD + PHASE_HIST + i;
                 if linear_limit > 0.0 && max_abs_frame_8(prev, &driven) <= linear_limit {
                     let out = shape_linear_frame_8_cold(&driven, &mut prev, &mut prev_ad);
                     write_phase_row(&mut scratch.phase_buf, row, out);
@@ -1324,11 +1391,17 @@ impl Oversampler8x {
         self.previous = prev;
         self.previous_antiderivative = prev_ad;
         for (dst_hist, src_row) in self.shaped_phase_hist.iter_mut().zip(&scratch.phase_buf) {
-            dst_hist.copy_from_slice(&src_row[n..n + PHASE_HIST]);
+            dst_hist.copy_from_slice(&src_row[PHASE_PAD + n..PHASE_PAD + n + PHASE_HIST]);
         }
 
         // 3. Outlined shared 8-frame symmetric decimation directly from `phase_buf`.
-        decimate_8x_chunk(&scratch.phase_buf, &kernel.half_taps_f32, samples);
+        let (phase_chunks, _) = scratch.phase_buf.as_chunks::<4>();
+        decimate_8x_chunk(
+            &phase_chunks[0],
+            &phase_chunks[1],
+            &kernel.half_taps_f32,
+            samples,
+        );
 
         if self.zero_run >= OVERSAMPLE_8X_DRAIN_FRAMES {
             self.in_hist = [0.0; PHASE_HIST];
@@ -1753,7 +1826,18 @@ mod tests {
             let mut spec_phase = [[0.0_f32; PHASE_ROWS]; OVERSAMPLE_8X_FACTOR];
             let mut exact_phase = [[0.0_f32; PHASE_ROWS]; OVERSAMPLE_8X_FACTOR];
 
-            shape_all_linear_to_phase_buf(up_buf, n, scale, &mut spec_prev, &mut spec_phase);
+            let max_up = up_buf[..n]
+                .as_flattened()
+                .iter()
+                .fold(0.0_f32, |acc, &v| acc.max(v.abs()));
+            shape_all_linear_to_phase_buf(
+                up_buf,
+                n,
+                scale,
+                max_up,
+                &mut spec_prev,
+                &mut spec_phase,
+            );
             shape_all_linear_to_phase_buf_exact(
                 up_buf,
                 n,
@@ -1773,6 +1857,60 @@ mod tests {
                         spec_phase[p][r].to_bits(),
                         exact_phase[p][r].to_bits(),
                         "{label}: phase[{p}][{r}] mismatch"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn adaa_tile_block4_small_delta_mask_and_patching_match_scalar_bit_for_bit() {
+        let shaper = TanhShaper;
+        let row_start = PHASE_PAD + PHASE_HIST;
+        for target_mask in 0_u8..16 {
+            let mut driven = [0.0_f64; 1 + ADAA_TILE_SAMPLES];
+            let mut ad = [0.0_f64; 1 + ADAA_TILE_SAMPLES];
+            for (i, slot) in driven.iter_mut().enumerate() {
+                *slot = 0.03 * (i as f64) * if i % 2 == 0 { 1.0 } else { -1.0 } + 0.17;
+            }
+            for b in 0..4 {
+                if (target_mask & (1_u8 << b)) != 0 {
+                    let idx = b * 32 + b * 7 + 3;
+                    driven[idx + 1] = driven[idx] + 1.0e-7;
+                }
+            }
+            for (dst, &d) in ad.iter_mut().zip(&driven) {
+                *dst = shaper.antiderivative(d);
+            }
+
+            let mut phase_buf = [[0.0_f32; PHASE_ROWS]; OVERSAMPLE_8X_FACTOR];
+            let mask = adaa_tile_block4_to_phase_buf(&driven, &ad, 4, &mut phase_buf, row_start);
+            assert_eq!(mask, target_mask, "small_mask mismatch");
+            if mask != 0 {
+                patch_adaa_small_deltas_to_phase_cold(
+                    &shaper,
+                    &driven,
+                    4,
+                    mask,
+                    &mut phase_buf,
+                    row_start,
+                );
+            }
+
+            for f in 0..ADAA_TILE_FRAMES {
+                for (p, row) in phase_buf.iter().enumerate() {
+                    let idx = f * OVERSAMPLE_8X_FACTOR + p;
+                    let expected = flush_quiet(adaa_step(
+                        &shaper,
+                        driven[idx + 1],
+                        ad[idx + 1],
+                        driven[idx],
+                        ad[idx],
+                    )) as f32;
+                    assert_eq!(
+                        row[row_start + f].to_bits(),
+                        expected.to_bits(),
+                        "mask={target_mask:#06b} f={f} p={p}"
                     );
                 }
             }
