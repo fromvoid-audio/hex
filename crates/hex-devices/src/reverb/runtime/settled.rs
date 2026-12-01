@@ -465,8 +465,10 @@ fn read_modulated_line_span(
     );
 }
 
-/// Outlined lockstep stereo `[L, R]` `f32x2` input high-pass + low-pass SVF
-/// cascade, preserving 0-ULP bit-exact parity with per-channel `InputFilter::apply`.
+/// Outlined 1-sample software-pipelined 4-lane `f32x4` input high-pass +
+/// low-pass SVF cascade, running `high_filter` on frame `k` and `low_filter` on
+/// frame `k - 1` simultaneously while preserving 0-ULP bit-exact parity with
+/// per-channel `InputFilter::apply`.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 fn reverb_stage1_input_filters_stereo(
@@ -487,24 +489,52 @@ fn reverb_stage1_input_filters_stereo(
     filtered1: &mut [f32; CHUNK],
 ) {
     let n = n.min(CHUNK).min(chunk.len());
+    if n == 0 {
+        return;
+    }
     let mut ls0 = *low_s0;
     let mut ls1 = *low_s1;
     let mut hs0 = *high_s0;
     let mut hs1 = *high_s1;
-    for k in 0..n {
-        let inp0 = chunk[k][0].clamp(-16.0, 16.0);
-        let inp1 = chunk[k][1].clamp(-16.0, 16.0);
-        clamped_in0[k] = inp0;
-        clamped_in1[k] = inp1;
-        let x0 = inp0 * excitation;
-        let x1 = inp1 * excitation;
-        let high = high_filter.apply_stereo(&mut ls0, &mut ls1, [x0, x1], true);
-        let m0 = x0 + (high[0] - x0) * lo_cut;
-        let m1 = x1 + (high[1] - x1) * lo_cut;
-        let low = low_filter.apply_stereo(&mut hs0, &mut hs1, [m0, m1], false);
-        filtered0[k] = m0 + (low[0] - m0) * hi_cut;
-        filtered1[k] = m1 + (low[1] - m1) * hi_cut;
+
+    // Prologue (k = 0): advance high_filter so low_filter can execute in
+    // lockstep 1 sample behind inside the 4-lane main loop.
+    let inp0 = chunk[0][0].clamp(-16.0, 16.0);
+    let inp1 = chunk[0][1].clamp(-16.0, 16.0);
+    clamped_in0[0] = inp0;
+    clamped_in1[0] = inp1;
+    let x0 = inp0 * excitation;
+    let x1 = inp1 * excitation;
+    let high0 = high_filter.apply_stereo(&mut ls0, &mut ls1, [x0, x1], true);
+    let mut m_prev = [x0 + (high0[0] - x0) * lo_cut, x1 + (high0[1] - x1) * lo_cut];
+
+    if n > 1 {
+        let mut s0 = [ls0[0], ls0[1], hs0[0], hs0[1]];
+        let mut s1 = [ls1[0], ls1[1], hs1[0], hs1[1]];
+        let mix = [lo_cut, lo_cut, hi_cut, hi_cut];
+        for k in 1..n {
+            let c0 = chunk[k][0].clamp(-16.0, 16.0);
+            let c1 = chunk[k][1].clamp(-16.0, 16.0);
+            clamped_in0[k] = c0;
+            clamped_in1[k] = c1;
+            let inp4 = [c0 * excitation, c1 * excitation, m_prev[0], m_prev[1]];
+            let out4 = high_filter.apply_stereo_high_low(low_filter, &mut s0, &mut s1, inp4);
+            let res4: [f32; 4] = std::array::from_fn(|i| inp4[i] + (out4[i] - inp4[i]) * mix[i]);
+            m_prev = [res4[0], res4[1]];
+            filtered0[k - 1] = res4[2];
+            filtered1[k - 1] = res4[3];
+        }
+        ls0 = [s0[0], s0[1]];
+        ls1 = [s1[0], s1[1]];
+        hs0 = [s0[2], s0[3]];
+        hs1 = [s1[2], s1[3]];
     }
+
+    // Epilogue (k = n - 1): complete low_filter on the final sample.
+    let low_last = low_filter.apply_stereo(&mut hs0, &mut hs1, m_prev, false);
+    filtered0[n - 1] = m_prev[0] + (low_last[0] - m_prev[0]) * hi_cut;
+    filtered1[n - 1] = m_prev[1] + (low_last[1] - m_prev[1]) * hi_cut;
+
     *low_s0 = ls0;
     *low_s1 = ls1;
     *high_s0 = hs0;
@@ -704,55 +734,154 @@ fn scatter_pair_chunk(a: &mut [f32; CHUNK], b: &mut [f32; CHUNK], sin: f32, cos:
     }
 }
 
+/// Lockstep dual-4-lane (`[0..4]` and `[4..8]`) FDN feedback shelf shaping and
+/// late excitation injection. Runs both independent 4-lane NEON recurrences in
+/// parallel per frame and updates `line_buf` and `lanes0`/`lanes1` in place
+/// without per-chunk stack zeroing.
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
-fn reverb_fdn_shape_4lanes(
+fn reverb_fdn_shape_8lanes(
     n: usize,
-    src: [&[f32; CHUNK]; 4],
-    exc: &[[f32; 4]; CHUNK],
+    line_buf: &mut [[f32; CHUNK]; 8],
+    lanes0: &mut [[f32; 4]; CHUNK],
+    lanes1: &mut [[f32; 4]; CHUNK],
+    late0: &[f32; CHUNK],
+    late1: &[f32; CHUNK],
     lo_alpha: f32,
     one_minus_lo_alpha: f32,
     hi_alpha: f32,
     one_minus_hi_alpha: f32,
-    mid: [f32; 4],
-    low_minus_mid: [f32; 4],
-    high_ratio: [f32; 4],
-    norm: [f32; 4],
-    fb_low_io: &mut [f32; 4],
-    fb_high_io: &mut [f32; 4],
-    dst: [&mut [f32; CHUNK]; 4],
+    fb_mid: &[f32; 8],
+    fb_low_minus_mid: &[f32; 8],
+    fb_high_ratio: &[f32; 8],
+    fb_norm: &[f32; 8],
+    feedback_low_io: &mut [f32; 8],
+    feedback_high_io: &mut [f32; 8],
 ) {
     let n = n.min(CHUNK);
-    let mut in4 = [[0.0_f32; 4]; CHUNK];
     for k in 0..n {
-        in4[k] = [src[0][k], src[1][k], src[2][k], src[3][k]];
+        lanes0[k] = [
+            line_buf[0][k],
+            line_buf[1][k],
+            line_buf[2][k],
+            line_buf[3][k],
+        ];
     }
-    let mut out4 = [[0.0_f32; 4]; CHUNK];
-    let mut fb_low = *fb_low_io;
-    let mut fb_high = *fb_high_io;
     for k in 0..n {
-        let sample = in4[k];
-        let ex = exc[k];
-        let mut out = [0.0_f32; 4];
+        lanes1[k] = [
+            line_buf[4][k],
+            line_buf[5][k],
+            line_buf[6][k],
+            line_buf[7][k],
+        ];
+    }
+
+    let mid0 = [fb_mid[0], fb_mid[1], fb_mid[2], fb_mid[3]];
+    let mid1 = [fb_mid[4], fb_mid[5], fb_mid[6], fb_mid[7]];
+    let lmm0 = [
+        fb_low_minus_mid[0],
+        fb_low_minus_mid[1],
+        fb_low_minus_mid[2],
+        fb_low_minus_mid[3],
+    ];
+    let lmm1 = [
+        fb_low_minus_mid[4],
+        fb_low_minus_mid[5],
+        fb_low_minus_mid[6],
+        fb_low_minus_mid[7],
+    ];
+    let hrat0 = [
+        fb_high_ratio[0],
+        fb_high_ratio[1],
+        fb_high_ratio[2],
+        fb_high_ratio[3],
+    ];
+    let hrat1 = [
+        fb_high_ratio[4],
+        fb_high_ratio[5],
+        fb_high_ratio[6],
+        fb_high_ratio[7],
+    ];
+    let norm0 = [fb_norm[0], fb_norm[1], fb_norm[2], fb_norm[3]];
+    let norm1 = [fb_norm[4], fb_norm[5], fb_norm[6], fb_norm[7]];
+
+    let mut lo0 = [
+        feedback_low_io[0],
+        feedback_low_io[1],
+        feedback_low_io[2],
+        feedback_low_io[3],
+    ];
+    let mut lo1 = [
+        feedback_low_io[4],
+        feedback_low_io[5],
+        feedback_low_io[6],
+        feedback_low_io[7],
+    ];
+    let mut hi0 = [
+        feedback_high_io[0],
+        feedback_high_io[1],
+        feedback_high_io[2],
+        feedback_high_io[3],
+    ];
+    let mut hi1 = [
+        feedback_high_io[4],
+        feedback_high_io[5],
+        feedback_high_io[6],
+        feedback_high_io[7],
+    ];
+
+    for k in 0..n {
+        let s0 = lanes0[k];
+        let s1 = lanes1[k];
+        let l0 = late0[k];
+        let l1 = late1[k];
+        let ex = [
+            (l0 + l1) * 0.25,
+            (-l0 + l1) * 0.25,
+            (l0 - l1) * 0.25,
+            (-l0 - l1) * 0.25,
+        ];
+        let mut out0 = [0.0_f32; 4];
+        let mut out1 = [0.0_f32; 4];
         for i in 0..4 {
-            let low_state = clean(lo_alpha * fb_low[i] + one_minus_lo_alpha * sample[i]);
-            fb_low[i] = low_state;
-            let low_shaped = sample[i] * mid[i] + low_state * low_minus_mid[i];
-            let high_state = clean(hi_alpha * fb_high[i] + one_minus_hi_alpha * low_shaped);
-            fb_high[i] = high_state;
-            let shaped = (high_state + (low_shaped - high_state) * high_ratio[i]) * norm[i];
-            out[i] = shaped + ex[i];
+            let low_state0 = clean(lo_alpha * lo0[i] + one_minus_lo_alpha * s0[i]);
+            lo0[i] = low_state0;
+            let low_shaped0 = s0[i] * mid0[i] + low_state0 * lmm0[i];
+            let high_state0 = clean(hi_alpha * hi0[i] + one_minus_hi_alpha * low_shaped0);
+            hi0[i] = high_state0;
+            let shaped0 = (high_state0 + (low_shaped0 - high_state0) * hrat0[i]) * norm0[i];
+            out0[i] = shaped0 + ex[i];
+
+            let low_state1 = clean(lo_alpha * lo1[i] + one_minus_lo_alpha * s1[i]);
+            lo1[i] = low_state1;
+            let low_shaped1 = s1[i] * mid1[i] + low_state1 * lmm1[i];
+            let high_state1 = clean(hi_alpha * hi1[i] + one_minus_hi_alpha * low_shaped1);
+            hi1[i] = high_state1;
+            let shaped1 = (high_state1 + (low_shaped1 - high_state1) * hrat1[i]) * norm1[i];
+            out1[i] = shaped1 + ex[i];
         }
-        out4[k] = out;
+        lanes0[k] = out0;
+        lanes1[k] = out1;
     }
-    *fb_low_io = fb_low;
-    *fb_high_io = fb_high;
+
+    feedback_low_io[0..4].copy_from_slice(&lo0);
+    feedback_low_io[4..8].copy_from_slice(&lo1);
+    feedback_high_io[0..4].copy_from_slice(&hi0);
+    feedback_high_io[4..8].copy_from_slice(&hi1);
+
     for k in 0..n {
-        let o = out4[k];
-        dst[0][k] = o[0];
-        dst[1][k] = o[1];
-        dst[2][k] = o[2];
-        dst[3][k] = o[3];
+        let o = lanes0[k];
+        line_buf[0][k] = o[0];
+        line_buf[1][k] = o[1];
+        line_buf[2][k] = o[2];
+        line_buf[3][k] = o[3];
+    }
+    for k in 0..n {
+        let o = lanes1[k];
+        line_buf[4][k] = o[0];
+        line_buf[5][k] = o[1];
+        line_buf[6][k] = o[2];
+        line_buf[7][k] = o[3];
     }
 }
 
@@ -760,7 +889,9 @@ fn reverb_fdn_shape_4lanes(
 #[allow(clippy::too_many_arguments)]
 fn reverb_fdn_core_chunk(
     n: usize,
-    line_delayed: &mut [[f32; CHUNK]; 8],
+    line_buf: &mut [[f32; CHUNK]; 8],
+    lanes0: &mut [[f32; 4]; CHUNK],
+    lanes1: &mut [[f32; 4]; CHUNK],
     late0: &[f32; CHUNK],
     late1: &[f32; CHUNK],
     rotations: Rotations,
@@ -774,142 +905,63 @@ fn reverb_fdn_core_chunk(
     fb_norm: &[f32; 8],
     feedback_low_io: &mut [f32; 8],
     feedback_high_io: &mut [f32; 8],
-    line_inputs: &mut [[f32; CHUNK]; 8],
     diff0_out: &mut [f32; CHUNK],
     diff1_out: &mut [f32; CHUNK],
 ) {
     let n = n.min(CHUNK);
     for k in 0..n {
-        let d0 = line_delayed[0][k];
-        let d1 = line_delayed[1][k];
-        let d2 = line_delayed[2][k];
-        let d3 = line_delayed[3][k];
-        let d4 = line_delayed[4][k];
-        let d5 = line_delayed[5][k];
-        let d6 = line_delayed[6][k];
-        let d7 = line_delayed[7][k];
+        let d0 = line_buf[0][k];
+        let d1 = line_buf[1][k];
+        let d2 = line_buf[2][k];
+        let d3 = line_buf[3][k];
+        let d4 = line_buf[4][k];
+        let d5 = line_buf[5][k];
+        let d6 = line_buf[6][k];
+        let d7 = line_buf[7][k];
         diff0_out[k] = (d0 + d1 - d2 - d3 + d4 + d5 - d6 - d7) * 0.25;
         diff1_out[k] = (d0 + d1 + d2 + d3 - d4 - d5 - d6 - d7) * 0.25;
     }
 
     if let Some((sin, cos)) = rotations[0] {
-        let [x0, x1, x2, x3, x4, x5, x6, x7] = line_delayed;
+        let [x0, x1, x2, x3, x4, x5, x6, x7] = line_buf;
         scatter_pair_chunk(x0, x1, sin, cos, n);
         scatter_pair_chunk(x2, x3, sin, cos, n);
         scatter_pair_chunk(x4, x5, sin, cos, n);
         scatter_pair_chunk(x6, x7, sin, cos, n);
     }
     if let Some((sin, cos)) = rotations[1] {
-        let [x0, x1, x2, x3, x4, x5, x6, x7] = line_delayed;
+        let [x0, x1, x2, x3, x4, x5, x6, x7] = line_buf;
         scatter_pair_chunk(x0, x2, sin, cos, n);
         scatter_pair_chunk(x1, x3, sin, cos, n);
         scatter_pair_chunk(x4, x6, sin, cos, n);
         scatter_pair_chunk(x5, x7, sin, cos, n);
     }
     if let Some((sin, cos)) = rotations[2] {
-        let [x0, x1, x2, x3, x4, x5, x6, x7] = line_delayed;
+        let [x0, x1, x2, x3, x4, x5, x6, x7] = line_buf;
         scatter_pair_chunk(x0, x4, sin, cos, n);
         scatter_pair_chunk(x1, x5, sin, cos, n);
         scatter_pair_chunk(x2, x6, sin, cos, n);
         scatter_pair_chunk(x3, x7, sin, cos, n);
     }
 
-    let mut exc = [[0.0_f32; 4]; CHUNK];
-    for k in 0..n {
-        let l0 = late0[k];
-        let l1 = late1[k];
-        exc[k] = [
-            (l0 + l1) * 0.25,
-            (-l0 + l1) * 0.25,
-            (l0 - l1) * 0.25,
-            (-l0 - l1) * 0.25,
-        ];
-    }
-
-    let [s0, s1, s2, s3, s4, s5, s6, s7] = line_delayed;
-    let [d0, d1, d2, d3, d4, d5, d6, d7] = line_inputs;
-
-    let mut lo0 = [
-        feedback_low_io[0],
-        feedback_low_io[1],
-        feedback_low_io[2],
-        feedback_low_io[3],
-    ];
-    let mut hi0 = [
-        feedback_high_io[0],
-        feedback_high_io[1],
-        feedback_high_io[2],
-        feedback_high_io[3],
-    ];
-    reverb_fdn_shape_4lanes(
+    reverb_fdn_shape_8lanes(
         n,
-        [s0, s1, s2, s3],
-        &exc,
+        line_buf,
+        lanes0,
+        lanes1,
+        late0,
+        late1,
         lo_alpha,
         one_minus_lo_alpha,
         hi_alpha,
         one_minus_hi_alpha,
-        [fb_mid[0], fb_mid[1], fb_mid[2], fb_mid[3]],
-        [
-            fb_low_minus_mid[0],
-            fb_low_minus_mid[1],
-            fb_low_minus_mid[2],
-            fb_low_minus_mid[3],
-        ],
-        [
-            fb_high_ratio[0],
-            fb_high_ratio[1],
-            fb_high_ratio[2],
-            fb_high_ratio[3],
-        ],
-        [fb_norm[0], fb_norm[1], fb_norm[2], fb_norm[3]],
-        &mut lo0,
-        &mut hi0,
-        [d0, d1, d2, d3],
+        fb_mid,
+        fb_low_minus_mid,
+        fb_high_ratio,
+        fb_norm,
+        feedback_low_io,
+        feedback_high_io,
     );
-    feedback_low_io[0..4].copy_from_slice(&lo0);
-    feedback_high_io[0..4].copy_from_slice(&hi0);
-
-    let mut lo1 = [
-        feedback_low_io[4],
-        feedback_low_io[5],
-        feedback_low_io[6],
-        feedback_low_io[7],
-    ];
-    let mut hi1 = [
-        feedback_high_io[4],
-        feedback_high_io[5],
-        feedback_high_io[6],
-        feedback_high_io[7],
-    ];
-    reverb_fdn_shape_4lanes(
-        n,
-        [s4, s5, s6, s7],
-        &exc,
-        lo_alpha,
-        one_minus_lo_alpha,
-        hi_alpha,
-        one_minus_hi_alpha,
-        [fb_mid[4], fb_mid[5], fb_mid[6], fb_mid[7]],
-        [
-            fb_low_minus_mid[4],
-            fb_low_minus_mid[5],
-            fb_low_minus_mid[6],
-            fb_low_minus_mid[7],
-        ],
-        [
-            fb_high_ratio[4],
-            fb_high_ratio[5],
-            fb_high_ratio[6],
-            fb_high_ratio[7],
-        ],
-        [fb_norm[4], fb_norm[5], fb_norm[6], fb_norm[7]],
-        &mut lo1,
-        &mut hi1,
-        [d4, d5, d6, d7],
-    );
-    feedback_low_io[4..8].copy_from_slice(&lo1);
-    feedback_high_io[4..8].copy_from_slice(&hi1);
 }
 
 #[cold]
@@ -1023,12 +1075,14 @@ fn reverb_stage2_fdn_tank<const HAS_CHORUS: bool>(
     fb_norm: &[f32; 8],
     feedback_low: &mut [f32; 8],
     feedback_high: &mut [f32; 8],
+    line_scratch: &mut [[f32; CHUNK]; 8],
+    fdn_lanes0: &mut [[f32; 4]; CHUNK],
+    fdn_lanes1: &mut [[f32; 4]; CHUNK],
     diff0_out: &mut [f32; CHUNK],
     diff1_out: &mut [f32; CHUNK],
 ) {
     let n = n.min(CHUNK);
     if can_batch_lines {
-        let mut line_delayed = [[0.0_f32; CHUNK]; 8];
         if HAS_CHORUS {
             for i in 0..8 {
                 read_modulated_line_span(
@@ -1043,21 +1097,22 @@ fn reverb_stage2_fdn_tank<const HAS_CHORUS: bool>(
                     CHORUS_TAP_SIN[i],
                     chorus_depth,
                     line_base[i],
-                    &mut line_delayed[i],
+                    &mut line_scratch[i],
                     n,
                 );
             }
         } else {
             for i in 0..8 {
                 let (w, f) = static_line[i];
-                read_fixed_span(line_bufs[i], line_cur[i], w, f, &mut line_delayed[i], n);
+                read_fixed_span(line_bufs[i], line_cur[i], w, f, &mut line_scratch[i], n);
             }
         }
 
-        let mut line_inputs = [[0.0_f32; CHUNK]; 8];
         reverb_fdn_core_chunk(
             n,
-            &mut line_delayed,
+            line_scratch,
+            fdn_lanes0,
+            fdn_lanes1,
             late0,
             late1,
             rotations,
@@ -1071,13 +1126,12 @@ fn reverb_stage2_fdn_tank<const HAS_CHORUS: bool>(
             fb_norm,
             feedback_low,
             feedback_high,
-            &mut line_inputs,
             diff0_out,
             diff1_out,
         );
 
         for i in 0..8 {
-            push_span_cleaned(line_bufs[i], &mut line_cur[i], &line_inputs[i], n);
+            push_span_cleaned(line_bufs[i], &mut line_cur[i], &line_scratch[i], n);
         }
     } else {
         reverb_stage2_fallback::<HAS_CHORUS>(
@@ -1129,7 +1183,8 @@ fn run_allpass_stage_fallback(
     }
 }
 
-#[inline(always)]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
 fn run_allpass_stage(
     buf: &mut [f32],
     cur: &mut usize,
@@ -1137,21 +1192,20 @@ fn run_allpass_stage(
     frac: f32,
     allpass_a: f32,
     signal: &mut [f32; CHUNK],
+    scratch: &mut [f32; CHUNK],
     n: usize,
 ) {
     let n = n.min(CHUNK);
     let len = buf.len();
     if whole >= n && whole + n < len {
-        let mut old = [0.0_f32; CHUNK];
-        read_fixed_span(buf, *cur, whole, frac, &mut old, n);
-        let mut push_vals = [0.0_f32; CHUNK];
+        read_fixed_span(buf, *cur, whole, frac, scratch, n);
         for k in 0..n {
             let d = signal[k];
-            let out = old[k] - allpass_a * d;
-            push_vals[k] = d + allpass_a * out;
+            let out = scratch[k] - allpass_a * d;
+            scratch[k] = d + allpass_a * out;
             signal[k] = out;
         }
-        push_span_cleaned(buf, cur, &push_vals, n);
+        push_span_cleaned(buf, cur, scratch, n);
     } else {
         run_allpass_stage_fallback(buf, cur, whole, frac, allpass_a, signal, n);
     }
@@ -1167,6 +1221,7 @@ fn reverb_stage3_allpass_and_mix(
     early1: &[f32; CHUNK],
     diff0: &mut [f32; CHUNK],
     diff1: &mut [f32; CHUNK],
+    ap_scratch: &mut [f32; CHUNK],
     ap_buf00: &mut [f32],
     ap_cur00: &mut usize,
     ap_buf01: &mut [f32],
@@ -1194,6 +1249,7 @@ fn reverb_stage3_allpass_and_mix(
         allpass_frac[0],
         allpass_a,
         diff0,
+        ap_scratch,
         n,
     );
     run_allpass_stage(
@@ -1203,6 +1259,7 @@ fn reverb_stage3_allpass_and_mix(
         allpass_frac[1],
         allpass_a,
         diff0,
+        ap_scratch,
         n,
     );
     run_allpass_stage(
@@ -1212,6 +1269,7 @@ fn reverb_stage3_allpass_and_mix(
         allpass_frac[0],
         allpass_a,
         diff1,
+        ap_scratch,
         n,
     );
     run_allpass_stage(
@@ -1221,6 +1279,7 @@ fn reverb_stage3_allpass_and_mix(
         allpass_frac[1],
         allpass_a,
         diff1,
+        ap_scratch,
         n,
     );
 
@@ -1242,6 +1301,101 @@ fn reverb_stage3_allpass_and_mix(
     }
     *previous_io = previous;
     *next_io = next;
+}
+
+/// Reusable per-block chunk scratch hoisted once at the top of
+/// `ReverbRuntime::process_settled_mature_block`, eliminating per-chunk stack
+/// zeroing across FDN line reads/writes, 8-lane shaping, and allpass stages.
+struct ReverbSettledScratch {
+    spin_sin: [f32; CHUNK],
+    spin_cos: [f32; CHUNK],
+    neg_spin_sin: [f32; CHUNK],
+    chorus_sin: [f32; CHUNK],
+    chorus_cos: [f32; CHUNK],
+    clamped_in0: [f32; CHUNK],
+    clamped_in1: [f32; CHUNK],
+    filtered0: [f32; CHUNK],
+    filtered1: [f32; CHUNK],
+    early0: [f32; CHUNK],
+    early1: [f32; CHUNK],
+    late0: [f32; CHUNK],
+    late1: [f32; CHUNK],
+    diff0: [f32; CHUNK],
+    diff1: [f32; CHUNK],
+    line_buf: [[f32; CHUNK]; 8],
+    fdn_lanes0: [[f32; 4]; CHUNK],
+    fdn_lanes1: [[f32; 4]; CHUNK],
+    ap_scratch: [f32; CHUNK],
+}
+
+impl ReverbSettledScratch {
+    #[inline]
+    fn zeroed() -> Self {
+        Self {
+            spin_sin: [0.0; CHUNK],
+            spin_cos: [0.0; CHUNK],
+            neg_spin_sin: [0.0; CHUNK],
+            chorus_sin: [0.0; CHUNK],
+            chorus_cos: [0.0; CHUNK],
+            clamped_in0: [0.0; CHUNK],
+            clamped_in1: [0.0; CHUNK],
+            filtered0: [0.0; CHUNK],
+            filtered1: [0.0; CHUNK],
+            early0: [0.0; CHUNK],
+            early1: [0.0; CHUNK],
+            late0: [0.0; CHUNK],
+            late1: [0.0; CHUNK],
+            diff0: [0.0; CHUNK],
+            diff1: [0.0; CHUNK],
+            line_buf: [[0.0; CHUNK]; 8],
+            fdn_lanes0: [[0.0; 4]; CHUNK],
+            fdn_lanes1: [[0.0; 4]; CHUNK],
+            ap_scratch: [0.0; CHUNK],
+        }
+    }
+}
+
+#[inline(never)]
+fn fill_lfo_trig_chunk(
+    n: usize,
+    phase_io: &mut f32,
+    step: f32,
+    sin_out: &mut [f32; CHUNK],
+    cos_out: &mut [f32; CHUNK],
+    neg_sin_out: Option<&mut [f32; CHUNK]>,
+) -> ((f32, f32), (f32, f32)) {
+    let n = n.min(CHUNK);
+    let mut phase = *phase_io;
+    let mut sin_bounds = (f32::INFINITY, f32::NEG_INFINITY);
+    let mut cos_bounds = (f32::INFINITY, f32::NEG_INFINITY);
+    for k in 0..n {
+        let (si, co) = (std::f32::consts::TAU * phase).sin_cos();
+        sin_out[k] = si;
+        cos_out[k] = co;
+        sin_bounds.0 = sin_bounds.0.min(si);
+        sin_bounds.1 = sin_bounds.1.max(si);
+        cos_bounds.0 = cos_bounds.0.min(co);
+        cos_bounds.1 = cos_bounds.1.max(co);
+        let next = phase + step;
+        phase = if next >= 1.0 { next - 1.0 } else { next };
+    }
+    if let Some(neg) = neg_sin_out {
+        for k in 0..n {
+            neg[k] = -sin_out[k];
+        }
+    }
+    *phase_io = phase;
+    (sin_bounds, cos_bounds)
+}
+
+#[inline(always)]
+fn advance_lfo_phase_only(n: usize, phase_io: &mut f32, step: f32) {
+    let mut phase = *phase_io;
+    for _ in 0..n {
+        let next = phase + step;
+        phase = if next >= 1.0 { next - 1.0 } else { next };
+    }
+    *phase_io = phase;
 }
 
 impl ReverbRuntime {
@@ -1380,21 +1534,7 @@ impl ReverbRuntime {
             d.floor() as usize
         });
 
-        let mut spin_sin = [0.0_f32; CHUNK];
-        let mut spin_cos = [0.0_f32; CHUNK];
-        let mut neg_spin_sin = [0.0_f32; CHUNK];
-        let mut chorus_sin = [0.0_f32; CHUNK];
-        let mut chorus_cos = [0.0_f32; CHUNK];
-        let mut clamped_in0 = [0.0_f32; CHUNK];
-        let mut clamped_in1 = [0.0_f32; CHUNK];
-        let mut filtered0 = [0.0_f32; CHUNK];
-        let mut filtered1 = [0.0_f32; CHUNK];
-        let mut early0 = [0.0_f32; CHUNK];
-        let mut early1 = [0.0_f32; CHUNK];
-        let mut late0 = [0.0_f32; CHUNK];
-        let mut late1 = [0.0_f32; CHUNK];
-        let mut diff0 = [0.0_f32; CHUNK];
-        let mut diff1 = [0.0_f32; CHUNK];
+        let mut scratch = ReverbSettledScratch::zeroed();
 
         let mut low_s0 = [input_low[0][0], input_low[1][0]];
         let mut low_s1 = [input_low[0][1], input_low[1][1]];
@@ -1403,63 +1543,38 @@ impl ReverbRuntime {
 
         for chunk in frames.chunks_mut(CHUNK) {
             let n = chunk.len();
-            let mut spin_sin_bounds = (f32::INFINITY, f32::NEG_INFINITY);
-            let mut spin_cos_bounds = (f32::INFINITY, f32::NEG_INFINITY);
-            if has_spin {
-                for k in 0..n {
-                    let (si, co) = (std::f32::consts::TAU * spin_phase).sin_cos();
-                    spin_sin[k] = si;
-                    spin_cos[k] = co;
-                    neg_spin_sin[k] = -si;
-                    spin_sin_bounds.0 = spin_sin_bounds.0.min(si);
-                    spin_sin_bounds.1 = spin_sin_bounds.1.max(si);
-                    spin_cos_bounds.0 = spin_cos_bounds.0.min(co);
-                    spin_cos_bounds.1 = spin_cos_bounds.1.max(co);
-                    let next_spin = spin_phase + spin_step;
-                    spin_phase = if next_spin >= 1.0 {
-                        next_spin - 1.0
-                    } else {
-                        next_spin
-                    };
-                }
+            let (spin_sin_bounds, spin_cos_bounds) = if has_spin {
+                fill_lfo_trig_chunk(
+                    n,
+                    &mut spin_phase,
+                    spin_step,
+                    &mut scratch.spin_sin,
+                    &mut scratch.spin_cos,
+                    Some(&mut scratch.neg_spin_sin),
+                )
             } else {
-                for _ in 0..n {
-                    let next_spin = spin_phase + spin_step;
-                    spin_phase = if next_spin >= 1.0 {
-                        next_spin - 1.0
-                    } else {
-                        next_spin
-                    };
-                }
-            }
-            let mut chorus_sin_bounds = (f32::INFINITY, f32::NEG_INFINITY);
-            let mut chorus_cos_bounds = (f32::INFINITY, f32::NEG_INFINITY);
-            if has_chorus {
-                for k in 0..n {
-                    let (si, co) = (std::f32::consts::TAU * chorus_phase).sin_cos();
-                    chorus_sin[k] = si;
-                    chorus_cos[k] = co;
-                    chorus_sin_bounds.0 = chorus_sin_bounds.0.min(si);
-                    chorus_sin_bounds.1 = chorus_sin_bounds.1.max(si);
-                    chorus_cos_bounds.0 = chorus_cos_bounds.0.min(co);
-                    chorus_cos_bounds.1 = chorus_cos_bounds.1.max(co);
-                    let next_chorus = chorus_phase + chorus_step;
-                    chorus_phase = if next_chorus >= 1.0 {
-                        next_chorus - 1.0
-                    } else {
-                        next_chorus
-                    };
-                }
+                advance_lfo_phase_only(n, &mut spin_phase, spin_step);
+                (
+                    (f32::INFINITY, f32::NEG_INFINITY),
+                    (f32::INFINITY, f32::NEG_INFINITY),
+                )
+            };
+            let (chorus_sin_bounds, chorus_cos_bounds) = if has_chorus {
+                fill_lfo_trig_chunk(
+                    n,
+                    &mut chorus_phase,
+                    chorus_step,
+                    &mut scratch.chorus_sin,
+                    &mut scratch.chorus_cos,
+                    None,
+                )
             } else {
-                for _ in 0..n {
-                    let next_chorus = chorus_phase + chorus_step;
-                    chorus_phase = if next_chorus >= 1.0 {
-                        next_chorus - 1.0
-                    } else {
-                        next_chorus
-                    };
-                }
-            }
+                advance_lfo_phase_only(n, &mut chorus_phase, chorus_step);
+                (
+                    (f32::INFINITY, f32::NEG_INFINITY),
+                    (f32::INFINITY, f32::NEG_INFINITY),
+                )
+            };
 
             reverb_stage1_input_filters_stereo(
                 chunk,
@@ -1473,24 +1588,24 @@ impl ReverbRuntime {
                 &mut low_s1,
                 &mut high_s0,
                 &mut high_s1,
-                &mut clamped_in0,
-                &mut clamped_in1,
-                &mut filtered0,
-                &mut filtered1,
+                &mut scratch.clamped_in0,
+                &mut scratch.clamped_in1,
+                &mut scratch.filtered0,
+                &mut scratch.filtered1,
             );
 
             let neg_spin_sin_bounds = (-spin_sin_bounds.1, -spin_sin_bounds.0);
             if has_spin {
                 reverb_stage1_early_and_late::<true>(
-                    &filtered0,
+                    &scratch.filtered0,
                     n,
                     in_buf0,
                     &mut in_cur0,
                     in_max0,
                     late_delay_whole,
                     late_delay_frac,
-                    &spin_sin,
-                    &spin_cos,
+                    &scratch.spin_sin,
+                    &scratch.spin_cos,
                     spin_sin_bounds,
                     spin_cos_bounds,
                     spin_scale,
@@ -1499,19 +1614,19 @@ impl ReverbRuntime {
                     &early_weight_signed,
                     &static_early0,
                     max_in_delay0,
-                    &mut early0,
-                    &mut late0,
+                    &mut scratch.early0,
+                    &mut scratch.late0,
                 );
                 reverb_stage1_early_and_late::<true>(
-                    &filtered1,
+                    &scratch.filtered1,
                     n,
                     in_buf1,
                     &mut in_cur1,
                     in_max1,
                     late_delay_whole,
                     late_delay_frac,
-                    &spin_cos,
-                    &neg_spin_sin,
+                    &scratch.spin_cos,
+                    &scratch.neg_spin_sin,
                     spin_cos_bounds,
                     neg_spin_sin_bounds,
                     spin_scale,
@@ -1520,20 +1635,20 @@ impl ReverbRuntime {
                     &early_weight_signed,
                     &static_early1,
                     max_in_delay1,
-                    &mut early1,
-                    &mut late1,
+                    &mut scratch.early1,
+                    &mut scratch.late1,
                 );
             } else {
                 reverb_stage1_early_and_late::<false>(
-                    &filtered0,
+                    &scratch.filtered0,
                     n,
                     in_buf0,
                     &mut in_cur0,
                     in_max0,
                     late_delay_whole,
                     late_delay_frac,
-                    &spin_sin,
-                    &spin_cos,
+                    &scratch.spin_sin,
+                    &scratch.spin_cos,
                     spin_sin_bounds,
                     spin_cos_bounds,
                     spin_scale,
@@ -1542,19 +1657,19 @@ impl ReverbRuntime {
                     &early_weight_signed,
                     &static_early0,
                     max_in_delay0,
-                    &mut early0,
-                    &mut late0,
+                    &mut scratch.early0,
+                    &mut scratch.late0,
                 );
                 reverb_stage1_early_and_late::<false>(
-                    &filtered1,
+                    &scratch.filtered1,
                     n,
                     in_buf1,
                     &mut in_cur1,
                     in_max1,
                     late_delay_whole,
                     late_delay_frac,
-                    &spin_cos,
-                    &neg_spin_sin,
+                    &scratch.spin_cos,
+                    &scratch.neg_spin_sin,
                     spin_cos_bounds,
                     neg_spin_sin_bounds,
                     spin_scale,
@@ -1563,8 +1678,8 @@ impl ReverbRuntime {
                     &early_weight_signed,
                     &static_early1,
                     max_in_delay1,
-                    &mut early1,
-                    &mut late1,
+                    &mut scratch.early1,
+                    &mut scratch.late1,
                 );
             }
 
@@ -1573,10 +1688,10 @@ impl ReverbRuntime {
             if has_chorus {
                 reverb_stage2_fdn_tank::<true>(
                     n,
-                    &late0,
-                    &late1,
-                    &chorus_sin,
-                    &chorus_cos,
+                    &scratch.late0,
+                    &scratch.late1,
+                    &scratch.chorus_sin,
+                    &scratch.chorus_cos,
                     chorus_sin_bounds,
                     chorus_cos_bounds,
                     chorus_depth,
@@ -1597,16 +1712,19 @@ impl ReverbRuntime {
                     &fb_norm,
                     &mut feedback_low,
                     &mut feedback_high,
-                    &mut diff0,
-                    &mut diff1,
+                    &mut scratch.line_buf,
+                    &mut scratch.fdn_lanes0,
+                    &mut scratch.fdn_lanes1,
+                    &mut scratch.diff0,
+                    &mut scratch.diff1,
                 );
             } else {
                 reverb_stage2_fdn_tank::<false>(
                     n,
-                    &late0,
-                    &late1,
-                    &chorus_sin,
-                    &chorus_cos,
+                    &scratch.late0,
+                    &scratch.late1,
+                    &scratch.chorus_sin,
+                    &scratch.chorus_cos,
                     chorus_sin_bounds,
                     chorus_cos_bounds,
                     chorus_depth,
@@ -1627,19 +1745,23 @@ impl ReverbRuntime {
                     &fb_norm,
                     &mut feedback_low,
                     &mut feedback_high,
-                    &mut diff0,
-                    &mut diff1,
+                    &mut scratch.line_buf,
+                    &mut scratch.fdn_lanes0,
+                    &mut scratch.fdn_lanes1,
+                    &mut scratch.diff0,
+                    &mut scratch.diff1,
                 );
             }
 
             reverb_stage3_allpass_and_mix(
                 chunk,
-                &clamped_in0,
-                &clamped_in1,
-                &early0,
-                &early1,
-                &mut diff0,
-                &mut diff1,
+                &scratch.clamped_in0,
+                &scratch.clamped_in1,
+                &scratch.early0,
+                &scratch.early1,
+                &mut scratch.diff0,
+                &mut scratch.diff1,
+                &mut scratch.ap_scratch,
                 ap_buf00,
                 &mut ap_cur00,
                 ap_buf01,
