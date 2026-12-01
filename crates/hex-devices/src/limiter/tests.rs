@@ -1513,3 +1513,126 @@ fn chunked_block_path_matches_single_frame_oracle_bit_for_bit() {
         }
     }
 }
+
+#[test]
+fn standard_lr_fused_block_matches_oracle_across_full_and_partial_windows() {
+    let mut input = Vec::with_capacity(1_024);
+    // 1. 256-frame below-ceiling audio (exercises full-window unity path).
+    for i in 0..256usize {
+        let t = i as f32 * 0.11;
+        input.push([0.2 * t.sin(), -0.18 * (t * 1.3).cos()]);
+    }
+    // 2. 256-frame heavy asymmetric limiting + extreme Sterbenz-edge ratios.
+    for i in 0..256usize {
+        let l = if i % 17 == 0 {
+            2.8
+        } else if i % 3 == 0 {
+            1.4
+        } else {
+            1.0e-7
+        };
+        let r = if i % 11 == 0 {
+            -2.2
+        } else {
+            0.85 * (i as f32 * 0.19).sin()
+        };
+        input.push([l, r]);
+    }
+    // 3. Non-finite contamination + silence + recovery.
+    for i in 0..256usize {
+        let frame = match i {
+            5 => [f32::NAN, 1.5],
+            19 => [-1.8, f32::INFINITY],
+            40 => [f32::NEG_INFINITY, f32::NAN],
+            64..=180 => [0.0, 0.0],
+            _ => [
+                0.12 * (i as f32 * 0.07).sin(),
+                -0.1 * (i as f32 * 0.09).cos(),
+            ],
+        };
+        input.push(frame);
+    }
+    // 4. Final 256-frame mixed partial/full burst.
+    for i in 0..256usize {
+        let s = if i % 7 == 0 { 1.75 } else { -0.3 };
+        input.push([s, -0.6 * s]);
+    }
+
+    for (link, auto_rel, bypassed) in [
+        (1.0_f32, false, false),
+        (1.0, true, false),
+        (0.0, false, false),
+        (0.5, true, false),
+        (1.0, false, true),
+        (0.0, true, true),
+    ] {
+        let st = state(&[
+            (MODE, ParameterValue::Choice(0)),
+            (ROUTING, ParameterValue::Choice(0)),
+            (LOOKAHEAD, ParameterValue::Choice(0)),
+            (CEILING, ParameterValue::Float(-0.3)),
+            (AUTO_RELEASE, ParameterValue::Bool(auto_rel)),
+            (RELEASE, ParameterValue::Float(60.0)),
+            (LINK, ParameterValue::Float(link)),
+        ]);
+        let prepared = LimiterDefinition::prepare_owned(&st, 48_000, &[]).unwrap();
+        let mut fast = prepared.create_concrete_runtime().unwrap();
+        let mut oracle = prepared.create_concrete_runtime().unwrap();
+
+        // Mix full-window (>= 73) and partial-window (< 73) block lengths plus
+        // rollbacks to cover both `full_overwrite` and cyclic fallback paths.
+        let splits = [256usize, 37, 256, 13, 73, 256, 17, 116];
+        let mut offset = 0usize;
+        for (step, &split) in splits.iter().enumerate() {
+            let len = split.min(input.len() - offset);
+            if len == 0 {
+                break;
+            }
+            if step % 2 == 1 {
+                let mut bogus = vec![[6.0_f32, -6.0]; len];
+                fast.begin_block();
+                fast.process_block(&mut bogus, &EMPTY_DEVICE_RESOURCES);
+                fast.rollback_block();
+            }
+            let mut fast_blk = input[offset..offset + len].to_vec();
+            let mut oracle_blk = fast_blk.clone();
+
+            fast.begin_block();
+            if bypassed {
+                fast.process_bypassed_block_with_clock(
+                    &mut fast_blk,
+                    None,
+                    &EMPTY_DEVICE_RESOURCES,
+                );
+            } else {
+                fast.process_block(&mut fast_blk, &EMPTY_DEVICE_RESOURCES);
+            }
+            fast.commit_block();
+
+            oracle.begin_block();
+            oracle.process_scalar_oracle(&mut oracle_blk, bypassed);
+            oracle.commit_block();
+
+            for (i, (a, b)) in fast_blk.iter().zip(&oracle_blk).enumerate() {
+                assert_eq!(
+                    a.map(f32::to_bits),
+                    b.map(f32::to_bits),
+                    "link={link} auto_rel={auto_rel} bypassed={bypassed} step={step} len={len} frame={i}: {a:?} != {b:?}"
+                );
+            }
+            let fast_meter = fast.take_dynamics_meter().unwrap();
+            let oracle_meter = oracle.take_dynamics_meter().unwrap();
+            assert_eq!(
+                fast_meter.post_input_peak.to_bits(),
+                oracle_meter.post_input_peak.to_bits(),
+                "post_input_peak mismatch link={link} auto_rel={auto_rel} bypassed={bypassed} step={step}"
+            );
+            assert_eq!(
+                fast_meter.reduction_db.map(f32::to_bits),
+                oracle_meter.reduction_db.map(f32::to_bits),
+                "reduction_db mismatch link={link} auto_rel={auto_rel} bypassed={bypassed} step={step}"
+            );
+            offset += len;
+        }
+    }
+}
