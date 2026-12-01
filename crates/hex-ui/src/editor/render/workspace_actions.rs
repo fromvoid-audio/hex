@@ -1,0 +1,426 @@
+//! Root action handlers for browser, naming, settings, transport, MIDI mode, and project lifecycle.
+
+use super::super::{
+    CancelDragOrStop, EditorView, ImportAudio, NewProject, NewStreamingProject,
+    OpenAutomationRecovery, OpenProject, OpenRecentProject, OpenRelinkedProject,
+    OpenStreamingProject, RecoverKeptSession, RecoverPreviousSave, RecoverSavedProject,
+    RecoverUntitledProject, Redo, SaveAsProject, SaveProject, SelectAllMidiNotes, Stop,
+    ToggleMidiDrawMode, TogglePlay, Undo,
+};
+use crate::diagnostics::ActionTraceContext as _;
+use gpui::{Context, prelude::*};
+use hex_session::service::Request as SessionRequest;
+
+impl EditorView {
+    pub(super) fn attach_workspace_actions(root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
+        root.capture_action(
+            cx.trace(|view, _: &super::super::SearchBrowser, window, cx| {
+                view.search_browser(window, cx);
+            }),
+        )
+        .capture_action(
+            cx.trace(|view, _: &super::super::CreateFadesOrSearch, window, cx| {
+                if !view.create_selection_fades(window, cx) {
+                    view.search_browser(window, cx);
+                }
+                cx.notify();
+            }),
+        )
+        .on_action(
+            cx.trace(|view, _: &super::super::SelectPreviousReturn, window, cx| {
+                view.select_adjacent_console_return(false, window, cx);
+            }),
+        )
+        .on_action(
+            cx.trace(|view, _: &super::super::SelectNextReturn, window, cx| {
+                view.select_adjacent_console_return(true, window, cx);
+            }),
+        )
+        .on_action(cx.trace(|view, _: &super::super::RenameTrack, window, cx| {
+            view.begin_track_name(window, cx);
+        }))
+        .on_action(
+            cx.trace(|view, _: &super::super::CommitTrackName, window, cx| {
+                view.finish_track_name(true, window, cx);
+            }),
+        )
+        .on_action(
+            cx.trace(|view, _: &super::super::CancelTrackName, window, cx| {
+                view.finish_track_name(false, window, cx);
+            }),
+        )
+        .on_action(cx.trace(|view, _: &super::super::RenameClip, window, cx| {
+            if !view.rename_selected_locator(window, cx)
+                && !view.section_name_begin(window, cx)
+                && !view.track_header_focused(window)
+            {
+                view.begin_clip_name(window, cx);
+            }
+        }))
+        .on_action(
+            cx.trace(|view, _: &super::super::CommitClipName, window, cx| {
+                if !view.finish_locator_name(true, window, cx)
+                    && !view.section_name_finish(true, window, cx)
+                {
+                    view.finish_clip_name(true, window, cx);
+                }
+            }),
+        )
+        .on_action(
+            cx.trace(|view, _: &super::super::CancelClipName, window, cx| {
+                if !view.finish_locator_name(false, window, cx)
+                    && !view.section_name_finish(false, window, cx)
+                {
+                    view.finish_clip_name(false, window, cx);
+                }
+            }),
+        )
+        .on_action(
+            cx.trace(|view, _: &super::super::ToggleTrackPerformance, _, cx| {
+                view.toggle_track_performance();
+                cx.notify();
+            }),
+        )
+        .on_action(
+            cx.trace(|view, _: &super::super::ToggleTrackLatency, _, cx| {
+                view.show_track_latency = !view.show_track_latency;
+                cx.notify();
+            }),
+        )
+        .on_action(
+            cx.trace(|view, _: &super::super::ToggleBrowser, window, cx| {
+                view.toggle_browser(window, cx);
+            }),
+        )
+        .on_action(cx.trace(
+            |view, _: &super::super::changelog::OpenChangelog, window, cx| {
+                view.open_changelog(window, cx);
+            },
+        ))
+        .on_action(cx.trace(
+            |view, _: &super::super::changelog::CloseChangelog, window, cx| {
+                view.close_changelog(window, cx);
+            },
+        ))
+        .on_action(cx.trace(
+            |view, _: &super::super::issue_report::OpenIssueReport, window, cx| {
+                view.open_issue_report(window, cx);
+            },
+        ))
+        .on_action(cx.trace(
+            |view, _: &super::super::issue_report::CloseIssueReport, window, cx| {
+                view.close_issue_report(window, cx);
+            },
+        ))
+        .on_action(cx.trace(
+            |view, _: &super::super::issue_report::SubmitIssueReport, _, cx| {
+                view.submit_issue_report(cx);
+            },
+        ))
+        .on_action(cx.trace(|view, _: &super::super::OpenTuning, window, cx| {
+            view.open_tuning(window, cx);
+        }))
+        .on_action(cx.trace(|view, _: &super::super::CloseTuning, window, cx| {
+            view.close_tuning(window, cx);
+        }))
+        .on_action(
+            cx.trace(|view, _: &super::super::CommitTuningName, window, cx| {
+                view.commit_tuning_name(window, cx);
+            }),
+        )
+        .on_action(
+            cx.trace(|view, _: &super::super::CancelTuningName, window, cx| {
+                view.cancel_tuning_name(window, cx);
+            }),
+        )
+        .on_action(
+            cx.trace(|view, _: &super::super::OpenSettings, window, cx| {
+                view.open_theme_settings(window, cx);
+            }),
+        )
+        .on_action(
+            cx.trace(|view, _: &super::super::BrowserPrevious, window, cx| {
+                view.browser_previous(window, cx);
+            }),
+        )
+        .on_action(cx.trace(|view, _: &super::super::BrowserNext, window, cx| {
+            view.browser_next(window, cx);
+        }))
+        .on_action(
+            cx.trace(|view, _: &super::super::BrowserRandomSample, window, cx| {
+                view.browser_random_sample(window, cx);
+            }),
+        )
+        .on_action(cx.trace(
+            |view, _: &super::super::BrowserPreviewSelected, window, cx| {
+                view.browser_preview_selected(window, cx);
+            },
+        ))
+        .on_action(cx.trace(
+            |view, _: &super::super::BrowserCollapseFolder, window, cx| {
+                view.browser_collapse_folder(window, cx);
+            },
+        ))
+        .on_action(
+            cx.trace(|view, _: &super::super::BrowserActivate, window, cx| {
+                view.browser_activate(window, cx);
+            }),
+        )
+        .on_action(
+            cx.trace(|view, _: &super::super::BrowserEscape, window, cx| {
+                if view.cancel_trim_gesture(cx)
+                    | view.cancel_track_resize(cx)
+                    | view.cancel_track_reorder()
+                    | view.cancel_locked_play_start_drag()
+                {
+                    cx.stop_active_drag(window);
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                if view.cancel_active_browser_audio_drag() {
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                if view.interaction.active_fade_drag.take().is_some() {
+                    cx.stop_propagation();
+                    cx.notify();
+                } else if view.device_panel.active_native_drag.is_some() {
+                    cx.stop_active_drag(window);
+                    view.cancel_active_native_device_drag();
+                    cx.set_active_drag_cursor_style(gpui::CursorStyle::Arrow, window);
+                    cx.stop_propagation();
+                    cx.notify();
+                } else {
+                    view.browser_escape(window, cx);
+                }
+            }),
+        )
+        .on_action(cx.trace(
+            |view, action: &super::super::ThemeSettingsEscape, window, cx| {
+                super::super::theme_settings::handle_escape_action(view, action, window, cx);
+            },
+        ))
+        .capture_action(
+            cx.trace(|view, _: &hex_widgets::NumericEscape, window, cx| {
+                if view.settings.theme.open {
+                    view.cancel_theme_settings(window, cx);
+                    cx.stop_propagation();
+                } else if view.cancel_gain_draft(cx) {
+                    view.focus.focus(window);
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }),
+        )
+        .on_action(cx.trace(|view, _: &TogglePlay, window, cx| {
+            view.toggle_play_with_clip_cursor(view.focused_clip_editor_play_start(window));
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, stop: &Stop, window, cx| {
+            cx.stop_active_drag(window);
+            view.interaction.pointer_down = None;
+            view.retire_active_clip_drag();
+            view.cancel_active_browser_audio_drag();
+            view.cancel_active_native_device_drag();
+            view.cancel_arrangement_pan();
+            view.cancel_track_reorder();
+            view.device_panel.navigation.cancel();
+            view.cancel_modulation_target_drag();
+            if stop.return_to_beginning {
+                view.stop_at_beginning();
+            } else {
+                view.stop();
+            }
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &CancelDragOrStop, window, cx| {
+            if view.cancel_focal_delete() {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if view.cancel_modulation_target_drag() {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if view.device_panel.pending_plugin_effect.is_some() {
+                view.cancel_plugin_effect();
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if view.cancel_eq_creation() {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if view.cancel_bounce() {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            view.cancel_duplicate_chain();
+            if super::super::device_panel::cancel_sampler_boundary(view)
+                | view.cancel_audio_loop_gesture()
+                | view.cancel_loop_rail_gesture()
+                | view.cancel_locked_play_start_drag()
+                | view.locators.cancel_drag()
+                | view.project_spectrum_splitter_event(
+                    hex_widgets::SplitterEvent::Cancel(hex_widgets::SplitterCancel::Escape),
+                    window,
+                    cx,
+                )
+                | view.clip_detail_splitter_event(
+                    hex_widgets::SplitterEvent::Cancel(hex_widgets::SplitterCancel::Escape),
+                    window,
+                    cx,
+                )
+                | view.cancel_trim_gesture(cx)
+                | view.cancel_track_resize(cx)
+                | view.cancel_track_reorder()
+                | view.track_io.menu.take().is_some()
+            {
+                cx.stop_active_drag(window);
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if view.cancel_active_browser_audio_drag() {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if view.interaction.active_fade_drag.take().is_some() {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+            if view.cancel_audio_batch(cx) {
+                cx.stop_propagation();
+                return;
+            }
+            view.cancel_scrub();
+            let gain_canceled = view.cancel_gain_draft(cx);
+            if view.midi_editor.focus.is_focused(window) {
+                view.cancel_midi_audition();
+            }
+            let midi_canceled = view.cancel_midi_note_gesture();
+            let time_selection_canceled = view.cancel_time_selection_gesture()
+                | view.cancel_clip_paint()
+                | view.cancel_section_pointer();
+            let selection_cleared = if !midi_canceled && view.midi_editor.focus.is_focused(window) {
+                view.midi_editor.selection.clear() | view.clear_midi_time_selection()
+            } else {
+                false
+            };
+            let drag_stopped = cx.stop_active_drag(window);
+            let device_drag_stopped = view.cancel_active_native_device_drag();
+            let pan_canceled =
+                view.cancel_arrangement_pan() | view.device_panel.navigation.cancel();
+            if drag_stopped {
+                view.retire_active_clip_drag();
+            }
+            if !gain_canceled
+                && !midi_canceled
+                && !selection_cleared
+                && !time_selection_canceled
+                && !drag_stopped
+                && !device_drag_stopped
+                && !pan_canceled
+            {
+                view.stop_from_escape();
+            }
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &SelectAllMidiNotes, _, cx| {
+            view.select_all_midi_notes();
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &ToggleMidiDrawMode, _, cx| {
+            view.midi_editor.draw_mode = !view.midi_editor.draw_mode;
+            view.cancel_midi_note_gesture();
+            view.midi_editor.group_gesture = None;
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &ImportAudio, _, cx| view.import_dialog(cx)))
+        .on_action(cx.trace(|view, _: &NewProject, window, cx| {
+            view.new_project(hex_session::DocumentAudioMode::Resident, window, cx);
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &NewStreamingProject, window, cx| {
+            view.new_project(
+                hex_session::DocumentAudioMode::VerifiedStreaming,
+                window,
+                cx,
+            );
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &OpenProject, window, cx| {
+            view.open_dialog(hex_session::DocumentAudioMode::Resident, window, cx)
+        }))
+        .on_action(cx.trace(|view, _: &OpenStreamingProject, window, cx| {
+            view.open_dialog(
+                hex_session::DocumentAudioMode::VerifiedStreaming,
+                window,
+                cx,
+            )
+        }))
+        .on_action(cx.trace(|view, _: &OpenRelinkedProject, window, cx| {
+            view.project_recovery_dialog(
+                super::super::project_recovery::OpenKind::Relink,
+                window,
+                cx,
+            )
+        }))
+        .on_action(cx.trace(|view, _: &RecoverUntitledProject, window, cx| {
+            view.project_recovery_dialog(
+                super::super::project_recovery::OpenKind::Untitled,
+                window,
+                cx,
+            )
+        }))
+        .on_action(cx.trace(|view, _: &RecoverSavedProject, window, cx| {
+            view.project_recovery_dialog(
+                super::super::project_recovery::OpenKind::SavedEdits,
+                window,
+                cx,
+            )
+        }))
+        .on_action(cx.trace(|view, _: &OpenAutomationRecovery, _, cx| {
+            view.open_automation_recovery_file(cx)
+        }))
+        .on_action(cx.trace(|view, _: &RecoverKeptSession, window, cx| {
+            view.project_recovery_dialog(super::super::project_recovery::OpenKind::Kept, window, cx)
+        }))
+        .on_action(cx.trace(|view, _: &RecoverPreviousSave, window, cx| {
+            view.project_recovery_dialog(
+                super::super::project_recovery::OpenKind::PreviousSave,
+                window,
+                cx,
+            )
+        }))
+        .on_action(cx.trace(|view, action: &OpenRecentProject, _, cx| {
+            if super::super::device_panel::finalize_controls(view, cx) {
+                view.open_recent_project(action);
+            }
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &SaveProject, _, cx| {
+            view.save_project(cx);
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &SaveAsProject, _, cx| {
+            view.save_as_dialog(cx);
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &Undo, _, cx| {
+            view.history_action(SessionRequest::Undo, cx);
+        }))
+        .on_action(cx.trace(|view, _: &Redo, _, cx| {
+            view.history_action(SessionRequest::Redo, cx);
+        }))
+    }
+}
