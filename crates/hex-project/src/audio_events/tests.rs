@@ -1,0 +1,746 @@
+use super::*;
+#[test]
+fn gain_is_local_atomic_and_survives_split_trim_copy_and_inactivation() {
+    let initial = AudioEvents::identity(100);
+    let gain = crate::ClipGain::new(-6_000).unwrap();
+    assert!(
+        initial
+            .edited(AudioEventEdit::SetGain { event: 99, gain }, 100)
+            .is_err()
+    );
+    assert_eq!(initial.events[0].gain, crate::ClipGain::UNITY);
+    let gained = initial
+        .edited(AudioEventEdit::SetGain { event: 1, gain }, 100)
+        .unwrap();
+    assert_eq!(gained.events[0].gain, gain);
+    assert_eq!(
+        gained
+            .edited(AudioEventEdit::SetGain { event: 1, gain }, 100)
+            .unwrap(),
+        gained
+    );
+    let split = gained
+        .edited(AudioEventEdit::Split { at: 40 }, 100)
+        .unwrap();
+    assert!(split.events.iter().all(|event| event.gain == gain));
+    let other = crate::ClipGain::new(3_000).unwrap();
+    let changed = split
+        .edited(
+            AudioEventEdit::SetGain {
+                event: 2,
+                gain: other,
+            },
+            100,
+        )
+        .unwrap();
+    assert_eq!(changed.events[0], split.events[0]);
+    let trimmed = changed
+        .edited(
+            AudioEventEdit::Trim {
+                event: 2,
+                start: 50,
+                end: 90,
+            },
+            100,
+        )
+        .unwrap();
+    let inactive = trimmed
+        .edited(
+            AudioEventEdit::SetActive {
+                events: vec![2],
+                active: false,
+            },
+            100,
+        )
+        .unwrap();
+    assert_eq!(inactive.events[1].gain, other);
+    let copied = inactive.copy_range(20, 90);
+    let pasted = initial
+        .edited(
+            AudioEventEdit::Paste {
+                at: 0,
+                length: 70,
+                events: copied,
+            },
+            100,
+        )
+        .unwrap();
+    assert_eq!(pasted.events[0].gain, gain);
+    assert!(
+        pasted
+            .events
+            .iter()
+            .any(|event| !event.active && event.gain == other)
+    );
+}
+
+#[test]
+fn activation_is_atomic_and_survives_split_and_copy() {
+    let initial = AudioEvents::identity(100);
+    assert!(
+        initial
+            .edited(
+                AudioEventEdit::SetActive {
+                    events: vec![1, 2],
+                    active: false
+                },
+                100
+            )
+            .is_err()
+    );
+    assert!(
+        initial
+            .edited(
+                AudioEventEdit::SetActive {
+                    events: vec![1, 1],
+                    active: false
+                },
+                100
+            )
+            .is_err()
+    );
+    let inactive = initial
+        .edited(
+            AudioEventEdit::SetActive {
+                events: vec![1],
+                active: false,
+            },
+            100,
+        )
+        .unwrap();
+    let split = inactive
+        .edited(AudioEventEdit::Split { at: 40 }, 100)
+        .unwrap();
+    assert!(split.events.iter().all(|event| !event.active));
+    let copied = split.copy_range(10, 50);
+    assert_eq!(copied.len(), 2);
+    assert!(copied.iter().all(|event| !event.active));
+    let pasted = split
+        .edited(
+            AudioEventEdit::Paste {
+                at: 50,
+                length: 40,
+                events: copied,
+            },
+            100,
+        )
+        .unwrap();
+    assert!(pasted.events.iter().all(|event| !event.active));
+}
+#[test]
+fn split_move_overwrite_trim_and_range_clipboard_preserve_source_coordinates() {
+    let identity = AudioEvents::identity(100);
+    let split = identity
+        .edited(AudioEventEdit::Split { at: 30 }, 100)
+        .unwrap();
+    assert_eq!(
+        split
+            .events
+            .iter()
+            .map(|e| (e.start, e.end, e.source_start))
+            .collect::<Vec<_>>(),
+        vec![(0, 30, 0), (30, 100, 30)]
+    );
+    let moved = split
+        .edited(
+            AudioEventEdit::Move {
+                event: 1,
+                start: 50,
+            },
+            100,
+        )
+        .unwrap();
+    assert_eq!(
+        moved
+            .events
+            .iter()
+            .map(|e| (e.start, e.end, e.source_start))
+            .collect::<Vec<_>>(),
+        vec![(30, 50, 30), (50, 80, 0), (80, 100, 80)]
+    );
+    let trim = moved
+        .edited(
+            AudioEventEdit::Trim {
+                event: 1,
+                start: 55,
+                end: 75,
+            },
+            100,
+        )
+        .unwrap();
+    assert_eq!(
+        trim.events.iter().find(|e| e.id == 1).unwrap().source_start,
+        5
+    );
+    let copied = trim.copy_range(40, 85);
+    let pasted = trim
+        .edited(
+            AudioEventEdit::Paste {
+                at: 0,
+                length: 45,
+                events: copied,
+            },
+            100,
+        )
+        .unwrap();
+    assert_eq!(
+        pasted
+            .events
+            .iter()
+            .map(|e| (e.start, e.end, e.source_start))
+            .collect::<Vec<_>>(),
+        vec![
+            (0, 10, 40),
+            (15, 35, 5),
+            (40, 45, 80),
+            (45, 50, 45),
+            (55, 75, 5),
+            (80, 100, 80)
+        ]
+    );
+    let cut = pasted
+        .edited(AudioEventEdit::Delete { start: 10, end: 80 }, 100)
+        .unwrap();
+    assert_eq!(
+        cut.events
+            .iter()
+            .map(|e| (e.start, e.end))
+            .collect::<Vec<_>>(),
+        vec![(0, 10), (80, 100)]
+    );
+    assert!(
+        cut.edited(
+            AudioEventEdit::Move {
+                event: 1,
+                start: u64::MAX
+            },
+            100
+        )
+        .is_err()
+    );
+    assert_eq!(identity.events[0].end, 100);
+}
+#[test]
+fn console_source_windows_refuse_inner_edits_without_changing_project_or_history() {
+    use crate::{Command, Created, Editor};
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+    let Created::Imported { clip, .. } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "audio".into(),
+            path: "original.wav".into(),
+            sample_rate: 48000,
+            frames: 100,
+        })
+        .unwrap()
+    else {
+        panic!("import")
+    };
+    let before_copy = editor.project().clone();
+    let Created::Scene(scene) = editor
+        .execute(Command::AddScene {
+            name: "scene".into(),
+        })
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    let before_cell = editor.project().clone();
+    let Created::SessionClip(console) = editor
+        .execute(Command::CopyArrangementAudioClipToSession {
+            source: clip,
+            scene,
+        })
+        .unwrap()
+    else {
+        panic!("cell")
+    };
+    let before = editor.project().clone();
+    assert_eq!(
+        editor.execute(Command::EditAudioEvents {
+            clip: console,
+            operation: AudioEventEdit::Delete { start: 10, end: 20 }
+        }),
+        Err(Invalid(
+            "audio event editing is unavailable for console source windows"
+        ))
+    );
+    assert_eq!(*editor.project(), before);
+    assert!(editor.undo());
+    let mut expected = before_cell.snapshot();
+    // Global IDs remain monotonic across undo; musical state is restored.
+    expected.next_id = editor.project().snapshot().next_id;
+    assert_eq!(
+        editor.project().snapshot(),
+        expected,
+        "refusal adds no history edge"
+    );
+    assert!(editor.undo());
+    let mut expected = before_copy.snapshot();
+    expected.next_id = editor.project().snapshot().next_id;
+    assert_eq!(editor.project().snapshot(), expected);
+}
+#[test]
+fn grouped_warp_forks_only_the_selected_retained_audio_source() {
+    use crate::{BeatTime, ClipFade, Command, Created, Editor};
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Imported { track, asset, clip } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "warp source".into(),
+            path: "warp.wav".into(),
+            sample_rate: 48_000,
+            frames: 96_000,
+        })
+        .unwrap()
+    else {
+        panic!("audio source");
+    };
+    let mut warp = editor
+        .project()
+        .audio_warp_settings_for_enable(clip)
+        .unwrap();
+    assert!(warp.insert_marker(24_000).unwrap());
+    editor
+        .execute(Command::SetAudioClipWarp {
+            clip,
+            settings: Some(warp.clone()),
+        })
+        .unwrap();
+    let Created::Clip(other) = editor
+        .execute(Command::PlaceClip {
+            track,
+            asset,
+            start: 97_000,
+            duration: 1_000,
+            source_offset: 0,
+            source_length: 1_000,
+            looping: false,
+        })
+        .unwrap()
+    else {
+        panic!("adjacent audio");
+    };
+    let Created::Clip(group) = editor
+        .execute(Command::GroupClips(vec![clip, other]))
+        .unwrap()
+    else {
+        panic!("group");
+    };
+    let command = |operation| Command::EditAudioEvents {
+        clip: group,
+        operation,
+    };
+    editor
+        .execute(command(AudioEventEdit::Split { at: 48_000 }))
+        .unwrap();
+    editor
+        .execute(command(AudioEventEdit::SetFade {
+            event: 1,
+            fade: Some(AudioEventFade::new(0, ClipFade::new(48_000, 0, 64, 32).unwrap()).unwrap()),
+        }))
+        .unwrap();
+    let before = editor.project().clone();
+    let events = before.clip(group).unwrap().audio_events();
+    let [selected, sibling, _] = events.events.as_slice() else {
+        panic!("split retained events");
+    };
+    assert_eq!(selected.source, sibling.source);
+    assert_ne!(selected.source, 0);
+
+    let mut shifted = warp.clone();
+    let beat = shifted.markers[1].beat.raw();
+    assert!(
+        shifted
+            .move_marker(24_000, BeatTime::from_raw(beat + BeatTime::ONE.raw() / 8))
+            .unwrap()
+    );
+    editor
+        .execute(command(AudioEventEdit::SetRetainedWarp {
+            event: selected.id,
+            settings: shifted.clone(),
+        }))
+        .unwrap();
+    let after = editor.project().clone();
+    let changed = after.clip(group).unwrap().audio_events();
+    assert_eq!(changed.events[1..], events.events[1..]);
+    assert_eq!(changed.sources.len(), events.sources.len() + 1);
+    assert_eq!(changed.sources[..events.sources.len()], events.sources);
+    let edited = changed.events[0];
+    assert_ne!(edited.source, selected.source);
+    assert_eq!(
+        AudioEvent {
+            source: selected.source,
+            ..edited
+        },
+        *selected
+    );
+    let fork = changed
+        .sources
+        .iter()
+        .find(|root| root.id == edited.source)
+        .unwrap();
+    assert_eq!(
+        fork.clip.audio_edit().unwrap().domain.warp.as_ref(),
+        Some(&shifted)
+    );
+    assert_eq!(Project::from_snapshot(after.snapshot()).unwrap(), after);
+
+    let mut invalid = shifted.clone();
+    invalid.markers[1].beat = invalid.markers[0].beat;
+    assert!(
+        editor
+            .execute(command(AudioEventEdit::SetRetainedWarp {
+                event: selected.id,
+                settings: invalid,
+            }))
+            .is_err()
+    );
+    assert_eq!(editor.project(), &after);
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &before);
+    assert!(editor.redo());
+    assert_eq!(editor.project(), &after);
+}
+
+#[test]
+fn split_marker_move_keeps_both_sources_in_the_live_beat_clock() {
+    use crate::{AudioDomainClock, BeatTime, ClipFade, Command, Created, Editor, Tempo};
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Imported { clip, .. } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "split warp".into(),
+            path: "split-warp.wav".into(),
+            sample_rate: 48_000,
+            frames: 96_000,
+        })
+        .unwrap()
+    else {
+        panic!("audio source");
+    };
+    let mut warp = editor
+        .project()
+        .audio_warp_settings_for_enable(clip)
+        .unwrap();
+    assert!(warp.insert_marker(24_000).unwrap());
+    editor
+        .execute(Command::SetAudioClipWarp {
+            clip,
+            settings: Some(warp.clone()),
+        })
+        .unwrap();
+    let command = |operation| Command::EditAudioEvents { clip, operation };
+    let root = editor.project().clip(clip).unwrap().audio_event_root();
+    let clock = root.domain.clock;
+    assert!(matches!(clock, AudioDomainClock::Beats(_)));
+    let split = clock.length() / 2;
+    editor
+        .execute(command(AudioEventEdit::Split { at: split }))
+        .unwrap();
+    let fade = AudioEventFade::new(0, ClipFade::new(split, 0, split / 4, 0).unwrap()).unwrap();
+    editor
+        .execute(command(AudioEventEdit::SetFade {
+            event: 1,
+            fade: Some(fade),
+        }))
+        .unwrap();
+    let before = editor.project().clone();
+    let events = before.clip(clip).unwrap().audio_events();
+    let [selected, sibling] = events.events.as_slice() else {
+        panic!("one split and one sibling");
+    };
+    assert_eq!((selected.source, sibling.source), (0, 0));
+
+    let mut shifted = warp.clone();
+    let beat = warp.markers[1].beat.raw() + BeatTime::ONE.raw() / 8;
+    assert!(
+        shifted
+            .move_marker(24_000, BeatTime::from_raw(beat))
+            .unwrap()
+    );
+    editor
+        .execute(command(AudioEventEdit::SetRetainedWarp {
+            event: selected.id,
+            settings: shifted,
+        }))
+        .expect("a split event can edit a marker without reauthoring its sibling");
+    let after = editor.project().clone();
+    let clip_after = after.clip(clip).unwrap();
+    let root = clip_after.audio_event_root();
+    let changed = clip_after.audio_events();
+    let edited = changed.events[0];
+    assert_ne!(edited.source, selected.source);
+    assert_eq!(
+        AudioEvent {
+            source: selected.source,
+            ..edited
+        },
+        *selected
+    );
+    assert_eq!(changed.events[1..], [*sibling]);
+    assert_eq!(root.domain.warp.as_ref(), Some(&warp));
+    for source in [edited.source, sibling.source] {
+        assert_eq!(root.event_source_clock(source).unwrap(), clock);
+    }
+    let old_end = root
+        .event_source_frame_at(edited.source, clock.length(), after.tempo_map())
+        .unwrap();
+    assert!(editor.undo());
+    assert_eq!(editor.project(), &before);
+    assert!(editor.redo());
+    assert_eq!(editor.project(), &after);
+    editor
+        .execute(Command::SetTempoPoint {
+            beat: BeatTime::ONE,
+            tempo: Tempo::new(180_000_000).unwrap(),
+        })
+        .unwrap();
+    let project = editor.project();
+    let actual = project.clip(clip).unwrap().audio_event_root();
+    let edited_end = actual
+        .event_source_frame_at(edited.source, clock.length(), project.tempo_map())
+        .unwrap();
+    let sibling_end = actual
+        .event_source_frame_at(sibling.source, clock.length(), project.tempo_map())
+        .unwrap();
+    assert_ne!(edited_end, old_end);
+    assert_eq!(edited_end, sibling_end);
+}
+
+#[test]
+fn canonical_events_undo_and_outer_splits_keep_the_full_retained_sequence() {
+    use crate::{Command, Created, Editor};
+    let mut editor = Editor::new(Project::new(48000).unwrap(), 16).unwrap();
+    let Created::Imported { clip, .. } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "test".into(),
+            path: "test.wav".into(),
+            sample_rate: 48000,
+            frames: 100,
+        })
+        .unwrap()
+    else {
+        panic!("fixture")
+    };
+    editor
+        .execute(Command::EditAudioEvents {
+            clip,
+            operation: AudioEventEdit::Split { at: 30 },
+        })
+        .unwrap();
+    let events = editor.project().clip(clip).unwrap().audio_events();
+    assert_eq!(events.events.len(), 2);
+    assert!(editor.undo());
+    assert!(editor.project().clip(clip).unwrap().audio_edit().is_none());
+    assert!(editor.redo());
+    let Created::Clip(right) = editor
+        .execute(Command::SplitClip { clip, frame: 50 })
+        .unwrap()
+    else {
+        panic!("split")
+    };
+    assert_eq!(editor.project().clip(clip).unwrap().audio_events(), events);
+    assert_eq!(editor.project().clip(right).unwrap().audio_events(), events);
+}
+
+#[cfg(test)]
+mod range_tests {
+    use super::*;
+    #[test]
+    fn range_move_and_insert_preserve_holes_and_source_coordinates_with_finite_capacity() {
+        let initial = AudioEvents::identity(100);
+        let split = initial
+            .edited(AudioEventEdit::SplitRange { start: 20, end: 40 }, 100)
+            .unwrap();
+        assert_eq!(
+            split
+                .events
+                .iter()
+                .map(|e| (e.start, e.end))
+                .collect::<Vec<_>>(),
+            vec![(0, 20), (20, 40), (40, 100)]
+        );
+        let cut = split
+            .edited(AudioEventEdit::Delete { start: 40, end: 60 }, 100)
+            .unwrap();
+        let moved = cut
+            .edited(
+                AudioEventEdit::MoveRange {
+                    start: 20,
+                    end: 60,
+                    destination: 60,
+                },
+                100,
+            )
+            .unwrap();
+        assert_eq!(
+            moved
+                .events
+                .iter()
+                .map(|e| (e.start, e.end, e.source_start))
+                .collect::<Vec<_>>(),
+            vec![(0, 20, 0), (60, 80, 20)]
+        );
+        let clipboard = moved.copy_range(0, 20);
+        let inserted = moved
+            .edited(
+                AudioEventEdit::Insert {
+                    at: 0,
+                    length: 20,
+                    events: clipboard,
+                },
+                100,
+            )
+            .unwrap();
+        assert_eq!(
+            inserted
+                .events
+                .iter()
+                .map(|e| (e.start, e.end, e.source_start))
+                .collect::<Vec<_>>(),
+            vec![(0, 20, 0), (20, 40, 0), (80, 100, 20)]
+        );
+        assert!(
+            inserted
+                .edited(
+                    AudioEventEdit::Insert {
+                        at: 0,
+                        length: 1,
+                        events: vec![]
+                    },
+                    100
+                )
+                .is_err()
+        );
+        let moved_id = moved.events.iter().find(|e| e.start == 60).unwrap().id;
+        let extended = moved
+            .edited(
+                AudioEventEdit::Trim {
+                    event: moved_id,
+                    start: 55,
+                    end: 85,
+                },
+                100,
+            )
+            .unwrap();
+        assert_eq!(
+            extended
+                .events
+                .iter()
+                .find(|e| e.id == moved_id)
+                .unwrap()
+                .source_start,
+            15
+        );
+    }
+    #[test]
+    fn splitting_at_capacity_refuses_without_mutating_the_sequence() {
+        let sequence = AudioEvents {
+            warp_sources: Vec::new(),
+            sources: Vec::new(),
+            next_id: MAX_AUDIO_EVENTS as u64 + 1,
+            events: (0..MAX_AUDIO_EVENTS as u64)
+                .map(|i| AudioEvent {
+                    active: true,
+                    gain: crate::ClipGain::UNITY,
+                    source: 0,
+                    id: i + 1,
+                    start: i * 4,
+                    end: i * 4 + 2,
+                    source_start: i * 4,
+                    fade: None,
+                })
+                .collect(),
+        };
+        sequence.validate(MAX_AUDIO_EVENTS as u64 * 4).unwrap();
+        assert!(
+            sequence
+                .edited(AudioEventEdit::Split { at: 1 }, MAX_AUDIO_EVENTS as u64 * 4)
+                .is_err()
+        );
+        assert_eq!(sequence.events.len(), MAX_AUDIO_EVENTS);
+    }
+}
+
+#[cfg(test)]
+mod cropped_capacity_regression {
+    use super::*;
+    use crate::{Command, Created, Editor};
+    #[test]
+    fn delete_from_cropped_full_sequence_checks_final_capacity_and_undo() {
+        let mut editor = Editor::new(Project::new(48000).unwrap(), 8).unwrap();
+        let Created::Imported { clip, .. } = editor
+            .execute(Command::ImportAudioTrack {
+                name: "capacity".into(),
+                path: "capacity.wav".into(),
+                sample_rate: 48000,
+                frames: 4096,
+            })
+            .unwrap()
+        else {
+            panic!("fixture")
+        };
+        let mut project = editor.project().clone();
+        let mut root = project.clip(clip).unwrap().audio_event_root();
+        Arc::make_mut(&mut root.domain).events = Some(Arc::new(AudioEvents {
+            warp_sources: Vec::new(),
+            sources: Vec::new(),
+            next_id: 1025,
+            events: (0..1024)
+                .map(|i| AudioEvent {
+                    active: true,
+                    gain: crate::ClipGain::UNITY,
+                    source: 0,
+                    id: i + 1,
+                    start: i * 4,
+                    end: i * 4 + 4,
+                    source_start: i * 4,
+                    fade: None,
+                })
+                .collect(),
+        }));
+        project.clip_mut(clip).unwrap().edit = Some(Arc::new(root));
+        let mut editor = Editor::new(project, 8).unwrap();
+        let Created::Clip(right) = editor
+            .execute(Command::SplitClip { clip, frame: 2 })
+            .unwrap()
+        else {
+            panic!("split")
+        };
+        let before = editor.project().clone();
+        assert!(
+            editor
+                .project()
+                .clip(right)
+                .unwrap()
+                .editable_audio_events()
+                .is_ok(),
+            "virtual crop boundaries must remain editable at capacity"
+        );
+        assert!(
+            editor
+                .execute(Command::EditAudioEvents {
+                    clip: right,
+                    operation: AudioEventEdit::Split { at: 3 },
+                })
+                .is_err(),
+            "an increasing edit must still enforce the final limit"
+        );
+        assert_eq!(*editor.project(), before);
+        editor
+            .execute(Command::EditAudioEvents {
+                clip: right,
+                operation: AudioEventEdit::Delete {
+                    start: 2,
+                    end: 4096,
+                },
+            })
+            .unwrap();
+        let sequence = editor.project().clip(right).unwrap().audio_events();
+        assert_eq!(sequence.events.len(), 1);
+        assert_eq!((sequence.events[0].start, sequence.events[0].end), (0, 2));
+        sequence.validate(4096).unwrap();
+        assert!(editor.undo());
+        assert_eq!(*editor.project(), before);
+    }
+}

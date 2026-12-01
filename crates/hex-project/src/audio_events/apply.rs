@@ -1,0 +1,114 @@
+//! Clip-level audio event queries, edit previews, and project command application.
+use super::*;
+
+impl Clip {
+    pub fn audio_event_root(&self) -> AudioClipEdit {
+        self.audio_edit()
+            .cloned()
+            .unwrap_or_else(|| AudioClipEdit::capture(self))
+    }
+    /// Split only the editable view boundaries, retaining hidden source intervals.
+    /// The returned local IDs are materialized by the next actual inner edit.
+    pub fn editable_audio_events(&self) -> Result<AudioEvents, Invalid> {
+        let root = self.audio_event_root();
+        if root.view_start == 0 && root.view_end == root.domain.clock.length() {
+            return Ok(self.audio_events());
+        }
+        self.audio_events().edited_inner(
+            AudioEventEdit::SplitRange {
+                start: root.view_start,
+                end: root.view_end,
+            },
+            root.domain.clock.length(),
+        )
+    }
+    /// Compute the event sequence used by both a local preview and the
+    /// canonical clip edit. Media and placement admission remain with Project.
+    pub fn preview_audio_event_edit(
+        &self,
+        operation: AudioEventEdit,
+    ) -> Result<AudioEvents, Invalid> {
+        let root = self.audio_event_root();
+        self.editable_audio_events()?
+            .edited_in_root(operation, &root)
+    }
+    /// The implicit initial event keeps legacy clips allocation-free until edited.
+    pub fn audio_events(&self) -> AudioEvents {
+        self.audio_edit()
+            .and_then(|edit| edit.domain.events.as_deref())
+            .cloned()
+            .unwrap_or_else(|| {
+                AudioEvents::identity(
+                    self.audio_edit()
+                        .map_or(self.duration(), |e| e.domain.clock.length()),
+                )
+            })
+    }
+}
+
+pub(crate) fn apply(
+    project: &mut Project,
+    clip: ClipId,
+    operation: AudioEventEdit,
+) -> Result<(), Invalid> {
+    let original = project.clip(clip).ok_or_else(|| {
+        if project.session_audio_clip(clip).is_some() {
+            Invalid("audio event editing is unavailable for console source windows")
+        } else {
+            Invalid("clip no longer exists")
+        }
+    })?;
+    if matches!(
+        operation,
+        AudioEventEdit::Place { .. }
+            | AudioEventEdit::PlaceRange { .. }
+            | AudioEventEdit::Duplicate { .. }
+    ) {
+        let candidate = crate::audio_event_timeline::prepare(project, clip, &operation)?;
+        *project.clip_mut(clip)? = candidate;
+        return Ok(());
+    }
+    let mut edit = original
+        .audio_edit()
+        .cloned()
+        .unwrap_or_else(|| AudioClipEdit::capture(original));
+    let events = original.editable_audio_events()?;
+    let retained_source = match &operation {
+        AudioEventEdit::SetRetainedActive { source, .. } => Some(*source),
+        AudioEventEdit::SetRetainedPathActive { sources, .. }
+        | AudioEventEdit::SetRetainedGain { sources, .. } => sources.first().copied(),
+        _ => None,
+    };
+    let warp_event = match &operation {
+        AudioEventEdit::SetRetainedWarp { event, .. } => Some(*event),
+        _ => None,
+    };
+    let next = events.edited_in_root(operation, &edit)?;
+    if next == events {
+        return Ok(());
+    }
+    let changed_source = retained_source.or_else(|| {
+        warp_event.and_then(|id| {
+            next.events
+                .iter()
+                .find(|event| event.id == id)
+                .map(|event| event.source)
+        })
+    });
+    // Validate retained roots against their original media and processing clock
+    // before installing any changed source into the candidate clip.
+    if let Some(root) = changed_source.and_then(|id| next.sources.iter().find(|root| root.id == id))
+    {
+        project.restore_retained_audio_root(
+            root.id,
+            root.clip.retained_snapshot(),
+            Arc::clone(&root.tempo),
+        )?;
+    }
+    Arc::make_mut(&mut edit.domain).events = Some(Arc::new(next));
+    let mut candidate = original.clone();
+    candidate.edit = Some(Arc::new(edit));
+    crate::audio_edit::validate_clip(project, &candidate)?;
+    *project.clip_mut(clip)? = candidate;
+    Ok(())
+}
