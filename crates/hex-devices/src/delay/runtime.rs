@@ -148,7 +148,7 @@ impl PreparedOwnedProcessorRuntime for Factory {
         let runtime = Runtime {
             settings: self.settings,
             rate: self.rate,
-            committed: ring()?,
+            undo: ring()?,
             scratch: ring()?,
             primary: scalar,
             speculative: scalar,
@@ -336,7 +336,13 @@ fn lfo_increment(s: automation::LfoControls, rate: u32, tempo: u32) -> f64 {
 pub struct Runtime {
     settings: Settings,
     rate: u32,
-    committed: Vec<StereoFrame>,
+    /// L1-hot speculative rollback undo log of the same fixed ring capacity as
+    /// `scratch`. While an open block overwrites `scratch` sequentially from
+    /// `dirty_start`, the overwritten committed slots are saved into
+    /// `undo[0..dirty_len]` (typically the same 2 KiB L1-resident prefix),
+    /// making `commit_block()` zero-copy and leaving `scratch` as the canonical
+    /// committed ring whenever `!open`.
+    undo: Vec<StereoFrame>,
     scratch: Vec<StereoFrame>,
     primary: Scalar,
     speculative: Scalar,
@@ -546,6 +552,38 @@ impl Runtime {
         destination[start..start + first].copy_from_slice(&source[start..start + first]);
         destination[..length - first].copy_from_slice(&source[..length - first]);
     }
+    #[inline(always)]
+    pub(super) fn record_undo_span(&mut self, start: usize, count: usize) {
+        let ring_len = self.scratch.len();
+        let save = count.min(ring_len - self.dirty_len);
+        if save == 0 {
+            return;
+        }
+        let dst = self.dirty_len;
+        let first = save.min(ring_len - start);
+        self.undo[dst..dst + first].copy_from_slice(&self.scratch[start..start + first]);
+        let rest = save - first;
+        if rest > 0 {
+            self.undo[dst + first..dst + save].copy_from_slice(&self.scratch[..rest]);
+        }
+        self.dirty_len = dst + save;
+    }
+    fn restore_undo_interval(
+        undo: &[StereoFrame],
+        destination: &mut [StereoFrame],
+        start: usize,
+        length: usize,
+    ) {
+        if length == 0 {
+            return;
+        }
+        let first = length.min(destination.len() - start);
+        destination[start..start + first].copy_from_slice(&undo[..first]);
+        let rest = length - first;
+        if rest > 0 {
+            destination[..rest].copy_from_slice(&undo[first..length]);
+        }
+    }
     fn inherit_scalars(&mut self, old: Scalar, old_settings: Settings) {
         self.pristine = false;
         let mut controls = self.primary.controls;
@@ -700,12 +738,14 @@ impl Runtime {
                 for _ in 0..frames.len() {
                     s.lfo.advance_only_clamped(clamped_inc);
                 }
+                let old_next = s.next;
                 s.valid = s.valid.saturating_add(frames.len()).min(ring_len);
                 s.next = (s.next + frames.len()) % ring_len;
+                let new_next = s.next;
                 if self.dirty_len == 0 {
-                    self.dirty_start = s.next;
+                    self.dirty_start = new_next;
                 } else {
-                    self.dirty_len = self.dirty_len.saturating_add(frames.len()).min(ring_len);
+                    self.record_undo_span(old_next, frames.len());
                 }
                 return;
             }
@@ -1320,6 +1360,10 @@ impl Runtime {
             }
             self.dirty_start = s.next;
         } else {
+            if self.dirty_len < ring_len {
+                self.undo[self.dirty_len] = self.scratch[s.next];
+                self.dirty_len += 1;
+            }
             if s.valid == ring_len {
                 s.nonzero -= usize::from(self.scratch[s.next] != [0.0; 2]);
                 s.stale_slots = false;
@@ -1332,7 +1376,6 @@ impl Runtime {
             if s.next == ring_len {
                 s.next = 0;
             }
-            self.dirty_len = self.dirty_len.saturating_add(1).min(ring_len);
         }
     }
 }
@@ -1347,7 +1390,7 @@ struct BlockSettings {
 impl Runtime {
     #[inline(always)]
     fn max_delay_frames(&self) -> f64 {
-        self.committed.len().saturating_sub(4) as f64
+        self.scratch.len().saturating_sub(4) as f64
     }
 
     /// Actual exclusive box and both independently reserved ring capacities.
@@ -1359,7 +1402,7 @@ impl Runtime {
         };
         Some((
             std::mem::size_of::<Self>(),
-            [bytes(&self.committed)?, bytes(&self.scratch)?],
+            [bytes(&self.undo)?, bytes(&self.scratch)?],
         ))
     }
 }
@@ -1405,12 +1448,6 @@ impl OwnedProcessorRuntime for Runtime {
         if !self.open {
             return;
         }
-        Self::copy_interval(
-            &self.scratch,
-            &mut self.committed,
-            self.dirty_start,
-            self.dirty_len,
-        );
         self.primary = self.speculative;
         self.dirty_len = 0;
         self.open = false;
@@ -1419,8 +1456,8 @@ impl OwnedProcessorRuntime for Runtime {
         if !self.open {
             return;
         }
-        Self::copy_interval(
-            &self.committed,
+        Self::restore_undo_interval(
+            &self.undo,
             &mut self.scratch,
             self.dirty_start,
             self.dirty_len,
@@ -1463,33 +1500,26 @@ impl OwnedProcessorRuntime for Runtime {
             return;
         }
         if let Some(old) = old.as_any().downcast_ref::<Self>() {
-            if self.committed.len() == old.committed.len() {
-                let start = (old.primary.next + old.committed.len() - old.primary.valid)
-                    % old.committed.len();
-                Self::copy_interval(
-                    &old.committed,
-                    &mut self.committed,
-                    start,
-                    old.primary.valid,
-                );
-                Self::copy_interval(&old.committed, &mut self.scratch, start, old.primary.valid);
+            if self.scratch.len() == old.scratch.len() {
+                let start =
+                    (old.primary.next + old.scratch.len() - old.primary.valid) % old.scratch.len();
+                Self::copy_interval(&old.scratch, &mut self.scratch, start, old.primary.valid);
                 self.inherit_scalars(old.primary, old.settings);
             } else {
                 // Cross-tier inheritance: copy the most recent chronological frames
                 // that fit the new ring and re-index cursor/valid/nonzero cleanly.
-                let new_len = self.committed.len();
-                let old_len = old.committed.len();
+                let new_len = self.scratch.len();
+                let old_len = old.scratch.len();
                 let copy_len = old.primary.valid.min(new_len);
                 let start = (old.primary.next + old_len - copy_len) % old_len;
                 let first = copy_len.min(old_len - start);
-                self.committed[..first].copy_from_slice(&old.committed[start..start + first]);
-                self.committed[first..copy_len].copy_from_slice(&old.committed[..copy_len - first]);
-                self.scratch[..copy_len].copy_from_slice(&self.committed[..copy_len]);
+                self.scratch[..first].copy_from_slice(&old.scratch[start..start + first]);
+                self.scratch[first..copy_len].copy_from_slice(&old.scratch[..copy_len - first]);
                 let mut inherited = old.primary;
                 inherited.next = copy_len % new_len;
                 inherited.valid = copy_len;
                 if copy_len < old.primary.valid {
-                    inherited.nonzero = self.committed[..copy_len]
+                    inherited.nonzero = self.scratch[..copy_len]
                         .iter()
                         .filter(|f| **f != [0.0; 2])
                         .count();
@@ -1516,7 +1546,7 @@ impl OwnedProcessorRuntime for Runtime {
         let same_len = old
             .as_any()
             .downcast_ref::<Self>()
-            .is_some_and(|o| self.committed.len() == o.committed.len());
+            .is_some_and(|o| self.scratch.len() == o.scratch.len());
         if !same_len {
             self.inherit_from(old);
             if let Some(old) = old.as_any_mut().and_then(|v| v.downcast_mut::<Self>()) {
@@ -1525,7 +1555,7 @@ impl OwnedProcessorRuntime for Runtime {
             return;
         }
         if let Some(old) = old.as_any_mut().and_then(|v| v.downcast_mut::<Self>()) {
-            std::mem::swap(&mut self.committed, &mut old.committed);
+            std::mem::swap(&mut self.undo, &mut old.undo);
             std::mem::swap(&mut self.scratch, &mut old.scratch);
             self.inherit_scalars(old.primary, old.settings);
             old.reset();
@@ -1546,7 +1576,7 @@ impl OwnedProcessorRuntime for Runtime {
                 && self.settings == old.settings
                 && !self.settings.flag(FREEZE)
                 && !old.primary.controls.effective_ref().flags.freeze
-                && self.committed.len() == old.committed.len()
+                && self.undo.len() == old.undo.len()
                 && self.scratch.len() == old.scratch.len()
         })
     }
