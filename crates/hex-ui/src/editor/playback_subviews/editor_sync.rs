@@ -1,0 +1,509 @@
+//! `EditorView` synchronization and slot-or-inline helpers for isolated playback subviews.
+use super::*;
+
+impl EditorView {
+    /// True while a nested `ClipContents` / `TrackHeaderCache` gesture is active
+    /// so `EditorWindowRoot` renders `EditorView` uncached and GPUI keeps nested
+    /// scene caches active without `window.refreshing`.
+    pub(in crate::editor) fn has_active_nested_cache_gesture(&self) -> bool {
+        self.interaction.active_clip_drag.is_some()
+            || self.browser.active_audio_drag.is_some()
+            || self.interaction.active_trim_drag.is_some()
+            || self.midi_editor.active_trim_drag.is_some()
+            || self.interaction.active_fade_drag.is_some()
+            || self.interaction.arrangement_pan.is_some()
+            || self.device_panel.active_native_drag.is_some()
+            || self.interaction.time_range_move_gesture.is_some()
+            || self.interaction.time_selection_gesture.is_some()
+            || self.interaction.clip_paint_gesture.is_some()
+    }
+
+    /// True while a modal, popover, or floating drag ghost paints above the
+    /// workspace so live playback subviews yield to inline z-order underneath it.
+    pub(in crate::editor) fn has_foreground_overlay(&self) -> bool {
+        self.has_blocking_overlay()
+            || self.browser.active_audio_drag.is_some()
+            || self.displayed_clip_drag().is_some()
+    }
+
+    pub(in crate::editor) fn uses_sibling_playback_overlay(&self) -> bool {
+        self.playback_subviews.hosted
+            && !self.has_active_nested_cache_gesture()
+            && !self.has_foreground_overlay()
+    }
+
+    pub(in crate::editor) fn refresh_sibling_overlay_flag(&self) {
+        self.playback_subviews
+            .use_sibling_overlay
+            .set(self.uses_sibling_playback_overlay());
+    }
+
+    /// Panels that still draw a live playhead inline rather than via the
+    /// isolated Arrangement, Piano Roll, or Audio Detail playhead entities.
+    pub(in crate::editor) fn has_inline_playhead_panel(&self) -> bool {
+        if !self.audio_detail.clip_view_open {
+            return false;
+        }
+        if self.device_panel.active {
+            // Rattle evaluates authored drive automation at the stopped playhead
+            // only (`rattle_panel.rs` filters on `!playing`); during playback it
+            // does not read the playhead and never needs root re-renders.
+            let playing = self
+                .audio_status()
+                .is_some_and(|status| status.playing.load(std::sync::atomic::Ordering::Acquire));
+            return !playing && crate::editor::device_panel::has_rattle_preview(self);
+        }
+        if self.uses_sibling_playback_overlay() {
+            // Audio clip detail playheads (Arrangement Events/Source + Session Audio)
+            // render in the isolated sibling `AudioDetailPlayheadView`.
+            return false;
+        }
+        // Fallback when `EditorView` is mounted directly without `EditorWindowRoot`:
+        // Arrangement/Session audio clip detail editors draw an inline playhead.
+        self.detail_clip_id().is_some_and(|clip| {
+            self.state.as_ref().is_some_and(|state| {
+                state.project.clip(clip).is_some()
+                    || state.project.session_audio_clip(clip).is_some()
+            })
+        })
+    }
+
+    pub(in crate::editor) fn sync_cpu_meter_subview(
+        &self,
+        cx: &mut Context<Self>,
+        notify: bool,
+    ) -> bool {
+        let label = self.cpu_meter.label();
+        let description = self.cpu_meter.description();
+        let fraction = self.cpu_meter.fraction();
+        let warning = self.cpu_meter.warning();
+        let colors = (
+            theme::color(theme::PaletteRole::Primary),
+            theme::color(theme::PaletteRole::Secondary),
+            theme::color(theme::PaletteRole::Muted),
+        );
+        let entity = self.playback_subviews.cpu_meter.clone();
+        let changed = entity.update(cx, |view, cx| {
+            let changed = view.sync(label, description, fraction, warning, colors);
+            if changed && notify {
+                cx.notify();
+            }
+            changed
+        });
+        if changed && notify {
+            self.playback_subviews.mark_tick_activity();
+        }
+        changed
+    }
+
+    pub(in crate::editor) fn sync_output_meter_subview(
+        &self,
+        cx: &mut Context<Self>,
+        notify: bool,
+    ) -> bool {
+        let meter_input = self.output_meter_frame.map_or(
+            MeterInput::Offline,
+            crate::editor::refresh::AudioFrame::meter_input,
+        );
+        let reading = self.track_meters.main_reading();
+        let palette = theme::preferences();
+        let entity = self.playback_subviews.output_meter.clone();
+        let changed = entity.update(cx, |view, cx| {
+            let changed = view.sync(meter_input, reading, palette);
+            if changed && notify {
+                cx.notify();
+            }
+            changed
+        });
+        if changed && notify {
+            self.playback_subviews.mark_tick_activity();
+        }
+        changed
+    }
+
+    pub(in crate::editor) fn sync_playhead_and_position_subviews(
+        &self,
+        cx: &mut Context<Self>,
+        notify: bool,
+    ) -> bool {
+        let label = self.position_label();
+        let text_color = theme::color(theme::PaletteRole::Text);
+        let readout_entity = self.playback_subviews.position_readout.clone();
+        let readout_changed = readout_entity.update(cx, |view, cx| {
+            let changed = view.sync(label, text_color);
+            if changed && notify {
+                cx.notify();
+            }
+            changed
+        });
+
+        let arrangement_position = self.state.as_ref().map(|_| self.audible_cursor_position());
+        let arrangement_entity = self.playback_subviews.arrangement_playhead.clone();
+        let arrangement_changed = arrangement_entity.update(cx, |view, cx| {
+            let changed = view.sync(arrangement_position, text_color);
+            if changed && notify {
+                cx.notify();
+            }
+            changed
+        });
+
+        let piano_beat = self.midi_playhead_source_beat();
+        let secondary_color = theme::color(theme::PaletteRole::Secondary);
+        let piano_entity = self.playback_subviews.piano_roll_playhead.clone();
+        let piano_changed = piano_entity.update(cx, |view, cx| {
+            let changed = view.sync(piano_beat, secondary_color);
+            if changed && notify {
+                cx.notify();
+            }
+            changed
+        });
+
+        let audio_detail_fraction = self.audio_detail_playhead_fraction();
+        let audio_detail_entity = self.playback_subviews.audio_detail_playhead.clone();
+        let audio_detail_changed = audio_detail_entity.update(cx, |view, cx| {
+            let changed = view.sync(audio_detail_fraction);
+            if changed && notify {
+                cx.notify();
+            }
+            changed
+        });
+
+        let active_focal = self.active_focal_tracks();
+        let focal_accent = crate::editor::focal_points::focal_color();
+        let focal_entity = self.playback_subviews.focal_headers.clone();
+        let focal_changed = focal_entity.update(cx, |view, cx| {
+            let changed = view.sync(active_focal, focal_accent);
+            if changed && notify {
+                cx.notify();
+            }
+            changed
+        });
+
+        let any = readout_changed
+            || arrangement_changed
+            || piano_changed
+            || audio_detail_changed
+            || focal_changed;
+        if any && notify {
+            self.playback_subviews.mark_tick_activity();
+        }
+        any
+    }
+
+    pub(in crate::editor) fn sync_live_meters_subview(
+        &self,
+        cx: &mut Context<Self>,
+        notify: bool,
+    ) -> bool {
+        let palette = theme::preferences();
+        let entity = self.playback_subviews.live_meters.clone();
+        let track_meters = &self.track_meters;
+        let changed = entity.update(cx, |view, cx| {
+            let changed = view.sync_from(track_meters, palette);
+            if changed && notify {
+                cx.notify();
+            }
+            changed
+        });
+        if changed && notify {
+            self.playback_subviews.mark_tick_activity();
+        }
+        changed
+    }
+
+    /// Sync the isolated Arrangement edit-cursor / locked-marker pulse colors.
+    /// Deliberately omits `mark_tick_activity()` so idle cursor pulsing never
+    /// pins `PollCadence` awake at 60 Hz.
+    pub(in crate::editor) fn sync_edit_cursor_subview(
+        &self,
+        cx: &mut Context<Self>,
+        notify: bool,
+    ) -> bool {
+        let cursor_color = self
+            .interaction
+            .edit_cursor
+            .map_or_else(|| theme::color(theme::PaletteRole::Text), |c| c.color());
+        let locked_color = self.valid_locked_play_start().map_or_else(
+            || theme::locked_time_position_marker_color(0.0),
+            |c| c.color(),
+        );
+        let entity = self.playback_subviews.arrangement_edit_cursor.clone();
+        entity.update(cx, |view, cx| {
+            let changed = view.sync(cursor_color, locked_color);
+            if changed && notify {
+                cx.notify();
+            }
+            changed
+        })
+    }
+
+    pub(in crate::editor) fn sync_all_playback_subviews(
+        &self,
+        cx: &mut Context<Self>,
+        notify: bool,
+    ) -> bool {
+        let mut any = false;
+        any |= self.sync_edit_cursor_subview(cx, notify);
+        any |= self.sync_playhead_and_position_subviews(cx, notify);
+        any |= self.sync_cpu_meter_subview(cx, notify);
+        any |= self.sync_output_meter_subview(cx, notify);
+        any |= self.sync_live_meters_subview(cx, notify);
+        any
+    }
+
+    /// Position readout element for the transport center zone.
+    pub(in crate::editor) fn transport_position_element(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.uses_sibling_playback_overlay() {
+            let slots = Rc::clone(&self.playback_subviews.slots);
+            return div()
+                .relative()
+                .px(px(4.0))
+                .w(px(64.0))
+                .max_w(px(82.0))
+                .h_full()
+                .flex_shrink_0()
+                .child(
+                    canvas(
+                        move |bounds, _, _| {
+                            if let Ok(mut slots) = slots.try_borrow_mut() {
+                                slots.position_readout = Some(bounds);
+                            }
+                        },
+                        |_, _, _, _| (),
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                .into_any_element();
+        }
+        self.sync_playhead_and_position_subviews(cx, false);
+        self.playback_subviews
+            .position_readout
+            .clone()
+            .into_any_element()
+    }
+
+    /// CPU meter element for the transport header diagnostics row.
+    pub(in crate::editor) fn transport_cpu_meter_element(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.uses_sibling_playback_overlay() {
+            let slots = Rc::clone(&self.playback_subviews.slots);
+            return div()
+                .relative()
+                .w(px(CPU_METER_WIDTH))
+                .h_full()
+                .flex_shrink_0()
+                .child(
+                    canvas(
+                        move |bounds, _, _| {
+                            if let Ok(mut slots) = slots.try_borrow_mut() {
+                                slots.cpu_meter = Some(bounds);
+                            }
+                        },
+                        |_, _, _, _| (),
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                .into_any_element();
+        }
+        self.sync_cpu_meter_subview(cx, false);
+        self.playback_subviews.cpu_meter.clone().into_any_element()
+    }
+
+    /// Status-bar stereo output meter element.
+    pub(in crate::editor) fn status_output_meter_element(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.uses_sibling_playback_overlay() {
+            let slots = Rc::clone(&self.playback_subviews.slots);
+            return div()
+                .relative()
+                .w(px(OUTPUT_METER_WIDTH))
+                .h(px(OUTPUT_METER_HEIGHT))
+                .flex_shrink_0()
+                .child(
+                    canvas(
+                        move |bounds, _, _| {
+                            if let Ok(mut slots) = slots.try_borrow_mut() {
+                                slots.output_meter = Some(bounds);
+                            }
+                        },
+                        |_, _, _, _| (),
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                .into_any_element();
+        }
+        self.sync_output_meter_subview(cx, false);
+        self.playback_subviews
+            .output_meter
+            .clone()
+            .into_any_element()
+    }
+
+    /// Arrangement playhead layer (inline entity or no-op when hosted as sibling).
+    pub(in crate::editor) fn arrangement_playhead_element(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.uses_sibling_playback_overlay() {
+            return div().into_any_element();
+        }
+        self.sync_playhead_and_position_subviews(cx, false);
+        self.playback_subviews
+            .arrangement_playhead
+            .clone()
+            .into_any_element()
+    }
+
+    /// Piano Roll playhead overlay (inline entity or no-op when hosted as sibling).
+    pub(in crate::editor) fn piano_roll_playhead_element(
+        &self,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.uses_sibling_playback_overlay() {
+            return div().into_any_element();
+        }
+        self.sync_playhead_and_position_subviews(cx, false);
+        self.playback_subviews
+            .piano_roll_playhead
+            .clone()
+            .into_any_element()
+    }
+
+    /// Host a live device-panel entity (e.g. EQ/EQ8 `ResponseGraph` or
+    /// `DeviceMeterView`) in the sibling [`PlaybackOverlayView`] when active,
+    /// leaving a sized placeholder inside `EditorView` so 60 Hz entity updates
+    /// never dirty `EditorView` in GPUI's view tree. Falls back to inline
+    /// mounting when a foreground overlay or nested cache gesture is active.
+    pub(in crate::editor) fn device_overlay_slot_or_inline<V: 'static + Render>(
+        &self,
+        entity: Entity<V>,
+    ) -> AnyElement {
+        if self.uses_sibling_playback_overlay() {
+            let slots = Rc::clone(&self.playback_subviews.slots);
+            let view = AnyView::from(entity);
+            return div()
+                .relative()
+                .size_full()
+                .child(
+                    canvas(
+                        move |bounds, window, _| {
+                            if let Ok(mut slots) = slots.try_borrow_mut() {
+                                slots.device_overlays.push(DeviceOverlaySlot {
+                                    view: view.clone(),
+                                    bounds,
+                                    clip_mask: window.content_mask().bounds,
+                                });
+                            }
+                        },
+                        |_, _, _, _| (),
+                    )
+                    .absolute()
+                    .inset_0(),
+                )
+                .into_any_element();
+        }
+        entity.into_any_element()
+    }
+
+    pub(in crate::editor) fn focal_header_slot_or_inline(&self, track_id: TrackId) -> AnyElement {
+        if self.uses_sibling_playback_overlay() {
+            let slots = Rc::clone(&self.playback_subviews.slots);
+            return canvas(
+                move |bounds, window, _| {
+                    if let Ok(mut slots) = slots.try_borrow_mut() {
+                        slots.focal_headers.push(FocalHeaderSlot {
+                            track_id,
+                            bounds,
+                            clip_mask: window.content_mask().bounds,
+                        });
+                    }
+                },
+                |_, _, _, _| (),
+            )
+            .absolute()
+            .inset_0()
+            .into_any_element();
+        }
+        if !self.is_track_currently_focal(track_id) {
+            return div().into_any_element();
+        }
+        let accent = crate::editor::focal_points::focal_color();
+        div()
+            .absolute()
+            .inset_0()
+            .children([crate::editor::focal_points::build_header_focal_overlay(
+                track_id, accent,
+            )])
+            .into_any_element()
+    }
+
+    pub(in crate::editor) fn meter_slot_or_inline(&self, target: MeterTarget) -> Div {
+        if self.uses_sibling_playback_overlay() {
+            let slots = Rc::clone(&self.playback_subviews.slots);
+            let (height, top_margin) = match target {
+                MeterTarget::ArrangementTrack { height, .. } => (height - 6.0, 2.0),
+                MeterTarget::ConsoleTrack { height, .. }
+                | MeterTarget::Return { height, .. }
+                | MeterTarget::Main { height } => ((height - 8.0).clamp(10.0, 42.0), 0.0),
+            };
+            let mut placeholder = div()
+                .relative()
+                .w(px(meter_well_width()))
+                .h(px(height))
+                .flex_shrink_0();
+            if top_margin > 0.0 {
+                placeholder = placeholder.mt(px(top_margin));
+            }
+            return placeholder.child(
+                canvas(
+                    move |bounds, window, _| {
+                        if let Ok(mut slots) = slots.try_borrow_mut() {
+                            slots.meters.push(MeterSlot {
+                                target,
+                                bounds,
+                                clip_mask: window.content_mask().bounds,
+                            });
+                        }
+                    },
+                    |_, _, _, _| (),
+                )
+                .absolute()
+                .inset_0(),
+            );
+        }
+        match target {
+            MeterTarget::ArrangementTrack { id, height } => {
+                crate::editor::track_meters::render_arrangement(
+                    id,
+                    self.track_meters.reading(id),
+                    height,
+                )
+            }
+            MeterTarget::ConsoleTrack { id, height } => div()
+                .debug_selector(move || format!("console-track-meter-{}", id.value()))
+                .children([crate::editor::track_meters::render(
+                    id,
+                    self.track_meters.reading(id),
+                    height,
+                )]),
+            MeterTarget::Return { id, height } => crate::editor::track_meters::render_return(
+                id,
+                self.track_meters.return_reading(id),
+                height,
+            ),
+            MeterTarget::Main { height } => {
+                crate::editor::track_meters::render_main(self.track_meters.main_reading(), height)
+            }
+        }
+    }
+}
