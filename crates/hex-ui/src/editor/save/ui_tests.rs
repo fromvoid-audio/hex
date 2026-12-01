@@ -69,8 +69,12 @@ fn fixture(
         );
         std::thread::sleep(Duration::from_millis(1));
     }
-    // The historical schema36 tempo lineage has this same envelope without sections.
-    let mut old: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    // The historical schema36 tempo lineage has this same empty envelope without
+    // sections. Encode an empty baseline project directly (Service::new opens
+    // the default starter session, which uses the newer manifest schema).
+    let baseline = hex_project::Project::new(48_000).unwrap();
+    let mut old: serde_json::Value =
+        serde_json::from_slice(&hex_storage::encode(&baseline).unwrap()).unwrap();
     // This empty fixture also predates directed Arrangement content views.
     assert_eq!(
         old.as_object_mut().unwrap().remove("content_views"),
