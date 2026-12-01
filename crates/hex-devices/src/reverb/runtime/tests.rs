@@ -419,15 +419,16 @@ fn mature_settled_block_matches_per_frame_oracle_bit_for_bit() {
         oracle.commit_block();
         assert!(fast.inputs[0].filled, "expected mature input ring");
 
-        // Exercise rollback + irregular block sizes across chunk boundaries
-        // (1, 17, 63, 64, 65, 130) to validate ring wrap and tail handling.
+        // Exercise rollback + irregular block sizes across chunk and pipeline
+        // boundaries (0, 1, 2, 17, 63, 64, 65, 130) to validate 1-sample
+        // pipelined SVF prologue/loop/epilogue, ring wrap, and tail handling.
         let mut junk = vec![[0.9_f32, -0.9]; 64];
         fast.begin_block();
         fast.process_block(&mut junk, &hex_lattice::EMPTY_DEVICE_RESOURCES);
         fast.rollback_block();
 
         let mut offset = warmup_len;
-        for (block_idx, block_len) in [1_usize, 17, 63, 64, 65, 130].into_iter().enumerate() {
+        for (block_idx, block_len) in [0_usize, 1, 2, 17, 63, 64, 65, 130].into_iter().enumerate() {
             let mut fast_buf: Vec<StereoFrame> = (0..block_len)
                 .map(|i| {
                     let n = (offset + i) as f32;

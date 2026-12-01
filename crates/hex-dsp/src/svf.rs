@@ -216,6 +216,51 @@ impl SvfSectionF32 {
             [clean_bounded(v2_0, bound), clean_bounded(v2_1, bound)]
         }
     }
+
+    /// Apply one lockstep 4-lane `[high_L, high_R, low_L, low_R]` step across a
+    /// high-pass `self` section (lanes `0..2`) and a low-pass `low_section`
+    /// (lanes `2..4`), matching two independent [`Self::apply_bounded_stereo`]
+    /// calls bit-for-bit across all `f32` inputs (including `NaN`, `-0.0`,
+    /// subnormals, and `±inf`).
+    #[inline(always)]
+    pub fn apply_bounded_stereo_high_low(
+        self,
+        low_section: Self,
+        s0: &mut [f32; 4],
+        s1: &mut [f32; 4],
+        x: [f32; 4],
+        bound: f32,
+    ) -> [f32; 4] {
+        #[inline(always)]
+        fn clean_bounded(value: f32, bound: f32) -> f32 {
+            if value.abs() >= QUIET_FLOOR_F32 {
+                value.clamp(-bound, bound)
+            } else {
+                0.0
+            }
+        }
+        let a1 = [self.a1, self.a1, low_section.a1, low_section.a1];
+        let a2 = [self.a2, self.a2, low_section.a2, low_section.a2];
+        let a3 = [self.a3, self.a3, low_section.a3, low_section.a3];
+        let mut v1 = [0.0_f32; 4];
+        let mut v2 = [0.0_f32; 4];
+        for i in 0..4 {
+            let v3 = x[i] - s1[i];
+            let t1 = a1[i] * s0[i] + a2[i] * v3;
+            let t2 = s1[i] + a2[i] * s0[i] + a3[i] * v3;
+            v1[i] = t1;
+            v2[i] = t2;
+            s0[i] = clean_bounded(2.0 * t1 - s0[i], bound);
+            s1[i] = clean_bounded(2.0 * t2 - s1[i], bound);
+        }
+        let raw_out = [
+            x[0] - self.damping * v1[0] - v2[0],
+            x[1] - self.damping * v1[1] - v2[1],
+            v2[2],
+            v2[3],
+        ];
+        std::array::from_fn(|i| clean_bounded(raw_out[i], bound))
+    }
 }
 
 /// Prepared TPT SVF coefficient frame for one or two cascaded 2-pole sections
@@ -802,6 +847,65 @@ mod tests {
                 assert_eq!([s0[0].to_bits(), s1[0].to_bits()], st_l.map(f32::to_bits));
                 assert_eq!([s0[1].to_bits(), s1[1].to_bits()], st_r.map(f32::to_bits));
             }
+        }
+    }
+
+    #[test]
+    fn svf_section_f32_stereo_high_low_matches_pair_bit_for_bit() {
+        let high_sec = SvfSectionF32::new(0.18, 1.15).unwrap();
+        let low_sec = SvfSectionF32::new(0.42, 0.85).unwrap();
+        let mut ref_hi_s0 = [0.0_f32; 2];
+        let mut ref_hi_s1 = [0.0_f32; 2];
+        let mut ref_lo_s0 = [0.0_f32; 2];
+        let mut ref_lo_s1 = [0.0_f32; 2];
+        let mut s0 = [0.0_f32; 4];
+        let mut s1 = [0.0_f32; 4];
+        let inputs: [[f32; 4]; 12] = [
+            [0.0, -0.0, -0.0, 0.0],
+            [1.0e-30, -1.0e-22, -1.0e-25, 1.0e-19],
+            [0.45, -0.72, 0.31, -0.64],
+            [12.0, -15.5, -8.25, 14.0],
+            [100.0, -100.0, 50.0, -50.0],
+            [f32::NAN, 0.25, 0.5, f32::NAN],
+            [0.3, f32::INFINITY, f32::NEG_INFINITY, 0.1],
+            [f32::NEG_INFINITY, f32::NAN, f32::INFINITY, -0.4],
+            [0.0, 0.0, 0.0, 0.0],
+            [-0.15, 0.22, 0.33, -0.44],
+            [1.0e-20, -1.0e-20, 1.0e-20, -1.0e-20],
+            [0.8, -0.8, -0.7, 0.7],
+        ];
+        for (idx, x) in inputs.into_iter().enumerate() {
+            let got = high_sec.apply_bounded_stereo_high_low(low_sec, &mut s0, &mut s1, x, 32.0);
+            let want_hi = high_sec.apply_bounded_stereo(
+                &mut ref_hi_s0,
+                &mut ref_hi_s1,
+                [x[0], x[1]],
+                true,
+                32.0,
+            );
+            let want_lo = low_sec.apply_bounded_stereo(
+                &mut ref_lo_s0,
+                &mut ref_lo_s1,
+                [x[2], x[3]],
+                false,
+                32.0,
+            );
+            let want = [want_hi[0], want_hi[1], want_lo[0], want_lo[1]];
+            for lane in 0..4 {
+                assert_eq!(
+                    got[lane].to_bits(),
+                    want[lane].to_bits(),
+                    "idx={idx} lane={lane}"
+                );
+            }
+            assert_eq!(
+                s0.map(f32::to_bits),
+                [ref_hi_s0[0], ref_hi_s0[1], ref_lo_s0[0], ref_lo_s0[1]].map(f32::to_bits)
+            );
+            assert_eq!(
+                s1.map(f32::to_bits),
+                [ref_hi_s1[0], ref_hi_s1[1], ref_lo_s1[0], ref_lo_s1[1]].map(f32::to_bits)
+            );
         }
     }
 }
