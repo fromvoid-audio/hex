@@ -41,11 +41,16 @@ impl SessionPlayback {
         index: usize,
         ctx: &RouteBlockContext<'_>,
         scratch: &mut RouteBlockScratch,
+        in_place_resident: bool,
         capture: &mut Option<&mut dyn CaptureSink>,
     ) -> Result<(), SessionPlaybackError> {
         let count = ctx.count;
         let route = self.route_scratch[index];
-        let audio = &mut scratch.audio[..count];
+        let audio = if in_place_resident {
+            &mut self.resident_source_scratch[index][..count]
+        } else {
+            &mut scratch.audio[..count]
+        };
         let generator = &mut scratch.generator[..count];
         let compensation = self
             .compensation
@@ -122,17 +127,20 @@ impl SessionPlayback {
                 *frame = mix.apply_frame(*frame);
             }
         }
-        self.resident_source_scratch[index][..count].copy_from_slice(audio);
+        if !in_place_resident {
+            self.resident_source_scratch[index][..count].copy_from_slice(&scratch.audio[..count]);
+        }
+        let resident_audio: &[Frame] = &self.resident_source_scratch[index][..count];
 
         let sends = &compensation.graph.tracks[index].sends;
         let send_audio = if let Some(tails) = ctx.detached_sends
             && !sends.is_empty()
         {
-            generator.copy_from_slice(audio);
+            generator.copy_from_slice(resident_audio);
             add_main_track(generator, &tails[index * count..(index + 1) * count]);
             &*generator
         } else {
-            &*audio
+            resident_audio
         };
         let fader_arrival_send = compensation.graph.plan.nodes()
             [compensation.graph.tracks[index].fader]
@@ -141,6 +149,16 @@ impl SessionPlayback {
         for send_index in 0..sends.len() {
             let send = &compensation.graph.tracks[index].sends[send_index];
             let (target, static_gain, edge) = (send.target, send.gain, send.edge);
+            if !send_automated && compensation.edge_is_zero_delay(edge) {
+                for (dst, &src) in self.return_scratch[target][..count]
+                    .iter_mut()
+                    .zip(send_audio)
+                {
+                    dst[0] += src[0] * static_gain;
+                    dst[1] += src[1] * static_gain;
+                }
+                continue;
+            }
             let buf = &mut scratch.send[..count];
             if send_automated {
                 let send_origin = OriginWindow::with_summary(
@@ -169,7 +187,7 @@ impl SessionPlayback {
             compensation.graph.tracks[index].output
         {
             let routed = &mut scratch.send[..count];
-            routed.copy_from_slice(audio);
+            routed.copy_from_slice(&self.resident_source_scratch[index][..count]);
             if let Some(tails) = ctx.detached {
                 add_main_track(routed, &tails[index * count..(index + 1) * count]);
             }

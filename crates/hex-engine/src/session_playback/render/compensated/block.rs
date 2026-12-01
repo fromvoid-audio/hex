@@ -32,25 +32,6 @@ pub(super) struct RouteBlockContext<'a> {
     pub(super) detached_sends: Option<&'a [Frame]>,
 }
 
-pub(super) struct RouteBlockScratch {
-    pub(super) audio: [Frame; 256],
-    pub(super) generator: [Frame; 256],
-    pub(super) key: [Frame; 256],
-    pub(super) send: [Frame; 256],
-}
-
-impl RouteBlockScratch {
-    #[inline]
-    pub(super) fn zeroed() -> Self {
-        Self {
-            audio: [[0.0; 2]; 256],
-            generator: [[0.0; 2]; 256],
-            key: [[0.0; 2]; 256],
-            send: [[0.0; 2]; 256],
-        }
-    }
-}
-
 impl SessionPlayback {
     fn has_grouped_detached_tails(&self) -> bool {
         self.compensation
@@ -114,7 +95,7 @@ impl SessionPlayback {
         foreign: &mut dyn hex_lattice::ForeignProcessors,
         external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
         tail_scratch: &mut [[Frame; 256]],
-        stamps: &mut [Option<TransportStamp>; 256],
+        render_scratch: &mut RenderScratch,
     ) -> Result<(), SessionPlaybackError> {
         let count = output.len();
         if count == 0 || count > 256 {
@@ -124,9 +105,11 @@ impl SessionPlayback {
             performance_frame,
             arrangement_frame,
             loop_pass,
-            &mut stamps[..count],
+            &mut render_scratch.stamps[..count],
+            &mut render_scratch.arr_beats,
+            &mut render_scratch.perf_beats,
         )?;
-        let stamps = &stamps[..count];
+        let stamps = &render_scratch.stamps[..count];
         for scratch in &mut self.return_scratch {
             scratch[..count].fill([0.0; 2]);
         }
@@ -187,7 +170,7 @@ impl SessionPlayback {
                 }
             }
         }
-        let mut scratch = RouteBlockScratch::zeroed();
+        let scratch = &mut render_scratch.route;
         let ctx = RouteBlockContext {
             performance_frame,
             arrangement_frame,
@@ -221,7 +204,7 @@ impl SessionPlayback {
                 self.try_execute_parallel_wave(
                     owner_wave,
                     &ctx,
-                    &mut scratch,
+                    scratch,
                     pages.as_deref_mut(),
                     observer,
                     wave,
@@ -244,7 +227,7 @@ impl SessionPlayback {
                         slot,
                         owner,
                         &ctx,
-                        &mut scratch,
+                        scratch,
                         capture,
                         wave,
                         &mut wave_err,
@@ -267,7 +250,7 @@ impl SessionPlayback {
                         .render_compensated_track_inline(
                             index,
                             &ctx,
-                            &mut scratch,
+                            scratch,
                             pages.as_deref_mut(),
                             observer,
                             capture,
@@ -277,13 +260,7 @@ impl SessionPlayback {
                         ),
                     crate::signal_graph::Owner::Return(index) => self
                         .render_compensated_return_inline(
-                            index,
-                            &ctx,
-                            &mut scratch,
-                            observer,
-                            capture,
-                            foreign,
-                            external,
+                            index, &ctx, scratch, observer, capture, foreign, external,
                         ),
                 };
                 if let Err(err) = inline_res {
@@ -300,7 +277,7 @@ impl SessionPlayback {
             }
         }
 
-        self.sum_compensated_tracks_and_returns_to_main(output, &ctx, &mut scratch, capture)?;
+        self.sum_compensated_tracks_and_returns_to_main(output, &ctx, scratch, capture)?;
 
         // The handoff keeps flat detached track output post-fader. It joins
         // Main after current Returns and keeps its original track capture.

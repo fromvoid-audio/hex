@@ -13,12 +13,18 @@ impl SessionPlayback {
         foreign: &mut dyn hex_lattice::ForeignProcessors,
         inputs: RenderBlockInputs<'_>,
     ) -> Result<(), SessionPlaybackError> {
-        // Move only the existing scratch Box, then restore it on every result.
+        // Move only the existing scratch Boxes, then restore them on every result.
         // No callback allocation, new owner, or final source/graph drop occurs.
         let mut scalar = self
             .native_parameter_state
             .as_deref_mut()
             .and_then(|state| state.scalar.take());
+        let Some(mut render_scratch) = self.render_scratch.take() else {
+            if let Some(state) = self.native_parameter_state.as_deref_mut() {
+                state.scalar = scalar;
+            }
+            return Err(SessionPlaybackError::DeviceRuntime);
+        };
         let mut sinks = RenderSinks {
             observer,
             capture,
@@ -30,14 +36,17 @@ impl SessionPlayback {
             &mut sinks,
             foreign,
             scalar.as_deref_mut(),
+            &mut render_scratch,
             inputs,
         );
+        self.render_scratch = Some(render_scratch);
         if let Some(state) = self.native_parameter_state.as_deref_mut() {
             state.scalar = scalar;
         }
         result
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_playing_with_scalar<P: MediaPages + ?Sized>(
         &mut self,
         output: &mut [Frame],
@@ -45,6 +54,7 @@ impl SessionPlayback {
         sinks: &mut RenderSinks<'_, '_, '_, '_, '_>,
         foreign: &mut dyn hex_lattice::ForeignProcessors,
         mut scalar: Option<&mut crate::scalar_automation::StateSet>,
+        render_scratch: &mut RenderScratch,
         inputs: RenderBlockInputs<'_>,
     ) -> Result<(), SessionPlaybackError> {
         let RenderBlockInputs {
@@ -119,8 +129,6 @@ impl SessionPlayback {
         let mut resident_instrument_eligible = [false; MAX_TRACKS];
         let mut aligned = [false; MAX_TRACKS];
         let mut passthrough = [compensated::ResidentRoute::Scalar; MAX_TRACKS];
-        let mut stamps = [None; 256];
-        let mut aligned_main = [[0.0; 2]; 256];
         let mut main_is_batched = false;
         let mut projected_history = None;
         let mut batched_sends = false;
@@ -277,7 +285,7 @@ impl SessionPlayback {
                         foreign,
                         external,
                         &mut tail_scratch,
-                        &mut stamps,
+                        render_scratch,
                     );
                     self.grouped_tail_scratch = tail_scratch;
                     rendered?;
@@ -369,7 +377,7 @@ impl SessionPlayback {
                         performance_frame,
                         arrangement_frame,
                         arrangement_loop_pass,
-                        &mut stamps[..count],
+                        &mut render_scratch.stamps[..count],
                     )?
                 } else {
                     None
@@ -378,7 +386,7 @@ impl SessionPlayback {
                     arrangement_frame,
                     count,
                     &resident_source_eligible,
-                    projected_history.map(|frames| (&stamps[..count], frames)),
+                    projected_history.map(|frames| (&render_scratch.stamps[..count], frames)),
                     &mut aligned,
                 )?;
                 passthrough.fill(compensated::ResidentRoute::Scalar);
@@ -414,7 +422,7 @@ impl SessionPlayback {
                             .iter()
                             .all(|ready| *ready));
                 if main_is_batched {
-                    let main = &mut aligned_main[..count];
+                    let main = &mut render_scratch.aligned_main[..count];
                     main.copy_from_slice(&output[output_offset..output_offset + count]);
                     if batched_sends {
                         self.prepare_resident_return_main(main, &passthrough)?;
@@ -520,11 +528,13 @@ impl SessionPlayback {
                         index: resident_source_index,
                         audio: &resident_source_eligible,
                         instrument: &resident_instrument_eligible,
-                        stamps: projected_history.map(|_| &stamps[..resident_source_end]),
+                        stamps: projected_history
+                            .map(|_| &render_scratch.stamps[..resident_source_end]),
                         aligned: &aligned,
                         passthrough: &passthrough,
                         batched_sends,
-                        main: main_is_batched.then(|| aligned_main[resident_source_index]),
+                        main: main_is_batched
+                            .then(|| render_scratch.aligned_main[resident_source_index]),
                     }),
                     live_audio,
                 )?;
@@ -561,19 +571,20 @@ impl SessionPlayback {
                     runtime.delays.running_stamp_streak() >= runtime.horizon()
                 })
             {
-                let window = &mut stamps[..chunk_frames];
                 let stamp_summary = self.fill_compensated_stamps(
                     performance_frame,
                     arrangement_frame,
                     arrangement_loop_pass,
-                    window,
+                    &mut render_scratch.stamps[..chunk_frames],
+                    &mut render_scratch.arr_beats,
+                    &mut render_scratch.perf_beats,
                 )?;
                 self.render_compensated_main_block(
                     &mut output[output_offset..chunk_end],
                     output_offset,
-                    window,
+                    &render_scratch.stamps[..chunk_frames],
                     stamp_summary,
-                    &mut [[0.0; 2]; 256],
+                    &mut render_scratch.route.key,
                     foreign,
                     observer,
                     external,

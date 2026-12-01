@@ -758,6 +758,7 @@ impl RuntimeStorage<'_> {
             &mut total,
             std::mem::size_of::<super::route_transitions::RouteTransitionLog>(),
         )?;
+        checked_add(&mut total, std::mem::size_of::<super::RenderScratch>())?;
         if self.scalar_automation {
             checked_add(
                 &mut total,
@@ -919,6 +920,7 @@ fn runtime_storage_preflight_bytes(
         &mut total,
         std::mem::size_of::<super::route_transitions::RouteTransitionLog>(),
     )?;
+    checked_add(&mut total, std::mem::size_of::<super::RenderScratch>())?;
     if let Some(bindings) = revision.scalar_automation.as_deref() {
         checked_add(
             &mut total,

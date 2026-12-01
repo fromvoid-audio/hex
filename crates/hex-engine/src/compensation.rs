@@ -420,6 +420,15 @@ impl CompensationRuntime {
             .process(input, output)
     }
 
+    #[inline]
+    pub(crate) fn edge_is_active_zero_delay(&self, edge_index: usize) -> bool {
+        self.transaction_active
+            && self
+                .edges
+                .get(edge_index)
+                .is_some_and(|edge| edge.delay_frames() == 0)
+    }
+
     pub fn process_edge_in_place(
         &mut self,
         edge_index: usize,

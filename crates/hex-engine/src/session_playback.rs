@@ -405,6 +405,48 @@ struct PendingSharedLive {
     frame: u64,
 }
 
+pub(in crate::session_playback) struct RouteBlockScratch {
+    pub(in crate::session_playback) audio: [Frame; 256],
+    pub(in crate::session_playback) generator: [Frame; 256],
+    pub(in crate::session_playback) key: [Frame; 256],
+    pub(in crate::session_playback) send: [Frame; 256],
+}
+
+impl RouteBlockScratch {
+    #[inline]
+    pub(in crate::session_playback) fn zeroed() -> Self {
+        Self {
+            audio: [[0.0; 2]; 256],
+            generator: [[0.0; 2]; 256],
+            key: [[0.0; 2]; 256],
+            send: [[0.0; 2]; 256],
+        }
+    }
+}
+
+/// Preallocated per-block render scratch owned by [`SessionPlayback`] and
+/// moved out during `render_playing`, eliminating ~37 KiB of per-block stack
+/// zeroing with zero callback allocations.
+pub(in crate::session_playback) struct RenderScratch {
+    pub(in crate::session_playback) stamps: [Option<crate::compensation::TransportStamp>; 256],
+    pub(in crate::session_playback) aligned_main: [Frame; 256],
+    pub(in crate::session_playback) arr_beats: [BeatTime; 256],
+    pub(in crate::session_playback) perf_beats: [BeatTime; 256],
+    pub(in crate::session_playback) route: RouteBlockScratch,
+}
+
+impl RenderScratch {
+    pub(in crate::session_playback) fn zeroed() -> Self {
+        Self {
+            stamps: [None; 256],
+            aligned_main: [[0.0; 2]; 256],
+            arr_beats: [BeatTime::ZERO; 256],
+            perf_beats: [BeatTime::ZERO; 256],
+            route: RouteBlockScratch::zeroed(),
+        }
+    }
+}
+
 pub struct SessionPlayback {
     pub(crate) live_expression: Option<Arc<crate::live_expression::LiveExpressionInput>>,
     pub(crate) computer_keyboard: Option<Box<crate::computer_keyboard::ComputerKeyboardRuntime>>,
@@ -462,6 +504,10 @@ pub struct SessionPlayback {
     return_scratch: Vec<[Frame; 256]>,
     // Constructor-owned, transaction-local resident source windows.
     resident_source_scratch: Vec<[Frame; 256]>,
+    /// Preallocated per-block render scratch moved out during `render_playing`
+    /// and restored on every return path (zero per-block stack zeroing or
+    /// callback allocations).
+    render_scratch: Option<Box<RenderScratch>>,
     grouped_tail_scratch: Vec<[Frame; 256]>,
     meter_cells: Vec<meter_capture::Cell>,
     return_effect_tails: ReturnEffectTailBank,

@@ -388,6 +388,13 @@ impl SignalRuntime {
         self.edge_block(index, &mut frames)?;
         Ok(frames[0])
     }
+    #[inline]
+    pub(crate) fn edge_is_zero_delay(&self, index: usize) -> bool {
+        self.delay_graph
+            .pre_main_edges
+            .get(index)
+            .is_some_and(|&edge_index| self.delays.edge_is_active_zero_delay(edge_index))
+    }
     pub(crate) fn edge_block(&mut self, index: usize, frames: &mut [Frame]) -> Result<(), Invalid> {
         let index = *self
             .delay_graph

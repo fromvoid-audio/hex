@@ -595,7 +595,7 @@ impl SessionPlayback {
                     return;
                 }
                 let work_start = self.render_work.track(index);
-                let res = self.finish_compensated_track_block(index, ctx, scratch, capture);
+                let res = self.finish_compensated_track_block(index, ctx, scratch, false, capture);
                 self.render_work.finish(work_start);
                 if let Err(err) = res {
                     *wave_err = Some(err);
