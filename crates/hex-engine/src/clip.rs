@@ -421,6 +421,42 @@ impl Clip {
         }
         // All refusal paths precede mixing, so the caller can retain its
         // established scalar fallback without adding any frame twice.
+        if let Some([gl, gr]) = mix.direct_channel_gains() {
+            if gl == 1.0 && gr == 1.0 {
+                while !output.is_empty() {
+                    let available = &source[index..];
+                    let count = output.len().min(available.len());
+                    let (chunk, tail) = output.split_at_mut(count);
+                    for (destination, &sample) in chunk
+                        .as_flattened_mut()
+                        .iter_mut()
+                        .zip(available[..count].as_flattened())
+                    {
+                        *destination += sample;
+                    }
+                    output = tail;
+                    index = 0;
+                }
+                return true;
+            }
+            if gl == gr {
+                while !output.is_empty() {
+                    let available = &source[index..];
+                    let count = output.len().min(available.len());
+                    let (chunk, tail) = output.split_at_mut(count);
+                    for (destination, &sample) in chunk
+                        .as_flattened_mut()
+                        .iter_mut()
+                        .zip(available[..count].as_flattened())
+                    {
+                        *destination += sample * gl;
+                    }
+                    output = tail;
+                    index = 0;
+                }
+                return true;
+            }
+        }
         while !output.is_empty() {
             let available = &source[index..];
             let count = output.len().min(available.len());
@@ -827,5 +863,39 @@ mod tests {
         // Reject audio shorter than clip source region.
         let short_audio = Audio::new(48_000, vec![[0.0; 2]; 16]).unwrap();
         assert!(Clip::direct_resident(short_audio, edited).is_err());
+    }
+
+    #[test]
+    fn render_neutral_additive_fast_paths_match_scalar_add_frame_bitwise() {
+        let pcm: Vec<Frame> = (0..19)
+            .map(|i| {
+                if i == 3 {
+                    [-0.0, 0.0]
+                } else {
+                    [(i as f32 - 9.0) * 0.125, (9.0 - i as f32) * 0.0625]
+                }
+            })
+            .collect();
+        let audio = Audio::new(48_000, pcm).unwrap();
+        let clip = Clip::new(audio, 10, 128, true).unwrap();
+        for mix in [
+            PreparedTrackMix::identity(),
+            PreparedTrackMix::new(0.5, 0.0, false).unwrap(),
+            PreparedTrackMix::new(0.75, 0.5, false).unwrap(),
+            PreparedTrackMix::new(1.0, 0.0, true).unwrap(),
+        ] {
+            let mut got = [[0.0_f32, -0.0_f32]; 64];
+            let mut expected = got;
+            assert!(clip.render_neutral_additive(17, 5, &mut got, mix));
+            for (i, dst) in expected.iter_mut().enumerate() {
+                let sample = clip.at(17 + i as u64, 5);
+                mix.add_frame(dst, sample);
+            }
+            assert_eq!(
+                got.map(|f| [f[0].to_bits(), f[1].to_bits()]),
+                expected.map(|f| [f[0].to_bits(), f[1].to_bits()]),
+                "mix={mix:?}"
+            );
+        }
     }
 }

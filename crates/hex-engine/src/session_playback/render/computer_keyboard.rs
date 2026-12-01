@@ -132,14 +132,20 @@ impl SessionPlayback {
                 .checked_add(output.len() as u64)
                 .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
         }
-        for tail in self.tail_mutable_instruments.iter_mut().flatten() {
+        let tail_limit = self.detached_tail_group_limit;
+        for tail in self.tail_mutable_instruments[..tail_limit]
+            .iter_mut()
+            .flatten()
+        {
             tail.begin_block();
         }
-        for chain in self.tail_groups.iter_mut().flatten() {
+        for chain in self.tail_groups[..tail_limit].iter_mut().flatten() {
             chain.begin_block();
         }
-        self.tail_output_scratch
-            .copy_from_slice(&self.tail_output_active);
+        if tail_limit > 0 {
+            self.tail_output_scratch[..tail_limit]
+                .copy_from_slice(&self.tail_output_active[..tail_limit]);
+        }
 
         for chain in &mut self.device_chains {
             chain.begin_block();
@@ -492,10 +498,13 @@ impl SessionPlayback {
         for runtime in self.mutable_instruments.iter_mut().flatten() {
             runtime.commit_block();
         }
-        for tail in self.tail_mutable_instruments.iter_mut().flatten() {
+        for tail in self.tail_mutable_instruments[..tail_limit]
+            .iter_mut()
+            .flatten()
+        {
             tail.commit_block();
         }
-        for chain in self.tail_groups.iter_mut().flatten() {
+        for chain in self.tail_groups[..tail_limit].iter_mut().flatten() {
             chain.commit_block();
         }
 

@@ -156,6 +156,7 @@ fn held_eq8_audition_transfers_from_mutable_release_suffix_without_transferring_
     candidate.tail_groups[current_slot] = Some(current_chain);
     candidate.tail_suffix_starts[current_slot] = suffix_start;
     candidate.tail_mutable_instruments[current_slot] = Some(current_mutable_tail);
+    candidate.refresh_detached_tail_group_limit();
 
     assert!(candidate.transfer_processor_audition_from_release_tail(identity, selection));
     assert!(candidate.processor_audition_is_active(identity, selection));

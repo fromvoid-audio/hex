@@ -1575,14 +1575,23 @@ fn in_place_resident_tracks_and_zero_delay_static_sends_match_scalar_bit_for_bit
         .plan
         .max_latency_frames() as usize;
     assert!(latency > 0, "limiter must establish positive PDC latency");
-    // Outside a render transaction, `edge_is_zero_delay` must stay false so
-    // inactive-transaction guards are never bypassed.
+    // Outside a render transaction, fused send/main delay-add paths must still
+    // reject inactive transactions rather than bypassing transaction guards.
     {
-        let comp = block.compensation.as_ref().unwrap();
+        let comp = block.compensation.as_mut().unwrap();
         let send0 = comp.graph.tracks[0].sends[0].edge;
         let send1 = comp.graph.tracks[1].sends[0].edge;
-        assert!(!comp.edge_is_zero_delay(send0));
-        assert!(!comp.edge_is_zero_delay(send1));
+        let sample = [[0.25_f32, -0.25_f32]];
+        let mut out = [[0.0_f32; 2]];
+        assert!(
+            comp.edge_scaled_add_block(send0, &sample, 0.5, &mut out)
+                .is_err()
+        );
+        assert!(
+            comp.edge_scaled_add_block(send1, &sample, 0.5, &mut out)
+                .is_err()
+        );
+        assert!(comp.edge_add_block(send0, &sample, &mut out).is_err());
     }
 
     let mut warm_a = vec![[0.0; 2]; latency + 64];

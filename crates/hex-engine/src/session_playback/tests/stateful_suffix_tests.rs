@@ -1492,6 +1492,7 @@ fn full_stateful_tail_bank_refuses_before_mutating_the_live_graph() {
             .unwrap();
             active.releases.push(grouped);
         }
+        active.refresh_detached_tail_group_limit();
         let mut current_chain_release = release;
         // This extra voice belongs to the current source chain, unlike the
         // detached historical group copied above. Give it explicit custody.

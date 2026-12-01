@@ -1016,6 +1016,22 @@ impl SessionPlayback {
         self.render_internal_borrowed(output, pages, observer, capture, foreign, inputs, wave)
     }
 
+    /// Recompute the exclusive upper bound on populated detached tail slots.
+    /// Called on handoff commit (the only production path that installs detached
+    /// tails) so `render_internal_borrowed` can shrink monotonically without
+    /// scanning all 256 tail slots (192 KiB) on every render block.
+    pub(super) fn refresh_detached_tail_group_limit(&mut self) {
+        self.detached_tail_group_limit = self
+            .tail_groups
+            .iter()
+            .zip(&self.tail_mutable_instruments)
+            .zip(&self.tail_output_active)
+            .rposition(|((chain, instrument), active)| {
+                chain.is_some() || instrument.is_some() || *active
+            })
+            .map_or(0, |index| index + 1);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn render_internal_borrowed<P: MediaPages + ?Sized>(
         &mut self,
@@ -1106,16 +1122,21 @@ impl SessionPlayback {
             return Ok(());
         }
         // A handoff can occupy a sparse set of slots. Rendering may drain
-        // them, but only a handoff can install a new detached owner.
-        self.detached_tail_group_limit = self
-            .tail_groups
-            .iter()
-            .zip(&self.tail_mutable_instruments)
-            .zip(&self.tail_output_active)
-            .rposition(|((chain, instrument), active)| {
-                chain.is_some() || instrument.is_some() || *active
-            })
-            .map_or(0, |index| index + 1);
+        // them, but only a handoff can install a new detached owner (which
+        // refreshes `detached_tail_group_limit`). Shrink monotonically so
+        // blocks with no active tails touch zero detached-tail storage.
+        while self.detached_tail_group_limit > 0 {
+            let last = self.detached_tail_group_limit - 1;
+            if self.tail_groups[last].is_some()
+                || self.tail_mutable_instruments[last].is_some()
+                || self.tail_output_active[last]
+            {
+                break;
+            }
+            self.tail_output_scratch[last] = false;
+            self.detached_tail_group_limit = last;
+        }
+        let tail_limit = self.detached_tail_group_limit;
         let selected = self
             .live_expression
             .as_ref()
@@ -1144,7 +1165,10 @@ impl SessionPlayback {
                 };
             }
         }
-        for tail in self.tail_mutable_instruments.iter_mut().flatten() {
+        for tail in self.tail_mutable_instruments[..tail_limit]
+            .iter_mut()
+            .flatten()
+        {
             if tail.is_powering_off() {
                 continue;
             }
@@ -1242,7 +1266,7 @@ impl SessionPlayback {
             {
                 chain.rollback_block();
             }
-            for chain in self.tail_groups.iter_mut().flatten() {
+            for chain in self.tail_groups[..tail_limit].iter_mut().flatten() {
                 chain.rollback_block();
             }
             if let Some(keyboard) = &mut self.computer_keyboard {
@@ -1258,7 +1282,10 @@ impl SessionPlayback {
             for runtime in self.mutable_instruments.iter_mut().flatten() {
                 runtime.rollback_block();
             }
-            for tail in self.tail_mutable_instruments.iter_mut().flatten() {
+            for tail in self.tail_mutable_instruments[..tail_limit]
+                .iter_mut()
+                .flatten()
+            {
                 tail.rollback_block();
             }
             self.return_effect_tails.rollback_block();
@@ -1296,8 +1323,10 @@ impl SessionPlayback {
             if ordinary_monitor {
                 // Main-only draining never staged these source/tail buffers.
                 std::mem::swap(&mut self.releases, &mut self.release_scratch);
-                self.tail_output_active
-                    .copy_from_slice(&self.tail_output_scratch);
+                if tail_limit > 0 {
+                    self.tail_output_active[..tail_limit]
+                        .copy_from_slice(&self.tail_output_scratch[..tail_limit]);
+                }
             }
             if let Some(keyboard) = &mut self.computer_keyboard {
                 keyboard.commit();

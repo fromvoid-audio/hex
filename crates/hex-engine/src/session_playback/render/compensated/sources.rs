@@ -914,23 +914,61 @@ impl SessionPlayback {
                         (meter_map.points().len() <= 1).then(|| meter_map.meter_at(arr_beats[0]));
                     let epoch = Some(self.authored_clock_epoch);
                     let playing = self.playing;
-                    for (i, slot) in out.iter_mut().enumerate() {
-                        let arr_beat = arr_beats[i];
-                        let beat_raw = arr_beat.raw();
-                        let meter = constant_meter.unwrap_or_else(|| meter_map.meter_at(arr_beat));
-                        let frame = arrangement_frame + i as u64;
-                        *slot = Some(TransportStamp {
-                            authored_clock_epoch: epoch,
-                            tempo_micro_bpm: Some(micro_bpm),
-                            performance_frame: frame,
-                            transport_is_running: playing,
-                            arrangement_frame: frame,
-                            loop_pass,
-                            performance_beat_raw: beat_raw,
-                            arrangement_beat_raw: Some(beat_raw),
-                            meter: Some(meter),
-                            cycle_beats_raw: cycle_first,
-                        });
+                    if let Some(meter) = constant_meter {
+                        let mut frame = arrangement_frame;
+                        if cycle_first.is_none() {
+                            for (slot, &arr_beat) in out.iter_mut().zip(&arr_beats[..count]) {
+                                let beat_raw = arr_beat.raw();
+                                *slot = Some(TransportStamp {
+                                    authored_clock_epoch: epoch,
+                                    tempo_micro_bpm: Some(micro_bpm),
+                                    performance_frame: frame,
+                                    transport_is_running: playing,
+                                    arrangement_frame: frame,
+                                    loop_pass,
+                                    performance_beat_raw: beat_raw,
+                                    arrangement_beat_raw: Some(beat_raw),
+                                    meter: Some(meter),
+                                    cycle_beats_raw: None,
+                                });
+                                frame += 1;
+                            }
+                        } else {
+                            for (slot, &arr_beat) in out.iter_mut().zip(&arr_beats[..count]) {
+                                let beat_raw = arr_beat.raw();
+                                *slot = Some(TransportStamp {
+                                    authored_clock_epoch: epoch,
+                                    tempo_micro_bpm: Some(micro_bpm),
+                                    performance_frame: frame,
+                                    transport_is_running: playing,
+                                    arrangement_frame: frame,
+                                    loop_pass,
+                                    performance_beat_raw: beat_raw,
+                                    arrangement_beat_raw: Some(beat_raw),
+                                    meter: Some(meter),
+                                    cycle_beats_raw: cycle_first,
+                                });
+                                frame += 1;
+                            }
+                        }
+                    } else {
+                        let mut frame = arrangement_frame;
+                        for (slot, &arr_beat) in out.iter_mut().zip(&arr_beats[..count]) {
+                            let beat_raw = arr_beat.raw();
+                            *slot = Some(TransportStamp {
+                                authored_clock_epoch: epoch,
+                                tempo_micro_bpm: Some(micro_bpm),
+                                performance_frame: frame,
+                                transport_is_running: playing,
+                                arrangement_frame: frame,
+                                loop_pass,
+                                performance_beat_raw: beat_raw,
+                                arrangement_beat_raw: Some(beat_raw),
+                                meter: Some(meter_map.meter_at(arr_beat)),
+                                cycle_beats_raw: cycle_first,
+                            });
+                            frame += 1;
+                        }
                     }
                     return Ok(Some(IncomingStampSummary {
                         transport_is_running: playing,

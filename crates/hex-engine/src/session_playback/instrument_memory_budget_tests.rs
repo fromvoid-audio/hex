@@ -177,6 +177,7 @@ fn instrument_memory_budget_retained_tails_refuse_bytes_without_moving_owners() 
                 ));
             previous.tail_mixes[slot] = crate::PreparedTrackMix::identity();
         }
+        previous.refresh_detached_tail_group_limit();
         if with_midi_tail {
             use hex_lattice::conformance::midi_transpose::{
                 PreparedTransposeMidiProcessor, TransposeOutOfRangePolicy,

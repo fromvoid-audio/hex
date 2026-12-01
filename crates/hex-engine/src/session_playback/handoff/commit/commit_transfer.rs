@@ -918,6 +918,7 @@ impl SessionPlayback {
             });
         }
         adopt_main_pass_delay(&mut self.main_pass_delay, &mut scratch.main_pass_delay);
+        self.refresh_detached_tail_group_limit();
         self.native_removal = None;
         self.hosted_move = None;
         Ok(scratch.routes.report)
