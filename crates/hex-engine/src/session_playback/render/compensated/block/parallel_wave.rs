@@ -31,6 +31,7 @@ impl SessionPlayback {
         wave: &mut Option<&mut dyn crate::wave_executor::WaveExecutor>,
         inputs: RenderBlockInputs<'_>,
         external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
+        return_written_mask: &mut u64,
     ) -> Result<StagedWave, SessionPlaybackError> {
         let mut staged = StagedWave::none();
         let wave_len = owner_wave.end - owner_wave.start;
@@ -225,7 +226,7 @@ impl SessionPlayback {
                     }
                 }
                 crate::signal_graph::Owner::Return(index) => {
-                    match self.stage_parallel_return_task(index, ctx, exec) {
+                    match self.stage_parallel_return_task(index, ctx, exec, return_written_mask) {
                         Ok(slot) => {
                             staged.slots[local] = Some(slot);
                             staged.owners[local] = Some(owner);
@@ -522,7 +523,12 @@ impl SessionPlayback {
         index: usize,
         ctx: &RouteBlockContext<'_>,
         exec: &mut dyn crate::wave_executor::WaveExecutor,
+        return_written_mask: &mut u64,
     ) -> Result<usize, SessionPlaybackError> {
+        if index < 64 && (*return_written_mask & (1_u64 << index)) == 0 {
+            self.return_scratch[index][..ctx.count].fill([0.0; 2]);
+            *return_written_mask |= 1_u64 << index;
+        }
         let mut arrivals = [crate::wave_executor::WaveStageArrival::default();
             crate::wave_executor::MAX_WAVE_STAGES];
         let device_count = {
@@ -572,6 +578,7 @@ impl SessionPlayback {
         capture: &mut Option<&mut dyn CaptureSink>,
         wave: &mut Option<&mut dyn crate::wave_executor::WaveExecutor>,
         wave_err: &mut Option<SessionPlaybackError>,
+        return_written_mask: &mut u64,
     ) {
         let count = ctx.count;
         match owner {
@@ -595,7 +602,14 @@ impl SessionPlayback {
                     return;
                 }
                 let work_start = self.render_work.track(index);
-                let res = self.finish_compensated_track_block(index, ctx, scratch, false, capture);
+                let res = self.finish_compensated_track_block(
+                    index,
+                    ctx,
+                    scratch,
+                    false,
+                    capture,
+                    return_written_mask,
+                );
                 self.render_work.finish(work_start);
                 if let Err(err) = res {
                     *wave_err = Some(err);
@@ -620,8 +634,13 @@ impl SessionPlayback {
                     return;
                 }
                 let work_start = self.render_work.return_bus(index);
-                let res =
-                    self.finish_compensated_return_from_send_buf(index, ctx, scratch, capture);
+                let res = self.finish_compensated_return_from_send_buf(
+                    index,
+                    ctx,
+                    scratch,
+                    capture,
+                    return_written_mask,
+                );
                 self.render_work.finish(work_start);
                 if let Err(err) = res {
                     *wave_err = Some(err);

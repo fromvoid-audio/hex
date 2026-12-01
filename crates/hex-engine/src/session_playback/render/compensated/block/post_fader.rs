@@ -36,6 +36,7 @@ fn apply_return_bus_mix(
 impl SessionPlayback {
     /// Apply track fader, store resident source scratch, route sends to Returns,
     /// and route grouped tracks into their target Group's resident input buffer.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn finish_compensated_track_block(
         &mut self,
         index: usize,
@@ -43,6 +44,7 @@ impl SessionPlayback {
         scratch: &mut RouteBlockScratch,
         in_place_resident: bool,
         capture: &mut Option<&mut dyn CaptureSink>,
+        return_written_mask: &mut u64,
     ) -> Result<(), SessionPlaybackError> {
         let count = ctx.count;
         let route = self.route_scratch[index];
@@ -148,16 +150,33 @@ impl SessionPlayback {
         for send_index in 0..sends.len() {
             let send = &compensation.graph.tracks[index].sends[send_index];
             let (target, static_gain, edge) = (send.target, send.gain, send.edge);
+            let target_unwritten = target < 64 && (*return_written_mask & (1_u64 << target)) == 0;
             if !send_automated {
-                compensation
-                    .edge_scaled_add_block(
-                        edge,
-                        send_audio,
-                        static_gain,
-                        &mut self.return_scratch[target][..count],
-                    )
-                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                if target_unwritten {
+                    compensation
+                        .edge_scaled_write_block(
+                            edge,
+                            send_audio,
+                            static_gain,
+                            &mut self.return_scratch[target][..count],
+                        )
+                        .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                    *return_written_mask |= 1_u64 << target;
+                } else {
+                    compensation
+                        .edge_scaled_add_block(
+                            edge,
+                            send_audio,
+                            static_gain,
+                            &mut self.return_scratch[target][..count],
+                        )
+                        .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                }
                 continue;
+            }
+            if target_unwritten {
+                self.return_scratch[target][..count].fill([0.0; 2]);
+                *return_written_mask |= 1_u64 << target;
             }
             let buf = &mut scratch.send[..count];
             let send_origin = OriginWindow::from_incoming(
@@ -206,6 +225,7 @@ impl SessionPlayback {
         ctx: &RouteBlockContext<'_>,
         scratch: &mut RouteBlockScratch,
         capture: &mut Option<&mut dyn CaptureSink>,
+        return_written_mask: &mut u64,
     ) -> Result<(), SessionPlaybackError> {
         let count = ctx.count;
         let compensation = self
@@ -218,6 +238,11 @@ impl SessionPlayback {
         for feed_index in 0..compensation.graph.returns[index].feeds.len() {
             let feed = &compensation.graph.returns[index].feeds[feed_index];
             let (target, gain, edge) = (feed.target, feed.gain, feed.edge);
+            let target_unwritten = target < 64 && (*return_written_mask & (1_u64 << target)) == 0;
+            if target_unwritten {
+                self.return_scratch[target][..count].fill([0.0; 2]);
+                *return_written_mask |= 1_u64 << target;
+            }
             let fed = &mut scratch.audio[..count];
             for (dst, &src) in fed.iter_mut().zip(buf.iter()) {
                 *dst = [src[0] * gain, src[1] * gain];
@@ -248,8 +273,13 @@ impl SessionPlayback {
         capture: &mut Option<&mut dyn CaptureSink>,
         foreign: &mut dyn hex_lattice::ForeignProcessors,
         external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
+        return_written_mask: &mut u64,
     ) -> Result<(), SessionPlaybackError> {
         let count = ctx.count;
+        if index < 64 && (*return_written_mask & (1_u64 << index)) == 0 {
+            self.return_scratch[index][..count].fill([0.0; 2]);
+            *return_written_mask |= 1_u64 << index;
+        }
         let work_start = self.render_work.return_bus(index);
         let inline_res: Result<(), SessionPlaybackError> = (|| {
             let has_feeds = !self
@@ -289,7 +319,13 @@ impl SessionPlayback {
                         )
                         .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                 }
-                self.finish_compensated_return_from_send_buf(index, ctx, scratch, capture)
+                self.finish_compensated_return_from_send_buf(
+                    index,
+                    ctx,
+                    scratch,
+                    capture,
+                    return_written_mask,
+                )
             } else {
                 let compensation = self
                     .compensation

@@ -379,6 +379,83 @@ impl Clip {
     // source view before writing, then visit each contiguous piece in order.
     // No PCM owner is cloned or reclaimed, and no position modulo is needed
     // inside the per-frame mix loop.
+    /// Overwrite `output` with this clip's unity-gain samples normalized as
+    /// `0.0 + sample` (0-ULP bit-identical to zeroing `output` and calling
+    /// `render_neutral_additive` with `PreparedTrackMix::identity()`), avoiding
+    /// both the leading `bzero` and the read-modify-write of `output`.
+    pub(crate) fn render_neutral_overwrite(
+        &self,
+        position: u64,
+        phase: u64,
+        mut output: &mut [Frame],
+    ) -> bool {
+        if !self.active {
+            return false;
+        }
+        if let Some(metadata) = self.metadata.as_deref()
+            && (metadata.gain != 1.0
+                || metadata.reversed
+                || metadata.fade.is_some()
+                || metadata.sparse.is_some())
+        {
+            return false;
+        }
+        let Some(request_end) = position.checked_add(output.len() as u64) else {
+            return false;
+        };
+        if request_end > self.end {
+            return false;
+        }
+        let Some(source) = self.audio.as_ref().and_then(|audio| {
+            self.source_offset
+                .checked_add(self.source_length)
+                .and_then(|end| audio.frames().get(self.source_offset..end))
+        }) else {
+            return false;
+        };
+        let Ok(length) = u64::try_from(source.len()) else {
+            return false;
+        };
+        if length == 0 || phase >= length {
+            return false;
+        }
+        let Some(relative) = position.checked_sub(self.start) else {
+            return false;
+        };
+        let offset = if self.looping {
+            let relative = relative % length;
+            let until_wrap = length - phase;
+            if relative >= until_wrap {
+                relative - until_wrap
+            } else {
+                relative + phase
+            }
+        } else {
+            relative
+        };
+        let Ok(mut index) = usize::try_from(offset) else {
+            return false;
+        };
+        if index >= source.len() || (!self.looping && output.len() > source.len() - index) {
+            return false;
+        }
+        while !output.is_empty() {
+            let available = &source[index..];
+            let count = output.len().min(available.len());
+            let (chunk, tail) = output.split_at_mut(count);
+            for (destination, &sample) in chunk
+                .as_flattened_mut()
+                .iter_mut()
+                .zip(available[..count].as_flattened())
+            {
+                *destination = 0.0 + sample;
+            }
+            output = tail;
+            index = 0;
+        }
+        true
+    }
+
     pub(crate) fn render_neutral_additive(
         &self,
         position: u64,
@@ -897,5 +974,52 @@ mod tests {
                 "mix={mix:?}"
             );
         }
+    }
+
+    #[test]
+    fn render_neutral_overwrite_matches_zeroed_additive_bitwise() {
+        let pcm: Vec<Frame> = (0..19)
+            .map(|i| {
+                if i == 3 {
+                    [-0.0, 0.0]
+                } else {
+                    [(i as f32 - 9.0) * 0.125, (9.0 - i as f32) * 0.0625]
+                }
+            })
+            .collect();
+        let audio = Audio::new(48_000, pcm).unwrap();
+        for (looping, start, len, req_start, req_len) in [
+            (false, 10_u64, 19_u64, 12_u64, 14_usize),
+            (true, 10_u64, 128_u64, 17_u64, 64_usize),
+        ] {
+            let clip = Clip::new(audio.clone(), start, len, looping).unwrap();
+            let mut got = vec![[123.0_f32, -456.0_f32]; req_len];
+            let mut expected = vec![[0.0_f32; 2]; req_len];
+            assert!(clip.render_neutral_overwrite(req_start, 5, &mut got));
+            assert!(clip.render_neutral_additive(
+                req_start,
+                5,
+                &mut expected,
+                PreparedTrackMix::identity(),
+            ));
+            assert_eq!(
+                got.iter()
+                    .map(|f| [f[0].to_bits(), f[1].to_bits()])
+                    .collect::<Vec<_>>(),
+                expected
+                    .iter()
+                    .map(|f| [f[0].to_bits(), f[1].to_bits()])
+                    .collect::<Vec<_>>(),
+                "looping={looping}"
+            );
+        }
+
+        // Rejects non-neutral gain clips and out-of-range requests without mutating output.
+        let scaled = Clip::new(audio, 10, 19, false)
+            .unwrap()
+            .with_gain(hex_project::ClipGain::new(-6000).unwrap());
+        let mut untouched = [[9.0_f32, -9.0_f32]; 8];
+        assert!(!scaled.render_neutral_overwrite(10, 0, &mut untouched));
+        assert_eq!(untouched, [[9.0_f32, -9.0_f32]; 8]);
     }
 }

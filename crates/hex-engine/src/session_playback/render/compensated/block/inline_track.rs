@@ -16,6 +16,7 @@ impl SessionPlayback {
         inputs: RenderBlockInputs<'_>,
         foreign: &mut dyn hex_lattice::ForeignProcessors,
         external: Option<&dyn hex_lattice::NativeExternalAutomationSet>,
+        return_written_mask: &mut u64,
     ) -> Result<(), SessionPlaybackError> {
         let count = ctx.count;
         let work_start = self.render_work.track(index);
@@ -92,34 +93,44 @@ impl SessionPlayback {
                 } else {
                     &mut scratch.audio[..count]
                 };
-                audio.fill([0.0; 2]);
-                render_route_source_chunk(
-                    RouteSourceContext {
-                        revision: &self.revision,
-                        midi: crate::session_inventory::EffectiveSessionMidi::new(
-                            self.revision.session(),
-                            self.midi_admission.as_ref(),
-                        ),
-                        route,
-                        historical_floor,
-                        interactive_onset_floor: (ctx.loop_pass == 0)
-                            .then_some(self.interactive_onset_floor)
-                            .flatten(),
-                        suppressions: &self.suppression_scratch,
-                        continuations: &self.analytic_continuations,
-                        index,
-                        raw: true,
-                        loop_fade: ctx.loop_fade,
-                        timing: &ctx.timing,
-                        table: self.revision.session().sine_table(),
-                    },
-                    &mut self.spans,
-                    ctx.performance_frame,
-                    ctx.arrangement_frame,
-                    audio,
-                    pages.as_deref_mut(),
-                    SourceStage::audio(self.browser_audition.voices.for_track(route.id)),
-                )?;
+                let direct_overwrite = matches!(route.owner, RouteOwner::Arrangement)
+                    && route.audio_release.is_none()
+                    && self.browser_audition.voices.for_track(route.id).is_empty()
+                    && !ctx
+                        .loop_fade
+                        .is_some_and(|fade| fade.intersects(ctx.arrangement_frame, count))
+                    && self.revision.arrangement().tracks()[index]
+                        .try_render_raw_audio_overwrite(ctx.arrangement_frame, audio);
+                if !direct_overwrite {
+                    audio.fill([0.0; 2]);
+                    render_route_source_chunk(
+                        RouteSourceContext {
+                            revision: &self.revision,
+                            midi: crate::session_inventory::EffectiveSessionMidi::new(
+                                self.revision.session(),
+                                self.midi_admission.as_ref(),
+                            ),
+                            route,
+                            historical_floor,
+                            interactive_onset_floor: (ctx.loop_pass == 0)
+                                .then_some(self.interactive_onset_floor)
+                                .flatten(),
+                            suppressions: &self.suppression_scratch,
+                            continuations: &self.analytic_continuations,
+                            index,
+                            raw: true,
+                            loop_fade: ctx.loop_fade,
+                            timing: &ctx.timing,
+                            table: self.revision.session().sine_table(),
+                        },
+                        &mut self.spans,
+                        ctx.performance_frame,
+                        ctx.arrangement_frame,
+                        audio,
+                        pages.as_deref_mut(),
+                        SourceStage::audio(self.browser_audition.voices.for_track(route.id)),
+                    )?;
+                }
             }
 
             if let Some(input) = inputs.live_audio.filter(|input| input.track == route.id) {
@@ -423,7 +434,14 @@ impl SessionPlayback {
                 }
             }
 
-            self.finish_compensated_track_block(index, ctx, scratch, in_place_resident, capture)
+            self.finish_compensated_track_block(
+                index,
+                ctx,
+                scratch,
+                in_place_resident,
+                capture,
+                return_written_mask,
+            )
         })();
         self.render_work.finish(work_start);
         inline_res
