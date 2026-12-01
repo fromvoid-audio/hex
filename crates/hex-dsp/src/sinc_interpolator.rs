@@ -806,6 +806,307 @@ impl BlackmanSincBank<32, 32> {
         self.refine_true_peak_f64(x, [v0, v8, v16, v24, v32], c_bound, best, mask)
     }
 
+    /// Fused three-phase lockstep stereo `[L, R]` `f64` dot product loading each
+    /// stereo frame and filter tap once; bit-exact with two `dot3_f64` calls.
+    #[inline(always)]
+    fn dot3_stereo_f64(
+        x: &[[f64; 2]; 32],
+        h0: &[f64; 32],
+        h1: &[f64; 32],
+        h2: &[f64; 32],
+    ) -> ([f64; 2], [f64; 2], [f64; 2]) {
+        let mut a0 = [0.0_f64; 2];
+        let mut a1 = [0.0_f64; 2];
+        let mut a2 = [0.0_f64; 2];
+        let mut a3 = [0.0_f64; 2];
+        let mut b0 = [0.0_f64; 2];
+        let mut b1 = [0.0_f64; 2];
+        let mut b2 = [0.0_f64; 2];
+        let mut b3 = [0.0_f64; 2];
+        let mut c0 = [0.0_f64; 2];
+        let mut c1 = [0.0_f64; 2];
+        let mut c2 = [0.0_f64; 2];
+        let mut c3 = [0.0_f64; 2];
+        let mut i = 0;
+        while i < 32 {
+            let x0 = x[i];
+            let x1 = x[i + 1];
+            let x2 = x[i + 2];
+            let x3 = x[i + 3];
+
+            let h00 = h0[i];
+            let h01 = h0[i + 1];
+            let h02 = h0[i + 2];
+            let h03 = h0[i + 3];
+            a0[0] += x0[0] * h00;
+            a0[1] += x0[1] * h00;
+            a1[0] += x1[0] * h01;
+            a1[1] += x1[1] * h01;
+            a2[0] += x2[0] * h02;
+            a2[1] += x2[1] * h02;
+            a3[0] += x3[0] * h03;
+            a3[1] += x3[1] * h03;
+
+            let h10 = h1[i];
+            let h11 = h1[i + 1];
+            let h12 = h1[i + 2];
+            let h13 = h1[i + 3];
+            b0[0] += x0[0] * h10;
+            b0[1] += x0[1] * h10;
+            b1[0] += x1[0] * h11;
+            b1[1] += x1[1] * h11;
+            b2[0] += x2[0] * h12;
+            b2[1] += x2[1] * h12;
+            b3[0] += x3[0] * h13;
+            b3[1] += x3[1] * h13;
+
+            let h20 = h2[i];
+            let h21 = h2[i + 1];
+            let h22 = h2[i + 2];
+            let h23 = h2[i + 3];
+            c0[0] += x0[0] * h20;
+            c0[1] += x0[1] * h20;
+            c1[0] += x1[0] * h21;
+            c1[1] += x1[1] * h21;
+            c2[0] += x2[0] * h22;
+            c2[1] += x2[1] * h22;
+            c3[0] += x3[0] * h23;
+            c3[1] += x3[1] * h23;
+
+            i += 4;
+        }
+        (
+            [
+                (a0[0] + a1[0]) + (a2[0] + a3[0]),
+                (a0[1] + a1[1]) + (a2[1] + a3[1]),
+            ],
+            [
+                (b0[0] + b1[0]) + (b2[0] + b3[0]),
+                (b0[1] + b1[1]) + (b2[1] + b3[1]),
+            ],
+            [
+                (c0[0] + c1[0]) + (c2[0] + c3[0]),
+                (c0[1] + c1[1]) + (c2[1] + c3[1]),
+            ],
+        )
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn refine_true_peak_stereo_lane_f64(
+        &self,
+        x_stereo: &[[f64; 2]; 32],
+        lane: usize,
+        vs: [f64; 5],
+        c_bound: f64,
+        best: f64,
+        mask: u8,
+    ) -> f64 {
+        let x_lane: [f64; 32] = std::array::from_fn(|t| x_stereo[t][lane]);
+        self.refine_true_peak_f64(&x_lane, vs, c_bound, best, mask)
+    }
+
+    #[inline(always)]
+    fn finish_true_peak_lane_from_coarse(
+        &self,
+        x_stereo: &[[f64; 2]; 32],
+        lane: usize,
+        y8: f64,
+        y16: f64,
+        y24: f64,
+    ) -> f64 {
+        let y0 = x_stereo[15][lane];
+        let y32 = x_stereo[16][lane];
+        let v0 = y0.abs();
+        let v8 = y8.abs();
+        let v16 = y16.abs();
+        let v24 = y24.abs();
+        let v32 = y32.abs();
+        let best = v0.max(v8).max(v16).max(v24).max(v32);
+        if best == 0.0 {
+            return 0.0;
+        }
+        let d2_1 = y0 - 2.0 * y8 + y16;
+        let d2_2 = y8 - 2.0 * y16 + y24;
+        let d2_3 = y16 - 2.0 * y24 + y32;
+        let d2_l = 0.0625 * (x_stereo[14][lane] - 2.0 * y0 + y32).abs();
+        let d2_r = 0.0625 * (y0 - 2.0 * y32 + x_stereo[17][lane]).abs();
+        let d3_max = (d2_1 - d2_2).abs().max((d2_2 - d2_3).abs());
+        let c_bound = 1.25
+            * d2_1
+                .abs()
+                .max(d2_2.abs())
+                .max(d2_3.abs())
+                .max(d2_l)
+                .max(d2_r)
+            + d3_max
+            + 1.0e-5 * best;
+        let mask = u8::from(Self::interval_can_exceed_f64(v0, v8, c_bound, best))
+            | (u8::from(Self::interval_can_exceed_f64(v8, v16, c_bound, best)) << 1)
+            | (u8::from(Self::interval_can_exceed_f64(v16, v24, c_bound, best)) << 2)
+            | (u8::from(Self::interval_can_exceed_f64(v24, v32, c_bound, best)) << 3);
+        if mask == 0 {
+            return best;
+        }
+        self.refine_true_peak_stereo_lane_f64(
+            x_stereo,
+            lane,
+            [v0, v8, v16, v24, v32],
+            c_bound,
+            best,
+            mask,
+        )
+    }
+
+    /// Lockstep stereo `[L, R]` coarse-to-fine peak search over the exact
+    /// 32-phase, 32-tap Blackman-windowed sinc reconstruction. Bit-exact with
+    /// two independent [`Self::true_peak_lane_f64`] calls.
+    #[inline]
+    pub fn true_peak_stereo_pair_f64(&self, x: &[[f64; 2]; 32]) -> [f64; 2] {
+        let phases = &self.phases_f64;
+        let (y8, y16, y24) = Self::dot3_stereo_f64(x, &phases[8], &phases[16], &phases[24]);
+        [
+            self.finish_true_peak_lane_from_coarse(x, 0, y8[0], y16[0], y24[0]),
+            self.finish_true_peak_lane_from_coarse(x, 1, y8[1], y16[1], y24[1]),
+        ]
+    }
+
+    /// Outlined lockstep stereo `[L, R]` 3-phase coarse FIR pass over a sliding
+    /// chunk (`out_len <= 64`, `history.len() >= out_len + 32`). Writing each
+    /// phase to its own contiguous `[[f64; 2]]` output seeds LLVM's SLP
+    /// vectorizer cleanly on `[L, R]` pairs (`f64x2`) without cross-phase
+    /// `zip`/`ld1`/`ld2` shuffles. Bit-exact with `dot3_f64` per lane.
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn dot3_stereo_chunk_f64(
+        history: &[[f64; 2]],
+        h0: &[f64; 32],
+        h1: &[f64; 32],
+        h2: &[f64; 32],
+        y0_out: &mut [[f64; 2]; 64],
+        y1_out: &mut [[f64; 2]; 64],
+        y2_out: &mut [[f64; 2]; 64],
+        n: usize,
+    ) {
+        let n = n.min(64);
+        if history.len() < n + 32 {
+            return;
+        }
+        for k in 0..n {
+            let win = &history[k + 1..k + 33];
+            let mut a0 = [0.0_f64; 2];
+            let mut a1 = [0.0_f64; 2];
+            let mut a2 = [0.0_f64; 2];
+            let mut a3 = [0.0_f64; 2];
+            let mut b0 = [0.0_f64; 2];
+            let mut b1 = [0.0_f64; 2];
+            let mut b2 = [0.0_f64; 2];
+            let mut b3 = [0.0_f64; 2];
+            let mut c0 = [0.0_f64; 2];
+            let mut c1 = [0.0_f64; 2];
+            let mut c2 = [0.0_f64; 2];
+            let mut c3 = [0.0_f64; 2];
+            let mut i = 0;
+            while i < 32 {
+                let x0 = win[i];
+                let x1 = win[i + 1];
+                let x2 = win[i + 2];
+                let x3 = win[i + 3];
+
+                let w0 = h0[i];
+                let w1 = h0[i + 1];
+                let w2 = h0[i + 2];
+                let w3 = h0[i + 3];
+                a0 = [a0[0] + x0[0] * w0, a0[1] + x0[1] * w0];
+                a1 = [a1[0] + x1[0] * w1, a1[1] + x1[1] * w1];
+                a2 = [a2[0] + x2[0] * w2, a2[1] + x2[1] * w2];
+                a3 = [a3[0] + x3[0] * w3, a3[1] + x3[1] * w3];
+
+                let u0 = h1[i];
+                let u1 = h1[i + 1];
+                let u2 = h1[i + 2];
+                let u3 = h1[i + 3];
+                b0 = [b0[0] + x0[0] * u0, b0[1] + x0[1] * u0];
+                b1 = [b1[0] + x1[0] * u1, b1[1] + x1[1] * u1];
+                b2 = [b2[0] + x2[0] * u2, b2[1] + x2[1] * u2];
+                b3 = [b3[0] + x3[0] * u3, b3[1] + x3[1] * u3];
+
+                let v0 = h2[i];
+                let v1 = h2[i + 1];
+                let v2 = h2[i + 2];
+                let v3 = h2[i + 3];
+                c0 = [c0[0] + x0[0] * v0, c0[1] + x0[1] * v0];
+                c1 = [c1[0] + x1[0] * v1, c1[1] + x1[1] * v1];
+                c2 = [c2[0] + x2[0] * v2, c2[1] + x2[1] * v2];
+                c3 = [c3[0] + x3[0] * v3, c3[1] + x3[1] * v3];
+
+                i += 4;
+            }
+            y0_out[k] = [
+                (a0[0] + a1[0]) + (a2[0] + a3[0]),
+                (a0[1] + a1[1]) + (a2[1] + a3[1]),
+            ];
+            y1_out[k] = [
+                (b0[0] + b1[0]) + (b2[0] + b3[0]),
+                (b0[1] + b1[1]) + (b2[1] + b3[1]),
+            ];
+            y2_out[k] = [
+                (c0[0] + c1[0]) + (c2[0] + c3[0]),
+                (c0[1] + c1[1]) + (c2[1] + c3[1]),
+            ];
+        }
+    }
+
+    /// Evaluate stereo `[L, R]` true-peak detection across `out.len()` sliding
+    /// 32-tap windows in `history` (where window `k` is `&history[k + 1..k + 33]`,
+    /// requiring `history.len() >= out.len() + 32`). Bit-exact with calling
+    /// [`Self::true_peak_lane_f64`] per lane and frame.
+    #[inline(never)]
+    pub fn true_peak_stereo_chunk_f64(&self, history: &[[f64; 2]], out: &mut [[f64; 2]]) {
+        let total = out.len();
+        if total == 0 || history.len() < total + 32 {
+            out.fill([0.0; 2]);
+            return;
+        }
+        let phases = &self.phases_f64;
+        let h8 = &phases[8];
+        let h16 = &phases[16];
+        let h24 = &phases[24];
+        let mut y8_buf = [[0.0_f64; 2]; 64];
+        let mut y16_buf = [[0.0_f64; 2]; 64];
+        let mut y24_buf = [[0.0_f64; 2]; 64];
+        let mut base = 0;
+        while base < total {
+            let n = (total - base).min(64);
+            Self::dot3_stereo_chunk_f64(
+                &history[base..base + n + 32],
+                h8,
+                h16,
+                h24,
+                &mut y8_buf,
+                &mut y16_buf,
+                &mut y24_buf,
+                n,
+            );
+            for k in 0..n {
+                let Some(win) = history
+                    .get(base + k + 1..base + k + 33)
+                    .and_then(|s| <&[[f64; 2]; 32]>::try_from(s).ok())
+                else {
+                    out[base + k] = [0.0; 2];
+                    continue;
+                };
+                let y8 = y8_buf[k];
+                let y16 = y16_buf[k];
+                let y24 = y24_buf[k];
+                let p0 = self.finish_true_peak_lane_from_coarse(win, 0, y8[0], y16[0], y24[0]);
+                let p1 = self.finish_true_peak_lane_from_coarse(win, 1, y8[1], y16[1], y24[1]);
+                out[base + k] = [win[31][0].abs().max(p0), win[31][1].abs().max(p1)];
+            }
+            base += n;
+        }
+    }
+
     #[inline(always)]
     fn interval_can_exceed_f32(a: f32, b: f32, c_bound: f32, best: f32) -> bool {
         let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
@@ -1170,5 +1471,49 @@ mod tests {
                 "f32 under-read at step {step}: fast={fast_f32} exact={exact_f32}"
             );
         }
+    }
+
+    #[test]
+    fn true_peak_stereo_chunk_matches_scalar_lane_bit_for_bit() {
+        let bank = BlackmanSincBank::shared_32x32();
+        let mut history = [[0.0_f64; 2]; 32 + 96];
+        for (i, frame) in history.iter_mut().enumerate() {
+            let t = i as f64;
+            *frame = match i / 24 {
+                0 => [0.0, 0.0],
+                1 => [(t * 0.41).sin() * 0.9, (t * 2.87).cos() * 1.3],
+                2 => [
+                    if i % 2 == 0 { 1.1 } else { -1.1 },
+                    (t * 1.17).sin() * 0.65 + (t * 2.93).cos() * 0.65,
+                ],
+                _ => [(t * 0.19 + 0.5).sin() * 0.4, (t * 2.31 - 0.2).sin() * 1.8],
+            };
+        }
+        let mut chunk_out = [[0.0_f64; 2]; 96];
+        bank.true_peak_stereo_chunk_f64(&history, &mut chunk_out);
+        for (k, &got) in chunk_out.iter().enumerate() {
+            let win: &[[f64; 2]; 32] = history[k + 1..k + 33].try_into().unwrap();
+            let pair = bank.true_peak_stereo_pair_f64(win);
+            let xl: [f64; 32] = std::array::from_fn(|t| win[t][0]);
+            let xr: [f64; 32] = std::array::from_fn(|t| win[t][1]);
+            let exp_l = bank.true_peak_lane_f64(&xl);
+            let exp_r = bank.true_peak_lane_f64(&xr);
+            assert_eq!(pair[0].to_bits(), exp_l.to_bits(), "pair L frame {k}");
+            assert_eq!(pair[1].to_bits(), exp_r.to_bits(), "pair R frame {k}");
+            assert_eq!(
+                got[0].to_bits(),
+                win[31][0].abs().max(exp_l).to_bits(),
+                "chunk L frame {k}"
+            );
+            assert_eq!(
+                got[1].to_bits(),
+                win[31][1].abs().max(exp_r).to_bits(),
+                "chunk R frame {k}"
+            );
+        }
+        // Short history returns zeroed output safely without panicking.
+        let mut short_out = [[1.0_f64; 2]; 4];
+        bank.true_peak_stereo_chunk_f64(&history[..35], &mut short_out);
+        assert_eq!(short_out, [[0.0; 2]; 4]);
     }
 }
