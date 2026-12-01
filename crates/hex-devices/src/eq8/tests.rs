@@ -1282,3 +1282,111 @@ fn automated_and_non_automated_handoff_and_rollback_preserve_enabled_and_audio()
     plain_rt.commit_block();
     assert_eq!(first, second);
 }
+
+#[test]
+fn eq8_steady_fast_paths_and_lazy_committed_quiescence_match_oracle_bitwise() {
+    use hex_lattice::{EMPTY_DEVICE_RESOURCES, OwnedProcessorRuntime};
+
+    // 1. Inactive-band unity, non-unity, MidSide, and non-finite/edge samples match `process_frame` bit-for-bit.
+    for (mode, gain) in [
+        (0_u32, 1.0_f32),
+        (0_u32, 1.5_f32),
+        (0_u32, 0.0_f32),
+        (1_u32, 1.0_f32),
+        (2_u32, 1.0_f32),
+        (2_u32, 0.5_f32),
+    ] {
+        let mut state = EQ8_DEFINITION.default_state().unwrap();
+        state = EQ8_DEFINITION
+            .patch_parameter(&state, parameter::MODE, ParameterValue::Choice(mode))
+            .unwrap();
+        state = EQ8_DEFINITION
+            .patch_parameter(&state, parameter::OUTPUT_GAIN, ParameterValue::Float(gain))
+            .unwrap();
+        let prepared = PreparedEq8::new(decode(&state).unwrap(), 48_000).unwrap();
+        let mut block_rt = prepared.runtime();
+        let mut scalar_rt = prepared.runtime();
+
+        let mut input = [[0.0_f32; 2]; 131];
+        for (i, frame) in input.iter_mut().enumerate() {
+            let t = i as f32 * 0.07;
+            *frame = [(t.sin() * 0.8), (-t.cos() * 0.6)];
+        }
+        input[0] = [-0.0, 0.0];
+        input[5] = [f32::MIN_POSITIVE * 0.5, -f32::MIN_POSITIVE * 0.5];
+        input[17] = [f32::NAN, f32::INFINITY];
+        input[33] = [f32::NEG_INFINITY, f32::MAX];
+        input[64] = [-f32::MAX, 1.0e-20];
+
+        let mut block_out = input;
+        block_rt.process(&mut block_out);
+        let mut scalar_out = input;
+        for frame in &mut scalar_out {
+            *frame = scalar_rt.process_frame(*frame);
+        }
+        for (i, (b, s)) in block_out.iter().zip(&scalar_out).enumerate() {
+            assert_eq!(
+                [b[0].to_bits(), b[1].to_bits()],
+                [s[0].to_bits(), s[1].to_bits()],
+                "mode={mode} gain={gain} frame={i}: block={b:?} scalar={s:?}"
+            );
+        }
+    }
+
+    // 2. Active-band 128-frame steady chunk matches `process_frame` bit-for-bit,
+    //    and lazy `committed_is_quiescent()` reflects exact committed state mid-transaction.
+    let mut active_state = EQ8_DEFINITION.default_state().unwrap();
+    active_state = EQ8_DEFINITION
+        .patch_parameter(
+            &active_state,
+            parameter::enabled(0, 0),
+            ParameterValue::Bool(true),
+        )
+        .unwrap();
+    active_state = EQ8_DEFINITION
+        .patch_parameter(
+            &active_state,
+            parameter::gain(0, 0),
+            ParameterValue::Float(6.0),
+        )
+        .unwrap();
+    let prepared = PreparedEq8::new(decode(&active_state).unwrap(), 48_000).unwrap();
+    let mut rt = prepared.runtime();
+    let mut oracle = prepared.runtime();
+
+    assert!(rt.committed_is_quiescent());
+    assert!(rt.speculative_is_quiescent());
+
+    let mut block: [[f32; 2]; 128] =
+        std::array::from_fn(|i| [(i as f32 * 0.05).sin() * 0.4, (i as f32 * 0.03).cos() * 0.4]);
+    let mut scalar = block;
+    for frame in &mut scalar {
+        *frame = oracle.process_frame(*frame);
+    }
+
+    rt.begin_block();
+    assert!(rt.committed_is_quiescent());
+    rt.process_block(&mut block, &EMPTY_DEVICE_RESOURCES);
+    assert_eq!(block, scalar);
+    // Mid-transaction: speculative history is ringing, committed history is still quiescent!
+    assert!(!rt.speculative_is_quiescent());
+    assert!(rt.committed_is_quiescent());
+
+    rt.rollback_block();
+    assert!(rt.committed_is_quiescent());
+    assert!(rt.speculative_is_quiescent());
+
+    rt.begin_block();
+    let mut block2: [[f32; 2]; 128] =
+        std::array::from_fn(|i| [(i as f32 * 0.05).sin() * 0.4, (i as f32 * 0.03).cos() * 0.4]);
+    rt.process_block(&mut block2, &EMPTY_DEVICE_RESOURCES);
+    assert_eq!(block2, scalar);
+    rt.commit_block();
+    assert!(!rt.committed_is_quiescent());
+    assert!(!rt.speculative_is_quiescent());
+
+    // Opening a new transaction on non-quiescent committed state stays non-quiescent.
+    rt.begin_block();
+    assert!(!rt.committed_is_quiescent());
+    rt.commit_block();
+}

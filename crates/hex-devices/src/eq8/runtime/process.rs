@@ -206,8 +206,57 @@ impl Eq8Runtime {
             return false;
         }
 
+        const LIMIT_BITS: u32 = 1.0e10_f32.to_bits();
+        let gain = self.current_gain;
+        let is_mid_side = self.mode == ChannelMode::MidSide;
+        if self.active_bands == [[false; BAND_COUNT]; 2] {
+            if !is_mid_side && gain == 1.0 {
+                if !all_samples_finite(frames.as_flattened()) {
+                    for sample in frames.as_flattened_mut() {
+                        if !sample.is_finite() {
+                            *sample = 0.0;
+                        }
+                    }
+                }
+                return true;
+            }
+            let mut max_abs_bits = 0_u32;
+            for &sample in frames.as_flattened() {
+                max_abs_bits = max_abs_bits.max(sample.to_bits() & 0x7fff_ffff);
+            }
+            if max_abs_bits >= LIMIT_BITS {
+                return false;
+            }
+            if gain <= 1.0e20 {
+                if is_mid_side {
+                    for frame in frames.iter_mut() {
+                        let mid = (f64::from(frame[0]) + f64::from(frame[1])) * 0.5;
+                        let side = (f64::from(frame[0]) - f64::from(frame[1])) * 0.5;
+                        *frame = [((mid + side) * gain) as f32, ((mid - side) * gain) as f32];
+                    }
+                } else {
+                    for sample in frames.as_flattened_mut() {
+                        *sample = (f64::from(*sample) * gain) as f32;
+                    }
+                }
+            } else if is_mid_side {
+                for frame in frames.iter_mut() {
+                    let mid = (f64::from(frame[0]) + f64::from(frame[1])) * 0.5;
+                    let side = (f64::from(frame[0]) - f64::from(frame[1])) * 0.5;
+                    *frame = [
+                        finite_f32((mid + side) * gain),
+                        finite_f32((mid - side) * gain),
+                    ];
+                }
+            } else {
+                for sample in frames.as_flattened_mut() {
+                    *sample = finite_f32(f64::from(*sample) * gain);
+                }
+            }
+            return true;
+        }
+
         let mut stages_used = [[0_usize; BAND_COUNT]; 2];
-        let mut any_active = false;
         for (channel, channel_stages) in stages_used.iter_mut().enumerate() {
             for (band, band_stages) in channel_stages.iter_mut().enumerate() {
                 if !self.active_bands[channel][band] {
@@ -224,11 +273,9 @@ impl Eq8Runtime {
                     .find(|&s| coeffs[s] != Coefficients::IDENTITY || history[s] != [0.0, 0.0])
                     .map_or(0, |s| s + 1);
                 *band_stages = used;
-                any_active = true;
             }
         }
 
-        const LIMIT_BITS: u32 = 1.0e10_f32.to_bits();
         let mut max_abs_bits = 0_u32;
         let mut or_bits = 0_u32;
         for &sample in frames.as_flattened() {
@@ -255,28 +302,6 @@ impl Eq8Runtime {
             }
         }
 
-        let gain = self.current_gain;
-        if !any_active {
-            if self.mode == ChannelMode::MidSide {
-                for frame in frames.iter_mut() {
-                    let mid = (f64::from(frame[0]) + f64::from(frame[1])) * 0.5;
-                    let side = (f64::from(frame[0]) - f64::from(frame[1])) * 0.5;
-                    *frame = [
-                        finite_f32((mid + side) * gain),
-                        finite_f32((mid - side) * gain),
-                    ];
-                }
-            } else {
-                for frame in frames.iter_mut() {
-                    *frame = [
-                        finite_f32(f64::from(frame[0]) * gain),
-                        finite_f32(f64::from(frame[1]) * gain),
-                    ];
-                }
-            }
-            return true;
-        }
-
         for (channel, channel_stages) in stages_used.iter().enumerate() {
             for (band, &used) in channel_stages.iter().enumerate() {
                 if used > 0 {
@@ -285,10 +310,9 @@ impl Eq8Runtime {
             }
         }
 
-        let is_mid_side = self.mode == ChannelMode::MidSide;
-        let (exact_chunks, tail) = frames.as_chunks_mut::<256>();
+        let (exact_chunks, tail) = frames.as_chunks_mut::<128>();
         for chunk in exact_chunks {
-            let mut working: [[f64; 2]; 256] = if is_mid_side {
+            let mut working: [[f64; 2]; 128] = if is_mid_side {
                 std::array::from_fn(|i| {
                     let l = f64::from(chunk[i][0]);
                     let r = f64::from(chunk[i][1]);
@@ -433,7 +457,6 @@ impl Eq8Runtime {
         self.mode_fade = ModeFade::INACTIVE;
         self.enabled_bands = self.canonical_enabled_bands;
         self.rollback.open = false;
-        self.rollback.committed_quiescent = true;
         self.rollback.dirty_flags = 0;
         self.rollback.dirty_history = 0;
     }
@@ -638,19 +661,60 @@ impl Eq8Runtime {
             && self.audition_selection.is_none()
             && self.audition_request.is_none()
             && self.audition_mix == 0.0
-            && self
-                .audition_history
-                .iter()
-                .flatten()
-                .flatten()
-                .all(|value| *value == 0.0)
-            && self
-                .history
-                .iter()
-                .flatten()
-                .flatten()
-                .flatten()
-                .all(|value| *value == 0.0)
+            && slice_all_zero(self.audition_history.as_flattened().as_flattened())
+            && slice_all_zero(self.history.as_flattened().as_flattened().as_flattened())
+    }
+
+    fn committed_quiescent_under_rollback(&self) -> bool {
+        let mode_fade_active = if (self.rollback.dirty_flags & DIRTY_MODE_FADE) != 0 {
+            self.rollback.mode_fade.is_active()
+        } else {
+            self.mode_fade.is_active()
+        };
+        if mode_fade_active {
+            return false;
+        }
+        let (aud_sel, aud_req, aud_mix, aud_hist) =
+            if (self.rollback.dirty_flags & DIRTY_AUDITION) != 0 {
+                (
+                    self.rollback.audition_selection,
+                    self.rollback.audition_request,
+                    self.rollback.audition_mix,
+                    &self.rollback.audition_history,
+                )
+            } else {
+                (
+                    self.audition_selection,
+                    self.audition_request,
+                    self.audition_mix,
+                    &self.audition_history,
+                )
+            };
+        if aud_sel.is_some()
+            || aud_req.is_some()
+            || aud_mix != 0.0
+            || !slice_all_zero(aud_hist.as_flattened().as_flattened())
+        {
+            return false;
+        }
+        let dirty_history = self.rollback.dirty_history;
+        if dirty_history == 0 {
+            return slice_all_zero(self.history.as_flattened().as_flattened().as_flattened());
+        }
+        for channel in 0..2 {
+            for band in 0..BAND_COUNT {
+                let bit = 1_u16 << (channel * BAND_COUNT + band);
+                let bank = if (dirty_history & bit) != 0 {
+                    &self.rollback.history[channel][band]
+                } else {
+                    &self.history[channel][band]
+                };
+                if !slice_all_zero(bank.as_flattened()) {
+                    return false;
+                }
+            }
+        }
+        true
     }
 }
 
@@ -691,7 +755,6 @@ impl OwnedProcessorRuntime for Eq8Runtime {
         if self.rollback.open {
             self.rollback_block();
         }
-        self.rollback.committed_quiescent = self.is_quiescent();
         self.rollback.dirty_flags = 0;
         self.rollback.dirty_history = 0;
         self.rollback.open = true;
@@ -776,7 +839,7 @@ impl OwnedProcessorRuntime for Eq8Runtime {
     }
     fn committed_is_quiescent(&self) -> bool {
         if self.rollback.open {
-            self.rollback.committed_quiescent
+            self.committed_quiescent_under_rollback()
         } else {
             Eq8Runtime::is_quiescent(self)
         }
@@ -881,6 +944,25 @@ impl NativeProcessorAudition for Eq8Runtime {
             self.rollback.audition_history = [[[0.0; 2]; 4]; 2];
         }
     }
+}
+
+#[inline(always)]
+fn slice_all_zero(values: &[f64]) -> bool {
+    let mut or_bits = 0_u64;
+    for &value in values {
+        or_bits |= value.to_bits() & 0x7fff_ffff_ffff_ffff;
+    }
+    or_bits == 0
+}
+
+#[inline(always)]
+fn all_samples_finite(samples: &[f32]) -> bool {
+    const EXP_MASK: u32 = 0x7f80_0000;
+    let mut nonfinite = 0_u32;
+    for &sample in samples {
+        nonfinite |= u32::from((sample.to_bits() & EXP_MASK) == EXP_MASK);
+    }
+    nonfinite == 0
 }
 
 #[inline(always)]
