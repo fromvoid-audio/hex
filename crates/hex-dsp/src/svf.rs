@@ -593,6 +593,154 @@ impl SvfFilter {
         ]
     }
 
+    /// Step a stereo pair of two-stage [`SvfFilter`]s in lockstep `[L, R]` form
+    /// without per-sample [`flush_quiet`], returning `(output, min_state_mag)`.
+    /// Whenever both lanes of `min_state_mag` stay `>= crate::QUIET_FLOOR` and
+    /// all states remain finite, the result matches [`Self::step_stereo_precomputed`]
+    /// bit-for-bit; otherwise the caller replays the chunk through the flushing path.
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_stereo_precomputed_unflushed(
+        input: [f64; 2],
+        s0_ic1: &mut [f64; 2],
+        s0_ic2: &mut [f64; 2],
+        s1_ic1: &mut [f64; 2],
+        s1_ic2: &mut [f64; 2],
+        frame: SvfFrame,
+        a: f64,
+    ) -> ([f64; 2], [f64; 2]) {
+        let g = frame.g;
+        let k = frame.k;
+        let [w0, w1, w2] = frame.weights;
+
+        let v1_0 = [
+            a * (s0_ic1[0] + g * (input[0] - s0_ic2[0])),
+            a * (s0_ic1[1] + g * (input[1] - s0_ic2[1])),
+        ];
+        let v2_0 = [s0_ic2[0] + g * v1_0[0], s0_ic2[1] + g * v1_0[1]];
+        let high_0 = [
+            input[0] - k * v1_0[0] - v2_0[0],
+            input[1] - k * v1_0[1] - v2_0[1],
+        ];
+        let next_s0_ic1 = [2.0 * v1_0[0] - s0_ic1[0], 2.0 * v1_0[1] - s0_ic1[1]];
+        let next_s0_ic2 = [2.0 * v2_0[0] - s0_ic2[0], 2.0 * v2_0[1] - s0_ic2[1]];
+        *s0_ic1 = next_s0_ic1;
+        *s0_ic2 = next_s0_ic2;
+        let first = [
+            w0 * v2_0[0] + w1 * v1_0[0] + w2 * high_0[0],
+            w0 * v2_0[1] + w1 * v1_0[1] + w2 * high_0[1],
+        ];
+
+        let v1_1 = [
+            a * (s1_ic1[0] + g * (first[0] - s1_ic2[0])),
+            a * (s1_ic1[1] + g * (first[1] - s1_ic2[1])),
+        ];
+        let v2_1 = [s1_ic2[0] + g * v1_1[0], s1_ic2[1] + g * v1_1[1]];
+        let high_1 = [
+            first[0] - k * v1_1[0] - v2_1[0],
+            first[1] - k * v1_1[1] - v2_1[1],
+        ];
+        let next_s1_ic1 = [2.0 * v1_1[0] - s1_ic1[0], 2.0 * v1_1[1] - s1_ic1[1]];
+        let next_s1_ic2 = [2.0 * v2_1[0] - s1_ic2[0], 2.0 * v2_1[1] - s1_ic2[1]];
+        *s1_ic1 = next_s1_ic1;
+        *s1_ic2 = next_s1_ic2;
+        let second = [
+            w0 * v2_1[0] + w1 * v1_1[0] + w2 * high_1[0],
+            w0 * v2_1[1] + w1 * v1_1[1] + w2 * high_1[1],
+        ];
+
+        let min0 = [
+            next_s0_ic1[0].abs().min(next_s0_ic2[0].abs()),
+            next_s0_ic1[1].abs().min(next_s0_ic2[1].abs()),
+        ];
+        let min1 = [
+            next_s1_ic1[0].abs().min(next_s1_ic2[0].abs()),
+            next_s1_ic1[1].abs().min(next_s1_ic2[1].abs()),
+        ];
+        let min_mag = [min0[0].min(min1[0]), min0[1].min(min1[1])];
+
+        let filtered = [
+            first[0] + (second[0] - first[0]) * frame.cascade,
+            first[1] + (second[1] - first[1]) * frame.cascade,
+        ];
+        let out = [
+            input[0] + (filtered[0] - input[0]) * frame.wet,
+            input[1] + (filtered[1] - input[1]) * frame.wet,
+        ];
+        (out, min_mag)
+    }
+
+    /// Low-pass (`weights == [1.0, 0.0, 0.0]`) specialization of
+    /// [`Self::step_stereo_precomputed_unflushed`]. Includes `|v2_0|` and
+    /// `|v2_1|` in `min_mag` so whenever both lanes stay `>= crate::QUIET_FLOOR`
+    /// and all states remain finite, `v2` is guaranteed non-zero and eliding
+    /// `0.0 * v1 + 0.0 * high` matches [`Self::step_stereo_precomputed`] bit-for-bit.
+    #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_stereo_lowpass_precomputed_unflushed(
+        input: [f64; 2],
+        s0_ic1: &mut [f64; 2],
+        s0_ic2: &mut [f64; 2],
+        s1_ic1: &mut [f64; 2],
+        s1_ic2: &mut [f64; 2],
+        g: f64,
+        a: f64,
+        cascade: f64,
+        wet: f64,
+    ) -> ([f64; 2], [f64; 2]) {
+        let v1_0 = [
+            a * (s0_ic1[0] + g * (input[0] - s0_ic2[0])),
+            a * (s0_ic1[1] + g * (input[1] - s0_ic2[1])),
+        ];
+        let v2_0 = [s0_ic2[0] + g * v1_0[0], s0_ic2[1] + g * v1_0[1]];
+        let next_s0_ic1 = [2.0 * v1_0[0] - s0_ic1[0], 2.0 * v1_0[1] - s0_ic1[1]];
+        let next_s0_ic2 = [2.0 * v2_0[0] - s0_ic2[0], 2.0 * v2_0[1] - s0_ic2[1]];
+        *s0_ic1 = next_s0_ic1;
+        *s0_ic2 = next_s0_ic2;
+
+        let v1_1 = [
+            a * (s1_ic1[0] + g * (v2_0[0] - s1_ic2[0])),
+            a * (s1_ic1[1] + g * (v2_0[1] - s1_ic2[1])),
+        ];
+        let v2_1 = [s1_ic2[0] + g * v1_1[0], s1_ic2[1] + g * v1_1[1]];
+        let next_s1_ic1 = [2.0 * v1_1[0] - s1_ic1[0], 2.0 * v1_1[1] - s1_ic1[1]];
+        let next_s1_ic2 = [2.0 * v2_1[0] - s1_ic2[0], 2.0 * v2_1[1] - s1_ic2[1]];
+        *s1_ic1 = next_s1_ic1;
+        *s1_ic2 = next_s1_ic2;
+
+        let min0 = [
+            next_s0_ic1[0]
+                .abs()
+                .min(next_s0_ic2[0].abs())
+                .min(v2_0[0].abs()),
+            next_s0_ic1[1]
+                .abs()
+                .min(next_s0_ic2[1].abs())
+                .min(v2_0[1].abs()),
+        ];
+        let min1 = [
+            next_s1_ic1[0]
+                .abs()
+                .min(next_s1_ic2[0].abs())
+                .min(v2_1[0].abs()),
+            next_s1_ic1[1]
+                .abs()
+                .min(next_s1_ic2[1].abs())
+                .min(v2_1[1].abs()),
+        ];
+        let min_mag = [min0[0].min(min1[0]), min0[1].min(min1[1])];
+
+        let filtered = [
+            v2_0[0] + (v2_1[0] - v2_0[0]) * cascade,
+            v2_0[1] + (v2_1[1] - v2_0[1]) * cascade,
+        ];
+        let out = [
+            input[0] + (filtered[0] - input[0]) * wet,
+            input[1] + (filtered[1] - input[1]) * wet,
+        ];
+        (out, min_mag)
+    }
+
     #[inline]
     pub fn process(&mut self, input: f64, frame: SvfFrame) -> f64 {
         self.process_precomputed(input, frame, frame.norm())
@@ -907,5 +1055,80 @@ mod tests {
                 [ref_hi_s1[0], ref_hi_s1[1], ref_lo_s1[0], ref_lo_s1[1]].map(f32::to_bits)
             );
         }
+    }
+
+    #[test]
+    fn svf_filter_stereo_unflushed_and_lowpass_match_flushing_bit_for_bit() {
+        for mode in [
+            SvfMode::LowPass,
+            SvfMode::HighPass,
+            SvfMode::BandPass,
+            SvfMode::Notch,
+            SvfMode::Morph,
+        ] {
+            for cascade in [0.0_f64, 0.5, 1.0] {
+                let frame = SvfFrame::new(1_250.0, 48_000, mode, 0.35, 0.4, 1.0, cascade).unwrap();
+                let a = frame.norm();
+                let (mut r01, mut r02, mut r11, mut r12) =
+                    ([0.12, -0.15], [0.08, -0.09], [0.05, -0.06], [0.03, -0.04]);
+                let (mut u01, mut u02, mut u11, mut u12) = (r01, r02, r11, r12);
+                let (mut l01, mut l02, mut l11, mut l12) = (r01, r02, r11, r12);
+                for i in 0..64 {
+                    let x = [
+                        0.45 * ((i as f64) * 0.21 + 0.1).sin(),
+                        -0.40 * ((i as f64) * 0.17 + 0.3).cos(),
+                    ];
+                    let want = SvfFilter::step_stereo_precomputed(
+                        x, &mut r01, &mut r02, &mut r11, &mut r12, frame, a,
+                    );
+                    let (got, mag) = SvfFilter::step_stereo_precomputed_unflushed(
+                        x, &mut u01, &mut u02, &mut u11, &mut u12, frame, a,
+                    );
+                    assert!(
+                        mag[0] >= crate::QUIET_FLOOR && mag[1] >= crate::QUIET_FLOOR,
+                        "expected active states above quiet floor for mode={mode:?} i={i}"
+                    );
+                    assert_eq!(got.map(f64::to_bits), want.map(f64::to_bits));
+                    assert_eq!(u01.map(f64::to_bits), r01.map(f64::to_bits));
+                    assert_eq!(u02.map(f64::to_bits), r02.map(f64::to_bits));
+                    assert_eq!(u11.map(f64::to_bits), r11.map(f64::to_bits));
+                    assert_eq!(u12.map(f64::to_bits), r12.map(f64::to_bits));
+                    if mode == SvfMode::LowPass {
+                        let (got_lp, mag_lp) = SvfFilter::step_stereo_lowpass_precomputed_unflushed(
+                            x,
+                            &mut l01,
+                            &mut l02,
+                            &mut l11,
+                            &mut l12,
+                            frame.g(),
+                            a,
+                            frame.cascade(),
+                            frame.wet(),
+                        );
+                        assert!(mag_lp[0] >= crate::QUIET_FLOOR && mag_lp[1] >= crate::QUIET_FLOOR);
+                        assert_eq!(got_lp.map(f64::to_bits), want.map(f64::to_bits));
+                        assert_eq!(l01.map(f64::to_bits), r01.map(f64::to_bits));
+                        assert_eq!(l02.map(f64::to_bits), r02.map(f64::to_bits));
+                        assert_eq!(l11.map(f64::to_bits), r11.map(f64::to_bits));
+                        assert_eq!(l12.map(f64::to_bits), r12.map(f64::to_bits));
+                    }
+                }
+            }
+        }
+        // Verify zero/quiet inputs report `min_mag < QUIET_FLOOR` so callers trigger exact replay.
+        let lp = SvfFrame::new(1_000.0, 48_000, SvfMode::LowPass, 0.2, 0.0, 1.0, 1.0).unwrap();
+        let (mut z01, mut z02, mut z11, mut z12) = ([0.0; 2], [0.0; 2], [0.0; 2], [0.0; 2]);
+        let (_, mag) = SvfFilter::step_stereo_lowpass_precomputed_unflushed(
+            [-0.0, 0.0],
+            &mut z01,
+            &mut z02,
+            &mut z11,
+            &mut z12,
+            lp.g(),
+            lp.norm(),
+            lp.cascade(),
+            lp.wet(),
+        );
+        assert!(mag[0] < crate::QUIET_FLOOR && mag[1] < crate::QUIET_FLOOR);
     }
 }
