@@ -855,6 +855,43 @@ impl crate::inline_owned::InlineRuntimeState for GateRuntime {
             self.lookahead_buf[..len].copy_from_slice(&lookahead_buf[..len]);
         }
     }
+
+    #[inline]
+    fn copy_settled_state_from(&mut self, source: &Self) {
+        let Self {
+            base: _,
+            controls: _,
+            settings: _,
+            sample_rate: _,
+            threshold: _,
+            return_level: _,
+            floor_gain: _,
+            attack_frames: _,
+            hold_frames: _,
+            release_frames: _,
+            sidechain_gain_linear: _,
+            lookahead_frames: _,
+            open,
+            hold_elapsed,
+            gain_ramp,
+            meter,
+            sidechain_eq,
+            lookahead_pos,
+            lookahead_buf,
+        } = source;
+        self.open = *open;
+        self.hold_elapsed = *hold_elapsed;
+        self.gain_ramp = *gain_ramp;
+        self.meter = *meter;
+        if self.settings.sidechain_eq_mode != SidechainEqMode::Off {
+            self.sidechain_eq = *sidechain_eq;
+        }
+        let len = (self.lookahead_frames as usize).min(MAX_LOOKAHEAD_FRAMES);
+        if len > 0 {
+            self.lookahead_pos = *lookahead_pos;
+            self.lookahead_buf[..len].copy_from_slice(&lookahead_buf[..len]);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]

@@ -607,6 +607,35 @@ pub struct OverdriveRuntime {
     delay_index: usize,
     silent_frames: u32,
 }
+
+impl crate::inline_owned::InlineRuntimeState for OverdriveRuntime {
+    #[inline]
+    fn copy_settled_state_from(&mut self, source: &Self) {
+        let Self {
+            base_targets: _,
+            controls: _,
+            ramps,
+            rate: _,
+            channels,
+            envelope,
+            attack: _,
+            release: _,
+            dc_pole: _,
+            kernel: _,
+            delay,
+            delay_index,
+            silent_frames,
+        } = source;
+        if self.ramps.iter().any(|r| !r.is_settled()) || ramps.iter().any(|r| !r.is_settled()) {
+            self.ramps = *ramps;
+        }
+        self.channels = *channels;
+        self.envelope = *envelope;
+        self.delay = *delay;
+        self.delay_index = *delay_index;
+        self.silent_frames = *silent_frames;
+    }
+}
 #[inline(always)]
 fn samples_all_finite(samples: &[f32]) -> bool {
     const EXP_MASK: u32 = 0x7f80_0000;

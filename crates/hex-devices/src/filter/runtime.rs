@@ -550,6 +550,87 @@ impl crate::inline_owned::InlineRuntimeState for FilterRuntime {
         self.modulation = *modulation;
         self.silent_frames = *silent_frames;
     }
+
+    #[inline]
+    fn copy_settled_state_from(&mut self, source: &Self) {
+        let Self {
+            base: _,
+            controls: _,
+            target_frame,
+            frame,
+            ramp,
+            drive_lin,
+            phase_step,
+            phase_offset: _,
+            lfo_global_offset: _,
+            lfo_spin_ratio: _,
+            lfo_depth: _,
+            envelope_depth: _,
+            lane,
+            secondary_lp,
+            vowel_banks,
+            comb_buf,
+            comb_write,
+            resample_hold,
+            resample_phase,
+            env_attack_bits: _,
+            env_attack_coeff: _,
+            env_release_bits: _,
+            env_release_coeff: _,
+            env_hold_frames: _,
+            env_hold_remaining,
+            env_level,
+            phase_l,
+            phase_r,
+            sh_rng,
+            sh_value,
+            modulation,
+            silent_frames,
+        } = source;
+        if self.ramp > 0 || *ramp > 0 {
+            self.target_frame = *target_frame;
+            self.frame = *frame;
+            self.ramp = *ramp;
+            self.drive_lin = *drive_lin;
+        }
+        self.phase_step = *phase_step;
+        self.lane = *lane;
+        let limit = max_tail_frames_u32(self.base.rate);
+        let cleared = self.silent_frames >= limit || *silent_frames >= limit;
+        match ModeKind::from_mode(self.base.mode) {
+            ModeKind::Comb => {
+                self.comb_buf = *comb_buf;
+                self.comb_write = *comb_write;
+            }
+            ModeKind::NotchLp => {
+                self.secondary_lp = *secondary_lp;
+            }
+            ModeKind::Vowel => {
+                self.vowel_banks = *vowel_banks;
+            }
+            ModeKind::Resample => {
+                self.resample_hold = *resample_hold;
+                self.resample_phase = *resample_phase;
+            }
+            _ => {}
+        }
+        if cleared {
+            self.secondary_lp = *secondary_lp;
+            self.vowel_banks = *vowel_banks;
+            self.comb_buf = *comb_buf;
+            self.comb_write = *comb_write;
+            self.resample_hold = *resample_hold;
+            self.resample_phase = *resample_phase;
+        }
+        self.env_hold_remaining = *env_hold_remaining;
+        self.env_level = *env_level;
+        self.phase_l = *phase_l;
+        self.phase_r = *phase_r;
+        self.sh_rng = *sh_rng;
+        self.sh_value = *sh_value;
+        self.modulation = *modulation;
+        self.silent_frames = *silent_frames;
+    }
 }
 
 impl FilterRuntime {

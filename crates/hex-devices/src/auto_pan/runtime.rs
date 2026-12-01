@@ -9,6 +9,45 @@ pub struct AutoPanRuntime {
     pub(super) dsp: AutoPanDspState,
 }
 
+impl crate::inline_owned::InlineRuntimeState for AutoPanRuntime {
+    #[inline]
+    fn copy_settled_state_from(&mut self, source: &Self) {
+        let Self {
+            base: _,
+            controls: _,
+            dsp,
+        } = source;
+        if self.dsp.active_ramps == 0 && dsp.active_ramps == 0 {
+            let AutoPanDspState {
+                sample_rate: _,
+                ramp_frames: _,
+                phase_cycles,
+                cycle_count,
+                right_phase_cycles,
+                right_cycle_count,
+                amount: _,
+                rate_hz: _,
+                right_phase_degrees: _,
+                offset_degrees: _,
+                shape: _,
+                spin: _,
+                tremolo_mix: _,
+                invert_mix: _,
+                mod_mix: _,
+                waveform_weights: _,
+                active_ramps: _,
+                targets: _,
+            } = dsp;
+            self.dsp.phase_cycles = *phase_cycles;
+            self.dsp.cycle_count = *cycle_count;
+            self.dsp.right_phase_cycles = *right_phase_cycles;
+            self.dsp.right_cycle_count = *right_cycle_count;
+        } else {
+            self.dsp = *dsp;
+        }
+    }
+}
+
 pub(super) const RAMP_AMOUNT: u32 = 1 << 0;
 pub(super) const RAMP_RATE_HZ: u32 = 1 << 1;
 pub(super) const RAMP_RIGHT_PHASE: u32 = 1 << 2;

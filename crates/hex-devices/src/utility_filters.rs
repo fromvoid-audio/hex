@@ -158,6 +158,36 @@ pub struct UtilityFilterProcessor {
     mid_low_state: [[f64; 2]; 2],
 }
 
+impl crate::inline_owned::InlineRuntimeState for UtilityFilterProcessor {
+    #[inline]
+    fn copy_settled_state_from(&mut self, source: &Self) {
+        let Self {
+            dc_history_valid,
+            bass_history_valid,
+            automation: _,
+            prepared: _,
+            mute_ramp,
+            dc_input,
+            dc_output,
+            side_high_state,
+            mid_low_state,
+        } = source;
+        self.dc_history_valid = *dc_history_valid;
+        self.bass_history_valid = *bass_history_valid;
+        if self.mute_ramp.is_some() || mute_ramp.is_some() {
+            self.mute_ramp = *mute_ramp;
+        }
+        if self.prepared.dc_enabled {
+            self.dc_input = *dc_input;
+            self.dc_output = *dc_output;
+        }
+        if self.prepared.bass_enabled {
+            self.side_high_state = *side_high_state;
+            self.mid_low_state = *mid_low_state;
+        }
+    }
+}
+
 impl UtilityFilterProcessor {
     pub fn new(prepared: PreparedUtilityFilters) -> Self {
         Self::with_automation(prepared, None)
