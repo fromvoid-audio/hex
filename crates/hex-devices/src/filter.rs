@@ -1694,7 +1694,7 @@ mod tests {
                 -amp * ((i as f32) * 0.19 + 0.15).cos(),
             ]);
         }
-        let chunks = [0, 1, 255, 257, 64, 129];
+        let chunks = [0, 1, 255, 257, 2, 3, 4, 5, 50, 129];
         assert_eq!(chunks.iter().sum::<usize>(), input.len());
 
         for mode_choice in [0_u32, 1, 2, 3, 4] {

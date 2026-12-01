@@ -607,7 +607,7 @@ fn settled_256_speculative_and_replay_match_scalar_state_and_nonfinite() {
         ]);
     }
 
-    let chunks = [256, 256, 7, 11, 254];
+    let chunks = [256, 256, 0, 1, 2, 3, 4, 5, 11, 246];
     assert_eq!(chunks.iter().sum::<usize>(), signal.len());
 
     for (label, s) in [
