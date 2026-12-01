@@ -169,20 +169,165 @@ fn shape_adaa_fallback_8_cold<S: AdaaShaper>(
 
 #[inline(always)]
 fn max_abs_frame_8(prev: f64, driven: &[f64; OVERSAMPLE_8X_FACTOR]) -> f64 {
-    let a0 = driven[0].abs().max(driven[2].abs());
-    let a1 = driven[1].abs().max(driven[3].abs());
-    let b0 = driven[4].abs().max(driven[6].abs());
-    let b1 = driven[5].abs().max(driven[7].abs());
-    prev.abs().max(a0.max(b0).max(a1.max(b1)))
+    let mut m = [driven[0].abs(), driven[1].abs()];
+    for pair in driven[2..].chunks_exact(2) {
+        m[0] = m[0].max(pair[0].abs());
+        m[1] = m[1].max(pair[1].abs());
+    }
+    prev.abs().max(m[0].max(m[1]))
 }
 
 #[inline(always)]
 fn min_abs_delta_8(deltas: &[f64; OVERSAMPLE_8X_FACTOR]) -> f64 {
-    let a0 = deltas[0].abs().min(deltas[2].abs());
-    let a1 = deltas[1].abs().min(deltas[3].abs());
-    let b0 = deltas[4].abs().min(deltas[6].abs());
-    let b1 = deltas[5].abs().min(deltas[7].abs());
-    a0.min(b0).min(a1.min(b1))
+    let mut m = [deltas[0].abs(), deltas[1].abs()];
+    for pair in deltas[2..].chunks_exact(2) {
+        m[0] = m[0].min(pair[0].abs());
+        m[1] = m[1].min(pair[1].abs());
+    }
+    m[0].min(m[1])
+}
+
+const ADAA_TILE_FRAMES: usize = 16;
+const ADAA_TILE_SAMPLES: usize = ADAA_TILE_FRAMES * OVERSAMPLE_8X_FACTOR;
+
+/// Reusable stack scratch shared across all chunks within a single
+/// `process_block` or `process_stereo_block` call, amortizing stack zero-init
+/// while keeping `Oversampler8x` itself compact for transaction copies.
+struct ChunkScratch {
+    in_buf: [f32; PHASE_HIST + OVERSAMPLE_BLOCK_CHUNK],
+    phase_buf: [[f32; PHASE_ROWS]; OVERSAMPLE_8X_FACTOR],
+    up_buf: [[f32; OVERSAMPLE_8X_FACTOR]; OVERSAMPLE_BLOCK_CHUNK],
+}
+
+impl ChunkScratch {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            in_buf: [0.0; PHASE_HIST + OVERSAMPLE_BLOCK_CHUNK],
+            phase_buf: [[0.0; PHASE_ROWS]; OVERSAMPLE_8X_FACTOR],
+            up_buf: [[0.0; OVERSAMPLE_8X_FACTOR]; OVERSAMPLE_BLOCK_CHUNK],
+        }
+    }
+}
+
+/// Reusable stack scratch for `prefers_slice_antiderivative()` shapers only,
+/// elided at compile time for non-slice shapers (e.g. `all_linear` overdrive).
+struct SliceTileScratch {
+    /// Slot 0 holds `prev`; slots `1..=tile_samples` hold the scaled tile samples.
+    driven_buf: [f64; 1 + ADAA_TILE_SAMPLES],
+    /// Slot 0 holds `prev_ad`; slots `1..=tile_samples` hold `antiderivative_slice`.
+    ad_buf: [f64; 1 + ADAA_TILE_SAMPLES],
+}
+
+impl SliceTileScratch {
+    #[inline]
+    fn new() -> Self {
+        Self {
+            driven_buf: [0.0; 1 + ADAA_TILE_SAMPLES],
+            ad_buf: [0.0; 1 + ADAA_TILE_SAMPLES],
+        }
+    }
+}
+
+#[inline(never)]
+fn scale_up_tile_to_driven(
+    up_tile: &[[f32; OVERSAMPLE_8X_FACTOR]],
+    driven_dst: &mut [f64],
+    scale: f64,
+) {
+    for (dst, &up) in driven_dst.iter_mut().zip(up_tile.as_flattened().iter()) {
+        *dst = flush_quiet(f64::from(up) * scale);
+    }
+}
+
+/// Outlined sparse cold patcher for individual oversampled steps with
+/// `|d_curr - d_prev| < ADAA_EPSILON`, leaving all vectorized `fdiv.2d`
+/// samples untouched and keeping `shaper.value()` (`tanh`/`sin`) out of
+/// the hot NEON register file.
+#[cold]
+#[inline(never)]
+fn patch_adaa_small_deltas_cold<S: AdaaShaper>(
+    shaper: &S,
+    d_prev: &[f64],
+    d_curr: &[f64],
+    y_flat: &mut [f32],
+) {
+    for (dst, (&dc, &dp)) in y_flat.iter_mut().zip(d_curr.iter().zip(d_prev.iter())) {
+        if (dc - dp).abs() < ADAA_EPSILON {
+            *dst = flush_quiet(shaper.value((dc + dp) * 0.5)) as f32;
+        }
+    }
+}
+
+/// Monomorphic branchless NEON `fdiv.2d` ADAA pass for a 4-frame (32-sample)
+/// block. Computes all 32 quotients into `y4` in one pass and returns `true`
+/// iff every step satisfied `|delta| >= ADAA_EPSILON`.
+#[inline(never)]
+fn adaa_block4_one_pass(
+    d_prev: &[f64; 32],
+    d_curr: &[f64; 32],
+    a_prev: &[f64; 32],
+    a_curr: &[f64; 32],
+    y4: &mut [[f32; OVERSAMPLE_8X_FACTOR]; 4],
+) -> bool {
+    let mut small_mask = 0_u64;
+    let y_flat = y4.as_flattened_mut();
+    for i in 0..32 {
+        let delta = d_curr[i] - d_prev[i];
+        let is_fast = delta.abs() >= ADAA_EPSILON;
+        small_mask |= u64::from(!is_fast);
+        let safe_delta = if is_fast { delta } else { 1.0 };
+        y_flat[i] = flush_quiet((a_curr[i] - a_prev[i]) / safe_delta) as f32;
+    }
+    small_mask == 0
+}
+
+#[inline(always)]
+fn finish_adaa_frame_8<S: AdaaShaper>(
+    shaper: &S,
+    driven: &[f64; OVERSAMPLE_8X_FACTOR],
+    ad: &[f64; OVERSAMPLE_8X_FACTOR],
+    linear_limit: f64,
+    prev: &mut f64,
+    prev_ad: &mut f64,
+) -> [f32; OVERSAMPLE_8X_FACTOR] {
+    if linear_limit > 0.0 && max_abs_frame_8(*prev, driven) <= linear_limit {
+        return shape_linear_frame_8_cold(driven, prev, prev_ad);
+    }
+    let p = *prev;
+    let pad = *prev_ad;
+    let deltas = [
+        driven[0] - p,
+        driven[1] - driven[0],
+        driven[2] - driven[1],
+        driven[3] - driven[2],
+        driven[4] - driven[3],
+        driven[5] - driven[4],
+        driven[6] - driven[5],
+        driven[7] - driven[6],
+    ];
+    let out = if min_abs_delta_8(&deltas) >= ADAA_EPSILON {
+        let diffs = [
+            ad[0] - pad,
+            ad[1] - ad[0],
+            ad[2] - ad[1],
+            ad[3] - ad[2],
+            ad[4] - ad[3],
+            ad[5] - ad[4],
+            ad[6] - ad[5],
+            ad[7] - ad[6],
+        ];
+        let mut y = [0.0_f32; OVERSAMPLE_8X_FACTOR];
+        for lane in 0..OVERSAMPLE_8X_FACTOR {
+            y[lane] = flush_quiet(diffs[lane] / deltas[lane]) as f32;
+        }
+        y
+    } else {
+        shape_adaa_fallback_8_cold(shaper, driven, ad, p, pad)
+    };
+    *prev = driven[OVERSAMPLE_8X_FACTOR - 1];
+    *prev_ad = ad[OVERSAMPLE_8X_FACTOR - 1];
+    out
 }
 
 #[inline(always)]
@@ -760,19 +905,32 @@ impl Oversampler8x {
         kernel: &KaiserOversample8xKernel,
         shaper: &impl AdaaShaper,
     ) {
+        if samples.is_empty() {
+            return;
+        }
         if self.zero_run >= OVERSAMPLE_8X_DRAIN_FRAMES
             && samples.iter().all(|&s| flush_quiet_f32(s) == 0.0)
         {
             samples.fill(0.0);
             return;
         }
-        for chunk in samples.chunks_mut(OVERSAMPLE_BLOCK_CHUNK) {
-            self.process_chunk(chunk, drive, kernel, shaper);
-        }
+        let mut scratch = ChunkScratch::new();
+        let mut tile_scratch = shaper
+            .prefers_slice_antiderivative()
+            .then(SliceTileScratch::new);
+        self.process_block_with_scratch(
+            samples,
+            drive,
+            kernel,
+            shaper,
+            &mut scratch,
+            tile_scratch.as_mut(),
+        );
     }
 
     /// Process deinterleaved stereo SoA `&mut [f32]` L/R slices in place through
-    /// two independent `Oversampler8x` channel states.
+    /// two independent `Oversampler8x` channel states, sharing one stack scratch
+    /// across all chunks of both channels.
     #[inline]
     pub fn process_stereo_block(
         left_stage: &mut Self,
@@ -784,8 +942,70 @@ impl Oversampler8x {
         shaper: &impl AdaaShaper,
     ) {
         let n = left.len().min(right.len());
-        left_stage.process_block(&mut left[..n], drive, kernel, shaper);
-        right_stage.process_block(&mut right[..n], drive, kernel, shaper);
+        if n == 0 {
+            return;
+        }
+        let left = &mut left[..n];
+        let right = &mut right[..n];
+        let left_silent = left_stage.zero_run >= OVERSAMPLE_8X_DRAIN_FRAMES
+            && left.iter().all(|&s| flush_quiet_f32(s) == 0.0);
+        let right_silent = right_stage.zero_run >= OVERSAMPLE_8X_DRAIN_FRAMES
+            && right.iter().all(|&s| flush_quiet_f32(s) == 0.0);
+        if left_silent {
+            left.fill(0.0);
+        }
+        if right_silent {
+            right.fill(0.0);
+        }
+        if left_silent && right_silent {
+            return;
+        }
+        let mut scratch = ChunkScratch::new();
+        let mut tile_scratch = shaper
+            .prefers_slice_antiderivative()
+            .then(SliceTileScratch::new);
+        if !left_silent {
+            left_stage.process_block_with_scratch(
+                left,
+                drive,
+                kernel,
+                shaper,
+                &mut scratch,
+                tile_scratch.as_mut(),
+            );
+        }
+        if !right_silent {
+            right_stage.process_block_with_scratch(
+                right,
+                drive,
+                kernel,
+                shaper,
+                &mut scratch,
+                tile_scratch.as_mut(),
+            );
+        }
+    }
+
+    #[inline]
+    fn process_block_with_scratch<S: AdaaShaper>(
+        &mut self,
+        samples: &mut [f32],
+        drive: f64,
+        kernel: &KaiserOversample8xKernel,
+        shaper: &S,
+        scratch: &mut ChunkScratch,
+        mut tile_scratch: Option<&mut SliceTileScratch>,
+    ) {
+        for chunk in samples.chunks_mut(OVERSAMPLE_BLOCK_CHUNK) {
+            self.process_chunk(
+                chunk,
+                drive,
+                kernel,
+                shaper,
+                scratch,
+                tile_scratch.as_deref_mut(),
+            );
+        }
     }
 
     #[inline(never)]
@@ -795,6 +1015,8 @@ impl Oversampler8x {
         drive: f64,
         kernel: &KaiserOversample8xKernel,
         shaper: &S,
+        scratch: &mut ChunkScratch,
+        tile_scratch: Option<&mut SliceTileScratch>,
     ) {
         let n = samples.len();
         debug_assert!(n <= OVERSAMPLE_BLOCK_CHUNK);
@@ -822,16 +1044,15 @@ impl Oversampler8x {
         }
 
         // 1. Contiguous base-rate input buffer: [11 history | n new samples].
-        let mut in_buf = [0.0_f32; PHASE_HIST + OVERSAMPLE_BLOCK_CHUNK];
-        in_buf[..PHASE_HIST].copy_from_slice(&self.in_hist);
-        in_buf[PHASE_HIST..PHASE_HIST + n].copy_from_slice(samples);
-        self.in_hist.copy_from_slice(&in_buf[n..n + PHASE_HIST]);
+        scratch.in_buf[..PHASE_HIST].copy_from_slice(&self.in_hist);
+        scratch.in_buf[PHASE_HIST..PHASE_HIST + n].copy_from_slice(samples);
+        self.in_hist
+            .copy_from_slice(&scratch.in_buf[n..n + PHASE_HIST]);
 
         // 2. Phase-major 8x shaped buffer: [11 history | n new samples] per phase.
         //    Written directly by ADAA and consumed directly by `decimate_8x_chunk`
         //    with zero intermediate interleaved buffer and zero deinterleave pass.
-        let mut phase_buf = [[0.0_f32; PHASE_ROWS]; OVERSAMPLE_8X_FACTOR];
-        for (dst_row, src_hist) in phase_buf.iter_mut().zip(&self.shaped_phase_hist) {
+        for (dst_row, src_hist) in scratch.phase_buf.iter_mut().zip(&self.shaped_phase_hist) {
             dst_row[..PHASE_HIST].copy_from_slice(src_hist);
         }
 
@@ -839,14 +1060,23 @@ impl Oversampler8x {
         let linear_limit = shaper.linear_limit();
         let mut prev = self.previous;
         let mut prev_ad = self.previous_antiderivative;
-        let mut up_buf = [[0.0_f32; OVERSAMPLE_8X_FACTOR]; OVERSAMPLE_BLOCK_CHUNK];
 
         // 2a. Outlined shared 8-wide lag-major interpolation (2-frame lockstep),
         //     tracking `max(|up|)` in registers only when `linear_limit > 0.0`.
         let max_up = if linear_limit > 0.0 {
-            interpolate_8x_chunk::<true>(&in_buf, n, &kernel.interp_by_lag_f32, &mut up_buf)
+            interpolate_8x_chunk::<true>(
+                &scratch.in_buf,
+                n,
+                &kernel.interp_by_lag_f32,
+                &mut scratch.up_buf,
+            )
         } else {
-            interpolate_8x_chunk::<false>(&in_buf, n, &kernel.interp_by_lag_f32, &mut up_buf)
+            interpolate_8x_chunk::<false>(
+                &scratch.in_buf,
+                n,
+                &kernel.interp_by_lag_f32,
+                &mut scratch.up_buf,
+            )
         };
 
         // 2b. Decoupled 8-wide ADAA shaping: if the entire chunk stays inside
@@ -859,73 +1089,113 @@ impl Oversampler8x {
             && prev.abs() <= linear_limit
             && f64::from(max_up) * scale <= linear_limit;
         if all_linear {
-            shape_all_linear_to_phase_buf(&up_buf, n, scale, &mut prev, &mut phase_buf);
+            shape_all_linear_to_phase_buf(
+                &scratch.up_buf,
+                n,
+                scale,
+                &mut prev,
+                &mut scratch.phase_buf,
+            );
             prev_ad = 0.5 * prev * prev;
-        } else if shaper.prefers_slice_antiderivative() {
-            const TILE_FRAMES: usize = 16;
-            let mut driven_buf = [[0.0_f64; OVERSAMPLE_8X_FACTOR]; TILE_FRAMES];
-            let mut ad_buf = [[0.0_f64; OVERSAMPLE_8X_FACTOR]; TILE_FRAMES];
+        } else if shaper.prefers_slice_antiderivative()
+            && let Some(tile) = tile_scratch
+        {
             let mut frame_off = 0;
             while frame_off < n {
-                let tile_frames = (n - frame_off).min(TILE_FRAMES);
-                for (dst_frame, up_frame) in driven_buf[..tile_frames]
-                    .iter_mut()
-                    .zip(&up_buf[frame_off..frame_off + tile_frames])
-                {
-                    for p in 0..OVERSAMPLE_8X_FACTOR {
-                        dst_frame[p] = flush_quiet(f64::from(up_frame[p]) * scale);
-                    }
-                }
-                shaper.antiderivative_slice(
-                    driven_buf[..tile_frames].as_flattened(),
-                    ad_buf[..tile_frames].as_flattened_mut(),
+                let tile_frames = (n - frame_off).min(ADAA_TILE_FRAMES);
+                let tile_samples = tile_frames * OVERSAMPLE_8X_FACTOR;
+                tile.driven_buf[0] = prev;
+                tile.ad_buf[0] = prev_ad;
+                scale_up_tile_to_driven(
+                    &scratch.up_buf[frame_off..frame_off + tile_frames],
+                    &mut tile.driven_buf[1..1 + tile_samples],
+                    scale,
                 );
-                for local_i in 0..tile_frames {
-                    let driven = &driven_buf[local_i];
-                    let row = PHASE_HIST + frame_off + local_i;
-                    if linear_limit > 0.0 && max_abs_frame_8(prev, driven) <= linear_limit {
-                        let out = shape_linear_frame_8_cold(driven, &mut prev, &mut prev_ad);
-                        write_phase_row(&mut phase_buf, row, out);
-                        continue;
-                    }
-                    let ad = &ad_buf[local_i];
-                    let deltas = [
-                        driven[0] - prev,
-                        driven[1] - driven[0],
-                        driven[2] - driven[1],
-                        driven[3] - driven[2],
-                        driven[4] - driven[3],
-                        driven[5] - driven[4],
-                        driven[6] - driven[5],
-                        driven[7] - driven[6],
-                    ];
-                    let out = if min_abs_delta_8(&deltas) >= ADAA_EPSILON {
-                        let diffs = [
-                            ad[0] - prev_ad,
-                            ad[1] - ad[0],
-                            ad[2] - ad[1],
-                            ad[3] - ad[2],
-                            ad[4] - ad[3],
-                            ad[5] - ad[4],
-                            ad[6] - ad[5],
-                            ad[7] - ad[6],
-                        ];
-                        let mut y = [0.0_f32; OVERSAMPLE_8X_FACTOR];
-                        for p in 0..OVERSAMPLE_8X_FACTOR {
-                            y[p] = flush_quiet(diffs[p] / deltas[p]) as f32;
+                shaper.antiderivative_slice(
+                    &tile.driven_buf[1..1 + tile_samples],
+                    &mut tile.ad_buf[1..1 + tile_samples],
+                );
+                if linear_limit <= 0.0 {
+                    let mut local_i = 0;
+                    while local_i + 4 <= tile_frames {
+                        let s0 = local_i * OVERSAMPLE_8X_FACTOR;
+                        let (d_prev_blocks, _) = tile.driven_buf[s0..s0 + 32].as_chunks::<32>();
+                        let (d_curr_blocks, _) = tile.driven_buf[s0 + 1..s0 + 33].as_chunks::<32>();
+                        let (a_prev_blocks, _) = tile.ad_buf[s0..s0 + 32].as_chunks::<32>();
+                        let (a_curr_blocks, _) = tile.ad_buf[s0 + 1..s0 + 33].as_chunks::<32>();
+                        let mut y4 = [[0.0_f32; OVERSAMPLE_8X_FACTOR]; 4];
+                        let all_fast = adaa_block4_one_pass(
+                            &d_prev_blocks[0],
+                            &d_curr_blocks[0],
+                            &a_prev_blocks[0],
+                            &a_curr_blocks[0],
+                            &mut y4,
+                        );
+                        if !all_fast {
+                            patch_adaa_small_deltas_cold(
+                                shaper,
+                                &d_prev_blocks[0],
+                                &d_curr_blocks[0],
+                                y4.as_flattened_mut(),
+                            );
                         }
-                        y
-                    } else {
-                        shape_adaa_fallback_8_cold(shaper, driven, ad, prev, prev_ad)
-                    };
-                    write_phase_row(&mut phase_buf, row, out);
-                    prev = driven[OVERSAMPLE_8X_FACTOR - 1];
-                    prev_ad = ad[OVERSAMPLE_8X_FACTOR - 1];
+                        write_phase_block4(
+                            &mut scratch.phase_buf,
+                            PHASE_HIST + frame_off + local_i,
+                            &y4,
+                        );
+                        local_i += 4;
+                    }
+                    prev = tile.driven_buf[local_i * OVERSAMPLE_8X_FACTOR];
+                    prev_ad = tile.ad_buf[local_i * OVERSAMPLE_8X_FACTOR];
+                    while local_i < tile_frames {
+                        let s0 = local_i * OVERSAMPLE_8X_FACTOR;
+                        let (d_fr, _) = tile.driven_buf[s0 + 1..s0 + 1 + OVERSAMPLE_8X_FACTOR]
+                            .as_chunks::<OVERSAMPLE_8X_FACTOR>();
+                        let (a_fr, _) = tile.ad_buf[s0 + 1..s0 + 1 + OVERSAMPLE_8X_FACTOR]
+                            .as_chunks::<OVERSAMPLE_8X_FACTOR>();
+                        let out = finish_adaa_frame_8(
+                            shaper,
+                            &d_fr[0],
+                            &a_fr[0],
+                            0.0,
+                            &mut prev,
+                            &mut prev_ad,
+                        );
+                        write_phase_row(
+                            &mut scratch.phase_buf,
+                            PHASE_HIST + frame_off + local_i,
+                            out,
+                        );
+                        local_i += 1;
+                    }
+                } else {
+                    let (driven_frames, _) =
+                        tile.driven_buf[1..1 + tile_samples].as_chunks::<OVERSAMPLE_8X_FACTOR>();
+                    let (ad_frames, _) =
+                        tile.ad_buf[1..1 + tile_samples].as_chunks::<OVERSAMPLE_8X_FACTOR>();
+                    for (local_i, (driven, ad)) in
+                        driven_frames.iter().zip(ad_frames.iter()).enumerate()
+                    {
+                        let out = finish_adaa_frame_8(
+                            shaper,
+                            driven,
+                            ad,
+                            linear_limit,
+                            &mut prev,
+                            &mut prev_ad,
+                        );
+                        write_phase_row(
+                            &mut scratch.phase_buf,
+                            PHASE_HIST + frame_off + local_i,
+                            out,
+                        );
+                    }
                 }
                 frame_off += tile_frames;
             }
         } else {
-            for (i, up) in up_buf[..n].iter().enumerate() {
+            for (i, up) in scratch.up_buf[..n].iter().enumerate() {
                 let driven: [f64; OVERSAMPLE_8X_FACTOR] = [
                     flush_quiet(f64::from(up[0]) * scale),
                     flush_quiet(f64::from(up[1]) * scale),
@@ -939,52 +1209,22 @@ impl Oversampler8x {
                 let row = PHASE_HIST + i;
                 if linear_limit > 0.0 && max_abs_frame_8(prev, &driven) <= linear_limit {
                     let out = shape_linear_frame_8_cold(&driven, &mut prev, &mut prev_ad);
-                    write_phase_row(&mut phase_buf, row, out);
+                    write_phase_row(&mut scratch.phase_buf, row, out);
                     continue;
                 }
                 let ad = shaper.antiderivative_8(&driven);
-                let deltas = [
-                    driven[0] - prev,
-                    driven[1] - driven[0],
-                    driven[2] - driven[1],
-                    driven[3] - driven[2],
-                    driven[4] - driven[3],
-                    driven[5] - driven[4],
-                    driven[6] - driven[5],
-                    driven[7] - driven[6],
-                ];
-                let out = if min_abs_delta_8(&deltas) >= ADAA_EPSILON {
-                    let diffs = [
-                        ad[0] - prev_ad,
-                        ad[1] - ad[0],
-                        ad[2] - ad[1],
-                        ad[3] - ad[2],
-                        ad[4] - ad[3],
-                        ad[5] - ad[4],
-                        ad[6] - ad[5],
-                        ad[7] - ad[6],
-                    ];
-                    let mut y = [0.0_f32; OVERSAMPLE_8X_FACTOR];
-                    for p in 0..OVERSAMPLE_8X_FACTOR {
-                        y[p] = flush_quiet(diffs[p] / deltas[p]) as f32;
-                    }
-                    y
-                } else {
-                    shape_adaa_fallback_8_cold(shaper, &driven, &ad, prev, prev_ad)
-                };
-                write_phase_row(&mut phase_buf, row, out);
-                prev = driven[OVERSAMPLE_8X_FACTOR - 1];
-                prev_ad = ad[OVERSAMPLE_8X_FACTOR - 1];
+                let out = finish_adaa_frame_8(shaper, &driven, &ad, 0.0, &mut prev, &mut prev_ad);
+                write_phase_row(&mut scratch.phase_buf, row, out);
             }
         }
         self.previous = prev;
         self.previous_antiderivative = prev_ad;
-        for (dst_hist, src_row) in self.shaped_phase_hist.iter_mut().zip(&phase_buf) {
+        for (dst_hist, src_row) in self.shaped_phase_hist.iter_mut().zip(&scratch.phase_buf) {
             dst_hist.copy_from_slice(&src_row[n..n + PHASE_HIST]);
         }
 
         // 3. Outlined shared 8-frame symmetric decimation directly from `phase_buf`.
-        decimate_8x_chunk(&phase_buf, &kernel.half_taps_f32, samples);
+        decimate_8x_chunk(&scratch.phase_buf, &kernel.half_taps_f32, samples);
 
         if self.zero_run >= OVERSAMPLE_8X_DRAIN_FRAMES {
             self.in_hist = [0.0; PHASE_HIST];
@@ -1260,5 +1500,89 @@ mod tests {
             assert_eq!(actual, expected, "output parity failed for drive={drive}");
             assert_eq!(blocked, single, "state parity failed for drive={drive}");
         }
+    }
+
+    #[test]
+    fn stereo_and_block_slice_adaa_match_sample_bit_for_bit_across_plateaus_and_partitions() {
+        struct SliceTanhShaper;
+        impl AdaaShaper for SliceTanhShaper {
+            fn tag(&self) -> u8 {
+                31
+            }
+            fn value(&self, x: f64) -> f64 {
+                x.tanh()
+            }
+            fn antiderivative(&self, x: f64) -> f64 {
+                fast_ln_cosh_f64(x)
+            }
+            fn prefers_slice_antiderivative(&self) -> bool {
+                true
+            }
+            fn antiderivative_slice(&self, xs: &[f64], out: &mut [f64]) {
+                crate::window::fast_ln_cosh_f64_slice(xs, out);
+            }
+        }
+
+        let kernel = KaiserOversample8xKernel::shared();
+        let partitions = [1, 3, 15, 16, 17, 63, 64, 65, 256, 257];
+        let total: usize = partitions.iter().sum();
+        // Mix active waveform, flat constant plateaus (triggering sparse `< ADAA_EPSILON`
+        // fallback patching inside 4-frame blocks), and drained silence segments.
+        let left_in: Vec<f32> = (0..total)
+            .map(|i| {
+                if (40..72).contains(&i) {
+                    0.42
+                } else if (200..260).contains(&i) {
+                    0.0
+                } else {
+                    0.75 * ((i as f32) * 0.19).sin()
+                }
+            })
+            .collect();
+        let right_in: Vec<f32> = (0..total)
+            .map(|i| {
+                if i < 120 {
+                    0.0
+                } else if (180..215).contains(&i) {
+                    -0.33
+                } else {
+                    -0.65 * ((i as f32) * 0.27).cos()
+                }
+            })
+            .collect();
+
+        let mut single_l = Oversampler8x::new();
+        let mut single_r = Oversampler8x::new();
+        let expected_l: Vec<f32> = left_in
+            .iter()
+            .map(|&s| single_l.process_sample(f64::from(s), 4.5, kernel, &SliceTanhShaper) as f32)
+            .collect();
+        let expected_r: Vec<f32> = right_in
+            .iter()
+            .map(|&s| single_r.process_sample(f64::from(s), 4.5, kernel, &SliceTanhShaper) as f32)
+            .collect();
+
+        let mut stereo_l = Oversampler8x::new();
+        let mut stereo_r = Oversampler8x::new();
+        let mut actual_l = left_in.clone();
+        let mut actual_r = right_in.clone();
+        let mut offset = 0;
+        for len in partitions {
+            Oversampler8x::process_stereo_block(
+                &mut stereo_l,
+                &mut stereo_r,
+                &mut actual_l[offset..offset + len],
+                &mut actual_r[offset..offset + len],
+                4.5,
+                kernel,
+                &SliceTanhShaper,
+            );
+            offset += len;
+        }
+
+        assert_eq!(actual_l, expected_l, "stereo left output parity mismatch");
+        assert_eq!(actual_r, expected_r, "stereo right output parity mismatch");
+        assert_eq!(stereo_l, single_l, "stereo left state parity mismatch");
+        assert_eq!(stereo_r, single_r, "stereo right state parity mismatch");
     }
 }
