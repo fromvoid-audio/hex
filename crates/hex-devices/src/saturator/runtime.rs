@@ -40,6 +40,53 @@ pub struct SaturatorRuntime {
     pub(super) tail_limit: u32,
 }
 
+impl crate::inline_owned::InlineRuntimeState for SaturatorRuntime {
+    #[inline]
+    fn copy_settled_state_from(&mut self, source: &Self) {
+        let Self {
+            base: _,
+            controls: _,
+            settings: _,
+            sample_rate: _,
+            gain_ramps,
+            kernel: _,
+            channels,
+            delay,
+            delay_index,
+            pre_base,
+            post_base,
+            pre_color,
+            post_color,
+            dc_pole: _,
+            dc_in,
+            dc_out,
+            ws_tag,
+            silent_frames,
+            tail_limit: _,
+        } = source;
+        if !self.gains_settled() || !source.gains_settled() {
+            self.gain_ramps = *gain_ramps;
+        }
+        self.channels = *channels;
+        self.delay = *delay;
+        self.delay_index = *delay_index;
+        if self.settings.base_active() {
+            self.pre_base = *pre_base;
+            self.post_base = *post_base;
+        }
+        if self.settings.color_active() {
+            self.pre_color = *pre_color;
+            self.post_color = *post_color;
+        }
+        if self.settings.dc_filter {
+            self.dc_in = *dc_in;
+            self.dc_out = *dc_out;
+        }
+        self.ws_tag = *ws_tag;
+        self.silent_frames = *silent_frames;
+    }
+}
+
 /// Direct-edit gain ramp frames: 5 ms at every rate, like Compressor's dry/wet.
 pub(super) fn gain_ramp_frames(sample_rate: u32) -> u32 {
     hex_dsp::ramp_frames_for_ms(sample_rate, 5.0).unwrap_or(1)

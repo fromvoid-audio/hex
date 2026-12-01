@@ -85,6 +85,56 @@ impl crate::inline_owned::InlineRuntimeState for CompressorRuntime {
             self.lookahead_buf[..len].copy_from_slice(&lookahead_buf[..len]);
         }
     }
+
+    #[inline]
+    fn copy_settled_state_from(&mut self, source: &Self) {
+        let Self {
+            base: _,
+            controls: _,
+            settings: _,
+            sample_rate: _,
+            attack_alpha: _,
+            release_alpha: _,
+            gain_alpha: _,
+            rms_alpha: _,
+            auto_release_alpha: _,
+            sidechain_gain_linear: _,
+            lookahead_frames: _,
+            energy,
+            detector_ramp,
+            envelope,
+            log_envelope_db,
+            auto_release_env_db,
+            gain_db,
+            reduction_db,
+            meter,
+            mix_ramp,
+            sidechain_eq,
+            lookahead_pos,
+            lookahead_buf,
+        } = source;
+        self.energy = *energy;
+        if !self.detector_ramp.is_settled() || !detector_ramp.is_settled() {
+            self.detector_ramp = *detector_ramp;
+        }
+        self.envelope = *envelope;
+        self.log_envelope_db = *log_envelope_db;
+        self.auto_release_env_db = *auto_release_env_db;
+        self.gain_db = *gain_db;
+        self.reduction_db = *reduction_db;
+        self.meter = *meter;
+        if !self.mix_ramp.is_settled() || !mix_ramp.is_settled() {
+            self.mix_ramp = *mix_ramp;
+        }
+        if self.settings.sidechain_eq_mode != SidechainEqMode::Off {
+            self.sidechain_eq = *sidechain_eq;
+        }
+        let len = (self.lookahead_frames as usize).min(MAX_LOOKAHEAD_FRAMES);
+        if len > 0 {
+            self.lookahead_pos = *lookahead_pos;
+            self.lookahead_buf[..len].copy_from_slice(&lookahead_buf[..len]);
+        }
+    }
 }
 
 #[derive(Clone, Copy)]

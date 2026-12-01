@@ -19,15 +19,23 @@ use std::{any::Any, sync::Arc};
 
 /// Transactional state-sync hook for `InlineOwnedRuntime<R>`.
 ///
-/// Defaults to full `Copy`. Runtimes containing large conditionally inactive
-/// inline buffers (`CompressorRuntime`, `GateRuntime`, `FilterRuntime`,
-/// `PhaserFlangerRuntime`) override `copy_state_from` using exhaustive field
-/// destructuring so inactive buffer regions are skipped on `begin_block`,
+/// Defaults to full `Copy`. Runtimes containing large immutable configuration,
+/// automation-only caches, or conditionally inactive inline buffers override
+/// `copy_state_from` and/or `copy_settled_state_from` using exhaustive field
+/// destructuring so untouched regions are skipped on `begin_block`,
 /// `commit_block`, and `rollback_block` while preserving bit-exact state.
 pub(crate) trait InlineRuntimeState: NativeProcessorRuntime + Copy + 'static {
     #[inline]
     fn copy_state_from(&mut self, source: &Self) {
         *self = *source;
+    }
+
+    /// Synchronize mutable DSP history between identical-twin `committed` and
+    /// `speculative` copies after a non-automated, non-auxiliary block where
+    /// immutable config and automation-only control caches were never mutated.
+    #[inline]
+    fn copy_settled_state_from(&mut self, source: &Self) {
+        self.copy_state_from(source);
     }
 }
 
@@ -40,15 +48,11 @@ macro_rules! impl_default_inline_runtime_state {
 }
 
 impl_default_inline_runtime_state!(
-    crate::auto_pan::AutoPanRuntime,
     crate::channel_eq::ChannelEqRuntime,
     crate::eq_three::EqThreeRuntime,
     crate::erosion::ErosionRuntime,
-    crate::overdrive::OverdriveRuntime,
     crate::rattle::RattleRuntime,
     crate::redux::ReduxRuntime,
-    crate::saturator::SaturatorRuntime,
-    crate::utility_filters::UtilityFilterProcessor,
 );
 
 /// Control-prepared inline effect factory whose runtime is `Copy`.
@@ -147,11 +151,15 @@ impl_inline_owned_factory!(
     crate::utility::PreparedUtilityFilterRuntime,
 );
 
+const DIRTY_CLEAN: u8 = 0;
+const DIRTY_DSP: u8 = 1;
+const DIRTY_CONTROLS: u8 = 2;
+
 /// Single-owner transactional runtime for a `Copy` inline processor `R`.
 pub struct InlineOwnedRuntime<R: NativeProcessorRuntime + Copy + 'static> {
     committed: R,
     speculative: R,
-    dirty: bool,
+    dirty: u8,
 }
 
 impl<R: NativeProcessorRuntime + Copy + 'static> InlineOwnedRuntime<R> {
@@ -159,7 +167,7 @@ impl<R: NativeProcessorRuntime + Copy + 'static> InlineOwnedRuntime<R> {
         Self {
             committed: initial,
             speculative: initial,
-            dirty: false,
+            dirty: DIRTY_CLEAN,
         }
     }
 
@@ -169,20 +177,34 @@ impl<R: NativeProcessorRuntime + Copy + 'static> InlineOwnedRuntime<R> {
     }
 }
 
+#[inline(never)]
+fn commit_controls_slow<R: InlineRuntimeState>(rt: &mut InlineOwnedRuntime<R>) {
+    rt.committed.copy_state_from(&rt.speculative);
+    rt.dirty = DIRTY_CLEAN;
+}
+
+#[inline(never)]
+fn rollback_controls_slow<R: InlineRuntimeState>(rt: &mut InlineOwnedRuntime<R>) {
+    rt.speculative.copy_state_from(&rt.committed);
+    rt.dirty = DIRTY_CLEAN;
+}
+
 impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
     fn fixed_storage_pair_bytes(&self) -> Option<usize> {
         Some(std::mem::size_of::<Self>())
     }
 
     fn begin_block(&mut self) {
-        if self.dirty {
-            self.speculative.copy_state_from(&self.committed);
-            self.dirty = false;
+        if self.dirty == DIRTY_DSP {
+            self.speculative.copy_settled_state_from(&self.committed);
+            self.dirty = DIRTY_CLEAN;
+        } else if self.dirty != DIRTY_CLEAN {
+            rollback_controls_slow(self);
         }
     }
 
     fn process_block(&mut self, frames: &mut [StereoFrame], resources: &dyn DeviceResources) {
-        self.dirty = true;
+        self.dirty |= DIRTY_DSP;
         self.speculative.process_block(frames, resources);
     }
 
@@ -192,7 +214,7 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
         clock: Option<&dyn NativeInstrumentClock>,
         resources: &dyn DeviceResources,
     ) {
-        self.dirty = true;
+        self.dirty |= DIRTY_DSP;
         self.speculative
             .process_block_with_clock(frames, clock, resources);
     }
@@ -203,7 +225,7 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
         clock: Option<&dyn NativeInstrumentClock>,
         resources: &dyn DeviceResources,
     ) {
-        self.dirty = true;
+        self.dirty |= DIRTY_DSP;
         self.speculative
             .process_bypassed_block_with_clock(frames, clock, resources);
     }
@@ -219,7 +241,7 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
         automation: &dyn NativeParameterAutomation,
         resources: &dyn DeviceResources,
     ) -> Result<(), DeviceContractError> {
-        self.dirty = true;
+        self.dirty = DIRTY_CONTROLS;
         self.speculative
             .process_block_with_automation(frames, clock, automation, resources)
     }
@@ -231,7 +253,7 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
         automation: &dyn NativeParameterAutomation,
         resources: &dyn DeviceResources,
     ) -> Result<(), DeviceContractError> {
-        self.dirty = true;
+        self.dirty = DIRTY_CONTROLS;
         self.speculative
             .process_bypassed_block_with_automation(frames, clock, automation, resources)
     }
@@ -244,29 +266,33 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
         bypassed: bool,
         resources: &dyn DeviceResources,
     ) -> Result<(), DeviceContractError> {
-        self.dirty = true;
+        self.dirty = DIRTY_CONTROLS;
         self.speculative
             .process_block_with_auxiliary(block, clock, automation, bypassed, resources)
     }
 
     fn commit_block(&mut self) {
-        if self.dirty {
-            self.committed.copy_state_from(&self.speculative);
-            self.dirty = false;
+        if self.dirty == DIRTY_DSP {
+            self.committed.copy_settled_state_from(&self.speculative);
+            self.dirty = DIRTY_CLEAN;
+        } else if self.dirty != DIRTY_CLEAN {
+            commit_controls_slow(self);
         }
     }
 
     fn rollback_block(&mut self) {
-        if self.dirty {
-            self.speculative.copy_state_from(&self.committed);
-            self.dirty = false;
+        if self.dirty == DIRTY_DSP {
+            self.speculative.copy_settled_state_from(&self.committed);
+            self.dirty = DIRTY_CLEAN;
+        } else if self.dirty != DIRTY_CLEAN {
+            rollback_controls_slow(self);
         }
     }
 
     fn reset(&mut self) {
         self.committed.reset();
         self.speculative = self.committed;
-        self.dirty = false;
+        self.dirty = DIRTY_CLEAN;
     }
 
     fn begin_output_tail(&mut self) {
@@ -293,7 +319,7 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
         if let Some(old) = previous.as_any().downcast_ref::<Self>() {
             self.committed.copy_history_from(&old.committed);
             self.speculative = self.committed;
-            self.dirty = false;
+            self.dirty = DIRTY_CLEAN;
         }
     }
 
@@ -340,12 +366,12 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
     fn settle_idle_transitions(&mut self) {
         self.committed.settle_idle_transitions();
         self.speculative = self.committed;
-        self.dirty = false;
+        self.dirty = DIRTY_CLEAN;
     }
 
     fn take_dynamics_meter(&mut self) -> Option<DynamicsMeter> {
         let meter = self.committed.take_dynamics_meter();
-        if meter.is_some() && !self.dirty {
+        if meter.is_some() && self.dirty == DIRTY_CLEAN {
             // Committed and speculative are in sync: drain the speculative meter
             // in place instead of marking dirty and forcing a full-struct copy
             // on the next begin_block().
@@ -471,13 +497,13 @@ mod tests {
         assert!(!rt.committed_is_quiescent());
         let drained = rt.take_dynamics_meter().expect("committed meter");
         assert_eq!(drained.reduction_db, [-3.0; 2]);
-        assert!(
-            !rt.dirty,
+        assert_eq!(
+            rt.dirty, DIRTY_CLEAN,
             "draining meter while clean drains speculative in place without forcing a resync copy"
         );
         assert!(rt.speculative.pending_meter.is_none());
         rt.begin_block();
-        assert!(!rt.dirty);
+        assert_eq!(rt.dirty, DIRTY_CLEAN);
         assert!(rt.speculative.pending_meter.is_none());
 
         // Inherit transfers committed history into a fresh successor.
@@ -639,11 +665,56 @@ mod tests {
             )
             .unwrap();
 
+        let auto_pan = crate::auto_pan::AutoPanDefinition.default_state().unwrap();
+        let utility_default = crate::utility::UtilityDefinition.default_state().unwrap();
+        let utility_dc_bass = [
+            (
+                crate::utility::parameter::DC_REMOVE,
+                ParameterValue::Bool(true),
+            ),
+            (
+                crate::utility::parameter::BASS_MONO,
+                ParameterValue::Bool(true),
+            ),
+        ]
+        .into_iter()
+        .fold(utility_default.clone(), |acc, (id, val)| {
+            crate::utility::UtilityDefinition
+                .patch_parameter(&acc, id, val)
+                .unwrap()
+        });
+        let sat_default = crate::saturator::SaturatorDefinition
+            .default_state()
+            .unwrap();
+        let sat_colored = [
+            (
+                crate::saturator::parameter::BASE,
+                ParameterValue::Float(6.0),
+            ),
+            (
+                crate::saturator::parameter::COLOR,
+                ParameterValue::Bool(true),
+            ),
+            (
+                crate::saturator::parameter::DC_FILTER,
+                ParameterValue::Bool(true),
+            ),
+        ]
+        .into_iter()
+        .fold(sat_default.clone(), |acc, (id, val)| {
+            crate::saturator::SaturatorDefinition
+                .patch_parameter(&acc, id, val)
+                .unwrap()
+        });
+        let overdrive = crate::overdrive::OverdriveDefinition
+            .default_state()
+            .unwrap();
+
         let cases: [(
             &str,
             &dyn NativeDeviceDefinition,
             hex_lattice_contract::NativeDeviceState,
-        ); 8] = [
+        ); 13] = [
             ("comp_0ms", &CompressorDefinition, comp_0),
             ("comp_2ms", &CompressorDefinition, comp_la),
             ("gate_0ms", &GateDefinition, gate_0),
@@ -659,6 +730,27 @@ mod tests {
                 "pf_flanger",
                 &crate::phaser_flanger::PhaserFlangerDefinition,
                 pf_flanger,
+            ),
+            ("auto_pan", &crate::auto_pan::AutoPanDefinition, auto_pan),
+            (
+                "utility_dc_bass",
+                &crate::utility::UtilityDefinition,
+                utility_dc_bass,
+            ),
+            (
+                "saturator_default",
+                &crate::saturator::SaturatorDefinition,
+                sat_default,
+            ),
+            (
+                "saturator_colored",
+                &crate::saturator::SaturatorDefinition,
+                sat_colored,
+            ),
+            (
+                "overdrive_default",
+                &crate::overdrive::OverdriveDefinition,
+                overdrive,
             ),
         ];
 
