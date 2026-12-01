@@ -460,3 +460,113 @@ fn mature_settled_block_matches_per_frame_oracle_bit_for_bit() {
         }
     }
 }
+
+#[test]
+fn mature_settled_speculative_and_replay_match_per_frame_oracle_bit_for_bit() {
+    let settings = Settings::default_values();
+    let prepared = PreparedReverb::new(48_000, settings).unwrap();
+    let mut fast = prepared.runtime().unwrap();
+    let mut oracle = prepared.runtime().unwrap();
+
+    // Warm until input rings are filled so `process_settled_mature_block` runs.
+    let warmup_len = fast.inputs[0].scratch.len() + 64;
+    let warmup: Vec<StereoFrame> = (0..warmup_len)
+        .map(|i| {
+            let n = i as f32;
+            [(n * 0.037).sin() * 0.3, (n * 0.061).cos() * 0.3]
+        })
+        .collect();
+    let mut fast_warm = warmup.clone();
+    fast.begin_block();
+    fast.process_block(&mut fast_warm, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+    fast.commit_block();
+    oracle.begin_block();
+    for mut f in warmup {
+        oracle.frame(&mut f, None);
+    }
+    oracle.commit_block();
+    assert!(fast.inputs[0].filled, "expected mature input ring");
+
+    // Sequence exercises: (0) normal active audio (speculative fast path),
+    // (1) extreme >32.0 excitation (clamping replay), (2) quiet/zero/subnormal
+    // values (denormal-flush replay), (3) NaN/Inf contamination (non-finite replay),
+    // and (4) recovery back onto normal active audio (speculative fast path again).
+    let blocks: [Vec<StereoFrame>; 5] = [
+        (0..128)
+            .map(|i| {
+                let n = i as f32;
+                [
+                    (n * 0.043).sin() * 0.4 + 0.05,
+                    (n * 0.071).cos() * 0.4 - 0.05,
+                ]
+            })
+            .collect(),
+        vec![[16.0_f32, -16.0]; 128],
+        (0..128)
+            .map(|i| {
+                if i % 4 == 0 {
+                    [0.0, -0.0]
+                } else {
+                    [1.0e-30, -1.0e-26]
+                }
+            })
+            .collect(),
+        (0..128)
+            .map(|i| match i % 5 {
+                0 => [f32::NAN, 0.25],
+                1 => [-0.25, f32::INFINITY],
+                2 => [f32::NEG_INFINITY, f32::NAN],
+                _ => [0.15, -0.15],
+            })
+            .collect(),
+        (0..128)
+            .map(|i| {
+                let n = i as f32;
+                [(n * 0.059).sin() * 0.25, (n * 0.083).cos() * 0.25]
+            })
+            .collect(),
+    ];
+
+    for (block_idx, src) in blocks.into_iter().enumerate() {
+        let mut fast_buf = src.clone();
+        let mut oracle_buf = src;
+
+        fast.begin_block();
+        fast.process_block(&mut fast_buf, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+        fast.commit_block();
+
+        oracle.begin_block();
+        for frame in &mut oracle_buf {
+            oracle.frame(frame, None);
+        }
+        oracle.commit_block();
+
+        for (i, (a, b)) in fast_buf.iter().zip(&oracle_buf).enumerate() {
+            assert_eq!(
+                a.map(f32::to_bits),
+                b.map(f32::to_bits),
+                "block={block_idx} frame={i}: {a:?} != {b:?}"
+            );
+        }
+        assert_eq!(
+            fast.primary.input_low.map(|r| r.map(f32::to_bits)),
+            oracle.primary.input_low.map(|r| r.map(f32::to_bits)),
+            "input_low mismatch after block={block_idx}"
+        );
+        assert_eq!(
+            fast.primary.input_high.map(|r| r.map(f32::to_bits)),
+            oracle.primary.input_high.map(|r| r.map(f32::to_bits)),
+            "input_high mismatch after block={block_idx}"
+        );
+        assert_eq!(
+            fast.primary.feedback_low.map(f32::to_bits),
+            oracle.primary.feedback_low.map(f32::to_bits),
+            "feedback_low mismatch after block={block_idx}"
+        );
+        assert_eq!(
+            fast.primary.feedback_high.map(f32::to_bits),
+            oracle.primary.feedback_high.map(f32::to_bits),
+            "feedback_high mismatch after block={block_idx}"
+        );
+    }
+}
