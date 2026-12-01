@@ -1544,6 +1544,25 @@ mod tests {
         let cases = [
             ("svf_default", base.clone(), false),
             (
+                "svf_24db",
+                patch(&base, SLOPE, ParameterValue::Choice(1)),
+                false,
+            ),
+            (
+                "svf_hold_mid_key",
+                patch(
+                    &patch(&base, ENV_HOLD, ParameterValue::Float(15.0)),
+                    ENV_KEY_ROUTING,
+                    ParameterValue::Choice(3),
+                ),
+                false,
+            ),
+            (
+                "svf_side_key",
+                patch(&base, ENV_KEY_ROUTING, ParameterValue::Choice(4)),
+                false,
+            ),
+            (
                 "svf_osr_drive",
                 patch(
                     &patch(&base, CIRCUIT, ParameterValue::Choice(1)),
