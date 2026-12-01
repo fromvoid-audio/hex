@@ -311,7 +311,7 @@ pub(super) fn process_settled_linear_peak_compress(
 
             apply_chunk_gains(
                 chunk,
-                &work_buf[..n],
+                &mut work_buf[..n],
                 all_finite,
                 gain_min,
                 gain_max,
@@ -399,7 +399,7 @@ pub(super) fn process_settled_linear_peak_compress(
         // Pass 4: purely parallel dB -> linear gain + stereo scaling.
         apply_chunk_gains(
             chunk,
-            &work_buf[..n],
+            &mut work_buf[..n],
             all_finite,
             gain_min,
             gain_max,
@@ -656,7 +656,7 @@ pub(super) fn process_settled_log_peak_compress(
 
         apply_chunk_gains(
             chunk,
-            &work_buf[..n],
+            &mut work_buf[..n],
             all_finite,
             gain_min,
             gain_max,
@@ -738,14 +738,34 @@ fn compress_reduction_chunk_all_above(
     let n = env.len().min(out.len());
     let env = &env[..n];
     let out = &mut out[..n];
+    let (env_chunks, env_rem) = env.as_chunks::<4>();
+    let (out_chunks, out_rem) = out.as_chunks_mut::<4>();
     if knee_db <= 0.0 {
-        for (&e, dst) in env.iter().zip(out.iter_mut()) {
+        for (&e4, dst4) in env_chunks.iter().zip(out_chunks.iter_mut()) {
+            let db4 = fast_db_from_normal_positive_4(e4);
+            for m in 0..4 {
+                let over = db4[m] - threshold_db;
+                dst4[m] = select_f64(over > 0.0, ratio_slope * over, 0.0);
+            }
+        }
+        for (&e, dst) in env_rem.iter().zip(out_rem.iter_mut()) {
             let over = fast_db_from_normal_positive(e) - threshold_db;
             *dst = select_f64(over > 0.0, ratio_slope * over, 0.0);
         }
     } else {
         let neg_knee_half = -knee_half;
-        for (&e, dst) in env.iter().zip(out.iter_mut()) {
+        for (&e4, dst4) in env_chunks.iter().zip(out_chunks.iter_mut()) {
+            let db4 = fast_db_from_normal_positive_4(e4);
+            for m in 0..4 {
+                let over = db4[m] - threshold_db;
+                let delta = over + knee_half;
+                let knee_red = ratio_slope * (delta * delta) * inv_two_knee;
+                let linear_red = ratio_slope * over;
+                let selected = select_f64(over >= knee_half, linear_red, knee_red);
+                dst4[m] = select_f64(over <= neg_knee_half, 0.0, selected);
+            }
+        }
+        for (&e, dst) in env_rem.iter().zip(out_rem.iter_mut()) {
             let over = fast_db_from_normal_positive(e) - threshold_db;
             let delta = over + knee_half;
             let knee_red = ratio_slope * (delta * delta) * inv_two_knee;
@@ -779,15 +799,49 @@ fn compress_reduction_chunk_mixed(
     let env = &env[..n];
     let out = &mut out[..n];
     let safe_floor = ceiling.max(f64::MIN_POSITIVE);
+    let (env_chunks, env_rem) = env.as_chunks::<4>();
+    let (out_chunks, out_rem) = out.as_chunks_mut::<4>();
     if knee_db <= 0.0 {
-        for (&e, dst) in env.iter().zip(out.iter_mut()) {
+        for (&e4, dst4) in env_chunks.iter().zip(out_chunks.iter_mut()) {
+            let clamped = [
+                e4[0].max(safe_floor),
+                e4[1].max(safe_floor),
+                e4[2].max(safe_floor),
+                e4[3].max(safe_floor),
+            ];
+            let db4 = fast_db_from_normal_positive_4(clamped);
+            for m in 0..4 {
+                let over = db4[m] - threshold_db;
+                let active = select_f64(over > 0.0, ratio_slope * over, 0.0);
+                dst4[m] = select_f64(e4[m] < ceiling, 0.0, active);
+            }
+        }
+        for (&e, dst) in env_rem.iter().zip(out_rem.iter_mut()) {
             let over = fast_db_from_normal_positive(e.max(safe_floor)) - threshold_db;
             let active = select_f64(over > 0.0, ratio_slope * over, 0.0);
             *dst = select_f64(e < ceiling, 0.0, active);
         }
     } else {
         let neg_knee_half = -knee_half;
-        for (&e, dst) in env.iter().zip(out.iter_mut()) {
+        for (&e4, dst4) in env_chunks.iter().zip(out_chunks.iter_mut()) {
+            let clamped = [
+                e4[0].max(safe_floor),
+                e4[1].max(safe_floor),
+                e4[2].max(safe_floor),
+                e4[3].max(safe_floor),
+            ];
+            let db4 = fast_db_from_normal_positive_4(clamped);
+            for m in 0..4 {
+                let over = db4[m] - threshold_db;
+                let delta = over + knee_half;
+                let knee_red = ratio_slope * (delta * delta) * inv_two_knee;
+                let linear_red = ratio_slope * over;
+                let selected = select_f64(over >= knee_half, linear_red, knee_red);
+                let active = select_f64(over <= neg_knee_half, 0.0, selected);
+                dst4[m] = select_f64(e4[m] < ceiling, 0.0, active);
+            }
+        }
+        for (&e, dst) in env_rem.iter().zip(out_rem.iter_mut()) {
             let over = fast_db_from_normal_positive(e.max(safe_floor)) - threshold_db;
             let delta = over + knee_half;
             let knee_red = ratio_slope * (delta * delta) * inv_two_knee;
@@ -808,15 +862,35 @@ fn compress_reduction_chunk_mixed(
 
 #[inline(never)]
 fn detector_db_chunk_positive(detectors: &[f64], out: &mut [f64]) {
-    for (&det, dst) in detectors.iter().zip(out.iter_mut()) {
+    let n = detectors.len().min(out.len());
+    let (det_chunks, det_rem) = detectors[..n].as_chunks::<4>();
+    let (out_chunks, out_rem) = out[..n].as_chunks_mut::<4>();
+    for (&d4, dst4) in det_chunks.iter().zip(out_chunks.iter_mut()) {
+        let db4 = fast_db_from_normal_positive_4(d4);
+        for m in 0..4 {
+            dst4[m] = db4[m].max(SILENCE_FLOOR_DB);
+        }
+    }
+    for (&det, dst) in det_rem.iter().zip(out_rem.iter_mut()) {
         *dst = fast_db_from_normal_positive(det).max(SILENCE_FLOOR_DB);
     }
 }
 
+#[inline(always)]
+fn convert_db_gains_in_range_in_place(gain_dbs: &mut [f64]) {
+    let (chunks, rem) = gain_dbs.as_chunks_mut::<4>();
+    for c in chunks {
+        *c = fast_linear_from_db_in_range_4(*c);
+    }
+    for slot in rem {
+        *slot = fast_linear_from_db_in_range(*slot);
+    }
+}
+
 #[inline(never)]
-fn apply_db_gains_chunk_in_range(chunk: &mut [StereoFrame], gain_dbs: &[f64]) {
-    for (frame, &gdb) in chunk.iter_mut().zip(gain_dbs.iter()) {
-        let gain = fast_linear_from_db_in_range(gdb);
+fn apply_db_gains_chunk_in_range(chunk: &mut [StereoFrame], gain_dbs: &mut [f64]) {
+    convert_db_gains_in_range_in_place(gain_dbs);
+    for (frame, &gain) in chunk.iter_mut().zip(gain_dbs.iter()) {
         frame[0] = (f64::from(frame[0]) * gain) as f32;
         frame[1] = (f64::from(frame[1]) * gain) as f32;
     }
@@ -825,7 +899,7 @@ fn apply_db_gains_chunk_in_range(chunk: &mut [StereoFrame], gain_dbs: &[f64]) {
 #[inline(never)]
 fn apply_chunk_gains(
     chunk: &mut [StereoFrame],
-    gain_dbs: &[f64],
+    gain_dbs: &mut [f64],
     all_finite: bool,
     gain_min: f64,
     gain_max: f64,
@@ -840,10 +914,11 @@ fn apply_chunk_gains(
         && (-2000.0..=2000.0).contains(&gain_min)
         && (-2000.0..=2000.0).contains(&gain_max)
     {
+        let last_db = gain_dbs.last().copied();
         apply_db_gains_chunk_in_range(chunk, gain_dbs);
-        if let Some(&last_db) = gain_dbs.last() {
-            *cached_gain_db = last_db;
-            *cached_gain_lin = fast_linear_from_db_in_range(last_db);
+        if let (Some(db), Some(&lin)) = (last_db, gain_dbs.last()) {
+            *cached_gain_db = db;
+            *cached_gain_lin = lin;
         }
     } else {
         for (frame, &gdb) in chunk.iter_mut().zip(gain_dbs.iter()) {

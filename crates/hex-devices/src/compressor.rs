@@ -33,8 +33,9 @@ pub use settings::{CompressorTransferCurve, transfer_curve};
 #[allow(unused_imports)]
 use math::{
     compress_reduction_db_precomputed, fast_db_from_linear, fast_db_from_normal_positive,
-    fast_linear_from_db, fast_linear_from_db_in_range, gain_reduction_db,
-    gain_reduction_db_for_mode, gain_reduction_db_precomputed, linear_amplitude_to_clamped_db,
+    fast_db_from_normal_positive_4, fast_linear_from_db, fast_linear_from_db_in_range,
+    fast_linear_from_db_in_range_4, gain_reduction_db, gain_reduction_db_for_mode,
+    gain_reduction_db_precomputed, linear_amplitude_to_clamped_db,
 };
 #[allow(unused_imports)]
 use runtime::CompressorBlockMeter;

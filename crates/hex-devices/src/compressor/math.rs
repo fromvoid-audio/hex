@@ -139,6 +139,63 @@ pub(super) fn fast_linear_from_db_in_range(db: f64) -> f64 {
     scale * exp_r
 }
 
+/// 4-wide stage-interleaved (`2 × f64x2`) version of
+/// [`fast_linear_from_db_in_range`] preserving 0-ULP bitwise parity while
+/// overlapping the 4 integer table lookups (`EXP2_TABLE_32`) on the integer
+/// pipes with the Estrin polynomial evaluation on the FP/SIMD pipes.
+#[inline(always)]
+pub(super) fn fast_linear_from_db_in_range_4(dbs: [f64; 4]) -> [f64; 4] {
+    const SCALE_32: f64 = 5.315_084_951_819_78;
+    const LN10_DIV_20_HI: f64 = 0.115_129_254_649_702_28;
+    const LN10_DIV_20_LO: f64 = 5.799_564_252_466_100_6e-18;
+    const LN2_DIV_32_HI: f64 = f64::from_bits(0x3f96_2e42_fec0_0000);
+    const LN2_DIV_32_LO: f64 = 1.323_912_926_815_401_2e-11;
+
+    let jf = [
+        (dbs[0] * SCALE_32).round_ties_even(),
+        (dbs[1] * SCALE_32).round_ties_even(),
+        (dbs[2] * SCALE_32).round_ties_even(),
+        (dbs[3] * SCALE_32).round_ties_even(),
+    ];
+    let j = [jf[0] as i64, jf[1] as i64, jf[2] as i64, jf[3] as i64];
+
+    let mut r = [0.0_f64; 4];
+    for m in 0..4 {
+        let db = dbs[m];
+        let prod_hi = db * LN10_DIV_20_HI;
+        let prod_err = db.mul_add(LN10_DIV_20_HI, -prod_hi);
+        r[m] = (prod_hi - jf[m] * LN2_DIV_32_HI)
+            + (prod_err + db * LN10_DIV_20_LO - jf[m] * LN2_DIV_32_LO);
+    }
+
+    let scales = [
+        f64::from_bits(
+            EXP2_TABLE_32[(j[0] & 31) as usize].wrapping_add(((j[0] >> 5) as u64).wrapping_shl(52)),
+        ),
+        f64::from_bits(
+            EXP2_TABLE_32[(j[1] & 31) as usize].wrapping_add(((j[1] >> 5) as u64).wrapping_shl(52)),
+        ),
+        f64::from_bits(
+            EXP2_TABLE_32[(j[2] & 31) as usize].wrapping_add(((j[2] >> 5) as u64).wrapping_shl(52)),
+        ),
+        f64::from_bits(
+            EXP2_TABLE_32[(j[3] & 31) as usize].wrapping_add(((j[3] >> 5) as u64).wrapping_shl(52)),
+        ),
+    ];
+
+    let mut out = [0.0_f64; 4];
+    for m in 0..4 {
+        let rm = r[m];
+        let r2 = rm * rm;
+        let p01 = 1.0 + rm;
+        let p23 = rm.mul_add(1.0 / 6.0, 0.5);
+        let p45 = rm.mul_add(1.0 / 120.0, 1.0 / 24.0);
+        let exp_r = r2.mul_add(r2.mul_add(r2.mul_add(1.0 / 720.0, p45), p23), p01);
+        out[m] = scales[m] * exp_r;
+    }
+    out
+}
+
 /// Inline full-precision `10^(db / 20)` for audio-range finite decibels
 /// (`|db| <= 2000`, `< 2e-15` relative error vs `Decibels::linear_amplitude`).
 /// Avoids external libm `__exp10` calls and caller-saved FP register spills in
@@ -185,6 +242,79 @@ pub(super) fn fast_db_from_normal_positive(amplitude: f64) -> f64 {
     let ln_db = (t * poly) * TWENTY_OVER_LN10;
     let kf = k as f64;
     kf.mul_add(DB_PER_OCTAVE_HI, LOG_DB_C_32[idx] + ln_db) + kf * DB_PER_OCTAVE_LO
+}
+
+/// 4-wide stage-interleaved (`2 × f64x2`) version of
+/// [`fast_db_from_normal_positive`] preserving 0-ULP bitwise parity while
+/// batching integer exponent/index extraction and `LOG_INV_C_32`/`LOG_DB_C_32`
+/// table loads separately from the degree-8 Estrin polynomial so LLVM emits
+/// vectorized NEON for both hard-knee and soft-knee compressor loops.
+#[inline(always)]
+pub(super) fn fast_db_from_normal_positive_4(amps: [f64; 4]) -> [f64; 4] {
+    const TWENTY_OVER_LN10: f64 = 8.685_889_638_065_037;
+    const DB_PER_OCTAVE_HI: f64 = 6.020_599_913_279_624;
+    const DB_PER_OCTAVE_LO: f64 = -2.781_191_674_807_347e-16;
+
+    let mut kf = [0.0_f64; 4];
+    let mut m = [0.0_f64; 4];
+    let mut inv_c = [0.0_f64; 4];
+    let mut db_c = [0.0_f64; 4];
+    for lane in 0..4 {
+        let bits = amps[lane].to_bits();
+        let rounded = bits.wrapping_add(1_u64 << 46);
+        let k = ((rounded >> 52) as i64) - 1023;
+        let idx = ((rounded >> 47) & 31) as usize;
+        kf[lane] = k as f64;
+        m[lane] = f64::from_bits(bits.wrapping_sub((k as u64).wrapping_shl(52)));
+        inv_c[lane] = LOG_INV_C_32[idx];
+        db_c[lane] = LOG_DB_C_32[idx];
+    }
+
+    #[inline(always)]
+    fn finish_pair(m: [f64; 2], inv_c: [f64; 2], db_c: [f64; 2], kf: [f64; 2]) -> [f64; 2] {
+        let t = [m[0].mul_add(inv_c[0], -1.0), m[1].mul_add(inv_c[1], -1.0)];
+        let t2 = [t[0] * t[0], t[1] * t[1]];
+        let t4 = [t2[0] * t2[0], t2[1] * t2[1]];
+        let q01 = [t[0].mul_add(-0.5, 1.0), t[1].mul_add(-0.5, 1.0)];
+        let q23 = [
+            t[0].mul_add(-0.25, 1.0 / 3.0),
+            t[1].mul_add(-0.25, 1.0 / 3.0),
+        ];
+        let q45 = [
+            t[0].mul_add(-1.0 / 6.0, 1.0 / 5.0),
+            t[1].mul_add(-1.0 / 6.0, 1.0 / 5.0),
+        ];
+        let q67 = [
+            t[0].mul_add(-1.0 / 8.0, 1.0 / 7.0),
+            t[1].mul_add(-1.0 / 8.0, 1.0 / 7.0),
+        ];
+        let poly = [
+            t4[0].mul_add(t2[0].mul_add(q67[0], q45[0]), t2[0].mul_add(q23[0], q01[0])),
+            t4[1].mul_add(t2[1].mul_add(q67[1], q45[1]), t2[1].mul_add(q23[1], q01[1])),
+        ];
+        let ln_db = [
+            (t[0] * poly[0]) * TWENTY_OVER_LN10,
+            (t[1] * poly[1]) * TWENTY_OVER_LN10,
+        ];
+        [
+            kf[0].mul_add(DB_PER_OCTAVE_HI, db_c[0] + ln_db[0]) + kf[0] * DB_PER_OCTAVE_LO,
+            kf[1].mul_add(DB_PER_OCTAVE_HI, db_c[1] + ln_db[1]) + kf[1] * DB_PER_OCTAVE_LO,
+        ]
+    }
+
+    let lo = finish_pair(
+        [m[0], m[1]],
+        [inv_c[0], inv_c[1]],
+        [db_c[0], db_c[1]],
+        [kf[0], kf[1]],
+    );
+    let hi = finish_pair(
+        [m[2], m[3]],
+        [inv_c[2], inv_c[3]],
+        [db_c[2], db_c[3]],
+        [kf[2], kf[3]],
+    );
+    [lo[0], lo[1], hi[0], hi[1]]
 }
 
 /// Inline full-precision `20 * log10(amplitude)` for normal positive finite
