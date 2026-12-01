@@ -735,7 +735,14 @@ fn graph_edit_recovery(cx: &mut gpui::TestAppContext, edit: EditFixture, outcome
         v.audio = Some(fresh_audio);
         // Opening a new output clears observations belonging to the old one.
         v.device_panel.degraded_plugins = Default::default();
-        v.audio_pub.applied_project_revision = v.state.as_ref().map(|s| s.revision);
+        let current_revision = v.state.as_ref().map(|s| s.revision);
+        v.audio_pub.applied_project_revision = current_revision;
+        // Any offline edit received while audio was closed queued a local
+        // candidate; this fixture models the restored graph already installed
+        // at that same revision, so retire the redundant candidate on control.
+        if let Some(pending) = v.audio_pub.pending_playback.take() {
+            assert_eq!(Some(pending.project_revision), current_revision);
+        }
         assert!(v.audio_pub.recovery.opened(recovery));
         assert!(
             !v.finish_audio_recovery_tick(),

@@ -817,6 +817,23 @@ fn section_gesture_keeps_its_loaded_policy_through_a_held_loop_receipt(cx: &mut 
     use hex_project::{BeatTime, Command, ElementColor};
     use std::sync::atomic::Ordering::Acquire;
     let mut commands = feedback_recovery_commands();
+    // Service initializes projects with_auto_first_section(), so PlaceMidiClip
+    // auto-creates a first section covering the clip; remove that marker so the
+    // explicit [1/16, 1/8] target section is disjoint.
+    let mut probe = hex_project::Editor::new(
+        hex_project::Project::new(48_000)
+            .unwrap()
+            .with_auto_first_section()
+            .unwrap(),
+        8,
+    )
+    .unwrap();
+    for command in &commands {
+        probe.execute(command.clone()).unwrap();
+    }
+    for existing in probe.project().arrangement_sections() {
+        commands.push(Command::RemoveArrangementSection(existing.id()));
+    }
     commands.push(Command::AddArrangementSection {
         name: "held note".into(),
         color: ElementColor::Blue,
