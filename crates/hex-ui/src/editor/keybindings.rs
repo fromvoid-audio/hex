@@ -90,6 +90,11 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
             CaptureMidi,
             Some("hex_editor && !hex_text_editing && !hex_text_input"),
         ),
+        KeyBinding::new(
+            "cmd-alt-a",
+            CaptureAutomation,
+            Some("hex_editor && !hex_text_editing && !hex_text_input"),
+        ),
         KeyBinding::new("cmd-x", CutTimeSelection, Some("hex_editor")),
         KeyBinding::new("cmd-shift-x", CutArrangementTime, Some("hex_editor")),
         KeyBinding::new("cmd-v", PasteTimeSelection, Some("hex_editor")),

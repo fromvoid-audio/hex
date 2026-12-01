@@ -566,9 +566,11 @@ impl EditorView {
         }
         if event.error.is_some() {
             self.capture_midi.cancel_pending();
+            self.capture_automation.cancel_pending();
         }
         if event.project_replaced {
             self.capture_midi.reset();
+            self.capture_automation.reset();
             self.settings.playback.pending = None;
             self.interaction.loop_rail_gesture = None;
             self.cancel_midi_note_gesture();

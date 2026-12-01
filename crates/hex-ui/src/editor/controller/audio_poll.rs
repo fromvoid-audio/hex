@@ -758,6 +758,7 @@ impl EditorView {
                     sequence,
                     value,
                 } => {
+                    self.record_capture_automation_vst3_touch(device, parameter, value);
                     crate::editor::device_panel::vst3_parameters::touched(
                         self, source, binding, device, parameter, sequence, value,
                     );

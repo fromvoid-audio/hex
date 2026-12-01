@@ -121,6 +121,7 @@ mod device_comparison;
 mod device_gesture;
 mod device_panel;
 pub use device_panel::package_panel::parse_package_ui_json;
+mod capture_automation;
 mod capture_midi;
 mod device_preset;
 mod dialogs;
@@ -519,6 +520,7 @@ actions!(
         SelectAllMidiNotes,
         ToggleMidiDrawMode,
         CaptureMidi,
+        CaptureAutomation,
         MidiOctaveUp,
         MidiOctaveDown,
         Quit
@@ -670,6 +672,7 @@ pub(super) struct EditorView {
     audio_recorder: audio_recording::Recorder,
     record_mode: record_mode::RecordMode,
     capture_midi: capture_midi::CaptureMidiState,
+    capture_automation: capture_automation::CaptureAutomationState,
     worker_requests_pending: usize,
     viewport: Option<Viewport>,
     arranger_navigation: arranger_navigation::Extent,
