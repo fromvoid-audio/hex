@@ -1,0 +1,659 @@
+//! Live Arrangement audio recording take lifecycle: start, monitor gating,
+//! poll tick, stop/retirement, and session take commit.
+use super::{
+    Binding, EditorMode, EditorView, MonitorAction, Monitoring, PreparedTake, Stage,
+    monitor_action, open_selected_take,
+};
+use hex_audio::input_capture::CoordinatedOutcome;
+use hex_session::{import_batch_decode::AudioBatchContext, service::Request};
+use std::{
+    path::PathBuf,
+    sync::{
+        Arc,
+        atomic::{
+            AtomicBool,
+            Ordering::{Acquire, Release},
+        },
+        mpsc::{self, TryRecvError},
+    },
+};
+
+impl EditorView {
+    pub(in crate::editor) fn toggle_audio_recording(&mut self) {
+        self.wake_poll();
+        if self.audio_recorder.record_after_monitor.take().is_some() {
+            self.status = "audio recording canceled".into();
+            return;
+        }
+        match &mut self.audio_recorder.stage {
+            Stage::Opening {
+                binding, cancel, ..
+            } => {
+                cancel.store(true, Release);
+                if let Some(audio) = self.audio.as_ref().filter(|audio| {
+                    audio.control.output_identity() == Some(binding.source.output_identity)
+                }) {
+                    audio.control.stop_sample_recording();
+                }
+                self.status = "canceling audio recording".into();
+                return;
+            }
+            Stage::Capturing {
+                job,
+                started,
+                stopping,
+                invalidated,
+                ..
+            } => {
+                if !*stopping {
+                    *invalidated |= !*started;
+                    job.stop_on_control();
+                    *stopping = true;
+                }
+                self.status = "finishing audio recording".into();
+                return;
+            }
+            Stage::Idle => {}
+        }
+        if self.audio_recorder.retiring_monitor_output.is_some()
+            && !self.audio_recorder.paused_input.pending()
+        {
+            self.error = Some("wait for software monitoring to finish stopping".into());
+            return;
+        }
+        if !cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            self.error = Some("audio recording currently requires macos arm64".into());
+            return;
+        }
+        if self.mode != EditorMode::Arrangement
+            || self.audio_pub.document_audio_mode != hex_session::DocumentAudioMode::Resident
+            || self.edit_pending()
+            || self.persistence.audio_batch.is_some()
+            || self.audio_pub.pending_playback.is_some()
+            || !self.audio_pub.playback_candidates.is_empty()
+            || self.device_panel.gesture.snapshot().is_some()
+            || self.gain_recorder.blocks_edits()
+            || self.midi_editor.recorder.blocks_edits()
+            || self.native_automation_recorder.busy()
+            || self.automation_take_recovery.unresolved()
+        {
+            self.error = Some(
+                "finish pending edits and use resident arrangement playback before recording audio"
+                    .into(),
+            );
+            return;
+        }
+        let Some(state) = self.state.as_ref() else {
+            self.error = Some("no project is available".into());
+            return;
+        };
+        let Some(track) = self.audio_recorder.target_track(
+            self.project_generation,
+            &state.project,
+            self.selected_track,
+        ) else {
+            self.error = Some("select an arrangement track before recording audio".into());
+            return;
+        };
+        let context = AudioBatchContext {
+            project_generation: self.project_generation,
+            revision: state.revision,
+            active_gesture: false,
+        };
+        let document = state.document_path.clone();
+        let Some(audio) = self.audio.as_mut() else {
+            self.error = Some("audio output is unavailable".into());
+            return;
+        };
+        let Some(status) = audio.control.status() else {
+            self.error = Some("audio output is unavailable".into());
+            return;
+        };
+        if !status.playing.load(Acquire) {
+            self.error = Some("start playback before recording audio".into());
+            return;
+        }
+        let Some(source) = status.recording_source().filter(|source| {
+            source.context.project_generation == context.project_generation
+                && source.context.editor_revision == context.revision
+        }) else {
+            self.error = Some("wait for the current project audio before recording".into());
+            return;
+        };
+        let binding = Binding {
+            source,
+            track,
+            context,
+        };
+        if self.audio_recorder.paused_input.pending() {
+            self.audio_recorder.record_after_monitor = Some(binding);
+            self.error = None;
+            self.status = "releasing input monitor before recording".into();
+            return;
+        }
+        let rate = audio.sample_rate;
+        let reader = match audio.control.start_bound_output_recording(source) {
+            Ok(reader) => reader,
+            Err(error) => {
+                self.error = Some(error.to_string().into());
+                return;
+            }
+        };
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let input = self.audio_recorder.input.as_ref().map(|(id, _)| id.clone());
+        let track_monitoring = self
+            .state
+            .as_ref()
+            .and_then(|state| state.project.track(binding.track))
+            .map(hex_project::Track::input_monitoring)
+            .unwrap_or_default();
+        let software_monitor = match track_monitoring {
+            hex_project::InputMonitoring::In => true,
+            hex_project::InputMonitoring::Auto => self.audio_recorder.software_monitor,
+            hex_project::InputMonitoring::Off => false,
+        };
+        let (sender, result) = mpsc::sync_channel(1);
+        if let Err(error) = std::thread::Builder::new()
+            .name("hex-record-input-setup".into())
+            .spawn(move || {
+                let job = open_selected_take(
+                    reader,
+                    rate,
+                    document,
+                    &worker_cancel,
+                    input,
+                    software_monitor,
+                );
+                let _ = sender.send(job);
+            })
+        {
+            self.error = Some(format!("audio recording setup failed · {error}").into());
+            return;
+        }
+        self.audio_recorder.stage = Stage::Opening {
+            binding,
+            cancel,
+            result,
+        };
+        self.audio_recorder.stop_transport_after = false;
+        self.error = None;
+        self.status = self.audio_recorder.input_status("preparing audio input");
+    }
+
+    /// Defer a transport Stop only while a running input take is being drained.
+    pub(in crate::editor) fn finish_audio_recording_before_stop(&mut self) -> bool {
+        self.audio_recorder.record_after_monitor = None;
+        match &mut self.audio_recorder.stage {
+            Stage::Opening {
+                binding, cancel, ..
+            } => {
+                cancel.store(true, Release);
+                if let Some(audio) = self.audio.as_ref().filter(|audio| {
+                    audio.control.output_identity() == Some(binding.source.output_identity)
+                }) {
+                    audio.control.stop_sample_recording();
+                }
+                false
+            }
+            Stage::Capturing {
+                job,
+                started,
+                stopping,
+                invalidated,
+                ..
+            } => {
+                *invalidated |= !*started;
+                job.stop_on_control();
+                *stopping = true;
+                self.audio_recorder.stop_transport_after = true;
+                self.status = "finishing audio recording before stop".into();
+                true
+            }
+            Stage::Idle => false,
+        }
+    }
+
+    pub(super) fn stop_recording_monitor(&mut self, output_identity: u64) {
+        self.retire_input_monitor(output_identity, false);
+    }
+
+    pub(super) fn retire_input_monitor(&mut self, output_identity: u64, release_paused: bool) {
+        if let Some(control) = self
+            .audio
+            .as_mut()
+            .filter(|audio| audio.control.output_identity() == Some(output_identity))
+            .and_then(|audio| audio.control.input_monitor())
+        {
+            if release_paused {
+                control.release_paused();
+            } else {
+                control.stop();
+            }
+            if control.reclaim().is_none() {
+                self.audio_recorder.retiring_monitor_output = Some(output_identity);
+            } else if self.audio_recorder.retiring_monitor_output == Some(output_identity) {
+                self.audio_recorder.retiring_monitor_output = None;
+            }
+        }
+    }
+
+    pub(in crate::editor) fn tick_audio_recording(&mut self) -> bool {
+        if let Some(identity) = self.audio_recorder.retiring_monitor_output {
+            let finished = match self
+                .audio
+                .as_mut()
+                .filter(|audio| audio.control.output_identity() == Some(identity))
+            {
+                Some(audio)
+                    if audio
+                        .control
+                        .status()
+                        .is_some_and(|status| !status.device_fault.load(Acquire)) =>
+                {
+                    audio
+                        .control
+                        .input_monitor()
+                        .is_none_or(|control| control.reclaim().is_some())
+                }
+                _ => true,
+            };
+            if finished {
+                self.audio_recorder.retiring_monitor_output = None;
+            }
+        }
+        let paused_changed = self.tick_paused_input();
+        if !self.audio_recorder.paused_input.pending()
+            && self.audio_recorder.retiring_monitor_output.is_none()
+            && let Some(binding) = self.audio_recorder.record_after_monitor.take()
+        {
+            if self.record_target_is_current(binding) {
+                self.toggle_audio_recording();
+            } else {
+                self.error = Some("audio recording canceled · input target changed".into());
+            }
+            return true;
+        }
+        let stage = std::mem::take(&mut self.audio_recorder.stage);
+        match stage {
+            Stage::Idle => paused_changed,
+            Stage::Opening {
+                binding,
+                cancel,
+                result,
+            } => match result.try_recv() {
+                Ok(Ok(PreparedTake { job, monitor })) => {
+                    let mut stopping = cancel.load(Acquire)
+                        || self.project_generation != binding.context.project_generation
+                        || self
+                            .state
+                            .as_ref()
+                            .is_none_or(|state| state.revision != binding.context.revision);
+                    let mut monitoring = Monitoring::Hardware;
+                    let mut monitor_installed = false;
+                    let mut monitor_error = None;
+                    if let Some(stream) = monitor {
+                        monitoring = Monitoring::Failed;
+                        if !stopping {
+                            let installed = self
+                                .audio
+                                .as_mut()
+                                .filter(|audio| {
+                                    audio.control.output_identity()
+                                        == Some(binding.source.output_identity)
+                                        && audio
+                                            .control
+                                            .status()
+                                            .and_then(|status| status.recording_source())
+                                            == Some(binding.source)
+                                })
+                                .and_then(|audio| audio.control.input_monitor())
+                                .is_some_and(|control| {
+                                    control.reclaim();
+                                    control
+                                        .publish(
+                                            stream,
+                                            binding.source,
+                                            hex_engine::OutputCaptureId::Track(binding.track),
+                                        )
+                                        .is_ok()
+                                });
+                            if installed {
+                                monitor_installed = true;
+                                monitoring = Monitoring::Waiting;
+                            } else {
+                                self.error = Some("software monitoring is unavailable · recording was not started".into());
+                                monitor_error = Some("output is unavailable or busy");
+                                stopping = true;
+                            }
+                        }
+                    }
+                    if stopping {
+                        job.stop_on_control();
+                    }
+                    self.audio_recorder.stage = Stage::Capturing {
+                        binding,
+                        job,
+                        started: false,
+                        stopping,
+                        invalidated: stopping,
+                        monitoring,
+                        monitor_installed,
+                        monitor_error,
+                    };
+                    self.status = if stopping {
+                        "canceling audio recording".into()
+                    } else {
+                        self.audio_recorder.input_status("preparing audio input")
+                    };
+                    true
+                }
+                Ok(Err(error)) => {
+                    if let Some(audio) = self.audio.as_mut().filter(|audio| {
+                        audio.control.output_identity() == Some(binding.source.output_identity)
+                    }) {
+                        audio.control.reclaim_sample_recording();
+                    }
+                    if cancel.load(Acquire) {
+                        self.status = "audio recording canceled".into();
+                    } else {
+                        self.error = Some(format!("audio recording failed · {error}").into());
+                    }
+                    true
+                }
+                Err(TryRecvError::Empty) => {
+                    if self.project_generation != binding.context.project_generation
+                        || self
+                            .state
+                            .as_ref()
+                            .is_none_or(|state| state.revision != binding.context.revision)
+                        || self
+                            .audio
+                            .as_ref()
+                            .and_then(|audio| audio.control.output_identity())
+                            != Some(binding.source.output_identity)
+                    {
+                        cancel.store(true, Release);
+                        if let Some(audio) = self.audio.as_ref().filter(|audio| {
+                            audio.control.output_identity() == Some(binding.source.output_identity)
+                        }) {
+                            audio.control.stop_sample_recording();
+                        }
+                    }
+                    self.audio_recorder.stage = Stage::Opening {
+                        binding,
+                        cancel,
+                        result,
+                    };
+                    false
+                }
+                Err(TryRecvError::Disconnected) => {
+                    if let Some(audio) = self.audio.as_mut().filter(|audio| {
+                        audio.control.output_identity() == Some(binding.source.output_identity)
+                    }) {
+                        audio.control.stop_sample_recording();
+                        audio.control.reclaim_sample_recording();
+                    }
+                    self.error = Some("audio recording setup ended unexpectedly".into());
+                    true
+                }
+            },
+            Stage::Capturing {
+                binding,
+                mut job,
+                mut started,
+                mut stopping,
+                mut invalidated,
+                mut monitoring,
+                monitor_installed,
+                mut monitor_error,
+            } => {
+                if self.project_generation != binding.context.project_generation
+                    || self
+                        .state
+                        .as_ref()
+                        .is_none_or(|state| state.revision != binding.context.revision)
+                    || self
+                        .audio
+                        .as_ref()
+                        .and_then(|audio| audio.control.output_identity())
+                        != Some(binding.source.output_identity)
+                {
+                    job.stop_on_control();
+                    stopping = true;
+                    invalidated = true;
+                }
+                let became_started = !started && !stopping && job.input_capturing_on_control();
+                if became_started {
+                    started = true;
+                    self.status = self
+                        .audio_recorder
+                        .input_status("recording audio input · click to stop");
+                }
+                let mut monitor_changed = false;
+                if monitoring != Monitoring::Hardware && monitoring != Monitoring::Failed {
+                    let monitor_status = self
+                        .audio
+                        .as_mut()
+                        .filter(|audio| {
+                            audio.control.output_identity() == Some(binding.source.output_identity)
+                        })
+                        .and_then(|audio| audio.control.input_monitor())
+                        .map(|control| {
+                            if stopping {
+                                control.stop();
+                            }
+                            control.status()
+                        });
+                    if !stopping {
+                        match monitor_action(monitoring, monitor_status) {
+                            MonitorAction::StartInput => {
+                                job.permit_input_start_on_control();
+                                monitoring = Monitoring::Active;
+                                monitor_changed = true;
+                            }
+                            MonitorAction::Failed(reason) => {
+                                self.error =
+                                    Some(format!("software monitoring ended · {reason}").into());
+                                monitor_error = Some(reason);
+                                if started {
+                                    self.status =
+                                        "recording audio input · monitoring unavailable".into();
+                                }
+                                if !started {
+                                    job.stop_on_control();
+                                    stopping = true;
+                                    invalidated = true;
+                                }
+                                monitoring = Monitoring::Failed;
+                                monitor_changed = true;
+                            }
+                            MonitorAction::Wait | MonitorAction::Continue => {}
+                        }
+                    }
+                }
+                match job.try_result_on_control() {
+                    Ok(None) => {
+                        self.audio_recorder.stage = Stage::Capturing {
+                            binding,
+                            job,
+                            started,
+                            stopping,
+                            invalidated,
+                            monitoring,
+                            monitor_installed,
+                            monitor_error,
+                        };
+                        became_started || monitor_changed
+                    }
+                    Ok(Some(outcome)) => {
+                        if monitor_installed {
+                            self.stop_recording_monitor(binding.source.output_identity);
+                        }
+                        if let Some(audio) = self.audio.as_mut().filter(|audio| {
+                            audio.control.output_identity() == Some(binding.source.output_identity)
+                        }) {
+                            audio.control.reclaim_sample_recording();
+                        }
+                        let stop_after =
+                            std::mem::take(&mut self.audio_recorder.stop_transport_after);
+                        if stop_after {
+                            self.stop();
+                        }
+                        let failed_path = invalidated.then(|| job.path().to_owned());
+                        self.finish_audio_take(binding, outcome, invalidated);
+                        if let (Some(reason), Some(path)) = (monitor_error, failed_path) {
+                            self.error = Some(
+                                format!(
+                                    "software monitoring failed · {reason} · take path {}",
+                                    hex_session::service::text::verbatim(path.display())
+                                )
+                                .into(),
+                            );
+                        }
+                        true
+                    }
+                    Err(_) => {
+                        if monitor_installed {
+                            self.stop_recording_monitor(binding.source.output_identity);
+                        }
+                        if let Some(audio) = self.audio.as_mut().filter(|audio| {
+                            audio.control.output_identity() == Some(binding.source.output_identity)
+                        }) {
+                            audio.control.stop_sample_recording();
+                            audio.control.reclaim_sample_recording();
+                        }
+                        if std::mem::take(&mut self.audio_recorder.stop_transport_after) {
+                            self.stop();
+                        }
+                        self.error = Some(
+                            format!(
+                                "audio recording ended without a result · take path {}",
+                                hex_session::service::text::verbatim(job.path().display())
+                            )
+                            .into(),
+                        );
+                        true
+                    }
+                }
+            }
+        }
+    }
+
+    fn record_target_is_current(&self, binding: Binding) -> bool {
+        self.project_generation == binding.context.project_generation
+            && self.state.as_ref().is_some_and(|state| {
+                state.revision == binding.context.revision
+                    && self.audio_recorder.target_track(
+                        self.project_generation,
+                        &state.project,
+                        self.selected_track,
+                    ) == Some(binding.track)
+            })
+            && self
+                .audio
+                .as_ref()
+                .and_then(|audio| audio.control.status())
+                .and_then(|status| status.recording_source())
+                == Some(binding.source)
+    }
+
+    pub(super) fn finish_audio_take(
+        &mut self,
+        binding: Binding,
+        outcome: CoordinatedOutcome,
+        invalidated: bool,
+    ) {
+        if invalidated {
+            let path = match &outcome {
+                CoordinatedOutcome::Completed { path, .. }
+                | CoordinatedOutcome::Failed { path, .. } => path,
+            };
+            self.error = Some(
+                format!(
+                    "audio recording canceled or project changed · take path {}",
+                    hex_session::service::text::verbatim(path.display())
+                )
+                .into(),
+            );
+            return;
+        }
+        if let CoordinatedOutcome::Failed { path, reason, .. } = &outcome {
+            self.error = Some(
+                format!(
+                    "audio recording failed · {reason} · take path {}",
+                    hex_session::service::text::verbatim(path.display())
+                )
+                .into(),
+            );
+            return;
+        }
+        let take = match outcome.arrangement_take(binding.source) {
+            Ok(take) => take,
+            Err(error) => {
+                let path = match &outcome {
+                    CoordinatedOutcome::Completed { path, .. }
+                    | CoordinatedOutcome::Failed { path, .. } => path,
+                };
+                self.error = Some(
+                    format!(
+                        "audio recording failed · {error} · take path {}",
+                        hex_session::service::text::verbatim(path.display())
+                    )
+                    .into(),
+                );
+                return;
+            }
+        };
+        self.commit_audio_take(binding, take.path.to_owned(), take.timeline_start);
+    }
+
+    pub(super) fn commit_audio_take(
+        &mut self,
+        binding: Binding,
+        path: PathBuf,
+        timeline_start: u64,
+    ) {
+        if self.persistence.audio_batch.is_some() || self.device_panel.gesture.snapshot().is_some()
+        {
+            self.error = Some(
+                format!(
+                    "audio recording could not be committed · take retained at {}",
+                    hex_session::service::text::verbatim(path.display())
+                )
+                .into(),
+            );
+            return;
+        }
+        let (request, control) =
+            match Request::recorded_audio_take(
+                path.clone(),
+                binding.track,
+                timeline_start,
+                binding.context,
+            ) {
+                Ok(request) => request,
+                Err(error) => {
+                    self.error = Some(format!(
+                    "audio recording could not be committed · {error} · take retained at {}",
+                    hex_session::service::text::verbatim(path.display())
+                ).into());
+                    return;
+                }
+            };
+        if self.enqueue_captured_audio_import(request) {
+            self.persistence.audio_batch = Some(control);
+            self.persistence.audio_batch_progress = None;
+            self.audio_recorder.pending_commit_path = Some(path);
+            self.status = "committing recorded audio".into();
+        } else {
+            self.error = Some(
+                format!(
+                    "audio recording could not be queued · take retained at {}",
+                    hex_session::service::text::verbatim(path.display())
+                )
+                .into(),
+            );
+        }
+    }
+}
