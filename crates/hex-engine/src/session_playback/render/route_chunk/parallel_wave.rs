@@ -1,0 +1,484 @@
+//! Phase 0 parallel flat-track wave eligibility scan, pre-effect source preparation,
+//! task staging, and slot reclamation for native device chains.
+
+use super::super::*;
+use super::mix::{TrackMixOptions, advance_release_range};
+use super::source::{
+    RouteSourceContext, SourceStage, render_release_raw, render_route_source_chunk,
+};
+
+pub(super) struct ParallelWaveContext<'a, T> {
+    pub(super) revision: &'a PreparedRevision,
+    pub(super) chunk_timing: RouteChunkTiming,
+    pub(super) frame_count: usize,
+    pub(super) sources: Option<crate::native_device_resources::SamplerSourcesRef<'a>>,
+    pub(super) live_audio: Option<LiveTrackAudio<'a>>,
+    pub(super) region: Option<LoopRegion>,
+    pub(super) loop_fade: Option<crate::loop_seam::LoopEndFade>,
+    pub(super) timing: &'a T,
+    pub(super) effect_clock: &'a crate::effect_clock::ArrangementEffectClock<'a>,
+    pub(super) table: &'a hex_devices::SineTable,
+    pub(super) external_active: bool,
+}
+
+impl SessionPlayback {
+    pub(super) fn try_execute_parallel_track_wave<
+        P: MediaPages + ?Sized,
+        T: crate::prepared_tempo::MidiTempoBreaks + MidiTiming,
+    >(
+        &mut self,
+        ctx: &ParallelWaveContext<'_, T>,
+        pages: &mut Option<&mut P>,
+        observer: Option<&crate::NodeSignalObserver<'_>>,
+        wave: &mut Option<&mut dyn crate::wave_executor::WaveExecutor>,
+    ) -> Result<(bool, [Option<usize>; crate::wave_executor::MAX_WAVE_TASKS]), SessionPlaybackError>
+    {
+        let mut staged_slots = [None; crate::wave_executor::MAX_WAVE_TASKS];
+        let tracks = ctx.revision.arrangement().tracks();
+        let can_parallel_tracks = !ctx.external_active
+            && self
+                .native_parameter_state
+                .as_deref()
+                .is_none_or(|state| state.processing.is_none())
+            && ctx.frame_count <= crate::wave_executor::WAVE_MAX_FRAMES
+            && (crate::wave_executor::PARALLEL_WAVE_MIN_TASKS
+                ..=crate::wave_executor::MAX_WAVE_TASKS)
+                .contains(&tracks.len())
+            && wave.as_deref().is_some_and(|exec| exec.worker_count() > 0);
+        if !can_parallel_tracks {
+            return Ok((false, staged_slots));
+        }
+
+        let mut eligible = [false; crate::wave_executor::MAX_WAVE_TASKS];
+        let mut eligible_count = 0usize;
+        let mut scan_release_cursor = 0usize;
+        for (index, track) in tracks.iter().enumerate() {
+            let release_range =
+                advance_release_range(&self.release_scratch, &mut scan_release_cursor, index);
+            if observer.is_some_and(|obs| {
+                obs.observes_owner(crate::ProcessorChainOwner::Track(
+                    self.route_scratch[index].id.value(),
+                ))
+            }) {
+                continue;
+            }
+            let chain = &self.device_chains[index];
+            if chain.is_empty()
+                || chain.len() > crate::wave_executor::MAX_WAVE_STAGES
+                || chain.foreign_bindings().next().is_some()
+                || track.instrument_position() != 0
+            {
+                continue;
+            }
+            let audition = self
+                .browser_audition
+                .voices
+                .for_track(self.route_scratch[index].id);
+            let live_target = self.computer_keyboard.as_ref().is_some_and(|keyboard| {
+                !keyboard.is_source_input() && keyboard.track() == self.route_scratch[index].id
+            }) || self.source_input_receiver() == Some(index)
+                || !audition.is_empty()
+                || ctx
+                    .live_audio
+                    .is_some_and(|input| input.track == self.route_scratch[index].id)
+                || self
+                    .current_sampler_keyboards
+                    .iter()
+                    .any(|k| k.track() == self.route_scratch[index].id);
+            let shared_source = ctx.revision.source_routing().is_shared(index);
+            let has_source_effects = self.source_effects.has_chain(index);
+            let power_off_slot = self.receiver_power_off_slots[index]
+                .map(usize::from)
+                .filter(|&slot| {
+                    self.tail_mutable_instruments[slot]
+                        .as_ref()
+                        .is_some_and(|tail| !tail.speculative_is_quiescent())
+                });
+            if live_target || shared_source || has_source_effects || power_off_slot.is_some() {
+                continue;
+            }
+            let mutable_active = self.mutable_instruments.get(index).is_some_and(|runtime| {
+                runtime
+                    .as_ref()
+                    .is_some_and(|runtime| !runtime.committed_is_quiescent())
+            });
+            let has_current_release = self.release_scratch[release_range]
+                .iter()
+                .any(|entry| entry.location.tail_group().is_none());
+            let midi_route = effective_midi_route(&self.revision, &self.route_scratch, index)?;
+            let has_current_route = mutable_active
+                || !matches!(self.route_scratch[index].owner, RouteOwner::Silence)
+                || self.route_scratch[index].audio_release.is_some()
+                || !matches!(midi_route.owner, RouteOwner::Silence);
+            let has_current_effect_work =
+                !has_current_route && !has_current_release && chain.needs_zero_input_render();
+            if has_current_route || has_current_release || has_current_effect_work {
+                eligible[index] = true;
+                eligible_count += 1;
+            }
+        }
+
+        let (Some(exec), true) = (
+            wave.as_deref_mut(),
+            eligible_count >= crate::wave_executor::PARALLEL_WAVE_MIN_TASKS,
+        ) else {
+            return Ok((false, staged_slots));
+        };
+        let Some(clock_window) = exec.prepare_clock() else {
+            return Ok((false, staged_slots));
+        };
+
+        clock_window.fill_from_clock(ctx.effect_clock, ctx.frame_count);
+        let mut prep_err: Option<SessionPlaybackError> = None;
+        let mut prep_release_cursor = 0usize;
+        for (index, track) in tracks.iter().enumerate() {
+            let release_range =
+                advance_release_range(&self.release_scratch, &mut prep_release_cursor, index);
+            if !eligible[index] {
+                continue;
+            }
+            let work_start = self.render_work.track(index);
+            let mut track_buffer = [[0.0; 2]; 256];
+            let render_output = &mut track_buffer[..ctx.frame_count];
+            let prep_res = self.prepare_parallel_track_source(
+                ctx,
+                index,
+                track,
+                release_range,
+                render_output,
+                pages.as_deref_mut(),
+            );
+            self.render_work.finish(work_start);
+            if let Err(err) = prep_res {
+                prep_err = Some(err);
+                break;
+            }
+            let effect_count = self.device_chains[index].len();
+            let moved = std::mem::replace(
+                &mut self.device_chains[index],
+                hex_lattice::NativeRuntimeChain::empty(),
+            );
+            match exec.push_task(
+                index,
+                moved,
+                render_output,
+                ctx.chunk_timing.frame_offset,
+                0,
+                effect_count,
+                false,
+                &[],
+            ) {
+                Ok(slot) => staged_slots[index] = Some(slot),
+                Err(returned) => {
+                    self.device_chains[index] = returned;
+                    prep_err = Some(SessionPlaybackError::DeviceRuntime);
+                    break;
+                }
+            }
+        }
+        if let Some(err) = prep_err {
+            let mut discard = [[0.0; 2]; 256];
+            for slot in staged_slots[..tracks.len()].iter().flatten() {
+                let (owner_index, chain, _) = exec.reclaim_task(*slot, &mut discard[..1]);
+                self.device_chains[owner_index] = chain;
+            }
+            exec.finish_wave();
+            return Err(err);
+        }
+        exec.execute_staged();
+        Ok((true, staged_slots))
+    }
+
+    fn prepare_parallel_track_source<
+        P: MediaPages + ?Sized,
+        T: crate::prepared_tempo::MidiTempoBreaks + MidiTiming,
+    >(
+        &mut self,
+        ctx: &ParallelWaveContext<'_, T>,
+        index: usize,
+        track: &crate::Track,
+        release_range: std::ops::Range<usize>,
+        render_output: &mut [Frame],
+        mut pages: Option<&mut P>,
+    ) -> Result<(), SessionPlaybackError> {
+        let RouteChunkTiming {
+            performance_frame,
+            arrangement_frame,
+            arrangement_loop_pass,
+            ..
+        } = ctx.chunk_timing;
+        let recording_track =
+            self.revision.gain_recording_track() == Some(self.route_scratch[index].id);
+        let recording_override = self.gain_recording_override.filter(|_| recording_track);
+        let smoothing = self.track_fader_scratch[index].active()
+            && !track.has_gain_automation()
+            && recording_override.is_none();
+        let ordered = smoothing || track.requires_ordered_processing();
+        let metered_instrument = self.device_metering && track.instrument_id.is_some();
+
+        if ordered {
+            let midi_route = effective_midi_route(&self.revision, &self.route_scratch, index)?;
+            render_route_source_chunk(
+                RouteSourceContext {
+                    revision: &self.revision,
+                    midi: crate::session_inventory::EffectiveSessionMidi::new(
+                        self.revision.session(),
+                        self.midi_admission.as_ref(),
+                    ),
+                    route: self.route_scratch[index],
+                    historical_floor: self.historical_floor_for(index),
+                    interactive_onset_floor: (arrangement_loop_pass == 0)
+                        .then_some(self.interactive_onset_floor)
+                        .flatten(),
+                    suppressions: &self.suppression_scratch,
+                    continuations: &self.analytic_continuations,
+                    index,
+                    raw: smoothing,
+                    loop_fade: ctx.loop_fade,
+                    timing: ctx.timing,
+                    table: ctx.table,
+                },
+                &mut self.spans,
+                performance_frame,
+                arrangement_frame,
+                render_output,
+                pages.as_deref_mut(),
+                SourceStage::Audio,
+            )?;
+            track.apply_instrument_input_gain(render_output);
+            if self.device_metering {
+                track.instrument_meter.observe_input(render_output);
+            }
+            for release in &self.release_scratch[release_range] {
+                if release.location.tail_group().is_none() {
+                    render_release_raw(
+                        release,
+                        self.revision.arrangement().shared_contexts(),
+                        &self.retained_contexts,
+                        &self.analytic_continuations,
+                        performance_frame,
+                        self.playing,
+                        render_output,
+                    )?;
+                }
+            }
+            render_source_instrument_chunk(
+                RouteSourceContext {
+                    revision: &self.revision,
+                    midi: crate::session_inventory::EffectiveSessionMidi::new(
+                        self.revision.session(),
+                        self.midi_admission.as_ref(),
+                    ),
+                    route: midi_route,
+                    historical_floor: self.historical_floor_for(index),
+                    interactive_onset_floor: (arrangement_loop_pass == 0)
+                        .then_some(self.interactive_onset_floor)
+                        .flatten(),
+                    suppressions: &self.suppression_scratch,
+                    continuations: &self.analytic_continuations,
+                    index,
+                    raw: smoothing,
+                    loop_fade: ctx.loop_fade,
+                    timing: ctx.timing,
+                    table: ctx.table,
+                },
+                &self.route_scratch,
+                self.historical_floor,
+                &self.route_historical_floors,
+                &mut self.spans,
+                performance_frame,
+                arrangement_frame,
+                render_output,
+            )?;
+            render_mutable_instrument_chunk(
+                MutableInstrumentChunkContext {
+                    revision: &self.revision,
+                    midi: crate::session_inventory::EffectiveSessionMidi::new(
+                        self.revision.session(),
+                        self.midi_admission.as_ref(),
+                    ),
+                    sources: ctx.sources,
+                    routes: &self.route_scratch,
+                    runtimes: &mut self.mutable_instruments,
+                    onsets: &mut self.mutable_onsets,
+                    suppressions: &self.suppression_scratch,
+                    events: &mut self.mutable_events,
+                    spans: &mut self.spans,
+                    performance_frame,
+                    arrangement_frame,
+                    arrangement_loop_pass,
+                    transient: None,
+                    chase_at_start: self.interactive_start_frame == Some(performance_frame),
+                    interactive_onset_floor: (arrangement_loop_pass == 0)
+                        .then_some(self.interactive_onset_floor)
+                        .flatten(),
+                    pending_shared_chase: self.pending_shared_chase,
+                    loop_region: if self.linear_arrangement_export {
+                        None
+                    } else {
+                        ctx.region.filter(|region| region.enabled())
+                    },
+                    timing: ctx.timing,
+                },
+                index,
+                render_output,
+                None,
+            )?;
+            track.apply_instrument_output_gain(render_output);
+            if self.device_metering {
+                track.instrument_meter.observe_output(render_output);
+            }
+            return Ok(());
+        }
+
+        for release in &self.release_scratch[release_range] {
+            if release.location.tail_group().is_none() {
+                render_release_raw(
+                    release,
+                    self.revision.arrangement().shared_contexts(),
+                    &self.retained_contexts,
+                    &self.analytic_continuations,
+                    performance_frame,
+                    self.playing,
+                    render_output,
+                )?;
+            }
+        }
+        if metered_instrument {
+            let mut input = [[0.0; 2]; 256];
+            let input = &mut input[..render_output.len()];
+            render_route_source_chunk(
+                RouteSourceContext {
+                    revision: &self.revision,
+                    midi: crate::session_inventory::EffectiveSessionMidi::new(
+                        self.revision.session(),
+                        self.midi_admission.as_ref(),
+                    ),
+                    route: self.route_scratch[index],
+                    historical_floor: self.historical_floor_for(index),
+                    interactive_onset_floor: (arrangement_loop_pass == 0)
+                        .then_some(self.interactive_onset_floor)
+                        .flatten(),
+                    suppressions: &self.suppression_scratch,
+                    continuations: &self.analytic_continuations,
+                    index,
+                    raw: false,
+                    loop_fade: ctx.loop_fade,
+                    timing: ctx.timing,
+                    table: ctx.table,
+                },
+                &mut self.spans,
+                performance_frame,
+                arrangement_frame,
+                input,
+                pages.as_deref_mut(),
+                SourceStage::Audio,
+            )?;
+            track
+                .instrument_meter
+                .observe_mixed(input, track.source_mix().channel_gain(), true);
+        }
+        render_route_source_chunk(
+            RouteSourceContext {
+                revision: &self.revision,
+                midi: crate::session_inventory::EffectiveSessionMidi::new(
+                    self.revision.session(),
+                    self.midi_admission.as_ref(),
+                ),
+                route: self.route_scratch[index],
+                historical_floor: self.historical_floor_for(index),
+                interactive_onset_floor: (arrangement_loop_pass == 0)
+                    .then_some(self.interactive_onset_floor)
+                    .flatten(),
+                suppressions: &self.suppression_scratch,
+                continuations: &self.analytic_continuations,
+                index,
+                raw: false,
+                loop_fade: ctx.loop_fade,
+                timing: ctx.timing,
+                table: ctx.table,
+            },
+            &mut self.spans,
+            performance_frame,
+            arrangement_frame,
+            render_output,
+            pages,
+            SourceStage::Whole,
+        )?;
+        if metered_instrument {
+            track.instrument_meter.observe_mixed(
+                render_output,
+                track.source_mix().channel_gain(),
+                false,
+            );
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn finish_parallel_track_slot(
+        &mut self,
+        index: usize,
+        slot: usize,
+        revision: &PreparedRevision,
+        arrangement_frame: u64,
+        frame_offset: usize,
+        output: &mut [Frame],
+        capture: &mut Option<&mut dyn CaptureSink>,
+        wave: &mut Option<&mut dyn crate::wave_executor::WaveExecutor>,
+        release_cursor: &mut usize,
+        wave_err: &mut Option<SessionPlaybackError>,
+    ) {
+        let mut track_buffer = [[0.0; 2]; 256];
+        let render_output = &mut track_buffer[..output.len()];
+        let Some(exec) = wave.as_deref_mut() else {
+            if wave_err.is_none() {
+                *wave_err = Some(SessionPlaybackError::DeviceRuntime);
+            }
+            return;
+        };
+        let (owner_index, chain, err) = exec.reclaim_task(slot, render_output);
+        self.device_chains[owner_index] = chain;
+        let _ = advance_release_range(&self.release_scratch, release_cursor, index);
+        if wave_err.is_some() {
+            return;
+        }
+        if err.is_some() {
+            *wave_err = Some(SessionPlaybackError::DeviceRuntime);
+            return;
+        }
+        let work_start = self.render_work.track(index);
+        let finish_res = (|| {
+            let track = revision
+                .arrangement()
+                .tracks()
+                .get(index)
+                .ok_or(SessionPlaybackError::UnknownTrack)?;
+            let recording_track =
+                self.revision.gain_recording_track() == Some(self.route_scratch[index].id);
+            let recording_override = self.gain_recording_override.filter(|_| recording_track);
+            let smoothing = self.track_fader_scratch[index].active()
+                && !track.has_gain_automation()
+                && recording_override.is_none();
+            self.mix_rendered_track_chunk(
+                index,
+                track,
+                revision.arrangement().sample_rate(),
+                arrangement_frame,
+                frame_offset,
+                render_output,
+                output,
+                capture,
+                TrackMixOptions {
+                    live_target: false,
+                    already_mixed: false,
+                    smoothing,
+                },
+            )
+        })();
+        if let Err(err) = finish_res {
+            *wave_err = Some(err);
+        }
+        self.render_work.finish(work_start);
+    }
+}
