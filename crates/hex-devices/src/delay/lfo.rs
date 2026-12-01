@@ -38,6 +38,24 @@ impl Lfo {
     }
 
     #[inline(always)]
+    pub(super) fn advance_n_clamped(&mut self, inc: f64, count: usize) {
+        if inc == 0.0 || count == 0 {
+            return;
+        }
+        let mut phase = self.phase;
+        if phase + (count as f64) * inc < 0.999_999 {
+            for _ in 0..count {
+                phase += inc;
+            }
+            self.phase = phase;
+            return;
+        }
+        for _ in 0..count {
+            self.advance_only_clamped(inc);
+        }
+    }
+
+    #[inline(always)]
     pub(super) fn process_prepared(
         &mut self,
         wave: u32,

@@ -2,8 +2,260 @@
 //!
 //! Preserves bit-for-bit parity with `Runtime::process_frame_cached` while
 //! hoisting loop-invariant tap cursors, LFO setup, shared stereo bandpass
-//! coefficients/states, and ring write bookkeeping out of the inner sample loop.
+//! coefficients/states, speculative unflushed stereo `f64x2` biquad execution
+//! with exact cold quiet-pair/overflow fallback, and branchless ring `nonzero`
+//! accounting out of the inner sample loop.
 use super::*;
+
+const CHUNK: usize = 256;
+
+#[inline(always)]
+fn count_nonzero_frames(slice: &[StereoFrame]) -> usize {
+    let mut count = 0_usize;
+    for &[l, r] in slice {
+        let bits = (l.to_bits() | r.to_bits()) & 0x7fff_ffff;
+        count += usize::from(bits != 0);
+    }
+    count
+}
+
+#[inline(always)]
+fn count_nonzero_and_all_finite(slice: &[StereoFrame]) -> (usize, bool) {
+    let mut count = 0_usize;
+    let mut any_nonfinite = 0_u32;
+    for &[l, r] in slice {
+        let lb = l.to_bits() & 0x7fff_ffff;
+        let rb = r.to_bits() & 0x7fff_ffff;
+        count += usize::from((lb | rb) != 0);
+        any_nonfinite |= u32::from(lb >= 0x7f80_0000) | u32::from(rb >= 0x7f80_0000);
+    }
+    (count, any_nonfinite == 0)
+}
+
+#[inline(always)]
+fn all_finite_pair(a: &[StereoFrame], b: &[StereoFrame]) -> bool {
+    let mut any_nonfinite = 0_u32;
+    for (&[a0, a1], &[b0, b1]) in a.iter().zip(b) {
+        let m0 = (a0.to_bits() & 0x7f80_0000) == 0x7f80_0000;
+        let m1 = (a1.to_bits() & 0x7f80_0000) == 0x7f80_0000;
+        let m2 = (b0.to_bits() & 0x7f80_0000) == 0x7f80_0000;
+        let m3 = (b1.to_bits() & 0x7f80_0000) == 0x7f80_0000;
+        any_nonfinite |= u32::from(m0) | u32::from(m1) | u32::from(m2) | u32::from(m3);
+    }
+    any_nonfinite == 0
+}
+
+#[inline(always)]
+fn flush_ring_sample(v: f32) -> f32 {
+    if v.abs() < 1e-12 { 0.0 } else { v }
+}
+
+/// Unflushed stereo `[L, R]` TDF-II biquad step that tracks the minimum
+/// per-pair `max(|s0|, |s1|)` off the recurrence critical path. When
+/// `min_pair_mag >= QUIET_FLOOR` (and no lane is `NaN`) across an entire chunk,
+/// `flush_quiet_pair` never triggered on any sample and outputs/states are
+/// 0-ULP bit-identical to `process_tdf2_paired_flush`.
+#[inline(always)]
+fn tdf2_unflushed_stereo(
+    c: hex_dsp::BiquadCoefficients,
+    inp: [f64; 2],
+    s0: &mut [f64; 2],
+    s1: &mut [f64; 2],
+    min_pair_mag: &mut [f64; 2],
+) -> [f64; 2] {
+    let out = [c.b0 * inp[0] + s0[0], c.b0 * inp[1] + s0[1]];
+    let n0 = [
+        c.b1 * inp[0] - c.a1 * out[0] + s1[0],
+        c.b1 * inp[1] - c.a1 * out[1] + s1[1],
+    ];
+    let n1 = [c.b2 * inp[0] - c.a2 * out[0], c.b2 * inp[1] - c.a2 * out[1]];
+    *s0 = n0;
+    *s1 = n1;
+    for i in 0..2 {
+        let pair_mag = n0[i].abs().max(n1[i].abs());
+        min_pair_mag[i] = min_pair_mag[i].min(pair_mag);
+    }
+    out
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn run_delay_integer_linked_chunk_exact<const PING_PONG: bool, const BYPASSED: bool>(
+    frames: &mut [StereoFrame],
+    taps: &[StereoFrame],
+    dst: &mut [StereoFrame],
+    nonzero: &mut usize,
+    coeffs: &filter::BandPassCoefficients,
+    high_l: &mut [f64; 2],
+    low_l: &mut [f64; 2],
+    high_r: &mut [f64; 2],
+    low_r: &mut [f64; 2],
+    feedback: f64,
+    filter_mix: f64,
+    one_minus_filter_mix: f64,
+    dry_gain: f64,
+    wet_gain: f64,
+) {
+    for ((frame, &tap_f), slot) in frames.iter_mut().zip(taps).zip(dst) {
+        Runtime::settled_step::<PING_PONG, BYPASSED>(
+            frame,
+            [f64::from(tap_f[0]), f64::from(tap_f[1])],
+            slot,
+            nonzero,
+            coeffs,
+            high_l,
+            low_l,
+            high_r,
+            low_r,
+            feedback,
+            filter_mix,
+            one_minus_filter_mix,
+            dry_gain,
+            wet_gain,
+        );
+    }
+}
+
+/// Fast-path chunk kernel for a disjoint non-overlapping `(frames, taps, dst)`
+/// integer-linked delay span.
+///
+/// Runs the stereo `f64x2` high-pass and low-pass TDF-II biquads without
+/// in-loop `flush_quiet_pair` masking (cutting the TDF-II recurrence critical
+/// path roughly in half on Apple Silicon) while accumulating an off-critical-path
+/// quiet-pair and `f32::MAX`-overflow detector. On the rare chunk where any
+/// lane hits the quiet floor, overflows `f32::MAX`, or has non-finite inputs,
+/// states are restored and the untouched chunk replays through the exact
+/// `settled_step` fallback, preserving 0-ULP bit-for-bit parity.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn run_delay_integer_linked_span<const PING_PONG: bool, const BYPASSED: bool>(
+    frames: &mut [StereoFrame],
+    taps: &[StereoFrame],
+    dst: &mut [StereoFrame],
+    nonzero: &mut usize,
+    coeffs: &filter::BandPassCoefficients,
+    high_l_io: &mut [f64; 2],
+    low_l_io: &mut [f64; 2],
+    high_r_io: &mut [f64; 2],
+    low_r_io: &mut [f64; 2],
+    feedback: f64,
+    filter_mix: f64,
+    one_minus_filter_mix: f64,
+    dry_gain: f64,
+    wet_gain: f64,
+) {
+    let total = frames.len().min(taps.len()).min(dst.len());
+    if total == 0 {
+        return;
+    }
+    let high = coeffs.high;
+    let low = coeffs.low;
+    let mut off = 0;
+    while off < total {
+        let m = (total - off).min(CHUNK);
+        let f_chunk = &mut frames[off..off + m];
+        let t_chunk = &taps[off..off + m];
+        let d_chunk = &mut dst[off..off + m];
+
+        if !all_finite_pair(f_chunk, t_chunk) {
+            run_delay_integer_linked_chunk_exact::<PING_PONG, BYPASSED>(
+                f_chunk,
+                t_chunk,
+                d_chunk,
+                nonzero,
+                coeffs,
+                high_l_io,
+                low_l_io,
+                high_r_io,
+                low_r_io,
+                feedback,
+                filter_mix,
+                one_minus_filter_mix,
+                dry_gain,
+                wet_gain,
+            );
+            off += m;
+            continue;
+        }
+
+        let old_nz = count_nonzero_frames(d_chunk);
+        let mut hs0 = [high_l_io[0], high_r_io[0]];
+        let mut hs1 = [high_l_io[1], high_r_io[1]];
+        let mut ls0 = [low_l_io[0], low_r_io[0]];
+        let mut ls1 = [low_l_io[1], low_r_io[1]];
+        let mut min_pair_mag = [f64::INFINITY; 2];
+
+        for k in 0..m {
+            let fr = f_chunk[k];
+            let tp = t_chunk[k];
+            let dry0 = f64::from(fr[0]);
+            let dry1 = f64::from(fr[1]);
+            let wet0 = f64::from(tp[0]);
+            let wet1 = f64::from(tp[1]);
+            let loop_in = if PING_PONG {
+                [(dry0 + dry1) * 0.5 + wet1 * feedback, 0.0 + wet0 * feedback]
+            } else {
+                [dry0 + wet0 * feedback, dry1 + wet1 * feedback]
+            };
+            let mid = tdf2_unflushed_stereo(high, loop_in, &mut hs0, &mut hs1, &mut min_pair_mag);
+            let filt = tdf2_unflushed_stereo(low, mid, &mut ls0, &mut ls1, &mut min_pair_mag);
+            let mixed0 = loop_in[0] * one_minus_filter_mix + filt[0] * filter_mix;
+            let mixed1 = loop_in[1] * one_minus_filter_mix + filt[1] * filter_mix;
+            d_chunk[k] = [
+                flush_ring_sample(mixed0 as f32),
+                flush_ring_sample(mixed1 as f32),
+            ];
+        }
+
+        let (new_nz, out_all_finite) = count_nonzero_and_all_finite(d_chunk);
+        let all_safe = out_all_finite
+            && min_pair_mag[0] >= hex_dsp::QUIET_FLOOR
+            && min_pair_mag[1] >= hex_dsp::QUIET_FLOOR;
+        if !all_safe {
+            let mut replay_nz = m;
+            run_delay_integer_linked_chunk_exact::<PING_PONG, BYPASSED>(
+                f_chunk,
+                t_chunk,
+                d_chunk,
+                &mut replay_nz,
+                coeffs,
+                high_l_io,
+                low_l_io,
+                high_r_io,
+                low_r_io,
+                feedback,
+                filter_mix,
+                one_minus_filter_mix,
+                dry_gain,
+                wet_gain,
+            );
+            let replay_new_nz = count_nonzero_frames(d_chunk);
+            *nonzero = *nonzero - old_nz + replay_new_nz;
+        } else {
+            high_l_io[0] = hs0[0];
+            high_r_io[0] = hs0[1];
+            high_l_io[1] = hs1[0];
+            high_r_io[1] = hs1[1];
+            low_l_io[0] = ls0[0];
+            low_r_io[0] = ls0[1];
+            low_l_io[1] = ls1[0];
+            low_r_io[1] = ls1[1];
+            if !BYPASSED {
+                for k in 0..m {
+                    let fr = f_chunk[k];
+                    let tp = t_chunk[k];
+                    f_chunk[k] = [
+                        finite(f64::from(fr[0]) * dry_gain + f64::from(tp[0]) * wet_gain),
+                        finite(f64::from(fr[1]) * dry_gain + f64::from(tp[1]) * wet_gain),
+                    ];
+                }
+            }
+            *nonzero = *nonzero - old_nz + new_nz;
+        }
+        off += m;
+    }
+}
 
 impl Runtime {
     #[inline(always)]
@@ -63,7 +315,7 @@ impl Runtime {
         *slot = write;
     }
 
-    #[inline(always)]
+    #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     fn run_settled_integer_linked<const PING_PONG: bool, const BYPASSED: bool>(
         frames: &mut [StereoFrame],
@@ -95,26 +347,22 @@ impl Runtime {
                 let n = rem.len().min(w - r).min(ring_len - w);
                 let (head, tail) = rem.split_at_mut(n);
                 let (left, right) = ring.split_at_mut(w);
-                for ((frame, &tap_f), slot) in
-                    head.iter_mut().zip(&left[r..r + n]).zip(&mut right[..n])
-                {
-                    Self::settled_step::<PING_PONG, BYPASSED>(
-                        frame,
-                        [f64::from(tap_f[0]), f64::from(tap_f[1])],
-                        slot,
-                        nonzero,
-                        coeffs,
-                        high_l,
-                        low_l,
-                        high_r,
-                        low_r,
-                        feedback,
-                        filter_mix,
-                        one_minus_filter_mix,
-                        dry_gain,
-                        wet_gain,
-                    );
-                }
+                run_delay_integer_linked_span::<PING_PONG, BYPASSED>(
+                    head,
+                    &left[r..r + n],
+                    &mut right[..n],
+                    nonzero,
+                    coeffs,
+                    high_l,
+                    low_l,
+                    high_r,
+                    low_r,
+                    feedback,
+                    filter_mix,
+                    one_minus_filter_mix,
+                    dry_gain,
+                    wet_gain,
+                );
                 r += n;
                 w += n;
                 if w == ring_len {
@@ -125,26 +373,22 @@ impl Runtime {
                 let n = rem.len().min(r - w).min(ring_len - r);
                 let (head, tail) = rem.split_at_mut(n);
                 let (left, right) = ring.split_at_mut(r);
-                for ((frame, &tap_f), slot) in
-                    head.iter_mut().zip(&right[..n]).zip(&mut left[w..w + n])
-                {
-                    Self::settled_step::<PING_PONG, BYPASSED>(
-                        frame,
-                        [f64::from(tap_f[0]), f64::from(tap_f[1])],
-                        slot,
-                        nonzero,
-                        coeffs,
-                        high_l,
-                        low_l,
-                        high_r,
-                        low_r,
-                        feedback,
-                        filter_mix,
-                        one_minus_filter_mix,
-                        dry_gain,
-                        wet_gain,
-                    );
-                }
+                run_delay_integer_linked_span::<PING_PONG, BYPASSED>(
+                    head,
+                    &right[..n],
+                    &mut left[w..w + n],
+                    nonzero,
+                    coeffs,
+                    high_l,
+                    low_l,
+                    high_r,
+                    low_r,
+                    feedback,
+                    filter_mix,
+                    one_minus_filter_mix,
+                    dry_gain,
+                    wet_gain,
+                );
                 w += n;
                 r += n;
                 if r == ring_len {
@@ -232,7 +476,7 @@ impl Runtime {
         a + (b - a) * f
     }
 
-    #[inline(always)]
+    #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     fn run_settled_fractional_or_unlinked<const PING_PONG: bool, const BYPASSED: bool>(
         frames: &mut [StereoFrame],
@@ -406,9 +650,7 @@ impl Runtime {
     ) {
         let s = &mut self.speculative;
         let clamped_inc = lfo_inc.clamp(0.0, 0.49);
-        for _ in 0..frames.len() {
-            s.lfo.advance_only_clamped(clamped_inc);
-        }
+        s.lfo.advance_n_clamped(clamped_inc, frames.len());
         s.filter_tick = ((s.filter_tick as usize + frames.len()) & 15) as u32;
         let coeffs = s.filters[0].coefficients();
         let (mut high_l, mut low_l) = s.filters[0].states();
