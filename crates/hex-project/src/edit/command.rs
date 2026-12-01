@@ -770,11 +770,27 @@ pub enum Command {
         frame: u64,
         insert: bool,
     },
+    /// Fill a target time selection with copied complete clips, aligning
+    /// multi-track sources to their original tracks (single-track sources may
+    /// paste onto another single track) and extending looped-only single-clip
+    /// rows continuously.
+    PasteClipsInto {
+        clipboard: std::sync::Arc<crate::ClipClipboard>,
+        target: crate::TimeRange,
+    },
     /// Keyboard paste that preserves original track IDs for multi-row clipboards.
     PasteTimeRangeOnSourceTracks {
         clipboard: std::sync::Arc<crate::RangeClipboard>,
         track: TrackId,
         frame: u64,
+    },
+    /// Fill a target time selection with the copied range clipboard, aligning
+    /// multi-track sources to their original tracks (single-track sources may
+    /// paste onto another single track) and extending full-span looped clips
+    /// continuously.
+    PasteTimeRangeInto {
+        clipboard: std::sync::Arc<crate::RangeClipboard>,
+        target: crate::TimeRange,
     },
     InsertTimeRange {
         clipboard: std::sync::Arc<crate::RangeClipboard>,

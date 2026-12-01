@@ -637,3 +637,92 @@ fn cmd_x_cuts_single_and_multi_selected_clips_and_pastes_with_atomic_undo(cx: &m
         }
     }
 }
+
+#[gpui::test]
+fn cmd_v_with_time_selection_fills_target_while_cursor_pastes_once(cx: &mut TestAppContext) {
+    cx.update(super::bind_editor_keys);
+    let files = super::external_audio_drop_ui_test::BatchFiles::new();
+    let path = files.wav("fill.wav", 48_000, 48_000);
+    let service = Service::new(48_000, 32, 8_000_000).unwrap();
+    next(&service);
+    service.submit(Request::Import(path)).unwrap();
+    let imported = next(&service);
+    let first = imported.state.project.tracks()[0].clips()[0].id();
+    service
+        .submit(Request::Edit(Command::AddTrack {
+            name: "destination".into(),
+        }))
+        .unwrap();
+    let state = next(&service).state;
+    let target = state.project.tracks()[1].id();
+    let handle = *cx.add_window(|_, _| gpui::Empty);
+    let editor = cx
+        .update_window(handle, |_, window, cx| {
+            let editor = window.replace_root(cx, |window, cx| {
+                EditorView::new(window, cx, service, Err("offline UI test".into()))
+            });
+            editor.update(cx, |view, cx| {
+                view.state = Some(state);
+                view.snap_grid = SnapGrid::Off;
+                cx.notify();
+            });
+            editor
+        })
+        .unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+
+    // Copy single non-looping audio clip (48_000 frames) from source track.
+    click(
+        &mut visual,
+        Box::leak(format!("clip-name-{}", first.value()).into_boxed_str()),
+        Modifiers::default(),
+    );
+    visual.simulate_keystrokes("cmd-c");
+    pump(&editor, &mut visual);
+
+    // Select a 120_000-frame time range on target track -> Cmd+V fills 2.5 copies (48k + 48k + 24k).
+    editor.update(&mut visual, |view, cx| {
+        view.interaction.time_selection = Some(super::time_selection::TimeSelection {
+            anchor_track: Some(target),
+            end_track: Some(target),
+            anchor_frame: 48_000,
+            end_frame: 168_000,
+        });
+        cx.notify();
+    });
+    visual.simulate_keystrokes("cmd-v");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        let spans: Vec<(u64, u64)> = project
+            .track(target)
+            .unwrap()
+            .clips()
+            .iter()
+            .map(|c| (c.start(), c.duration()))
+            .collect();
+        assert_eq!(
+            spans,
+            vec![(48_000, 48_000), (96_000, 48_000), (144_000, 24_000)]
+        );
+        assert_eq!(view.selected_clip_ids().len(), 3);
+    });
+
+    // Clear time selection by clicking an edit cursor -> Cmd+V pastes a single copy at cursor.
+    let cursor_frame = destination(&editor, &mut visual, target, 0.80);
+    visual.simulate_keystrokes("cmd-v");
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let project = &view.state.as_ref().unwrap().project;
+        let after_cursor: Vec<(u64, u64)> = project
+            .track(target)
+            .unwrap()
+            .clips()
+            .iter()
+            .filter(|c| c.start() == cursor_frame)
+            .map(|c| (c.start(), c.duration()))
+            .collect();
+        assert_eq!(after_cursor, vec![(cursor_frame, 48_000)]);
+    });
+}

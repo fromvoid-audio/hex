@@ -618,8 +618,14 @@ pub(in super::super) fn command(value: &Command) -> Description {
         } => {
             describe!("paste_clips"; ["track" => track.value(), "frame" => frame, "insert" => insert]; omitted="clipboard")
         }
+        Command::PasteClipsInto { target, .. } => {
+            describe!("paste_clips_into"; ["track_count" => target.tracks().len(), "start" => target.start(), "end" => target.end()]; omitted="clipboard")
+        }
         Command::PasteTimeRangeOnSourceTracks { track, frame, .. } => {
             describe!("paste_time_range_on_source_tracks"; ["track" => track.value(), "frame" => frame]; omitted="clipboard")
+        }
+        Command::PasteTimeRangeInto { target, .. } => {
+            describe!("paste_time_range_into"; ["track_count" => target.tracks().len(), "start" => target.start(), "end" => target.end()]; omitted="clipboard")
         }
         Command::InsertTimeRange { track, frame, .. } => {
             describe!("insert_time_range"; ["track" => track.value(), "frame" => frame]; omitted="clipboard")

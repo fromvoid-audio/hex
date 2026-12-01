@@ -59,13 +59,21 @@ impl EditorView {
         {
             return;
         }
-        let Some((track, frame)) = self.time_selection_paste_target() else {
-            return;
-        };
         let request = if insert {
+            let Some((track, frame)) = self.time_selection_paste_target() else {
+                return;
+            };
             Request::InsertTimeRange { track, frame }
-        } else {
+        } else if let Some(range) = self.normalized_time_selection() {
+            Request::PasteTimeRangeInto(range)
+        } else if let Some((track, frame)) = self
+            .interaction
+            .edit_cursor
+            .and_then(|cursor| Some((cursor.track?, cursor.frame)))
+        {
             Request::PasteTimeRange { track, frame }
+        } else {
+            return;
         };
         // A clip-clipboard paste selects its acknowledged births.
         let intent = super::super::group_copy::Pending::capture_paste(self, &request);

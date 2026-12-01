@@ -174,6 +174,7 @@ impl Project {
             | Command::DeleteTimeRange { .. }
             | Command::PasteTimeRange { .. }
             | Command::PasteTimeRangeOnSourceTracks { .. }
+            | Command::PasteTimeRangeInto { .. }
             | Command::InsertTimeRange { .. }
             | Command::InsertTimeRangeOnSourceTracks { .. }
             | Command::MoveTimeRange { .. }
@@ -210,6 +211,7 @@ impl Project {
             | Command::MoveClipWithOverwrite { .. }
             | Command::MoveClipToNewTrack { .. }
             | Command::PasteClips { .. }
+            | Command::PasteClipsInto { .. }
             | Command::CopyClipTo { .. }
             | Command::CopyClipToNewTrack { .. }
             | Command::TrimClip { .. }

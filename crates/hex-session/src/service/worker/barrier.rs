@@ -227,7 +227,9 @@ impl WorkerLoop {
         );
         let arrangement_paste = matches!(
             &request,
-            Request::PasteTimeRange { .. } | Request::InsertTimeRange { .. }
+            Request::PasteTimeRange { .. }
+                | Request::PasteTimeRangeInto(_)
+                | Request::InsertTimeRange { .. }
         );
         let section_copy = matches!(
             &request,

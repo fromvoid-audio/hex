@@ -27,6 +27,7 @@ enum Kind {
         frame: u64,
         insert: bool,
     },
+    PasteInto(hex_project::TimeRange),
 }
 
 pub(super) struct Pending {
@@ -92,30 +93,32 @@ impl Pending {
     /// Capture a time-selection paste/insert request. A range clipboard paste
     /// reports no clip births, so its completion selects nothing.
     pub(super) fn capture_paste(view: &EditorView, request: &Request) -> Option<Self> {
-        let (track, frame, insert) = match request {
-            Request::PasteTimeRange { track, frame } => (*track, *frame, false),
-            Request::InsertTimeRange { track, frame } => (*track, *frame, true),
+        let kind = match request {
+            Request::PasteTimeRange { track, frame } => Kind::Paste {
+                track: *track,
+                frame: *frame,
+                insert: false,
+            },
+            Request::PasteTimeRangeInto(range) => Kind::PasteInto(range.clone()),
+            Request::InsertTimeRange { track, frame } => Kind::Paste {
+                track: *track,
+                frame: *frame,
+                insert: true,
+            },
             _ => return None,
         };
-        Self::new(
-            view,
-            Kind::Paste {
-                track,
-                frame,
-                insert,
-            },
-        )
+        Self::new(view, kind)
     }
     pub(super) fn submitted(&mut self, remaining: usize) {
         self.remaining = Some(remaining);
     }
     /// The number of committed births the acknowledged range must contain.
     pub(super) fn expected_count(&self, project: &Project, first: ClipId, last: ClipId) -> usize {
-        match self.kind {
-            Kind::Move { count, .. } => count,
+        match &self.kind {
+            Kind::Move { count, .. } => *count,
             Kind::NewTrack { .. } => 1,
-            Kind::Paste { .. } if first == last => 1,
-            Kind::Paste { .. } => project
+            Kind::Paste { .. } | Kind::PasteInto(_) if first == last => 1,
+            Kind::Paste { .. } | Kind::PasteInto(_) => project
                 .tracks()
                 .iter()
                 .flat_map(|track| {
@@ -133,7 +136,7 @@ impl Pending {
         if self.remaining.is_some() {
             return false;
         }
-        match self.kind {
+        match &self.kind {
             Kind::Paste {
                 track,
                 frame,
@@ -141,13 +144,16 @@ impl Pending {
             } => {
                 return match request {
                     Request::PasteTimeRange { track: t, frame: f } => {
-                        !insert && *t == track && *f == frame
+                        !*insert && t == track && f == frame
                     }
                     Request::InsertTimeRange { track: t, frame: f } => {
-                        insert && *t == track && *f == frame
+                        *insert && t == track && f == frame
                     }
                     _ => false,
                 };
+            }
+            Kind::PasteInto(target) => {
+                return matches!(request, Request::PasteTimeRangeInto(range) if range == target);
             }
             Kind::Move { .. } | Kind::NewTrack { .. } => {}
         }
@@ -189,7 +195,7 @@ impl Pending {
                 matches!(command, Command::DuplicateAliasClipToNewTrack { clip: c, before_track: b, position: p, .. }
                     if *c == clip && *b == before_track && *p == position)
             }
-            Kind::Paste { .. } => false,
+            Kind::Paste { .. } | Kind::PasteInto(_) => false,
         }
     }
     pub(super) fn is_current(&self, view: &EditorView) -> bool {

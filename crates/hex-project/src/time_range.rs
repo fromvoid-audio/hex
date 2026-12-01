@@ -4,8 +4,13 @@ use crate::{
     MidiClip, MidiNote, MidiSource, NoteId, Project, TrackId,
 };
 use std::sync::Arc;
+mod fill;
 mod insert;
 mod midi_volume;
+pub(crate) use fill::{
+    match_target_tracks, paste_into, resize_looping_audio_clip, resize_looping_midi_clip,
+    trim_midi_clip_edge,
+};
 pub(crate) use insert::insert;
 pub(crate) use insert::insert_on_source_tracks;
 
@@ -95,6 +100,9 @@ struct MidiFragment {
     start: u64,
     duration: u64,
     notes: Vec<FrameNote>,
+    /// Retained looped clip metadata when captured from a looping MIDI clip,
+    /// enabling continuous single-clip extension on time-selection fill paste.
+    looping_clip: Option<MidiClip>,
 }
 #[derive(Debug, Clone)]
 struct FrameNote {
@@ -231,6 +239,37 @@ impl Project {
                         }
                     }
                 }
+                let looping_clip = if clip.looping() {
+                    let start_beat = if start == clip_start_frame {
+                        clip.start()
+                    } else {
+                        self.tempo_map().frame_to_beat(start)?
+                    };
+                    let end_beat = if end == clip_end_frame {
+                        BeatTime::from_raw(clip_end)
+                    } else {
+                        self.tempo_map().frame_to_beat(end)?
+                    };
+                    if start_beat < end_beat {
+                        let mut captured = clip.clone();
+                        if start_beat > captured.start() {
+                            trim_midi_clip_edge(&mut captured, crate::TrimEdge::Left, start_beat)?;
+                        }
+                        let current_end = captured
+                            .start()
+                            .raw()
+                            .checked_add(captured.length().raw())
+                            .ok_or(Invalid("midi clip end overflow"))?;
+                        if end_beat.raw() < current_end {
+                            trim_midi_clip_edge(&mut captured, crate::TrimEdge::Right, end_beat)?;
+                        }
+                        Some(captured)
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
                 reserve(&mut result.midi, 1)?;
                 result.midi.push(MidiFragment {
                     active: clip.active,
@@ -241,6 +280,7 @@ impl Project {
                     start: start - range.start,
                     duration: end - start,
                     notes,
+                    looping_clip,
                 });
             }
         }

@@ -1193,6 +1193,9 @@ pub enum Request {
         track: hex_project::TrackId,
         frame: u64,
     },
+    /// Fill a target time selection with the worker clipboard (tiling patterns
+    /// or extending continuous looped clips while respecting source tracks).
+    PasteTimeRangeInto(hex_project::TimeRange),
     /// Ripple-insert the worker clipboard with the same birth receipt as paste.
     InsertTimeRange {
         track: hex_project::TrackId,
