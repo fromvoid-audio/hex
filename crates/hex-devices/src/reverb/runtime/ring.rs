@@ -248,9 +248,13 @@ pub(super) fn push_slice_mature(slice: &mut [f32], cursor: &mut usize, value: f3
 }
 
 #[inline(always)]
+#[allow(clippy::manual_clamp)]
 pub(super) fn clean(value: f32) -> f32 {
     if value.abs() >= hex_dsp::QUIET_FLOOR_F32 {
-        value.clamp(-32.0, 32.0)
+        // Non-NaN is already guaranteed by the `>=` comparison above, so
+        // `max(-32.0).min(32.0)` is bitwise identical to `clamp(-32.0, 32.0)`
+        // and compiles to single-instruction `fmaxnm`/`fminnm` on ARM64.
+        value.max(-32.0).min(32.0)
     } else {
         0.0
     }

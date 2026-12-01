@@ -211,6 +211,240 @@ fn reverb_stage1_fallback<const HAS_SPIN: bool>(
     }
 }
 
+/// Fused single-pass 8-tap spin-modulated early-reflection kernel used whenever
+/// all 8 taps stay unclamped, non-wrapping, and at constant integer delay across
+/// the chunk (~85-95% of chunks). Loads `sin_arr[k]`/`cos_arr[k]` once per frame,
+/// accumulates all 8 taps in exact `0..8` order in registers, and fuses the
+/// `late_out[k] += early * 0.25` injection in the same loop.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn reverb_early_8taps_modulated_fused(
+    in_buf: &[f32],
+    starts: &[usize; 8],
+    wf: &[f32; 8],
+    sin_arr: &[f32; CHUNK],
+    cos_arr: &[f32; CHUNK],
+    spin_scale: f32,
+    predelay: f32,
+    early_base: &[f32; 8],
+    early_weight_signed: &[f32; 8],
+    early_out: &mut [f32; CHUNK],
+    late_out: &mut [f32; CHUNK],
+    n: usize,
+) {
+    let n = n.min(CHUNK);
+    if n == 0 {
+        return;
+    }
+    let s0 = starts[0];
+    let s1 = starts[1];
+    let s2 = starts[2];
+    let s3 = starts[3];
+    let s4 = starts[4];
+    let s5 = starts[5];
+    let s6 = starts[6];
+    let s7 = starts[7];
+    // Each tap reads adjacent `[s - 1 + k]` (older) and `[s + k]` (newer), so
+    // one `n + 1`-element slice per tap halves both bounds checks and pointer
+    // registers (8 instead of 16) while preserving vectorization.
+    let b0 = &in_buf[s0 - 1..s0 + n];
+    let b1 = &in_buf[s1 - 1..s1 + n];
+    let b2 = &in_buf[s2 - 1..s2 + n];
+    let b3 = &in_buf[s3 - 1..s3 + n];
+    let b4 = &in_buf[s4 - 1..s4 + n];
+    let b5 = &in_buf[s5 - 1..s5 + n];
+    let b6 = &in_buf[s6 - 1..s6 + n];
+    let b7 = &in_buf[s7 - 1..s7 + n];
+    let eb = *early_base;
+    let w = *early_weight_signed;
+    let wf = *wf;
+    for k in 0..n {
+        let si = sin_arr[k];
+        let co = cos_arr[k];
+        let mut acc = {
+            let spin = (si * SPIN_TAP_COS[0] + co * SPIN_TAP_SIN[0]) * spin_scale;
+            let frac = (predelay + (eb[0] + spin) + 1.0) - wf[0];
+            let newer = b0[k + 1];
+            (newer + frac * (b0[k] - newer)) * w[0]
+        };
+        acc += {
+            let spin = (si * SPIN_TAP_COS[1] + co * SPIN_TAP_SIN[1]) * spin_scale;
+            let frac = (predelay + (eb[1] + spin) + 1.0) - wf[1];
+            let newer = b1[k + 1];
+            (newer + frac * (b1[k] - newer)) * w[1]
+        };
+        acc += {
+            let spin = (si * SPIN_TAP_COS[2] + co * SPIN_TAP_SIN[2]) * spin_scale;
+            let frac = (predelay + (eb[2] + spin) + 1.0) - wf[2];
+            let newer = b2[k + 1];
+            (newer + frac * (b2[k] - newer)) * w[2]
+        };
+        acc += {
+            let spin = (si * SPIN_TAP_COS[3] + co * SPIN_TAP_SIN[3]) * spin_scale;
+            let frac = (predelay + (eb[3] + spin) + 1.0) - wf[3];
+            let newer = b3[k + 1];
+            (newer + frac * (b3[k] - newer)) * w[3]
+        };
+        acc += {
+            let spin = (si * SPIN_TAP_COS[4] + co * SPIN_TAP_SIN[4]) * spin_scale;
+            let frac = (predelay + (eb[4] + spin) + 1.0) - wf[4];
+            let newer = b4[k + 1];
+            (newer + frac * (b4[k] - newer)) * w[4]
+        };
+        acc += {
+            let spin = (si * SPIN_TAP_COS[5] + co * SPIN_TAP_SIN[5]) * spin_scale;
+            let frac = (predelay + (eb[5] + spin) + 1.0) - wf[5];
+            let newer = b5[k + 1];
+            (newer + frac * (b5[k] - newer)) * w[5]
+        };
+        acc += {
+            let spin = (si * SPIN_TAP_COS[6] + co * SPIN_TAP_SIN[6]) * spin_scale;
+            let frac = (predelay + (eb[6] + spin) + 1.0) - wf[6];
+            let newer = b6[k + 1];
+            (newer + frac * (b6[k] - newer)) * w[6]
+        };
+        acc += {
+            let spin = (si * SPIN_TAP_COS[7] + co * SPIN_TAP_SIN[7]) * spin_scale;
+            let frac = (predelay + (eb[7] + spin) + 1.0) - wf[7];
+            let newer = b7[k + 1];
+            (newer + frac * (b7[k] - newer)) * w[7]
+        };
+        early_out[k] = acc;
+        late_out[k] += acc * 0.25;
+    }
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn reverb_early_8taps_static_fused(
+    in_buf: &[f32],
+    starts: &[usize; 8],
+    fracs: &[f32; 8],
+    early_weight_signed: &[f32; 8],
+    early_out: &mut [f32; CHUNK],
+    late_out: &mut [f32; CHUNK],
+    n: usize,
+) {
+    let n = n.min(CHUNK);
+    if n == 0 {
+        return;
+    }
+    let s0 = starts[0];
+    let s1 = starts[1];
+    let s2 = starts[2];
+    let s3 = starts[3];
+    let s4 = starts[4];
+    let s5 = starts[5];
+    let s6 = starts[6];
+    let s7 = starts[7];
+    let b0 = &in_buf[s0 - 1..s0 + n];
+    let b1 = &in_buf[s1 - 1..s1 + n];
+    let b2 = &in_buf[s2 - 1..s2 + n];
+    let b3 = &in_buf[s3 - 1..s3 + n];
+    let b4 = &in_buf[s4 - 1..s4 + n];
+    let b5 = &in_buf[s5 - 1..s5 + n];
+    let b6 = &in_buf[s6 - 1..s6 + n];
+    let b7 = &in_buf[s7 - 1..s7 + n];
+    let f = *fracs;
+    let w = *early_weight_signed;
+    for k in 0..n {
+        let mut acc = {
+            let newer = b0[k + 1];
+            (newer + f[0] * (b0[k] - newer)) * w[0]
+        };
+        acc += {
+            let newer = b1[k + 1];
+            (newer + f[1] * (b1[k] - newer)) * w[1]
+        };
+        acc += {
+            let newer = b2[k + 1];
+            (newer + f[2] * (b2[k] - newer)) * w[2]
+        };
+        acc += {
+            let newer = b3[k + 1];
+            (newer + f[3] * (b3[k] - newer)) * w[3]
+        };
+        acc += {
+            let newer = b4[k + 1];
+            (newer + f[4] * (b4[k] - newer)) * w[4]
+        };
+        acc += {
+            let newer = b5[k + 1];
+            (newer + f[5] * (b5[k] - newer)) * w[5]
+        };
+        acc += {
+            let newer = b6[k + 1];
+            (newer + f[6] * (b6[k] - newer)) * w[6]
+        };
+        acc += {
+            let newer = b7[k + 1];
+            (newer + f[7] * (b7[k] - newer)) * w[7]
+        };
+        early_out[k] = acc;
+        late_out[k] += acc * 0.25;
+    }
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn reverb_early_8taps_modulated_per_tap(
+    in_buf: &[f32],
+    cur_after_0: usize,
+    in_max: f32,
+    sin_arr: &[f32; CHUNK],
+    cos_arr: &[f32; CHUNK],
+    sin_bounds: (f32, f32),
+    cos_bounds: (f32, f32),
+    spin_scale: f32,
+    predelay: f32,
+    early_base: &[f32; 8],
+    early_weight_signed: &[f32; 8],
+    early_out: &mut [f32; CHUNK],
+    late_out: &mut [f32; CHUNK],
+    n: usize,
+) {
+    let n = n.min(CHUNK);
+    read_modulated_tap_span::<true>(
+        in_buf,
+        cur_after_0,
+        in_max,
+        sin_arr,
+        cos_arr,
+        sin_bounds,
+        cos_bounds,
+        SPIN_TAP_COS[0],
+        SPIN_TAP_SIN[0],
+        spin_scale,
+        predelay,
+        early_base[0],
+        early_weight_signed[0],
+        early_out,
+        n,
+    );
+    for i in 1..8 {
+        read_modulated_tap_span::<false>(
+            in_buf,
+            cur_after_0,
+            in_max,
+            sin_arr,
+            cos_arr,
+            sin_bounds,
+            cos_bounds,
+            SPIN_TAP_COS[i],
+            SPIN_TAP_SIN[i],
+            spin_scale,
+            predelay,
+            early_base[i],
+            early_weight_signed[i],
+            early_out,
+            n,
+        );
+    }
+    for k in 0..n {
+        late_out[k] += early_out[k] * 0.25;
+    }
+}
+
 #[inline(never)]
 #[allow(clippy::too_many_arguments)]
 pub(super) fn reverb_stage1_early_and_late<const HAS_SPIN: bool>(
@@ -253,25 +487,66 @@ pub(super) fn reverb_stage1_early_and_late<const HAS_SPIN: bool>(
             n,
         );
         if HAS_SPIN {
-            read_modulated_tap_span::<true>(
-                in_buf,
-                cur_after_0,
-                in_max,
-                sin_arr,
-                cos_arr,
-                sin_bounds,
-                cos_bounds,
-                SPIN_TAP_COS[0],
-                SPIN_TAP_SIN[0],
-                spin_scale,
-                predelay,
-                early_base[0],
-                early_weight_signed[0],
-                early_out,
-                n,
-            );
-            for i in 1..8 {
-                read_modulated_tap_span::<false>(
+            let mut starts = [0usize; 8];
+            let mut wf = [0.0f32; 8];
+            let mut all_fused = true;
+            for i in 0..8 {
+                let tc = SPIN_TAP_COS[i];
+                let ts = SPIN_TAP_SIN[i];
+                let (s_lo, s_hi) = if tc >= 0.0 {
+                    (sin_bounds.0 * tc, sin_bounds.1 * tc)
+                } else {
+                    (sin_bounds.1 * tc, sin_bounds.0 * tc)
+                };
+                let (c_lo, c_hi) = if ts >= 0.0 {
+                    (cos_bounds.0 * ts, cos_bounds.1 * ts)
+                } else {
+                    (cos_bounds.1 * ts, cos_bounds.0 * ts)
+                };
+                let raw_lo = early_base[i] + (s_lo + c_lo) * spin_scale;
+                let raw_hi = early_base[i] + (s_hi + c_hi) * spin_scale;
+                let d_lo = predelay + raw_lo + 1.0;
+                let d_hi = predelay + raw_hi + 1.0;
+                if !(raw_lo >= 0.0 && d_lo >= 1.0 && d_hi <= in_max) {
+                    all_fused = false;
+                    break;
+                }
+                let wf_lo = d_lo.floor();
+                let wf_hi = d_hi.floor();
+                if wf_lo != wf_hi {
+                    all_fused = false;
+                    break;
+                }
+                let w0 = wf_lo as usize;
+                let start_a = if cur_after_0 >= w0 {
+                    cur_after_0 - w0
+                } else {
+                    cur_after_0 + len - w0
+                };
+                if start_a < 1 || start_a + n > len {
+                    all_fused = false;
+                    break;
+                }
+                starts[i] = start_a;
+                wf[i] = wf_lo;
+            }
+            if all_fused {
+                reverb_early_8taps_modulated_fused(
+                    in_buf,
+                    &starts,
+                    &wf,
+                    sin_arr,
+                    cos_arr,
+                    spin_scale,
+                    predelay,
+                    early_base,
+                    early_weight_signed,
+                    early_out,
+                    late_out,
+                    n,
+                );
+            } else {
+                reverb_early_8taps_modulated_per_tap(
                     in_buf,
                     cur_after_0,
                     in_max,
@@ -279,17 +554,46 @@ pub(super) fn reverb_stage1_early_and_late<const HAS_SPIN: bool>(
                     cos_arr,
                     sin_bounds,
                     cos_bounds,
-                    SPIN_TAP_COS[i],
-                    SPIN_TAP_SIN[i],
                     spin_scale,
                     predelay,
-                    early_base[i],
-                    early_weight_signed[i],
+                    early_base,
+                    early_weight_signed,
                     early_out,
+                    late_out,
                     n,
                 );
             }
+            return;
         } else {
+            let mut starts = [0usize; 8];
+            let mut fracs = [0.0f32; 8];
+            let mut all_fused = true;
+            for i in 0..8 {
+                let (w0, f0) = static_early[i];
+                let start_a = if cur_after_0 >= w0 {
+                    cur_after_0 - w0
+                } else {
+                    cur_after_0 + len - w0
+                };
+                if start_a < 1 || start_a + n > len {
+                    all_fused = false;
+                    break;
+                }
+                starts[i] = start_a;
+                fracs[i] = f0;
+            }
+            if all_fused {
+                reverb_early_8taps_static_fused(
+                    in_buf,
+                    &starts,
+                    &fracs,
+                    early_weight_signed,
+                    early_out,
+                    late_out,
+                    n,
+                );
+                return;
+            }
             let (w0, f0) = static_early[0];
             read_fixed_span_scaled::<true>(
                 in_buf,

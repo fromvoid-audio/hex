@@ -186,9 +186,14 @@ struct TankDesign {
     spin_step: f32,
     early_base: [f32; 8],
     early_weight_signed: [f32; 8],
+    static_early: [(usize, f32); 8],
+    max_in_delay: usize,
     chorus_depth: f32,
     chorus_step: f32,
     line_base: [f32; 8],
+    static_line: [(usize, f32); 8],
+    line_max_delay: [usize; 8],
+    line_min_delay: [usize; 8],
     allpass_a: f32,
     allpass_whole: [usize; 2],
     allpass_frac: [f32; 2],
@@ -203,6 +208,7 @@ impl TankDesign {
         coefficients: [f32; COEFFICIENTS],
         tank_rate: f32,
         input_capacity: usize,
+        capacities: [usize; 8],
         allpass_capacities: [usize; 2],
     ) -> Self {
         let feedback: [FeedbackGains; 8] = std::array::from_fn(|index| {
@@ -223,7 +229,8 @@ impl TankDesign {
         let scale = settings.get(p::SCALE);
         let size = (settings.get(p::SIZE) / 100.0).sqrt();
         let predelay = settings.get(p::PREDELAY) * 0.001 * tank_rate;
-        let late_delay = (predelay + 1.0).clamp(1.0, (input_capacity - 2) as f32);
+        let in_max = (input_capacity - 2) as f32;
+        let late_delay = (predelay + 1.0).clamp(1.0, in_max);
         let late_delay_whole = late_delay.floor() as usize;
         let late_delay_frac = late_delay - late_delay_whole as f32;
         let tap_scale = size * (0.75 + 0.5 * shape) * tank_rate;
@@ -232,9 +239,45 @@ impl TankDesign {
             let weight = (1.0 - shape + shape * (i as f32 / 7.0)) * 0.125;
             if i % 3 == 2 { -weight } else { weight }
         });
+        let spin_scale =
+            settings.get(p::SPIN) * settings.get(p::SPIN_AMOUNT) * 0.000025 * tank_rate;
+        let static_early: [(usize, f32); 8] = std::array::from_fn(|i| {
+            let d = (predelay + early_base[i].max(0.0) + 1.0).clamp(1.0, in_max);
+            let wf = d.floor();
+            (wf as usize, d - wf)
+        });
+        let max_in_delay = {
+            let mut m = late_delay_whole;
+            for &base in &early_base {
+                let d = (predelay + (base + spin_scale.abs()).max(0.0) + 1.0).clamp(1.0, in_max);
+                m = m.max(d.floor() as usize);
+            }
+            m
+        };
+        let chorus_depth = settings.get(p::CHORUS)
+            * settings.get(p::CHORUS_AMOUNT)
+            * 0.001
+            * tank_rate
+            * (1.0 - freeze);
         let line_base = TIMES.map(|seconds| {
             let base = seconds * size * tank_rate;
             base + freeze * (base.round() - base)
+        });
+        let static_line: [(usize, f32); 8] = std::array::from_fn(|i| {
+            let line_max = (capacities[i] - 2) as f32;
+            let d = line_base[i].clamp(1.0, line_max);
+            let wf = d.floor();
+            (wf as usize, d - wf)
+        });
+        let line_max_delay: [usize; 8] = std::array::from_fn(|i| {
+            let line_max = (capacities[i] - 2) as f32;
+            let d = (line_base[i] + chorus_depth.abs()).clamp(1.0, line_max);
+            d.floor() as usize
+        });
+        let line_min_delay: [usize; 8] = std::array::from_fn(|i| {
+            let line_max = (capacities[i] - 2) as f32;
+            let d = (line_base[i] - chorus_depth.abs()).clamp(1.0, line_max);
+            d.floor() as usize
         });
         let mut allpass_whole = [0usize; 2];
         let mut allpass_frac = [0.0f32; 2];
@@ -271,17 +314,18 @@ impl TankDesign {
             predelay,
             late_delay_whole,
             late_delay_frac,
-            spin_scale: settings.get(p::SPIN) * settings.get(p::SPIN_AMOUNT) * 0.000025 * tank_rate,
+            spin_scale,
             spin_step: settings.get(p::SPIN_RATE) / tank_rate,
             early_base,
             early_weight_signed,
-            chorus_depth: settings.get(p::CHORUS)
-                * settings.get(p::CHORUS_AMOUNT)
-                * 0.001
-                * tank_rate
-                * (1.0 - freeze),
+            static_early,
+            max_in_delay,
+            chorus_depth,
             chorus_step: settings.get(p::CHORUS_RATE) / tank_rate,
             line_base,
+            static_line,
+            line_max_delay,
+            line_min_delay,
             allpass_a: settings.get(p::DIFFUSION) * 0.006,
             allpass_whole,
             allpass_frac,
@@ -429,6 +473,7 @@ impl PreparedReverb {
                 coefficients,
                 tank_rate,
                 input_capacity,
+                capacities,
                 allpass_capacities,
             ),
             input_capacity,

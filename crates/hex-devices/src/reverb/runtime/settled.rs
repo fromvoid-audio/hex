@@ -24,53 +24,44 @@ use stage2::reverb_stage2_fdn_tank;
 use stage3::reverb_stage3_allpass_and_mix;
 
 /// Reusable per-block chunk scratch hoisted once at the top of
-/// `ReverbRuntime::process_settled_mature_block`, eliminating per-chunk stack
-/// zeroing across FDN line reads/writes, 8-lane shaping, and allpass stages.
+/// `ReverbRuntime::process_settled_mature_block`, overlapping non-overlapping
+/// stage lifetimes (`lfo_*`, `stage_buf0/1`, `late0`/`ap_scratch`) to minimize
+/// per-block stack zeroing (`7,168 B` vs `8,448 B`).
 struct ReverbSettledScratch {
-    spin_sin: [f32; CHUNK],
-    spin_cos: [f32; CHUNK],
-    neg_spin_sin: [f32; CHUNK],
-    chorus_sin: [f32; CHUNK],
-    chorus_cos: [f32; CHUNK],
+    lfo_sin: [f32; CHUNK],
+    lfo_cos: [f32; CHUNK],
+    lfo_neg_sin: [f32; CHUNK],
     clamped_in0: [f32; CHUNK],
     clamped_in1: [f32; CHUNK],
-    filtered0: [f32; CHUNK],
-    filtered1: [f32; CHUNK],
+    stage_buf0: [f32; CHUNK],
+    stage_buf1: [f32; CHUNK],
     early0: [f32; CHUNK],
     early1: [f32; CHUNK],
     late0: [f32; CHUNK],
     late1: [f32; CHUNK],
-    diff0: [f32; CHUNK],
-    diff1: [f32; CHUNK],
     line_buf: [[f32; CHUNK]; 8],
     fdn_lanes0: [[f32; 4]; CHUNK],
     fdn_lanes1: [[f32; 4]; CHUNK],
-    ap_scratch: [f32; CHUNK],
 }
 
 impl ReverbSettledScratch {
     #[inline]
     fn zeroed() -> Self {
         Self {
-            spin_sin: [0.0; CHUNK],
-            spin_cos: [0.0; CHUNK],
-            neg_spin_sin: [0.0; CHUNK],
-            chorus_sin: [0.0; CHUNK],
-            chorus_cos: [0.0; CHUNK],
+            lfo_sin: [0.0; CHUNK],
+            lfo_cos: [0.0; CHUNK],
+            lfo_neg_sin: [0.0; CHUNK],
             clamped_in0: [0.0; CHUNK],
             clamped_in1: [0.0; CHUNK],
-            filtered0: [0.0; CHUNK],
-            filtered1: [0.0; CHUNK],
+            stage_buf0: [0.0; CHUNK],
+            stage_buf1: [0.0; CHUNK],
             early0: [0.0; CHUNK],
             early1: [0.0; CHUNK],
             late0: [0.0; CHUNK],
             late1: [0.0; CHUNK],
-            diff0: [0.0; CHUNK],
-            diff1: [0.0; CHUNK],
             line_buf: [[0.0; CHUNK]; 8],
             fdn_lanes0: [[0.0; 4]; CHUNK],
             fdn_lanes1: [[0.0; 4]; CHUNK],
-            ap_scratch: [0.0; CHUNK],
         }
     }
 }
@@ -201,58 +192,11 @@ impl ReverbRuntime {
 
         let has_spin = spin_scale != 0.0;
         let has_chorus = chorus_depth != 0.0;
-        let static_early0: [(usize, f32); 8] = if has_spin {
-            [(0, 0.0); 8]
-        } else {
-            std::array::from_fn(|i| {
-                let d = (predelay + early_base[i].max(0.0) + 1.0).clamp(1.0, in_max0);
-                let wf = d.floor();
-                (wf as usize, d - wf)
-            })
-        };
-        let static_early1: [(usize, f32); 8] = if has_spin {
-            [(0, 0.0); 8]
-        } else {
-            std::array::from_fn(|i| {
-                let d = (predelay + early_base[i].max(0.0) + 1.0).clamp(1.0, in_max1);
-                let wf = d.floor();
-                (wf as usize, d - wf)
-            })
-        };
-        let static_line: [(usize, f32); 8] = if has_chorus {
-            [(0, 0.0); 8]
-        } else {
-            std::array::from_fn(|i| {
-                let d = line_base[i].clamp(1.0, line_max[i]);
-                let wf = d.floor();
-                (wf as usize, d - wf)
-            })
-        };
-
-        let max_in_delay0 = {
-            let mut m = late_delay_whole;
-            for &base in &early_base {
-                let d = (predelay + (base + spin_scale.abs()).max(0.0) + 1.0).clamp(1.0, in_max0);
-                m = m.max(d.floor() as usize);
-            }
-            m
-        };
-        let max_in_delay1 = {
-            let mut m = late_delay_whole;
-            for &base in &early_base {
-                let d = (predelay + (base + spin_scale.abs()).max(0.0) + 1.0).clamp(1.0, in_max1);
-                m = m.max(d.floor() as usize);
-            }
-            m
-        };
-        let line_max_delay: [usize; 8] = std::array::from_fn(|i| {
-            let d = (line_base[i] + chorus_depth.abs()).clamp(1.0, line_max[i]);
-            d.floor() as usize
-        });
-        let line_min_delay: [usize; 8] = std::array::from_fn(|i| {
-            let d = (line_base[i] - chorus_depth.abs()).clamp(1.0, line_max[i]);
-            d.floor() as usize
-        });
+        let static_early = tank.static_early;
+        let static_line = tank.static_line;
+        let max_in_delay = tank.max_in_delay;
+        let line_max_delay = tank.line_max_delay;
+        let line_min_delay = tank.line_min_delay;
 
         let mut scratch = ReverbSettledScratch::zeroed();
 
@@ -268,28 +212,12 @@ impl ReverbRuntime {
                     n,
                     &mut spin_phase,
                     spin_step,
-                    &mut scratch.spin_sin,
-                    &mut scratch.spin_cos,
-                    Some(&mut scratch.neg_spin_sin),
+                    &mut scratch.lfo_sin,
+                    &mut scratch.lfo_cos,
+                    Some(&mut scratch.lfo_neg_sin),
                 )
             } else {
                 advance_lfo_phase_only(n, &mut spin_phase, spin_step);
-                (
-                    (f32::INFINITY, f32::NEG_INFINITY),
-                    (f32::INFINITY, f32::NEG_INFINITY),
-                )
-            };
-            let (chorus_sin_bounds, chorus_cos_bounds) = if has_chorus {
-                fill_lfo_trig_chunk(
-                    n,
-                    &mut chorus_phase,
-                    chorus_step,
-                    &mut scratch.chorus_sin,
-                    &mut scratch.chorus_cos,
-                    None,
-                )
-            } else {
-                advance_lfo_phase_only(n, &mut chorus_phase, chorus_step);
                 (
                     (f32::INFINITY, f32::NEG_INFINITY),
                     (f32::INFINITY, f32::NEG_INFINITY),
@@ -310,98 +238,115 @@ impl ReverbRuntime {
                 &mut high_s1,
                 &mut scratch.clamped_in0,
                 &mut scratch.clamped_in1,
-                &mut scratch.filtered0,
-                &mut scratch.filtered1,
+                &mut scratch.stage_buf0,
+                &mut scratch.stage_buf1,
             );
 
             let neg_spin_sin_bounds = (-spin_sin_bounds.1, -spin_sin_bounds.0);
             if has_spin {
                 reverb_stage1_early_and_late::<true>(
-                    &scratch.filtered0,
+                    &scratch.stage_buf0,
                     n,
                     in_buf0,
                     &mut in_cur0,
                     in_max0,
                     late_delay_whole,
                     late_delay_frac,
-                    &scratch.spin_sin,
-                    &scratch.spin_cos,
+                    &scratch.lfo_sin,
+                    &scratch.lfo_cos,
                     spin_sin_bounds,
                     spin_cos_bounds,
                     spin_scale,
                     predelay,
                     &early_base,
                     &early_weight_signed,
-                    &static_early0,
-                    max_in_delay0,
+                    &static_early,
+                    max_in_delay,
                     &mut scratch.early0,
                     &mut scratch.late0,
                 );
                 reverb_stage1_early_and_late::<true>(
-                    &scratch.filtered1,
+                    &scratch.stage_buf1,
                     n,
                     in_buf1,
                     &mut in_cur1,
                     in_max1,
                     late_delay_whole,
                     late_delay_frac,
-                    &scratch.spin_cos,
-                    &scratch.neg_spin_sin,
+                    &scratch.lfo_cos,
+                    &scratch.lfo_neg_sin,
                     spin_cos_bounds,
                     neg_spin_sin_bounds,
                     spin_scale,
                     predelay,
                     &early_base,
                     &early_weight_signed,
-                    &static_early1,
-                    max_in_delay1,
+                    &static_early,
+                    max_in_delay,
                     &mut scratch.early1,
                     &mut scratch.late1,
                 );
             } else {
                 reverb_stage1_early_and_late::<false>(
-                    &scratch.filtered0,
+                    &scratch.stage_buf0,
                     n,
                     in_buf0,
                     &mut in_cur0,
                     in_max0,
                     late_delay_whole,
                     late_delay_frac,
-                    &scratch.spin_sin,
-                    &scratch.spin_cos,
+                    &scratch.lfo_sin,
+                    &scratch.lfo_cos,
                     spin_sin_bounds,
                     spin_cos_bounds,
                     spin_scale,
                     predelay,
                     &early_base,
                     &early_weight_signed,
-                    &static_early0,
-                    max_in_delay0,
+                    &static_early,
+                    max_in_delay,
                     &mut scratch.early0,
                     &mut scratch.late0,
                 );
                 reverb_stage1_early_and_late::<false>(
-                    &scratch.filtered1,
+                    &scratch.stage_buf1,
                     n,
                     in_buf1,
                     &mut in_cur1,
                     in_max1,
                     late_delay_whole,
                     late_delay_frac,
-                    &scratch.spin_cos,
-                    &scratch.neg_spin_sin,
+                    &scratch.lfo_cos,
+                    &scratch.lfo_neg_sin,
                     spin_cos_bounds,
                     neg_spin_sin_bounds,
                     spin_scale,
                     predelay,
                     &early_base,
                     &early_weight_signed,
-                    &static_early1,
-                    max_in_delay1,
+                    &static_early,
+                    max_in_delay,
                     &mut scratch.early1,
                     &mut scratch.late1,
                 );
             }
+
+            let (chorus_sin_bounds, chorus_cos_bounds) = if has_chorus {
+                fill_lfo_trig_chunk(
+                    n,
+                    &mut chorus_phase,
+                    chorus_step,
+                    &mut scratch.lfo_sin,
+                    &mut scratch.lfo_cos,
+                    None,
+                )
+            } else {
+                advance_lfo_phase_only(n, &mut chorus_phase, chorus_step);
+                (
+                    (f32::INFINITY, f32::NEG_INFINITY),
+                    (f32::INFINITY, f32::NEG_INFINITY),
+                )
+            };
 
             let can_batch_lines = (0..8)
                 .all(|i| line_min_delay[i] >= n && line_max_delay[i] + n < line_bufs[i].len());
@@ -410,8 +355,8 @@ impl ReverbRuntime {
                     n,
                     &scratch.late0,
                     &scratch.late1,
-                    &scratch.chorus_sin,
-                    &scratch.chorus_cos,
+                    &scratch.lfo_sin,
+                    &scratch.lfo_cos,
                     chorus_sin_bounds,
                     chorus_cos_bounds,
                     chorus_depth,
@@ -435,16 +380,16 @@ impl ReverbRuntime {
                     &mut scratch.line_buf,
                     &mut scratch.fdn_lanes0,
                     &mut scratch.fdn_lanes1,
-                    &mut scratch.diff0,
-                    &mut scratch.diff1,
+                    &mut scratch.stage_buf0,
+                    &mut scratch.stage_buf1,
                 );
             } else {
                 reverb_stage2_fdn_tank::<false>(
                     n,
                     &scratch.late0,
                     &scratch.late1,
-                    &scratch.chorus_sin,
-                    &scratch.chorus_cos,
+                    &scratch.lfo_sin,
+                    &scratch.lfo_cos,
                     chorus_sin_bounds,
                     chorus_cos_bounds,
                     chorus_depth,
@@ -468,8 +413,8 @@ impl ReverbRuntime {
                     &mut scratch.line_buf,
                     &mut scratch.fdn_lanes0,
                     &mut scratch.fdn_lanes1,
-                    &mut scratch.diff0,
-                    &mut scratch.diff1,
+                    &mut scratch.stage_buf0,
+                    &mut scratch.stage_buf1,
                 );
             }
 
@@ -479,9 +424,9 @@ impl ReverbRuntime {
                 &scratch.clamped_in1,
                 &scratch.early0,
                 &scratch.early1,
-                &mut scratch.diff0,
-                &mut scratch.diff1,
-                &mut scratch.ap_scratch,
+                &mut scratch.stage_buf0,
+                &mut scratch.stage_buf1,
+                &mut scratch.late0,
                 ap_buf00,
                 &mut ap_cur00,
                 ap_buf01,
