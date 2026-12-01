@@ -718,32 +718,186 @@ fn run_overdrive_pre_band_stereo(
     let mut h1 = orig_h1;
     let mut l0 = orig_l0;
     let mut l1 = orig_l1;
-    let mut min_abs = [f64::INFINITY; 2];
-    for i in 0..n {
-        let frame = chunk[i];
-        let input = [f64::from(frame[0]), f64::from(frame[1])];
+    let mut min_abs = [f64::INFINITY, f64::INFINITY];
+    if n >= 4 {
+        // Software-pipeline the 4-stage one-pole cascade (h0 -> h1 -> l0 -> l1)
+        // by 1 sample per stage so all four f64x2 stages execute concurrently in
+        // the main loop (4x lower serial recurrence latency, 0-ULP bit-exact).
+        let in0 = [f64::from(chunk[0][0]), f64::from(chunk[0][1])];
         h0 = [
-            input[0] + hp * (h0[0] - input[0]),
-            input[1] + hp * (h0[1] - input[1]),
+            in0[0] + hp * (h0[0] - in0[0]),
+            in0[1] + hp * (h0[1] - in0[1]),
         ];
-        let s0 = [input[0] - h0[0], input[1] - h0[1]];
-        h1 = [s0[0] + hp * (h1[0] - s0[0]), s0[1] + hp * (h1[1] - s0[1])];
-        let s1 = [s0[0] - h1[0], s0[1] - h1[1]];
-        l0 = [s1[0] + lp * (l0[0] - s1[0]), s1[1] + lp * (l0[1] - s1[1])];
-        l1 = [l0[0] + lp * (l1[0] - l0[0]), l0[1] + lp * (l1[1] - l0[1])];
-        min_abs[0] = min_abs[0]
-            .min(h0[0].abs())
-            .min(h1[0].abs())
-            .min(l0[0].abs())
-            .min(l1[0].abs());
-        min_abs[1] = min_abs[1]
-            .min(h0[1].abs())
-            .min(h1[1].abs())
-            .min(l0[1].abs())
-            .min(l1[1].abs());
-        band_l[i] = l1[0] as f32;
-        band_r[i] = l1[1] as f32;
-        delayed_peak[i] = l1[0].abs().max(l1[1].abs());
+        let mut s0_prev = [in0[0] - h0[0], in0[1] - h0[1]];
+        min_abs = [min_abs[0].min(h0[0].abs()), min_abs[1].min(h0[1].abs())];
+
+        let in1 = [f64::from(chunk[1][0]), f64::from(chunk[1][1])];
+        h0 = [
+            in1[0] + hp * (h0[0] - in1[0]),
+            in1[1] + hp * (h0[1] - in1[1]),
+        ];
+        h1 = [
+            s0_prev[0] + hp * (h1[0] - s0_prev[0]),
+            s0_prev[1] + hp * (h1[1] - s0_prev[1]),
+        ];
+        let mut s1_prev = [s0_prev[0] - h1[0], s0_prev[1] - h1[1]];
+        s0_prev = [in1[0] - h0[0], in1[1] - h0[1]];
+        min_abs = [
+            min_abs[0].min(h0[0].abs()).min(h1[0].abs()),
+            min_abs[1].min(h0[1].abs()).min(h1[1].abs()),
+        ];
+
+        let in2 = [f64::from(chunk[2][0]), f64::from(chunk[2][1])];
+        h0 = [
+            in2[0] + hp * (h0[0] - in2[0]),
+            in2[1] + hp * (h0[1] - in2[1]),
+        ];
+        h1 = [
+            s0_prev[0] + hp * (h1[0] - s0_prev[0]),
+            s0_prev[1] + hp * (h1[1] - s0_prev[1]),
+        ];
+        l0 = [
+            s1_prev[0] + lp * (l0[0] - s1_prev[0]),
+            s1_prev[1] + lp * (l0[1] - s1_prev[1]),
+        ];
+        let mut l0_prev = l0;
+        s1_prev = [s0_prev[0] - h1[0], s0_prev[1] - h1[1]];
+        s0_prev = [in2[0] - h0[0], in2[1] - h0[1]];
+        min_abs = [
+            min_abs[0]
+                .min(h0[0].abs())
+                .min(h1[0].abs())
+                .min(l0[0].abs()),
+            min_abs[1]
+                .min(h0[1].abs())
+                .min(h1[1].abs())
+                .min(l0[1].abs()),
+        ];
+
+        for (((&frame, bl), br), dp) in chunk[3..]
+            .iter()
+            .zip(&mut band_l[..n - 3])
+            .zip(&mut band_r[..n - 3])
+            .zip(&mut delayed_peak[..n - 3])
+        {
+            let input = [f64::from(frame[0]), f64::from(frame[1])];
+            h0 = [
+                input[0] + hp * (h0[0] - input[0]),
+                input[1] + hp * (h0[1] - input[1]),
+            ];
+            h1 = [
+                s0_prev[0] + hp * (h1[0] - s0_prev[0]),
+                s0_prev[1] + hp * (h1[1] - s0_prev[1]),
+            ];
+            l0 = [
+                s1_prev[0] + lp * (l0[0] - s1_prev[0]),
+                s1_prev[1] + lp * (l0[1] - s1_prev[1]),
+            ];
+            l1 = [
+                l0_prev[0] + lp * (l1[0] - l0_prev[0]),
+                l0_prev[1] + lp * (l1[1] - l0_prev[1]),
+            ];
+            l0_prev = l0;
+            s1_prev = [s0_prev[0] - h1[0], s0_prev[1] - h1[1]];
+            s0_prev = [input[0] - h0[0], input[1] - h0[1]];
+            min_abs = [
+                min_abs[0]
+                    .min(h0[0].abs())
+                    .min(h1[0].abs())
+                    .min(l0[0].abs())
+                    .min(l1[0].abs()),
+                min_abs[1]
+                    .min(h0[1].abs())
+                    .min(h1[1].abs())
+                    .min(l0[1].abs())
+                    .min(l1[1].abs()),
+            ];
+            *bl = l1[0] as f32;
+            *br = l1[1] as f32;
+            *dp = l1[0].abs().max(l1[1].abs());
+        }
+
+        // Epilogue: drain the final 3 pipelined samples (`n - 3`, `n - 2`, `n - 1`).
+        h1 = [
+            s0_prev[0] + hp * (h1[0] - s0_prev[0]),
+            s0_prev[1] + hp * (h1[1] - s0_prev[1]),
+        ];
+        l0 = [
+            s1_prev[0] + lp * (l0[0] - s1_prev[0]),
+            s1_prev[1] + lp * (l0[1] - s1_prev[1]),
+        ];
+        l1 = [
+            l0_prev[0] + lp * (l1[0] - l0_prev[0]),
+            l0_prev[1] + lp * (l1[1] - l0_prev[1]),
+        ];
+        l0_prev = l0;
+        s1_prev = [s0_prev[0] - h1[0], s0_prev[1] - h1[1]];
+        min_abs = [
+            min_abs[0]
+                .min(h1[0].abs())
+                .min(l0[0].abs())
+                .min(l1[0].abs()),
+            min_abs[1]
+                .min(h1[1].abs())
+                .min(l0[1].abs())
+                .min(l1[1].abs()),
+        ];
+        band_l[n - 3] = l1[0] as f32;
+        band_r[n - 3] = l1[1] as f32;
+        delayed_peak[n - 3] = l1[0].abs().max(l1[1].abs());
+
+        l0 = [
+            s1_prev[0] + lp * (l0[0] - s1_prev[0]),
+            s1_prev[1] + lp * (l0[1] - s1_prev[1]),
+        ];
+        l1 = [
+            l0_prev[0] + lp * (l1[0] - l0_prev[0]),
+            l0_prev[1] + lp * (l1[1] - l0_prev[1]),
+        ];
+        l0_prev = l0;
+        min_abs = [
+            min_abs[0].min(l0[0].abs()).min(l1[0].abs()),
+            min_abs[1].min(l0[1].abs()).min(l1[1].abs()),
+        ];
+        band_l[n - 2] = l1[0] as f32;
+        band_r[n - 2] = l1[1] as f32;
+        delayed_peak[n - 2] = l1[0].abs().max(l1[1].abs());
+
+        l1 = [
+            l0_prev[0] + lp * (l1[0] - l0_prev[0]),
+            l0_prev[1] + lp * (l1[1] - l0_prev[1]),
+        ];
+        min_abs = [min_abs[0].min(l1[0].abs()), min_abs[1].min(l1[1].abs())];
+        band_l[n - 1] = l1[0] as f32;
+        band_r[n - 1] = l1[1] as f32;
+        delayed_peak[n - 1] = l1[0].abs().max(l1[1].abs());
+    } else {
+        for i in 0..n {
+            let frame = chunk[i];
+            let input = [f64::from(frame[0]), f64::from(frame[1])];
+            h0 = [
+                input[0] + hp * (h0[0] - input[0]),
+                input[1] + hp * (h0[1] - input[1]),
+            ];
+            let s0 = [input[0] - h0[0], input[1] - h0[1]];
+            h1 = [s0[0] + hp * (h1[0] - s0[0]), s0[1] + hp * (h1[1] - s0[1])];
+            let s1 = [s0[0] - h1[0], s0[1] - h1[1]];
+            l0 = [s1[0] + lp * (l0[0] - s1[0]), s1[1] + lp * (l0[1] - s1[1])];
+            l1 = [l0[0] + lp * (l1[0] - l0[0]), l0[1] + lp * (l1[1] - l0[1])];
+            min_abs[0] = min_abs[0]
+                .min(h0[0].abs())
+                .min(h1[0].abs())
+                .min(l0[0].abs())
+                .min(l1[0].abs());
+            min_abs[1] = min_abs[1]
+                .min(h0[1].abs())
+                .min(h1[1].abs())
+                .min(l0[1].abs())
+                .min(l1[1].abs());
+            band_l[i] = l1[0] as f32;
+            band_r[i] = l1[1] as f32;
+            delayed_peak[i] = l1[0].abs().max(l1[1].abs());
+        }
     }
     if min_abs[0].min(min_abs[1]) >= hex_dsp::QUIET_FLOOR
         && (h0[0] + h0[1] + h1[0] + h1[1] + l0[0] + l0[1] + l1[0] + l1[1]).is_finite()
