@@ -1,0 +1,424 @@
+//! Bounce target planning and adoption validation.
+use super::*;
+use std::collections::BTreeSet;
+
+impl Project {
+    /// Contiguous source tree for one group submix. A shared native source
+    /// crossing the boundary has no isolated group signal in the current graph.
+    pub fn group_bounce_tracks(&self, group: TrackId) -> Result<&[crate::Track], Invalid> {
+        let hierarchy = self.track_hierarchy()?;
+        let range = hierarchy
+            .row(group)
+            .filter(|row| row.kind() == crate::TrackKind::Group)
+            .ok_or(Invalid("bounce group no longer exists"))?
+            .subtree_range();
+        let members = self
+            .tracks()
+            .get(range.clone())
+            .ok_or(Invalid("bounce group exceeds track inventory"))?;
+        let sources: BTreeSet<_> = members.iter().filter_map(crate::Track::source_id).collect();
+        if !sources.is_empty()
+            && self.tracks()[..range.start]
+                .iter()
+                .chain(&self.tracks()[range.end..])
+                .any(|track| {
+                    track
+                        .source_id()
+                        .is_some_and(|source| sources.contains(&source))
+                })
+        {
+            return Err(Invalid(
+                "cannot bounce a group with a shared source crossing its boundary",
+            ));
+        }
+        for route in self.sidechains() {
+            if members.iter().any(|track| {
+                track
+                    .devices()
+                    .iter()
+                    .any(|device| device.id() == route.device)
+            }) && !members.iter().any(|track| track.id() == route.source)
+            {
+                return Err(Invalid(
+                    "cannot bounce a group with an external sidechain key",
+                ));
+            }
+        }
+        Ok(members)
+    }
+
+    fn plan_whole_group_bounce(&self, group: TrackId) -> Result<BounceTrack, Invalid> {
+        if self.tracks().len() >= crate::MAX_TRACKS {
+            return Err(Invalid("group bounce needs space for a playback track"));
+        }
+        let members = self.group_bounce_tracks(group)?;
+        let (_, children) = members
+            .split_first()
+            .ok_or(Invalid("bounce group is missing"))?;
+        // Solo takes precedence over authored mute in playback. Preserve it
+        // by refusing before render instead of leaving duplicate child audio.
+        if children.iter().any(crate::Track::soloed) {
+            return Err(Invalid(
+                "unsolo the group children before bouncing in place",
+            ));
+        }
+        for route in self.sidechains() {
+            if children.iter().any(|track| track.id() == route.source)
+                && !members.iter().any(|track| {
+                    track
+                        .devices()
+                        .iter()
+                        .any(|device| device.id() == route.device)
+                })
+            {
+                return Err(Invalid(
+                    "cannot mute group children used as external sidechain keys",
+                ));
+            }
+        }
+        let mut clips = Vec::new();
+        let mut start = u64::MAX;
+        let mut end = 0;
+        for track in children {
+            for clip in track.clips().iter().filter(|clip| clip.active()) {
+                let last = clip
+                    .start()
+                    .checked_add(clip.duration())
+                    .ok_or(Invalid("bounce source interval overflows"))?;
+                start = start.min(clip.start());
+                end = end.max(last);
+                clips.push(clip.id());
+            }
+            for clip in track.midi_clips().iter().filter(|clip| clip.active()) {
+                let (first, last) = midi_frames(self, clip)?;
+                start = start.min(first);
+                end = end.max(last);
+                clips.push(clip.id());
+            }
+        }
+        if clips.is_empty() {
+            return Err(Invalid(
+                "group has no active arrangement material to bounce",
+            ));
+        }
+        if end
+            .checked_sub(start)
+            .is_none_or(|n| n == 0 || n > MAX_ARRANGEMENT_BOUNCE_FRAMES)
+        {
+            return Err(Invalid("bounce exceeds its finite frame budget"));
+        }
+        Ok(BounceTrack {
+            source: BounceSource::Arrangement,
+            track: group,
+            start,
+            end,
+            clips,
+        })
+    }
+
+    /// Reject unsupported adoption before a worker prepares or publishes files.
+    pub fn validate_bounce_adoption(
+        &self,
+        target: &BounceTarget,
+        in_place: bool,
+        adoption: BounceAdoption,
+    ) -> Result<(), Invalid> {
+        match adoption {
+            BounceAdoption::NewTracks => Ok(()),
+            BounceAdoption::NewTracksMutingSources
+                if !in_place
+                    && matches!(
+                        target,
+                        BounceTarget::Clips(_)
+                            | BounceTarget::Range(_)
+                            | BounceTarget::MergedRange(_)
+                    ) =>
+            {
+                if let BounceTarget::Range(range) = target
+                    && let Some(group) = group_range_owner(self, range)
+                {
+                    if range.tracks().len() != 1 {
+                        return Err(Invalid("select one group row for bounce and mute"));
+                    }
+                    if self.sidechains().iter().any(|route| route.source == group) {
+                        return Err(Invalid("cannot mute a group used as a sidechain key"));
+                    }
+                }
+                Ok(())
+            }
+            BounceAdoption::NewTracksMutingSources => Err(Invalid(
+                "bounce and mute requires selected clips or a time selection on new tracks",
+            )),
+            BounceAdoption::Drop(_) if !in_place && matches!(target, BounceTarget::Clips(_)) => {
+                Ok(())
+            }
+            BounceAdoption::Drop(_) => {
+                Err(Invalid("bounce drop requires dragged arrangement clips"))
+            }
+        }
+    }
+
+    /// Validate a held-`b` clip drop before rendering: the same placement rules
+    /// commit applies, so overlap and off-track drops refuse without a render.
+    pub fn validate_bounce_drop(
+        &self,
+        target: &BounceTarget,
+        drop: BounceDrop,
+    ) -> Result<(), Invalid> {
+        if !matches!(target, BounceTarget::Clips(_)) {
+            return Err(Invalid("bounce drop requires dragged arrangement clips"));
+        }
+        let plan = self.plan_arrangement_bounce(target, false)?;
+        commit::drop_placements(self, &plan, drop).map(|_| ())
+    }
+    /// Validate captured intent before rendering. No file or history mutation.
+    pub fn plan_arrangement_bounce(
+        &self,
+        target: &BounceTarget,
+        in_place: bool,
+    ) -> Result<Vec<BounceTrack>, Invalid> {
+        if let BounceTarget::AudioGroup { clips, range } = target {
+            if !in_place {
+                return Err(Invalid("audio grouping replaces its selected clips"));
+            }
+            return Ok(vec![crate::clip_consolidate::render::plan(
+                self,
+                clips,
+                range.as_ref(),
+            )?]);
+        }
+        if in_place && !matches!(target, BounceTarget::Track(_)) {
+            return Err(Invalid(
+                "bounce in place requires a complete track · use grouping for clips or time selections",
+            ));
+        }
+        if !self.audio_feeds.is_empty()
+            || !self.midi_routes.is_empty()
+            || !self.routing.is_empty()
+            || self
+                .tracks
+                .iter()
+                .any(|track| track.output_destination() != crate::TrackOutputDestination::Default)
+        {
+            return Err(Invalid(
+                "bounce does not support external audio or midi routing",
+            ));
+        }
+        if let BounceTarget::MergedRange(range) = target {
+            return self.plan_merged_bounce(range).map(|item| vec![item]);
+        }
+        if let BounceTarget::Track(id) = target {
+            if !in_place {
+                return Err(Invalid("whole-track bounce requires in-place adoption"));
+            }
+            let track = self
+                .track(*id)
+                .ok_or(Invalid("bounce track no longer exists"))?;
+            if track.is_group() {
+                return Ok(vec![self.plan_whole_group_bounce(*id)?]);
+            }
+            if track.kind() != crate::TrackKind::Ordinary || track.parent_group().is_some() {
+                return Err(Invalid(
+                    "whole-track bounce requires an ordinary ungrouped track",
+                ));
+            }
+            // Console cells are printed independently. A shared nonlinear source
+            // cannot isolate those cells from another contributor's authored MIDI.
+            let console = self.session_cells().iter().any(|cell| {
+                cell.track() == *id && !matches!(cell.content(), SessionCellContent::Stop)
+            });
+            if console
+                && track.source_id().is_some_and(|source| {
+                    self.native_source(source)
+                        .is_some_and(|definition| definition.receiver() == Some(*id))
+                        && self.tracks().iter().any(|peer| {
+                            peer.id() != *id
+                                && peer.source_id() == Some(source)
+                                && (!peer.midi_clips().is_empty()
+                                    || self.session_cells().iter().any(|cell| {
+                                        cell.track() == peer.id()
+                                            && matches!(cell.content(), SessionCellContent::Midi(_))
+                                    }))
+                        })
+                })
+            {
+                return Err(Invalid(
+                    "cannot independently bounce console cells while another shared-source contributor has midi",
+                ));
+            }
+            if track.clips().iter().any(|c| !c.active())
+                || track.midi_clips().iter().any(|c| !c.active())
+            {
+                return Err(Invalid(
+                    "activate all arrangement clips before whole-track bounce",
+                ));
+            }
+        }
+        let selected = match target {
+            BounceTarget::Clips(ids) => {
+                if ids.is_empty() || ids.len() > crate::MAX_CLIPS {
+                    return Err(Invalid("select arrangement clips to bounce"));
+                }
+                let set = ids.iter().copied().collect::<BTreeSet<_>>();
+                if set.len() != ids.len() {
+                    return Err(Invalid("bounce contains duplicate clips"));
+                }
+                set
+            }
+            BounceTarget::Track(id) => {
+                let track = self
+                    .track(*id)
+                    .ok_or(Invalid("bounce track no longer exists"))?;
+                track
+                    .clips()
+                    .iter()
+                    .map(|c| c.id())
+                    .chain(track.midi_clips().iter().map(|c| c.id()))
+                    .collect()
+            }
+            BounceTarget::Range(range) => {
+                range.validate(self)?;
+                BTreeSet::new()
+            }
+            BounceTarget::AudioGroup { .. } | BounceTarget::MergedRange(_) => {
+                return Err(Invalid("special bounce plan was not resolved"));
+            }
+        };
+        let mut found = 0;
+        let mut result = Vec::new();
+        for track in self.tracks() {
+            let mut clips = Vec::new();
+            let mut start = u64::MAX;
+            let mut end = 0;
+            for (id, first, last) in track
+                .clips()
+                .iter()
+                .map(|c| (c.id(), c.start(), c.start().checked_add(c.duration())))
+                .chain(track.midi_clips().iter().map(|c| {
+                    let range = midi_frames(self, c);
+                    (
+                        c.id(),
+                        range.as_ref().map_or(0, |r| r.0),
+                        range.ok().map(|r| r.1),
+                    )
+                }))
+            {
+                let last = last.ok_or(Invalid("bounce source interval overflows"))?;
+                if selected.contains(&id) {
+                    found += 1;
+                    start = start.min(first);
+                    end = end.max(last);
+                    clips.push(id);
+                }
+            }
+            if let BounceTarget::Range(range) = target {
+                if !range.tracks().contains(&track.id()) {
+                    continue;
+                }
+                if track.is_group() {
+                    self.group_bounce_tracks(track.id())?;
+                }
+                start = range.start();
+                end = range.end();
+            } else if clips.is_empty() {
+                continue;
+            }
+            if end
+                .checked_sub(start)
+                .is_none_or(|n| n == 0 || n > MAX_ARRANGEMENT_BOUNCE_FRAMES)
+            {
+                return Err(Invalid("bounce exceeds its finite frame budget"));
+            }
+            result.push(BounceTrack {
+                source: crate::BounceSource::Arrangement,
+                track: track.id(),
+                start,
+                end,
+                clips,
+            });
+        }
+        if let BounceTarget::Track(track) = target {
+            result.extend(console::plan(self, *track)?);
+        }
+        if matches!(target, BounceTarget::Clips(_)) && found != selected.len() {
+            return Err(Invalid("bounce clip no longer exists in arrangement"));
+        }
+        if result.is_empty() {
+            return Err(Invalid("select arrangement or console material to bounce"));
+        }
+        if !in_place
+            && self
+                .tracks()
+                .len()
+                .checked_add(result.len())
+                .is_none_or(|n| n > crate::MAX_TRACKS)
+        {
+            return Err(Invalid("bounce exceeds track limit"));
+        }
+        Ok(result)
+    }
+
+    /// Expand selected group rows to their complete subtrees in canonical
+    /// order. A selected child already covered by a group is only included once.
+    pub fn merged_bounce_range(&self, range: &TimeRange) -> Result<TimeRange, Invalid> {
+        let first = range.validate(self)?;
+        let hierarchy = self.track_hierarchy()?;
+        let end = hierarchy.rows()[first..first + range.tracks().len()]
+            .iter()
+            .map(|row| row.subtree_range().end)
+            .max()
+            .ok_or(Invalid("select arrangement tracks to bounce"))?;
+        let tracks = self.tracks()[first..end]
+            .iter()
+            .map(crate::Track::id)
+            .collect();
+        TimeRange::new(tracks, range.start(), range.end())
+    }
+
+    fn plan_merged_bounce(&self, range: &TimeRange) -> Result<BounceTrack, Invalid> {
+        if range.duration() > MAX_ARRANGEMENT_BOUNCE_FRAMES {
+            return Err(Invalid("bounce exceeds its finite frame budget"));
+        }
+        if self.tracks().len() >= crate::MAX_TRACKS {
+            return Err(Invalid("bounce exceeds track limit"));
+        }
+        let expanded = self.merged_bounce_range(range)?;
+        let tracks = expanded.tracks();
+        for &id in tracks {
+            let track = self.track(id).ok_or(Invalid("bounce track changed"))?;
+            if !track.midi_clips().is_empty()
+                && let Some(receiver) = track
+                    .source_id()
+                    .and_then(|source| self.native_source(source))
+                    .and_then(crate::NativeSource::receiver)
+                && !tracks.contains(&receiver)
+            {
+                return Err(Invalid(
+                    "include the shared instrument receiver in the bounce selection",
+                ));
+            }
+        }
+        for route in self.sidechains() {
+            if !tracks.contains(&route.source)
+                && matches!(self.sidechain_destination(route.device)?, crate::RoutingOwner::Track(track) if tracks.contains(&track))
+            {
+                return Err(Invalid(
+                    "include the sidechain key track in the bounce selection",
+                ));
+            }
+        }
+        let mut track = *tracks
+            .last()
+            .ok_or(Invalid("select arrangement tracks to bounce"))?;
+        while let Some(parent) = self.track(track).and_then(crate::Track::parent_group) {
+            track = parent;
+        }
+        Ok(BounceTrack {
+            source: BounceSource::Arrangement,
+            track,
+            start: range.start(),
+            end: range.end(),
+            clips: Vec::new(),
+        })
+    }
+}
