@@ -714,12 +714,94 @@ pub fn fast_ln_cosh_f64_slice(xs: &[f64], out: &mut [f64]) {
     fast_ln_cosh_f64_slice_general(xs, out);
 }
 
+#[inline(never)]
+fn fast_exp_neg_nonneg_slice(abs_xs: &[f64], out: &mut [f64]) {
+    for (dst, &a) in out.iter_mut().zip(abs_xs) {
+        *dst = fast_exp_neg_f64(-2.0 * a);
+    }
+}
+
+#[inline(never)]
+fn fast_exp_neg_nonneg_clamped_slice(abs_xs: &[f64], out: &mut [f64]) {
+    for (dst, &a) in out.iter_mut().zip(abs_xs) {
+        *dst = fast_exp_neg_f64(-2.0 * a.clamp(0.25, 18.0));
+    }
+}
+
+#[inline(never)]
+fn fast_ln1p_cosh_nonneg_finish_slice(abs_xs: &[f64], out: &mut [f64]) {
+    for (dst, &a) in out.iter_mut().zip(abs_xs) {
+        *dst = fast_ln1p_cosh_finish_f64(a, *dst);
+    }
+}
+
+#[inline(never)]
+fn fast_ln_cosh_nonneg_small_slice(abs_xs: &[f64], out: &mut [f64]) {
+    for (dst, &a) in out.iter_mut().zip(abs_xs) {
+        *dst = fast_ln_cosh_small_f64(a);
+    }
+}
+
+#[inline(never)]
+fn fast_ln_cosh_nonneg_blend_small_slice(abs_xs: &[f64], out: &mut [f64]) {
+    for (dst, &a) in out.iter_mut().zip(abs_xs) {
+        let small = fast_ln_cosh_small_f64(a);
+        *dst = if a <= 0.25 { small } else { *dst };
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn fast_ln_cosh_nonneg_large_slice(abs_xs: &[f64], out: &mut [f64]) {
+    for (dst, &a) in out.iter_mut().zip(abs_xs) {
+        *dst = a - std::f64::consts::LN_2;
+    }
+}
+
+#[cold]
+#[inline(never)]
+fn fast_ln_cosh_nonneg_blend_large_slice(abs_xs: &[f64], out: &mut [f64]) {
+    for (dst, &a) in out.iter_mut().zip(abs_xs) {
+        if a >= 18.0 {
+            *dst = a - std::f64::consts::LN_2;
+        }
+    }
+}
+
 #[inline(always)]
-fn abs_hi32_range_shifted_slice(xs: &[f64], bias: f64) -> (u32, u32) {
+fn eval_ln_cosh_nonneg_class(abs_xs: &[f64], out: &mut [f64], class: u8) {
+    match class {
+        CLASS_SMALL => fast_ln_cosh_nonneg_small_slice(abs_xs, out),
+        CLASS_LARGE => fast_ln_cosh_nonneg_large_slice(abs_xs, out),
+        CLASS_MID => {
+            fast_exp_neg_nonneg_slice(abs_xs, out);
+            fast_ln1p_cosh_nonneg_finish_slice(abs_xs, out);
+        }
+        _ => {
+            fast_exp_neg_nonneg_clamped_slice(abs_xs, out);
+            fast_ln1p_cosh_nonneg_finish_slice(abs_xs, out);
+            if class == CLASS_MIXED_SMALL || class == CLASS_MIXED_BOTH {
+                fast_ln_cosh_nonneg_blend_small_slice(abs_xs, out);
+            }
+            if class == CLASS_MIXED_LARGE || class == CLASS_MIXED_BOTH {
+                fast_ln_cosh_nonneg_blend_large_slice(abs_xs, out);
+            }
+        }
+    }
+}
+
+#[inline(always)]
+fn fill_abs_and_hi32_range_shifted_32(
+    xs: &[f64; 32],
+    bias: f64,
+    abs_dst: &mut [f64; 32],
+) -> (u32, u32) {
     let mut min_hi = u32::MAX;
     let mut max_hi = 0_u32;
-    for &x in xs {
-        let hi = ((x + bias).abs().to_bits() >> 32) as u32;
+    for (dst, &x) in abs_dst.iter_mut().zip(xs) {
+        let a = (x + bias).abs();
+        *dst = a;
+        let hi = (a.to_bits() >> 32) as u32;
         min_hi = min_hi.min(hi);
         max_hi = max_hi.max(hi);
     }
@@ -727,7 +809,7 @@ fn abs_hi32_range_shifted_slice(xs: &[f64], bias: f64) -> (u32, u32) {
 }
 
 #[inline(always)]
-fn abs_hi32_range_shifted_32(xs: &[f64; 32], bias: f64) -> (u32, u32) {
+fn abs_hi32_range_shifted_slice(xs: &[f64], bias: f64) -> (u32, u32) {
     let mut min_hi = u32::MAX;
     let mut max_hi = 0_u32;
     for &x in xs {
@@ -801,11 +883,14 @@ pub fn fast_ln_cosh_f64_shifted_slice(xs: &[f64], bias: f64, out: &mut [f64]) {
     }
 
     if let Ok(tile128) = <&[f64; SUB_TILE * TRACKED_TILES]>::try_from(xs) {
+        let mut abs_buf = [0.0_f64; SUB_TILE * TRACKED_TILES];
         let (chunks, _) = tile128.as_chunks::<SUB_TILE>();
+        let (abs_chunks, _) = abs_buf.as_chunks_mut::<SUB_TILE>();
         let mut classes = [0_u8; TRACKED_TILES];
         let mut any_max = 0_u32;
         for i in 0..TRACKED_TILES {
-            let (s_min, s_max) = abs_hi32_range_shifted_32(&chunks[i], bias);
+            let (s_min, s_max) =
+                fill_abs_and_hi32_range_shifted_32(&chunks[i], bias, &mut abs_chunks[i]);
             any_max = any_max.max(s_max);
             classes[i] = classify_hi32_range(s_min, s_max);
         }
@@ -814,7 +899,7 @@ pub fn fast_ln_cosh_f64_shifted_slice(xs: &[f64], bias: f64, out: &mut [f64]) {
             return;
         }
         if classes[0] == classes[1] && classes[1] == classes[2] && classes[2] == classes[3] {
-            eval_ln_cosh_shifted_class(xs, bias, out, classes[0]);
+            eval_ln_cosh_nonneg_class(&abs_buf, out, classes[0]);
             return;
         }
         let mut t = 0;
@@ -826,7 +911,7 @@ pub fn fast_ln_cosh_f64_shifted_slice(xs: &[f64], bias: f64, out: &mut [f64]) {
             }
             let start = t * SUB_TILE;
             let end = end_t * SUB_TILE;
-            eval_ln_cosh_shifted_class(&xs[start..end], bias, &mut out[start..end], cls);
+            eval_ln_cosh_nonneg_class(&abs_buf[start..end], &mut out[start..end], cls);
             t = end_t;
         }
         return;

@@ -392,38 +392,36 @@ fn shape_all_linear_to_phase_buf_pow2_f32(
     while i + 4 <= n {
         let mut y_lo = [[0.0_f32; 4]; 4];
         let mut y_hi = [[0.0_f32; 4]; 4];
-        let mut u_blk = [u32::MAX; 4];
-        let mut y_blk = [u32::MAX; 4];
         for k in 0..4 {
             let up = up_buf[i + k];
             let up_lo = [up[0], up[1], up[2], up[3]];
             let up_hi = [up[4], up[5], up[6], up[7]];
             let mut h_lo = [0.0_f32; 4];
             let mut h_hi = [0.0_f32; 4];
+            let mut u_min = u32::MAX;
             for j in 0..4 {
-                u_blk[j] = u_blk[j].min(
+                u_min = u_min.min(
                     (up_lo[j].to_bits() & ABS_MASK_F32).min(up_hi[j].to_bits() & ABS_MASK_F32),
                 );
                 h_lo[j] = up_lo[j] * half_scale;
                 h_hi[j] = up_hi[j] * half_scale;
             }
+            min_up_v[k] = min_up_v[k].min(u_min);
             let prev_lo = [p_half, h_lo[0], h_lo[1], h_lo[2]];
             let prev_hi = [h_lo[3], h_hi[0], h_hi[1], h_hi[2]];
             p_half = h_hi[3];
             let mut o_lo = [0.0_f32; 4];
             let mut o_hi = [0.0_f32; 4];
+            let mut y_min = u32::MAX;
             for j in 0..4 {
                 o_lo[j] = h_lo[j] + prev_lo[j];
                 o_hi[j] = h_hi[j] + prev_hi[j];
-                y_blk[j] = y_blk[j]
+                y_min = y_min
                     .min((o_lo[j].to_bits() & ABS_MASK_F32).min(o_hi[j].to_bits() & ABS_MASK_F32));
             }
+            min_y_v[k] = min_y_v[k].min(y_min);
             y_lo[k] = o_lo;
             y_hi[k] = o_hi;
-        }
-        for j in 0..4 {
-            min_up_v[j] = min_up_v[j].min(u_blk[j]);
-            min_y_v[j] = min_y_v[j].min(y_blk[j]);
         }
 
         let t_lo = transpose_4x4_f32(y_lo[0], y_lo[1], y_lo[2], y_lo[3]);
