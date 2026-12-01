@@ -14,14 +14,23 @@ fn chunk_all_finite(chunk: &[StereoFrame]) -> bool {
 }
 
 #[inline]
-fn chunk_no_flush_floor(floor: f64, alpha: f64) -> f64 {
+fn chunk_inv_decay(alpha: f64) -> f64 {
     if alpha > 0.0 && alpha <= 1.0 {
         let decay = alpha.powi(CHUNK as i32);
         if decay > 1.0e-100 {
-            return (floor * 2.0) / decay;
+            return 1.0 / decay;
         }
     }
     f64::INFINITY
+}
+
+#[inline]
+fn floor_from_inv_decay(floor: f64, inv_decay: f64) -> f64 {
+    if inv_decay.is_finite() {
+        (floor * 2.0) * inv_decay
+    } else {
+        f64::INFINITY
+    }
 }
 
 /// Exact IEEE-754 Sterbenz non-subnormal bound for `gdb = gain_alpha * gdb +
@@ -76,15 +85,17 @@ pub(super) fn process_settled_linear_peak_compress(
 ) {
     let mut env_buf = [0.0_f64; CHUNK];
     let mut work_buf = [0.0_f64; CHUNK];
-    let rms_no_flush_floor = chunk_no_flush_floor(hex_dsp::POWER_FLOOR, rms_alpha);
+    let rms_no_flush_floor = floor_from_inv_decay(hex_dsp::POWER_FLOOR, chunk_inv_decay(rms_alpha));
     let env_no_flush_floor = if (0.0..=1.0).contains(&attack_alpha) {
-        chunk_no_flush_floor(hex_dsp::QUIET_FLOOR, release_alpha)
+        floor_from_inv_decay(hex_dsp::QUIET_FLOOR, chunk_inv_decay(release_alpha))
     } else {
         f64::INFINITY
     };
-    let ar_no_flush_floor = chunk_no_flush_floor(hex_dsp::QUIET_FLOOR, auto_release_alpha);
-    let rdb_no_flush_floor = chunk_no_flush_floor(hex_dsp::QUIET_FLOOR, gain_alpha);
-    let gdb_no_flush_floor = chunk_no_flush_floor(1.0e-200, gain_alpha);
+    let ar_no_flush_floor =
+        floor_from_inv_decay(hex_dsp::QUIET_FLOOR, chunk_inv_decay(auto_release_alpha));
+    let gain_inv_decay = chunk_inv_decay(gain_alpha);
+    let rdb_no_flush_floor = floor_from_inv_decay(hex_dsp::QUIET_FLOOR, gain_inv_decay);
+    let gdb_no_flush_floor = floor_from_inv_decay(1.0e-200, gain_inv_decay);
     let mut e0 = *energy0;
     let mut e1 = *energy1;
     let mut env = *envelope;
@@ -108,18 +119,51 @@ pub(super) fn process_settled_linear_peak_compress(
             && e1 >= rms_no_flush_floor
             && env >= env_no_flush_floor
         {
-            for (frame, env_slot) in chunk.iter().zip(env_buf.iter_mut()) {
-                let left = f64::from(frame[0]);
-                let right = f64::from(frame[1]);
-                e0 = rms_alpha * e0 + one_minus_rms * left * left;
-                e1 = rms_alpha * e1 + one_minus_rms * right * right;
-                let detector = left.abs().max(right.abs());
-                let att = attack_alpha * env + one_minus_attack * detector;
-                let rel = release_alpha * env + one_minus_release * detector;
-                env = if detector > env { att } else { rel };
-                *env_slot = env;
-                chunk_min_env = chunk_min_env.min(env);
-                chunk_max_env = chunk_max_env.max(env);
+            let eb = &mut env_buf[..n];
+            let mut i = 0;
+            while i < n {
+                while i < n {
+                    let frame = chunk[i];
+                    let left = f64::from(frame[0]);
+                    let right = f64::from(frame[1]);
+                    e0 = rms_alpha * e0 + one_minus_rms * left * left;
+                    e1 = rms_alpha * e1 + one_minus_rms * right * right;
+                    let detector = left.abs().max(right.abs());
+                    if detector > env {
+                        env = attack_alpha * env + one_minus_attack * detector;
+                        eb[i] = env;
+                        chunk_min_env = chunk_min_env.min(env);
+                        chunk_max_env = chunk_max_env.max(env);
+                        i += 1;
+                        break;
+                    }
+                    env = release_alpha * env + one_minus_release * detector;
+                    eb[i] = env;
+                    chunk_min_env = chunk_min_env.min(env);
+                    chunk_max_env = chunk_max_env.max(env);
+                    i += 1;
+                }
+                while i < n {
+                    let frame = chunk[i];
+                    let left = f64::from(frame[0]);
+                    let right = f64::from(frame[1]);
+                    e0 = rms_alpha * e0 + one_minus_rms * left * left;
+                    e1 = rms_alpha * e1 + one_minus_rms * right * right;
+                    let detector = left.abs().max(right.abs());
+                    if detector <= env {
+                        env = release_alpha * env + one_minus_release * detector;
+                        eb[i] = env;
+                        chunk_min_env = chunk_min_env.min(env);
+                        chunk_max_env = chunk_max_env.max(env);
+                        i += 1;
+                        break;
+                    }
+                    env = attack_alpha * env + one_minus_attack * detector;
+                    eb[i] = env;
+                    chunk_min_env = chunk_min_env.min(env);
+                    chunk_max_env = chunk_max_env.max(env);
+                    i += 1;
+                }
             }
         } else if all_finite {
             for (frame, env_slot) in chunk.iter().zip(env_buf.iter_mut()) {
@@ -406,15 +450,17 @@ pub(super) fn process_settled_log_peak_compress(
 ) {
     let mut det_buf = [0.0_f64; CHUNK];
     let mut work_buf = [0.0_f64; CHUNK];
-    let rms_no_flush_floor = chunk_no_flush_floor(hex_dsp::POWER_FLOOR, rms_alpha);
+    let rms_no_flush_floor = floor_from_inv_decay(hex_dsp::POWER_FLOOR, chunk_inv_decay(rms_alpha));
     let env_no_flush_floor = if (0.0..=1.0).contains(&attack_alpha) {
-        chunk_no_flush_floor(hex_dsp::QUIET_FLOOR, release_alpha)
+        floor_from_inv_decay(hex_dsp::QUIET_FLOOR, chunk_inv_decay(release_alpha))
     } else {
         f64::INFINITY
     };
-    let ar_no_flush_floor = chunk_no_flush_floor(hex_dsp::QUIET_FLOOR, auto_release_alpha);
-    let rdb_no_flush_floor = chunk_no_flush_floor(hex_dsp::QUIET_FLOOR, gain_alpha);
-    let gdb_no_flush_floor = chunk_no_flush_floor(1.0e-200, gain_alpha);
+    let ar_no_flush_floor =
+        floor_from_inv_decay(hex_dsp::QUIET_FLOOR, chunk_inv_decay(auto_release_alpha));
+    let gain_inv_decay = chunk_inv_decay(gain_alpha);
+    let rdb_no_flush_floor = floor_from_inv_decay(hex_dsp::QUIET_FLOOR, gain_inv_decay);
+    let gdb_no_flush_floor = floor_from_inv_decay(1.0e-200, gain_inv_decay);
     let mut e0 = *energy0;
     let mut e1 = *energy1;
     let mut env = *envelope;
@@ -437,17 +483,43 @@ pub(super) fn process_settled_log_peak_compress(
             && e1 >= rms_no_flush_floor
             && env >= env_no_flush_floor
         {
-            for (frame, det_slot) in chunk.iter().zip(det_buf.iter_mut()) {
-                let left = f64::from(frame[0]);
-                let right = f64::from(frame[1]);
-                e0 = rms_alpha * e0 + one_minus_rms * left * left;
-                e1 = rms_alpha * e1 + one_minus_rms * right * right;
-                let detector = left.abs().max(right.abs());
-                let att = attack_alpha * env + one_minus_attack * detector;
-                let rel = release_alpha * env + one_minus_release * detector;
-                env = if detector > env { att } else { rel };
-                *det_slot = detector;
-                chunk_min_det = chunk_min_det.min(detector);
+            let db = &mut det_buf[..n];
+            let mut i = 0;
+            while i < n {
+                while i < n {
+                    let frame = chunk[i];
+                    let left = f64::from(frame[0]);
+                    let right = f64::from(frame[1]);
+                    e0 = rms_alpha * e0 + one_minus_rms * left * left;
+                    e1 = rms_alpha * e1 + one_minus_rms * right * right;
+                    let detector = left.abs().max(right.abs());
+                    db[i] = detector;
+                    chunk_min_det = chunk_min_det.min(detector);
+                    if detector > env {
+                        env = attack_alpha * env + one_minus_attack * detector;
+                        i += 1;
+                        break;
+                    }
+                    env = release_alpha * env + one_minus_release * detector;
+                    i += 1;
+                }
+                while i < n {
+                    let frame = chunk[i];
+                    let left = f64::from(frame[0]);
+                    let right = f64::from(frame[1]);
+                    e0 = rms_alpha * e0 + one_minus_rms * left * left;
+                    e1 = rms_alpha * e1 + one_minus_rms * right * right;
+                    let detector = left.abs().max(right.abs());
+                    db[i] = detector;
+                    chunk_min_det = chunk_min_det.min(detector);
+                    if detector <= env {
+                        env = release_alpha * env + one_minus_release * detector;
+                        i += 1;
+                        break;
+                    }
+                    env = attack_alpha * env + one_minus_attack * detector;
+                    i += 1;
+                }
             }
         } else if all_finite {
             for (frame, det_slot) in chunk.iter().zip(det_buf.iter_mut()) {

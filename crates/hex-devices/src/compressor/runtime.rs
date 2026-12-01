@@ -452,7 +452,7 @@ impl CompressorRuntime {
         let effective_makeup_db =
             f64::from(self.settings.makeup_db) + auto_makeup_db(self.settings);
         let linear_zero_reduction_ceiling = if !is_log && mode == CompressorMode::Compress {
-            (10.0_f64.powf((threshold_db - knee_half) / 20.0) * (1.0 - 1.0e-12)).max(1.0e-4)
+            (fast_linear_from_db(threshold_db - knee_half) * (1.0 - 1.0e-11)).max(1.0e-4)
         } else {
             0.0
         };

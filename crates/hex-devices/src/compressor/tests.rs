@@ -2061,6 +2061,9 @@ fn fast_db_and_linear_match_canonical_hex_dsp_across_normal_and_edge_inputs() {
         std::f64::consts::FRAC_1_SQRT_2,
         1.0,
         std::f64::consts::SQRT_2,
+        1.984_374_999_999_999_8,
+        1.984_375,
+        1.999_999_999_999_999_8,
         2.0,
     ] {
         let expected = hex_dsp::LinearAmplitude::new(anchor)
@@ -2109,11 +2112,17 @@ fn chunked_settled_linear_and_log_match_scalar_across_transitions_and_nonfinite(
                     amp * ((i as f32) * 0.53).cos(),
                 ]
             } else if i < 150 {
-                // Full active compression across an entire 64-frame chunk.
-                [
-                    0.85 * ((i as f32) * 0.19).sin(),
-                    -0.75 * ((i as f32) * 0.29).cos(),
-                ]
+                // Full active compression across an entire 64-frame chunk, including
+                // alternating 1-sample attack/release spikes to cover two-state transitions.
+                if (120..136).contains(&i) {
+                    let spike = if i % 2 == 0 { 0.95_f32 } else { 0.05_f32 };
+                    [spike, -spike * 0.8]
+                } else {
+                    [
+                        0.85 * ((i as f32) * 0.19).sin(),
+                        -0.75 * ((i as f32) * 0.29).cos(),
+                    ]
+                }
             } else {
                 // Exact zeros, negative zero, and quiet release tail.
                 if i == 160 {

@@ -1,37 +1,141 @@
 //! Inline full-precision dB/linear conversions and static knee gain-reduction laws.
 use super::*;
 
+/// Bit patterns of `2^(i / 32)` for `i in 0..32`, each with biased exponent `1023`.
+const EXP2_TABLE_32: [u64; 32] = [
+    0x3ff0_0000_0000_0000,
+    0x3ff0_59b0_d315_8574,
+    0x3ff0_b558_6cf9_890f,
+    0x3ff1_1301_d012_5b51,
+    0x3ff1_72b8_3c7d_517b,
+    0x3ff1_d487_3168_b9aa,
+    0x3ff2_387a_6e75_6238,
+    0x3ff2_9e9d_f51f_dee1,
+    0x3ff3_06fe_0a31_b715,
+    0x3ff3_71a7_373a_a9cb,
+    0x3ff3_dea6_4c12_3422,
+    0x3ff4_4e08_6061_892d,
+    0x3ff4_bfda_d536_2a27,
+    0x3ff5_342b_569d_4f82,
+    0x3ff5_ab07_dd48_5429,
+    0x3ff6_247e_b03a_5585,
+    0x3ff6_a09e_667f_3bcd,
+    0x3ff7_1f75_e8ec_5f74,
+    0x3ff7_a114_73eb_0187,
+    0x3ff8_2589_994c_ce13,
+    0x3ff8_ace5_422a_a0db,
+    0x3ff9_3737_b0cd_c5e5,
+    0x3ff9_c491_82a3_f090,
+    0x3ffa_5503_b23e_255d,
+    0x3ffa_e89f_995a_d3ad,
+    0x3ffb_7f76_f2fb_5e47,
+    0x3ffc_199b_dd85_529c,
+    0x3ffc_b720_dcef_9069,
+    0x3ffd_5818_dcfb_a487,
+    0x3ffd_fc97_337b_9b5f,
+    0x3ffe_a4af_a2a4_90da,
+    0x3fff_5076_5b6e_4540,
+];
+
+/// Reciprocals `inv_c[i] = round_f64(32 / (32 + i))` for `i in 0..32`, reducing
+/// normalized mantissas `m` into `|m * inv_c[i] - 1| <= 1/64` without division.
+const LOG_INV_C_32: [f64; 32] = [
+    f64::from_bits(0x3ff0_0000_0000_0000),
+    f64::from_bits(0x3fef_07c1_f07c_1f08),
+    f64::from_bits(0x3fee_1e1e_1e1e_1e1e),
+    f64::from_bits(0x3fed_41d4_1d41_d41d),
+    f64::from_bits(0x3fec_71c7_1c71_c71c),
+    f64::from_bits(0x3feb_acf9_14c1_bad0),
+    f64::from_bits(0x3fea_f286_bca1_af28),
+    f64::from_bits(0x3fea_41a4_1a41_a41a),
+    f64::from_bits(0x3fe9_9999_9999_999a),
+    f64::from_bits(0x3fe8_f9c1_8f9c_18fa),
+    f64::from_bits(0x3fe8_6186_1861_8618),
+    f64::from_bits(0x3fe7_d05f_417d_05f4),
+    f64::from_bits(0x3fe7_45d1_745d_1746),
+    f64::from_bits(0x3fe6_c16c_16c1_6c17),
+    f64::from_bits(0x3fe6_42c8_590b_2164),
+    f64::from_bits(0x3fe5_c988_2b93_1057),
+    f64::from_bits(0x3fe5_5555_5555_5555),
+    f64::from_bits(0x3fe4_e5e0_a72f_0539),
+    f64::from_bits(0x3fe4_7ae1_47ae_147b),
+    f64::from_bits(0x3fe4_1414_1414_1414),
+    f64::from_bits(0x3fe3_b13b_13b1_3b14),
+    f64::from_bits(0x3fe3_521c_fb2b_78c1),
+    f64::from_bits(0x3fe2_f684_bda1_2f68),
+    f64::from_bits(0x3fe2_9e41_29e4_129e),
+    f64::from_bits(0x3fe2_4924_9249_2492),
+    f64::from_bits(0x3fe1_f704_7dc1_1f70),
+    f64::from_bits(0x3fe1_a7b9_611a_7b96),
+    f64::from_bits(0x3fe1_5b1e_5f75_270d),
+    f64::from_bits(0x3fe1_1111_1111_1111),
+    f64::from_bits(0x3fe0_c971_4fbc_da3b),
+    f64::from_bits(0x3fe0_8421_0842_1084),
+    f64::from_bits(0x3fe0_4104_1041_0410),
+];
+
+/// Exact `-20 * log10(LOG_INV_C_32[i])` matching the rounded `LOG_INV_C_32` entries.
+const LOG_DB_C_32: [f64; 32] = [
+    f64::from_bits(0x0000_0000_0000_0000),
+    f64::from_bits(0x3fd1_1b1a_592e_c2b6),
+    f64::from_bits(0x3fe0_d9bb_bae0_8fcb),
+    f64::from_bits(0x3fe8_e856_000f_5d31),
+    f64::from_bits(0x3ff0_5e6a_25c6_35f4),
+    f64::from_bits(0x3ff4_2d32_f26c_a019),
+    f64::from_bits(0x3ff7_e1fc_6b35_8d60),
+    f64::from_bits(0x3ffb_7e20_5aad_b23d),
+    f64::from_bits(0x3fff_02de_46a7_da0e),
+    f64::from_bits(0x4001_38af_044b_067e),
+    f64::from_bits(0x4002_e559_0ae8_d040),
+    f64::from_bits(0x4004_87ec_c190_74a4),
+    f64::from_bits(0x4006_20e0_e67b_a359),
+    f64::from_bits(0x4007_b0a4_3637_0800),
+    f64::from_bits(0x4009_379e_1fdc_fb03),
+    f64::from_bits(0x400a_b62f_65ed_d537),
+    f64::from_bits(0x400c_2cb2_ae38_e5fc),
+    f64::from_bits(0x400d_9b7d_02ee_8586),
+    f64::from_bits(0x400f_02de_46a7_da0f),
+    f64::from_bits(0x4010_3190_ce78_84f7),
+    f64::from_bits(0x4010_de46_e456_520f),
+    f64::from_bits(0x4011_87b2_c0bc_a8d8),
+    f64::from_bits(0x4012_2df3_e08e_007b),
+    f64::from_bits(0x4012_d128_04e7_c831),
+    f64::from_bits(0x4013_716b_531f_4da1),
+    f64::from_bits(0x4014_0ed8_71e9_d656),
+    f64::from_bits(0x4014_a988_a3fb_9198),
+    f64::from_bits(0x4015_4193_e05f_fa2c),
+    f64::from_bits(0x4015_d710_e8c6_6982),
+    f64::from_bits(0x4016_6a15_5df6_d134),
+    f64::from_bits(0x4016_fab5_d29c_a584),
+    f64::from_bits(0x4017_8905_dc90_db1e),
+];
+
 #[inline(always)]
 pub(super) fn fast_linear_from_db_in_range(db: f64) -> f64 {
-    const LOG2_10_DIV_20: f64 = 0.166_096_404_744_368_13;
+    const SCALE_32: f64 = 5.315_084_951_819_78;
     const LN10_DIV_20_HI: f64 = 0.115_129_254_649_702_28;
     const LN10_DIV_20_LO: f64 = 5.799_564_252_466_100_6e-18;
-    // Top 32 mantissa bits of ln(2) so `k * LN2_HI` is exact for all |k| <= 2^20.
-    const LN2_HI: f64 = f64::from_bits(0x3fe6_2e42_fee0_0000);
-    const LN2_LO: f64 = 1.908_214_929_270_587_7e-10;
+    // Top 30 mantissa bits of `ln(2)/32` so `jf * LN2_DIV_32_HI` is exact for all |jf| <= 2^22.
+    const LN2_DIV_32_HI: f64 = f64::from_bits(0x3f96_2e42_fec0_0000);
+    const LN2_DIV_32_LO: f64 = 1.323_912_926_815_401_2e-11;
 
-    let kf = (db * LOG2_10_DIV_20).round_ties_even();
-    let k = kf as i64;
+    let jf = (db * SCALE_32).round_ties_even();
+    let j = jf as i64;
+    let k = j >> 5;
+    let idx = (j & 31) as usize;
     let prod_hi = db * LN10_DIV_20_HI;
     let prod_err = db.mul_add(LN10_DIV_20_HI, -prod_hi);
-    let r = (prod_hi - kf * LN2_HI) + (prod_err + db * LN10_DIV_20_LO - kf * LN2_LO);
+    let r = (prod_hi - jf * LN2_DIV_32_HI) + (prod_err + db * LN10_DIV_20_LO - jf * LN2_DIV_32_LO);
 
-    // Degree-13 Estrin Taylor polynomial for exp(r) on |r| <= ln(2)/2 (~0.3466).
+    // Degree-6 Estrin Taylor polynomial for `exp(r)` on `|r| <= ln(2)/64 (~0.01083)`:
+    // truncation term `|r^7 / 5040| <= 3.4e-18 < 0.5 ULP`.
     let r2 = r * r;
-    let r4 = r2 * r2;
     let p01 = 1.0 + r;
     let p23 = r.mul_add(1.0 / 6.0, 0.5);
     let p45 = r.mul_add(1.0 / 120.0, 1.0 / 24.0);
-    let p67 = r.mul_add(1.0 / 5_040.0, 1.0 / 720.0);
-    let p89 = r.mul_add(1.0 / 362_880.0, 1.0 / 40_320.0);
-    let p1011 = r.mul_add(1.0 / 39_916_800.0, 1.0 / 3_628_800.0);
-    let p1213 = r.mul_add(1.0 / 6_227_020_800.0, 1.0 / 479_001_600.0);
-    let q0 = r2.mul_add(p23, p01);
-    let q1 = r2.mul_add(p67, p45);
-    let q2 = r2.mul_add(p1011, p89);
-    let exp_r = r4.mul_add(r4.mul_add(r4.mul_add(p1213, q2), q1), q0);
+    let exp_r = r2.mul_add(r2.mul_add(r2.mul_add(1.0 / 720.0, p45), p23), p01);
 
-    let scale = f64::from_bits(((k + 1023) as u64) << 52);
+    let scale = f64::from_bits(EXP2_TABLE_32[idx].wrapping_add((k as u64).wrapping_shl(52)));
     scale * exp_r
 }
 
@@ -58,30 +162,29 @@ fn linear_from_db_cold(db: f64) -> f64 {
 
 #[inline(always)]
 pub(super) fn fast_db_from_normal_positive(amplitude: f64) -> f64 {
-    // Bias by `2^52 - (sqrt(2) - 1) * 2^52` so reduced mantissa lands in `[sqrt(0.5), sqrt(2))`.
-    const SQRT_HALF_BIAS: u64 = 0x0009_5f61_9980_c433;
     const TWENTY_OVER_LN10: f64 = 8.685_889_638_065_037;
     const DB_PER_OCTAVE_HI: f64 = 6.020_599_913_279_624;
     const DB_PER_OCTAVE_LO: f64 = -2.781_191_674_807_347e-16;
 
     let bits = amplitude.to_bits();
-    let k = ((bits.wrapping_add(SQRT_HALF_BIAS) >> 52) as i64) - 1023;
-    let m = f64::from_bits(bits.wrapping_sub((k as u64) << 52));
-    let u = (m - 1.0) / (m + 1.0);
-    let s = u * u;
-    let s2 = s * s;
-    let s4 = s2 * s2;
+    let rounded = bits.wrapping_add(1_u64 << 46);
+    let k = ((rounded >> 52) as i64) - 1023;
+    let idx = ((rounded >> 47) & 31) as usize;
+    let m = f64::from_bits(bits.wrapping_sub((k as u64).wrapping_shl(52)));
+    let t = m.mul_add(LOG_INV_C_32[idx], -1.0);
+    let t2 = t * t;
+    let t4 = t2 * t2;
 
-    // Odd-power series `ln(m) = 2 * u * sum_{n=0..9} s^n / (2n + 1)` with `s <= 0.0295`.
-    let p01 = s.mul_add(1.0 / 3.0, 1.0);
-    let p23 = s.mul_add(1.0 / 7.0, 1.0 / 5.0);
-    let p45 = s.mul_add(1.0 / 11.0, 1.0 / 9.0);
-    let p67 = s.mul_add(1.0 / 15.0, 1.0 / 13.0);
-    let p89 = s.mul_add(1.0 / 19.0, 1.0 / 17.0);
-    let poly = s4.mul_add(s4.mul_add(p89, s2.mul_add(p67, p45)), s2.mul_add(p23, p01));
-    let ln_m = (2.0 * u) * poly;
+    // Degree-8 Estrin series for `ln(1 + t)` on `|t| <= 1/64`:
+    // truncation term `|t^9 / 9| <= 6.2e-18`, eliminating `fdiv.2d`.
+    let q01 = t.mul_add(-0.5, 1.0);
+    let q23 = t.mul_add(-0.25, 1.0 / 3.0);
+    let q45 = t.mul_add(-1.0 / 6.0, 1.0 / 5.0);
+    let q67 = t.mul_add(-1.0 / 8.0, 1.0 / 7.0);
+    let poly = t4.mul_add(t2.mul_add(q67, q45), t2.mul_add(q23, q01));
+    let ln_db = (t * poly) * TWENTY_OVER_LN10;
     let kf = k as f64;
-    kf.mul_add(DB_PER_OCTAVE_HI, ln_m * TWENTY_OVER_LN10) + kf * DB_PER_OCTAVE_LO
+    kf.mul_add(DB_PER_OCTAVE_HI, LOG_DB_C_32[idx] + ln_db) + kf * DB_PER_OCTAVE_LO
 }
 
 /// Inline full-precision `20 * log10(amplitude)` for normal positive finite
