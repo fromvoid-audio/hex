@@ -361,18 +361,17 @@ fn write_phase_block4(
     }
 }
 
-/// Monomorphic vectorized all-linear ADAA pass (`(d + prev) * 0.5`) writing
-/// 4-frame blocks directly into `phase_buf[p][row..row+4]` via contiguous
-/// 4-wide vector stores while preserving exact `process_sample` bit-parity.
+/// Exact flushing fallback for [`shape_all_linear_to_phase_buf`] when any
+/// oversampled sample or midpoint falls below [`crate::denormal::QUIET_FLOOR`].
+#[cold]
 #[inline(never)]
-fn shape_all_linear_to_phase_buf(
+fn shape_all_linear_to_phase_buf_exact(
     up_buf: &[[f32; OVERSAMPLE_8X_FACTOR]; OVERSAMPLE_BLOCK_CHUNK],
     n: usize,
     scale: f64,
     prev: &mut f64,
     phase_buf: &mut [[f32; PHASE_ROWS]; OVERSAMPLE_8X_FACTOR],
 ) {
-    let n = n.min(OVERSAMPLE_BLOCK_CHUNK);
     let mut p_cur = *prev;
     let mut i = 0;
     while i + 4 <= n {
@@ -421,6 +420,113 @@ fn shape_all_linear_to_phase_buf(
         i += 1;
     }
     *prev = p_cur;
+}
+
+/// Monomorphic vectorized all-linear ADAA pass (`(d + prev) * 0.5`) writing
+/// 4-frame blocks directly into `phase_buf[p][row..row+4]` via contiguous
+/// 4-wide vector stores while preserving exact `process_sample` bit-parity.
+///
+/// Speculatively elides per-sample `flush_quiet` and `* 0.5` (folding `0.5`
+/// into exact power-of-two `half_scale = 0.5 * scale`) while tracking
+/// `u32` magnitude bounds on `up` and `y`; if any lane is zero, sub-quiet, or
+/// non-finite, replays the exact flushing path.
+#[inline(never)]
+fn shape_all_linear_to_phase_buf(
+    up_buf: &[[f32; OVERSAMPLE_8X_FACTOR]; OVERSAMPLE_BLOCK_CHUNK],
+    n: usize,
+    scale: f64,
+    prev: &mut f64,
+    phase_buf: &mut [[f32; PHASE_ROWS]; OVERSAMPLE_8X_FACTOR],
+) {
+    const ABS_MASK_F32: u32 = 0x7fff_ffff;
+    const INF_BITS_F32: u32 = 0x7f80_0000;
+    const Y_FLOOR_BITS: u32 = (crate::denormal::QUIET_FLOOR_F32 * 1.0001_f32).to_bits();
+
+    let n = n.min(OVERSAMPLE_BLOCK_CHUNK);
+    if n == 0 {
+        return;
+    }
+    let p_start = *prev;
+    let half_scale = 0.5 * scale;
+    let can_speculate = scale > 0.0
+        && scale.is_finite()
+        && half_scale * 2.0 == scale
+        && p_start.is_finite()
+        && p_start.abs() >= crate::denormal::QUIET_FLOOR
+        && (crate::denormal::QUIET_FLOOR / scale) < f64::from(f32::MAX) * 0.5;
+    if !can_speculate {
+        shape_all_linear_to_phase_buf_exact(up_buf, n, scale, prev, phase_buf);
+        return;
+    }
+
+    let up_floor_bits = (((crate::denormal::QUIET_FLOOR / scale) as f32) * 1.0001_f32).to_bits();
+    let mut min_up_bits = [u32::MAX; OVERSAMPLE_8X_FACTOR];
+    let mut max_up_bits = [0_u32; OVERSAMPLE_8X_FACTOR];
+    let mut min_y_bits = [u32::MAX; OVERSAMPLE_8X_FACTOR];
+
+    let mut p_half = p_start * 0.5;
+    let mut i = 0;
+    while i + 4 <= n {
+        let mut y = [[0.0_f32; OVERSAMPLE_8X_FACTOR]; 4];
+        for k in 0..4 {
+            let up = up_buf[i + k];
+            let mut h = [0.0_f64; OVERSAMPLE_8X_FACTOR];
+            for p in 0..OVERSAMPLE_8X_FACTOR {
+                let ub = up[p].to_bits() & ABS_MASK_F32;
+                min_up_bits[p] = min_up_bits[p].min(ub);
+                max_up_bits[p] = max_up_bits[p].max(ub);
+                h[p] = f64::from(up[p]) * half_scale;
+            }
+            let prev_h = [p_half, h[0], h[1], h[2], h[3], h[4], h[5], h[6]];
+            let dst = &mut y[k];
+            for p in 0..OVERSAMPLE_8X_FACTOR {
+                let out = (h[p] + prev_h[p]) as f32;
+                let yb = out.to_bits() & ABS_MASK_F32;
+                min_y_bits[p] = min_y_bits[p].min(yb);
+                dst[p] = out;
+            }
+            p_half = h[OVERSAMPLE_8X_FACTOR - 1];
+        }
+        write_phase_block4(phase_buf, PHASE_HIST + i, &y);
+        i += 4;
+    }
+    while i < n {
+        let up = up_buf[i];
+        let mut h = [0.0_f64; OVERSAMPLE_8X_FACTOR];
+        for p in 0..OVERSAMPLE_8X_FACTOR {
+            let ub = up[p].to_bits() & ABS_MASK_F32;
+            min_up_bits[p] = min_up_bits[p].min(ub);
+            max_up_bits[p] = max_up_bits[p].max(ub);
+            h[p] = f64::from(up[p]) * half_scale;
+        }
+        let prev_h = [p_half, h[0], h[1], h[2], h[3], h[4], h[5], h[6]];
+        let mut out = [0.0_f32; OVERSAMPLE_8X_FACTOR];
+        for p in 0..OVERSAMPLE_8X_FACTOR {
+            let v = (h[p] + prev_h[p]) as f32;
+            let yb = v.to_bits() & ABS_MASK_F32;
+            min_y_bits[p] = min_y_bits[p].min(yb);
+            out[p] = v;
+        }
+        write_phase_row(phase_buf, PHASE_HIST + i, out);
+        p_half = h[OVERSAMPLE_8X_FACTOR - 1];
+        i += 1;
+    }
+
+    let min_up = min_up_bits.into_iter().reduce(u32::min).unwrap_or(0);
+    let max_up = max_up_bits
+        .into_iter()
+        .reduce(u32::max)
+        .unwrap_or(INF_BITS_F32);
+    let min_y = min_y_bits.into_iter().reduce(u32::min).unwrap_or(0);
+    let y_bound_safe = max_up < INF_BITS_F32
+        && (f64::from(f32::from_bits(max_up)) * scale) < f64::from(f32::MAX) * 0.25;
+
+    if min_up >= up_floor_bits && y_bound_safe && min_y >= Y_FLOOR_BITS {
+        *prev = p_half * 2.0;
+    } else {
+        *prev = p_start;
+        shape_all_linear_to_phase_buf_exact(up_buf, n, scale, prev, phase_buf);
+    }
 }
 
 /// Shared monomorphic 8x lag-major polyphase interpolator (2-frame lockstep).
@@ -520,6 +626,8 @@ fn interpolate_8x_chunk<const TRACK_MAX: bool>(
     }
 }
 
+const DECIMATE_WIN: usize = PHASE_HIST + 8;
+
 /// Shared monomorphic 8x symmetric linear-phase decimator (SoA phase layout,
 /// 8-frame register-resident SIMD lockstep).
 /// Outlined once for all shaper types to keep I-cache compact and registers free.
@@ -528,7 +636,8 @@ fn interpolate_8x_chunk<const TRACK_MAX: bool>(
 /// `Oversampler8x::process_chunk` with `PHASE_HIST` history prefix) so every
 /// forward tap `8*lag + p` (`phase[p][i + lag ..]`) and symmetric backward tap
 /// `95 - (8*lag + p)` (`phase[7 - p][i + 11 - lag ..]`) is a contiguous
-/// unit-stride vector load with zero chunk `bzero` and zero deinterleave pass.
+/// unit-stride vector load with zero chunk `bzero`, zero deinterleave pass,
+/// and zero inner-loop bounds checks across the 6 symmetric lags.
 #[inline(never)]
 fn decimate_8x_chunk(
     phase: &[[f32; PHASE_ROWS]; OVERSAMPLE_8X_FACTOR],
@@ -543,52 +652,47 @@ fn decimate_8x_chunk(
     }
 
     let mut i = 0;
-    while i + 8 <= n && i + PHASE_HIST + 8 <= PHASE_ROWS {
+    while i + 8 <= n && i + DECIMATE_WIN <= PHASE_ROWS {
+        let (Some(w0), Some(w1), Some(w2), Some(w3), Some(w4), Some(w5), Some(w6), Some(w7)) = (
+            phase[0][i..].first_chunk::<DECIMATE_WIN>(),
+            phase[1][i..].first_chunk::<DECIMATE_WIN>(),
+            phase[2][i..].first_chunk::<DECIMATE_WIN>(),
+            phase[3][i..].first_chunk::<DECIMATE_WIN>(),
+            phase[4][i..].first_chunk::<DECIMATE_WIN>(),
+            phase[5][i..].first_chunk::<DECIMATE_WIN>(),
+            phase[6][i..].first_chunk::<DECIMATE_WIN>(),
+            phase[7][i..].first_chunk::<DECIMATE_WIN>(),
+        ) else {
+            break;
+        };
         let mut acc0 = [0.0_f32; 8];
         let mut acc1 = [0.0_f32; 8];
         let mut acc2 = [0.0_f32; 8];
         let mut acc3 = [0.0_f32; 8];
-        for lag in 0..HALF_LAGS {
-            let f_off = i + lag;
-            let b_off = i + (PHASE_HIST - lag);
-            let k_base = lag * OVERSAMPLE_8X_FACTOR;
+        for (lag, taps) in half_taps.chunks_exact(OVERSAMPLE_8X_FACTOR).enumerate() {
+            let f_off = lag;
+            let b_off = PHASE_HIST - lag;
 
-            let f0 = &phase[0][f_off..f_off + 8];
-            let b0 = &phase[7][b_off..b_off + 8];
-            let t0 = half_taps[k_base];
-            let f1 = &phase[1][f_off..f_off + 8];
-            let b1 = &phase[6][b_off..b_off + 8];
-            let t1 = half_taps[k_base + 1];
-            let f2 = &phase[2][f_off..f_off + 8];
-            let b2 = &phase[5][b_off..b_off + 8];
-            let t2 = half_taps[k_base + 2];
-            let f3 = &phase[3][f_off..f_off + 8];
-            let b3 = &phase[4][b_off..b_off + 8];
-            let t3 = half_taps[k_base + 3];
+            let t0 = taps[0];
+            let t1 = taps[1];
+            let t2 = taps[2];
+            let t3 = taps[3];
             for m in 0..8 {
-                acc0[m] += (f0[m] + b0[m]) * t0;
-                acc1[m] += (f1[m] + b1[m]) * t1;
-                acc2[m] += (f2[m] + b2[m]) * t2;
-                acc3[m] += (f3[m] + b3[m]) * t3;
+                acc0[m] += (w0[f_off + m] + w7[b_off + m]) * t0;
+                acc1[m] += (w1[f_off + m] + w6[b_off + m]) * t1;
+                acc2[m] += (w2[f_off + m] + w5[b_off + m]) * t2;
+                acc3[m] += (w3[f_off + m] + w4[b_off + m]) * t3;
             }
 
-            let f4 = &phase[4][f_off..f_off + 8];
-            let b4 = &phase[3][b_off..b_off + 8];
-            let t4 = half_taps[k_base + 4];
-            let f5 = &phase[5][f_off..f_off + 8];
-            let b5 = &phase[2][b_off..b_off + 8];
-            let t5 = half_taps[k_base + 5];
-            let f6 = &phase[6][f_off..f_off + 8];
-            let b6 = &phase[1][b_off..b_off + 8];
-            let t6 = half_taps[k_base + 6];
-            let f7 = &phase[7][f_off..f_off + 8];
-            let b7 = &phase[0][b_off..b_off + 8];
-            let t7 = half_taps[k_base + 7];
+            let t4 = taps[4];
+            let t5 = taps[5];
+            let t6 = taps[6];
+            let t7 = taps[7];
             for m in 0..8 {
-                acc0[m] += (f4[m] + b4[m]) * t4;
-                acc1[m] += (f5[m] + b5[m]) * t5;
-                acc2[m] += (f6[m] + b6[m]) * t6;
-                acc3[m] += (f7[m] + b7[m]) * t7;
+                acc0[m] += (w4[f_off + m] + w3[b_off + m]) * t4;
+                acc1[m] += (w5[f_off + m] + w2[b_off + m]) * t5;
+                acc2[m] += (w6[f_off + m] + w1[b_off + m]) * t6;
+                acc3[m] += (w7[f_off + m] + w0[b_off + m]) * t7;
             }
         }
         let dst = &mut samples[i..i + 8];
@@ -1584,5 +1688,94 @@ mod tests {
         assert_eq!(actual_r, expected_r, "stereo right output parity mismatch");
         assert_eq!(stereo_l, single_l, "stereo left state parity mismatch");
         assert_eq!(stereo_r, single_r, "stereo right state parity mismatch");
+    }
+
+    #[test]
+    fn shape_all_linear_speculative_matches_exact_across_active_quiet_and_zero_crossings() {
+        type UpChunk = [[f32; OVERSAMPLE_8X_FACTOR]; OVERSAMPLE_BLOCK_CHUNK];
+        let cases: &[(&str, f64, f64, usize, UpChunk)] = &[
+            (
+                "active_non_quiet_fast_path",
+                8.0,
+                0.125,
+                19,
+                std::array::from_fn(|i| {
+                    std::array::from_fn(|p| {
+                        let s = ((i * 8 + p) as f32 + 1.0) * 0.001;
+                        if (i + p) % 2 == 0 { s } else { -s - 0.0003 }
+                    })
+                }),
+            ),
+            (
+                "exact_zero_crossing_triggers_replay",
+                8.0,
+                0.25,
+                11,
+                std::array::from_fn(|i| {
+                    std::array::from_fn(|p| {
+                        if i == 3 && p == 4 {
+                            0.03125
+                        } else if i == 3 && p == 5 {
+                            -0.03125
+                        } else {
+                            0.02 + (p as f32) * 0.001
+                        }
+                    })
+                }),
+            ),
+            (
+                "sub_quiet_and_signed_zero_triggers_replay",
+                8.0,
+                -0.0,
+                9,
+                std::array::from_fn(|i| {
+                    std::array::from_fn(|p| match (i, p) {
+                        (0, 0) => -0.0,
+                        (1, 2) => 1.0e-22,
+                        (2, 5) => -9.9e-22,
+                        (4, 7) => crate::denormal::QUIET_FLOOR_F32 * 0.125,
+                        _ => 0.01 * ((i + p + 1) as f32),
+                    })
+                }),
+            ),
+            (
+                "zero_scale_guard_falls_back_cleanly",
+                0.0,
+                0.1,
+                8,
+                [[0.05; OVERSAMPLE_8X_FACTOR]; OVERSAMPLE_BLOCK_CHUNK],
+            ),
+        ];
+
+        for &(label, scale, prev_init, n, ref up_buf) in cases {
+            let mut spec_prev = prev_init;
+            let mut exact_prev = prev_init;
+            let mut spec_phase = [[0.0_f32; PHASE_ROWS]; OVERSAMPLE_8X_FACTOR];
+            let mut exact_phase = [[0.0_f32; PHASE_ROWS]; OVERSAMPLE_8X_FACTOR];
+
+            shape_all_linear_to_phase_buf(up_buf, n, scale, &mut spec_prev, &mut spec_phase);
+            shape_all_linear_to_phase_buf_exact(
+                up_buf,
+                n,
+                scale,
+                &mut exact_prev,
+                &mut exact_phase,
+            );
+
+            assert_eq!(
+                spec_prev.to_bits(),
+                exact_prev.to_bits(),
+                "{label}: prev mismatch"
+            );
+            for p in 0..OVERSAMPLE_8X_FACTOR {
+                for r in 0..PHASE_ROWS {
+                    assert_eq!(
+                        spec_phase[p][r].to_bits(),
+                        exact_phase[p][r].to_bits(),
+                        "{label}: phase[{p}][{r}] mismatch"
+                    );
+                }
+            }
+        }
     }
 }
