@@ -245,6 +245,15 @@ fn serial_units_copy_with_fresh_internal_parents_and_one_history_step() {
             }],
         })
         .unwrap();
+    let state = hex_lattice_contract::NativeDeviceState::new(
+        hex_lattice_contract::DeviceTypeId::from_static("hex.midi.pitch"),
+        1,
+        vec![7, 0, 127, 0],
+    )
+    .unwrap();
+    setup
+        .execute(Command::InsertMidiProcessor { track, state })
+        .unwrap();
     let mut snapshot = setup.project().snapshot();
     let original = snapshot
         .tracks
@@ -285,6 +294,11 @@ fn serial_units_copy_with_fresh_internal_parents_and_one_history_step() {
             };
             let copy = editor.project().track(first).unwrap();
             let original = project.track(track).unwrap();
+            let mut processor = copy.midi_processor().unwrap().clone();
+            let old = original.midi_processor().unwrap();
+            assert_ne!(processor.id(), old.id());
+            processor.id = old.id();
+            assert_eq!(&processor, old);
             assert_eq!(copy.instrument_position(), Some(3));
             assert_eq!(copy.devices().len(), original.devices().len());
             for (index, (copied, old)) in copy.devices().iter().zip(original.devices()).enumerate()
