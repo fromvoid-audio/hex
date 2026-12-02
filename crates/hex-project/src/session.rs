@@ -497,11 +497,9 @@ pub(crate) fn apply(
                 Some(SessionCellContent::Midi(clip)) => clip.clone(),
                 _ => return Err(Invalid("session midi clip no longer exists")),
             };
-            let id = ClipId(project.allocate_id()?);
+            let (id, source) = project.copy_midi_source(&duplicate.source)?;
             duplicate.id = id;
-            for note in &mut Arc::make_mut(&mut duplicate.source).notes {
-                note.id = NoteId(project.allocate_id()?);
-            }
+            duplicate.source = source;
             project.session.cells.push(SessionCell {
                 track,
                 scene: to_scene,
@@ -784,12 +782,6 @@ fn duplicate_scene(project: &mut crate::Project, scene: SceneId) -> Result<Creat
                     .map_err(|_| Invalid("could not reserve session clip name storage"))?;
                 name.push_str(&clip.name);
 
-                let source = clip.source.as_ref();
-                let mut notes = Vec::new();
-                notes
-                    .try_reserve_exact(source.notes.len())
-                    .map_err(|_| Invalid("could not reserve duplicated midi notes"))?;
-                notes.extend(source.notes.iter().cloned());
                 SessionCellContent::Midi(SessionMidiClip {
                     active: clip.active,
                     playback_offset: clip.playback_offset,
@@ -797,18 +789,7 @@ fn duplicate_scene(project: &mut crate::Project, scene: SceneId) -> Result<Creat
                     id: ClipId(0),
                     name,
                     volume: clip.volume.clone(),
-                    source: Arc::new(MidiSource {
-                        content: std::sync::Arc::new(crate::MidiContent {
-                            source_length: source.source_length,
-                            notes,
-                            expression_lanes: source.expression_lanes.clone(),
-                        }),
-                        one_shot_boundary: source.one_shot_boundary,
-                        source_start: source.source_start,
-                        loop_start: source.loop_start,
-                        loop_end: source.loop_end,
-                        looping: source.looping,
-                    }),
+                    source: Arc::new(clip.source.private_copy()?),
                 })
             }
             SessionCellContent::Audio(clip) => {
@@ -1073,11 +1054,7 @@ fn copy_arrangement_midi_to_session(
         .midi_clip(source)
         .ok_or(Invalid("arrangement midi clip no longer exists"))?
         .clone();
-    let id = ClipId(project.allocate_id()?);
-    let mut source = original.source.as_ref().clone();
-    for note in &mut source.notes {
-        note.id = NoteId(project.allocate_id()?);
-    }
+    let (id, source) = project.copy_midi_source(&original.source)?;
     project.session.cells.push(SessionCell {
         track,
         scene,
@@ -1088,7 +1065,7 @@ fn copy_arrangement_midi_to_session(
             id,
             name: original.name.clone(),
             volume: original.volume.clone(),
-            source: Arc::new(source),
+            source,
         }),
     });
     Ok(Created::SessionClip(id))

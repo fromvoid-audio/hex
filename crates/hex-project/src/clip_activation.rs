@@ -3,10 +3,9 @@
 //! MIDI fragments retain the source law through elapsed windows. Crossing gates
 //! retrigger with their remaining duration; envelope/phase continuity is not promised.
 use crate::{
-    BeatTime, ClipId, Created, Invalid, MAX_CLIPS, MAX_NOTES, MidiClip, MidiSource, NoteId,
-    Project, SessionCellContent, TimeRange,
+    BeatTime, ClipId, Created, Invalid, MAX_CLIPS, MAX_NOTES, MidiClip, Project,
+    SessionCellContent, TimeRange,
 };
-use std::sync::Arc;
 
 impl Project {
     /// Authored activation of an exact Arrangement or Session clip identity.
@@ -111,30 +110,8 @@ pub(crate) fn set(project: &mut Project, id: ClipId, active: bool) -> Result<Cre
     Err(Invalid("clip no longer exists"))
 }
 fn clone_midi(project: &mut Project, clip: &MidiClip) -> Result<MidiClip, Invalid> {
-    let mut notes = Vec::new();
-    notes
-        .try_reserve_exact(clip.notes().len())
-        .map_err(|_| Invalid("could not reserve activation fragment notes"))?;
     let mut copy = clip.clone();
-    copy.id = ClipId(project.allocate_id()?);
-    for note in clip.notes() {
-        let mut note = note.clone();
-        note.id = NoteId(project.allocate_id()?);
-        notes.push(note);
-    }
-    let source = clip.source();
-    copy.source = Arc::new(MidiSource {
-        content: std::sync::Arc::new(crate::MidiContent {
-            source_length: source.source_length,
-            notes,
-            expression_lanes: source.expression_lanes.clone(),
-        }),
-        one_shot_boundary: source.one_shot_boundary,
-        source_start: source.source_start,
-        loop_start: source.loop_start,
-        loop_end: source.loop_end,
-        looping: source.looping,
-    });
+    (copy.id, copy.source) = project.copy_midi_source(&clip.source)?;
     Ok(copy)
 }
 fn charge(clips: &mut usize, notes: &mut usize, more_notes: usize) -> Result<(), Invalid> {

@@ -107,27 +107,6 @@ fn remainder(start: u64, end: u64, cuts: &[Interval]) -> Result<Option<Vec<Inter
     }
     Ok(Some(pieces))
 }
-fn private_copy_source(clip: &mut MidiClip) -> Result<(), Invalid> {
-    let old = &clip.source;
-    let mut notes = Vec::new();
-    notes
-        .try_reserve_exact(old.notes.len())
-        .map_err(|_| Invalid("could not reserve copied midi notes"))?;
-    notes.extend_from_slice(&old.notes);
-    clip.source = Arc::new(crate::midi::MidiSource {
-        content: std::sync::Arc::new(crate::MidiContent {
-            source_length: old.source_length,
-            notes,
-            expression_lanes: old.expression_lanes.clone(),
-        }),
-        one_shot_boundary: old.one_shot_boundary,
-        source_start: old.source_start,
-        loop_start: old.loop_start,
-        loop_end: old.loop_end,
-        looping: old.looping,
-    });
-    Ok(())
-}
 fn identity(cursor: &mut u64) -> Result<u64, Invalid> {
     let id = *cursor;
     *cursor = cursor
@@ -419,7 +398,7 @@ pub(super) fn apply_with_cuts(
             id_charge(&mut identities, 1)?;
             if let ClipGroupContent::Midi(clip) = &mut member.content {
                 id_charge(&mut identities, clip.notes().len())?;
-                private_copy_source(clip)?;
+                clip.source = Arc::new(clip.source.private_copy()?);
             }
         }
     }

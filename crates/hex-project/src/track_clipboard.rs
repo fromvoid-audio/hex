@@ -4,7 +4,7 @@
 //! All track/device/clip/note/route births receive fresh global IDs. Immutable
 //! audio processing roots remain shared; MIDI sources receive independent notes.
 use crate::{
-    Asset, AssetId, AudioFeed, ClipId, Created, DeviceId, Invalid, MidiRoute, NoteId, Project,
+    Asset, AssetId, AudioFeed, ClipId, Created, DeviceId, Invalid, MidiRoute, Project,
     RoutingOwner, SessionCell, SessionCellContent, TempoMap, Track, TrackId, TrackSelectionIds,
 };
 use std::{collections::BTreeMap, sync::Arc};
@@ -220,8 +220,7 @@ pub(crate) fn paste(
             clip.id = ClipId(project.allocate_id()?);
         }
         for clip in &mut track.content.midi_clips {
-            clip.id = ClipId(project.allocate_id()?);
-            clip.source = copy_source(project, &clip.source)?;
+            (clip.id, clip.source) = project.copy_midi_source(&clip.source)?;
         }
         crate::project_tempo::retime_track(track, &clipboard.tempo, &tempo)?;
     }
@@ -243,8 +242,7 @@ pub(crate) fn paste(
         match &mut cell.content {
             SessionCellContent::Audio(clip) => clip.id = ClipId(project.allocate_id()?),
             SessionCellContent::Midi(clip) => {
-                clip.id = ClipId(project.allocate_id()?);
-                clip.source = copy_source(project, &clip.source)?;
+                (clip.id, clip.source) = project.copy_midi_source(&clip.source)?;
             }
             SessionCellContent::Stop => {}
         }
@@ -279,17 +277,6 @@ pub(crate) fn paste(
         first: TrackId(first),
         last: TrackId(last),
     })
-}
-
-fn copy_source(
-    project: &mut Project,
-    original: &crate::MidiSource,
-) -> Result<Arc<crate::MidiSource>, Invalid> {
-    let mut source = original.clone();
-    for note in &mut source.notes {
-        note.id = NoteId(project.allocate_id()?);
-    }
-    Ok(Arc::new(source))
 }
 
 #[cfg(test)]
