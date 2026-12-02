@@ -29,6 +29,62 @@ fn shared(edit: &ClipEdit) -> bool {
             | ClipEdit::WarpAdjust { .. }
     )
 }
+/// Visit live placements once. Missing IDs are handled by pruning; a live
+/// placement that changed kind or lost its editable audio root must detach.
+fn mismatched_members(project: &Project, allowed: &BTreeSet<AliasSourceId>) -> Vec<ClipId> {
+    enum Placement<'a> {
+        Midi(&'a crate::MidiSource),
+        Audio(&'a Clip),
+        ConsoleAudio(crate::AssetId),
+    }
+    let mut detached = Vec::new();
+    let mut check = |id, placement: Placement<'_>| {
+        let Some(source) = project.clip_alias(id) else {
+            return;
+        };
+        if allowed.contains(&source) {
+            return;
+        }
+        let matches = match (placement, project.aliases.sources.get(&source)) {
+            (Placement::Midi(current), Some(Content::Midi(stored))) => current.content == *stored,
+            (Placement::Audio(clip), Some(Content::Audio { asset, content })) => {
+                clip.asset == *asset
+                    && clip
+                        .edit
+                        .as_ref()
+                        .is_some_and(|edit| edit.domain.content == *content)
+            }
+            (Placement::ConsoleAudio(asset), Some(Content::ConsoleAudio(stored))) => {
+                asset == *stored
+            }
+            _ => false,
+        };
+        if !matches {
+            detached.push(id);
+        }
+    };
+    for row in &project.tracks {
+        for clip in row.clips() {
+            check(clip.id, Placement::Audio(clip));
+        }
+        for clip in row.midi_clips() {
+            check(clip.id, Placement::Midi(&clip.source));
+        }
+    }
+    for cell in &project.session.cells {
+        match &cell.content {
+            crate::SessionCellContent::Midi(clip) => check(clip.id, Placement::Midi(&clip.source)),
+            crate::SessionCellContent::Audio(clip) => {
+                check(clip.id, Placement::ConsoleAudio(clip.asset))
+            }
+            crate::SessionCellContent::Stop => {}
+        }
+    }
+    // Preserve the registry's original allocation order for fresh note IDs.
+    detached.sort_unstable();
+    detached
+}
+
 fn content(project: &Project, clip: ClipId) -> Option<Content> {
     if let Some(source) = project.midi_source(clip) {
         Some(Content::Midi(Arc::clone(&source.content)))
@@ -180,26 +236,14 @@ impl Plan {
         let allowed: BTreeSet<_> = self.writes.iter().map(|write| write.source).collect();
         // Baking/replacing a placement is independent content. It must not edit
         // siblings merely because an old placement ID survived the operation.
-        let detached: Vec<_> = project
-            .aliases
-            .members
-            .iter()
-            .filter_map(|(clip, source)| {
-                let mismatched = match content(project, *clip) {
-                    Some(current) => project.aliases.sources.get(source) != Some(&current),
-                    // A plain audio clip that kept a MIDI member's ID (MIDI to
-                    // audio conversion) has no comparable content; prune drops
-                    // members whose clip is gone.
-                    None => project.clip(*clip).is_some(),
-                };
-                (!allowed.contains(source) && mismatched).then_some(*clip)
-            })
-            .collect();
-        if !detached.is_empty() {
+        let detached = mismatched_members(project, &allowed);
+        if detached.is_empty() {
+            crate::clip_alias_commands::prune(project);
+        } else {
             validate = true;
+            // Make Unique also prunes missing placements and unused sources.
             crate::clip_alias_commands::unique(project, detached)?;
         }
-        crate::clip_alias_commands::prune(project);
         validate |= original_members != project.aliases.members.len();
         for write in self.writes {
             let Some(previous) = project.aliases.sources.get(&write.source).cloned() else {
