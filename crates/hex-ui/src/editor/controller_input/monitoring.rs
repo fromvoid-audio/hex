@@ -34,9 +34,6 @@ pub(super) fn sink_with_capture(
             let Some(input) = note_writer.live_notes() else {
                 return;
             };
-            if let Some(capture) = &capture {
-                capture.push_hardware_note_event(timed.event);
-            }
             let event = match timed.event {
                 hex_midi::NoteEvent::On {
                     channel,
@@ -98,6 +95,10 @@ pub(super) fn sink_with_capture(
                 .is_err()
             {
                 held_cancel.cancel();
+            } else if let Some(capture) = &capture {
+                // Late callbacks from an old activation must not leak
+                // releases or expression into the current capture target.
+                capture.push_hardware_note_event(timed.event);
             }
         }),
         notes: Arc::clone(&notes),
@@ -173,11 +174,14 @@ mod tests {
             .unwrap();
         let activation = input.begin_live_notes_activation_on_control().unwrap();
         let held = Arc::new(hex_midi::HeldNoteInput::default());
-        let sink = sink(
+        let (capture, events) =
+            crate::editor::capture_midi::CaptureMidiIngress::for_test_track(track);
+        let sink = sink_with_capture(
             Some(Arc::new(LiveExpressionInput::new(1, track, device))),
             Arc::clone(&held),
             Arc::clone(&input),
             activation,
+            Some(capture),
         );
         let mut clock = hex_midi::MonotonicTimestampClock::default();
         hex_midi::deliver_timed_packets_with_notes(
@@ -213,6 +217,7 @@ mod tests {
         assert_eq!(actual, frames);
         assert!(actual.iter().flatten().any(|sample| *sample != 0.0));
         assert_eq!(project.snapshot(), before);
+        assert_eq!(events.try_iter().count(), 2);
         let fresh = input.begin_live_notes_activation_on_control().unwrap();
         (sink.cancel)();
         (sink.note)(hex_midi::TimestampedNoteEvent {
@@ -223,6 +228,10 @@ mod tests {
                 velocity: 0,
             },
         });
+        assert!(
+            events.try_recv().is_err(),
+            "stale release entered capture history"
+        );
         assert!(input.live_notes().unwrap().same_current_activation(fresh));
         assert!(!input.is_cancelled());
         input
