@@ -2,7 +2,7 @@
 //! persistent automation record) and unified track arming.
 use super::{EditorMode, EditorView};
 use hex_project::{DeviceId, Project, Track, TrackId};
-use std::sync::atomic::Ordering::Acquire;
+use std::sync::{Arc, Weak, atomic::Ordering::Acquire};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum TrackRecordKind {
@@ -44,6 +44,9 @@ pub(super) struct RecordMode {
     midi_overdub: bool,
     /// Unified armed arrangement tracks (scoped by `project_generation`).
     armed_tracks: Vec<(u64, TrackId)>,
+    /// The weak reference pins the snapshot identity without retaining its contents.
+    armed_project: Weak<Project>,
+    first_midi: Option<(u64, TrackId)>,
     /// Prevents repeating the same failed capture-start check on every tick until
     /// arming, transport, revision, or MIDI input state changes.
     blocked_capture_attempt: Option<CaptureAttemptKey>,
@@ -64,10 +67,6 @@ impl RecordMode {
         let was_enabled = self.normal_record;
         self.normal_record = false;
         was_enabled
-    }
-
-    pub(super) fn clear_blocked_capture(&mut self) {
-        self.blocked_capture_attempt = None;
     }
 
     pub(super) fn automation_record_enabled(&self) -> bool {
@@ -103,17 +102,52 @@ impl RecordMode {
             .any(|(owner, _)| *owner == generation)
     }
 
-    pub(super) fn reconcile(&mut self, generation: u64, project: &Project, replaced: bool) {
+    fn reconcile(
+        &mut self,
+        generation: u64,
+        project: &Arc<Project>,
+        replaced: bool,
+    ) -> Option<(u64, TrackId)> {
         if replaced {
             self.normal_record = false;
             self.armed_tracks.clear();
-            self.blocked_capture_attempt = None;
-            return;
         }
-        self.armed_tracks.retain(|(owner, id)| {
-            *owner == generation && project.track(*id).is_some_and(|track| !track.is_group())
-        });
         self.blocked_capture_attempt = None;
+        self.first_midi = None;
+        let mut first_audio = None;
+        self.armed_tracks.retain(|&(owner, id)| {
+            if owner != generation {
+                return false;
+            }
+            let Some(track) = project.track(id).filter(|track| !track.is_group()) else {
+                return false;
+            };
+            match classify_track(track) {
+                TrackRecordKind::Midi => &mut self.first_midi,
+                TrackRecordKind::Audio => &mut first_audio,
+            }
+            .get_or_insert((owner, id));
+            true
+        });
+        self.armed_project = if self.armed_tracks.is_empty() {
+            Weak::new()
+        } else {
+            Arc::downgrade(project)
+        };
+        first_audio
+    }
+
+    fn first_armed_instrument(&self, generation: u64, project: &Project) -> Option<TrackId> {
+        if std::ptr::eq(self.armed_project.as_ptr(), project) {
+            return self
+                .first_midi
+                .filter(|(owner, _)| *owner == generation)
+                .map(|(_, id)| id);
+        }
+        // Incoming controller events can route against a newer snapshot
+        // before its arms have been reconciled.
+        self.armed_tracks_for(generation)
+            .find(|id| project.track(*id).is_some_and(|t| t.instrument().is_some()))
     }
 }
 
@@ -217,18 +251,9 @@ impl EditorView {
         {
             return Some(selected);
         }
-        if let Some(armed_midi) = self
-            .record_mode
-            .armed_tracks_for(self.project_generation)
-            .find(|id| {
-                project
-                    .track(*id)
-                    .is_some_and(|track| track.instrument().is_some())
-            })
-        {
-            return Some(armed_midi);
-        }
-        self.selected_track
+        self.record_mode
+            .first_armed_instrument(self.project_generation, project)
+            .or(self.selected_track)
     }
 
     /// True when `device` is an instrument, MIDI processor, or effect owned by
@@ -245,25 +270,12 @@ impl EditorView {
         })
     }
 
-    pub(super) fn reconcile_record_arms(&mut self, project: &Project, replaced: bool) {
-        self.record_mode
+    pub(super) fn reconcile_record_arms(&mut self, project: &Arc<Project>, replaced: bool) {
+        let audio = self
+            .record_mode
             .reconcile(self.project_generation, project, replaced);
         self.audio_recorder.reconcile_audio_arm(project, replaced);
-        self.sync_audio_recorder_arm(project);
-    }
-
-    fn sync_audio_recorder_arm(&mut self, project: &Project) {
-        let generation = self.project_generation;
-        let audio_track = self
-            .record_mode
-            .armed_tracks_for(generation)
-            .find(|id| {
-                project.track(*id).is_some_and(|track| {
-                    !track.is_group() && classify_track(track) == TrackRecordKind::Audio
-                })
-            })
-            .map(|id| (generation, id));
-        self.audio_recorder.set_armed_track(audio_track);
+        self.audio_recorder.set_armed_track(audio);
     }
 
     pub(super) fn toggle_track_arm(&mut self, track: TrackId, generation: u64, additive: bool) {
@@ -307,9 +319,9 @@ impl EditorView {
             self.record_mode.armed_tracks.clear();
             self.record_mode.armed_tracks.push(key);
         }
-        self.sync_audio_recorder_arm(&project);
+        let audio = self.record_mode.reconcile(generation, &project, false);
+        self.audio_recorder.set_armed_track(audio);
         self.audio_recorder.mark_paused_input_target_changed();
-        self.record_mode.clear_blocked_capture();
         let now_armed = self.record_mode.armed_tracks.contains(&key);
         self.status = if now_armed {
             match classify_track(track_ref) {
@@ -622,6 +634,28 @@ mod tests {
             midi_track,
             second_audio,
         )
+    }
+
+    #[test]
+    fn armed_target_belongs_only_to_the_reconciled_snapshot_and_generation() {
+        let (project, audio, midi, _) = hybrid_project();
+        let project = Arc::new(project);
+        let mut arms = super::RecordMode {
+            armed_tracks: vec![(1, audio), (1, midi)],
+            ..Default::default()
+        };
+        assert_eq!(arms.reconcile(1, &project, false), Some((1, audio)));
+        for _ in 0..1000 {
+            assert_eq!(arms.first_armed_instrument(1, &project), Some(midi));
+        }
+        assert_eq!(arms.first_armed_instrument(2, &project), None);
+        let incoming = Project::new(48_000).unwrap();
+        assert_eq!(arms.first_armed_instrument(1, &incoming), None);
+        arms.armed_tracks.pop();
+        arms.reconcile(1, &project, false);
+        assert_eq!(arms.first_armed_instrument(1, &project), None);
+        assert_eq!(arms.reconcile(1, &project, true), None);
+        assert!(!arms.has_armed_tracks(1));
     }
 
     #[test]
