@@ -1,8 +1,7 @@
 //! Atomic Arrangement content reflection. Only finite read metadata changes;
 //! source media, source notes, processing settings, placement and IDs are retained.
 use crate::{
-    AudioClipEdit, AudioContentView, BeatTime, ClipId, ContentWindow, Created, Invalid, MAX_CLIPS,
-    Project,
+    AudioClipEdit, AudioContentView, ClipId, ContentWindow, Created, Invalid, MAX_CLIPS, Project,
 };
 use std::{collections::BTreeSet, sync::Arc};
 
@@ -100,56 +99,10 @@ pub(crate) fn apply(project: &mut Project, ids: Vec<ClipId>) -> Result<Created, 
     Ok(Created::None)
 }
 
-pub(crate) fn split_midi(
-    project: &mut Project,
-    track: crate::TrackId,
-    original: crate::MidiClip,
-    beat: BeatTime,
-) -> Result<Created, Invalid> {
-    let cut = beat
-        .raw()
-        .checked_sub(original.start().raw())
-        .filter(|n| *n > 0 && *n < original.length().raw())
-        .ok_or(Invalid("split cursor must be inside the midi clip"))?;
-    if project
-        .tracks()
-        .iter()
-        .map(|t| t.clips().len() + t.midi_clips().len())
-        .sum::<usize>()
-        >= MAX_CLIPS
-    {
-        return Err(Invalid("clip limit reached"));
-    }
-    if crate::midi::note_count(project)
-        .checked_add(original.notes().len())
-        .is_none_or(|n| n > crate::MAX_NOTES)
-    {
-        return Err(Invalid("midi note limit reached"));
-    }
-    let window = original
-        .content_view()
-        .ok_or(Invalid("directed midi split requires a content view"))?;
-    let mut left = original.clone();
-    left.length = BeatTime::from_raw(cut);
-    left.content_view = Some(window.cropped(0..cut)?);
-    let mut right = original.clone();
-    right.start = beat;
-    right.length = BeatTime::from_raw(original.length().raw() - cut);
-    right.content_view = Some(window.cropped(cut..original.length().raw())?);
-    right.id = ClipId(project.allocate_id()?);
-    for note in &mut Arc::make_mut(&mut right.source).notes {
-        note.id = crate::NoteId(project.allocate_id()?);
-    }
-    let id = right.id;
-    crate::clip_group::replace_midi(project, left)?;
-    crate::clip_group::place_one(project, track, crate::ClipGroupContent::Midi(right), false)?;
-    Ok(Created::Clip(id))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{AudioDomainClock, Command, Editor, WarpResampler};
+    use crate::{AudioDomainClock, BeatTime, Command, Editor, WarpResampler};
 
     #[test]
     fn long_plain_reverse_keeps_source_and_history() {
@@ -487,6 +440,15 @@ mod tests {
             .is_err()
         );
         assert_eq!(e.project().snapshot(), before);
+        let mut exhausted = e.project().clone();
+        exhausted.next_id = u64::MAX - 1;
+        let before = exhausted.snapshot();
+        assert!(
+            exhausted
+                .apply(Command::SplitMidiClip { clip, beat: b(1) })
+                .is_err()
+        );
+        assert_eq!(exhausted.snapshot(), before);
         e.execute(Command::SplitMidiClip { clip, beat: b(1) })
             .unwrap();
         let clips = e.project().track(track).unwrap().midi_clips();
