@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Arc};
 
 #[gpui::test]
 fn external_audio_drop_uses_regular_lane_and_gap_import_contracts(cx: &mut TestAppContext) {
-    for gap in [false, true] {
+    for (gap, alt) in [(false, false), (true, false), (false, true)] {
         let (project, source, target, _) = audio_project();
         let (handle, editor) = editor_window(cx, project, Arc::default());
         let mut visual = VisualTestContext::from_window(handle, cx);
@@ -27,7 +27,14 @@ fn external_audio_drop_uses_regular_lane_and_gap_import_contracts(cx: &mut TestA
                 lane.origin.y + lane.size.height * 0.5
             },
         );
-        visual.simulate_mouse_move(pointer, None, Modifiers::default());
+        visual.simulate_mouse_move(
+            pointer,
+            None,
+            Modifiers {
+                alt,
+                ..Default::default()
+            },
+        );
         let path = PathBuf::from("/Original Case/Loop.WAV");
         cx.update_window(handle, |_, window, cx| {
             editor.update(cx, |view, cx| {
@@ -36,7 +43,7 @@ fn external_audio_drop_uses_regular_lane_and_gap_import_contracts(cx: &mut TestA
         })
         .expect("native path adapter");
         editor.read_with(cx, |view, _| {
-            if gap {
+            if gap || alt {
                 let (retained, before, _) = view
                     .test_probes
                     .last_enqueued_import_to_new_track
@@ -222,7 +229,10 @@ fn external_audio_batch_ui_to_real_service_orders_media_and_whole_undo_redo(
     cx: &mut TestAppContext,
 ) {
     let files = BatchFiles::new();
-    let paths = vec![files.wav("Z.WAV", 24_000, 3), files.wav("a.wav", 48_000, 7)];
+    let paths = vec![
+        files.wav("Z.WAV", 24_000, 24_000),
+        files.wav("a.wav", 48_000, 7),
+    ];
     let (handle, editor) = editor_window(
         cx,
         hex_project::Project::new(48_000).unwrap(),
@@ -296,7 +306,7 @@ fn external_audio_batch_ui_to_real_service_orders_media_and_whole_undo_redo(
                 .find(|a| a.id() == clip.asset())
                 .unwrap();
             assert_eq!(asset.path(), paths[i]);
-            assert_eq!(clip.duration(), if i == 0 { 6 } else { 7 });
+            assert_eq!(clip.duration(), if i == 0 { 48_000 } else { 7 });
         }
         assert_eq!(
             state.project.tracks()[0].clips()[0].start(),
@@ -485,4 +495,111 @@ fn external_audio_cancel_button_reaches_real_worker_without_fifo_cancel_command(
         control.progress().phase,
         hex_session::import_batch_decode::AudioBatchPhase::Canceled
     );
+}
+
+#[gpui::test]
+fn finder_dense_selection_track_limit_cancel_and_replacement(cx: &mut TestAppContext) {
+    use gpui::{FileDropEvent as Drop, PlatformInput};
+    let files = BatchFiles::new();
+    let tiny = files.wav("tiny.wav", 48_000, 1);
+    let replacement = files.wav("replacement.wav", 48_000, 48_000);
+    let (handle, editor) = editor_window(
+        cx,
+        hex_project::Project::new(48_000).unwrap(),
+        Arc::default(),
+    );
+    receive_worker(&editor, cx, true);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let position = visual.debug_bounds("arrangement-content").unwrap().center();
+    let send = |visual: &mut VisualTestContext, event| {
+        visual.update(|w, cx| w.dispatch_input(PlatformInput::FileDrop(event), cx))
+    };
+    let dense = || Drop::Entered {
+        position,
+        paths: vec![tiny.clone(); hex_project::MAX_TRACKS + 1].into(),
+    };
+    send(&mut visual, dense());
+    visual.run_until_parked();
+    let narrow = visual.debug_bounds("finder-clip-0").unwrap();
+    assert!(visual.debug_bounds("finder-clip-1").is_none());
+    visual.simulate_modifiers_change(Modifiers {
+        alt: true,
+        ..Default::default()
+    });
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("finder-track-limit").is_some());
+    send(&mut visual, Drop::Submit { position });
+    editor.read_with(cx, |view, _| {
+        assert!(view.persistence.audio_batch.is_none());
+        assert!(view.error.as_ref().unwrap().contains("track limit"));
+    });
+    visual.simulate_modifiers_change(Modifiers::default());
+    send(&mut visual, dense());
+    send(&mut visual, Drop::Exited);
+    send(
+        &mut visual,
+        Drop::Entered {
+            position,
+            paths: vec![replacement].into(),
+        },
+    );
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("finder-clip-0").unwrap().size.width > narrow.size.width);
+    assert!(visual.debug_bounds("finder-clip-1").is_none());
+    send(&mut visual, Drop::Exited);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("finder-clip-0").is_none());
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.state.as_ref().unwrap().revision, 0)
+    });
+}
+
+#[gpui::test]
+fn finder_revalidates_after_hover_and_recovers_from_missing_member(cx: &mut TestAppContext) {
+    use gpui::{FileDropEvent as Drop, PlatformInput};
+    let files = BatchFiles::new();
+    let good = files.wav("keep.wav", 48_000, 48_000);
+    let missing = files.wav("removed.wav", 48_000, 48_000);
+    let (handle, editor) = editor_window(
+        cx,
+        hex_project::Project::new(48_000).unwrap(),
+        Arc::default(),
+    );
+    receive_worker(&editor, cx, true);
+    for retry in [false, true] {
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let position = visual.debug_bounds("arrangement-content").unwrap().center();
+        let paths = if retry {
+            vec![good.clone()]
+        } else {
+            vec![good.clone(), missing.clone()]
+        };
+        visual.update(|w, cx| {
+            w.dispatch_input(
+                PlatformInput::FileDrop(Drop::Entered {
+                    position,
+                    paths: paths.into(),
+                }),
+                cx,
+            )
+        });
+        visual.run_until_parked();
+        if !retry {
+            assert!(visual.debug_bounds("finder-clip-1").is_some());
+            std::fs::remove_file(&missing).unwrap();
+        }
+        visual.update(|w, cx| {
+            w.dispatch_input(PlatformInput::FileDrop(Drop::Submit { position }), cx)
+        });
+        receive_worker(&editor, cx, false);
+        editor.read_with(cx, |view, _| {
+            let state = view.state.as_ref().unwrap();
+            assert_eq!(state.revision, u64::from(retry));
+            assert_eq!(state.project.tracks().len(), usize::from(retry));
+            assert_eq!(state.project.assets().count(), usize::from(retry));
+            assert_eq!(view.error.is_none(), retry);
+        });
+    }
 }

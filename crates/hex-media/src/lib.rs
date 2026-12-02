@@ -18,6 +18,7 @@ use std::{
 
 mod adpcm;
 mod aiff;
+mod duration;
 mod file_identity;
 mod flac;
 mod media;
@@ -67,6 +68,7 @@ fn cancelled(cancel: &AtomicBool) -> Result<(), ImportError> {
     }
 }
 
+pub use duration::source_duration;
 pub use flac::{FLAC_DEFAULT_BLOCK_SIZE, FlacStreamWriter};
 pub use resample::{
     ResampleLimits, ResamplePlan, resample, resample_cancellable, resample_with_version,

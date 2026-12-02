@@ -36,36 +36,63 @@ impl EditorView {
                 return;
             }
             let paths: Arc<[PathBuf]> = paths.into();
-            let probe_paths = paths.clone();
+            let count = paths.len();
+            let selection = Arc::downgrade(&paths);
             let probe = cx.spawn(async move |view, cx| {
-                // Publish incrementally. Dropping the task on exit stops scheduling probes.
-                for chunk in probe_paths.chunks(16) {
-                    let chunk = chunk.to_vec();
+                let mut first = 0;
+                while first < count {
+                    let paths = selection.clone();
+                    // Publish the first file promptly. Bound subsequent updates by
+                    // both member count and elapsed time between filesystem reads.
+                    let end = count.min(first + if first == 0 { 1 } else { 32 });
                     let lengths = cx
                         .background_executor()
                         .spawn(async move {
-                            chunk
-                                .iter()
-                                .map(|path| {
-                                    hex_session::import_batch_decode::preview_frames(path, rate)
-                                })
-                                .collect::<Vec<_>>()
+                            let began = std::time::Instant::now();
+                            let mut lengths = Vec::with_capacity(end - first);
+                            for index in first..end {
+                                // Exit or replacement releases the selection. At most
+                                // the current file read needs to finish on this worker.
+                                let Some(paths) = paths.upgrade() else { break };
+                                lengths.push(hex_session::import_batch_decode::preview_frames(
+                                    &paths[index],
+                                    rate,
+                                ));
+                                if began.elapsed() >= std::time::Duration::from_millis(8) {
+                                    break;
+                                }
+                            }
+                            lengths
                         })
                         .await;
-                    let _ = view.update(cx, |view, cx| {
-                        if let Some(hover) = &mut view.interaction.external_audio_hover
-                            && Arc::ptr_eq(&hover.paths, &probe_paths)
-                        {
+                    if lengths.is_empty() {
+                        break;
+                    }
+                    first += lengths.len();
+                    if !view
+                        .update(cx, |view, cx| {
+                            let Some(hover) = &mut view.interaction.external_audio_hover else {
+                                return false;
+                            };
+                            if !selection.ptr_eq(&Arc::downgrade(&hover.paths)) {
+                                return false;
+                            }
                             hover.lengths.extend(lengths);
-                            cx.notify();
-                        }
-                    });
+                            if hover.target.is_some() {
+                                cx.notify();
+                            }
+                            true
+                        })
+                        .unwrap_or(false)
+                    {
+                        break;
+                    }
                 }
             });
             self.interaction.external_audio_hover = Some(AudioHover {
                 paths,
                 rate,
-                lengths: Vec::new(),
+                lengths: Vec::with_capacity(count),
                 target: None,
                 _probe: probe,
             });
@@ -86,7 +113,9 @@ impl EditorView {
         } else {
             self.external_audio_target(window)
         };
-        if let Some(hover) = &mut self.interaction.external_audio_hover {
+        if let Some(hover) = &mut self.interaction.external_audio_hover
+            && hover.target != target
+        {
             hover.target = target;
             cx.notify();
         }
@@ -99,9 +128,20 @@ impl EditorView {
         let body = self.timeline_caches.arrangement_bounds?;
         let viewport = self.visible_viewport(state.timeline_frames);
         let lane = target.lane;
-        let rows = if target.stacked { hover.paths.len() } else { 1 };
-        if target.new_lane() && state.project.tracks().len() + rows > hex_project::MAX_TRACKS {
-            return None;
+        let rows = target.rows(hover.paths.len());
+        if !target.fits(state.project.tracks().len(), hover.paths.len()) {
+            return Some(
+                div()
+                    .debug_selector(|| "finder-track-limit".into())
+                    .absolute()
+                    .top(px((lane.top - body.top).max(0.)))
+                    .w_full()
+                    .bg(rgb(theme::color(PaletteRole::Raised)))
+                    .text_color(rgb(theme::color(PaletteRole::Text)))
+                    .child(theme::text(
+                        "track limit reached · drop on an existing track without option",
+                    )),
+            );
         }
         let bottom = self
             .timeline_caches
@@ -130,6 +170,7 @@ impl EditorView {
         let scale = f64::from(lane.width) / viewport.length.max(1) as f64;
         let start = (i128::from(target.start) - i128::from(viewport.start)) as f64 * scale;
         let mut x = start;
+        let mut visible_end = 0.;
         for (i, path) in hover.paths.iter().enumerate() {
             let y = if target.stacked {
                 i as f32 * height
@@ -169,11 +210,19 @@ impl EditorView {
             }
             let length = hover.lengths.get(i).copied().flatten();
             let width = length.map_or(96., |frames| frames as f64 * scale);
-            let left = x.max(0.).floor();
-            let right = (x + width).min(f64::from(lane.width)).ceil();
-            if right > left {
+            // Round adjacent boundaries consistently. For dense sequences, avoid
+            // building thousands of overlapping labels in the same pixel.
+            let left = x.max(0.).round();
+            let end = x + width;
+            let right = end.round().max(left + 1.).min(f64::from(lane.width));
+            if end > 0. && right > left && (target.stacked || right > visible_end) {
+                visible_end = right;
                 let name = path.file_stem().unwrap_or_default().to_string_lossy();
-                let pending = if length.is_none() { "… " } else { "" };
+                let pending = match hover.lengths.get(i) {
+                    None => "… ",
+                    Some(None) => "? ",
+                    Some(Some(_)) => "",
+                };
                 layer = layer.child(
                     div()
                         .debug_selector(move || format!("finder-clip-{i}"))
