@@ -602,6 +602,9 @@ fn alias_refusal_and_malformed_snapshots_preserve_ids_and_history() {
     let mut missing = snapshot.clone();
     missing.aliases.sources.clear();
     assert!(Project::from_snapshot(missing).is_err());
+    let mut missing_member = snapshot.clone();
+    missing_member.aliases.members[0].clip = missing_member.next_id;
+    assert!(Project::from_snapshot(missing_member).is_err());
     let mut duplicate_member = snapshot.clone();
     duplicate_member
         .aliases

@@ -370,11 +370,9 @@ impl ClipAliases {
                 return Err(Invalid("invalid or duplicate alias member reference"));
             }
         }
-        if result
-            .sources
-            .keys()
-            .any(|id| !result.members.values().any(|member| member == id))
-        {
+        // Member admission already proved that every reference resolves.
+        let used: BTreeSet<_> = result.members.values().copied().collect();
+        if used.len() != result.sources.len() {
             return Err(Invalid("orphan alias source"));
         }
         Ok((result, note_count))
@@ -389,31 +387,103 @@ impl ClipAliases {
         }
     }
     pub(crate) fn validate_and_bind(&self, project: &mut Project) -> Result<(), Invalid> {
-        for (clip, source) in &self.members {
-            match self.sources.get(source).ok_or(Invalid("alias source missing"))? {
-                Content::Midi(content) => {
-                    let current = project.midi_source(*clip).ok_or(Invalid("alias midi member missing"))?;
-                    if current.content.as_ref() != content.as_ref() { return Err(Invalid("alias midi member contradicts source")); }
-                    if !Arc::ptr_eq(&current.content, content) { project.midi_source_mut(*clip)?.content = Arc::clone(content); }
+        if self.members.is_empty() {
+            return Ok(());
+        }
+        let mut found = 0;
+        let mut lookup = |id: ClipId| -> Result<Option<&Content>, Invalid> {
+            let Some(source) = self.members.get(&id) else {
+                return Ok(None);
+            };
+            found += 1;
+            self.sources
+                .get(source)
+                .map(Some)
+                .ok_or(Invalid("alias source missing"))
+        };
+        // Placement IDs are globally unique. Only detach a shared track
+        // when an equal, independently owned payload needs rebinding.
+        for track in &mut project.tracks {
+            for index in 0..track.midi_clips().len() {
+                let clip = &track.midi_clips()[index];
+                if let Some(source) = lookup(clip.id)?
+                    && let Some(content) = source.midi_binding(&clip.source)?
+                {
+                    Arc::make_mut(&mut track.content.midi_clips[index].source).content = content;
                 }
-                Content::Audio { asset, content } => {
-                    let target = project.clip(*clip).ok_or(Invalid("alias audio member missing"))?;
-                    if target.asset != *asset { return Err(Invalid("alias audio media differs from source")); }
-                    let edit = target.audio_edit().ok_or(Invalid("alias audio member has no processing root"))?;
-                    if edit.domain.content.as_ref() != content.as_ref() { return Err(Invalid("alias audio member contradicts source")); }
-                    if !Arc::ptr_eq(&edit.domain.content, content) {
-                        let edit = project.clip_mut(*clip)?.audio_edit_mut().ok_or(Invalid("alias audio member has no processing root"))?;
-                        Arc::make_mut(&mut edit.domain).content = Arc::clone(content);
-                    }
-                }
-                Content::ConsoleAudio(asset) => {
-                    if project.session.cells.iter().all(|cell| !matches!(&cell.content, crate::SessionCellContent::Audio(audio) if audio.id == *clip && audio.asset == *asset)) {
-                        return Err(Invalid("alias console audio member differs from source"));
-                    }
+            }
+            for index in 0..track.clips().len() {
+                let clip = &track.clips()[index];
+                if let Some(source) = lookup(clip.id)?
+                    && let Some(content) = source.audio_binding(clip)?
+                {
+                    let edit = track.content.audio_clips[index]
+                        .audio_edit_mut()
+                        .ok_or(Invalid("alias audio member has no processing root"))?;
+                    Arc::make_mut(&mut edit.domain).content = content;
                 }
             }
         }
+        for cell in &mut project.session.cells {
+            match &mut cell.content {
+                crate::SessionCellContent::Midi(clip) => {
+                    if let Some(source) = lookup(clip.id)?
+                        && let Some(content) = source.midi_binding(&clip.source)?
+                    {
+                        Arc::make_mut(&mut clip.source).content = content;
+                    }
+                }
+                crate::SessionCellContent::Audio(clip) => {
+                    if let Some(source) = lookup(clip.id)?
+                        && *source != Content::ConsoleAudio(clip.asset)
+                    {
+                        return Err(Invalid("alias console audio member differs from source"));
+                    }
+                }
+                crate::SessionCellContent::Stop => {}
+            }
+        }
+        if found != self.members.len() {
+            return Err(Invalid("alias member missing"));
+        }
         Ok(())
+    }
+}
+
+impl Content {
+    fn midi_binding(
+        &self,
+        source: &crate::MidiSource,
+    ) -> Result<Option<Arc<MidiContent>>, Invalid> {
+        let Self::Midi(content) = self else {
+            return Err(Invalid("alias source kind differs from midi member"));
+        };
+        if Arc::ptr_eq(&source.content, content) {
+            return Ok(None);
+        }
+        if source.content != *content {
+            return Err(Invalid("alias midi member contradicts source"));
+        }
+        Ok(Some(Arc::clone(content)))
+    }
+
+    fn audio_binding(&self, clip: &crate::Clip) -> Result<Option<Arc<AudioClipContent>>, Invalid> {
+        let Self::Audio { asset, content } = self else {
+            return Err(Invalid("alias source kind differs from audio member"));
+        };
+        if clip.asset != *asset {
+            return Err(Invalid("alias audio media differs from source"));
+        }
+        let edit = clip
+            .audio_edit()
+            .ok_or(Invalid("alias audio member has no processing root"))?;
+        if Arc::ptr_eq(&edit.domain.content, content) {
+            return Ok(None);
+        }
+        if edit.domain.content != *content {
+            return Err(Invalid("alias audio member contradicts source"));
+        }
+        Ok(Some(Arc::clone(content)))
     }
 }
 
