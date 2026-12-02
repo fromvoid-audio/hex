@@ -25,6 +25,7 @@ impl Drop for ReadLease {
 }
 
 pub struct PreparedAudioRead {
+    origin: Arc<hex_project::Project>,
     _lease: ReadLease,
     destination: AudioBatchDestination,
     options: crate::import_batch::AudioImportOptions,
@@ -101,6 +102,7 @@ impl BackgroundAudioRead {
         let inputs = self.read_inputs();
         let job = self.job;
         let prepared = PreparedAudioRead {
+            origin: Arc::clone(&job.project),
             _lease: self.lease,
             destination: job.destination,
             options: job.options,
@@ -267,7 +269,44 @@ impl PreparedAudioRead {
         {
             return Err(AudioBatchError::ContextChanged);
         }
-        job.inputs = Some(self.inputs?);
+        let inputs = self.inputs?;
+        if let AudioBatchDestination::Track { track, start } = self.destination {
+            let extend = |end: u64, count: u64| {
+                end.checked_add(count)
+                    .ok_or(SessionError::Invalid("audio import timeline end overflow"))
+            };
+            let end = match &inputs {
+                Inputs::Resident(members) => members
+                    .iter()
+                    .try_fold(start, |end, m| extend(end, m.audio.frames().len() as u64))?,
+                Inputs::Verified(sources) => sources
+                    .iter()
+                    .try_fold(start, |end, s| extend(end, s.playback_frames()))?,
+            };
+            let overlaps = |clip: &&hex_project::Clip| {
+                clip.start() < end && start < clip.start().saturating_add(clip.duration())
+            };
+            let original = self
+                .origin
+                .track(track)
+                .ok_or(AudioBatchError::ContextChanged)?;
+            let current = session
+                .project()
+                .track(track)
+                .ok_or(AudioBatchError::ContextChanged)?;
+            if !original
+                .clips()
+                .iter()
+                .filter(overlaps)
+                .eq(current.clips().iter().filter(overlaps))
+            {
+                return Err(SessionError::Invalid(
+                    "audio import destination was edited while reading files",
+                )
+                .into());
+            }
+        }
+        job.inputs = Some(inputs);
         Ok(())
     }
 }

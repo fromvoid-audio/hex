@@ -754,3 +754,47 @@ fn editor_commands_complete_before_a_background_file_is_read_and_survive_install
     service.submit(Request::Undo).unwrap();
     assert!(event(&service).state.project.tracks().is_empty());
 }
+
+#[test]
+fn an_edit_inside_the_pending_finder_destination_is_never_overwritten() {
+    use crate::import_batch_decode::AudioBatchWork;
+    let files = Files::new();
+    let (service, _) = service();
+    service
+        .submit(Request::Edit(Command::AddTrack {
+            name: "destination".into(),
+        }))
+        .unwrap();
+    let target = event(&service);
+    let track = target.state.project.tracks()[0].id();
+    let during = files.wav("during.wav", 48000, &[400; 32]);
+    let (mut plan, _) = Request::audio_batch(
+        vec![files.wav("pending.wav", 48000, &[200; 32])],
+        AudioBatchDestination::Track { track, start: 16 },
+        context(&target.state),
+    )
+    .unwrap();
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    let Request::ImportAudioBatch { work, options, .. } = &mut plan else {
+        panic!("import")
+    };
+    options.history_group = Some(target.state.revision);
+    *work = AudioBatchWork::Plan(send);
+    service.submit(plan).unwrap();
+    assert!(event(&service).error.is_none());
+    let read = receive.try_recv().unwrap();
+    service
+        .submit(Request::ImportToTrack {
+            path: during,
+            track,
+            start: 16,
+        })
+        .unwrap();
+    let edited = event(&service);
+    assert!(edited.error.is_none());
+    service.submit(read.read()).unwrap();
+    let refused = event(&service);
+    assert!(refused.error.is_some());
+    assert_eq!(edited.state.revision, refused.state.revision);
+    assert_eq!(edited.state.project, refused.state.project);
+}

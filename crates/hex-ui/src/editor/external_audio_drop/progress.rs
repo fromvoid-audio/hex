@@ -184,9 +184,16 @@ impl EditorView {
         control: Arc<AudioBatchControl>,
         mut display: ImportDisplay,
     ) {
-        let Request::ImportAudioBatch { work, .. } = &mut request else {
+        let Request::ImportAudioBatch {
+            work,
+            options,
+            context,
+            ..
+        } = &mut request
+        else {
             return;
         };
+        options.history_group.get_or_insert(context.revision);
         let (send, receive) = std::sync::mpsc::sync_channel(1);
         *work = hex_session::import_batch_decode::AudioBatchWork::Plan(send);
         if self.enqueue_captured_audio_import(request) {
