@@ -180,10 +180,30 @@ pub(crate) fn publish_encoded_with_gain<R: BlockRenderer>(
             )?;
             (clipped, u64::from(wav_data_bytes))
         };
+        let expected_len = if encoding.is_flac() {
+            actual_data_bytes
+        } else {
+            actual_data_bytes + encoding.header_bytes()
+        };
+        let inspect_render = || {
+            publish_handle.metadata().map_err(|source| ExportError::Io {
+                operation: "inspect the completed render",
+                source,
+            })
+        };
+        let rendered = inspect_render()?;
+        if rendered.len() != expected_len {
+            return Err(ExportError::Invalid("rendered file length changed"));
+        }
         renderer.before_publication()?;
-        Ok((clipped, actual_data_bytes))
+        // Create-new can publish by descriptor after a staging rename.
+        if matches!(publication, Publication::CreateNew) && inspect_render()?.len() != expected_len
+        {
+            return Err(ExportError::Invalid("rendered file length changed"));
+        }
+        Ok((clipped, actual_data_bytes, rendered))
     })();
-    let (clipped_samples, data_bytes) = match write_result {
+    let (clipped_samples, data_bytes, rendered) = match write_result {
         Ok(result) => result,
         Err(error) => return Err(retained_stage(temporary_path, error)),
     };
@@ -210,7 +230,9 @@ pub(crate) fn publish_encoded_with_gain<R: BlockRenderer>(
             }
         }
         Publication::Replace(consent) => {
-            if let Err(error) = publication::replace_staged(&temporary_path, path, consent, || {}) {
+            if let Err(error) =
+                publication::replace_staged(&temporary_path, &rendered, path, consent, || {})
+            {
                 if matches!(error, ExportError::PublicationConflict { .. }) {
                     return Err(error);
                 }
