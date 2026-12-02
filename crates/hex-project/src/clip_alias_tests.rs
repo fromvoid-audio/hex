@@ -1266,6 +1266,21 @@ fn repeated_console_audio_links_keep_one_source_after_restore() {
         let source = editor.project().clip_alias(first).unwrap();
         assert_eq!(editor.project().clip_alias(copy), Some(source));
     }
+    editor
+        .execute(Command::RenameClip {
+            clip: first,
+            name: "linked".into(),
+        })
+        .unwrap();
+    editor
+        .execute(Command::ApplyClipSettingsToAliases(first))
+        .unwrap();
+    for cell in &editor.project().session.cells {
+        let crate::SessionCellContent::Audio(clip) = &cell.content else {
+            panic!("audio")
+        };
+        assert_eq!(clip.name, "linked");
+    }
     assert_eq!(editor.project().aliases.sources.len(), 1);
     assert_eq!(
         Project::from_snapshot(editor.project().snapshot()).unwrap(),
