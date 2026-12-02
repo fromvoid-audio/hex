@@ -1,0 +1,472 @@
+use super::*;
+
+impl SessionPlayback {
+    /// Preview a fitting resident removal and start its stage-local fade.
+    /// Call again at render boundaries and install only at `Ready`. This
+    /// never changes the transport or transfers the removed stage's custody.
+    pub fn advance_native_removal_from(
+        &mut self,
+        previous: &mut Self,
+    ) -> Result<NativeRemovalProgress, SessionPlaybackError> {
+        if self.native_removal.is_some() {
+            return self.advance_planned_native_removal_from(previous);
+        }
+        if self.revision.contains_streamed_sources()
+            || previous.revision.contains_streamed_sources()
+            || !self.plan_native_removal_from(previous)?
+        {
+            return Ok(NativeRemovalProgress::NotApplicable);
+        }
+        let preview = self.preview_stream_handoff_with_policy_and_report(
+            previous,
+            1,
+            None,
+            &mut |_| Err(crate::Invalid("native removal requires resident audio")),
+            true,
+            false,
+        );
+        match preview {
+            Ok((_, report)) if !report.running_audio_restart => {}
+            result => {
+                self.native_removal = None;
+                return Err(result
+                    .err()
+                    .unwrap_or(SessionPlaybackError::DeviceInsertNeedsConfirmation));
+            }
+        }
+        self.advance_planned_native_removal_from(previous)
+    }
+
+    /// Classify a candidate before preview, without touching the running stage.
+    /// For a streamed graph the caller must prove page readiness at this plan
+    /// before advancing it. The exact successor still goes through full handoff.
+    pub(crate) fn plan_native_removal_from(
+        &mut self,
+        previous: &Self,
+    ) -> Result<bool, SessionPlaybackError> {
+        if let Some(pending) = self.native_removal {
+            return if pending.matches(previous) {
+                Ok(true)
+            } else {
+                Err(SessionPlaybackError::InvalidCommand)
+            };
+        }
+        if !self.require_continuous_insert || !previous.playing || self.live_restart {
+            return Ok(false);
+        }
+        let before_main = previous.revision.arrangement().main_latency_frames();
+        let after_main = self.revision.arrangement().main_latency_frames();
+        let old_floor = previous.main_output_latency_frames();
+        let same_latency = after_main == before_main;
+        let fits_existing_pass_floor = after_main <= old_floor && after_main >= before_main;
+        let transition = if matches!(self.hosted_move, Some(HostedMoveRequest::Instrument(_))) {
+            let movement = self
+                .direct_hosted_track_cut_from(previous)
+                .ok_or(super::super::foreign_arrangement::INCOMPATIBLE_HANDOFF)?;
+            Some(RemovalTransition::Move(StagedTrackMove::Hosted(movement)))
+        } else if matches!(self.hosted_move, Some(HostedMoveRequest::Effect(_))) {
+            let movement = self
+                .direct_hosted_effect_cut_from(previous)
+                .ok_or(SessionPlaybackError::DeviceInsertNeedsConfirmation)?;
+            Some(RemovalTransition::Move(StagedTrackMove::HostedEffect(
+                movement,
+            )))
+        } else if matches!(self.hosted_move, Some(HostedMoveRequest::Reorder(_))) {
+            let (index, _) = self
+                .direct_hosted_effect_reorder_from(previous)
+                .ok_or(SessionPlaybackError::DeviceInsertNeedsConfirmation)?;
+            Some(RemovalTransition::Reorder(index))
+        } else if same_latency || fits_existing_pass_floor {
+            self.native_removal_transition_from(previous)
+                .map(RemovalTransition::Device)
+                .or_else(|| {
+                    self.direct_audio_track_removal_from(previous)
+                        .map(RemovalTransition::Track)
+                })
+                .or_else(|| {
+                    self.direct_audio_track_reorder_from(previous)
+                        .map(RemovalTransition::Reorder)
+                })
+                .or_else(|| {
+                    self.group_reroute_from(previous).map(|leaf| {
+                        let (outgoing, incoming) = self
+                            .verified_flat_group_faders(previous, leaf)
+                            .map_or((leaf, None), |(outgoing, incoming)| {
+                                (outgoing, Some(incoming))
+                            });
+                        RemovalTransition::Route {
+                            leaf,
+                            outgoing,
+                            incoming,
+                        }
+                    })
+                })
+                .or_else(|| {
+                    self.direct_audio_track_move_from(previous)
+                        .map(|movement| RemovalTransition::Move(StagedTrackMove::Effect(movement)))
+                })
+                .or_else(|| {
+                    self.direct_instrument_move_from(previous).map(|movement| {
+                        RemovalTransition::Move(StagedTrackMove::Instrument(movement))
+                    })
+                })
+                .or_else(|| {
+                    self.direct_instrument_removal_from(previous)
+                        .map(RemovalTransition::Instrument)
+                })
+                .or_else(|| {
+                    self.flat_return_removal_from(previous)
+                        .map(|id| RemovalTransition::Return {
+                            id,
+                            pass_latency: None,
+                        })
+                })
+                .or_else(|| {
+                    self.same_pass_hosted_return_power_on_from(previous, true)
+                        .map(|(id, device)| RemovalTransition::ReturnPowerOn { id, device })
+                })
+        } else {
+            self.short_main_pass_removal_from(previous)
+                .or_else(|| self.short_hosted_return_off_from(previous))
+                .map(RemovalTransition::MainPass)
+                .or_else(|| {
+                    self.short_hosted_return_pass_from(previous)
+                        .map(|(id, latency)| RemovalTransition::Return {
+                            id,
+                            pass_latency: Some(latency),
+                        })
+                })
+        };
+        let Some(transition) = transition else {
+            return Ok(false);
+        };
+        self.native_removal = Some(PendingNativeRemoval {
+            transition,
+            runtime: previous.capture_runtime,
+            epoch: previous.capture_epoch,
+            started_at: None,
+        });
+        Ok(true)
+    }
+
+    pub(crate) fn advance_planned_native_removal_from(
+        &mut self,
+        previous: &mut Self,
+    ) -> Result<NativeRemovalProgress, SessionPlaybackError> {
+        let Some(pending) = self.native_removal.as_mut() else {
+            return Ok(NativeRemovalProgress::NotApplicable);
+        };
+        if !pending.matches(previous) {
+            return Err(SessionPlaybackError::InvalidCommand);
+        }
+        if pending.started_at.is_none() {
+            let started_at = NonZeroU64::MIN
+                .checked_add(previous.performance_frame)
+                .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
+            let started = match pending.transition {
+                RemovalTransition::Move(movement) => {
+                    let indices = movement.indices();
+                    let valid = indices
+                        .into_iter()
+                        .all(|index| previous.track_faders.get(index).is_some());
+                    if valid {
+                        let rate = previous.revision.arrangement().sample_rate();
+                        for index in indices {
+                            if let Some(fader) = previous.track_faders.get_mut(index) {
+                                fader.begin_removal(rate);
+                            }
+                        }
+                    }
+                    valid
+                }
+                RemovalTransition::Device(transition) | RemovalTransition::MainPass(transition) => {
+                    previous
+                        .native_removal_chain_mut(transition.identity().owner())
+                        .is_some_and(|chain| chain.begin_native_removal(transition))
+                }
+                RemovalTransition::Return { id, .. }
+                | RemovalTransition::ReturnPowerOn { id, .. } => {
+                    let rate = previous.revision.arrangement().sample_rate();
+                    let fade = previous.return_fade.get_or_insert_with(|| ReturnFade {
+                        id,
+                        fader: super::super::track_fader::TrackFader::new([1.0; 2]),
+                    });
+                    if fade.id == id {
+                        fade.fader.begin_removal(rate);
+                        true
+                    } else {
+                        false
+                    }
+                }
+                RemovalTransition::Track(index)
+                | RemovalTransition::Reorder(index)
+                | RemovalTransition::Route {
+                    outgoing: index, ..
+                }
+                | RemovalTransition::Instrument(index) => {
+                    let rate = previous.revision.arrangement().sample_rate();
+                    previous.track_faders.get_mut(index).is_some_and(|fader| {
+                        fader.begin_removal(rate);
+                        true
+                    })
+                }
+                RemovalTransition::Mute(mask) => {
+                    let rate = previous.revision.arrangement().sample_rate();
+                    let mut started_any = false;
+                    for index in mask.iter_indices() {
+                        let Some(fader) = previous.track_faders.get_mut(index) else {
+                            return Err(SessionPlaybackError::DeviceRuntime);
+                        };
+                        fader.begin_mute(rate);
+                        started_any = true;
+                    }
+                    started_any
+                }
+            };
+            if !started {
+                self.native_removal = None;
+                return Err(SessionPlaybackError::DeviceRuntime);
+            }
+            pending.started_at = Some(started_at);
+        }
+        Ok(if pending.ready_on(previous) {
+            NativeRemovalProgress::Ready
+        } else {
+            NativeRemovalProgress::Fading
+        })
+    }
+
+    pub(crate) fn native_removal_started(&self) -> bool {
+        self.native_removal
+            .is_some_and(|pending| pending.started_at.is_some())
+    }
+
+    pub(crate) fn native_removal_pending(&self) -> bool {
+        self.native_removal.is_some()
+    }
+
+    pub(crate) fn pending_hosted_track_effect_deadline(&self) -> Option<u64> {
+        let pending = self.native_removal?;
+        pending.hosted_effect_move()?;
+        let started = pending.started_at?.get() - 1;
+        let fade = u64::from(super::super::track_fader::TrackFader::fade_frames(
+            self.revision.arrangement().sample_rate(),
+        ));
+        // Bound the fade and the old dry alignment drain, including callback
+        // subdivision. Expiry restores both predecessor faders.
+        Some(started.saturating_add(fade + 512 + 2 * 1024))
+    }
+
+    pub(crate) fn pending_foreign_main_pass(
+        &self,
+    ) -> Option<(hex_lattice_contract::ForeignProcessorBinding, u32)> {
+        self.native_removal
+            .filter(|pending| pending.started_at.is_some())?
+            .main_pass_transition()?
+            .foreign_main_pass()
+    }
+
+    pub(crate) fn stage_foreign_main_pass_delay(
+        &mut self,
+        binding: hex_lattice_contract::ForeignProcessorBinding,
+        delay: hex_lattice::MainPassDelay,
+    ) -> bool {
+        if self.pending_foreign_main_pass() != Some((binding, delay.latency_frames())) {
+            return false;
+        }
+        self.main_pass_delay = Some(delay);
+        true
+    }
+
+    pub(crate) fn pending_foreign_return_pass(
+        &self,
+    ) -> Option<(
+        hex_lattice::ProcessorInstanceIdentity,
+        hex_lattice_contract::ForeignProcessorBinding,
+    )> {
+        let transition = self
+            .native_removal
+            .filter(|pending| pending.started_at.is_some())?
+            .main_pass_transition()?;
+        Some((transition.identity(), transition.foreign_return_pass()?))
+    }
+
+    pub(crate) fn stage_foreign_return_pass_delay(
+        &mut self,
+        previous: &Self,
+        identity: hex_lattice::ProcessorInstanceIdentity,
+        binding: hex_lattice_contract::ForeignProcessorBinding,
+    ) -> bool {
+        if self.pending_foreign_return_pass() != Some((identity, binding))
+            || !self
+                .native_removal
+                .is_some_and(|pending| pending.matches(previous) && pending.ready_on(previous))
+        {
+            return false;
+        }
+        let Some(needed_floor) = previous
+            .main_output_latency_frames()
+            .checked_sub(self.revision.arrangement().main_latency_frames())
+            .filter(|&frames| frames > 0)
+        else {
+            return false;
+        };
+        let Some(delay) = previous.committed_return_off_main_pass(identity.owner(), needed_floor)
+        else {
+            return false;
+        };
+        self.main_pass_delay = Some(delay);
+        true
+    }
+
+    /// Return a pending removal and restore the original stage from its
+    /// current wet/dry mix, including after a transport command invalidates it.
+    pub fn cancel_native_removal_from(&mut self, previous: &mut Self) {
+        let Some(pending) = self.native_removal.take() else {
+            return;
+        };
+        if pending.main_pass_transition().is_some() {
+            // A refused candidate must discard its uninstalled PCM snapshot.
+            self.main_pass_delay = None;
+        }
+        if pending.started_at.is_some() && pending.runtime == previous.capture_runtime {
+            match pending.transition {
+                RemovalTransition::Move(movement) => {
+                    let arrangement = previous.revision.arrangement();
+                    for index in movement.indices() {
+                        if let Some(track) = arrangement.tracks().get(index)
+                            && let Some(fader) = previous.track_faders.get_mut(index)
+                        {
+                            fader.cancel_removal(
+                                track.mix().channel_gain(),
+                                arrangement.sample_rate(),
+                            );
+                        }
+                    }
+                }
+                RemovalTransition::Device(transition) | RemovalTransition::MainPass(transition) => {
+                    if let Some(chain) =
+                        previous.native_removal_chain_mut(transition.identity().owner())
+                    {
+                        chain.cancel_native_removal(transition);
+                    }
+                }
+                RemovalTransition::Return { id, .. }
+                | RemovalTransition::ReturnPowerOn { id, .. } => {
+                    if let Some(fade) = previous.return_fade.as_mut().filter(|fade| fade.id == id) {
+                        fade.fader.cancel_removal(
+                            [1.0; 2],
+                            previous.revision.arrangement().sample_rate(),
+                        );
+                    }
+                }
+                RemovalTransition::Track(index)
+                | RemovalTransition::Reorder(index)
+                | RemovalTransition::Route {
+                    outgoing: index, ..
+                }
+                | RemovalTransition::Instrument(index) => {
+                    let arrangement = previous.revision.arrangement();
+                    if let Some(track) = arrangement.tracks().get(index)
+                        && let Some(fader) = previous.track_faders.get_mut(index)
+                    {
+                        fader.cancel_removal(track.mix().channel_gain(), arrangement.sample_rate());
+                    }
+                }
+                RemovalTransition::Mute(mask) => {
+                    let rate = previous.revision.arrangement().sample_rate();
+                    for index in mask.iter_indices() {
+                        if let Some(fader) = previous.track_faders.get_mut(index) {
+                            fader.cancel_mute(rate);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Stage a short pre-commit fade-out on predecessor tracks transitioning
+    /// from unmuted to muted during live playback (including solo changes).
+    /// Excludes shared-source contributors so receiver routes stay unaffected.
+    pub(crate) fn plan_mute_fade_from(
+        &mut self,
+        previous: &Self,
+    ) -> Result<bool, SessionPlaybackError> {
+        if let Some(pending) = self.native_removal {
+            if !pending.is_mute_fade() {
+                return Ok(false);
+            }
+            return if pending.matches(previous) {
+                Ok(true)
+            } else {
+                Err(SessionPlaybackError::InvalidCommand)
+            };
+        }
+        if !previous.playing || self.live_restart || previous.return_fade.is_some() {
+            return Ok(false);
+        }
+        let old = previous.revision.arrangement();
+        let new = self.revision.arrangement();
+        if old.sample_rate() != new.sample_rate()
+            || old.main_latency_frames() != new.main_latency_frames()
+            || old.tracks().len() != new.tracks().len()
+            || old.tracks().len() > 256
+            || previous.routes.len() != old.tracks().len()
+            || self.routes.len() != new.tracks().len()
+            || !old
+                .tracks()
+                .iter()
+                .map(|track| track.canonical_track_id())
+                .eq(new.tracks().iter().map(|track| track.canonical_track_id()))
+            || !old
+                .return_buses()
+                .iter()
+                .map(|bus| bus.id)
+                .eq(new.return_buses().iter().map(|bus| bus.id))
+            || previous.track_faders[..previous.routes.len()]
+                .iter()
+                .any(|fader| fader.is_removing())
+        {
+            return Ok(false);
+        }
+        let mut mask = MuteFadeMask::default();
+        for (index, (old_track, new_track)) in old.tracks().iter().zip(new.tracks()).enumerate() {
+            if !old_track.mix().muted()
+                && new_track.mix().muted()
+                && old_track.source_id.is_none()
+                && new_track.source_id.is_none()
+                && previous.revision.gain_recording_track() != old_track.canonical_track_id()
+            {
+                mask.set(index);
+            }
+        }
+        if mask.is_empty() {
+            return Ok(false);
+        }
+        self.native_removal = Some(PendingNativeRemoval {
+            transition: RemovalTransition::Mute(mask),
+            runtime: previous.capture_runtime,
+            epoch: previous.capture_epoch,
+            started_at: None,
+        });
+        Ok(true)
+    }
+
+    /// Plan and advance a short pre-commit fade-out on predecessor tracks that
+    /// transition from unmuted to muted during live playback.
+    pub fn advance_mute_fade_from(
+        &mut self,
+        previous: &mut Self,
+    ) -> Result<NativeRemovalProgress, SessionPlaybackError> {
+        if let Some(pending) = self.native_removal {
+            if !pending.is_mute_fade() {
+                return Ok(NativeRemovalProgress::NotApplicable);
+            }
+            return self.advance_planned_native_removal_from(previous);
+        }
+        if !self.plan_mute_fade_from(previous)? {
+            return Ok(NativeRemovalProgress::NotApplicable);
+        }
+        self.advance_planned_native_removal_from(previous)
+    }
+}
