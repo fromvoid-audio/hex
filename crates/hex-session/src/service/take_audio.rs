@@ -56,6 +56,17 @@ fn open(take: TakeSource<'_>) -> Result<WavFrameReader, String> {
     Ok(source)
 }
 
+// Reader windows contain only finite samples. Nonnegative IEEE magnitudes
+// have the same ordering as their unsigned bits, allowing a SIMD reduction.
+fn accumulate_peak(samples: &[[f32; 2]], peak: f32) -> f32 {
+    f32::from_bits(
+        samples
+            .as_flattened()
+            .iter()
+            .fold(peak.to_bits(), |max, x| max.max(x.abs().to_bits())),
+    )
+}
+
 pub fn peaks(take: TakeSource<'_>, cancel: &AtomicBool) -> Result<Vec<f32>, String> {
     if cancel.load(Ordering::Relaxed) {
         return Err("take overview canceled".into());
@@ -79,10 +90,7 @@ pub fn peaks(take: TakeSource<'_>, cancel: &AtomicBool) -> Result<Vec<f32>, Stri
             let end = (index as u64 + 1) * take.frames / bins;
             let n = (end - cursor).min(samples.len() as u64) as usize;
             let (part, rest) = samples.split_at(n);
-            peak[index] = part
-                .iter()
-                .flatten()
-                .fold(peak[index], |max, s| max.max(s.abs()));
+            peak[index] = accumulate_peak(part, peak[index]);
             cursor += n as u64;
             if cursor == end {
                 index += 1;
@@ -366,6 +374,26 @@ mod excerpt_failure_hook {
 mod tests {
     use super::*;
     use crate::service::service_tests::{TestDir, wav_mono};
+
+    #[test]
+    fn finite_stereo_peak_matches_scalar_across_partial_bins() {
+        let mut samples = vec![[0.0, -0.0], [-f32::from_bits(1), 0.0]];
+        for i in 1..=4095 {
+            samples.push([-(i as f32) / 8.0, (i as f32) / 7.0]);
+        }
+        samples.push([-f32::MAX, 0.0]);
+        for length in [1, 2, 3, 7, 16, 47, 512, 4096] {
+            let mut scalar = 0.0_f32;
+            let mut peak = 0.0_f32;
+            for part in samples.chunks(length) {
+                for frame in part {
+                    scalar = scalar.max(frame[0].abs()).max(frame[1].abs());
+                }
+                peak = accumulate_peak(part, peak);
+                assert_eq!(peak.to_bits(), scalar.to_bits());
+            }
+        }
+    }
 
     #[test]
     fn recorder_peaks_follow_source_time_across_chunks_and_rate_changes() {
@@ -750,6 +778,7 @@ mod tests {
             frames: 1,
             sample_rate: 48_000,
         };
+        assert!(peaks(nonfinite, &AtomicBool::new(false)).is_err());
         assert!(preview_excerpt(nonfinite, 0..1, 48_000, &AtomicBool::new(false)).is_err());
         assert_eq!(std::fs::read(float_path).unwrap(), float_wav);
         assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 2);
