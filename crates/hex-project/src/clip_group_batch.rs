@@ -18,6 +18,7 @@ struct Row {
     frame_cut_starts: Vec<u64>,
     audio: Vec<Clip>,
     midi: Vec<MidiClip>,
+    materialized_midi: Vec<usize>,
 }
 struct Counts {
     alias_sources: BTreeSet<crate::AliasSourceId>,
@@ -382,6 +383,7 @@ pub(super) fn apply_with_cuts(
                         ClipId(0)
                     };
                     count.clip(clip.notes().len())?;
+                    push(&mut row.materialized_midi, row.midi.len())?;
                     push(&mut row.midi, clip)?;
                 }
             }
@@ -396,15 +398,10 @@ pub(super) fn apply_with_cuts(
                 .filter(|clip| clip.id() == ClipId(0))
                 .count(),
         )?;
-        for clip in &row.midi {
+        for &index in &row.materialized_midi {
+            let clip = &row.midi[index];
             id_charge(&mut identities, usize::from(clip.id() == ClipId(0)))?;
-            id_charge(
-                &mut identities,
-                clip.notes()
-                    .iter()
-                    .filter(|note| note.id() == NoteId(0))
-                    .count(),
-            )?;
+            id_charge(&mut identities, clip.notes().len())?;
         }
     }
     // Reserve each complete final row, not one future push repeatedly.
@@ -441,11 +438,12 @@ pub(super) fn apply_with_cuts(
                 clip.id = ClipId(identity(&mut cursor)?);
             }
         }
-        for clip in &mut row.midi {
+        for &index in &row.materialized_midi {
+            let clip = &mut row.midi[index];
             if clip.id == ClipId(0) {
                 clip.id = ClipId(identity(&mut cursor)?);
             }
-            if clip.notes().iter().any(|note| note.id() == NoteId(0)) {
+            if !clip.notes().is_empty() {
                 let source = Arc::get_mut(&mut clip.source)
                     .ok_or(Invalid("materialized midi source was unexpectedly shared"))?;
                 for note in &mut source.notes {
@@ -506,9 +504,20 @@ pub(super) fn apply_with_cuts(
     }
     for (row, replacement) in project.tracks.iter_mut().zip(rows) {
         if replacement.touched {
+            // A suffix can inherit its placement ID, but its freshly
+            // materialized notes no longer belong to the linked source.
+            for index in replacement.materialized_midi {
+                project
+                    .aliases
+                    .members
+                    .remove(&replacement.midi[index].id());
+            }
             row.content.audio_clips = replacement.audio;
             row.content.midi_clips = replacement.midi;
         }
+    }
+    if project.aliases.members.is_empty() {
+        project.aliases.sources.clear();
     }
     let created = match (first_copy, last_copy) {
         (Some(first), Some(last)) => Created::Clips { first, last },
