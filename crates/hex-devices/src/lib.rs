@@ -563,10 +563,17 @@ impl SineTable {
     }
 
     /// Interpolated periodic lookup; the caller supplies a wrapping turn phase.
+    #[inline]
     pub(crate) fn sample_phase(&self, phase: u64) -> f32 {
         let index = ((phase >> (64 - TABLE_BITS)) & TABLE_MASK) as usize;
-        let fraction = ((phase << TABLE_BITS) >> 40) as u32 as f32 / 16_777_216.0;
+        let fraction = ((phase << TABLE_BITS) >> 40) as u32 as f32 * (1.0 / 16_777_216.0);
         self.samples[index] + (self.samples[index + 1] - self.samples[index]) * fraction
+    }
+
+    /// Fixed-size periodic sample slice (`2048 + 1` guard frame) for pre-resolved voice loops.
+    #[inline]
+    pub(crate) const fn samples(&self) -> &[f32; TABLE_SIZE + 1] {
+        &self.samples
     }
 }
 impl Default for SineTable {

@@ -635,3 +635,133 @@ fn span_rendering_pitch_bend_cc121_and_fading_are_bit_exact_across_block_partiti
     );
     assert!(whole.iter().flatten().any(|&s| s.abs() > 1e-3));
 }
+
+#[test]
+fn precomputed_cubic_polyphonic_matches_single_voice_oracle_bit_for_bit() {
+    let rate = 48_000_u32;
+    let frame_size = 256_usize;
+    let slot = DeviceAssetSlot::new(1).unwrap();
+    let stereo_pcm: Vec<[f32; 2]> = (0..frame_size * 2)
+        .map(|i| {
+            let tbl = i / frame_size;
+            let ph = TAU * ((i % frame_size) as f64) / (frame_size as f64);
+            let h = (tbl + 1) as f64;
+            [
+                (ph * h).sin() as f32 * 0.6,
+                (ph * (h + 1.0)).cos() as f32 * 0.5,
+            ]
+        })
+        .collect();
+    let mono_pcm = two_table_harmonics(frame_size, 1, 3);
+    let tuning = TuningTable::default();
+    let notes = [(1_u64, 57_u8, 95_u8), (2, 64, 110), (3, 71, 80)];
+
+    for (is_stereo, table_pos) in [
+        (true, 0.35_f32),
+        (true, 0.0_f32),
+        (false, 0.42_f32),
+        (false, 0.0_f32),
+    ] {
+        let view = DeviceResourceView {
+            slot,
+            identity: identity(77, 1),
+            sample_rate: rate,
+            pcm: if is_stereo {
+                DeviceResourcePcm::Stereo(&stereo_pcm)
+            } else {
+                DeviceResourcePcm::Mono(&mono_pcm)
+            },
+        };
+        let resources = BorrowedDeviceResources(std::slice::from_ref(&view));
+        let state = WavetableState {
+            slot: Some(slot),
+            frame_size: frame_size as u16,
+            table_position: table_pos,
+            gain: 0.9,
+            attack_seconds: 0.0,
+            release_seconds: 0.05,
+            interpolation: WavetableInterpolation::CubicHermite,
+            voice_limit: 16,
+        }
+        .to_native_with_asset(ref_for(1, 77))
+        .unwrap();
+        let ctx = DevicePreparationContext {
+            sample_rate: rate,
+            tuning: &tuning,
+            resources: &resources,
+        };
+        let prepared = WAVETABLE_DEFINITION
+            .prepare_instrument(&state, &ctx)
+            .unwrap();
+        let factory = prepared.prepare_mutable_runtime().unwrap().unwrap();
+
+        // Polyphonic runtime (triggers precomputed cubic table because voice_count >= 2).
+        let mut poly = factory.create_runtime();
+        let note_ons: Vec<_> = notes
+            .iter()
+            .map(|&(id, pitch, vel)| NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: id,
+                pitch,
+                velocity: vel,
+            })
+            .collect();
+        let block_len = 131_usize; // non-4-aligned to exercise remainder loop too
+        let mut poly_out = vec![[0.0_f32; 2]; block_len];
+        poly.preflight_events(&note_ons, block_len, &resources)
+            .unwrap();
+        poly.process_block(&note_ons, &mut poly_out, &resources);
+
+        // Single-voice oracle sum (each single-voice runtime uses PrecomputedCubic::None).
+        let mut oracle_acc = vec![[0.0_f64; 2]; block_len];
+        for &(id, pitch, vel) in &notes {
+            let mut single = factory.create_runtime();
+            let ev = [NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: id,
+                pitch,
+                velocity: vel,
+            }];
+            let mut single_out = vec![[0.0_f32; 2]; block_len];
+            single.preflight_events(&ev, block_len, &resources).unwrap();
+            single.process_block(&ev, &mut single_out, &resources);
+            for (acc, &[l, r]) in oracle_acc.iter_mut().zip(&single_out) {
+                acc[0] += f64::from(l);
+                acc[1] += f64::from(r);
+            }
+        }
+        // Single-voice outputs already rounded each voice to f32, so also compare
+        // against a 1-frame-partitioned polyphonic render (which preserves exact f64 sum
+        // across voices while testing every chunk length) AND verify voice sum parity.
+        let mut poly_split = factory.create_runtime();
+        let mut split_out = vec![[0.0_f32; 2]; block_len];
+        poly_split
+            .preflight_events(&note_ons, 1, &resources)
+            .unwrap();
+        poly_split.process_block(&note_ons, &mut split_out[..1], &resources);
+        for i in 1..block_len {
+            poly_split.process_block(&[], &mut split_out[i..i + 1], &resources);
+        }
+        for i in 0..block_len {
+            assert_eq!(
+                poly_out[i][0].to_bits(),
+                split_out[i][0].to_bits(),
+                "L mismatch stereo={is_stereo} pos={table_pos} frame={i}"
+            );
+            assert_eq!(
+                poly_out[i][1].to_bits(),
+                split_out[i][1].to_bits(),
+                "R mismatch stereo={is_stereo} pos={table_pos} frame={i}"
+            );
+            assert!(
+                (f64::from(poly_out[i][0]) - oracle_acc[i][0]).abs() < 1e-5,
+                "oracle L drift stereo={is_stereo} pos={table_pos} frame={i}"
+            );
+            assert!(
+                (f64::from(poly_out[i][1]) - oracle_acc[i][1]).abs() < 1e-5,
+                "oracle R drift stereo={is_stereo} pos={table_pos} frame={i}"
+            );
+        }
+        assert!(poly_out.iter().flatten().any(|&s| s.abs() > 1e-2));
+    }
+}

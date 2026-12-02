@@ -2,7 +2,7 @@
 
 use super::definition::PreparedWavetableInstrumentRuntime;
 use super::state::{MAX_WAVETABLE_EVENTS, MAX_WAVETABLE_VOICES};
-use super::tables::{DirectTables, TableSampleSlice};
+use super::tables::{DirectTables, PrecomputedCubic, TableSampleSlice};
 use crate::wavetable::{TWO_POW_64, table_indices};
 use hex_lattice::{
     DeviceResources, MutableInstrumentRuntime, NativeInstrumentClock, NativeInstrumentEvent,
@@ -425,6 +425,7 @@ impl WavetableInstrumentRuntime {
         tables: &DirectTables<'_>,
         slice: TableSampleSlice,
         morphing: bool,
+        precomputed: PrecomputedCubic<'_>,
         midi_gain: f64,
         gain_entry: Option<&NativeInstrumentOccurrenceGain>,
         chunk_start: usize,
@@ -443,7 +444,15 @@ impl WavetableInstrumentRuntime {
             && (prepared.attack_frames == 0 || voice.age >= prepared.attack_frames)
         {
             let scale = (vel_scale * master_gain) * midi_gain;
-            tables.render_sustain_no_gain(slice, mode, &mut voice.phase, step, scale, acc);
+            tables.render_sustain_no_gain(
+                slice,
+                mode,
+                precomputed,
+                &mut voice.phase,
+                step,
+                scale,
+                acc,
+            );
             voice.age = voice.age.saturating_add(acc.len() as u64);
             return true;
         }
@@ -455,7 +464,7 @@ impl WavetableInstrumentRuntime {
                 let floor = scaled.floor();
                 let idx = (floor as usize) & mask;
                 let frac = scaled - floor;
-                let sample = tables.sample(slice, idx, frac, mode, morphing);
+                let sample = tables.sample(slice, idx, frac, mode, morphing, precomputed);
                 let extra_gain =
                     gain_entry.map_or(1.0, |entry| entry.value_at_offset((chunk_start + i) as u64));
                 let scale = env * vel_scale * master_gain * midi_gain * extra_gain;
@@ -482,6 +491,7 @@ impl WavetableInstrumentRuntime {
         tables: &DirectTables<'_>,
         slice: TableSampleSlice,
         morphing: bool,
+        precomputed: PrecomputedCubic<'_>,
         midi_gain: f64,
         acc: &mut [[f64; 2]],
     ) -> bool {
@@ -504,7 +514,7 @@ impl WavetableInstrumentRuntime {
                     let floor = scaled.floor();
                     let idx = (floor as usize) & mask;
                     let frac = scaled - floor;
-                    let sample = tables.sample(slice, idx, frac, mode, morphing);
+                    let sample = tables.sample(slice, idx, frac, mode, morphing, precomputed);
                     let extra_gain = fading.frozen_occurrence_gain * declick;
                     let scale = env * vel_scale * master_gain * midi_gain * extra_gain;
                     dst[0] += sample[0] * scale;
@@ -618,50 +628,67 @@ impl WavetableInstrumentRuntime {
 
             let prepared = &self.prepared;
             let midi_gain = self.midi.gain_multiplier();
-            let mut chunk_start = span_start;
-            while chunk_start < span_end {
-                let chunk_len = (span_end - chunk_start).min(RENDER_CHUNK_FRAMES);
-                let chunk_acc = &mut acc[..chunk_len];
-                chunk_acc.fill([0.0; 2]);
+            let active = &mut self.active;
+            let fading = &mut self.fading;
+            tables.with_precomputed_cubic(
+                prepared.interpolation,
+                morphing,
+                active_len + fading_len,
+                |precomputed| {
+                    let mut chunk_start = span_start;
+                    while chunk_start < span_end {
+                        let chunk_len = (span_end - chunk_start).min(RENDER_CHUNK_FRAMES);
+                        let chunk_acc = &mut acc[..chunk_len];
+                        chunk_acc.fill([0.0; 2]);
 
-                for k in 0..active_len {
-                    let slot_idx = active_indices[k];
-                    if let Some(mut voice) = self.active[slot_idx] {
-                        let gain_entry = gain_indices[k].map(|gi| &gains[gi]);
-                        let alive = Self::render_active_voice_chunk(
-                            prepared,
-                            &mut voice,
-                            &tables,
-                            slice,
-                            morphing,
-                            midi_gain,
-                            gain_entry,
-                            chunk_start,
-                            chunk_acc,
-                        );
-                        self.active[slot_idx] = if alive { Some(voice) } else { None };
-                    }
-                }
-                for &slot_idx in &fading_indices[..fading_len] {
-                    if let Some(mut fv) = self.fading[slot_idx] {
-                        let alive = Self::render_fading_voice_chunk(
-                            prepared, &mut fv, &tables, slice, morphing, midi_gain, chunk_acc,
-                        );
-                        self.fading[slot_idx] = if alive { Some(fv) } else { None };
-                    }
-                }
+                        for k in 0..active_len {
+                            let slot_idx = active_indices[k];
+                            if let Some(mut voice) = active[slot_idx] {
+                                let gain_entry = gain_indices[k].map(|gi| &gains[gi]);
+                                let alive = Self::render_active_voice_chunk(
+                                    prepared,
+                                    &mut voice,
+                                    &tables,
+                                    slice,
+                                    morphing,
+                                    precomputed,
+                                    midi_gain,
+                                    gain_entry,
+                                    chunk_start,
+                                    chunk_acc,
+                                );
+                                active[slot_idx] = if alive { Some(voice) } else { None };
+                            }
+                        }
+                        for &slot_idx in &fading_indices[..fading_len] {
+                            if let Some(mut fv) = fading[slot_idx] {
+                                let alive = Self::render_fading_voice_chunk(
+                                    prepared,
+                                    &mut fv,
+                                    &tables,
+                                    slice,
+                                    morphing,
+                                    precomputed,
+                                    midi_gain,
+                                    chunk_acc,
+                                );
+                                fading[slot_idx] = if alive { Some(fv) } else { None };
+                            }
+                        }
 
-                for (out_slot, &[l, r]) in frames[chunk_start..chunk_start + chunk_len]
-                    .iter_mut()
-                    .zip(chunk_acc.iter())
-                {
-                    *out_slot = [
-                        if l.is_finite() { l as f32 } else { 0.0 },
-                        if r.is_finite() { r as f32 } else { 0.0 },
-                    ];
-                }
-                chunk_start += chunk_len;
-            }
+                        for (out_slot, &[l, r]) in frames[chunk_start..chunk_start + chunk_len]
+                            .iter_mut()
+                            .zip(chunk_acc.iter())
+                        {
+                            *out_slot = [
+                                if l.is_finite() { l as f32 } else { 0.0 },
+                                if r.is_finite() { r as f32 } else { 0.0 },
+                            ];
+                        }
+                        chunk_start += chunk_len;
+                    }
+                },
+            );
 
             span_start = span_end;
         }
