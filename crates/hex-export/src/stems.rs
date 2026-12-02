@@ -18,9 +18,9 @@ struct StemFileSlot {
 
 struct StemFilePool {
     slots: Vec<StemFileSlot>,
-    // Above the handle cap, buffer PCM by stem rather than by open file.
+    // Above the handle cap, buffer encoded bytes by stem rather than by open file.
     // Eviction can then close a file without flushing a tiny partial block.
-    pending_pcm: Vec<Vec<u8>>,
+    pending: Vec<Vec<u8>>,
     open_count: usize,
     max_open: usize,
     peak_open: usize,
@@ -31,7 +31,7 @@ impl StemFilePool {
     fn new(max_open: usize) -> Self {
         Self {
             slots: Vec::new(),
-            pending_pcm: Vec::new(),
+            pending: Vec::new(),
             open_count: 0,
             max_open: max_open.max(1),
             peak_open: 0,
@@ -39,32 +39,32 @@ impl StemFilePool {
         }
     }
 
-    fn for_batch(max_open: usize, stems: usize, format: ExportFormat) -> Self {
+    fn for_batch(max_open: usize, stems: usize) -> Self {
         let mut pool = Self::new(max_open);
-        if !format.is_flac() && stems > pool.max_open {
+        if stems > pool.max_open {
             let capacity = IO_BUFFER_BYTES * pool.max_open / stems;
-            pool.pending_pcm = (0..stems).map(|_| Vec::with_capacity(capacity)).collect();
+            pool.pending = (0..stems).map(|_| Vec::with_capacity(capacity)).collect();
         }
         pool
     }
 
     fn writer_capacity(&self) -> usize {
-        if self.pending_pcm.is_empty() {
+        if self.pending.is_empty() {
             IO_BUFFER_BYTES
         } else {
             0
         }
     }
 
-    fn write_pcm(&mut self, index: usize, bytes: &[u8]) -> io::Result<()> {
-        if self.pending_pcm.is_empty() {
+    fn write_buffered(&mut self, index: usize, bytes: &[u8]) -> io::Result<()> {
+        if self.pending.is_empty() {
             return self.write_all_slot(index, bytes);
         }
-        let pending = &self.pending_pcm[index];
+        let pending = &self.pending[index];
         if bytes.len() > pending.capacity() - pending.len() {
-            self.flush_pcm(index)?;
+            self.flush_pending(index)?;
         }
-        let pending = &mut self.pending_pcm[index];
+        let pending = &mut self.pending[index];
         if bytes.len() > pending.capacity() {
             return self.write_all_slot(index, bytes);
         }
@@ -72,14 +72,14 @@ impl StemFilePool {
         Ok(())
     }
 
-    fn flush_pcm(&mut self, index: usize) -> io::Result<()> {
-        if self.pending_pcm.is_empty() || self.pending_pcm[index].is_empty() {
+    fn flush_pending(&mut self, index: usize) -> io::Result<()> {
+        if self.pending.is_empty() || self.pending[index].is_empty() {
             return Ok(());
         }
-        let mut bytes = std::mem::take(&mut self.pending_pcm[index]);
+        let mut bytes = std::mem::take(&mut self.pending[index]);
         self.write_all_slot(index, &bytes)?;
         bytes.clear();
-        self.pending_pcm[index] = bytes;
+        self.pending[index] = bytes;
         Ok(())
     }
 
@@ -175,7 +175,7 @@ impl StemFilePool {
     }
 
     fn sync_and_close(&mut self, index: usize) -> io::Result<()> {
-        self.flush_pcm(index)?;
+        self.flush_pending(index)?;
         let slot = self.ensure_open(index)?;
         let result = if let Some(mut writer) = slot.writer.take() {
             writer.flush().and_then(|()| writer.get_ref().sync_all())
@@ -220,6 +220,10 @@ impl Write for PooledStemWriter {
             .pool
             .try_borrow_mut()
             .map_err(|_| io::Error::other("stem file pool already borrowed"))?;
+        if !pool.pending.is_empty() {
+            pool.write_buffered(self.index, buf)?;
+            return Ok(buf.len());
+        }
         let slot = pool.ensure_open(self.index)?;
         let Some(writer) = slot.writer.as_mut() else {
             return Err(io::Error::other("stem file slot not open"));
@@ -237,6 +241,7 @@ impl Write for PooledStemWriter {
             .pool
             .try_borrow_mut()
             .map_err(|_| io::Error::other("stem file pool already borrowed"))?;
+        pool.flush_pending(self.index)?;
         if let Some(slot) = pool.slots.get_mut(self.index)
             && let Some(writer) = slot.writer.as_mut()
         {
@@ -253,12 +258,19 @@ impl Seek for PooledStemWriter {
             .try_borrow_mut()
             .map_err(|_| io::Error::other("stem file pool already borrowed"))?;
         if pos == io::SeekFrom::Current(0) {
-            return pool
+            let slot = pool
                 .slots
                 .get(self.index)
-                .map(|slot| slot.pos)
-                .ok_or_else(|| io::Error::other("stem file pool slot out of bounds"));
+                .ok_or_else(|| io::Error::other("stem file pool slot out of bounds"))?;
+            let buffered = pool.pending.get(self.index).map_or(0, Vec::len);
+            return slot
+                .pos
+                .checked_add(buffered as u64)
+                .ok_or_else(|| io::Error::other("stem file offset overflow"));
         }
+        // FLAC rewrites its seek table at finish. Commit pending data
+        // before repositioning the underlying file.
+        pool.flush_pending(self.index)?;
         let slot = pool.ensure_open(self.index)?;
         let Some(writer) = slot.writer.as_mut() else {
             return Err(io::Error::other("stem file slot not open"));
@@ -738,7 +750,6 @@ fn render_stems_with_resources_and_hook(
         let file_pool = Rc::new(RefCell::new(StemFilePool::for_batch(
             max_open_files,
             stem_count,
-            format,
         )));
         let mut writers = Vec::with_capacity(ordered.len());
         for stem in &ordered {
@@ -875,12 +886,11 @@ fn render_stems_with_resources_and_hook(
                         clipped_samples += crate::format::encode_wav_block(
                             format, *quantiser, output, position, bytes,
                         )?;
-                        pool.write_pcm(wav_writer.index, bytes).map_err(|source| {
-                            ExportError::Io {
+                        pool.write_buffered(wav_writer.index, bytes)
+                            .map_err(|source| ExportError::Io {
                                 operation: "write staged stem samples",
                                 source,
-                            }
-                        })?;
+                            })?;
                     }
                 }
             }
@@ -1246,17 +1256,17 @@ mod tests {
     fn large_wav_batches_keep_pcm_order_and_bound_file_access() {
         for count in [65, 128] {
             let root = crate::test_temp::TempDir::new("hex-stems-batch");
-            let mut pool = StemFilePool::for_batch(64, count, ExportFormat::Float32);
+            let mut pool = StemFilePool::for_batch(64, count);
             for i in 0..count {
                 pool.create_slot(root.join(format!("{i}"))).unwrap();
             }
             for block in 0..64u8 {
                 for i in 0..count {
-                    pool.write_pcm(i, &[block ^ i as u8; 2048]).unwrap();
+                    pool.write_buffered(i, &[block ^ i as u8; 2048]).unwrap();
                 }
             }
             for i in 0..count {
-                pool.flush_pcm(i).unwrap();
+                pool.flush_pending(i).unwrap();
                 let bytes = fs::read(&pool.slots[i].path).unwrap();
                 assert_eq!(bytes.len(), 64 * 2048);
                 for (block, chunk) in bytes.chunks_exact(2048).enumerate() {
@@ -1290,42 +1300,77 @@ mod tests {
 
     #[test]
     fn stem_file_pool_caps_open_handles_and_preserves_random_access_seeks() {
-        let parent = crate::test_temp::TempDir::new("hex-stems-pool");
-        let pool = Rc::new(RefCell::new(StemFilePool::new(4)));
-        let mut writers = Vec::new();
-        let mut paths = Vec::new();
-        for i in 0..20_u8 {
-            let path = parent.join(format!("stem-{i:03}.bin"));
-            let idx = pool.borrow_mut().create_slot(path.clone()).unwrap();
-            let mut writer = PooledStemWriter {
-                pool: Rc::clone(&pool),
-                index: idx,
-            };
-            writer.write_all(&[0, 0, 0, 0]).unwrap();
-            writers.push(writer);
-            paths.push(path);
-        }
-        for round in 0..3_u8 {
-            for (i, writer) in writers.iter_mut().enumerate() {
-                writer.write_all(&[i as u8, round]).unwrap();
+        for mode in [StemFilePool::new(4), StemFilePool::for_batch(4, 20)] {
+            let parent = crate::test_temp::TempDir::new("hex-stems-pool");
+            let pool = Rc::new(RefCell::new(mode));
+            let mut writers = Vec::new();
+            let mut paths = Vec::new();
+            for i in 0..20_u8 {
+                let path = parent.join(format!("stem-{i:03}.bin"));
+                let idx = pool.borrow_mut().create_slot(path.clone()).unwrap();
+                let mut writer = PooledStemWriter {
+                    pool: Rc::clone(&pool),
+                    index: idx,
+                };
+                writer.write_all(&[0, 0, 0, 0]).unwrap();
+                writers.push(writer);
+                paths.push(path);
             }
-        }
-        for (i, writer) in writers.into_iter().enumerate() {
-            let mut w = writer;
-            assert_eq!(w.stream_position().unwrap(), 10);
-            w.seek(io::SeekFrom::Start(0)).unwrap();
-            w.write_all(&(i as u32).to_le_bytes()).unwrap();
-            w.sync_and_close().unwrap();
-        }
-        assert!(pool.borrow().peak_open <= 4);
-        assert_eq!(pool.borrow().open_count, 0);
-        for (i, path) in paths.iter().enumerate() {
-            let bytes = fs::read(path).unwrap();
-            let mut expected = (i as u32).to_le_bytes().to_vec();
             for round in 0..3_u8 {
-                expected.extend_from_slice(&[i as u8, round]);
+                for (i, writer) in writers.iter_mut().enumerate() {
+                    writer.write_all(&[i as u8, round]).unwrap();
+                }
             }
-            assert_eq!(bytes, expected);
+            for (i, writer) in writers.into_iter().enumerate() {
+                let mut w = writer;
+                assert_eq!(w.stream_position().unwrap(), 10);
+                w.seek(io::SeekFrom::Start(0)).unwrap();
+                w.write_all(&(i as u32).to_le_bytes()).unwrap();
+                w.sync_and_close().unwrap();
+            }
+            assert!(pool.borrow().peak_open <= 4);
+            assert_eq!(pool.borrow().open_count, 0);
+            for (i, path) in paths.iter().enumerate() {
+                let bytes = fs::read(path).unwrap();
+                let mut expected = (i as u32).to_le_bytes().to_vec();
+                for round in 0..3_u8 {
+                    expected.extend_from_slice(&[i as u8, round]);
+                }
+                assert_eq!(bytes, expected);
+            }
+        }
+    }
+
+    #[test]
+    fn capped_flac_batches_match_uncapped_bytes_including_seek_tables() {
+        let root = crate::test_temp::TempDir::new("flac-pool-seek");
+        let (revision, stems) = fixture();
+        let format = ExportFormat::Flac16;
+        for cap in [1, 2] {
+            render_stems_with_resources_and_hook(
+                StemBatchSpec {
+                    path: &root.join(cap.to_string()),
+                    revision: Arc::clone(&revision),
+                    resources: None,
+                    start: 0,
+                    frames: 52_000,
+                    stems: &stems,
+                    format,
+                    control: &ExportControl::default(),
+                },
+                cap,
+                || {},
+                None,
+                None,
+            )
+            .unwrap();
+        }
+        for stem in &stems {
+            let name = filename(stem, format);
+            assert_eq!(
+                fs::read(root.join("1").join(&name)).unwrap(),
+                fs::read(root.join("2").join(name)).unwrap()
+            );
         }
     }
 
