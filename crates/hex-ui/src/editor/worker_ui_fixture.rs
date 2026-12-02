@@ -314,12 +314,11 @@ mod tests {
         section_button_case(cx, true);
     }
 
-    fn section_button_case(cx: &mut TestAppContext, refuse_loop_handoff: bool) {
+    fn section_fixture(cx: &mut TestAppContext) -> WorkerUiFixture {
         cx.update(super::super::bind_editor_keys);
         let start = BeatTime::from_quarters(2).unwrap();
         let end = BeatTime::from_quarters(3).unwrap();
-        let region = LoopRegion::new(48_000, 72_000, true).unwrap();
-        let mut fixture = open_with_section_support(
+        open_with_section_support(
             cx,
             vec![
                 Command::AddTrack {
@@ -340,7 +339,52 @@ mod tests {
             ],
             false,
             true,
-        );
+        )
+    }
+
+    #[gpui::test]
+    fn section_button_starts_stopped_graph_with_a_different_locked_start(cx: &mut TestAppContext) {
+        let mut fixture = section_fixture(cx);
+        let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+        let selector: &'static str = fixture.editor.update(&mut visual, |view, cx| {
+            view.session_grid.quantization = hex_engine::LaunchQuantization::OneBar;
+            view.interaction.locked_play_start = Some(crate::editor::edit_cursor::EditCursor {
+                track: None,
+                frame: 1000,
+                generation: view.project_generation,
+                pulse_color: 0,
+                pulse_started: Instant::now(),
+            });
+            cx.notify();
+            let id = view.state.as_ref().unwrap().project.arrangement_sections()[0].id();
+            Box::leak(format!("section-launch-{}", id.value()).into_boxed_str())
+        });
+        visual.run_until_parked();
+        let button = visual.debug_bounds(selector).unwrap().center();
+        visual.simulate_click(button, Modifiers::default());
+        fixture.editor.update(&mut visual, |view, cx| {
+            view.tick(cx);
+            assert!(view.audio_pub.prepared_seek.is_none());
+            assert!(
+                view.audio_pub.pending_seek_ticket.is_some(),
+                "{:?}",
+                view.error
+            );
+        });
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        fixture.editor.update(&mut visual, |view, cx| {
+            view.tick(cx);
+            let status = view.audio_status().unwrap();
+            assert!(status.playing.load(Acquire));
+            assert_eq!(status.position.load(Acquire), 48_064);
+            assert_eq!(view.valid_locked_play_start().unwrap().frame, 1000);
+        });
+        fixture.finish(cx);
+    }
+
+    fn section_button_case(cx: &mut TestAppContext, refuse_loop_handoff: bool) {
+        let region = LoopRegion::new(48_000, 72_000, true).unwrap();
+        let mut fixture = section_fixture(cx);
         let mut visual = VisualTestContext::from_window(fixture.handle, cx);
         let selector: &'static str = fixture.editor.read_with(&visual, |view, _| {
             let id = view.state.as_ref().unwrap().project.arrangement_sections()[0].id();
