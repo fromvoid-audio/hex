@@ -2888,6 +2888,7 @@ dependencies = [
  "hex-project",
  "hex-storage",
  "hex-warp",
+ "qos-threads",
  "rtrb",
  "sha2 0.11.0",
 ]

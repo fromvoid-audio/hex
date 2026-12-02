@@ -266,6 +266,13 @@ pub(crate) fn run_worker(
     {
         return Ok(free_pages);
     }
+    // Catalog verification uses the ordinary priority. Once a dense live
+    // domain is admitted, its disk reads feed a real-time consumer. Offline
+    // exports retain normal scheduling; platform denial changes no audio law.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    if sources.len() >= 64 && !config.wake_offline_consumer {
+        let _ = qos_threads::set_current_thread(qos_threads::Qos::High);
+    }
     let mut scalar_job: Option<ScalarJob> = None;
     let mut idle_backoff = IdleBackoff::new();
     let mut seen_epoch = signal.current_epoch();

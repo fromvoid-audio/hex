@@ -131,37 +131,158 @@ impl PlaybackCache {
             return Err(io::ErrorKind::InvalidInput.into());
         }
         let mut bytes = [0; WINDOW * 8];
+        let bytes = &mut bytes[..frames.len() * 8];
+        self.read_bytes(start, bytes, true)?;
+        decode(bytes, frames)
+    }
+
+    fn read_bytes(&self, start: u64, bytes: &mut [u8], advise: bool) -> io::Result<()> {
+        if !bytes.len().is_multiple_of(8)
+            || start > self.key.frames
+            || (bytes.len() / 8) as u64 > self.key.frames - start
+        {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         let mut file = self.segment.file.lock().map_err(|_| io::ErrorKind::Other)?;
-        // A shared descriptor sees scattered reads across stems. Give
-        // the OS each stem's sequential window explicitly. Stagger the
-        // hints after startup and never advise past the immutable extent.
         #[cfg(target_os = "macos")]
-        if start == 0
-            || (start / WINDOW as u64 + u64::from(self.key.fingerprint[0])).is_multiple_of(4)
+        if advise
+            && (start == 0
+                || (start / WINDOW as u64 + u64::from(self.key.fingerprint[0])).is_multiple_of(4))
         {
             let ahead = (self.key.frames - start).min(8 * WINDOW as u64);
             let _ = rustix::fs::fcntl_rdadvise(&*file, self.offset + start * 8, ahead * 8);
         }
+        #[cfg(not(target_os = "macos"))]
+        let _ = advise;
         file.seek(SeekFrom::Start(self.offset + start * 8))?;
-        file.read_exact(&mut bytes[..frames.len() * 8])?;
-        drop(file);
-        for (sample, b) in frames
-            .as_flattened_mut()
-            .iter_mut()
-            .zip(bytes.chunks_exact(4))
-        {
-            *sample = f32::from_ne_bytes([b[0], b[1], b[2], b[3]]);
-            if !sample.is_finite() {
-                return Err(io::ErrorKind::InvalidData.into());
-            }
+        file.read_exact(bytes)
+    }
+}
+
+fn decode(bytes: &[u8], frames: &mut [[f32; 2]]) -> io::Result<()> {
+    for (sample, b) in frames
+        .as_flattened_mut()
+        .iter_mut()
+        .zip(bytes.chunks_exact(4))
+    {
+        *sample = f32::from_ne_bytes([b[0], b[1], b[2], b[3]]);
+        if !sample.is_finite() {
+            return Err(io::ErrorKind::InvalidData.into());
         }
-        Ok(())
+    }
+    Ok(())
+}
+
+/// A private sequential disk window for one stream worker and one immutable
+/// cache extent. Its caller reserves and accounts the backing before playback.
+/// Consecutive page requests share one larger read. A seek refills from its
+/// own page immediately. Stagger window boundaries across independent stems.
+#[derive(Default)]
+pub struct PlaybackWindow {
+    bytes: Vec<u8>,
+    first: u64,
+    valid: usize,
+    key: Option<PlaybackKey>,
+}
+impl PlaybackWindow {
+    pub fn new(size: usize) -> io::Result<Self> {
+        if size > 8 * WINDOW * 8 || !size.is_multiple_of(WINDOW * 8) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let mut bytes = Vec::new();
+        bytes
+            .try_reserve_exact(size)
+            .map_err(|_| io::ErrorKind::OutOfMemory)?;
+        if bytes.capacity() > size {
+            return Err(io::ErrorKind::OutOfMemory.into());
+        }
+        bytes.resize(size, 0);
+        Ok(Self {
+            bytes,
+            ..Default::default()
+        })
+    }
+    pub fn backing_bytes(&self) -> usize {
+        self.bytes.capacity()
+    }
+    pub fn read(
+        &mut self,
+        cache: &PlaybackCache,
+        start: u64,
+        output: &mut [[f32; 2]],
+    ) -> io::Result<()> {
+        if self.bytes.is_empty() || output.len() > WINDOW || !start.is_multiple_of(WINDOW as u64) {
+            return cache.read(start, output);
+        }
+        let end = start
+            .checked_add(output.len() as u64)
+            .filter(|end| *end <= cache.key.frames)
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        if self.key != Some(cache.key)
+            || start < self.first
+            || end > self.first.saturating_add(self.valid as u64)
+        {
+            let pages = (self.bytes.len() / (WINDOW * 8)) as u64;
+            let position = (start / WINDOW as u64 + u64::from(cache.key.fingerprint[0])) % pages;
+            let span = ((pages - position) * WINDOW as u64).min(cache.key.frames - start) as usize;
+            self.valid = 0;
+            cache.read_bytes(start, &mut self.bytes[..span * 8], false)?;
+            self.key = Some(cache.key);
+            self.first = start;
+            self.valid = span;
+        }
+        let offset = ((start - self.first) as usize) * 8;
+        decode(&self.bytes[offset..offset + output.len() * 8], output)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn read_ahead_serves_seeks_tail_and_changed_source_without_aliasing() {
+        let key = PlaybackKey {
+            fingerprint: [1; 32],
+            frames: (5 * WINDOW + 3) as u64,
+            rate: 44100,
+            conversion: 0,
+        };
+        let build = |k: PlaybackKey, sign: f32| {
+            let mut writer = PlaybackWriter::new(k).unwrap();
+            let samples = (0..k.frames)
+                .map(|i| [i as f32 * sign; 2])
+                .collect::<Vec<_>>();
+            for chunk in samples.chunks(WINDOW) {
+                writer.append(chunk).unwrap();
+            }
+            writer.finish().unwrap()
+        };
+        let a = build(key, 1.);
+        let b = build(
+            PlaybackKey {
+                fingerprint: [2; 32],
+                ..key
+            },
+            -1.,
+        );
+        let mut window = PlaybackWindow::new(4 * WINDOW * 8).unwrap();
+        for (cache, sign, index) in [
+            (&a, 1., 2),
+            (&a, 1., 3),
+            (&a, 1., 0),
+            (&a, 1., 5),
+            (&b, -1., 5),
+        ] {
+            let start = index * WINDOW;
+            let mut output = [[0.; 2]; 3];
+            window.read(cache, start as u64, &mut output).unwrap();
+            assert_eq!(
+                output,
+                std::array::from_fn(|i| [(start + i) as f32 * sign; 2])
+            );
+        }
+        assert!(window.read(&a, key.frames, &mut [[0.; 2]; 1]).is_err());
+    }
     #[test]
     fn interleaved_writes_keep_distinct_extents_and_partial_writes_are_unreadable() {
         let key = PlaybackKey {
