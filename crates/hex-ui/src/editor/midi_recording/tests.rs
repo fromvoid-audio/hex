@@ -351,11 +351,28 @@ fn live_midi_recording_paints_completed_and_held_notes_on_arrangement_lane(
         let preview = view
             .live_midi_recording_preview_for_track(track)
             .expect("live preview must be available while capturing");
-        assert_eq!(preview.notes.len(), 2);
-        assert_eq!(preview.notes[0], (4_800, 14_400, 60, false));
-        assert_eq!(preview.notes[1].0, 19_200);
-        assert_eq!(preview.notes[1].2, 64);
-        assert!(preview.notes[1].3);
+        assert!(view.live_midi_recording_preview(|_| false).is_none());
+        assert!(std::ptr::eq(
+            preview.completed,
+            view.midi_editor.recorder.take.as_ref().unwrap().notes()
+        ));
+        let notes: Vec<_> = preview.notes().collect();
+        assert_eq!(notes.len(), 2);
+        assert_eq!(notes[0], (4_800, 14_400, 60, false));
+        assert_eq!(notes[1].0, 19_200);
+        assert_eq!(notes[1].2, 64);
+        assert!(notes[1].3);
+        let prior = [RecordedMidiNote {
+            end_frame: 48_000,
+            ..preview.completed[0]
+        }];
+        let wrapped = LiveMidiRecordingPreview {
+            completed: &prior,
+            cursor: 24_000,
+            end_frame: 48_000,
+            ..preview
+        };
+        assert_eq!(wrapped.notes().last(), Some((19_200, 24_000, 64, true)));
         cx.notify();
     });
     visual.run_until_parked();

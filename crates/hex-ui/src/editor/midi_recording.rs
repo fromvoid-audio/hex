@@ -55,13 +55,13 @@ pub(super) struct Recorder {
 
 /// Live display snapshot of an in-progress (or pending-commit) Arrangement MIDI
 /// recording take, rendered in realtime on the track lane and piano roll.
-pub(super) struct LiveMidiRecordingPreview {
-    pub(super) track: hex_project::TrackId,
+pub(super) struct LiveMidiRecordingPreview<'a> {
     pub(super) clip: Option<hex_project::ClipId>,
     pub(super) start_frame: u64,
     pub(super) end_frame: u64,
-    /// `(start_frame, end_frame, pitch, held)` in Arrangement timeline frames.
-    pub(super) notes: Vec<(u64, u64, u8, bool)>,
+    completed: &'a [RecordedMidiNote],
+    take: Option<&'a MidiTake>,
+    cursor: u64,
 }
 impl Recorder {
     pub(super) fn blocks_edits(&self) -> bool {
