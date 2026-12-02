@@ -103,9 +103,18 @@ fn materialize_overwrite_ranges_inner(
             }),
         });
     }
+    let Some((first, last)) = ranges.first().zip(ranges.last()) else {
+        return Ok(fragments);
+    };
+    // Ranges are ordered and validated above. Seek past discarded repeats
+    // without changing the original clocks of any gate crossing a cut.
+    let left = first.0 - original.start.raw();
+    let right = last.1 - original.start.raw();
     let mut generated = 0_usize;
     for note in original.notes() {
-        for occurrence in playback.note_occurrences(note.start, note.duration)?.iter() {
+        let occurrences = playback.note_occurrences(note.start, note.duration)?;
+        let selected = occurrences.overlapping(left, right)?;
+        for occurrence in occurrences.iter().skip(selected.start).take(selected.len()) {
             let absolute_start = original
                 .start
                 .raw()
