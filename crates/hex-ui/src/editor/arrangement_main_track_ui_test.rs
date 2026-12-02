@@ -731,6 +731,28 @@ fn clips_and_main_sections_share_grid_endpoints_through_fractional_pan_and_resiz
         let (handle, editor, audio, midi, _files) = fixture(cx);
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.update(|window, _| window.activate_window());
+        // Clear any auto-created initial section before placing explicit aligned sections.
+        let initial_sections: Vec<_> = editor.read_with(&visual, |v, _| {
+            v.state
+                .as_ref()
+                .unwrap()
+                .project
+                .arrangement_sections()
+                .iter()
+                .map(|section| section.id())
+                .collect()
+        });
+        for section in initial_sections {
+            editor.update(&mut visual, |v, _| {
+                let revision = v.state.as_ref().unwrap().revision;
+                assert!(v.enqueue(Request::EditArrangementSection {
+                    project_generation: v.project_generation,
+                    revision,
+                    command: Command::RemoveArrangementSection(section),
+                }));
+            });
+            pump(&editor, &mut visual);
+        }
         let beat = editor.read_with(&visual, |v, _| {
             v.state
                 .as_ref()
