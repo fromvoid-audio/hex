@@ -54,16 +54,18 @@ fn oversized_event_edits_keep_canonical_data_and_retire_refused_previews(cx: &mu
     // Start from the real current writer, keeping every unrelated inventory.
     let mut document: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert!(document["tracks"][0]["audio_clips"].is_array());
-    let stored = &mut document["tracks"][0]["audio_clips"][0];
+    assert!(document["project"]["tracks"][0]["audio_clips"].is_array());
+    let stored = &mut document["project"]["tracks"][0]["audio_clips"][0];
     assert_eq!(stored["id"].as_u64(), Some(clip.value()));
     stored["start"] = 0.into();
     stored["duration"] = length.into();
     stored["looping"] = true.into();
     stored["source_phase"] = 0.into();
-    stored["fade"] = serde_json::json!({
-        "span": length, "offset": 0, "fade_in": 0, "fade_out": 0
-    });
+    assert!(stored["fade"].is_object());
+    stored["fade"]["span"] = length.into();
+    stored["fade"]["offset"] = 0.into();
+    stored["fade"]["fade_in"] = 0.into();
+    stored["fade"]["fade_out"] = 0.into();
     std::fs::write(&path, serde_json::to_vec(&document).unwrap()).unwrap();
     editor.update(&mut visual, |v, _| assert!(v.enqueue(Request::Open(path))));
     pump(&editor, &mut visual);
