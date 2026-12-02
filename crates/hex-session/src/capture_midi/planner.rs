@@ -3,7 +3,7 @@
 use super::{
     CaptureMidiPlan, CaptureTarget, CapturedNoteBatch, CapturedPhrase, CapturedPhraseNote,
     MIN_NOTE_DURATION_NS,
-    overdub::{build_overdub_or_place_command, place_clip_command},
+    overdub::{build_overdub_or_place_command, place_clip_command, reserve_notes},
     tempo::{capture_length, estimate_from_onsets, project_is_empty, seconds_to_beat_raw},
 };
 use hex_project::{
@@ -257,20 +257,6 @@ pub fn build_capture_midi(
 
 fn note_has_expression(note: &CapturedPhraseNote) -> bool {
     note.expression != NoteExpression::default() || !note.expression_samples.is_empty()
-}
-
-fn reserve_notes(len: usize, expressive: bool) -> Result<CapturedNoteBatch, &'static str> {
-    let mut batch = if expressive {
-        CapturedNoteBatch::Expressive(Vec::new())
-    } else {
-        CapturedNoteBatch::Plain(Vec::new())
-    };
-    match &mut batch {
-        CapturedNoteBatch::Plain(notes) => notes.try_reserve_exact(len),
-        CapturedNoteBatch::Expressive(notes) => notes.try_reserve_exact(len),
-    }
-    .map_err(|_| "could not reserve captured midi notes")?;
-    Ok(batch)
 }
 
 fn push_note(

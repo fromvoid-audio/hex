@@ -1,6 +1,10 @@
 //! Atomic MIDI take validation and authoring command assembly.
 
 use super::*;
+use crate::midi_overdub::{
+    build_overdub_or_place_command, extend_clip_command, place_clip_command, reserve_notes,
+};
+use hex_project::CapturedNoteBatch;
 
 /// Build the atomic MIDI authoring command without mutating the project
 /// or consuming captured notes. Existing same-pitch overwrite semantics apply:
@@ -78,7 +82,6 @@ pub fn finish_take_with_expression(
     if notes.is_empty() {
         return Ok(None);
     }
-    let has_expression = expressions.iter().any(|expr| !expr.is_empty());
     if let MidiTakeTarget::ExistingSession {
         clip,
         clock_anchor,
@@ -101,13 +104,11 @@ pub fn finish_take_with_expression(
                 .map(|n| n.id())
                 .collect()
         };
-        if !has_expression {
-            let mut insert = Vec::new();
-            insert
-                .try_reserve_exact(notes.len())
-                .map_err(|_| "could not reserve recorded midi notes")?;
-            for note in notes {
-                let (start, duration, _) = project_session_note(
+        let batch = project_notes(
+            notes,
+            expressions,
+            |note| {
+                project_session_note(
                     binding,
                     *clock_anchor,
                     *anchor_perf_beat,
@@ -115,81 +116,20 @@ pub fn finish_take_with_expression(
                     *anchor_source_beat,
                     *pass_source_end,
                     note,
-                )?;
-                insert.push(MidiNoteInsert {
-                    active: true,
-                    start: BeatTime::from_raw(start),
-                    duration: BeatTime::from_raw(duration),
-                    pitch: note.pitch,
-                    channel: note.channel,
-                    velocity: note.velocity,
-                });
-            }
-            if !remove.is_empty() {
-                return Ok(Some(Command::EditMidiNotes {
-                    clip: *clip,
-                    remove,
-                    insert,
-                }));
-            }
-            return Ok(Some(Command::AddMidiNotes {
-                clip: *clip,
-                notes: insert,
-            }));
-        }
-        let mut insert = Vec::new();
-        insert
-            .try_reserve_exact(notes.len())
-            .map_err(|_| "could not reserve recorded midi notes")?;
-        for (idx, note) in notes.iter().enumerate() {
-            let (start, duration, raw_start) = project_session_note(
-                binding,
-                *clock_anchor,
-                *anchor_perf_beat,
-                *pass_end_perf_beat,
-                *anchor_source_beat,
-                *pass_source_end,
-                note,
-            )?;
-            let expr = expressions.get(idx);
-            let initial = expr.map(|e| e.initial).unwrap_or_default();
-            let points = project_expression_points(
-                expr.map(|e| e.points.as_slice()).unwrap_or(&[]),
-                duration,
-                |frame| {
-                    let perf = anchored_frame_to_beat(&binding.tempo, *clock_anchor, frame)?;
-                    let clamped = perf
-                        .raw()
-                        .clamp(anchor_perf_beat.raw(), pass_end_perf_beat.raw());
-                    let pos = anchor_source_beat
-                        .raw()
-                        .checked_add(clamped - anchor_perf_beat.raw())
-                        .ok_or("console midi expression position overflow")?;
-                    Ok(pos.saturating_sub(raw_start))
-                },
-            )?;
-            insert.push(hex_project::MidiExpressiveNoteInsert {
-                active: true,
-                start: BeatTime::from_raw(start),
-                duration: BeatTime::from_raw(duration),
-                pitch: note.pitch,
-                channel: note.channel,
-                velocity: note.velocity,
-                expression: initial,
-                expression_points: points,
-            });
-        }
-        if !remove.is_empty() {
-            return Ok(Some(Command::EditMidiNotesWithExpression {
-                clip: *clip,
-                remove,
-                insert,
-            }));
-        }
-        return Ok(Some(Command::AddMidiNotesWithExpression {
-            clip: *clip,
-            notes: insert,
-        }));
+                )
+            },
+            |frame| {
+                let perf = anchored_frame_to_beat(&binding.tempo, *clock_anchor, frame)?;
+                let clamped = perf
+                    .raw()
+                    .clamp(anchor_perf_beat.raw(), pass_end_perf_beat.raw());
+                anchor_source_beat
+                    .raw()
+                    .checked_add(clamped - anchor_perf_beat.raw())
+                    .ok_or("console midi expression position overflow")
+            },
+        )?;
+        return Ok(Some(edit_clip_notes(*clip, remove, batch)));
     }
     let max_note_end = notes
         .iter()
@@ -322,34 +262,21 @@ pub fn finish_take_with_expression(
     } else {
         (source_start, playback_offset, audible_end_raw)
     };
-    let merge_batch = |batch| {
-        crate::midi_overdub::build_overdub_or_place_command(
-            project,
-            binding.track,
-            clip_start,
-            clip_end_raw,
-            batch,
-        )
-        .map(Some)
-    };
-
-    if !has_expression {
-        let mut insert = Vec::new();
-        insert
-            .try_reserve_exact(notes.len())
-            .map_err(|_| "could not reserve recorded midi notes")?;
-        for note in notes {
-            let first = binding
+    let batch = project_notes(
+        notes,
+        expressions,
+        |note| {
+            let raw_first = binding
                 .tempo
                 .frame_to_beat(note.start_frame)
                 .map_err(|_| "midi take start cannot be projected")?;
-            let last = binding
+            let raw_last = binding
                 .tempo
                 .frame_to_beat(note.end_frame.min(effective_end_frame))
                 .map_err(|_| "midi take end cannot be projected")?;
             let (first, last) = binding.quantize_span(
-                first,
-                last,
+                raw_first,
+                raw_last,
                 clip_start,
                 clip_end_raw,
                 effective_end_frame,
@@ -373,128 +300,102 @@ pub fn finish_take_with_expression(
                 .checked_sub(start)
                 .filter(|duration| *duration > 0)
                 .ok_or("recorded midi note has no positive audible duration")?;
-            insert.push(MidiNoteInsert {
+            Ok((start, duration, raw_first.raw()))
+        },
+        |frame| {
+            binding
+                .tempo
+                .frame_to_beat(frame.min(effective_end_frame))
+                .map(|beat| beat.raw())
+                .map_err(|_| "midi expression timestamp cannot be projected")
+        },
+    )?;
+    if merge {
+        return build_overdub_or_place_command(
+            project,
+            binding.track,
+            clip_start,
+            clip_end_raw,
+            batch,
+        )
+        .map(Some);
+    }
+    let command = match auto_create_or_extend {
+        None => {
+            let MidiTakeTarget::ExistingClip { clip, .. } = binding.target else {
+                return Err("midi recording target is missing");
+            };
+            edit_clip_notes(clip, Vec::new(), batch)
+        }
+        Some((Some(clip), length)) => extend_clip_command(clip, length, batch),
+        Some((None, length)) => place_clip_command(binding.track, clip_start, length, batch),
+    };
+    Ok(Some(command))
+}
+
+fn edit_clip_notes(
+    clip: ClipId,
+    remove: Vec<hex_project::NoteId>,
+    batch: CapturedNoteBatch,
+) -> Command {
+    match batch {
+        CapturedNoteBatch::Plain(notes) if remove.is_empty() => {
+            Command::AddMidiNotes { clip, notes }
+        }
+        CapturedNoteBatch::Expressive(notes) if remove.is_empty() => {
+            Command::AddMidiNotesWithExpression { clip, notes }
+        }
+        CapturedNoteBatch::Plain(insert) => Command::EditMidiNotes {
+            clip,
+            remove,
+            insert,
+        },
+        CapturedNoteBatch::Expressive(insert) => Command::EditMidiNotesWithExpression {
+            clip,
+            remove,
+            insert,
+        },
+    }
+}
+
+// Quantization moves the onset. Expression stays relative to the original
+// onset and is clipped to the projected gate duration.
+fn project_notes(
+    notes: &[RecordedMidiNote],
+    expressions: &[RecordedNoteExpression],
+    span: impl Fn(&RecordedMidiNote) -> Result<(u64, u64, u64), &'static str>,
+    position: impl Fn(u64) -> Result<u64, &'static str>,
+) -> Result<CapturedNoteBatch, &'static str> {
+    let mut batch = reserve_notes(notes.len(), expressions.iter().any(|e| !e.is_empty()))?;
+    for (i, note) in notes.iter().enumerate() {
+        let (start, duration, raw_start) = span(note)?;
+        match &mut batch {
+            CapturedNoteBatch::Plain(insert) => insert.push(MidiNoteInsert {
                 active: true,
                 start: BeatTime::from_raw(start),
                 duration: BeatTime::from_raw(duration),
                 pitch: note.pitch,
                 channel: note.channel,
                 velocity: note.velocity,
-            });
-        }
-        if merge {
-            return merge_batch(hex_project::CapturedNoteBatch::Plain(insert));
-        }
-        return match auto_create_or_extend {
-            None => {
-                let MidiTakeTarget::ExistingClip { clip, .. } = binding.target else {
-                    return Err("midi recording target is missing");
-                };
-                Ok(Some(Command::AddMidiNotes {
-                    clip,
-                    notes: insert,
-                }))
+            }),
+            CapturedNoteBatch::Expressive(insert) => {
+                // Nonempty expression slices have been validated as index-aligned.
+                let expr = &expressions[i];
+                let points = project_expression_points(&expr.points, duration, |frame| {
+                    Ok(position(frame)?.saturating_sub(raw_start))
+                })?;
+                insert.push(hex_project::MidiExpressiveNoteInsert {
+                    active: true,
+                    start: BeatTime::from_raw(start),
+                    duration: BeatTime::from_raw(duration),
+                    pitch: note.pitch,
+                    channel: note.channel,
+                    velocity: note.velocity,
+                    expression: expr.initial,
+                    expression_points: points,
+                });
             }
-            Some((Some(clip), length)) => Ok(Some(Command::ExtendMidiClipWithNotes {
-                clip,
-                length,
-                notes: insert,
-            })),
-            Some((None, length)) => Ok(Some(Command::PlaceMidiClipWithNotes {
-                track: binding.track,
-                start: clip_start,
-                length,
-                notes: insert,
-            })),
-        };
-    }
-
-    let mut insert = Vec::new();
-    insert
-        .try_reserve_exact(notes.len())
-        .map_err(|_| "could not reserve recorded midi notes")?;
-    for (idx, note) in notes.iter().enumerate() {
-        let raw_first = binding
-            .tempo
-            .frame_to_beat(note.start_frame)
-            .map_err(|_| "midi take start cannot be projected")?;
-        let raw_last = binding
-            .tempo
-            .frame_to_beat(note.end_frame.min(effective_end_frame))
-            .map_err(|_| "midi take end cannot be projected")?;
-        let (first, last) = binding.quantize_span(
-            raw_first,
-            raw_last,
-            clip_start,
-            clip_end_raw,
-            effective_end_frame,
-        )?;
-        let source_position = |beat: BeatTime| {
-            beat.raw()
-                .clamp(clip_start.raw(), clip_end_raw)
-                .checked_sub(clip_start.raw())
-                .and_then(|elapsed| {
-                    source_start
-                        .raw()
-                        .checked_add(playback_offset.raw())?
-                        .checked_add(elapsed)
-                })
-        };
-        let start = source_position(first).ok_or("midi take source position overflow")?;
-        let end = source_position(last)
-            .ok_or("midi take source end overflow")?
-            .min(audible_end_raw);
-        let duration = end
-            .checked_sub(start)
-            .filter(|duration| *duration > 0)
-            .ok_or("recorded midi note has no positive audible duration")?;
-        let expr = expressions.get(idx);
-        let initial = expr.map(|e| e.initial).unwrap_or_default();
-        let points = project_expression_points(
-            expr.map(|e| e.points.as_slice()).unwrap_or(&[]),
-            duration,
-            |frame| {
-                let beat = binding
-                    .tempo
-                    .frame_to_beat(frame.min(effective_end_frame))
-                    .map_err(|_| "midi expression timestamp cannot be projected")?;
-                Ok(beat.raw().saturating_sub(raw_first.raw()))
-            },
-        )?;
-        insert.push(hex_project::MidiExpressiveNoteInsert {
-            active: true,
-            start: BeatTime::from_raw(start),
-            duration: BeatTime::from_raw(duration),
-            pitch: note.pitch,
-            channel: note.channel,
-            velocity: note.velocity,
-            expression: initial,
-            expression_points: points,
-        });
-    }
-    if merge {
-        return merge_batch(hex_project::CapturedNoteBatch::Expressive(insert));
-    }
-    match auto_create_or_extend {
-        None => {
-            let MidiTakeTarget::ExistingClip { clip, .. } = binding.target else {
-                return Err("midi recording target is missing");
-            };
-            Ok(Some(Command::AddMidiNotesWithExpression {
-                clip,
-                notes: insert,
-            }))
         }
-        Some((Some(clip), length)) => Ok(Some(Command::ExtendMidiClipWithExpressiveNotes {
-            clip,
-            length,
-            notes: insert,
-        })),
-        Some((None, length)) => Ok(Some(Command::PlaceMidiClipWithExpressiveNotes {
-            track: binding.track,
-            start: clip_start,
-            length,
-            notes: insert,
-        })),
     }
+    Ok(batch)
 }
