@@ -5215,6 +5215,7 @@ fn midi_recording_wire_and_physical_input_deliver_then_commit_one_native_history
     h.refuse.store(true, std::sync::atomic::Ordering::Release);
     h.service
         .submit(Request::CommitMidiTake {
+            author_order: None,
             request_id: 61,
             project_generation: 0,
             revision: placed.state.revision,
@@ -5230,6 +5231,7 @@ fn midi_recording_wire_and_physical_input_deliver_then_commit_one_native_history
     assert_eq!(refused.state.project, placed.state.project);
     h.refuse.store(false, std::sync::atomic::Ordering::Release);
     let committed = h.run(Request::CommitMidiTake {
+        author_order: None,
         request_id: 62,
         project_generation: 0,
         revision: placed.state.revision,

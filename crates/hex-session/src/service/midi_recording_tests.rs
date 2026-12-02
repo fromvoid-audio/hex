@@ -53,6 +53,7 @@ fn midi_take_worker_refuses_stale_and_malformed_then_commits_one_history_edit_wi
     ] {
         service
             .submit(Request::CommitMidiTake {
+                author_order: None,
                 request_id,
                 project_generation: generation,
                 revision,
@@ -80,6 +81,7 @@ fn midi_take_worker_refuses_stale_and_malformed_then_commits_one_history_edit_wi
     assert_eq!(&*notes, &[note]);
     service
         .submit(Request::CommitMidiTake {
+            author_order: None,
             request_id: 14,
             project_generation: 0,
             revision: before.state.revision,

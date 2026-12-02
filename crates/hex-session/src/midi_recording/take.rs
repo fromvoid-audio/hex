@@ -437,6 +437,23 @@ impl MidiTake {
             Ok(frame) => frame,
             Err(reason) => return Err((self, reason)),
         };
+        // Content order drives previews and validation. After a wrap, a
+        // later author can precede an older one in that order.
+        let author_order = if self.onset_order.is_sorted() {
+            None
+        } else {
+            let mut indices = Vec::new();
+            if indices.try_reserve_exact(self.onsets).is_err() {
+                return Err((self, "could not reserve midi loop author order"));
+            }
+            indices.resize(self.onsets, u16::MAX);
+            for (index, &onset) in self.onset_order.iter().enumerate() {
+                indices[usize::from(onset)] = index as u16;
+            }
+            // Preroll can omit collapsed gates, leaving gaps in onset IDs.
+            indices.retain(|&i| i != u16::MAX);
+            Some(super::MidiAuthorOrder(indices))
+        };
         let expressions = if self
             .expressions
             .iter()
@@ -449,6 +466,7 @@ impl MidiTake {
         Ok(super::CompletedMidiTake {
             stop_frame,
             notes: self.notes,
+            author_order,
             expressions,
         })
     }

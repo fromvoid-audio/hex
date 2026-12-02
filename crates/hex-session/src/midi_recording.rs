@@ -15,6 +15,7 @@ pub use take::MidiTake;
 mod binding;
 mod finish;
 mod quantization;
+pub(crate) use finish::finish_ordered_take;
 pub use finish::{finish_take, finish_take_with_expression};
 use hex_project::{
     BeatTime, ClipId, Command, DeviceId, LoopRegion, MidiNoteInsert, MidiSourceIdentity, Project,
@@ -25,10 +26,16 @@ use hex_project::{
 /// The caller keeps its original spans until the canonical edit acknowledges.
 pub const MAX_MIDI_TAKE_NOTES: usize = 16_384;
 
+/// Indices in accepted onset order. Only take assembly can construct this
+/// permutation of the content-sorted notes after a loop wrap.
+#[derive(Debug)]
+pub struct MidiAuthorOrder(Vec<u16>);
+
 /// Validated, transferable notes. Plain takes omit the empty curves.
 pub struct CompletedMidiTake {
     pub stop_frame: u64,
     pub notes: Vec<RecordedMidiNote>,
+    pub author_order: Option<MidiAuthorOrder>,
     pub expressions: Vec<RecordedNoteExpression>,
 }
 
