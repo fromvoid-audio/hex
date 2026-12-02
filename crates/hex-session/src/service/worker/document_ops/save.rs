@@ -18,7 +18,7 @@ pub(crate) struct SaveCurrentCommit {
 /// Save As onto the open document would skip Save's format-upgrade and
 /// older-reader consent checks, so it is refused; Save owns that replacement.
 pub(crate) fn is_open_document(document: &DocumentHandle, destination: &Path) -> bool {
-    document.path == destination || same_existing_file(&document.path, destination)
+    document.path == destination || matches_reserved_paths(destination, [&document.path])
 }
 
 /// Save As can collect distinct copies while the live session retains its
