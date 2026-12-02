@@ -6,7 +6,7 @@
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Read, Write},
+    io::{self, Read, Seek, Write},
     path::{Path, PathBuf},
 };
 
@@ -89,28 +89,17 @@ pub fn publish(dir: &Path, source: &Path, stamp: &[u8], bytes: &[u8]) -> io::Res
     }
     let path = adjacent(source);
     let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
-    let own = match fs::symlink_metadata(&path) {
-        Ok(info) if info.is_file() => {
-            let mut prefix = [0; 8];
-            regular(&path, MAX_BYTES + 8)?.read_exact(&mut prefix)?;
-            if &prefix != MAGIC {
-                return Err(io::ErrorKind::AlreadyExists.into());
-            }
-            true
-        }
-        Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
-        Err(e) if e.kind() == io::ErrorKind::NotFound => false,
-        Err(e) => return Err(e),
-    };
     fs::create_dir_all(dir)?;
     let mut side = tempfile::NamedTempFile::new_in(parent)?;
     side.write_all(MAGIC)?;
     side.write_all(bytes)?;
     side.flush()?;
-    if own {
-        side.persist(&path).map_err(|e| e.error)?;
-    } else {
-        side.persist_noclobber(&path).map_err(|e| e.error)?;
+    match side.persist_noclobber(&path) {
+        Ok(_) => {}
+        Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
+            replace_known_analysis(&path, bytes)?;
+        }
+        Err(e) => return Err(e.error),
     }
     let mut h = Sha256::new();
     h.update(stamp);
@@ -120,6 +109,37 @@ pub fn publish(dir: &Path, source: &Path, stamp: &[u8], bytes: &[u8]) -> io::Res
     seal.write_all(&h.finalize())?;
     seal.persist(receipt(dir, stamp)).map_err(|e| e.error)?;
     Ok(())
+}
+
+// Update only the same open, singly linked regular file whose signature was
+// checked. A concurrent rename must never clobber the replacement at this path.
+// A crash during an update results in a checksum miss on the next import.
+#[cfg(unix)]
+fn replace_known_analysis(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)?;
+    file.try_lock().map_err(io::Error::from)?;
+    let info = file.metadata()?;
+    if !info.is_file() || info.nlink() != 1 || info.len() > (MAX_BYTES + MAGIC.len()) as u64 {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    let mut prefix = [0; 8];
+    file.read_exact(&mut prefix)?;
+    if &prefix != MAGIC {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    file.write_all(bytes)?;
+    file.set_len(file.stream_position()?)?;
+    file.flush()
+}
+
+#[cfg(not(unix))]
+fn replace_known_analysis(_path: &Path, _bytes: &[u8]) -> io::Result<()> {
+    Err(io::ErrorKind::AlreadyExists.into())
 }
 
 #[cfg(test)]
@@ -138,6 +158,16 @@ mod tests {
         );
         assert!(load(&private, &wav, b"other", 10).is_none());
         assert!(load(&private, &wav, b"inode-and-time", 3).is_none());
+        #[cfg(unix)]
+        {
+            publish(&private, &wav, b"other", b"x").unwrap();
+            assert_eq!(load(&private, &wav, b"other", 1).unwrap(), b"x");
+            let alias = d.path().join("unrelated");
+            fs::hard_link(adjacent(&wav), &alias).unwrap();
+            assert!(publish(&private, &wav, b"other", b"cannot mutate aliases").is_err());
+            assert_eq!(fs::read(&alias).unwrap(), b"HEXWAV01x");
+            fs::remove_file(alias).unwrap();
+        }
         fs::write(adjacent(&wav), b"somebody else's file").unwrap();
         assert!(load(&private, &wav, b"inode-and-time", 100).is_none());
         assert!(publish(&private, &wav, b"other", b"new").is_err());

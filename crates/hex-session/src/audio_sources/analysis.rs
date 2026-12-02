@@ -193,6 +193,39 @@ impl crate::PreparedImport {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    /// Measures preparation and checked reuse on a private copy, excluding the copy itself.
+    #[test]
+    #[ignore = "opt-in timing with HEX_ANALYSIS_BENCH_WAV"]
+    fn measure_repeat_wav_analysis() {
+        let input = std::env::var_os("HEX_ANALYSIS_BENCH_WAV").unwrap();
+        let temp = crate::test_temp::TempDir::new("analysis-bench");
+        let path = temp.join("fixture.wav");
+        std::fs::copy(input, &path).unwrap();
+        let cache = temp.join("receipts");
+        let limits = VerifiedWavReaderLimits::new(
+            hex_media::WavReaderLimits::new(1 << 32, 1 << 29, 128, 4096),
+            32 << 20,
+        );
+        let cold = std::time::Instant::now();
+        let mut source =
+            VerifiedAudioFile::inspect(path.clone(), 44_100, limits, || false).unwrap();
+        source.prepare_waveform_on_control(|| false).unwrap();
+        source.publish_analysis(&cache).unwrap();
+        let cold = cold.elapsed();
+        let expected = source.cached_waveform().unwrap().bins().to_vec();
+        drop(source);
+        let warm = std::time::Instant::now();
+        let source =
+            VerifiedAudioFile::load_analysis(&cache, &path, 44_100, None, limits, || false)
+                .unwrap();
+        let warm = warm.elapsed();
+        assert_eq!(expected, source.cached_waveform().unwrap().bins());
+        eprintln!(
+            "{} playback frames, first analysis and publish {cold:?}, reopen {warm:?}",
+            source.playback_frames()
+        );
+    }
+
     #[test]
     fn unchanged_analysis_restores_verified_pages_and_exact_peaks_after_reopen() {
         let temp = crate::test_temp::TempFile::new("analysis-reopen", "wav");
