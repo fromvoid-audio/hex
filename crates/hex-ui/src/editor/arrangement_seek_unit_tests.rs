@@ -50,6 +50,33 @@ fn route_gate_rejects_pending_or_non_arrangement_owners() {
 }
 
 #[test]
+fn route_gate_accepts_reordering_but_requires_every_track_exactly_once() {
+    let mut editor = Editor::new(one_track_project(), 8).unwrap();
+    editor
+        .execute(Command::AddTrack {
+            name: "second".into(),
+        })
+        .unwrap();
+    let project = editor.project();
+    let route = |index: usize| SessionRouteEntry {
+        track_id: project.tracks()[index].id().value(),
+        owner: SessionRouteOwner::Arrangement,
+        active_origin: None,
+        audio_launch_frame: None,
+        pending: None,
+    };
+    let (first, second) = (route(0), route(1));
+    assert!(routes_are_current(&[first, second], project));
+    assert!(routes_are_current(&[second, first], project));
+    assert!(!routes_are_current(&[second, second], project));
+    let unknown = SessionRouteEntry {
+        track_id: 0,
+        ..first
+    };
+    assert!(!routes_are_current(&[first, unknown], project));
+}
+
+#[test]
 fn verified_seek_uses_direct_route_only_for_current_applied_candidate() {
     let current = VerifiedSeekCandidateContext {
         client_mode: hex_session::DocumentAudioMode::VerifiedStreaming,

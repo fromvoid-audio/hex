@@ -304,18 +304,29 @@ pub(crate) fn routes_are_current(entries: &[SessionRouteEntry], project: &Projec
     if entries.len() != project.tracks().len() {
         return false;
     }
-    entries.iter().all(|entry| {
-        entry.owner == SessionRouteOwner::Arrangement
-            && entry.pending.is_none()
-            && project
-                .tracks()
-                .iter()
-                .any(|track| track.id().value() == entry.track_id)
-    }) && entries.iter().enumerate().all(|(index, entry)| {
-        entries[..index]
-            .iter()
-            .all(|previous| previous.track_id != entry.track_id)
-    })
+    if entries
+        .iter()
+        .any(|entry| entry.owner != SessionRouteOwner::Arrangement || entry.pending.is_some())
+    {
+        return false;
+    }
+    // Track IDs in a project are unique, so matching in order proves both
+    // membership and uniqueness without allocating on the common path.
+    if entries
+        .iter()
+        .zip(project.tracks())
+        .all(|(entry, track)| entry.track_id == track.id().value())
+    {
+        return true;
+    }
+    let mut remaining: std::collections::BTreeSet<_> = project
+        .tracks()
+        .iter()
+        .map(|track| track.id().value())
+        .collect();
+    entries
+        .iter()
+        .all(|entry| remaining.remove(&entry.track_id))
 }
 
 /// A prepared revision is required to decide safely between the analytic
