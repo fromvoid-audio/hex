@@ -840,7 +840,9 @@ pub(crate) fn note_indices(
         return Err(Invalid("midi note batch exceeds note limit"));
     }
 
-    if !ids.clone().is_sorted_by(|a, b| a < b) {
+    let ascending = ids.clone().is_sorted_by(|a, b| a < b);
+    let descending = !ascending && ids.clone().is_sorted_by(|a, b| a > b);
+    if !ascending && !descending {
         let mut sorted_ids = Vec::new();
         sorted_ids
             .try_reserve_exact(count)
@@ -884,6 +886,27 @@ pub(crate) fn note_indices(
             indices.push(index);
         }
         return Ok(indices);
+    }
+
+    // Deleting notes or allocating IDs elsewhere leaves gaps. A selection
+    // in ascending or descending source order needs only one pass.
+    if ascending || descending {
+        let mut source = clip.notes.iter().enumerate();
+        for id in ids.clone() {
+            let found = if ascending {
+                source.find(|(_, note)| note.id == id)
+            } else {
+                source.rfind(|(_, note)| note.id == id)
+            };
+            let Some((index, _)) = found else {
+                break;
+            };
+            indices.push(index);
+        }
+        if indices.len() == count {
+            return Ok(indices);
+        }
+        indices.clear();
     }
 
     let mut by_id = Vec::new();

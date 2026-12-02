@@ -458,16 +458,23 @@ mod tests {
                 expression_points: vec![],
             });
         }
-        for sparse in [false, true] {
-            if sparse {
+        for stage in 0..3 {
+            if stage == 1 {
                 source.notes.remove(8);
+            }
+            if stage == 2 {
                 source.notes.swap(0, 20);
             }
             for stride in [1, 2, 7] {
-                let positions: Vec<_> = (0..source.notes.len()).step_by(stride).rev().collect();
-                let ids = positions.iter().map(|&i| source.notes[i].id);
-                assert_eq!(note_indices(&source, ids).unwrap(), positions);
+                let mut positions: Vec<_> = (0..source.notes.len()).step_by(stride).collect();
+                for _ in 0..2 {
+                    let ids = positions.iter().map(|&i| source.notes[i].id);
+                    assert_eq!(note_indices(&source, ids).unwrap(), positions);
+                    positions.reverse();
+                }
             }
+            let missing = source.notes.iter().map(|n| n.id).chain([NoteId(999)]);
+            assert!(note_indices(&source, missing).is_err());
             assert!(note_indices(&source, [NoteId(100), NoteId(100)].into_iter()).is_err());
             assert!(note_indices(&source, [NoteId(100), NoteId(132)].into_iter()).is_err());
         }
