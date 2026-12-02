@@ -31,11 +31,25 @@ pub fn build_capture_midi(
         return Err("capture midi requires an instrument on the target track");
     }
 
-    let empty_project = project_is_empty(project);
-    let current_bpm = f64::from(project.tempo_map().tempo_at(BeatTime::ZERO).micro_bpm()) / 1e6;
-
-    // Stopped free-time capture OR Session capture: compute musical bars & optional tempo.
+    let empty_project = project_is_empty(project)
+        && project.tempo_map().points().len() == 1
+        && project.meter_map().points().len() == 1;
     if !phrase.was_playing || matches!(target, CaptureTarget::Session { .. }) {
+        let clip_start = match target {
+            CaptureTarget::Arrangement { cursor_frame, .. } if !empty_project => {
+                let cursor = project
+                    .tempo_map()
+                    .frame_to_beat(cursor_frame)
+                    .map_err(|e| e.0)?;
+                project
+                    .meter_map()
+                    .position(cursor)
+                    .map_err(|e| e.0)?
+                    .bar_start()
+            }
+            _ => BeatTime::ZERO,
+        };
+        let current_bpm = f64::from(project.tempo_map().tempo_at(clip_start).micro_bpm()) / 1e6;
         let t0_ns = phrase
             .notes
             .iter()
@@ -67,7 +81,7 @@ pub fn build_capture_midi(
             .map(|n| n.end_ns.saturating_sub(t0_ns) as f64 / 1_000_000_000.0)
             .fold(0.0_f64, f64::max);
         let phrase_beats = last_end_sec * effective_bpm / 60.0;
-        let bar_len = bar_length_beats(project, BeatTime::ZERO);
+        let bar_len = bar_length_beats(project, clip_start);
         let bar_beats = bar_len.raw() as f64 / BeatTime::ONE.raw() as f64;
         let bars = musical_bar_count(phrase_beats, bar_beats);
         let clip_length_raw = bar_len
@@ -91,22 +105,7 @@ pub fn build_capture_midi(
                 note_count,
                 bar_count: bars,
             }),
-            CaptureTarget::Arrangement {
-                cursor_frame,
-                overdub,
-            } => {
-                let clip_start = if empty_project {
-                    BeatTime::ZERO
-                } else {
-                    let cursor_beat = project
-                        .tempo_map()
-                        .frame_to_beat(cursor_frame)
-                        .unwrap_or(BeatTime::ZERO);
-                    project
-                        .meter_map()
-                        .position(cursor_beat)
-                        .map_or(BeatTime::ZERO, |pos| pos.bar_start())
-                };
+            CaptureTarget::Arrangement { overdub, .. } => {
                 let clip_end_raw = clip_start
                     .raw()
                     .checked_add(clip_length_raw)

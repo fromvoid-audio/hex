@@ -344,3 +344,65 @@ fn buffer_evicts_oldest_events_at_capacity_without_panicking() {
     }
     assert_eq!(buf.events.len(), MAX_CAPTURE_EVENTS);
 }
+
+#[test]
+fn capture_retains_other_tracks_and_uses_the_destination_bar() {
+    let (mut editor, a) = instrument_project();
+    let Created::Track(b) = editor
+        .execute(Command::AddTrack { name: "b".into() })
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    editor
+        .execute(Command::InsertInstrument {
+            track: b,
+            state: hex_project::default_instrument_state().unwrap(),
+        })
+        .unwrap();
+    let beat = BeatTime::from_quarters(4).unwrap();
+    editor
+        .execute(Command::SetTempoPoint {
+            beat,
+            tempo: hex_project::Tempo::new(60_000_000).unwrap(),
+        })
+        .unwrap();
+    editor
+        .execute(Command::SetMeterPoint {
+            beat,
+            meter: hex_project::Meter::new(3, 4).unwrap(),
+        })
+        .unwrap();
+    let clock = CaptureTransportClock {
+        playing: false,
+        arrangement_frame: 0,
+        sample_rate: 48000,
+    };
+    let cursor_frame = editor.project().tempo_map().beat_to_frame(beat).unwrap();
+    let mut buf = CaptureMidiBuffer::new();
+    push_note(&mut buf, a, 60, 100, 500, false, 0, 0);
+    push_note(&mut buf, b, 61, 550, 1550, false, 0, 0);
+    let phrase = buf
+        .extract_latest_phrase(0, b, 2_000_000_000, clock)
+        .unwrap();
+    let CaptureMidiPlan::Arrangement { commands, .. } = build_capture_midi(
+        editor.project(),
+        &phrase,
+        CaptureTarget::Arrangement {
+            cursor_frame,
+            overdub: false,
+        },
+    )
+    .unwrap() else {
+        panic!("arrangement")
+    };
+    for cmd in commands {
+        editor.execute(cmd).unwrap();
+    }
+    let clip = &editor.project().track(b).unwrap().midi_clips()[0];
+    assert_eq!(clip.start(), beat);
+    assert_eq!(clip.length(), BeatTime::from_quarters(3).unwrap());
+    assert_eq!(clip.notes()[0].duration(), BeatTime::ONE);
+    buf.consume_track(0, b, phrase.latest_event_ns);
+    assert_eq!(buf.target_track(0, Some(b), editor.project()), Some(a));
+}
