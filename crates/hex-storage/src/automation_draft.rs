@@ -357,25 +357,19 @@ impl DraftWriter {
                 Err(error) => return Err(error.into()),
             }
             let source = encode(source)?;
-            let mut bytes = Vec::new();
-            let size = PREFIX_BYTES
-                .checked_add(source.len())
-                .and_then(|n| n.checked_add(meta.len()))
-                .and_then(|n| n.checked_add(32))
-                .ok_or(StorageError::Invalid(
-                    "automation draft header is too large",
-                ))?;
-            bytes.try_reserve_exact(size).map_err(io::Error::other)?;
-            bytes.extend_from_slice(MAGIC);
-            bytes.extend_from_slice(&version.to_le_bytes());
-            bytes.extend_from_slice(&[0; 4]);
-            bytes.extend_from_slice(&(source.len() as u64).to_le_bytes());
-            bytes.extend_from_slice(&(meta.len() as u64).to_le_bytes());
-            bytes.extend_from_slice(&source);
-            bytes.extend_from_slice(&meta);
-            let chain: [u8; 32] = Sha256::digest(&bytes).into();
-            bytes.extend_from_slice(&chain);
-            let temporary = replacement::prepare_temp(parent(path), &bytes, None)?;
+            let mut prefix = [0; PREFIX_BYTES];
+            prefix[..8].copy_from_slice(MAGIC);
+            prefix[8..12].copy_from_slice(&version.to_le_bytes());
+            prefix[16..24].copy_from_slice(&(source.len() as u64).to_le_bytes());
+            prefix[24..32].copy_from_slice(&(meta.len() as u64).to_le_bytes());
+            let chain = header_digest(&prefix, &source, &meta);
+            let temporary = replacement::prepare_temp_with(parent(path), None, |file| {
+                file.write_all(&prefix)?;
+                file.write_all(&source)?;
+                file.write_all(&meta)?;
+                file.write_all(&chain)
+            })?;
+            drop(source);
             let mut file = OpenOptions::new()
                 .read(true)
                 .write(true)
@@ -721,19 +715,16 @@ impl DraftReader {
         }
         let source_bytes = read_sized(&mut file, source_len)?;
         let meta_bytes = read_sized(&mut file, meta_len)?;
-        let mut hash = Sha256::new();
-        hash.update(prefix);
-        hash.update(&source_bytes);
-        hash.update(&meta_bytes);
         let mut chain = [0; 32];
         file.read_exact(&mut chain)?;
-        let expected: [u8; 32] = hash.finalize().into();
+        let expected = header_digest(&prefix, &source_bytes, &meta_bytes);
         if chain != expected {
             return Err(StorageError::Invalid(
                 "automation draft source integrity failure",
             ));
         }
         let source = decode(&source_bytes)?;
+        drop(source_bytes);
         validate_source(&source)?;
         let (target, provenance, capture_clock) = if version == VST3_GROUP_VERSION {
             let (target, provenance, clock) = GroupHeader::decode(&meta_bytes, &source)?;
@@ -1178,6 +1169,24 @@ fn u32_at(bytes: &[u8], offset: usize) -> u32 {
 fn put(record: &mut [u8], field: usize, value: u64) {
     record[field * 8..field * 8 + 8].copy_from_slice(&value.to_le_bytes());
 }
+fn header_digest(prefix: &[u8; PREFIX_BYTES], source: &[u8], metadata: &[u8]) -> [u8; 32] {
+    let mut hash = Sha256::new();
+    hash.update(prefix);
+    hash.update(source);
+    hash.update(metadata);
+    hash.finalize().into()
+}
+
+#[test]
+fn segmented_header_matches_original_digest() {
+    let prefix = [3; PREFIX_BYTES];
+    let source = vec![11; 4097];
+    let metadata = b"metadata";
+    let bytes = [prefix.as_slice(), &source, metadata].concat();
+    let expected: [u8; 32] = Sha256::digest(bytes).into();
+    assert_eq!(header_digest(&prefix, &source, metadata), expected);
+}
+
 fn seal(mut record: [u8; RECORD_BYTES], chain: [u8; 32]) -> [u8; RECORD_BYTES] {
     let mut hash = Sha256::new();
     hash.update(chain);
