@@ -1,0 +1,294 @@
+use super::*;
+
+fn model() -> ResponseGraphModel {
+    ResponseGraphModel {
+        primary: vec![[0.0, 0.0], [0.5, 1.0], [1.0, 0.0]],
+        secondary: vec![[0.0, 0.1], [0.5, 0.5], [1.0, 0.1]],
+        analyzer: None,
+        input_analyzer: None,
+        analyzer_peak: None,
+        nodes: vec![ResponseGraphNode {
+            accent: None,
+            id: 3,
+            position: [0.5, 0.5],
+            enabled: true,
+            selected: true,
+        }],
+    }
+}
+
+#[test]
+fn response_graph_accepts_bounded_curves_and_rejects_invalid_models() {
+    assert!(model().validate().is_ok());
+    let mut with_analyzer = model();
+    with_analyzer.analyzer = Some(vec![[0.0, 0.4], [0.5, 0.8], [1.0, 0.2]]);
+    assert!(with_analyzer.validate().is_ok());
+    with_analyzer.analyzer.as_mut().unwrap()[1][1] = f32::NAN;
+    assert!(with_analyzer.validate().is_err());
+    let mut with_input = model();
+    with_input.input_analyzer = Some(vec![[0.0, 0.3], [1.0, 0.7]]);
+    assert!(with_input.validate().is_ok());
+    with_input.input_analyzer.as_mut().unwrap()[0][1] = f32::INFINITY;
+    assert!(with_input.validate().is_err());
+    let mut invalid = model();
+    invalid.nodes[0].position[0] = f32::NAN;
+    assert!(invalid.validate().is_err());
+    let mut invalid = model();
+    invalid.primary[1][0] = 1.5;
+    assert!(invalid.validate().is_err());
+    let mut invalid = model();
+    invalid.secondary.pop();
+    assert!(invalid.validate().is_err());
+    let mut invalid = model();
+    invalid.nodes.push(ResponseGraphNode {
+        accent: None,
+        id: invalid.nodes[0].id,
+        position: [0.75, 0.5],
+        enabled: true,
+        selected: false,
+    });
+    assert!(invalid.validate().is_err());
+}
+
+#[test]
+fn graph_drag_threshold_uses_pointer_origin_and_fine_mode_preserves_origin() {
+    assert!(!drag_threshold_crossed(2.0, 1.0));
+    assert!(drag_threshold_crossed(3.0, 0.0));
+    let drag = Drag {
+        node_id: 3,
+        pointer_origin: [0.5, 0.5],
+        node_origin: [0.45, 0.55],
+        modifiers: Modifiers::default(),
+        relative_option_y: false,
+    };
+    let normal = drag_position([0.7, 0.4], drag, true);
+    assert!((normal[0] - 0.65).abs() < 0.00001);
+    assert!((normal[1] - 0.45).abs() < 0.00001);
+    let fine = Drag {
+        modifiers: Modifiers {
+            shift: true,
+            ..Modifiers::default()
+        },
+        ..drag
+    };
+    let fine_position = drag_position([0.7, 0.4], fine, true);
+    assert!((fine_position[0] - 0.47).abs() < 0.00001);
+    assert!((fine_position[1] - 0.54).abs() < 0.00001);
+    let unmodified = drag_position([0.7, 0.4], fine, false);
+    assert!((unmodified[0] - 0.65).abs() < 0.00001);
+    assert!((unmodified[1] - 0.45).abs() < 0.00001);
+    assert_eq!(drag_position([5.0, -2.0], drag, true), [1.0, 0.0]);
+}
+
+#[test]
+fn relative_option_y_is_explicit_bounded_and_keeps_shift_precision() {
+    let ordinary = Drag {
+        node_id: 3,
+        pointer_origin: [0.5, 0.5],
+        node_origin: [0.5, 0.0],
+        modifiers: Modifiers {
+            alt: true,
+            ..Default::default()
+        },
+        relative_option_y: false,
+    };
+    assert_eq!(drag_position([0.5, -0.5], ordinary, true), [0.5, 0.0]);
+    let relative = Drag {
+        relative_option_y: true,
+        ..ordinary
+    };
+    assert_eq!(drag_position([0.5, -0.5], relative, true), [0.5, -1.0]);
+    assert_eq!(drag_position([20.0, -100.0], relative, true), [1.0, -8.0]);
+    assert_eq!(drag_position([-20.0, 100.0], relative, true), [0.0, 8.0]);
+    let fine = Drag {
+        modifiers: Modifiers {
+            alt: true,
+            shift: true,
+            ..Default::default()
+        },
+        ..relative
+    };
+    let position = drag_position([0.5, -0.5], fine, true);
+    assert!((position[1] + 0.1).abs() < 0.00001);
+}
+
+#[test]
+fn pointer_press_lifecycle_distinguishes_outside_release_from_cancellation() {
+    assert_eq!(
+        pointer_end_phases(false, true),
+        (ResponseGraphPhase::Release, None)
+    );
+    assert_eq!(
+        pointer_end_phases(false, false),
+        (ResponseGraphPhase::ReleaseOutside, None)
+    );
+    assert_eq!(
+        pointer_end_phases(true, true),
+        (
+            ResponseGraphPhase::Commit,
+            Some(ResponseGraphPhase::Release)
+        )
+    );
+    assert_eq!(
+        pointer_end_phases(true, false),
+        (
+            ResponseGraphPhase::Commit,
+            Some(ResponseGraphPhase::ReleaseOutside)
+        )
+    );
+}
+
+#[test]
+fn release_hit_test_uses_graph_bounds_while_drag_positions_remain_clamped() {
+    let bounds = Bounds {
+        origin: point(px(10.0), px(20.0)),
+        size: gpui::size(px(100.0), px(80.0)),
+    };
+    let inside = point(px(50.0), px(50.0));
+    let outside = point(px(150.0), px(50.0));
+
+    assert!(point_inside_graph(Some(bounds), inside));
+    assert!(!point_inside_graph(Some(bounds), outside));
+    assert!(!point_inside_graph(None, inside));
+    assert_eq!(
+        pointer_end_phases(true, point_inside_graph(Some(bounds), inside)).1,
+        Some(ResponseGraphPhase::Release)
+    );
+    assert_eq!(
+        pointer_end_phases(true, point_inside_graph(Some(bounds), outside)),
+        (
+            ResponseGraphPhase::Commit,
+            Some(ResponseGraphPhase::ReleaseOutside)
+        )
+    );
+}
+
+#[test]
+fn keyboard_node_cycle_handles_coincident_nodes_and_empty_graphs() {
+    assert_eq!(cycle_node(None, 0, false), None);
+    assert_eq!(cycle_node(None, 4, false), Some(0));
+    assert_eq!(cycle_node(Some(1), 4, false), Some(2));
+    assert_eq!(cycle_node(Some(3), 4, false), Some(0));
+    assert_eq!(cycle_node(None, 4, true), Some(3));
+    assert_eq!(cycle_node(Some(0), 4, true), Some(3));
+    assert_eq!(cycle_node(Some(2), 4, true), Some(1));
+}
+
+#[gpui::test]
+fn set_analyzers_reuses_cached_static_paths_and_rebuilds_on_curve_or_size_change(
+    cx: &mut gpui::TestAppContext,
+) {
+    let style = ControlStyle {
+        background: 0x111111,
+        surface: 0x181818,
+        raised: 0x222222,
+        rail: 0x333333,
+        border: 0x444444,
+        text: 0xeeeeee,
+        muted: 0x888888,
+        accent: 0xffaa00,
+        accent_text: 0x111111,
+        numeric_fill: 0x2a2a2a,
+        hover_text: 0xffffff,
+        focus_marker: 0xffffff,
+        dial_rail: 0x333333,
+        hover: 0x2c2c2c,
+        selection: 0x445566,
+        invalid: 0xcc3333,
+        font_size: 11.0,
+        text_case: crate::TextCase::Lowercase,
+    };
+    let entity = cx.new(|cx| ResponseGraph::new(cx, "cache-test", style));
+    let bounds = Bounds {
+        origin: point(px(0.0), px(0.0)),
+        size: size(px(320.0), px(120.0)),
+    };
+
+    entity.update(cx, |graph, cx| {
+        graph
+            .set_model(
+                ResponseGraphModel {
+                    primary: vec![[0.0, 0.25], [0.5, 0.75], [1.0, 0.5]],
+                    secondary: vec![[0.0, 0.5], [0.5, 0.5], [1.0, 0.5]],
+                    analyzer: None,
+                    input_analyzer: None,
+                    analyzer_peak: None,
+                    nodes: vec![],
+                },
+                style,
+                cx,
+            )
+            .unwrap();
+        assert!(graph.ensure_static_paths(bounds).is_some());
+        assert_eq!(graph.static_path_builds, 1);
+
+        // Repeated frames at same size/style/epoch reuse cached paths.
+        assert!(graph.ensure_static_paths(bounds).is_some());
+        assert_eq!(graph.static_path_builds, 1);
+
+        // Analyzer-only updates validate and update traces without
+        // bumping curve_epoch or re-tessellating static paths.
+        let changed = graph
+            .set_analyzers(
+                Some(vec![[0.0, 0.2], [1.0, 0.8]]),
+                Some(vec![[0.0, 0.1], [1.0, 0.6]]),
+                Some(vec![[0.0, 0.3], [1.0, 0.9]]),
+                cx,
+            )
+            .unwrap();
+        assert!(changed);
+        assert!(graph.ensure_static_paths(bounds).is_some());
+        assert_eq!(graph.static_path_builds, 1);
+
+        // Identical analyzer update is a no-op.
+        assert!(
+            !graph
+                .set_analyzers(
+                    Some(vec![[0.0, 0.2], [1.0, 0.8]]),
+                    Some(vec![[0.0, 0.1], [1.0, 0.6]]),
+                    Some(vec![[0.0, 0.3], [1.0, 0.9]]),
+                    cx,
+                )
+                .unwrap()
+        );
+
+        // Invalid analyzer points are refused without mutating state.
+        assert!(
+            graph
+                .set_analyzers(Some(vec![[0.5, f32::NAN], [1.0, 0.5]]), None, None, cx)
+                .is_err()
+        );
+        assert!(
+            graph
+                .set_analyzers(Some(vec![[0.5, 0.5]]), None, None, cx)
+                .is_err()
+        );
+        assert!(graph.analyzer_layers()[0].is_some());
+
+        // Resizing invalidates the static path cache.
+        let resized = Bounds {
+            origin: point(px(0.0), px(0.0)),
+            size: size(px(400.0), px(120.0)),
+        };
+        assert!(graph.ensure_static_paths(resized).is_some());
+        assert_eq!(graph.static_path_builds, 2);
+
+        // Changing primary response invalidates the static path cache.
+        graph
+            .set_model(
+                ResponseGraphModel {
+                    primary: vec![[0.0, 0.8], [0.5, 0.2], [1.0, 0.6]],
+                    secondary: vec![[0.0, 0.5], [0.5, 0.5], [1.0, 0.5]],
+                    analyzer: None,
+                    input_analyzer: None,
+                    analyzer_peak: None,
+                    nodes: vec![],
+                },
+                style,
+                cx,
+            )
+            .unwrap();
+        assert!(graph.ensure_static_paths(resized).is_some());
+        assert_eq!(graph.static_path_builds, 3);
+    });
+}

@@ -1,0 +1,461 @@
+//! Configuration, model/analyzer/reference updates, static path caching, and
+//! capture/cancellation lifecycle for `ResponseGraph`.
+use super::*;
+
+impl ResponseGraph {
+    pub fn new(cx: &mut Context<Self>, id: impl Into<SharedString>, style: ControlStyle) -> Self {
+        let model = ResponseGraphModel {
+            primary: vec![[0.0, 0.5], [1.0, 0.5]],
+            secondary: vec![[0.0, 0.5], [1.0, 0.5]],
+            analyzer: None,
+            input_analyzer: None,
+            analyzer_peak: None,
+            nodes: Vec::new(),
+        };
+        Self {
+            id: id.into(),
+            model,
+            references: std::sync::Arc::from([]),
+            style,
+            analyzer_style: None,
+            axes: None,
+            curve_epoch: 0,
+            static_paths: None,
+            #[cfg(test)]
+            static_path_builds: 0,
+            bounds: None,
+            drag: None,
+            press: None,
+            relative_option_y_nodes: Vec::new(),
+            editable: false,
+            creation_enabled: false,
+            creation_drag_enabled: false,
+            marquee_start: MarqueeStart::Disabled,
+            marquee: None,
+            creation_hint_resolver: None,
+            creation_hover: None,
+            circular_nodes: false,
+            node_hover_pointer: None,
+            hovered_node: None,
+            creation_hint_was_focused: false,
+            tab_navigation: false,
+            backspace_removal: false,
+            focus: cx.focus_handle(),
+            focus_blur: None,
+            scroll: scroll::State::default(),
+        }
+    }
+
+    /// Optional owner-authored normalized axes; all graphics and input share this plot.
+    pub fn set_axes(
+        &mut self,
+        axes: Option<ResponseGraphAxes>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
+        if axes.as_ref().is_some_and(|axes| !axes.valid()) {
+            return Err("invalid response graph axes");
+        }
+        if self.axes != axes {
+            self.axes = axes;
+            self.curve_epoch = self.curve_epoch.wrapping_add(1);
+            self.refresh_creation_hint(cx);
+            cx.notify();
+        }
+        Ok(())
+    }
+
+    /// Actual normalized plot rectangle, excluding optional axis labels.
+    pub fn plot_bounds(&self) -> Option<Bounds<Pixels>> {
+        self.bounds
+            .map(|bounds| axes::plot_bounds(bounds, self.axes.is_some()))
+    }
+
+    /// Use circular node markers that fill on hover or selection. Input events
+    /// and hit targets remain the same as the default graph presentation.
+    pub fn set_circular_nodes(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.circular_nodes != enabled {
+            self.circular_nodes = enabled;
+            self.refresh_node_hover(cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn refresh_node_hover(&mut self, cx: &mut Context<Self>) {
+        let next = self
+            .circular_nodes
+            .then_some(self.node_hover_pointer)
+            .flatten()
+            .and_then(|pointer| self.pointer_hit(pointer))
+            .and_then(|(_, hit)| match hit {
+                creation_hint::Hit::Node(id) => Some(id),
+                creation_hint::Hit::Blank { .. } => None,
+            });
+        if self.hovered_node != next {
+            self.hovered_node = next;
+            cx.notify();
+        }
+    }
+
+    /// Allow blank plot presses to create one owner-defined point. Creation
+    /// uses the first press by default or the second with plain blank marquee.
+    pub fn set_creation_enabled(&mut self, enabled: bool) {
+        self.creation_enabled = enabled;
+        if !enabled {
+            self.creation_hover = None;
+        }
+    }
+
+    /// Continue a blank press as Begin/Change/Commit/Release (or Cancel), using
+    /// node_id zero throughout. The owner previews and commits its own stable
+    /// identity; publication cannot redirect an already released pointer.
+    /// Disabled by default so existing click-only owners retain their behavior.
+    pub fn set_creation_drag_enabled(&mut self, enabled: bool) {
+        self.creation_drag_enabled = enabled;
+    }
+
+    /// Opt into marquee selection from Shift blank presses (see
+    /// [`crate::marquee`]). Plain blank presses keep the ordinary creation
+    /// stream. A Shift blank press that crosses the drag threshold draws a band
+    /// and emits [`ResponseGraphMarqueeEvent`]s; without movement it emits
+    /// Create on release when creation is enabled (closed by a node-zero
+    /// Release for creation-drag owners), otherwise a Commit with an empty set
+    /// so the owner clears its selection. Option Shift blank presses on
+    /// creation-drag owners keep the held creation stream. Node presses keep
+    /// their select/drag stream: owners moving a multi-selection apply the
+    /// dragged node's delta to the other selected nodes in one edit.
+    pub fn set_marquee_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.set_marquee_start(
+            if enabled {
+                MarqueeStart::Shift
+            } else {
+                MarqueeStart::Disabled
+            },
+            cx,
+        );
+    }
+
+    /// Use blank drags for marquee selection and stationary blank clicks to
+    /// clear it. With creation enabled, a blank double-click starts creation
+    /// on its second press and can continue directly into a creation drag.
+    /// Shift+Cmd still toggles the marquee hits against the prior selection.
+    pub fn set_blank_marquee_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.set_marquee_start(
+            if enabled {
+                MarqueeStart::Blank
+            } else {
+                MarqueeStart::Disabled
+            },
+            cx,
+        );
+    }
+
+    fn set_marquee_start(&mut self, start: MarqueeStart, cx: &mut Context<Self>) {
+        if self.marquee_start != start && self.marquee.is_some() {
+            self.cancel(cx);
+        }
+        self.marquee_start = start;
+    }
+
+    /// Opt existing nodes into relative vertical Option drags, independent of
+    /// their bounded display Y coordinate. Empty by default. Only these pointer
+    /// streams may emit position Y outside [0, 1], bounded to [-8, 8]. Owners
+    /// subtract the Begin node origin and apply their existing parameter codec.
+    pub fn set_relative_option_y_nodes(
+        &mut self,
+        mut nodes: Vec<u32>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
+        if nodes.len() > MAX_NODES || nodes.contains(&0) {
+            return Err("invalid relative drag nodes");
+        }
+        nodes.sort_unstable();
+        nodes.dedup();
+        if self
+            .drag
+            .is_some_and(|drag| drag.relative_option_y && !nodes.contains(&drag.node_id))
+            || self
+                .press
+                .is_some_and(|press| press.relative_option_y && !nodes.contains(&press.node_id))
+        {
+            self.cancel(cx);
+        }
+        self.relative_option_y_nodes = nodes;
+        Ok(())
+    }
+
+    /// Capture Backspace only while this graph owns focus. Owners decide how
+    /// an emitted stable node identity maps to their canonical removal command.
+    /// Empty, disabled or held-pointer graphs consume the key without removal.
+    /// Its scoped Escape binding preserves held-pointer cancellation before
+    /// ancestor application actions can handle the key.
+    pub fn set_backspace_removal(&mut self, enabled: bool) {
+        self.backspace_removal = enabled;
+    }
+
+    /// Opt into rendered-order Tab traversal; unavailable controls are skipped.
+    /// Owners choose participation without changing pointer or edit semantics.
+    pub fn set_tab_navigation(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        self.tab_navigation = enabled;
+        let tab_stop = self.tab_navigation && self.editable;
+        if self.focus.tab_stop != tab_stop {
+            self.focus = self.focus.clone().tab_index(0).tab_stop(tab_stop);
+            cx.notify();
+        }
+    }
+
+    /// Borrow the accepted analyzer curves, output first then input, in normalized display
+    /// coordinates. This transfers no capture, FFT or project ownership and
+    /// does not expose the separate held node-position gesture.
+    pub fn analyzer_layers(&self) -> [Option<&[[f32; 2]]>; 2] {
+        [
+            self.model.analyzer.as_deref(),
+            self.model.input_analyzer.as_deref(),
+        ]
+    }
+
+    /// Install at most four bounded, noninteractive curves. Invalid input leaves
+    /// the previous display intact. Repaints only clone the shared allocation.
+    pub fn set_references(
+        &mut self,
+        references: Vec<ResponseGraphReference>,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
+        if references.len() > 4
+            || references.iter().any(|curve| {
+                !(2..=MAX_CURVE_POINTS).contains(&curve.points.len())
+                    || !valid_curve(&curve.points)
+                    || curve.color > 0xffffff
+                    || !curve.opacity.is_finite()
+                    || !(0.0..=1.0).contains(&curve.opacity)
+            })
+        {
+            return Err("invalid graph references");
+        }
+        if self.references.as_ref() != references.as_slice() {
+            self.references = references.into();
+            self.curve_epoch = self.curve_epoch.wrapping_add(1);
+            cx.notify();
+        }
+        Ok(())
+    }
+
+    pub fn references(&self) -> &[ResponseGraphReference] {
+        &self.references
+    }
+
+    /// Update only the live analyzer traces without cloning or re-validating
+    /// static response curves, nodes, or re-tessellating cached grid/response
+    /// paths. Returns `Ok(true)` when any analyzer curve changed.
+    pub fn set_analyzers(
+        &mut self,
+        analyzer: Option<Vec<[f32; 2]>>,
+        input_analyzer: Option<Vec<[f32; 2]>>,
+        analyzer_peak: Option<Vec<[f32; 2]>>,
+        cx: &mut Context<Self>,
+    ) -> Result<bool, &'static str> {
+        if !valid_optional_analyzer(analyzer.as_deref())
+            || !valid_optional_analyzer(input_analyzer.as_deref())
+            || !valid_optional_analyzer(analyzer_peak.as_deref())
+        {
+            return Err("invalid response graph analyzer");
+        }
+        if self.model.analyzer == analyzer
+            && self.model.input_analyzer == input_analyzer
+            && self.model.analyzer_peak == analyzer_peak
+        {
+            return Ok(false);
+        }
+        self.model.analyzer = analyzer;
+        self.model.input_analyzer = input_analyzer;
+        self.model.analyzer_peak = analyzer_peak;
+        cx.notify();
+        Ok(true)
+    }
+
+    pub fn set_model(
+        &mut self,
+        model: ResponseGraphModel,
+        style: ControlStyle,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
+        model.validate()?;
+        let style = style.validate()?;
+        let curves_changed =
+            self.model.primary != model.primary || self.model.secondary != model.secondary;
+        if curves_changed
+            || self.model.analyzer != model.analyzer
+            || self.model.input_analyzer != model.input_analyzer
+            || self.model.analyzer_peak != model.analyzer_peak
+            || self.model.nodes != model.nodes
+            || self.style != style
+        {
+            self.model = model;
+            if curves_changed {
+                self.curve_epoch = self.curve_epoch.wrapping_add(1);
+            }
+            self.retire_missing_scroll_node(cx);
+            self.style = style;
+            self.refresh_creation_hint(cx);
+            self.refresh_node_hover(cx);
+            cx.notify();
+        }
+        Ok(())
+    }
+
+    pub(super) fn ensure_static_paths(
+        &mut self,
+        bounds: Bounds<Pixels>,
+    ) -> Option<std::rc::Rc<CachedStaticPaths>> {
+        let plot = axes::plot_bounds(bounds, self.axes.is_some());
+        if plot.size.width <= px(0.0) || plot.size.height <= px(0.0) {
+            return None;
+        }
+        let key = StaticPathCacheKey::new(plot, self.style, self.curve_epoch);
+        if let Some(cached) = &self.static_paths
+            && cached.key == key
+        {
+            return Some(std::rc::Rc::clone(cached));
+        }
+        let origin = plot.origin;
+        let width = plot.size.width;
+        let height = plot.size.height;
+        let grid = paint::build_grid_path(origin, width, height, self.axes.as_ref());
+        let references = self
+            .references
+            .iter()
+            .filter_map(|reference| {
+                let path =
+                    paint::build_curve_path(origin, width, height, &reference.points, px(0.8))?;
+                let color = gpui::Hsla::from(rgb(reference.color)).alpha(reference.opacity);
+                Some((path, color))
+            })
+            .collect();
+        let secondary =
+            paint::build_curve_path(origin, width, height, &self.model.secondary, px(0.75));
+        let primary = paint::build_curve_path(origin, width, height, &self.model.primary, px(1.15));
+        let cached = std::rc::Rc::new(CachedStaticPaths {
+            key,
+            grid,
+            references,
+            secondary,
+            primary,
+        });
+        #[cfg(test)]
+        {
+            self.static_path_builds = self.static_path_builds.saturating_add(1);
+        }
+        self.static_paths = Some(std::rc::Rc::clone(&cached));
+        Some(cached)
+    }
+
+    /// Inject semantic analyzer colors without changing response appearance.
+    pub fn set_analyzer_style(
+        &mut self,
+        style: ResponseGraphAnalyzerStyle,
+        cx: &mut Context<Self>,
+    ) -> Result<(), &'static str> {
+        if style.input > 0xffffff || style.output > 0xffffff {
+            return Err("invalid analyzer style");
+        }
+        if self.analyzer_style != Some(style) {
+            self.analyzer_style = Some(style);
+            cx.notify();
+        }
+        Ok(())
+    }
+
+    /// Current displayed node position, without waiting for the next paint.
+    pub fn node_position(&self, id: u32) -> Option<[f32; 2]> {
+        self.model
+            .nodes
+            .iter()
+            .find(|node| node.id == id)
+            .map(|node| node.position)
+    }
+
+    pub fn is_dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
+    /// Opt into focused keyboard node selection/editing and fine pointer drags.
+    /// The default preserves the graph's existing select-and-drag behavior.
+    pub fn set_editable(&mut self, editable: bool, cx: &mut Context<Self>) {
+        if !editable {
+            self.finish_scroll(true, cx);
+            self.clear_creation_hint(cx);
+        }
+        if self.editable != editable {
+            self.editable = editable;
+            let tab_stop = self.tab_navigation && self.editable;
+            if self.focus.tab_stop != tab_stop {
+                self.focus = self.focus.clone().tab_index(0).tab_stop(tab_stop);
+            }
+            cx.notify();
+        }
+    }
+
+    pub fn cancel(&mut self, cx: &mut Context<Self>) {
+        self.clear_creation_hint(cx);
+        self.finish_scroll(true, cx);
+        if let Some(press) = self.marquee.take() {
+            if press.active {
+                cx.emit(ResponseGraphMarqueeEvent {
+                    phase: ResponseGraphMarqueePhase::Cancel,
+                    selected: press.base,
+                    modifiers: press.modifiers,
+                });
+            }
+            cx.notify();
+        }
+        if let Some(drag) = self.drag.take() {
+            let position = self
+                .model
+                .nodes
+                .iter()
+                .find(|node| node.id == drag.node_id)
+                .map_or([0.5, 0.5], |node| node.position);
+            cx.emit(ResponseGraphEvent {
+                phase: ResponseGraphPhase::Cancel,
+                node_id: drag.node_id,
+                position,
+                modifiers: drag.modifiers,
+            });
+            cx.notify();
+        } else if let Some(press) = self.press.take() {
+            cx.emit(ResponseGraphEvent {
+                phase: ResponseGraphPhase::Cancel,
+                node_id: press.node_id,
+                position: press.node_origin,
+                modifiers: press.modifiers,
+            });
+            cx.notify();
+        }
+    }
+
+    /// Release active node pointer capture without emitting a `Cancel` event.
+    /// Used when the owning editor finalizes or supersedes the live gesture
+    /// via a barrier (such as Undo, Redo, or Save) while the pointer is held.
+    pub fn release_pointer_capture(&mut self, cx: &mut Context<Self>) {
+        self.clear_creation_hint(cx);
+        let changed = self.drag.take().is_some() | self.press.take().is_some();
+        if changed {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn normalized_position(&self, position: Point<Pixels>) -> Option<[f32; 2]> {
+        self.unclamped_position(position)
+            .map(|position| position.map(|value| value.clamp(0.0, 1.0)))
+    }
+
+    pub(super) fn unclamped_position(&self, position: Point<Pixels>) -> Option<[f32; 2]> {
+        let bounds = self.plot_bounds()?;
+        if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
+            return None;
+        }
+        Some([
+            (position.x - bounds.left()) / bounds.size.width,
+            1.0 - (position.y - bounds.top()) / bounds.size.height,
+        ])
+    }
+}
