@@ -89,7 +89,7 @@ pub struct SessionMidiClip {
     pub(crate) playback_offset: BeatTime,
     pub(crate) flavor: crate::ClipFlavor,
     pub(crate) id: ClipId,
-    pub(crate) name: String,
+    pub(crate) name: Arc<str>,
     pub(crate) source: Arc<MidiSource>,
     pub(crate) volume: crate::MidiClipVolume,
 }
@@ -160,7 +160,7 @@ pub struct SessionAudioClip {
     pub(crate) active: bool,
     pub(crate) flavor: crate::ClipFlavor,
     pub(crate) id: ClipId,
-    pub(crate) name: String,
+    pub(crate) name: Arc<str>,
     pub(crate) asset: crate::AssetId,
     pub(crate) source_start: u64,
     pub(crate) source_end: u64,
@@ -371,7 +371,7 @@ pub(crate) fn apply(
                     playback_offset: crate::BeatTime::ZERO,
                     flavor: crate::ClipFlavor::default(),
                     id,
-                    name,
+                    name: name.into(),
                     volume: crate::MidiClipVolume::default(),
                     source: Arc::new(MidiSource::defaults(source_length)),
                 }),
@@ -403,7 +403,7 @@ pub(crate) fn apply(
                     active: true,
                     flavor: crate::ClipFlavor::default(),
                     id,
-                    name,
+                    name: name.into(),
                     asset,
                     source_start,
                     source_end,
@@ -678,7 +678,7 @@ pub(crate) fn apply(
                     _ => None,
                 })
                 .ok_or(Invalid("session midi clip no longer exists"))?;
-            target.name = name;
+            target.name = name.into();
             Ok(Created::None)
         }
         _ => Err(Invalid("not a session command")),
@@ -776,39 +776,26 @@ fn duplicate_scene(project: &mut crate::Project, scene: SceneId) -> Result<Creat
     {
         let content = match &cell.content {
             SessionCellContent::Stop => SessionCellContent::Stop,
-            SessionCellContent::Midi(clip) => {
-                let mut name = String::new();
-                name.try_reserve_exact(clip.name.len())
-                    .map_err(|_| Invalid("could not reserve session clip name storage"))?;
-                name.push_str(&clip.name);
-
-                SessionCellContent::Midi(SessionMidiClip {
-                    active: clip.active,
-                    playback_offset: clip.playback_offset,
-                    flavor: clip.flavor,
-                    id: ClipId(0),
-                    name,
-                    volume: clip.volume.clone(),
-                    source: Arc::new(clip.source.private_copy()?),
-                })
-            }
-            SessionCellContent::Audio(clip) => {
-                let mut name = String::new();
-                name.try_reserve_exact(clip.name.len())
-                    .map_err(|_| Invalid("could not reserve session clip name storage"))?;
-                name.push_str(&clip.name);
-                SessionCellContent::Audio(SessionAudioClip {
-                    active: clip.active,
-                    flavor: clip.flavor,
-                    id: ClipId(0),
-                    name,
-                    asset: clip.asset,
-                    source_start: clip.source_start,
-                    source_end: clip.source_end,
-                    loop_range: clip.loop_range,
-                    gain: clip.gain,
-                })
-            }
+            SessionCellContent::Midi(clip) => SessionCellContent::Midi(SessionMidiClip {
+                active: clip.active,
+                playback_offset: clip.playback_offset,
+                flavor: clip.flavor,
+                id: ClipId(0),
+                name: clip.name.clone(),
+                volume: clip.volume.clone(),
+                source: Arc::new(clip.source.private_copy()?),
+            }),
+            SessionCellContent::Audio(clip) => SessionCellContent::Audio(SessionAudioClip {
+                active: clip.active,
+                flavor: clip.flavor,
+                id: ClipId(0),
+                name: clip.name.clone(),
+                asset: clip.asset,
+                source_start: clip.source_start,
+                source_end: clip.source_end,
+                loop_range: clip.loop_range,
+                gain: clip.gain,
+            }),
         };
         duplicated_cells.push(SessionCell {
             track: cell.track,
@@ -1004,7 +991,7 @@ fn copy_arrangement_audio_to_session(
     ensure_clip_room(project, 1)?;
     reserve_cell(project)?;
     let id = ClipId(project.allocate_id()?);
-    let name = original.name().to_owned();
+    let name = original.name.clone();
     crate::edit::name_valid(&name)?;
     project.session.cells.push(SessionCell {
         track,

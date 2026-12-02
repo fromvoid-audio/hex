@@ -18,18 +18,18 @@ pub(crate) fn rename(project: &mut Project, id: ClipId, name: String) -> Result<
             return Ok(Created::None);
         }
         if let Some(clip) = track.midi_clip_mut(id) {
-            clip.name = name;
+            clip.name = name.into();
             return Ok(Created::None);
         }
     }
     for cell in &mut project.session.cells {
         match &mut cell.content {
             SessionCellContent::Audio(c) if c.id == id => {
-                c.name = name;
+                c.name = name.into();
                 return Ok(Created::None);
             }
             SessionCellContent::Midi(c) if c.id == id => {
-                c.name = name;
+                c.name = name.into();
                 return Ok(Created::None);
             }
             _ => {}

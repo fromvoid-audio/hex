@@ -1279,7 +1279,7 @@ fn repeated_console_audio_links_keep_one_source_after_restore() {
         let crate::SessionCellContent::Audio(clip) = &cell.content else {
             panic!("audio")
         };
-        assert_eq!(clip.name, "linked");
+        assert_eq!(clip.name(), "linked");
     }
     assert_eq!(editor.project().aliases.sources.len(), 1);
     assert_eq!(

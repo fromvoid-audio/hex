@@ -229,7 +229,7 @@ pub struct MidiClip {
     pub(crate) content_view: Option<crate::ContentWindow>,
     pub(crate) active: bool,
     pub(crate) playback_offset: BeatTime,
-    pub(crate) name: String,
+    pub(crate) name: Arc<str>,
     pub(crate) flavor: crate::ClipFlavor,
     pub(crate) id: ClipId,
     pub(crate) start: BeatTime,
