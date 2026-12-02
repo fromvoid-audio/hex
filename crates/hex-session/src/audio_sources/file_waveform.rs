@@ -6,11 +6,11 @@ use hex_media::{
     ResampleKernel, ResamplePlan, ResampleVersion,
     waveform::{PeakBuilder, Waveform},
 };
-const MAX_BINS: usize = 1024;
+const MAX_BINS: usize = hex_media::waveform::MAX_BINS;
 const WINDOW: usize = 4096;
 const MAX_SCRATCH: usize = 4096;
 /// Minimum newly completed peak bins between live display preview publications
-/// during background import reads (also publishes immediately upon completion).
+/// during background import reads (scales with `total_bins` to ~128 updates).
 const LIVE_PEAK_BIN_STEP: usize = 8;
 
 pub(super) struct PeakPublishThrottle {
@@ -28,9 +28,10 @@ impl PeakPublishThrottle {
         publish: &mut dyn FnMut(&PeakBuilder),
     ) {
         let completed = peaks.completed_bins().len();
+        let total = peaks.total_bins();
+        let step = (total / 128).max(LIVE_PEAK_BIN_STEP);
         if completed > self.published_bins
-            && (completed - self.published_bins >= LIVE_PEAK_BIN_STEP
-                || completed == peaks.total_bins())
+            && (completed - self.published_bins >= step || completed == total)
         {
             self.published_bins = completed;
             publish(peaks);
