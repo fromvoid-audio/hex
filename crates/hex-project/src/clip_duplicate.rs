@@ -155,14 +155,7 @@ fn place_incoming(
 ) -> Result<Created, Invalid> {
     let created = if alias {
         for member in &mut incoming {
-            let original = member.id();
-            crate::clip_alias_commands::source(project, original)?;
-            // First admission of plain audio installs an editable source.
-            if let ClipGroupContent::Audio(clip) = &mut member.content
-                && clip.edit.is_none()
-            {
-                clip.edit = project.clip(original).and_then(|clip| clip.edit.clone());
-            }
+            crate::clip_alias_commands::prepare_link(project, member)?;
         }
         crate::clip_group::place_linked_copy(project, incoming, protect_originals)?
     } else {

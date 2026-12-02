@@ -6,7 +6,7 @@ use crate::{
 };
 use std::{collections::BTreeSet, sync::Arc};
 
-pub(crate) fn source(project: &mut Project, clip: ClipId) -> Result<AliasSourceId, Invalid> {
+fn source(project: &mut Project, clip: ClipId) -> Result<AliasSourceId, Invalid> {
     if let Some(id) = project.clip_alias(clip) {
         return Ok(id);
     }
@@ -42,6 +42,41 @@ pub(crate) fn source(project: &mut Project, clip: ClipId) -> Result<AliasSourceI
             .ok_or(Invalid("alias clip no longer exists"))?;
         Content::ConsoleAudio(audio.asset)
     };
+    register_source(project, clip, content)
+}
+
+pub(crate) fn prepare_link(
+    project: &mut Project,
+    member: &mut crate::ClipGroupPreview,
+) -> Result<(), Invalid> {
+    let original = member.id();
+    if project.clip_alias(original).is_some() {
+        return Ok(());
+    }
+    match &mut member.content {
+        crate::ClipGroupContent::Midi(clip) => {
+            register_source(
+                project,
+                original,
+                Content::Midi(Arc::clone(&clip.source.content)),
+            )?;
+        }
+        crate::ClipGroupContent::Audio(clip) => {
+            source(project, original)?;
+            // First admission of plain audio installs an editable source.
+            if clip.edit.is_none() {
+                clip.edit = project.clip(original).and_then(|clip| clip.edit.clone());
+            }
+        }
+    }
+    Ok(())
+}
+
+fn register_source(
+    project: &mut Project,
+    clip: ClipId,
+    content: Content,
+) -> Result<AliasSourceId, Invalid> {
     let id = AliasSourceId(project.allocate_id()?);
     let aliases = Arc::make_mut(&mut project.aliases);
     aliases.sources.insert(id, content);
