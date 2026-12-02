@@ -1051,3 +1051,100 @@ fn speculative_unflushed_svf_matches_oracle_across_active_and_quiet_replay() {
         }
     }
 }
+
+#[test]
+fn wrap_free_lfo_advance_and_reused_scratch_match_scalar_oracle_bit_for_bit() {
+    use hex_lattice::PreparedOwnedProcessorRuntime;
+
+    let base = DEFINITION.default_state().unwrap();
+    // Rate chosen so 256-frame blocks traverse wrap-free spans AND cross integer
+    // phase/offset boundaries across 6 consecutive blocks, exercising both the
+    // fast path and wrap fallback while reusing InlineOwnedRuntime's FilterBlockScratch.
+    let fast_rate = patch(
+        &patch(&base, LFO_RATE, ParameterValue::Float(11.5)),
+        LFO_SHAPE,
+        ParameterValue::Choice(5), // S&H exposes any phase/wrap divergence
+    );
+    let cases = [
+        (
+            "phase0",
+            patch(&fast_rate, LFO_PHASE, ParameterValue::Float(0.0)),
+        ),
+        (
+            "phase90",
+            patch(&fast_rate, LFO_PHASE, ParameterValue::Float(90.0)),
+        ),
+        (
+            "phase180",
+            patch(&fast_rate, LFO_PHASE, ParameterValue::Float(180.0)),
+        ),
+        (
+            "phase270",
+            patch(&fast_rate, LFO_PHASE, ParameterValue::Float(270.0)),
+        ),
+        (
+            "spin",
+            patch(
+                &patch(&fast_rate, LFO_STEREO_MODE, ParameterValue::Choice(1)),
+                LFO_SPIN,
+                ParameterValue::Float(37.0),
+            ),
+        ),
+    ];
+
+    let input: Vec<[f32; 2]> = (0..1_536)
+        .map(|i| {
+            [
+                0.42 * ((i as f32) * 0.11 + 0.2).sin(),
+                -0.38 * ((i as f32) * 0.17 + 0.1).cos(),
+            ]
+        })
+        .collect();
+
+    for (label, state) in cases {
+        let prepared = FilterDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
+        let mut owned = PreparedOwnedProcessorRuntime::create_runtime(&prepared).unwrap();
+        let oracle_box = PreparedNativeProcessor::create_runtime(&prepared);
+        let mut oracle = *oracle_box.as_any().downcast_ref::<FilterRuntime>().unwrap();
+
+        let mut fast_out = input.clone();
+        let mut oracle_out = input.clone();
+        for chunk_idx in 0..6 {
+            let start = chunk_idx * 256;
+            let end = start + 256;
+            owned.begin_block();
+            owned.process_block(&mut fast_out[start..end], &EMPTY_DEVICE_RESOURCES);
+            owned.commit_block();
+            oracle.process_frames_scalar_oracle(&mut oracle_out[start..end], false);
+        }
+        for i in 0..input.len() {
+            assert_eq!(
+                fast_out[i].map(f32::to_bits),
+                oracle_out[i].map(f32::to_bits),
+                "{label} diverged at frame {i}"
+            );
+        }
+        // Enable LFO depth via retargeted inherit_from so exact phase_l, phase_r,
+        // and S&H RNG values after 1,536 frames are directly observable in PCM.
+        let active_state = patch(&state, LFO_AMOUNT, ParameterValue::Float(2.0));
+        let active_prep = FilterDefinition::prepare_owned(&active_state, 48_000, &[]).unwrap();
+        let mut active_fast = PreparedOwnedProcessorRuntime::create_runtime(&active_prep).unwrap();
+        let mut active_oracle = PreparedNativeProcessor::create_runtime(&active_prep);
+        active_fast.inherit_from(owned.as_ref());
+        active_oracle.copy_history_from(&oracle);
+
+        let mut probe_fast = input[..128].to_vec();
+        let mut probe_oracle = probe_fast.clone();
+        active_fast.begin_block();
+        active_fast.process_block(&mut probe_fast, &EMPTY_DEVICE_RESOURCES);
+        active_fast.commit_block();
+        active_oracle.process_block(&mut probe_oracle, &EMPTY_DEVICE_RESOURCES);
+        for i in 0..probe_fast.len() {
+            assert_eq!(
+                probe_fast[i].map(f32::to_bits),
+                probe_oracle[i].map(f32::to_bits),
+                "{label} post-block LFO/S&H state diverged at frame {i}"
+            );
+        }
+    }
+}

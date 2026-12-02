@@ -26,6 +26,22 @@ fn detector_peak_f64(l: f64, r: f64, env_key_routing: u32) -> f64 {
 
 const SVF_SPECULATIVE_CHUNK: usize = 256;
 
+/// Reusable per-block scratch buffer for `FilterRuntime`, owned by the
+/// control-allocated [`crate::InlineOwnedRuntime`] wrapper so hot settled SVF
+/// blocks avoid zero-initializing a 2 KiB stack buffer on every call.
+pub struct FilterBlockScratch {
+    out_buf: [StereoFrame; SVF_SPECULATIVE_CHUNK],
+}
+
+impl Default for FilterBlockScratch {
+    #[inline]
+    fn default() -> Self {
+        Self {
+            out_buf: [[0.0; 2]; SVF_SPECULATIVE_CHUNK],
+        }
+    }
+}
+
 #[inline(always)]
 fn step_envelope_no_hold_stereo(dry: [f64; 2], env_level: &mut f64, atk: f64, rel: f64) {
     let peak = dry[0].abs().max(dry[1].abs()).min(1.0);
@@ -475,9 +491,9 @@ fn run_svf_stereo_no_hold_clean(
     svf_a: f64,
     mix_norm: f64,
     dry_mix: f64,
+    out_buf: &mut [StereoFrame; SVF_SPECULATIVE_CHUNK],
 ) {
     let is_lowpass = full_wet.weights() == [1.0, 0.0, 0.0];
-    let mut out_buf = [[0.0_f32; 2]; SVF_SPECULATIVE_CHUNK];
     for chunk in frames.chunks_mut(SVF_SPECULATIVE_CHUNK) {
         let n = chunk.len();
         let ok = if is_lowpass {
@@ -684,6 +700,9 @@ impl FilterRuntime {
     }
 
     pub(super) fn advance_lfo_phases_n(&mut self, step_l: f64, count: usize) {
+        if count == 0 {
+            return;
+        }
         if step_l == 0.0 {
             if !self.base.lfo_spin_mode {
                 self.phase_r = if self.phase_offset == 0.0 {
@@ -693,6 +712,50 @@ impl FilterRuntime {
                 };
             }
             return;
+        }
+        // Fast wrap-free path (0-ULP bit-exact with per-sample `advance_lfo_phases`):
+        // when neither channel can cross an integer phase boundary over `count`
+        // additions, S&H cannot retrigger and wrapping is needed at most once
+        // for `phase_r` at the end of the block.
+        if count <= 1024 && step_l > 0.0 && step_l < 1.0 && self.phase_l >= 0.0 {
+            let span_l = (count as f64) * step_l;
+            if self.phase_l + span_l < 0.999 {
+                if !self.base.lfo_spin_mode {
+                    let off = self.phase_offset;
+                    let r_no_wrap = off == 0.0
+                        || (off >= 0.0
+                            && (self.phase_l + span_l + off < 0.999
+                                || (self.phase_l + off >= 1.001
+                                    && self.phase_l + span_l + off < 1.999)));
+                    if r_no_wrap {
+                        let mut p = self.phase_l;
+                        for _ in 0..count {
+                            p += step_l;
+                        }
+                        self.phase_l = p;
+                        self.phase_r = if off == 0.0 {
+                            p
+                        } else {
+                            wrap_unit_nonneg(p + off)
+                        };
+                        return;
+                    }
+                } else {
+                    let step_r = step_l * (1.0 + self.lfo_spin_ratio);
+                    if step_r >= 0.0
+                        && self.phase_r >= 0.0
+                        && self.phase_r + (count as f64) * step_r < 0.999
+                    {
+                        let mut ph = [self.phase_l, self.phase_r];
+                        for _ in 0..count {
+                            ph = [ph[0] + step_l, ph[1] + step_r];
+                        }
+                        self.phase_l = ph[0];
+                        self.phase_r = ph[1];
+                        return;
+                    }
+                }
+            }
         }
         if !self.base.lfo_spin_mode && self.phase_offset == 0.0 && step_l < 1.0 {
             let mut p = self.phase_l;
@@ -716,6 +779,7 @@ impl FilterRuntime {
     }
 
     #[inline(always)]
+    #[allow(clippy::too_many_arguments)]
     fn run_unmodulated_svf<const IDENTITY_DRIVE: bool, const BYPASSED: bool>(
         &mut self,
         frames: &mut [StereoFrame],
@@ -723,6 +787,7 @@ impl FilterRuntime {
         svf_a: f64,
         mix_norm: f64,
         dry_mix: f64,
+        scratch: &mut FilterBlockScratch,
     ) {
         let env_key_routing = self.base.env_key_routing;
         let env_hold_frames = self.env_hold_frames;
@@ -755,6 +820,7 @@ impl FilterRuntime {
                 svf_a,
                 mix_norm,
                 dry_mix,
+                &mut scratch.out_buf,
             );
             self.lane[0].set_states([[s0_ic1[0], s0_ic2[0]], [s1_ic1[0], s1_ic2[0]]]);
             self.lane[1].set_states([[s0_ic1[1], s0_ic2[1]], [s1_ic1[1], s1_ic2[1]]]);
@@ -1139,6 +1205,7 @@ impl FilterRuntime {
         cache: &StaticModeCache,
         step_l: f64,
         bypassed: bool,
+        scratch: &mut FilterBlockScratch,
     ) {
         self.silent_frames = 0;
         self.modulation[0].reset(0.0);
@@ -1156,22 +1223,22 @@ impl FilterRuntime {
                 match (identity_drive, bypassed) {
                     (true, false) => {
                         self.run_unmodulated_svf::<true, false>(
-                            frames, full_wet, svf_a, mix_norm, dry_mix,
+                            frames, full_wet, svf_a, mix_norm, dry_mix, scratch,
                         );
                     }
                     (false, false) => {
                         self.run_unmodulated_svf::<false, false>(
-                            frames, full_wet, svf_a, mix_norm, dry_mix,
+                            frames, full_wet, svf_a, mix_norm, dry_mix, scratch,
                         );
                     }
                     (true, true) => {
                         self.run_unmodulated_svf::<true, true>(
-                            frames, full_wet, svf_a, mix_norm, dry_mix,
+                            frames, full_wet, svf_a, mix_norm, dry_mix, scratch,
                         );
                     }
                     (false, true) => {
                         self.run_unmodulated_svf::<false, true>(
-                            frames, full_wet, svf_a, mix_norm, dry_mix,
+                            frames, full_wet, svf_a, mix_norm, dry_mix, scratch,
                         );
                     }
                 }

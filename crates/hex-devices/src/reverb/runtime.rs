@@ -560,6 +560,7 @@ impl PreparedReverb {
             inputs,
             lines,
             allpasses,
+            settled_scratch: settled::ReverbSettledScratch::zeroed(),
         })
     }
 }

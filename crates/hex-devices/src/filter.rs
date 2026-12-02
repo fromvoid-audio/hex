@@ -22,7 +22,7 @@ mod tests;
 use bindings::{BINDINGS, DESCRIPTORS};
 pub use definition::{DEFINITION, FilterDefinition, modulated_response, response};
 use hex_lattice_contract::DeviceTypeId;
-pub use runtime::{FilterRuntime, PreparedFilter};
+pub use runtime::{FilterBlockScratch, FilterRuntime, PreparedFilter};
 use settings::{Settings, parameter_index};
 
 pub const TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.filter");

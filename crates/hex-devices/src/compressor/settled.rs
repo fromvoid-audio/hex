@@ -3,6 +3,104 @@ use super::*;
 
 const CHUNK: usize = 64;
 
+#[derive(Clone, Copy)]
+struct NoFlushFloors {
+    key: [u64; 5],
+    rms: f64,
+    env: f64,
+    ar: f64,
+    rdb: f64,
+    gdb: f64,
+}
+
+impl Default for NoFlushFloors {
+    fn default() -> Self {
+        Self {
+            key: [u64::MAX; 5],
+            rms: f64::INFINITY,
+            env: f64::INFINITY,
+            ar: f64::INFINITY,
+            rdb: f64::INFINITY,
+            gdb: f64::INFINITY,
+        }
+    }
+}
+
+/// Control-allocated per-instance scratch owned by [`crate::InlineOwnedRuntime`]
+/// to reuse Compressor settled chunk buffers and cached no-flush decay floors
+/// across audio blocks without per-block stack zeroing or `powi`/`fdiv` work.
+pub struct CompressorBlockScratch {
+    env_buf: [f64; CHUNK],
+    work_buf: [f64; CHUNK],
+    floors: NoFlushFloors,
+}
+
+impl Default for CompressorBlockScratch {
+    fn default() -> Self {
+        Self {
+            env_buf: [0.0; CHUNK],
+            work_buf: [0.0; CHUNK],
+            floors: NoFlushFloors::default(),
+        }
+    }
+}
+
+impl CompressorBlockScratch {
+    #[inline]
+    fn floors_for(
+        &mut self,
+        rms_alpha: f64,
+        attack_alpha: f64,
+        release_alpha: f64,
+        auto_release_alpha: f64,
+        gain_alpha: f64,
+    ) -> NoFlushFloors {
+        let key = [
+            rms_alpha.to_bits(),
+            attack_alpha.to_bits(),
+            release_alpha.to_bits(),
+            auto_release_alpha.to_bits(),
+            gain_alpha.to_bits(),
+        ];
+        if self.floors.key != key {
+            self.floors = Self::compute_floors(
+                key,
+                rms_alpha,
+                attack_alpha,
+                release_alpha,
+                auto_release_alpha,
+                gain_alpha,
+            );
+        }
+        self.floors
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn compute_floors(
+        key: [u64; 5],
+        rms_alpha: f64,
+        attack_alpha: f64,
+        release_alpha: f64,
+        auto_release_alpha: f64,
+        gain_alpha: f64,
+    ) -> NoFlushFloors {
+        let gain_inv_decay = chunk_inv_decay(gain_alpha);
+        NoFlushFloors {
+            key,
+            rms: floor_from_inv_decay(hex_dsp::POWER_FLOOR, chunk_inv_decay(rms_alpha)),
+            env: if (0.0..=1.0).contains(&attack_alpha) {
+                floor_from_inv_decay(hex_dsp::QUIET_FLOOR, chunk_inv_decay(release_alpha))
+            } else {
+                f64::INFINITY
+            },
+            ar: floor_from_inv_decay(hex_dsp::QUIET_FLOOR, chunk_inv_decay(auto_release_alpha)),
+            rdb: floor_from_inv_decay(hex_dsp::QUIET_FLOOR, gain_inv_decay),
+            gdb: floor_from_inv_decay(1.0e-200, gain_inv_decay),
+        }
+    }
+}
+
 #[inline]
 fn chunk_all_finite(chunk: &[StereoFrame]) -> bool {
     const EXP_MASK: u32 = 0x7f80_0000;
@@ -82,20 +180,23 @@ pub(super) fn process_settled_linear_peak_compress(
     reduction_db: &mut f64,
     max_neg_reduction_db: &mut f64,
     max_envelope: &mut f64,
+    scratch: &mut CompressorBlockScratch,
 ) {
-    let mut env_buf = [0.0_f64; CHUNK];
-    let mut work_buf = [0.0_f64; CHUNK];
-    let rms_no_flush_floor = floor_from_inv_decay(hex_dsp::POWER_FLOOR, chunk_inv_decay(rms_alpha));
-    let env_no_flush_floor = if (0.0..=1.0).contains(&attack_alpha) {
-        floor_from_inv_decay(hex_dsp::QUIET_FLOOR, chunk_inv_decay(release_alpha))
-    } else {
-        f64::INFINITY
-    };
-    let ar_no_flush_floor =
-        floor_from_inv_decay(hex_dsp::QUIET_FLOOR, chunk_inv_decay(auto_release_alpha));
-    let gain_inv_decay = chunk_inv_decay(gain_alpha);
-    let rdb_no_flush_floor = floor_from_inv_decay(hex_dsp::QUIET_FLOOR, gain_inv_decay);
-    let gdb_no_flush_floor = floor_from_inv_decay(1.0e-200, gain_inv_decay);
+    let floors = scratch.floors_for(
+        rms_alpha,
+        attack_alpha,
+        release_alpha,
+        auto_release_alpha,
+        gain_alpha,
+    );
+    let rms_no_flush_floor = floors.rms;
+    let env_no_flush_floor = floors.env;
+    let ar_no_flush_floor = floors.ar;
+    let rdb_no_flush_floor = floors.rdb;
+    let gdb_no_flush_floor = floors.gdb;
+    let env_buf = &mut scratch.env_buf;
+    let work_buf = &mut scratch.work_buf;
+    let block_all_finite = chunk_all_finite(frames);
     let mut e0 = *energy0;
     let mut e1 = *energy1;
     let mut env = *envelope;
@@ -109,7 +210,7 @@ pub(super) fn process_settled_linear_peak_compress(
 
     for chunk in frames.chunks_mut(CHUNK) {
         let n = chunk.len();
-        let all_finite = chunk_all_finite(chunk);
+        let all_finite = block_all_finite || chunk_all_finite(chunk);
         let mut chunk_min_env = f64::INFINITY;
         let mut chunk_max_env = f64::NEG_INFINITY;
 
@@ -364,17 +465,22 @@ pub(super) fn process_settled_linear_peak_compress(
             || (gdb >= gdb_no_flush_floor && min_red + effective_makeup_db >= 0.0)
             || (gdb <= -gdb_no_flush_floor && max_red + effective_makeup_db <= 0.0);
         if ar_safe && rdb_safe && gdb_safe {
+            let mut gr = [gdb, rdb];
             for slot in &mut work_buf[..n] {
                 let step_red = *slot;
                 ar_env = auto_release_alpha * ar_env + one_minus_auto_release * step_red.abs();
-                let target_gain_db = step_red + effective_makeup_db;
-                gdb = gain_alpha * gdb + one_minus_gain * target_gain_db;
-                rdb = gain_alpha * rdb + one_minus_gain * step_red;
-                max_neg_red = max_neg_red.max(-rdb);
-                *slot = gdb;
-                gain_min = gain_min.min(gdb);
-                gain_max = gain_max.max(gdb);
+                let targets = [step_red + effective_makeup_db, step_red];
+                gr = [
+                    gain_alpha * gr[0] + one_minus_gain * targets[0],
+                    gain_alpha * gr[1] + one_minus_gain * targets[1],
+                ];
+                max_neg_red = max_neg_red.max(-gr[1]);
+                *slot = gr[0];
+                gain_min = gain_min.min(gr[0]);
+                gain_max = gain_max.max(gr[0]);
             }
+            gdb = gr[0];
+            rdb = gr[1];
         } else {
             for slot in &mut work_buf[..n] {
                 let step_red = *slot;
@@ -447,20 +553,23 @@ pub(super) fn process_settled_log_peak_compress(
     reduction_db: &mut f64,
     max_neg_reduction_db: &mut f64,
     max_log_envelope_db: &mut f64,
+    scratch: &mut CompressorBlockScratch,
 ) {
-    let mut det_buf = [0.0_f64; CHUNK];
-    let mut work_buf = [0.0_f64; CHUNK];
-    let rms_no_flush_floor = floor_from_inv_decay(hex_dsp::POWER_FLOOR, chunk_inv_decay(rms_alpha));
-    let env_no_flush_floor = if (0.0..=1.0).contains(&attack_alpha) {
-        floor_from_inv_decay(hex_dsp::QUIET_FLOOR, chunk_inv_decay(release_alpha))
-    } else {
-        f64::INFINITY
-    };
-    let ar_no_flush_floor =
-        floor_from_inv_decay(hex_dsp::QUIET_FLOOR, chunk_inv_decay(auto_release_alpha));
-    let gain_inv_decay = chunk_inv_decay(gain_alpha);
-    let rdb_no_flush_floor = floor_from_inv_decay(hex_dsp::QUIET_FLOOR, gain_inv_decay);
-    let gdb_no_flush_floor = floor_from_inv_decay(1.0e-200, gain_inv_decay);
+    let floors = scratch.floors_for(
+        rms_alpha,
+        attack_alpha,
+        release_alpha,
+        auto_release_alpha,
+        gain_alpha,
+    );
+    let rms_no_flush_floor = floors.rms;
+    let env_no_flush_floor = floors.env;
+    let ar_no_flush_floor = floors.ar;
+    let rdb_no_flush_floor = floors.rdb;
+    let gdb_no_flush_floor = floors.gdb;
+    let det_buf = &mut scratch.env_buf;
+    let work_buf = &mut scratch.work_buf;
+    let block_all_finite = chunk_all_finite(frames);
     let mut e0 = *energy0;
     let mut e1 = *energy1;
     let mut env = *envelope;
@@ -475,7 +584,7 @@ pub(super) fn process_settled_log_peak_compress(
 
     for chunk in frames.chunks_mut(CHUNK) {
         let n = chunk.len();
-        let all_finite = chunk_all_finite(chunk);
+        let all_finite = block_all_finite || chunk_all_finite(chunk);
         let mut chunk_min_det = f64::INFINITY;
 
         if all_finite

@@ -2294,3 +2294,87 @@ fn settled_zero_reduction_decay_and_sign_crossing_makeup_match_scalar_bits() {
         }
     }
 }
+
+#[test]
+fn reused_compressor_block_scratch_and_cached_floors_match_scalar_after_alpha_change() {
+    let base = COMPRESSOR_DEFINITION.default_state().unwrap();
+    let state_a = patch(
+        &patch(&base, parameter::THRESHOLD, -18.0),
+        parameter::RATIO,
+        6.0,
+    );
+    let state_a = patch(
+        &patch(&state_a, parameter::ATTACK, 1.0),
+        parameter::RELEASE,
+        25.0,
+    );
+    let state_b = patch(
+        &patch(&state_a, parameter::ATTACK, 12.0),
+        parameter::RELEASE,
+        180.0,
+    );
+
+    let prep_a = CompressorDefinition::prepare_owned(&state_a, 48_000, &[]).unwrap();
+    let prep_b = CompressorDefinition::prepare_owned(&state_b, 48_000, &[]).unwrap();
+    let mut rt_a = *prep_a
+        .create_runtime()
+        .as_any()
+        .downcast_ref::<CompressorRuntime>()
+        .unwrap();
+    let mut rt_b = *prep_b
+        .create_runtime()
+        .as_any()
+        .downcast_ref::<CompressorRuntime>()
+        .unwrap();
+    let mut scalar_a = prep_a.create_runtime();
+    let mut scalar_b = prep_b.create_runtime();
+
+    let block: Vec<[f32; 2]> = (0..256)
+        .map(|i| {
+            [
+                0.75 * ((i as f32) * 0.19).sin(),
+                -0.65 * ((i as f32) * 0.27).cos(),
+            ]
+        })
+        .collect();
+    let mut scratch = CompressorBlockScratch::default();
+
+    let mut a1 = block.clone();
+    let mut b1 = block.clone();
+    rt_a.process_frames_with_scratch(&mut a1, false, &mut scratch);
+    for frame in &mut b1 {
+        scalar_a.process_block(
+            std::slice::from_mut(frame),
+            &hex_lattice::EMPTY_DEVICE_RESOURCES,
+        );
+    }
+    for (i, (lhs, rhs)) in a1.iter().zip(b1.iter()).enumerate() {
+        assert_eq!(
+            lhs.map(f32::to_bits),
+            rhs.map(f32::to_bits),
+            "block1 mismatch at frame {i}"
+        );
+    }
+
+    // Reuse the same dirty CompressorBlockScratch (with cached NoFlushFloors from rt_a)
+    // on rt_b whose attack/release alphas differ, verifying cache invalidation and 0-ULP parity.
+    rt_b.copy_history_from(&rt_a);
+    scalar_b.copy_history_from(scalar_a.as_ref());
+
+    let mut a2 = block.clone();
+    let mut b2 = block;
+    rt_b.process_frames_with_scratch(&mut a2, false, &mut scratch);
+    for frame in &mut b2 {
+        scalar_b.process_block(
+            std::slice::from_mut(frame),
+            &hex_lattice::EMPTY_DEVICE_RESOURCES,
+        );
+    }
+    for (i, (lhs, rhs)) in a2.iter().zip(b2.iter()).enumerate() {
+        assert_eq!(
+            lhs.map(f32::to_bits),
+            rhs.map(f32::to_bits),
+            "post-alpha-change mismatch at frame {i}"
+        );
+    }
+}

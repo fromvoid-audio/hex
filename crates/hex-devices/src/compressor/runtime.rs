@@ -31,7 +31,39 @@ pub struct CompressorRuntime {
 }
 
 impl crate::inline_owned::InlineRuntimeState for CompressorRuntime {
-    type BlockScratch = ();
+    type BlockScratch = CompressorBlockScratch;
+
+    #[inline]
+    fn process_block_with_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        _resources: &dyn hex_lattice::DeviceResources,
+        scratch: &mut Self::BlockScratch,
+    ) {
+        self.process_frames_with_scratch(frames, false, scratch);
+    }
+
+    #[inline]
+    fn process_block_with_clock_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        _clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
+        _resources: &dyn hex_lattice::DeviceResources,
+        scratch: &mut Self::BlockScratch,
+    ) {
+        self.process_frames_with_scratch(frames, false, scratch);
+    }
+
+    #[inline]
+    fn process_bypassed_block_with_clock_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        _clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
+        _resources: &dyn hex_lattice::DeviceResources,
+        scratch: &mut Self::BlockScratch,
+    ) {
+        self.process_frames_with_scratch(frames, true, scratch);
+    }
 
     #[inline]
     fn copy_state_from(&mut self, source: &Self) {
@@ -454,6 +486,16 @@ impl CompressorRuntime {
     }
 
     pub(super) fn process_frames(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
+        let mut scratch = CompressorBlockScratch::default();
+        self.process_frames_with_scratch(frames, bypassed, &mut scratch);
+    }
+
+    pub(super) fn process_frames_with_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        bypassed: bool,
+        scratch: &mut CompressorBlockScratch,
+    ) {
         if self.try_process_quiescent_silence(frames, bypassed) {
             return;
         }
@@ -466,7 +508,7 @@ impl CompressorRuntime {
             && !self.settings.auto_release
             && (self.settings.sidechain_mix == 0.0 || self.settings.sidechain_mix == 1.0)
         {
-            self.process_frames_settled(frames, &mut meter);
+            self.process_frames_settled(frames, &mut meter, scratch);
             meter.finish(&mut self.meter, false);
             return;
         }
@@ -485,6 +527,7 @@ impl CompressorRuntime {
         &mut self,
         frames: &mut [StereoFrame],
         meter: &mut CompressorBlockMeter,
+        scratch: &mut CompressorBlockScratch,
     ) {
         let is_rms = self.detector_ramp.value() == 1.0;
         let mix = self.mix_ramp.value();
@@ -563,6 +606,7 @@ impl CompressorRuntime {
                 &mut reduction_db,
                 &mut max_neg_reduction_db,
                 &mut max_envelope,
+                scratch,
             );
         } else if is_log
             && !is_rms
@@ -597,6 +641,7 @@ impl CompressorRuntime {
                 &mut reduction_db,
                 &mut max_neg_reduction_db,
                 &mut max_log_envelope_db,
+                scratch,
             );
         } else {
             for frame in frames {

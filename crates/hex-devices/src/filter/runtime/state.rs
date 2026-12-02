@@ -4,7 +4,63 @@
 use super::*;
 
 impl crate::inline_owned::InlineRuntimeState for FilterRuntime {
-    type BlockScratch = ();
+    type BlockScratch = FilterBlockScratch;
+
+    #[inline]
+    fn process_block_with_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        _resources: &dyn DeviceResources,
+        scratch: &mut Self::BlockScratch,
+    ) {
+        self.process_frames_with_scratch(frames, None, false, scratch);
+    }
+
+    #[inline]
+    fn process_block_with_clock_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+        _resources: &dyn DeviceResources,
+        scratch: &mut Self::BlockScratch,
+    ) {
+        self.process_frames_with_scratch(frames, clock, false, scratch);
+    }
+
+    #[inline]
+    fn process_bypassed_block_with_clock_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+        _resources: &dyn DeviceResources,
+        scratch: &mut Self::BlockScratch,
+    ) {
+        self.process_frames_with_scratch(frames, clock, true, scratch);
+    }
+
+    #[inline]
+    fn process_block_with_automation_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+        automation: &dyn NativeParameterAutomation,
+        _resources: &dyn DeviceResources,
+        scratch: &mut Self::BlockScratch,
+    ) -> Result<(), DeviceContractError> {
+        self.process_automated_with_scratch(frames, clock, automation, false, scratch)
+    }
+
+    #[inline]
+    fn process_bypassed_block_with_automation_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+        automation: &dyn NativeParameterAutomation,
+        _resources: &dyn DeviceResources,
+        scratch: &mut Self::BlockScratch,
+    ) -> Result<(), DeviceContractError> {
+        self.process_automated_with_scratch(frames, clock, automation, true, scratch)
+    }
 
     #[inline]
     fn copy_state_from(&mut self, source: &Self) {

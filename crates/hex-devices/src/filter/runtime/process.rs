@@ -90,35 +90,7 @@ impl FilterRuntime {
         } else {
             (DEFAULT_BPM / 60.0) / self.base.lfo_sync_beats.max(1e-6) / f64::from(self.base.rate)
         };
-        if step_l == 0.0 {
-            if !self.base.lfo_spin_mode {
-                self.phase_r = if self.phase_offset == 0.0 {
-                    self.phase_l
-                } else {
-                    wrap_unit_nonneg(self.phase_l + self.phase_offset)
-                };
-            }
-            return true;
-        }
-        if !self.base.lfo_spin_mode && self.phase_offset == 0.0 && step_l < 1.0 {
-            let mut p = self.phase_l;
-            for _ in 0..frames.len() {
-                let next = p + step_l;
-                if next >= 1.0 {
-                    self.sh_value[0] = next_xorshift64(&mut self.sh_rng[0]);
-                    self.sh_value[1] = next_xorshift64(&mut self.sh_rng[1]);
-                    p = wrap_unit_nonneg(next);
-                } else {
-                    p = next;
-                }
-            }
-            self.phase_l = p;
-            self.phase_r = p;
-            return true;
-        }
-        for _ in 0..frames.len() {
-            self.advance_lfo_phases(step_l);
-        }
+        self.advance_lfo_phases_n(step_l, frames.len());
         true
     }
 
@@ -508,6 +480,17 @@ impl FilterRuntime {
         clock: Option<&dyn NativeInstrumentClock>,
         bypassed: bool,
     ) {
+        let mut scratch = FilterBlockScratch::default();
+        self.process_frames_with_scratch(frames, clock, bypassed, &mut scratch);
+    }
+
+    pub(super) fn process_frames_with_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+        bypassed: bool,
+        scratch: &mut FilterBlockScratch,
+    ) {
         if frames.is_empty() {
             return;
         }
@@ -534,7 +517,7 @@ impl FilterRuntime {
                 && self.modulation[0].value() == 0.0
                 && self.modulation[1].value() == 0.0
             {
-                self.process_settled_unmodulated_block(frames, &cache, step_l, bypassed);
+                self.process_settled_unmodulated_block(frames, &cache, step_l, bypassed, scratch);
                 return;
             }
             if self.modulation[0] == self.modulation[1]
@@ -634,6 +617,18 @@ impl FilterRuntime {
         values: &dyn NativeParameterAutomation,
         bypassed: bool,
     ) -> Result<(), DeviceContractError> {
+        let mut scratch = FilterBlockScratch::default();
+        self.process_automated_with_scratch(frames, clock, values, bypassed, &mut scratch)
+    }
+
+    pub(super) fn process_automated_with_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+        values: &dyn NativeParameterAutomation,
+        bypassed: bool,
+        scratch: &mut FilterBlockScratch,
+    ) -> Result<(), DeviceContractError> {
         if frames.is_empty() {
             return Ok(());
         }
@@ -655,7 +650,7 @@ impl FilterRuntime {
                 self.retarget_from_settings(next_effective, old, immediate_frame)?;
                 self.controls.install(next);
             }
-            self.process_frames(frames, clock, bypassed);
+            self.process_frames_with_scratch(frames, clock, bypassed, scratch);
             return Ok(());
         }
         let sample_rate = f64::from(self.base.rate);
@@ -681,7 +676,7 @@ impl FilterRuntime {
                     self.retarget_from_settings(next_effective, old, immediate_frame)?;
                     self.controls.install(next);
                 }
-                self.process_frames(frames, clock, bypassed);
+                self.process_frames_with_scratch(frames, clock, bypassed, scratch);
                 return Ok(());
             }
             let sr_frame_mask = u8::from(sr_cutoff)
