@@ -432,7 +432,7 @@ impl DraftWriter {
     fn append_with(
         &mut self,
         events: &[AppliedEvent],
-        write: impl FnMut(&mut File, &[u8]) -> io::Result<()>,
+        write: impl FnOnce(&mut File, &[u8]) -> io::Result<()>,
         sync: impl FnOnce(&File) -> io::Result<()>,
     ) -> Result<DraftProgress, DraftError> {
         let result = (|| -> Result<(), StorageError> {
@@ -467,7 +467,7 @@ impl DraftWriter {
     fn append_group_with(
         &mut self,
         events: &[GroupDraftEvent],
-        write: impl FnMut(&mut File, &[u8]) -> io::Result<()>,
+        write: impl FnOnce(&mut File, &[u8]) -> io::Result<()>,
         sync: impl FnOnce(&File) -> io::Result<()>,
     ) -> Result<DraftProgress, DraftError> {
         let result = (|| -> Result<(), StorageError> {
@@ -501,7 +501,7 @@ impl DraftWriter {
         &mut self,
         events: &[T],
         encode: impl Fn(T, [u8; 32]) -> [u8; RECORD_BYTES],
-        mut write: impl FnMut(&mut File, &[u8]) -> io::Result<()>,
+        write: impl FnOnce(&mut File, &[u8]) -> io::Result<()>,
         sync: impl FnOnce(&File) -> io::Result<()>,
     ) -> Result<(), StorageError> {
         let accepted = self
@@ -515,14 +515,20 @@ impl DraftWriter {
             return Ok(());
         }
         self.progress.accepted_events = accepted;
-        for &event in events {
-            let record = encode(event, self.chain);
-            if let Err(error) = write(&mut self.file, &record) {
-                self.failed = true;
-                return Err(error.into());
-            }
-            self.chain.copy_from_slice(&record[PAYLOAD_BYTES..]);
+        // check_batch bounded this append. Keep the same per-record chain
+        // so recovery can authenticate complete records within a torn write.
+        let mut records = [[0; RECORD_BYTES]; MAX_APPEND_EVENTS];
+        let records = &mut records[..events.len()];
+        let mut chain = self.chain;
+        for (&event, record) in events.iter().zip(records.iter_mut()) {
+            *record = encode(event, chain);
+            chain.copy_from_slice(&record[PAYLOAD_BYTES..]);
         }
+        if let Err(error) = write(&mut self.file, records.as_flattened()) {
+            self.failed = true;
+            return Err(error.into());
+        }
+        self.chain = chain;
         if let Err(error) = sync(&self.file) {
             self.failed = true;
             return Err(error.into());
