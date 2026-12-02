@@ -575,6 +575,13 @@ fn persistent_full_disk_header_or_sync_failure_preserves_existing_project_and_re
             Some(rustix::io::Errno::NOSPC.raw_os_error())
         );
         // Earlier project, media, and prior takes are completely untouched; new directory stays for recovery.
+        let OutputCaptureId::Track(second) = outputs[1] else {
+            panic!("expected track")
+        };
+        let path = destination.join(format!("track-{}.wav", second.value()));
+        let wav = hex_media::decode_wav_file(&path, hex_media::Limits::new(8192, 512)).unwrap();
+        assert_eq!(wav.audio().frames(), &[[0.0, -0.5]; 64]);
+        assert_eq!(std::fs::metadata(path).unwrap().len(), 44 + 64 * 8);
         assert!(destination.is_dir());
         assert_eq!(std::fs::read(&project_path).unwrap(), b"original project");
         assert_eq!(std::fs::read(&media_path).unwrap(), b"original media");
@@ -741,4 +748,48 @@ fn unavailable_timing_observer_cannot_publish_a_bound_packet() {
         Some(End::InvalidBlock)
     );
     assert_eq!(packets, 0);
+}
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn draining_stopped_audio_still_reports_a_failed_final_write() {
+    let dir = Directory(crate::test_temp::unique_path("hex-sample-stop-enospc"));
+    let (_, outputs) = two_tracks();
+    let (mut control, mut callback) = channel(48_000);
+    let reader = control.start(1, &outputs, false).unwrap();
+    assert!(reader.ready());
+    for _ in 0..2 {
+        callback.begin(64);
+        let (layout, stage) = callback.observation().unwrap();
+        stage.observe(layout, ProjectSignal::Master, 0, &[[0.0; 2]; 64]);
+        callback.finish(true);
+    }
+    control.stop();
+    callback.begin(0);
+    takes::write_fault::arm();
+    let batch = write_takes(reader, &dir.0).unwrap();
+    assert_eq!(batch.end, End::StorageFailed);
+    assert!(batch.write_error.is_some());
+    assert_eq!(batch.takes.len(), 2);
+    for take in batch.takes {
+        let wav =
+            hex_media::decode_wav_file(&take.path, hex_media::Limits::new(8192, 512)).unwrap();
+        assert_eq!(wav.audio().frames().len(), 64);
+    }
+}
+
+#[test]
+fn planar_packet_bounds_and_stereo_wav_bits_are_exact() {
+    let mut packet = [[0.0; 2]; FRAMES + 1];
+    packet[FRAMES] = [-0.0, f32::from_bits(1)];
+    assert!(Reader::source_frames(&packet, FRAMES + 1, 0).is_none());
+    assert!(Reader::source_frames(&packet, 2, 1).is_none());
+    assert!(Reader::source_frames(&packet, 1, usize::MAX).is_none());
+    let samples = Reader::source_frames(&packet, 1, 1).unwrap();
+    let mut scratch = [0xff; 16];
+    assert_eq!(
+        takes::encode_frames(samples, &mut scratch),
+        &[0, 0, 0, 128, 1, 0, 0, 0]
+    );
+    assert_eq!(&scratch[8..], &[0xff; 8]);
 }

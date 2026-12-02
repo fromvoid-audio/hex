@@ -4,7 +4,7 @@
 
 use super::{End, FRAMES, Reader, Source, TimingSpan, timing};
 use std::{
-    fs::OpenOptions,
+    fs::{File, OpenOptions},
     io::{self, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::Arc,
@@ -85,14 +85,11 @@ pub fn write_takes(mut reader: Reader, directory: &Path) -> io::Result<Takes> {
                     write_error = Some(io::Error::other("sample recording packet is incomplete"));
                     return;
                 };
-                for (bytes, frame) in encoded.chunks_exact_mut(8).zip(samples) {
-                    bytes[..4].copy_from_slice(&frame[0].to_le_bytes());
-                    bytes[4..].copy_from_slice(&frame[1].to_le_bytes());
-                }
+                let bytes = encode_frames(samples, &mut encoded);
                 #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
-                let result = write_fault::packet(file, layer, written, &encoded[..frames * 8]);
+                let result = write_fault::packet(file, layer, written, bytes);
                 #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
-                let result = file.write_all(&encoded[..frames * 8]);
+                let result = file.write_all(bytes);
                 if let Err(error) = result {
                     write_error = Some(error);
                     return;
@@ -111,32 +108,25 @@ pub fn write_takes(mut reader: Reader, directory: &Path) -> io::Result<Takes> {
             }
             written = end;
         });
-        if let Some(end) = terminal {
-            break end;
-        }
+        // A terminal confirms production, but the last queued write can still fail.
         if write_error.is_some() {
             reader.stop();
             break End::StorageFailed;
+        }
+        if let Some(end) = terminal {
+            break end;
         }
         thread::sleep(Duration::from_millis(1));
     };
     let timing: Arc<[TimingSpan]> = timing_index.into();
     let mut takes = Vec::with_capacity(files.len());
+    let mut failure = None;
     for (source, path, mut file) in files {
-        let len = written
-            .checked_mul(FRAME_BYTES)
-            .and_then(|bytes| HEADER.checked_add(bytes))
-            .ok_or_else(|| io::Error::other("invalid sample recording WAV size"))?;
-        file.set_len(len)?;
-        file.seek(SeekFrom::Start(0))?;
-        #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
-        write_fault::finalize_header(&mut file, rate, written)?;
-        #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
-        write_header(&mut file, rate, written)?;
-        #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
-        write_fault::finalize_sync(&file)?;
-        #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
-        file.sync_all()?;
+        // One failed header or sync must not strand sibling PCM behind empty headers.
+        if let Err(error) = finalize(&mut file, rate, written) {
+            failure.get_or_insert(error);
+            continue;
+        }
         if written != 0 {
             takes.push(Take {
                 source,
@@ -147,11 +137,41 @@ pub fn write_takes(mut reader: Reader, directory: &Path) -> io::Result<Takes> {
             });
         }
     }
+    if let Some(error) = failure {
+        return Err(error);
+    }
     Ok(Takes {
         takes,
         end,
         write_error,
     })
+}
+
+/// Pack a validated stereo block into the caller's packet-sized scratch space.
+pub(crate) fn encode_frames<'a>(frames: &[[f32; 2]], scratch: &'a mut [u8]) -> &'a [u8] {
+    let bytes = &mut scratch[..std::mem::size_of_val(frames)];
+    for (out, sample) in bytes.chunks_exact_mut(4).zip(frames.as_flattened()) {
+        out.copy_from_slice(&sample.to_le_bytes());
+    }
+    bytes
+}
+
+fn finalize(file: &mut File, rate: u32, written: u64) -> io::Result<()> {
+    let len = written
+        .checked_mul(FRAME_BYTES)
+        .and_then(|bytes| HEADER.checked_add(bytes))
+        .ok_or_else(|| io::Error::other("invalid sample recording WAV size"))?;
+    file.set_len(len)?;
+    file.seek(SeekFrom::Start(0))?;
+    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+    write_fault::finalize_header(file, rate, written)?;
+    #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
+    write_header(file, rate, written)?;
+    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+    write_fault::finalize_sync(file)?;
+    #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
+    file.sync_all()?;
+    Ok(())
 }
 
 // The fault is armed on the recording worker, never on the audio callback.

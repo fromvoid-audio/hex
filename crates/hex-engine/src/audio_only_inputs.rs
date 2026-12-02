@@ -84,7 +84,7 @@ impl OwnedAudioSource {
             if rate == 0 {
                 return Err(AudioStorageError::InvalidRate);
             }
-            if frames.is_empty() || frames.iter().flatten().any(|v| !v.is_finite()) {
+            if frames.is_empty() || !crate::all_finite_frames(&frames) {
                 return Err(AudioStorageError::InvalidSamples);
             }
             if !gate {

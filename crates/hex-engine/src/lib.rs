@@ -453,7 +453,10 @@ mod renderer;
 mod streamed_span;
 mod track;
 
-pub use clip::{Audio, Clip, PreparedAudioClipView, PreparedAudioPeak, PreparedAudioRepeat, Tempo};
+pub use clip::{
+    Audio, Clip, PreparedAudioClipView, PreparedAudioPeak, PreparedAudioRepeat, Tempo,
+    all_finite_frames,
+};
 pub(crate) use clip::{AudioData, ClipMetadata};
 pub use project::{PreparedMasterGain, Project};
 pub use renderer::Renderer;

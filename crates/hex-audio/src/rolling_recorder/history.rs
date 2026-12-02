@@ -35,7 +35,7 @@ impl RollingSnapshot {
     /// a newly created `directory`, compatible with [`crate::sample_recording::Take`].
     /// On I/O failure the new directory remains available for recovery.
     pub fn write_wav(&self, directory: &Path) -> io::Result<Take> {
-        use crate::sample_recording::takes::write_header;
+        use crate::sample_recording::takes::{encode_frames, write_header};
         if self.frames.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -45,7 +45,7 @@ impl RollingSnapshot {
         if !(MIN_ROLLING_SAMPLE_RATE..=MAX_ROLLING_SAMPLE_RATE).contains(&self.sample_rate)
             || self.frames.len() as u64
                 > u64::from(self.sample_rate) * u64::from(ROLLING_WINDOW_SECONDS)
-            || !self.frames.as_flattened().iter().all(|s| s.is_finite())
+            || !hex_engine::all_finite_frames(&self.frames)
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -66,11 +66,7 @@ impl RollingSnapshot {
         write_header(&mut file, self.sample_rate, 0)?;
         let mut encoded = [0_u8; FRAMES * 8];
         for chunk in self.frames.chunks(FRAMES) {
-            for (bytes, frame) in encoded.chunks_exact_mut(8).zip(chunk) {
-                bytes[..4].copy_from_slice(&frame[0].to_le_bytes());
-                bytes[4..].copy_from_slice(&frame[1].to_le_bytes());
-            }
-            file.write_all(&encoded[..chunk.len() * 8])?;
+            file.write_all(encode_frames(chunk, &mut encoded))?;
         }
         // Rewind flushes the complete PCM before advertising its length.
         file.rewind()?;
