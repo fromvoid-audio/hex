@@ -227,6 +227,10 @@ impl EditorView {
     fn sync_sample_arm_context(&mut self) -> bool {
         let generation = Some(self.project_generation);
         if self.device_panel.sample_recorder.generation != generation {
+            // Track IDs are local to a project, even when the output is offline.
+            if self.device_panel.sample_recorder.generation.is_some() {
+                self.device_panel.sample_recorder.rolling_source = Some(RollingSource::Main);
+            }
             self.device_panel.sample_recorder.generation = generation;
             self.device_panel.sample_recorder.revision = None;
             self.device_panel.sample_recorder.armed.clear();
@@ -481,6 +485,7 @@ impl EditorView {
     }
 
     pub(super) fn toggle_rolling_isolation(&mut self) {
+        self.sync_sample_arm_context();
         let Some(selected) = self.selected_track else {
             self.device_panel.sample_recorder.error =
                 Some("select a track to isolate for rolling capture".into());
@@ -648,6 +653,7 @@ impl EditorView {
             .sample_recorder
             .rolling
             .as_ref()
+            .filter(|collector| collector.generation == self.project_generation)
             .map(RollingCollector::buffered_seconds)
             .unwrap_or(0.0);
         format!("60s ram: {source_text} ({secs:.1}s)")
@@ -1107,6 +1113,23 @@ mod tests {
             assert!(!tr.muted());
         });
 
+        editor.update(&mut visual, |view, _| {
+            let generation = view.project_generation;
+            view.sync_sample_arm_context();
+            assert_eq!(
+                view.device_panel.sample_recorder.rolling_source,
+                Some(RollingSource::Track(track.value()))
+            );
+            view.project_generation += 1;
+            assert!(view.sync_sample_arm_context());
+            assert_eq!(
+                view.device_panel.sample_recorder.rolling_source,
+                Some(RollingSource::Main)
+            );
+            view.project_generation = generation;
+            view.toggle_rolling_isolation();
+        });
+
         // Pressing Cmd+Shift+I again returns to Main mix.
         visual.simulate_keystrokes("cmd-shift-i");
         visual.run_until_parked();
@@ -1237,6 +1260,9 @@ mod tests {
         // status rendering and `keep_rolling_capture`: neither may lock `history`.
         let held = shared_history.lock().unwrap();
         editor.update(&mut visual, |view, _| {
+            view.project_generation += 1;
+            assert_eq!(view.rolling_status_label(), "60s ram: main (0.0s)");
+            view.project_generation -= 1;
             assert_eq!(view.rolling_status_label(), "60s ram: main (0.1s)");
             view.keep_rolling_capture();
             assert!(
