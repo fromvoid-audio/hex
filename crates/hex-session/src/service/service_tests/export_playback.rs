@@ -1273,6 +1273,41 @@ fn desktop_export_refuses_open_project_and_source_media_including_aliases_withou
     assert_eq!(fs::read(&source).unwrap(), source_bytes);
     assert_eq!(fs::read(&project_path).unwrap(), project_bytes);
 
+    // Temporarily missing originals stay reserved even via a linked folder.
+    fs::remove_file(&source).unwrap();
+    fs::remove_file(&project_path).unwrap();
+    #[cfg(unix)]
+    let root = _keep_alias_dir.0.join("linked");
+    #[cfg(not(unix))]
+    let root = directory.0.clone();
+    for (destination, expected) in [
+        (root.join("media/source.wav"), "original media"),
+        (root.join("open.hex"), "open project"),
+    ] {
+        service
+            .submit(Request::ExportRange {
+                path: destination.clone(),
+                start: 0,
+                frames: Some(16),
+                signal: ExportSignal::Main,
+                control: ExportControl::default(),
+                format: ExportFormat::Pcm16,
+                publication: ExportPublication::CreateNew,
+            })
+            .unwrap();
+        let _ = next_event(&service);
+        assert!(
+            next_export_event(&service)
+                .result
+                .unwrap_err()
+                .message()
+                .contains(expected)
+        );
+        assert!(!destination.exists());
+    }
+    fs::write(&source, &source_bytes).unwrap();
+    fs::write(&project_path, &project_bytes).unwrap();
+
     // An unrelated existing WAV remains replaceable with its recovery receipt.
     let unrelated = directory.0.join("unrelated.wav");
     let unrelated_before = b"previous unrelated output";

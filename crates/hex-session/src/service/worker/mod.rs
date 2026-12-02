@@ -28,8 +28,8 @@ pub(crate) use document_ops::{
 #[cfg(test)]
 pub(crate) use export_worker::run_export_worker;
 pub(crate) use export_worker::{
-    export_destination_is_original_media, latest_timeline_content_end,
-    run_export_worker_with_recovery, same_existing_file,
+    export_destination_is_original_media, latest_timeline_content_end, matches_reserved_paths,
+    run_export_worker_with_recovery,
 };
 pub(crate) use live_input::{
     TuningInputPublication, compile, native_playback, prepare_tuning_input_publication,

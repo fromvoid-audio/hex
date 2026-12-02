@@ -1,8 +1,39 @@
 //! Background export worker thread and export destination/extent guards.
 use crate::service::*;
 
-pub(crate) fn same_existing_file(left: &Path, right: &Path) -> bool {
-    hex_storage::same_existing_file(left, right)
+/// A missing source still owns its path. Compare the directory when the
+/// leaf is absent so a linked parent cannot bypass the original-media guard.
+pub(crate) fn matches_reserved_paths<P: AsRef<Path>>(
+    destination: &Path,
+    sources: impl IntoIterator<Item = P>,
+) -> bool {
+    if destination.exists() {
+        return hex_storage::matches_any_existing_file(destination, sources);
+    }
+    fn parent(path: &Path) -> &Path {
+        path.parent()
+            .filter(|dir| !dir.as_os_str().is_empty())
+            .unwrap_or(Path::new("."))
+    }
+    let Some(name) = destination.file_name() else {
+        return false;
+    };
+    sources.into_iter().any(|source| {
+        let source = source.as_ref();
+        let Some(leaf) = source.file_name() else {
+            return false;
+        };
+        // No file exists to query for case sensitivity. Reserve ASCII case
+        // variants conservatively on typically case-insensitive platforms.
+        let same_name = leaf == name
+            || (cfg!(any(target_os = "macos", windows))
+                && leaf
+                    .as_encoded_bytes()
+                    .eq_ignore_ascii_case(name.as_encoded_bytes()));
+        same_name
+            && (parent(source) == parent(destination)
+                || hex_storage::same_existing_file(parent(source), parent(destination)))
+    })
 }
 
 pub(crate) fn export_destination_is_original_media(
@@ -19,7 +50,7 @@ pub(crate) fn export_destination_is_original_media(
             Cow::Owned(base.unwrap_or(Path::new(".")).join(source))
         }
     });
-    hex_storage::matches_any_existing_file(destination, sources)
+    matches_reserved_paths(destination, sources)
 }
 
 pub(crate) fn latest_timeline_content_end(project: &Project) -> u64 {
