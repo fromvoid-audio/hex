@@ -9,6 +9,87 @@ use hex_media::{
 const MAX_BINS: usize = 1024;
 const WINDOW: usize = 4096;
 const MAX_SCRATCH: usize = 4096;
+
+pub(super) struct SinglePassOutput {
+    pub(super) waveform: Arc<Waveform>,
+    pub(super) playback_cache: Option<(
+        hex_media::SourceFileIdentity,
+        hex_storage::playback_cache::PlaybackCache,
+    )>,
+}
+
+/// Single-pass peak + optional local playback-cache builder fed directly from
+/// [`VerifiedWavReader::open_verifying_finite_with_wav_frames`] for
+/// identity-rate WAV sources, eliminating the second full-file read.
+pub(super) struct SinglePassWaveform {
+    peaks: PeakBuilder,
+    cache: Option<(
+        hex_media::SourceFileIdentity,
+        hex_storage::playback_cache::PlaybackWriter,
+    )>,
+}
+
+impl SinglePassWaveform {
+    pub(super) fn new(
+        frames: u64,
+        project_rate: u32,
+        conversion: u32,
+        cache_identity: Option<hex_media::SourceFileIdentity>,
+    ) -> Result<Option<Self>, hex_media::ImportError> {
+        let Ok(frame_count) = usize::try_from(frames) else {
+            return Ok(None);
+        };
+        let count = frame_count.min(MAX_BINS);
+        if count == 0 {
+            return Ok(None);
+        }
+        let peaks = PeakBuilder::new(frame_count, frame_count, count)
+            .map_err(|_| hex_media::ImportError::AllocationFailed)?;
+        let cache = cache_identity.and_then(|identity| {
+            let key = hex_storage::playback_cache::PlaybackKey {
+                fingerprint: [0; 32],
+                frames,
+                rate: project_rate,
+                conversion,
+            };
+            hex_storage::playback_cache::PlaybackWriter::new(key).map(|writer| (identity, writer))
+        });
+        Ok(Some(Self { peaks, cache }))
+    }
+
+    pub(super) fn observe(&mut self, frames: &[[f32; 2]]) -> Result<(), hex_media::ImportError> {
+        if let Some((_, writer)) = &mut self.cache
+            && writer.append(frames).is_err()
+        {
+            self.cache = None;
+        }
+        self.peaks
+            .observe(frames)
+            .map_err(hex_media::ImportError::Invalid)
+    }
+
+    pub(super) fn finish(
+        self,
+        path: &Path,
+        fingerprint: [u8; 32],
+    ) -> Result<SinglePassOutput, SessionError> {
+        let waveform = Arc::new(self.peaks.finish()?);
+        let playback_cache = if let Some((identity, writer)) = self.cache {
+            if hex_media::SourceFileIdentity::observe(path)? != Some(identity) {
+                return Err(hex_media::ImportError::SourceChanged.into());
+            }
+            writer
+                .finish_with_fingerprint(fingerprint)
+                .map(|cache| (identity, cache))
+        } else {
+            None
+        };
+        Ok(SinglePassOutput {
+            waveform,
+            playback_cache,
+        })
+    }
+}
 impl VerifiedAudioFile {
     /// Reuse display data only after the replacement file has been freshly
     /// inspected and every page has been verified again against that capture.
@@ -188,7 +269,7 @@ impl VerifiedAudioFile {
 }
 
 #[cfg(unix)]
-fn separate_volume(path: &Path) -> bool {
+pub(super) fn separate_volume(path: &Path) -> bool {
     use std::os::unix::fs::MetadataExt;
     match (
         std::fs::metadata(path),
@@ -199,6 +280,6 @@ fn separate_volume(path: &Path) -> bool {
     }
 }
 #[cfg(not(unix))]
-fn separate_volume(path: &Path) -> bool {
+pub(super) fn separate_volume(path: &Path) -> bool {
     path.components().next() != std::env::temp_dir().components().next()
 }

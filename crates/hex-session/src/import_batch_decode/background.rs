@@ -200,11 +200,14 @@ impl BackgroundAudioRead {
                 let cancel =
                     || self.shutdown.load(Ordering::Acquire) || job.control.check_cancel().is_err();
                 job.control.publish(6, index + 1, index);
-                let mut source = VerifiedAudioFile::inspect_inner(
+                let dense = self.existing_files.saturating_add(index) >= 48;
+                let mut source = VerifiedAudioFile::inspect_with_waveform_inner(
                     path,
                     job.project.sample_rate(),
                     None,
                     limits,
+                    waveform,
+                    dense,
                     cancel,
                     |done, total| {
                         job.control.report_work(
@@ -216,20 +219,14 @@ impl BackgroundAudioRead {
                         )
                     },
                 )?;
-                if waveform {
-                    source.prepare_waveform_with_progress(
-                        self.existing_files.saturating_add(index) >= 48,
-                        cancel,
-                        |done, total| {
-                            job.control.report_work(
-                                AudioBatchPhase::Waveform,
-                                index,
-                                done,
-                                total,
-                                true,
-                            )
-                        },
-                    )?;
+                if waveform
+                    && (source.cached_waveform().is_none()
+                        || (source.playback_cache().is_none() && source.was_analysis_restored()))
+                {
+                    source.prepare_waveform_with_progress(dense, cancel, |done, total| {
+                        job.control
+                            .report_work(AudioBatchPhase::Waveform, index, done, total, true)
+                    })?;
                 }
                 if let Some(dir) = hex_storage::wav_analysis::cache_directory() {
                     let _ = source.publish_analysis(&dir, cancel);

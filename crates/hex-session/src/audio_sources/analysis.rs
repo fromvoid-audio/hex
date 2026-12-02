@@ -365,4 +365,80 @@ mod tests {
         side.push(".hex-analysis");
         std::fs::remove_file(side).unwrap();
     }
+
+    #[test]
+    fn single_pass_verified_open_matches_two_pass_waveform_and_marks_float_finite() {
+        let temp = crate::test_temp::TempFile::new("single-pass-f32", "wav");
+        let wav_path = temp.as_ref().to_path_buf();
+        let frames = 20_000_usize;
+        let data_bytes = (frames * 8) as u32;
+        let mut bytes = Vec::with_capacity(44 + data_bytes as usize);
+        bytes.extend(b"RIFF");
+        bytes.extend((36 + data_bytes).to_le_bytes());
+        bytes.extend(b"WAVEfmt ");
+        bytes.extend(16u32.to_le_bytes());
+        bytes.extend(3u16.to_le_bytes()); // IEEE float
+        bytes.extend(2u16.to_le_bytes()); // stereo
+        bytes.extend(44_100u32.to_le_bytes());
+        bytes.extend((44_100u32 * 8).to_le_bytes());
+        bytes.extend(8u16.to_le_bytes());
+        bytes.extend(32u16.to_le_bytes());
+        bytes.extend(b"data");
+        bytes.extend(data_bytes.to_le_bytes());
+        for i in 0..frames {
+            let l = ((i as f32) * 0.002_3).sin() * 0.75;
+            let r = -l * 0.4;
+            bytes.extend(l.to_le_bytes());
+            bytes.extend(r.to_le_bytes());
+        }
+        std::fs::write(&wav_path, &bytes).unwrap();
+
+        let limits = VerifiedWavReaderLimits::new(
+            hex_media::WavReaderLimits::new(2 << 20, 100_000, 20, 4096),
+            64 * 1024,
+        );
+
+        // Two-pass baseline (inspect without waveform, then prepare_waveform_with_progress).
+        let mut two_pass =
+            VerifiedAudioFile::inspect(wav_path.clone(), 44_100, limits, || false).unwrap();
+        two_pass
+            .prepare_waveform_with_progress(true, || false, |_, _| {})
+            .unwrap();
+
+        // Single-pass path (builds manifest + finite proof + waveform + playback cache in one read).
+        let single_pass = VerifiedAudioFile::inspect_with_waveform_inner(
+            wav_path.clone(),
+            44_100,
+            None,
+            limits,
+            true,
+            true,
+            || false,
+            |_, _| {},
+        )
+        .unwrap();
+
+        assert!(single_pass.verified_manifest().has_finite_samples());
+        assert_eq!(single_pass.fingerprint(), two_pass.fingerprint());
+        assert_eq!(
+            single_pass.cached_waveform().unwrap().bins(),
+            two_pass.cached_waveform().unwrap().bins()
+        );
+        assert_eq!(
+            single_pass
+                .cached_waveform()
+                .unwrap()
+                .has_identical_channels(),
+            two_pass.cached_waveform().unwrap().has_identical_channels()
+        );
+        let (_, cache_single) = single_pass
+            .playback_cache()
+            .expect("single-pass playback cache");
+        let (_, cache_two) = two_pass.playback_cache().expect("two-pass playback cache");
+        let mut a = [[0.0; 2]; 256];
+        let mut b = [[0.0; 2]; 256];
+        cache_single.read(4096, &mut a).unwrap();
+        cache_two.read(4096, &mut b).unwrap();
+        assert_eq!(a, b);
+    }
 }

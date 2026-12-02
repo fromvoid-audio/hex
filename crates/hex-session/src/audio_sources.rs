@@ -141,6 +141,29 @@ impl VerifiedAudioFile {
         project_rate: u32,
         conversion: Option<u32>,
         limits: VerifiedWavReaderLimits,
+        cancelled: impl FnMut() -> bool,
+        progress: impl FnMut(usize, usize),
+    ) -> Result<Self, SessionError> {
+        Self::inspect_with_waveform_inner(
+            path,
+            project_rate,
+            conversion,
+            limits,
+            false,
+            false,
+            cancelled,
+            progress,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn inspect_with_waveform_inner(
+        path: PathBuf,
+        project_rate: u32,
+        conversion: Option<u32>,
+        limits: VerifiedWavReaderLimits,
+        prepare_waveform: bool,
+        dense: bool,
         mut cancelled: impl FnMut() -> bool,
         progress: impl FnMut(usize, usize),
     ) -> Result<Self, SessionError> {
@@ -162,8 +185,45 @@ impl VerifiedAudioFile {
             return Ok(source);
         }
         let identity = hex_media::SourceFileIdentity::observe(&path)?;
-        let reader = VerifiedWavReader::open_with_progress(&path, limits, cancelled, progress)?;
-        Self::from_reader(path, project_rate, conversion, limits, identity, reader)
+        if !prepare_waveform {
+            let reader = VerifiedWavReader::open_verifying_finite_with_progress(
+                &path, limits, cancelled, progress,
+            )?;
+            return Self::from_reader(path, project_rate, conversion, limits, identity, reader);
+        }
+        let needs_cache = dense || file_waveform::separate_volume(&path);
+        let cache_identity = identity.filter(|_| needs_cache);
+        let (reader, visitor, visited_complete) =
+            VerifiedWavReader::open_verifying_finite_with_wav_frames(
+                &path,
+                limits,
+                cancelled,
+                progress,
+                |source_rate, source_frames| {
+                    let law = conversion.unwrap_or_else(|| {
+                        hex_project::import_conversion_version(source_rate, project_rate)
+                    });
+                    if source_rate == project_rate && law == hex_project::IDENTITY_CONVERSION {
+                        file_waveform::SinglePassWaveform::new(
+                            source_frames,
+                            project_rate,
+                            law,
+                            cache_identity,
+                        )
+                    } else {
+                        Ok(None)
+                    }
+                },
+                |state, frames| state.observe(frames),
+            )?;
+        let mut source =
+            Self::from_reader(path, project_rate, conversion, limits, identity, reader)?;
+        if visited_complete && let Some(state) = visitor {
+            let output = state.finish(source.path(), *source.fingerprint())?;
+            source.waveform = Some(output.waveform);
+            source.playback_cache = output.playback_cache;
+        }
+        Ok(source)
     }
 
     fn from_reader(
@@ -228,6 +288,9 @@ impl VerifiedAudioFile {
         hex_storage::playback_cache::PlaybackCache,
     )> {
         self.playback_cache.clone()
+    }
+    pub(crate) fn was_analysis_restored(&self) -> bool {
+        self.analysis_restored
     }
     pub fn source_rate(&self) -> u32 {
         self.facts.source_rate
