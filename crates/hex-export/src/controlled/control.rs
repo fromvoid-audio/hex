@@ -241,15 +241,22 @@ fn storage_allowance(
     };
     bytes = bytes.checked_add(selection).ok_or_else(overflow)?;
     let (io, encoder) = if stems.is_some() {
-        let wav = crate::wav_pipeline::max_stem_storage_bytes(count)
-            + crate::wav_pipeline::STEM_PIPELINE_CHUNK_FRAMES * std::mem::size_of::<Frame>();
+        let wav = if crate::stems::pipelines_wav(
+            count,
+            encoding.map_or(u64::MAX, |(_, frames)| frames),
+        ) {
+            crate::wav_pipeline::max_stem_storage_bytes(count)
+                + crate::wav_pipeline::STEM_PIPELINE_CHUNK_FRAMES * std::mem::size_of::<Frame>()
+        } else {
+            0
+        };
         let flac = |frames| count * crate::stems::flac_storage_per_stem(frames);
         let encoder = match encoding {
             Some((format, frames)) if format.is_flac() => flac(frames),
             Some(_) => wav,
             None => wav.max(flac(u64::MAX)),
         };
-        (crate::stems::pool_storage_bound(count), encoder)
+        (crate::stems::pool_storage_bound(count, encoding), encoder)
     } else {
         // One Main WAV pipeline is larger than one stereo FLAC encoder.
         (

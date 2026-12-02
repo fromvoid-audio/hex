@@ -125,9 +125,8 @@ pub(super) fn render_stems_with_resources_and_hook(
     let ids: Vec<_> = ordered.iter().map(|stem| stem.id).collect();
     let stem_count = ordered.len();
 
-    let use_pipelined_wav = !format.is_flac()
-        && frames >= crate::wav_pipeline::MIN_PIPELINED_WAV_FRAMES
-        && stem_count <= crate::wav_pipeline::MAX_PIPELINED_STEMS;
+    let use_pipelined_wav = !format.is_flac() && pipelines_wav(stem_count, frames);
+    let buffer_limit = writer_limit(format, frames);
     let stem_render_batch = if use_pipelined_wav && foreign.is_none() && pages.is_none() {
         crate::wav_pipeline::STEM_PIPELINE_CHUNK_FRAMES
     } else {
@@ -165,7 +164,8 @@ pub(super) fn render_stems_with_resources_and_hook(
         )
     };
     if use_pipelined_wav {
-        let mut pool = StemFilePool::new(max_open_files);
+        let mut pool = StemFilePool::new(max_open_files, buffer_limit);
+        pool.slots.reserve_exact(stem_count);
         let mut header_bytes = Vec::with_capacity(FLOAT32_WAV_HEADER_BYTES as usize);
         write_header_encoded(&mut header_bytes, rate, bytes, byte_rate, format)?;
         for stem in &ordered {
@@ -265,13 +265,10 @@ pub(super) fn render_stems_with_resources_and_hook(
             }
         }
     } else {
-        enum StemWriter {
-            Wav(PooledStemWriter),
-            Flac(Box<hex_media::FlacStreamWriter<PooledStemWriter>>),
-        }
         let file_pool = Rc::new(RefCell::new(StemFilePool::for_batch(
             max_open_files,
             stem_count,
+            buffer_limit,
         )));
         let mut writers = Vec::with_capacity(ordered.len());
         for stem in &ordered {

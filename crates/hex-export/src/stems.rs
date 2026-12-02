@@ -10,16 +10,35 @@ use std::{cell::RefCell, io::Seek, rc::Rc, sync::OnceLock};
 /// exporting up to `hex_engine::MAX_OUTPUT_CAPTURES` (272) stems.
 const MAX_OPEN_STEM_FILES: usize = 64;
 
+fn writer_limit(format: ExportFormat, frames: u64) -> usize {
+    if format.is_flac() {
+        return IO_BUFFER_BYTES;
+    }
+    let file_bytes = frames
+        .saturating_mul(u64::from(format.frame_bytes()))
+        .saturating_add(format.header_bytes());
+    file_bytes.min(IO_BUFFER_BYTES as u64) as usize
+}
+
+pub(super) fn pipelines_wav(count: usize, frames: u64) -> bool {
+    count <= crate::wav_pipeline::MAX_PIPELINED_STEMS
+        && frames >= crate::wav_pipeline::MIN_PIPELINED_WAV_FRAMES
+}
+
 /// Selection count is already bounded by MAX_OUTPUT_CAPTURES.
-pub(super) fn pool_storage_bound(count: usize) -> usize {
-    count.min(MAX_OPEN_STEM_FILES) * IO_BUFFER_BYTES
+pub(super) fn pool_storage_bound(count: usize, encoding: Option<(ExportFormat, u64)>) -> usize {
+    let limit = encoding.map_or(IO_BUFFER_BYTES, |(format, frames)| {
+        writer_limit(format, frames)
+    });
+    (count * limit).min(MAX_OPEN_STEM_FILES * IO_BUFFER_BYTES)
         + count
             * (std::mem::size_of::<StemFileSlot>()
                 + std::mem::size_of::<StagedStem>()
                 + std::mem::size_of::<OnceLock<ClosedStem>>()
                 + 2 * std::mem::size_of::<usize>() // shared stamp reference counts
                 + std::mem::size_of::<Vec<u8>>()
-                + std::mem::size_of::<PooledStemWriter>())
+                + std::mem::size_of::<StemWriter>()
+                + std::mem::size_of::<dither::Pcm16Quantiser>())
 }
 
 pub(super) fn flac_storage_per_stem(frames: u64) -> usize {
@@ -64,27 +83,29 @@ struct StemFilePool {
     pending: Vec<Vec<u8>>,
     open_count: usize,
     max_open: usize,
+    buffer_limit: usize,
     peak_open: usize,
     tick: u64,
 }
 
 impl StemFilePool {
-    fn new(max_open: usize) -> Self {
+    fn new(max_open: usize, buffer_limit: usize) -> Self {
         Self {
             slots: Vec::new(),
             pending: Vec::new(),
             open_count: 0,
             max_open: max_open.max(1),
+            buffer_limit,
             peak_open: 0,
             tick: 0,
         }
     }
 
-    fn for_batch(max_open: usize, stems: usize) -> Self {
-        let mut pool = Self::new(max_open);
+    fn for_batch(max_open: usize, stems: usize, buffer_limit: usize) -> Self {
+        let mut pool = Self::new(max_open, buffer_limit);
         pool.slots.reserve_exact(stems);
         if stems > pool.max_open {
-            let capacity = IO_BUFFER_BYTES * pool.max_open / stems;
+            let capacity = buffer_limit.min(IO_BUFFER_BYTES * pool.max_open / stems);
             pool.pending = (0..stems).map(|_| Vec::with_capacity(capacity)).collect();
         }
         pool
@@ -92,7 +113,7 @@ impl StemFilePool {
 
     fn writer_capacity(&self) -> usize {
         if self.pending.is_empty() {
-            IO_BUFFER_BYTES
+            self.buffer_limit
         } else {
             0
         }
@@ -282,6 +303,11 @@ impl crate::wav_pipeline::StemWavSink for StemFilePool {
     fn sync_and_close_stem(&mut self, index: usize) -> io::Result<()> {
         self.sync_and_close(index)
     }
+}
+
+enum StemWriter {
+    Wav(PooledStemWriter),
+    Flac(Box<hex_media::FlacStreamWriter<PooledStemWriter>>),
 }
 
 struct PooledStemWriter {

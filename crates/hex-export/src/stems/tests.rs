@@ -312,7 +312,7 @@ fn file_size_limit_cleans_all_staged_stems_without_publishing_a_batch() {
 fn large_wav_batches_keep_pcm_order_and_bound_file_access() {
     for count in [65, 128] {
         let root = crate::test_temp::TempDir::new("hex-stems-batch");
-        let mut pool = StemFilePool::for_batch(64, count);
+        let mut pool = StemFilePool::for_batch(64, count, IO_BUFFER_BYTES);
         for i in 0..count {
             pool.create_slot(root.join(format!("{i}"))).unwrap();
         }
@@ -340,7 +340,7 @@ fn large_wav_batches_keep_pcm_order_and_bound_file_access() {
 fn reopening_an_evicted_pipe_does_not_wait_for_a_reader() {
     let root = crate::test_temp::TempDir::new("hex-stem-pipe");
     let path = root.join("first.wav");
-    let mut pool = StemFilePool::new(1);
+    let mut pool = StemFilePool::new(1, IO_BUFFER_BYTES);
     let slot = pool.create_slot(path.clone()).unwrap();
     pool.create_slot(root.join("second.wav")).unwrap();
     fs::remove_file(&path).unwrap();
@@ -369,7 +369,7 @@ fn changed_stem_is_not_written_after_eviction() {
     for replace in [true, false] {
         let root = crate::test_temp::TempDir::new("hex-stem-reopen");
         let mut stage = Staging::new(&root.join("batch")).unwrap();
-        let mut pool = StemFilePool::new(1);
+        let mut pool = StemFilePool::new(1, IO_BUFFER_BYTES);
         let first = stage.path.join("first.wav");
         let second = stage.path.join("next.wav");
         let slot = pool.stage_slot(&mut stage, first.clone(), 4).unwrap();
@@ -391,7 +391,10 @@ fn changed_stem_is_not_written_after_eviction() {
 
 #[test]
 fn stem_file_pool_caps_open_handles_and_preserves_random_access_seeks() {
-    for mode in [StemFilePool::new(4), StemFilePool::for_batch(4, 20)] {
+    for mode in [
+        StemFilePool::new(4, IO_BUFFER_BYTES),
+        StemFilePool::for_batch(4, 20, IO_BUFFER_BYTES),
+    ] {
         let parent = crate::test_temp::TempDir::new("hex-stems-pool");
         let pool = Rc::new(RefCell::new(mode));
         let mut writers = Vec::new();
@@ -549,4 +552,24 @@ fn multi_stem_export_above_fd_cap_succeeds_for_wav_and_flac() {
             }
         }
     }
+}
+
+#[test]
+fn short_wav_limits_both_open_and_evicted_buffers() {
+    let format = ExportFormat::Pcm16;
+    let frames = 257;
+    let limit = writer_limit(format, frames);
+    assert_eq!(limit as u64, format.header_bytes() + frames * 4);
+    for count in [64, 128] {
+        let pool = StemFilePool::for_batch(64, count, limit);
+        let bytes =
+            pool.writer_capacity() * count + pool.pending.iter().map(Vec::capacity).sum::<usize>();
+        assert_eq!(bytes, count * limit);
+        assert_eq!(
+            pool_storage_bound(count, None) - pool_storage_bound(count, Some((format, frames))),
+            64 * IO_BUFFER_BYTES - bytes
+        );
+    }
+    assert_eq!(writer_limit(ExportFormat::Flac24, frames), IO_BUFFER_BYTES);
+    assert_eq!(writer_limit(format, u64::MAX), IO_BUFFER_BYTES);
 }
