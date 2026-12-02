@@ -517,7 +517,9 @@ fn splice_preserves_existing_automation_outside_captured_range_and_reenables_bas
 
 #[test]
 fn splicing_preserves_exterior_steps_and_refuses_one_slot_for_two_endpoints() {
-    let b = |n| BeatTime::from_raw(n);
+    let project = Project::new(48_000).unwrap();
+    let tempo = project.tempo_map();
+    let b = |n| tempo.frame_to_beat(n).unwrap();
     let p = |n, gain| GainPoint {
         beat: b(n),
         gain,
@@ -526,7 +528,7 @@ fn splicing_preserves_exterior_steps_and_refuses_one_slot_for_two_endpoints() {
     };
     let samples = [(b(20), 0.5), (b(40), 0.75)];
     let existing = [p(0, 0.25), p(80, 1.25)];
-    let out = build_spliced_gain_envelope(&existing, &samples, false).unwrap();
+    let out = build_spliced_gain_envelope(tempo, &existing, &samples, false).unwrap();
     for tick in [0, 19, 41, 60, 80, 90] {
         assert_eq!(
             eval_gain_envelope(&out, b(tick)),
@@ -536,7 +538,14 @@ fn splicing_preserves_exterior_steps_and_refuses_one_slot_for_two_endpoints() {
     let many: Vec<_> = (0..MAX_GAIN_POINTS_PER_TRACK - 2)
         .map(|i| p(100 + i as u64, 0.25))
         .collect();
-    assert!(build_spliced_gain_envelope(&many, &samples, false).is_err());
+    assert!(build_spliced_gain_envelope(tempo, &many, &samples, false).is_err());
+    let mut collision = p(40, 0.25);
+    collision.beat = BeatTime::from_raw(collision.beat.raw() + 1);
+    assert!(build_spliced_gain_envelope(tempo, &[collision], &samples, false).is_err());
+    let next = p(41, 0.25);
+    let adjacent = build_spliced_gain_envelope(tempo, &[next], &samples, false).unwrap();
+    assert_eq!(adjacent.last(), Some(&next));
+    assert_eq!(adjacent.iter().filter(|p| p.beat == next.beat).count(), 1);
     let mixer = [MixerAutomationPoint {
         beat: b(80),
         value: 0.25,
@@ -606,4 +615,40 @@ fn dense_capture_thins_within_lane_budget_and_ignores_invalid_values() {
     let env = editor.project().track(track).unwrap().gain_envelope();
     assert!(env.len() <= MAX_GAIN_POINTS_PER_TRACK);
     assert!(env.len() >= 10);
+}
+
+#[test]
+fn captured_gain_preserves_both_endpoints_in_prepared_audio_frames() {
+    let (mut editor, track, _, _) = make_project_with_utility_and_return();
+    editor
+        .execute(Command::ReplaceTrackGainEnvelope {
+            track,
+            points: vec![GainPoint {
+                beat: BeatTime::from_quarters(8).unwrap(),
+                gain: 0.25,
+                incoming_gain: Some(0.125),
+                outgoing: GainInterpolation::Step,
+            }],
+        })
+        .unwrap();
+    let mut buf = CaptureAutomationBuffer::new();
+    for (frame, value) in [(48_000, 0.5), (96_000, 1.5)] {
+        buf.push(CaptureAutomationEvent {
+            generation: 1,
+            target: CaptureAutomationTarget::TrackGain { track },
+            timestamp_ns: frame * 10_000,
+            transport: playing_clock(frame),
+            value,
+            discrete: false,
+        });
+    }
+    let phrase = buf.extract_latest_phrase(1, editor.project()).unwrap();
+    let plan = build_capture_automation(editor.project(), &phrase, 0).unwrap();
+    for cmd in plan.commands {
+        editor.execute(cmd).unwrap();
+    }
+    let preview = hex_engine::GainAutomationPreview::prepare(editor.project()).unwrap();
+    let values =
+        [47_999, 48_000, 72_000, 96_000, 96_001].map(|f| preview.value_at(track, f).unwrap());
+    assert_eq!(values, [0.25, 0.5, 1.0, 1.5, 0.25]);
 }
