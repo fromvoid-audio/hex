@@ -519,32 +519,30 @@ impl EditorView {
                 }
             }
             Request::Edit(Command::ToggleTracksMute(tracks)) => {
-                let updates: Vec<(TrackId, f32)> = self
-                    .state
-                    .as_ref()
-                    .map(|s| {
-                        tracks
-                            .ids()
-                            .iter()
-                            .filter_map(|&track| {
-                                s.project
-                                    .track(track)
-                                    .map(|t| (track, if t.muted() { 0.0 } else { 1.0 }))
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                for (track, val) in updates {
-                    self.push_capture_automation_sample(
-                        None,
-                        CaptureAutomationTarget::TrackMixer {
-                            track,
-                            target: MixerLaneTarget::Mute,
-                        },
-                        val,
-                        true,
-                    );
+                let Some(state) = &self.state else { return };
+                // ToggleTracksMute assigns one shared state, even when
+                // the selected tracks start with different mute values.
+                let mut muted = false;
+                for &id in tracks.ids() {
+                    let Some(track) = state.project.track(id) else {
+                        return;
+                    };
+                    muted |= !track.muted();
                 }
+                let value = if muted { 1.0 } else { 0.0 };
+                self.push_capture_samples(
+                    None,
+                    tracks.ids().iter().map(|&track| {
+                        (
+                            CaptureAutomationTarget::TrackMixer {
+                                track,
+                                target: MixerLaneTarget::Mute,
+                            },
+                            value,
+                            true,
+                        )
+                    }),
+                );
             }
             Request::Edit(Command::SetReturnSend {
                 track,
