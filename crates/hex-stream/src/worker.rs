@@ -266,6 +266,13 @@ pub(crate) fn run_worker(
     {
         return Ok(free_pages);
     }
+    // Catalog verification uses the ordinary priority. Once a dense live
+    // domain is admitted, its disk reads feed a real-time consumer. Offline
+    // exports retain normal scheduling; platform denial changes no audio law.
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    if sources.len() >= 64 && !config.wake_offline_consumer {
+        let _ = qos_threads::set_current_thread(qos_threads::Qos::High);
+    }
     let mut scalar_job: Option<ScalarJob> = None;
     let mut idle_backoff = IdleBackoff::new();
     let mut seen_epoch = signal.current_epoch();
@@ -561,35 +568,41 @@ pub(crate) fn run_worker(
             continue;
         };
         let source = &mut sources[source_index];
-        let rendered = match reader_pool.reader_mut(source.asset_index, stop) {
-            Ok(reader) => {
-                #[cfg(feature = "test-support")]
-                if let Some(after) = read_failure_after {
-                    reader.fail_page_read_after(after);
+        let page_key = PageKey {
+            source: audio_key,
+            page_index: key.page_index,
+        };
+        let rendered = if let Some(result) = render::cached_page(source, page_key, &mut page, stop)
+        {
+            result
+        } else {
+            match reader_pool.reader_mut(source.asset_index, stop) {
+                Ok(reader) => {
+                    #[cfg(feature = "test-support")]
+                    if let Some(after) = read_failure_after {
+                        reader.fail_page_read_after(after);
+                    }
+                    let rendered = render_page(
+                        source,
+                        reader,
+                        page_key,
+                        &mut page,
+                        &mut source_scratch,
+                        &mut pitch_scratch,
+                        stop,
+                        #[cfg(test)]
+                        test_hooks
+                            .as_ref()
+                            .and_then(|hooks| hooks.read_gate.as_ref()),
+                    );
+                    #[cfg(feature = "test-support")]
+                    if read_failure_after.is_some() {
+                        reader.clear_page_read_failure();
+                    }
+                    rendered
                 }
-                let rendered = render_page(
-                    source,
-                    reader,
-                    PageKey {
-                        source: audio_key,
-                        page_index: key.page_index,
-                    },
-                    &mut page,
-                    &mut source_scratch,
-                    &mut pitch_scratch,
-                    stop,
-                    #[cfg(test)]
-                    test_hooks
-                        .as_ref()
-                        .and_then(|hooks| hooks.read_gate.as_ref()),
-                );
-                #[cfg(feature = "test-support")]
-                if read_failure_after.is_some() {
-                    reader.clear_page_read_failure();
-                }
-                rendered
+                Err(kind) => Err(kind),
             }
-            Err(kind) => Err(kind),
         };
         match rendered {
             Ok(()) => {

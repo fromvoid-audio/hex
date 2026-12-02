@@ -61,29 +61,52 @@ fn render_forward_streamed_page_span_captured(
     };
     let available = frames.len().saturating_sub(page_offset).min(count);
     let mut voice = fades.map(|fades| fades.directed_voice(source.key(), source_frame, false));
-    for (offset, destination) in destination.iter_mut().take(available).enumerate() {
-        let mut sample = frames[page_offset + offset];
-        if let Some((fade, fade_start)) = fade
-            && let Some(frame) = timeline_frame.checked_add(offset as u64)
-        {
-            let gain = fade.gain_at(frame.saturating_sub(fade_start));
-            sample[0] *= gain;
-            sample[1] *= gain;
+    // For ordinary stems the complete forward span is present and the miss
+    // envelope is at unity. Update the held voice once and let the contiguous
+    // stereo mix vectorize. Fades, capture, matrix processing and incomplete
+    // pages retain their sample-accurate path below.
+    let direct =
+        if valid && available == count && fade.is_none() && clip_gain == 1.0 && capture.is_none() {
+            mix.direct_channel_gains().and_then(|gain| {
+                let input = frames.get(page_offset..page_offset + count)?;
+                voice
+                    .as_mut()
+                    .is_none_or(|v| v.continue_unfaded_forward(input))
+                    .then_some((input, gain))
+            })
+        } else {
+            None
+        };
+    if let Some((input, gain)) = direct {
+        for (out, sample) in destination.iter_mut().zip(input) {
+            out[0] += sample[0] * gain[0];
+            out[1] += sample[1] * gain[1];
         }
-        if clip_gain != 1.0 {
-            sample[0] *= clip_gain;
-            sample[1] *= clip_gain;
+    } else {
+        for (offset, destination) in destination.iter_mut().take(available).enumerate() {
+            let mut sample = frames[page_offset + offset];
+            if let Some((fade, fade_start)) = fade
+                && let Some(frame) = timeline_frame.checked_add(offset as u64)
+            {
+                let gain = fade.gain_at(frame.saturating_sub(fade_start));
+                sample[0] *= gain;
+                sample[1] *= gain;
+            }
+            if clip_gain != 1.0 {
+                sample[0] *= clip_gain;
+                sample[1] *= clip_gain;
+            }
+            if let Some(voice) = voice.as_mut() {
+                sample = voice.present(sample);
+            }
+            mix.add_captured(
+                destination,
+                sample,
+                capture
+                    .as_deref_mut()
+                    .and_then(|frames| frames.get_mut(output_offset + offset)),
+            );
         }
-        if let Some(voice) = voice.as_mut() {
-            sample = voice.present(sample);
-        }
-        mix.add_captured(
-            destination,
-            sample,
-            capture
-                .as_deref_mut()
-                .and_then(|frames| frames.get_mut(output_offset + offset)),
-        );
     }
     let incomplete = !valid || available < count;
     // Bounded lookahead (#4075): once the playhead is in the second half of a

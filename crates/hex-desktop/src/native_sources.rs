@@ -337,7 +337,8 @@ impl DomainSources {
                         member.metadata.clone(),
                         member.file.reader_limits(),
                     )
-                    .with_verified_manifest(member.file.verified_manifest().clone()),
+                    .with_verified_manifest(member.file.verified_manifest().clone())
+                    .with_playback_cache(member.file.playback_cache()),
                 );
                 continue;
             }
@@ -376,7 +377,8 @@ impl DomainSources {
                 )
                 .with_repitch(map, requirement.law())
                 .map_err(|error| error.to_string())?
-                .with_verified_manifest(member.file.verified_manifest().clone()),
+                .with_verified_manifest(member.file.verified_manifest().clone())
+                .with_playback_cache(member.file.playback_cache()),
             );
         }
         Ok(definitions)
@@ -413,7 +415,8 @@ impl DomainSources {
                     member.metadata.clone(),
                     member.file.reader_limits(),
                 )
-                .with_verified_manifest(member.file.verified_manifest().clone()),
+                .with_verified_manifest(member.file.verified_manifest().clone())
+                .with_playback_cache(member.file.playback_cache()),
             );
         }
         Ok(definitions)
@@ -443,7 +446,8 @@ impl DomainSources {
                         member.metadata.clone(),
                         member.file.reader_limits(),
                     )
-                    .with_verified_manifest(member.file.verified_manifest().clone()),
+                    .with_verified_manifest(member.file.verified_manifest().clone())
+                    .with_playback_cache(member.file.playback_cache()),
                 );
                 continue;
             }

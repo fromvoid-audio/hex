@@ -2875,6 +2875,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2 0.11.0",
+ "tempfile",
 ]
 
 [[package]]
@@ -2887,6 +2888,7 @@ dependencies = [
  "hex-project",
  "hex-storage",
  "hex-warp",
+ "qos-threads",
  "rtrb",
  "sha2 0.11.0",
 ]

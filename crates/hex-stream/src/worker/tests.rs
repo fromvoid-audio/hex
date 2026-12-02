@@ -493,6 +493,7 @@ fn cancelled_page_read_returns_a_typed_failure_without_marking_the_page_ready() 
     let plan = ResamplePlan::with_kernel(kernel, 4096, 4096, 4096, hex_engine::STREAM_PAGE_FRAMES)
         .expect("identity plan");
     let mut source = Source {
+        playback_window: Default::default(),
         definition: SourceDefinition::new(fixture.0.clone(), metadata, limits),
         asset_index: 0,
         plan,
@@ -784,12 +785,52 @@ fn catalog_rebuild_reuses_a_captured_manifest_and_refuses_a_changed_file() {
     let (sources, pool, _, _) = build_catalog(&config, vec![definition()], &mut scratch, 0, &stop)
         .expect("touched rebuild");
     assert_eq!(pool.raw_page_reads(sources[0].asset_index), 3);
-    drop((sources, pool));
+    drop(pool);
+    // A cached raw page keeps its exact conversion and source identity.
+    let mut sources = sources;
+    let source = &mut sources[0];
+    let identity = hex_media::SourceFileIdentity::observe(&fixture.0)
+        .unwrap()
+        .unwrap();
+    let key = PageKey {
+        source: metadata.key(),
+        page_index: 7,
+    };
+    let mut page = PageBuffer::new().unwrap();
+    for rate in [44100, 48000] {
+        let mut writer = hex_storage::playback_cache::PlaybackWriter::new(
+            hex_storage::playback_cache::PlaybackKey {
+                fingerprint: metadata.fingerprint(),
+                frames: u64::from(FRAMES),
+                rate,
+                conversion: 0,
+            },
+        )
+        .unwrap();
+        let pcm = vec![[0.125, -0.25]; usize::from(FRAMES)];
+        for chunk in pcm.chunks(4096) {
+            writer.append(chunk).unwrap();
+        }
+        source.definition.playback_cache = Some((identity, writer.finish().unwrap()));
+        let result = render::cached_page(source, key, &mut page, &stop);
+        if rate == 44100 {
+            assert_eq!(result, None);
+        } else {
+            assert_eq!(result, Some(Ok(())));
+            assert_eq!(page.valid_frames, 4095);
+            assert_eq!(page.frames[4094], pcm[0]);
+            assert_eq!(page.frames[4095], [0.; 2]);
+        }
+    }
     // A content change on disk is refused.
     use std::io::{Seek, SeekFrom};
     file.seek(SeekFrom::Start(100)).unwrap();
     file.write_all(&[0x55, 0x55]).unwrap();
     touch(&file, 10);
+    assert_eq!(
+        render::cached_page(source, key, &mut page, &stop),
+        Some(Err(StreamFailureKind::SourceChanged))
+    );
     assert!(matches!(
         build_catalog(&config, vec![definition()], &mut scratch, 0, &stop),
         Err(StreamFailureKind::SourceChanged)

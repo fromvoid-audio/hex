@@ -54,6 +54,14 @@ class ArchitectureDocumentationTests(unittest.TestCase):
                 self.assertEqual(code, 1)
                 self.assertIn(f"{name} belongs in its declared platform/UI boundary", output)
 
+    def test_stream_worker_qos_is_scoped_to_native_apple_silicon(self):
+        for target, expected in ((None, 1), ('cfg(target_os = "linux")', 1),
+                                 ('cfg(all(target_os = "macos", target_arch = "aarch64"))', 0)):
+            with self.subTest(target=target):
+                code, _ = self.run_guard(package_name="hex-stream", dependencies=[
+                    {"name": "qos-threads", "kind": None, "target": target}])
+                self.assertEqual(code, expected)
+
     def test_audio_profile_clock_does_not_admit_production_or_process_api(self):
         for kind, features, expected in (("dev", ["time"], 0),
                                          (None, ["time"], 1),
