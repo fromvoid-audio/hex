@@ -4,7 +4,7 @@
 
 use super::{End, FRAMES, Reader, Source, TimingSpan, timing};
 use std::{
-    fs::OpenOptions,
+    fs::{File, OpenOptions},
     io::{self, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     sync::Arc,
@@ -122,21 +122,13 @@ pub fn write_takes(mut reader: Reader, directory: &Path) -> io::Result<Takes> {
     };
     let timing: Arc<[TimingSpan]> = timing_index.into();
     let mut takes = Vec::with_capacity(files.len());
+    let mut failure = None;
     for (source, path, mut file) in files {
-        let len = written
-            .checked_mul(FRAME_BYTES)
-            .and_then(|bytes| HEADER.checked_add(bytes))
-            .ok_or_else(|| io::Error::other("invalid sample recording WAV size"))?;
-        file.set_len(len)?;
-        file.seek(SeekFrom::Start(0))?;
-        #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
-        write_fault::finalize_header(&mut file, rate, written)?;
-        #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
-        write_header(&mut file, rate, written)?;
-        #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
-        write_fault::finalize_sync(&file)?;
-        #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
-        file.sync_all()?;
+        // One failed header or sync must not strand sibling PCM behind empty headers.
+        if let Err(error) = finalize(&mut file, rate, written) {
+            failure.get_or_insert(error);
+            continue;
+        }
         if written != 0 {
             takes.push(Take {
                 source,
@@ -147,11 +139,32 @@ pub fn write_takes(mut reader: Reader, directory: &Path) -> io::Result<Takes> {
             });
         }
     }
+    if let Some(error) = failure {
+        return Err(error);
+    }
     Ok(Takes {
         takes,
         end,
         write_error,
     })
+}
+
+fn finalize(file: &mut File, rate: u32, written: u64) -> io::Result<()> {
+    let len = written
+        .checked_mul(FRAME_BYTES)
+        .and_then(|bytes| HEADER.checked_add(bytes))
+        .ok_or_else(|| io::Error::other("invalid sample recording WAV size"))?;
+    file.set_len(len)?;
+    file.seek(SeekFrom::Start(0))?;
+    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+    write_fault::finalize_header(file, rate, written)?;
+    #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
+    write_header(file, rate, written)?;
+    #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
+    write_fault::finalize_sync(file)?;
+    #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
+    file.sync_all()?;
+    Ok(())
 }
 
 // The fault is armed on the recording worker, never on the audio callback.

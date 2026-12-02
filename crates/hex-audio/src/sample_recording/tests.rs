@@ -575,6 +575,13 @@ fn persistent_full_disk_header_or_sync_failure_preserves_existing_project_and_re
             Some(rustix::io::Errno::NOSPC.raw_os_error())
         );
         // Earlier project, media, and prior takes are completely untouched; new directory stays for recovery.
+        let OutputCaptureId::Track(second) = outputs[1] else {
+            panic!("expected track")
+        };
+        let path = destination.join(format!("track-{}.wav", second.value()));
+        let wav = hex_media::decode_wav_file(&path, hex_media::Limits::new(8192, 512)).unwrap();
+        assert_eq!(wav.audio().frames(), &[[0.0, -0.5]; 64]);
+        assert_eq!(std::fs::metadata(path).unwrap().len(), 44 + 64 * 8);
         assert!(destination.is_dir());
         assert_eq!(std::fs::read(&project_path).unwrap(), b"original project");
         assert_eq!(std::fs::read(&media_path).unwrap(), b"original media");
