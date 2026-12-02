@@ -5,6 +5,15 @@ use hex_engine::native_device_resources::{
     ControlSamplerSelection, DeviceResourceAdmission, DeviceResourcePhase, PreparedDeviceResources,
 };
 
+fn export_scratch(job: &ExportJob) -> Result<usize, hex_export::ExportError> {
+    match &job.controlled {
+        Some(c) => {
+            hex_export::control_storage_allowance_for_format(&c.signal, c.format, job.frames)
+        }
+        None => hex_export::control_storage_allowance(None),
+    }
+}
+
 enum DispatchState {
     Pending(Option<hex_engine::native_device_resources::DispatchedSourceObligation>),
     Dispatched(Option<hex_engine::native_device_resources::DispatchedSourceObligation>),
@@ -241,10 +250,7 @@ impl ExportLane {
             }
             None => (None, None),
         };
-        let scratch = hex_export::control_storage_allowance(
-            job.controlled.as_ref().map(|controlled| &controlled.signal),
-        )
-        .map_err(|error| error.to_string())?;
+        let scratch = export_scratch(job).map_err(|error| error.to_string())?;
         let runtime_bytes = runtime_bytes
             .checked_add(std::mem::size_of::<DispatchState>())
             .and_then(|bytes| bytes.checked_add(scratch))
@@ -341,10 +347,7 @@ impl ExportLane {
             .map_err(|error| {
             format!("export resource preparation refused: {error:?}").to_lowercase()
         })?;
-        let scratch = hex_export::control_storage_allowance(
-            job.controlled.as_ref().map(|controlled| &controlled.signal),
-        )
-        .map_err(|error| {
+        let scratch = export_scratch(job).map_err(|error| {
             format!("export resource preparation refused: {error:?}").to_lowercase()
         })?;
         let wrappers = std::mem::size_of::<ActiveExport>()

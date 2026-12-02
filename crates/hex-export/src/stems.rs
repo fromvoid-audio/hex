@@ -8,6 +8,19 @@ use std::{cell::RefCell, io::Seek, rc::Rc};
 /// exporting up to `hex_engine::MAX_OUTPUT_CAPTURES` (272) stems.
 const MAX_OPEN_STEM_FILES: usize = 64;
 
+/// Selection count is already bounded by MAX_OUTPUT_CAPTURES.
+pub(super) fn pool_storage_bound(count: usize) -> usize {
+    count.min(MAX_OPEN_STEM_FILES) * IO_BUFFER_BYTES
+        + count
+            * (std::mem::size_of::<StemFileSlot>()
+                + std::mem::size_of::<Vec<u8>>()
+                + std::mem::size_of::<PooledStemWriter>())
+}
+
+pub(super) fn flac_storage_per_stem(frames: u64) -> usize {
+    hex_media::FlacStreamWriter::<PooledStemWriter>::stereo_storage_bound(frames)
+}
+
 struct StemFileSlot {
     path: PathBuf,
     pos: u64,
@@ -41,6 +54,7 @@ impl StemFilePool {
 
     fn for_batch(max_open: usize, stems: usize) -> Self {
         let mut pool = Self::new(max_open);
+        pool.slots.reserve_exact(stems);
         if stems > pool.max_open {
             let capacity = IO_BUFFER_BYTES * pool.max_open / stems;
             pool.pending = (0..stems).map(|_| Vec::with_capacity(capacity)).collect();
