@@ -11,7 +11,7 @@ use std::sync::{
 #[derive(Clone)]
 pub struct JournalRestartToken {
     path: PathBuf,
-    bytes: Arc<[u8]>,
+    bytes: Arc<Box<[u8]>>,
 }
 impl std::fmt::Debug for JournalRestartToken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -38,7 +38,7 @@ impl JournalRestartToken {
         }
         Ok(Self {
             path,
-            bytes: bytes.into(),
+            bytes: Arc::new(bytes.into_boxed_slice()),
         })
     }
 
@@ -51,7 +51,7 @@ impl JournalRestartToken {
         decode(&path, &bytes)?;
         Ok(Some(Self {
             path,
-            bytes: bytes.into(),
+            bytes: Arc::new(bytes.into_boxed_slice()),
         }))
     }
 }
