@@ -538,3 +538,103 @@ fn automatic_overdub_keeps_onsets_after_a_wrap_before_the_selected_clip() {
     assert!(editor.undo());
     assert!(editor.project().midi_clip(clip).unwrap().notes().is_empty());
 }
+
+#[test]
+fn later_loop_pass_wins_even_when_its_gate_starts_earlier() {
+    use hex_engine::midi_capture::*;
+    let (project, track, clip) = fixture();
+    let mut editor = Editor::new(project, 8).unwrap();
+    editor
+        .execute(Command::SetLoopRegion {
+            start: 8000,
+            end: 16000,
+            enabled: true,
+        })
+        .unwrap();
+    let binding = MidiTakeBinding::capture(editor.project(), track, clip).unwrap();
+    let origin = MidiCaptureClock {
+        content_frame: 8000,
+        performance_frame: 0,
+        loop_pass: 0,
+    };
+    let mut take =
+        MidiTake::new_with_latency_and_loop(8000, 16000, origin, 0, binding.loop_region()).unwrap();
+    let source = capture_source();
+    for (performance_frame, occurrence_id, event) in [
+        (
+            2000,
+            1,
+            MidiCaptureEvent::On {
+                pitch: 60,
+                velocity: 75,
+            },
+        ),
+        (5000, 1, MidiCaptureEvent::Off),
+        (
+            9000,
+            2,
+            MidiCaptureEvent::On {
+                pitch: 60,
+                velocity: 104,
+            },
+        ),
+        (12000, 2, MidiCaptureEvent::Off),
+    ] {
+        take.push(
+            AcceptedMidiNote {
+                source,
+                occurrence_id,
+                performance_frame,
+                event,
+            },
+            8000 + performance_frame % 8000,
+        )
+        .unwrap();
+    }
+    let payload = take
+        .finish_for_commit(MidiCaptureClock {
+            content_frame: 13000,
+            performance_frame: 13000,
+            loop_pass: 1,
+        })
+        .ok()
+        .unwrap();
+    assert_eq!(payload.notes[0].velocity, 104);
+    let order = payload.author_order.as_ref().unwrap();
+    let mut expression = RecordedNoteExpression::default();
+    expression.initial.pressure = 56;
+    let expressions = [expression, RecordedNoteExpression::default()];
+    for curves in [&[][..], &expressions[..]] {
+        let command = finish_ordered_take(
+            editor.project(),
+            &binding,
+            &payload.notes,
+            curves,
+            Some(order),
+            payload.stop_frame,
+        )
+        .unwrap()
+        .unwrap();
+        editor.execute(command).unwrap();
+        let notes = editor.project().midi_clip(clip).unwrap().notes();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0].velocity(), 104);
+        assert_eq!(notes[0].duration(), BeatTime::from_ratio(3, 4).unwrap());
+        assert_eq!(
+            notes[0].expression().pressure,
+            if curves.is_empty() { 0 } else { 56 }
+        );
+        assert!(editor.undo());
+    }
+    assert!(
+        finish_ordered_take(
+            editor.project(),
+            &binding,
+            &payload.notes[..1],
+            &[],
+            Some(order),
+            payload.stop_frame,
+        )
+        .is_err()
+    );
+}

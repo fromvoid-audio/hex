@@ -227,6 +227,7 @@ impl EditorView {
                         Ok(payload) => {
                             recorder.stop_frame = Some(payload.stop_frame);
                             recorder.notes = Some(payload.notes.into());
+                            recorder.author_order = payload.author_order.map(Arc::new);
                             recorder.expressions = Some(payload.expressions.into());
                             recorder.mode = Mode::Ready;
                             self.commit_midi_take();

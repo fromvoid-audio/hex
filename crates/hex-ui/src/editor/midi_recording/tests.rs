@@ -147,6 +147,7 @@ fn midi_recording_worker_closure_distinguishes_unsubmitted_from_unknown_commit(
         view.midi_editor.recorder.mode = Mode::Committing;
         view.midi_editor.recorder.pending_commit = Some(77);
         let request = Request::CommitMidiTake {
+            author_order: None,
             request_id: 77,
             project_generation: view.project_generation,
             revision: state.revision,

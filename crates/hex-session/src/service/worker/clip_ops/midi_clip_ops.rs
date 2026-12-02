@@ -356,6 +356,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
             binding,
             notes,
             expressions,
+            author_order,
             stop_frame,
             ..
         } => {
@@ -368,11 +369,12 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 ctx.outcome.error =
                     Some("midi take refused · device edit is still applying".into());
             } else {
-                match crate::midi_recording::finish_take_with_expression(
+                match crate::midi_recording::finish_ordered_take(
                     ctx.worker.session.project(),
                     &binding,
                     &notes,
                     &expressions,
+                    author_order.as_deref(),
                     stop_frame,
                 ) {
                     Ok(Some(command)) => {

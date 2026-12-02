@@ -364,6 +364,7 @@ impl EditorView {
             binding,
             notes,
             expressions,
+            author_order: self.midi_editor.recorder.author_order.clone(),
             stop_frame,
         };
         self.midi_editor.recorder.commit_serial = request_id;

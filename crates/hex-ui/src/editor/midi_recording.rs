@@ -47,6 +47,7 @@ pub(super) struct Recorder {
     target: Option<Target>,
     take: Option<MidiTake>,
     notes: Option<Arc<[RecordedMidiNote]>>,
+    author_order: Option<Arc<hex_session::midi_recording::MidiAuthorOrder>>,
     expressions: Option<Arc<[RecordedNoteExpression]>>,
     stop_frame: Option<u64>,
     commit_deferred_for_restore: bool,

@@ -34,7 +34,23 @@ pub fn finish_take_with_expression(
     expressions: &[RecordedNoteExpression],
     stop_frame: u64,
 ) -> Result<Option<Command>, &'static str> {
+    finish_ordered_take(project, binding, notes, expressions, None, stop_frame)
+}
+
+pub(crate) fn finish_ordered_take(
+    project: &Project,
+    binding: &MidiTakeBinding,
+    notes: &[RecordedMidiNote],
+    expressions: &[RecordedNoteExpression],
+    author_order: Option<&MidiAuthorOrder>,
+    stop_frame: u64,
+) -> Result<Option<Command>, &'static str> {
     binding.validate(project)?;
+    if author_order
+        .is_some_and(|order| order.0.len() != notes.len() || binding.loop_region().is_none())
+    {
+        return Err("midi loop author order does not match the take");
+    }
     if notes.len() > MAX_MIDI_TAKE_NOTES || stop_frame < binding.first_frame {
         return Err("midi take exceeds its note or time bound");
     }
@@ -109,6 +125,7 @@ pub fn finish_take_with_expression(
         let batch = project_notes(
             notes,
             expressions,
+            author_order,
             |note| {
                 let raw_start = binding.grid_beat(note.start_frame)?;
                 let raw_end = binding.grid_beat(note.end_frame.min(binding.end_frame))?;
@@ -286,6 +303,7 @@ pub fn finish_take_with_expression(
     let batch = project_notes(
         notes,
         expressions,
+        author_order,
         |note| {
             let raw_first = binding
                 .tempo
@@ -385,11 +403,14 @@ fn edit_clip_notes(
 fn project_notes(
     notes: &[RecordedMidiNote],
     expressions: &[RecordedNoteExpression],
+    author_order: Option<&MidiAuthorOrder>,
     span: impl Fn(&RecordedMidiNote) -> Result<(u64, u64, u64), &'static str>,
     position: impl Fn(u64) -> Result<u64, &'static str>,
 ) -> Result<CapturedNoteBatch, &'static str> {
     let mut batch = reserve_notes(notes.len(), expressions.iter().any(|e| !e.is_empty()))?;
-    for (i, note) in notes.iter().enumerate() {
+    for author in 0..notes.len() {
+        let i = author_order.map_or(author, |order| usize::from(order.0[author]));
+        let note = &notes[i];
         let (start, duration, raw_start) = span(note)?;
         match &mut batch {
             CapturedNoteBatch::Plain(insert) => insert.push(MidiNoteInsert {
