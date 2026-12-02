@@ -698,11 +698,7 @@ fn compile_track_expression_events(
         if lanes.is_empty() {
             continue;
         }
-        let source = clip.source();
         let playback = clip.source_playback().map_err(|error| Invalid(error.0))?;
-        let arrangement_len = playback.arrangement_duration().raw();
-        let source_start = source.source_start().raw();
-        let effective_end = source.effective_end().raw();
         let clip_start_raw = clip.start().raw();
 
         for lane in lanes {
@@ -719,48 +715,31 @@ fn compile_track_expression_events(
                     },
                 };
                 let channel = point.channel.min(15);
-                let pos = point.beat.raw();
-                // Intro pass: [source_start, effective_end)
-                if pos >= source_start && pos < effective_end {
-                    let offset = pos - source_start;
-                    if offset < arrangement_len {
-                        push_compiled_expression(
-                            project,
-                            clip_start_raw,
-                            offset,
-                            channel,
-                            kind,
-                            &mut events,
-                        )?;
-                    }
+                // A point occupies one source tick, just as in MIDI split
+                // materialization. The plan handles offsets, loops and reversal.
+                let occurrences = playback
+                    .note_occurrences(point.beat, BeatTime::from_raw(1))
+                    .map_err(|error| Invalid(error.0))?;
+                let count = occurrences.count();
+                if count > (MAX_MIDI_EXPRESSION_EVENTS_PER_TRACK - events.len()) as u64 {
+                    return Err(Invalid("midi expression event limit reached"));
                 }
-                // Loop repetitions if looping
-                if source.looping() {
-                    let loop_start = source.loop_start().raw();
-                    let loop_end = source.loop_end().raw();
-                    if loop_end > loop_start && pos >= loop_start && pos < loop_end {
-                        let first_pass = effective_end.saturating_sub(source_start);
-                        let period = loop_end - loop_start;
-                        let in_loop = pos - loop_start;
-                        let mut base = first_pass;
-                        while let Some(offset) = base.checked_add(in_loop) {
-                            if offset >= arrangement_len {
-                                break;
-                            }
-                            push_compiled_expression(
-                                project,
-                                clip_start_raw,
-                                offset,
-                                channel,
-                                kind,
-                                &mut events,
-                            )?;
-                            let Some(next) = base.checked_add(period) else {
-                                break;
-                            };
-                            base = next;
-                        }
-                    }
+                events
+                    .try_reserve(count as usize)
+                    .map_err(|_| Invalid("could not reserve midi expression events"))?;
+                for occurrence in occurrences.iter() {
+                    let beat = clip_start_raw
+                        .checked_add(occurrence.timeline_start().raw())
+                        .ok_or(Invalid("midi expression beat overflow"))?;
+                    let frame = project
+                        .tempo_map()
+                        .beat_to_frame(BeatTime::from_raw(beat))
+                        .map_err(|_| Invalid("midi expression exceeds frame range"))?;
+                    events.push(CompiledExpressionEvent {
+                        frame,
+                        channel,
+                        kind,
+                    });
                 }
             }
         }
@@ -773,32 +752,6 @@ fn compile_track_expression_events(
         (event.frame, rank, id, event.channel)
     });
     Ok(events)
-}
-
-fn push_compiled_expression(
-    project: &Project,
-    clip_start_raw: u64,
-    offset_raw: u64,
-    channel: u8,
-    kind: CompiledExpressionKind,
-    events: &mut Vec<CompiledExpressionEvent>,
-) -> Result<(), Invalid> {
-    if events.len() >= MAX_MIDI_EXPRESSION_EVENTS_PER_TRACK {
-        return Err(Invalid("midi expression event limit reached"));
-    }
-    let abs_raw = clip_start_raw
-        .checked_add(offset_raw)
-        .ok_or(Invalid("midi expression beat overflow"))?;
-    let frame = project
-        .tempo_map()
-        .beat_to_frame(BeatTime::from_raw(abs_raw))
-        .map_err(|_| Invalid("midi expression exceeds frame range"))?;
-    events.push(CompiledExpressionEvent {
-        frame,
-        channel,
-        kind,
-    });
-    Ok(())
 }
 
 trait DensitySpan {
@@ -1176,6 +1129,76 @@ mod onset_provenance_tests {
 
     fn beat(n: u64) -> BeatTime {
         BeatTime::from_quarters(n).unwrap()
+    }
+
+    #[test]
+    fn controller_events_follow_the_shifted_directed_window_and_repeat() {
+        let mut editor = Editor::new(Project::new(8_000).unwrap(), 8).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::AddTrack { name: "cc".into() })
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let Created::Clip(clip) = editor
+            .execute(Command::PlaceMidiClip {
+                track,
+                start: beat(7),
+                length: beat(4),
+            })
+            .unwrap()
+        else {
+            panic!("clip")
+        };
+        editor
+            .execute(Command::SetMidiExpressionLane {
+                clip,
+                kind: hex_project::MidiLaneKind::ControlChange(1),
+                points: [1, 3]
+                    .map(|i| hex_project::MidiLanePoint {
+                        beat: beat(i),
+                        channel: 2,
+                        value: i as i16,
+                    })
+                    .into(),
+            })
+            .unwrap();
+        for (reversed, looping, expected) in [
+            (false, false, &[32_000][..]),
+            (true, false, &[40_000][..]),
+            (false, true, &[32_000, 40_000][..]),
+        ] {
+            let mut snapshot = editor.project().snapshot();
+            let clips = match &mut snapshot.tracks[0].content {
+                TrackContentSnapshot::Instrument(clips)
+                | TrackContentSnapshot::Hybrid {
+                    midi_clips: clips, ..
+                } => clips,
+                _ => panic!("midi clips"),
+            };
+            clips[0].source_length_raw = beat(8).raw();
+            clips[0].loop_start_raw = beat(2).raw();
+            clips[0].loop_end_raw = beat(4).raw();
+            clips[0].looping = looping;
+            clips[0].playback_offset_raw = beat(2).raw();
+            if reversed {
+                clips[0].content_view = Some(
+                    hex_project::ContentWindow::new(beat(2).raw(), beat(6).raw(), true).unwrap(),
+                );
+            }
+            let project = Project::from_snapshot(snapshot).unwrap();
+            let events =
+                compile_track_expression_events(&project, project.track(track).unwrap()).unwrap();
+            assert!(
+                events
+                    .iter()
+                    .map(|event| event.frame)
+                    .eq(expected.iter().copied()),
+                "{events:?}"
+            );
+            assert!(events.iter().all(|event| event.channel == 2
+                && event.kind == CompiledExpressionKind::ControlChange { cc: 1, value: 3 }));
+        }
     }
 
     #[test]
