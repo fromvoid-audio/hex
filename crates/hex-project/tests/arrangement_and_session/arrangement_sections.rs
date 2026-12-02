@@ -2250,6 +2250,33 @@ fn repeatedly_duplicating_beat_aligned_audio_never_overlaps_at_rounded_section_f
                 .windows(2)
                 .all(|pair| pair[0].start() + pair[0].duration() <= pair[1].start())
         );
+        let selected = editor.project().arrangement_sections()[from].id();
+        let paste = Command::PasteArrangementSection {
+            clipboard: editor
+                .project()
+                .capture_arrangement_section(selected)
+                .unwrap()
+                .into(),
+            at: b(to as u64),
+            gap_name: "gap".into(),
+            gap_color: ElementColor::Blue,
+        };
+        for (command, expected) in [
+            (Command::DeleteArrangementSection(selected), 6),
+            (Command::DuplicateArrangementSection(selected), 8),
+            (paste, 8),
+        ] {
+            editor.execute(command).unwrap();
+            let current = sizes(editor.project());
+            assert_eq!(current.len(), expected);
+            for (id, length) in &original {
+                if let Some(retained) = current.get(id) {
+                    assert_eq!(retained, length);
+                }
+            }
+            assert!(editor.undo());
+            assert_eq!(sizes(editor.project()), original);
+        }
     }
 
     // Projects saved before the fix can already carry a first copy whose

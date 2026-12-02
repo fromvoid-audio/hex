@@ -988,7 +988,7 @@ pub(super) fn paste(
                 audio.push(fragment);
             }
         }
-        audio.sort_by_key(|clip| clip.start());
+        finish_audio_row(&mut audio, &new_tempo)?;
 
         let mut midi = super::splice::transform_midi(
             source.midi_clips(),

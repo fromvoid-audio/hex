@@ -53,14 +53,7 @@ fn append_audio(
     // A musical clip whose beat edge lies on a fence may sit one residual
     // sample beside it. Treat that edge as on the fence rather than cutting a
     // one-sample fragment whose beat and frame land on opposite sides.
-    let fence = |frame: u64| {
-        // A duplicated section inserts between two audible ranges. Partition
-        // both at the common sample fence so residuals cannot cause overlap.
-        if frames.copy_length.is_some() {
-            return frame;
-        }
-        crate::arrangement_sections::audio_fence(original, clip_end, frame)
-    };
+    let fence = |frame| crate::arrangement_sections::audio_fence(original, clip_end, frame);
     let (start_frame, end_frame, frame_length) =
         (fence(frames.start), fence(frames.end), frames.length);
     let second_fence = if matches!(transform, Transform::Insert { .. }) {
@@ -98,12 +91,19 @@ fn append_audio(
             old,
         )?;
         let destinations = if let Some(copy_length) = duplicate_length {
-            let shifted = source_start
+            let authored = if source_start == start_frame {
+                frames.start
+            } else {
+                source_start
+            };
+            let shifted = authored
                 .checked_add(frame_length)
                 .ok_or(Invalid("section audio duplicate overflow"))?;
-            let copy_source_end = frames
-                .start
-                .checked_add(copy_length)
+            let available = copy_length
+                .min(frame_length)
+                .saturating_sub(authored.saturating_sub(frames.start));
+            let copy_source_end = source_start
+                .checked_add(available)
                 .ok_or(Invalid("section audio copy end overflow"))?;
             // Adjacent occurrences of the same beat interval can differ by
             // one frame. Limit the new copy to its actual destination span.
