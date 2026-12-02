@@ -246,6 +246,8 @@ impl SpanQueryView<'_> {
             buffer,
             visits: 0,
             onset_floor_exclusive: onset_floor_exclusive.map(BeatTime::raw),
+            cached_start_beat: None,
+            cached_gate_beat: None,
         };
         self.append_intervals(
             self.intro,
@@ -438,24 +440,37 @@ impl SpanQueryView<'_> {
                 "midi gate precedes its origin",
             ));
         };
-        let onset = context
-            .timing
-            .beat_to_frame(BeatTime::from_raw(start_raw))
-            .map_err(|_| MidiTemplateError::TempoConversion)?;
-        let gate_end = context
-            .timing
-            .beat_to_frame(BeatTime::from_raw(gate_raw))
-            .map_err(|_| MidiTemplateError::TempoConversion)?;
-        let voice_ref = if self.event_source {
+        let onset = match context.cached_start_beat {
+            Some((cached_raw, cached_frame)) if cached_raw == start_raw => cached_frame,
+            _ => {
+                let frame = context
+                    .timing
+                    .beat_to_frame(BeatTime::from_raw(start_raw))
+                    .map_err(|_| MidiTemplateError::TempoConversion)?;
+                context.cached_start_beat = Some((start_raw, frame));
+                frame
+            }
+        };
+        let gate_end = match context.cached_gate_beat {
+            Some((cached_raw, cached_frame)) if cached_raw == gate_raw => cached_frame,
+            _ => {
+                let frame = context
+                    .timing
+                    .beat_to_frame(BeatTime::from_raw(gate_raw))
+                    .map_err(|_| MidiTemplateError::TempoConversion)?;
+                context.cached_gate_beat = Some((gate_raw, frame));
+                frame
+            }
+        };
+        let sampler_index = if self.event_source {
             None
         } else {
-            Some(
-                self.bank
-                    .and_then(|bank| bank.sampler_ref(span.sampler_index))
-                    .ok_or(MidiTemplateError::InvalidSource(
-                        "midi note sampler index is invalid",
-                    ))?,
-            )
+            self.bank
+                .and_then(|bank| bank.sampler_ref(span.sampler_index))
+                .ok_or(MidiTemplateError::InvalidSource(
+                    "midi note sampler index is invalid",
+                ))?;
+            Some(span.sampler_index)
         };
         let end = gate_end
             .checked_add(self.release_frames)
@@ -466,7 +481,6 @@ impl SpanQueryView<'_> {
         if context.buffer.len >= MIDI_SPAN_BUFFER_CAPACITY {
             return Err(MidiTemplateError::TooManySpans);
         }
-        let voice = voice_ref.copied();
         context.buffer.slots[context.buffer.len] = Some(MidiRenderSpan {
             starts_inside_gate: span.starts_inside_gate,
             start_frame: onset,
@@ -482,7 +496,7 @@ impl SpanQueryView<'_> {
             clip: self.clip,
             note: span.note,
             iteration,
-            voice,
+            sampler_index,
         });
         context.buffer.len += 1;
         Ok(())

@@ -1437,7 +1437,7 @@ impl SessionPlayback {
                         continue;
                     }
                     if let Some(mut voice) = span
-                        .release_at(performance_frame)
+                        .release_at(performance_frame, template)
                         .map_err(|_| SessionPlaybackError::ArithmeticOverflow)?
                     {
                         if !keep_current_source {

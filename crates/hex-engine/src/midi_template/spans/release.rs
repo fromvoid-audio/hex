@@ -20,12 +20,13 @@ pub struct MidiRenderSpan {
     pub clip: hex_project::ClipId,
     pub note: hex_project::NoteId,
     pub iteration: u64,
-    pub(crate) voice: Option<crate::midi_note_bank::PreparedMidiNote>,
+    pub(crate) sampler_index: Option<u16>,
 }
 
 impl MidiRenderSpan {
-    pub(crate) fn prepared_voice(&self) -> Option<crate::midi_note_bank::PreparedMidiNote> {
-        self.voice
+    #[inline]
+    pub(crate) fn has_voice(&self) -> bool {
+        self.sampler_index.is_some()
     }
 }
 
@@ -55,11 +56,12 @@ impl MidiRenderSpan {
     pub(crate) fn release_at(
         self,
         cut_frame: u64,
+        template: &PreparedMidiInstrumentTemplate,
     ) -> Result<Option<MidiReleaseVoice>, ReleaseVoiceError> {
         if cut_frame < self.start_frame || cut_frame >= self.end_frame {
             return Ok(None);
         }
-        let Some(voice) = self.voice else {
+        let Some(voice) = template.span_voice(&self) else {
             return Ok(None);
         };
         if cut_frame < self.gate_end_frame {
@@ -88,17 +90,18 @@ impl MidiRenderSpan {
         self,
         cut_frame: u64,
         remapped_gate_end: Option<u64>,
+        template: &PreparedMidiInstrumentTemplate,
     ) -> Result<Option<MidiReleaseVoice>, ReleaseVoiceError> {
         if cut_frame < self.start_frame || cut_frame >= self.end_frame {
             return Ok(None);
         }
         if cut_frame >= self.gate_end_frame {
-            return self.release_at(cut_frame);
+            return self.release_at(cut_frame, template);
         }
         let Some(gate_end_frame) = remapped_gate_end.filter(|frame| *frame > cut_frame) else {
-            return self.release_at(cut_frame);
+            return self.release_at(cut_frame, template);
         };
-        let Some(voice) = self.voice else {
+        let Some(voice) = template.span_voice(&self) else {
             return Ok(None);
         };
         let end_frame = gate_end_frame

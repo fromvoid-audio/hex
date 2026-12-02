@@ -122,6 +122,21 @@ struct QueryContext<'a, T: MidiTiming + ?Sized> {
     buffer: &'a mut MidiSpanBuffer,
     visits: usize,
     onset_floor_exclusive: Option<u64>,
+    cached_start_beat: Option<(u64, u64)>,
+    cached_gate_beat: Option<(u64, u64)>,
+}
+
+impl PreparedMidiInstrumentTemplate {
+    #[inline]
+    pub(crate) fn span_voice_ref(&self, span: &MidiRenderSpan) -> Option<&PreparedMidiNote> {
+        span.sampler_index
+            .and_then(|index| self.bank.sampler_ref(index))
+    }
+
+    #[inline]
+    pub(crate) fn span_voice(&self, span: &MidiRenderSpan) -> Option<PreparedMidiNote> {
+        self.span_voice_ref(span).copied()
+    }
 }
 
 /// Borrowed timing and oscillator context for additive ongoing-source renders.
@@ -224,9 +239,12 @@ impl MidiSpanBuffer {
     }
 
     fn suppress_carried(&mut self, suppressions: &[MidiOccurrenceSuppression], frame: u64) {
+        if suppressions.is_empty() || self.len == 0 {
+            return;
+        }
         let mut write = 0;
         for read in 0..self.len {
-            let Some(span) = self.slots[read] else {
+            let Some(span) = self.slots[read].as_ref() else {
                 continue;
             };
             let suppressed = suppressions
@@ -242,7 +260,9 @@ impl MidiSpanBuffer {
                 .and_then(|index| suppressions.get(index))
                 .is_some_and(|entry| entry.until_frame > frame);
             if !suppressed {
-                self.slots[write] = Some(span);
+                if write != read {
+                    self.slots[write] = self.slots[read];
+                }
                 write += 1;
             }
         }

@@ -169,25 +169,54 @@ impl PreparedMidiInstrumentTemplate {
             return Err(error);
         }
         output.fill([0.0; 2]);
-        for (frame_offset, output_frame) in output.iter_mut().enumerate() {
-            let frame = start_frame + frame_offset as u64;
-            let mut sample = [0.0_f32; 2];
-            for span in buffer.spans() {
-                if frame >= span.start_frame && frame < span.end_frame {
-                    let Some(voice) = span.voice else { continue };
-                    let Some(contribution) = voice.sample(
-                        &self.shared_contexts,
-                        &[],
-                        frame - span.start_frame,
-                        span.gate_end_frame - span.start_frame,
-                    ) else {
-                        continue;
-                    };
-                    sample[0] += contribution[0];
-                    sample[1] += contribution[1];
+        // Span-outer, frame-inner preserves exact per-frame span addition order
+        // (0-ULP bit-exact) while borrowing each note from the bank once per span.
+        for span in buffer.spans() {
+            let s = span.start_frame.max(start_frame);
+            let e = span.end_frame.min(end);
+            if s >= e {
+                continue;
+            }
+            let Some(voice) = self.span_voice_ref(span) else {
+                continue;
+            };
+            let Ok(resolved) = voice.resolve(&self.shared_contexts, &[], &[]) else {
+                continue;
+            };
+            let offset = (s - start_frame) as usize;
+            let len = (e - s) as usize;
+            let dst = &mut output[offset..offset + len];
+            let gate = span.gate_end_frame - span.start_frame;
+            let mut age = s - span.start_frame;
+            match resolved {
+                crate::midi_note_bank::ResolvedMidiNote::Inline(note) => {
+                    for output_frame in dst.iter_mut() {
+                        let contribution =
+                            note.sample(age, gate, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+                        output_frame[0] += contribution[0];
+                        output_frame[1] += contribution[1];
+                        age += 1;
+                    }
+                }
+                crate::midi_note_bank::ResolvedMidiNote::SharedStatic { context, note } => {
+                    for output_frame in dst.iter_mut() {
+                        let contribution =
+                            context.sample(note, age, gate, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+                        output_frame[0] += contribution[0];
+                        output_frame[1] += contribution[1];
+                        age += 1;
+                    }
+                }
+                crate::midi_note_bank::ResolvedMidiNote::SharedTransition { .. } => {
+                    for output_frame in dst.iter_mut() {
+                        if let Ok(contribution) = resolved.sample_at(0, age, gate) {
+                            output_frame[0] += contribution[0];
+                            output_frame[1] += contribution[1];
+                        }
+                        age += 1;
+                    }
                 }
             }
-            *output_frame = sample;
         }
         Ok(())
     }
@@ -310,7 +339,9 @@ impl PreparedMidiInstrumentTemplate {
             if s >= e {
                 continue;
             }
-            let Some(voice) = &span.voice else { continue };
+            let Some(voice) = self.span_voice_ref(span) else {
+                continue;
+            };
             let resolved = voice
                 .resolve(&self.shared_contexts, &[], context.continuations)
                 .map_err(|_| {
