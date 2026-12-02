@@ -733,3 +733,35 @@ fn stopped_capture_keeps_elapsed_time_across_a_tempo_change() {
         [0.5, 1.5, 1.0]
     );
 }
+
+#[test]
+fn removed_targets_are_checked_once_and_restored_targets_are_reconsidered() {
+    let mut checked = Vec::new();
+    let found = crate::capture_midi::first_eligible([3, 2, 3, 2, 1, 4].into_iter(), |target| {
+        checked.push(target);
+        target == 1
+    });
+    assert_eq!(found, Some(1));
+    assert_eq!(checked, [3, 2, 1]);
+
+    let (mut editor, _, device, _) = make_project_with_utility_and_return();
+    let mut buf = CaptureAutomationBuffer::new();
+    for timestamp_ns in 0..16 {
+        buf.push(CaptureAutomationEvent {
+            generation: 1,
+            timestamp_ns,
+            transport: stopped_clock(0),
+            value: 0.5,
+            discrete: false,
+            target: CaptureAutomationTarget::Device {
+                device,
+                target: DeviceAutomationTarget::HostOutputGain,
+            },
+        });
+    }
+    assert!(editor.undo());
+    assert!(!buf.has_capturable_automation(1, editor.project()));
+    assert!(editor.redo());
+    assert!(buf.has_capturable_automation(1, editor.project()));
+    assert!(!buf.has_capturable_automation(2, editor.project()));
+}

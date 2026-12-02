@@ -145,9 +145,13 @@ impl CaptureAutomationBuffer {
     /// True when at least one unconsumed, still-valid automation event exists
     /// for `generation`.
     pub fn has_capturable_automation(&self, generation: u64, project: &Project) -> bool {
-        self.events.iter().rev().any(|(event, _)| {
-            event.generation == generation && target_eligible(project, event.target)
-        })
+        let targets = self
+            .events
+            .iter()
+            .rev()
+            .filter_map(|(event, _)| (event.generation == generation).then_some(event.target));
+        crate::capture_midi::first_eligible(targets, |target| target_eligible(project, target))
+            .is_some()
     }
 
     /// Extract the latest continuous jamming phrase for `generation`, grouping

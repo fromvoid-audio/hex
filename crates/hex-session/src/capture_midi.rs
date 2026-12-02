@@ -29,6 +29,26 @@ pub use buffer::CaptureMidiBuffer;
 pub use planner::build_capture_midi;
 pub use tempo::{estimate_tempo_bpm, project_is_empty};
 
+/// Recheck eligibility on every scan so undo or a device change takes effect.
+/// Keep the common first match allocation-free, and resolve a missing target
+/// only once even when a whole gesture survives its removal.
+pub(crate) fn first_eligible<T: Ord + Copy>(
+    targets: impl Iterator<Item = T>,
+    mut eligible: impl FnMut(T) -> bool,
+) -> Option<T> {
+    let mut rejected = std::collections::BTreeSet::new();
+    for target in targets {
+        if rejected.contains(&target) {
+            continue;
+        }
+        if eligible(target) {
+            return Some(target);
+        }
+        rejected.insert(target);
+    }
+    None
+}
+
 /// Maximum retained raw MIDI events in the retrospective ring buffer.
 pub const MAX_CAPTURE_EVENTS: usize = 4_096;
 
