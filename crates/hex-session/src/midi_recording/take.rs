@@ -100,6 +100,9 @@ impl MidiTake {
         event: AcceptedMidiNote,
         content_frame: u64,
     ) -> Result<(), &'static str> {
+        if self.finished.is_some() || self.faulted {
+            return Err("midi take is no longer recording");
+        }
         let result = self.push_inner(event, content_frame);
         if result.is_err() {
             self.faulted = true;
@@ -129,9 +132,6 @@ impl MidiTake {
     }
 
     fn push_inner(&mut self, event: AcceptedMidiNote, frame: u64) -> Result<(), &'static str> {
-        if self.finished.is_some() || self.faulted {
-            return Err("midi take is no longer recording");
-        }
         let (expected_frame, expected_pass, raw_pass) =
             self.position_at(event.performance_frame)?;
         if expected_frame != frame
@@ -291,7 +291,6 @@ impl MidiTake {
             elapsed,
             self.loop_region,
         ) else {
-            self.faulted = true;
             return Err("midi take end is not a delivered boundary");
         };
         if expected_raw != clock.content_frame
@@ -299,7 +298,6 @@ impl MidiTake {
             || (self.loop_region.is_none()
                 && clock.content_frame > self.end.saturating_add(self.latency_frames))
         {
-            self.faulted = true;
             return Err("midi take end is not a delivered boundary");
         }
         let Some((compensated_end, final_pass)) = compensate_midi_capture_frame(
@@ -309,7 +307,6 @@ impl MidiTake {
             self.first,
             self.loop_region,
         ) else {
-            self.faulted = true;
             return Err("midi take end is not a delivered boundary");
         };
         // Compare delivery cursors before limiting note gates to the clip.
@@ -322,7 +319,6 @@ impl MidiTake {
                     || clock.performance_frame <= prev_perf
             })
         {
-            self.faulted = true;
             return Err("midi take end is not a delivered boundary");
         }
         if final_pass > self.origin.loop_pass || clock.loop_pass > self.origin.loop_pass {
@@ -578,6 +574,42 @@ mod preview_tests {
             loop_pass: 0,
         };
         (source, origin)
+    }
+
+    #[test]
+    fn late_delivery_cannot_invalidate_an_already_finished_take() {
+        let (source, origin) = hardware_origin();
+        let mut take = MidiTake::new(0, 100, origin).unwrap();
+        let event = AcceptedMidiNote {
+            source,
+            occurrence_id: 1,
+            performance_frame: 10,
+            event: MidiCaptureEvent::On {
+                pitch: 60,
+                velocity: 100,
+            },
+        };
+        take.push(event, 10).unwrap();
+        let stop = MidiCaptureClock {
+            content_frame: 50,
+            performance_frame: 50,
+            ..origin
+        };
+        assert_eq!(take.finish(stop), Ok(50));
+        let late = AcceptedMidiNote {
+            performance_frame: 60,
+            event: MidiCaptureEvent::Off,
+            ..event
+        };
+        assert!(take.push(late, 60).is_err());
+        assert!(take.complete());
+        assert_eq!(take.finish(stop), Ok(50));
+        let committed = take
+            .finish_for_commit(stop)
+            .map_err(|(_, reason)| reason)
+            .unwrap();
+        assert_eq!(committed.notes.len(), 1);
+        assert_eq!(committed.notes[0].end_frame, 50);
     }
 
     #[test]
