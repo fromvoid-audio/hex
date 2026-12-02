@@ -154,16 +154,23 @@ fn materialize_overwrite_ranges_inner(
                         .notes
                         .try_reserve(1)
                         .map_err(|_| Invalid("could not reserve midi overwrite notes"))?;
+                    let duration = BeatTime::from_raw(kept_end - kept_start);
+                    let expression_points = super::expression::materialize_note_expression(
+                        note,
+                        playback,
+                        BeatTime::from_raw(kept_start - original.start.raw()),
+                        duration,
+                    )?;
                     source.notes.push(MidiNote {
                         id: NoteId(0),
                         active: note.active,
                         start: BeatTime::from_raw(kept_start - start),
-                        duration: BeatTime::from_raw(kept_end - kept_start),
+                        duration,
                         pitch: note.pitch,
                         channel: note.channel,
                         velocity: note.velocity,
                         expression: note.expression,
-                        expression_points: Vec::new(),
+                        expression_points,
                     });
                 }
             }

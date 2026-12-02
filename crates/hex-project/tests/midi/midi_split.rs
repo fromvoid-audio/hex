@@ -486,3 +486,52 @@ fn overwrite_keeps_only_surviving_controller_repeats_in_both_directions() {
         assert_eq!(editor.project().snapshot(), before);
     }
 }
+
+#[test]
+fn overwrite_rebases_the_surviving_note_curve_in_playback_direction() {
+    for reversed in [false, true] {
+        let (mut editor, clip) = editor_with_clip(false, 0, 8, 4);
+        let note = editor.project().midi_clip(clip).unwrap().notes()[0].id();
+        let point = |quarters, pressure| hex_project::NoteExpressionPoint {
+            offset: BeatTime::from_ratio(quarters, 4).unwrap(),
+            pressure,
+            pitch_offset_cents: 25,
+            timbre: 70,
+        };
+        editor
+            .execute(Command::SetMidiNoteExpression {
+                clip,
+                note,
+                expression: Default::default(),
+                points: vec![point(1, 10), point(4, 20), point(6, 30)],
+            })
+            .unwrap();
+        if reversed {
+            editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+        }
+        let track = editor.project().tracks()[0].id();
+        editor
+            .execute(Command::PlaceMidiClipWithOverwrite {
+                track,
+                start: beat(10),
+                length: beat(2),
+            })
+            .unwrap();
+        let remaining = &editor.project().midi_clip(clip).unwrap().notes()[0];
+        let last = if reversed { point(3, 10) } else { point(2, 30) };
+        assert_eq!(remaining.duration(), beat(1));
+        assert_eq!(remaining.expression_points(), &[point(0, 20), last]);
+        let after = editor.project().snapshot();
+        assert_eq!(
+            Project::from_snapshot(after.clone()).unwrap().snapshot(),
+            after
+        );
+        assert!(editor.undo());
+        assert_eq!(
+            editor.project().midi_clip(clip).unwrap().notes()[0]
+                .expression_points()
+                .len(),
+            3
+        );
+    }
+}
