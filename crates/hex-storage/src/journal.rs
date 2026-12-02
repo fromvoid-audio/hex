@@ -134,28 +134,27 @@ impl Journal {
             let generation = next_generation(lock.file_mut(), self.bytes.as_deref())?;
             bytes.extend_from_slice(&generation.to_le_bytes());
             let mut temp = replacement::prepare_temp(parent(&self.path), &bytes, None)?;
-            self.check()?;
             before_publish()?;
-            if self.bytes.is_some() {
+            self.check()?;
+            let staging_remains = if self.bytes.is_some() {
                 fs::rename(&temp.path, &self.path)?;
-                change = JournalChange::CheckpointPublished;
-                temp.disarm();
+                false
             } else {
-                let published = crate::publication::publish_new(&temp.path, &self.path)?;
-                self.bytes = Some(bytes.clone());
-                change = JournalChange::CheckpointPublished;
-                if published.staging_remains() {
-                    fs::remove_file(&temp.path).map_err(|source| {
-                        StorageError::PublishedButNotDurable {
-                            path: self.path.clone(),
-                            operation: "remove the journal staging file",
-                            source,
-                        }
-                    })?;
-                }
-                temp.disarm();
-            }
+                crate::publication::publish_new(&temp.path, &self.path)?.staging_remains()
+            };
+            // Publication transferred ownership even if cleanup or directory sync fails.
+            change = JournalChange::CheckpointPublished;
             self.bytes = Some(bytes);
+            if staging_remains {
+                fs::remove_file(&temp.path).map_err(|source| {
+                    StorageError::PublishedButNotDurable {
+                        path: self.path.clone(),
+                        operation: "remove the journal staging file",
+                        source,
+                    }
+                })?;
+            }
+            temp.disarm();
             sync_directory(parent(&self.path)).map_err(|source| {
                 StorageError::PublishedButNotDurable {
                     path: self.path.clone(),
@@ -847,6 +846,25 @@ mod tests {
         journal
             .checkpoint(&first)
             .expect("released lock permits retry");
+    }
+
+    #[test]
+    fn checkpoint_refuses_intervening_edits_at_publication() {
+        let dir = Temp::new();
+        let path = dir.0.join("song.hex-journal");
+        let mut journal = Journal::open(path.clone()).unwrap();
+        let project = Project::new(48_000).unwrap();
+        journal.checkpoint(&project).unwrap();
+        let previous = journal.bytes.clone();
+        let result = journal.checkpoint_with_hooks(
+            &project,
+            false,
+            || fs::write(&path, b"replaced"),
+            |_| Ok(()),
+        );
+        assert!(matches!(result, Err(StorageError::JournalConflict { .. })));
+        assert_eq!(fs::read(path).unwrap(), b"replaced");
+        assert_eq!(journal.bytes, previous);
     }
 
     #[test]

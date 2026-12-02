@@ -188,7 +188,10 @@ fn duration_independent_pages_preserve_more_than_65536_exact_applications() {
         writer
             .append_with(
                 &batch[..count],
-                |file, bytes| file.write_all(bytes),
+                |file, bytes| {
+                    assert_eq!(bytes.len(), count * RECORD_BYTES);
+                    file.write_all(bytes)
+                },
                 |_| Ok(()),
             )
             .unwrap();

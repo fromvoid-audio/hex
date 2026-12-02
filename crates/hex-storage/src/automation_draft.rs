@@ -432,7 +432,7 @@ impl DraftWriter {
     fn append_with(
         &mut self,
         events: &[AppliedEvent],
-        write: impl FnMut(&mut File, &[u8]) -> io::Result<()>,
+        write: impl FnOnce(&mut File, &[u8]) -> io::Result<()>,
         sync: impl FnOnce(&File) -> io::Result<()>,
     ) -> Result<DraftProgress, DraftError> {
         let result = (|| -> Result<(), StorageError> {
@@ -467,7 +467,7 @@ impl DraftWriter {
     fn append_group_with(
         &mut self,
         events: &[GroupDraftEvent],
-        write: impl FnMut(&mut File, &[u8]) -> io::Result<()>,
+        write: impl FnOnce(&mut File, &[u8]) -> io::Result<()>,
         sync: impl FnOnce(&File) -> io::Result<()>,
     ) -> Result<DraftProgress, DraftError> {
         let result = (|| -> Result<(), StorageError> {
@@ -501,7 +501,7 @@ impl DraftWriter {
         &mut self,
         events: &[T],
         encode: impl Fn(T, [u8; 32]) -> [u8; RECORD_BYTES],
-        mut write: impl FnMut(&mut File, &[u8]) -> io::Result<()>,
+        write: impl FnOnce(&mut File, &[u8]) -> io::Result<()>,
         sync: impl FnOnce(&File) -> io::Result<()>,
     ) -> Result<(), StorageError> {
         let accepted = self
@@ -515,14 +515,20 @@ impl DraftWriter {
             return Ok(());
         }
         self.progress.accepted_events = accepted;
-        for &event in events {
-            let record = encode(event, self.chain);
-            if let Err(error) = write(&mut self.file, &record) {
-                self.failed = true;
-                return Err(error.into());
-            }
-            self.chain.copy_from_slice(&record[PAYLOAD_BYTES..]);
+        // check_batch bounded this append. Keep the same per-record chain
+        // so recovery can authenticate complete records within a torn write.
+        let mut records = [[0; RECORD_BYTES]; MAX_APPEND_EVENTS];
+        let records = &mut records[..events.len()];
+        let mut chain = self.chain;
+        for (&event, record) in events.iter().zip(records.iter_mut()) {
+            *record = encode(event, chain);
+            chain.copy_from_slice(&record[PAYLOAD_BYTES..]);
         }
+        if let Err(error) = write(&mut self.file, records.as_flattened()) {
+            self.failed = true;
+            return Err(error.into());
+        }
+        self.chain = chain;
         if let Err(error) = sync(&self.file) {
             self.failed = true;
             return Err(error.into());
@@ -1005,28 +1011,26 @@ impl RecordReader {
                 return Ok(0);
             }
             let mut chain = self.header_chain;
-            if first_ordinal != 0 {
-                let predecessor =
-                    offset
-                        .checked_sub(RECORD_BYTES as u64)
-                        .ok_or(StorageError::Invalid(
-                            "automation draft predecessor overflow",
-                        ))?;
-                self.file.seek(SeekFrom::Start(predecessor))?;
-                let mut record = [0; RECORD_BYTES];
-                self.file.read_exact(&mut record)?;
-                decode(&record, first_ordinal - 1)?;
-                chain.copy_from_slice(&record[PAYLOAD_BYTES..]);
-            } else {
-                self.file.seek(SeekFrom::Start(offset))?;
-            }
-            // Each page rereads the file, including its predecessor. Do not
-            // retain a cache or allocate on the prepared reader's page path.
-            let mut batch = [[0; RECORD_BYTES]; RECORD_BATCH];
+            // Read the predecessor with the first batch, including for a
+            // single-event query. Each new page still rereads its chain.
+            let mut preceding = usize::from(first_ordinal != 0);
+            let offset = offset
+                .checked_sub((preceding * RECORD_BYTES) as u64)
+                .ok_or(StorageError::Invalid(
+                    "automation draft predecessor overflow",
+                ))?;
+            self.file.seek(SeekFrom::Start(offset))?;
+            let mut batch = [[0; RECORD_BYTES]; RECORD_BATCH + 1];
             let mut ordinal = first_ordinal;
             for slots in output[..count].chunks_mut(RECORD_BATCH) {
-                let records = &mut batch[..slots.len()];
+                let records = &mut batch[..preceding + slots.len()];
                 self.file.read_exact(records.as_flattened_mut())?;
+                let (previous, records) = records.split_at(preceding);
+                if let Some(record) = previous.first() {
+                    decode(record, first_ordinal - 1)?;
+                    chain.copy_from_slice(&record[PAYLOAD_BYTES..]);
+                    preceding = 0;
+                }
                 for (slot, record) in slots.iter_mut().zip(records) {
                     if !valid_hash(record, chain) {
                         return Err(StorageError::Invalid(

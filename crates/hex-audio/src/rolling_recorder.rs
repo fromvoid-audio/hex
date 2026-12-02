@@ -123,6 +123,7 @@ pub struct Control {
 
 /// Non-audio consumer draining callback packets into [`RollingHistory`].
 pub struct Reader {
+    mean_packet_frames: usize,
     initial_epoch: u64,
     full: Consumer<Packet>,
     recycle: Producer<Packet>,
@@ -220,6 +221,7 @@ impl Control {
         self.commands = Some(cmd_tx);
         self.dropped_blocks = Some(Arc::clone(&dropped_blocks));
         Ok(Reader {
+            mean_packet_frames: 16,
             initial_epoch: epoch,
             full: captured,
             recycle,
@@ -291,6 +293,14 @@ impl Reader {
 
     pub fn sample_rate(&self) -> u32 {
         self.rate
+    }
+
+    /// Leave half the packet pool available for scheduler jitter. Start
+    /// conservatively until the first drain observes the backend's block size.
+    pub fn poll_interval(&self) -> std::time::Duration {
+        let half_pool_frames = self.mean_packet_frames * (PACKETS / 2);
+        let micros = half_pool_frames as u64 * 1_000_000 / u64::from(self.rate.max(1));
+        std::time::Duration::from_micros(micros.clamp(1_000, 15_000))
     }
 
     pub fn dropped_blocks(&self) -> u64 {

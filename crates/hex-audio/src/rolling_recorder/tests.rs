@@ -253,3 +253,24 @@ fn kept_snapshot_writes_valid_f32_stereo_wav_file() {
     assert!(snap.write_wav(dir.path()).is_err());
     assert_eq!(std::fs::read(&take.path).unwrap(), bytes);
 }
+
+#[test]
+fn high_rate_small_packets_fit_between_collector_polls() {
+    let rate = 192_000;
+    let (mut control, mut callback) = channel(rate);
+    let mut reader = control.start(1, RollingSource::Main).unwrap();
+    let mut history = RollingHistory::new(rate, 1).unwrap();
+    for frames in [32, 32, 32, 256, 256] {
+        let packets = (reader.poll_interval().as_nanos() * u128::from(rate))
+            .div_ceil(1_000_000_000 * frames as u128) as usize;
+        assert!((1..=PACKETS / 2).contains(&packets));
+        for _ in 0..packets {
+            callback.begin(frames, Some(1), rate);
+            callback.observe_main(&[[0.0; 2]; FRAMES][..frames]);
+            callback.finish(true);
+        }
+        assert_eq!(history.drain(&mut reader), frames * packets);
+        assert_eq!(reader.dropped_blocks(), 0);
+    }
+    assert_eq!(reader.poll_interval(), std::time::Duration::from_millis(15));
+}

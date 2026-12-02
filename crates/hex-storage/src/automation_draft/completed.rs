@@ -147,7 +147,7 @@ impl CompletedDraft {
     }
     /// Read the last event at or before a performance frame. Equal-frame applications resolve
     /// to the greatest sequence, as validated by the source's strict record order. This takes
-    /// at most logarithmic record queries plus one result read, using a single-event scratch
+    /// at most logarithmic record queries, using a single-event scratch
     /// buffer. It does not apply half-open take coverage or interpret a loop/content clock.
     pub fn event_at_or_before(
         &mut self,
@@ -171,20 +171,20 @@ impl RecordReader {
         &mut self,
         performance_frame: u64,
     ) -> Result<Option<(u64, AppliedEvent)>, DraftError> {
+        let mut candidate = None;
         let mut left = 0;
         let mut right = self.progress.durable_events;
         while left < right {
             let middle = left + (right - left) / 2;
             let event = self.event(middle)?;
             if event.performance_frame <= performance_frame {
+                candidate = Some((middle, event));
                 left = middle + 1;
             } else {
                 right = middle;
             }
         }
-        left.checked_sub(1)
-            .map(|ordinal| self.event(ordinal).map(|event| (ordinal, event)))
-            .transpose()
+        Ok(candidate)
     }
     fn event(&mut self, ordinal: u64) -> Result<AppliedEvent, DraftError> {
         let mut event = [None];
