@@ -672,3 +672,19 @@ fn preview_scans_only_peaks_and_preserves_source_bins_at_converted_lengths() {
         ));
     }
 }
+
+#[test]
+fn preview_maps_playback_ranges_to_source_bins_without_moving_transients() {
+    let mut pcm = vec![[0.0; 2]; 8192];
+    pcm[4096] = [1.0; 2];
+    let audio = Audio::new(48_000, pcm).unwrap();
+    for extent in [6144, 8192, 10240] {
+        let summary = summarize_preview(&audio, extent, 4096, &AtomicBool::new(false)).unwrap();
+        let mid = extent / 2;
+        let peak = |a, b| summary.peaks_for_frames(a, b).unwrap()[0].max;
+        assert_eq!(peak(0, mid), 0.0);
+        assert_eq!(peak(mid, mid + 1), 1.0);
+        assert_eq!(peak(mid + 3, extent), 0.0);
+        assert_eq!(peak(0, extent), 1.0);
+    }
+}

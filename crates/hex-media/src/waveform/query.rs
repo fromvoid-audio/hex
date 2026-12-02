@@ -153,6 +153,19 @@ impl Waveform {
         if self.bins.len() != layout.bin_count {
             return None;
         }
+        // Only a peak-only browser preview can have bins in another time
+        // domain. Round outwards so a narrow query never drops a transient.
+        let grid_frames = layout.boundary(layout.bin_count);
+        let (start, end) = if grid_frames == self.source_frames {
+            (start, end)
+        } else {
+            let scale = |frame: usize| frame as u128 * grid_frames as u128;
+            let extent = self.source_frames as u128;
+            (
+                (scale(start) / extent) as usize,
+                scale(end).div_ceil(extent) as usize,
+            )
+        };
         self.cached_peaks_for_bins(layout.bin_at(start), layout.bin_at(end - 1) + 1)
     }
 
