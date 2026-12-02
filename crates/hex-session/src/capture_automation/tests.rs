@@ -699,3 +699,37 @@ fn captured_gain_preserves_both_endpoints_in_prepared_audio_frames() {
         [47_999, 48_000, 72_000, 96_000, 96_001].map(|f| preview.value_at(track, f).unwrap());
     assert_eq!(values, [0.25, 0.5, 1.0, 1.5, 0.25]);
 }
+
+#[test]
+fn stopped_capture_keeps_elapsed_time_across_a_tempo_change() {
+    let (mut editor, track, _, _) = make_project_with_utility_and_return();
+    let q = |n| BeatTime::from_quarters(n).unwrap();
+    editor
+        .execute(Command::SetTempoPoint {
+            beat: q(4),
+            tempo: hex_project::Tempo::new(60_000_000).unwrap(),
+        })
+        .unwrap();
+    let mut buf = CaptureAutomationBuffer::new();
+    for (timestamp_ns, value) in [(0, 0.5), (1_000_000_000, 1.5), (2_000_000_000, 1.0)] {
+        buf.push(CaptureAutomationEvent {
+            generation: 1,
+            target: CaptureAutomationTarget::TrackGain { track },
+            timestamp_ns,
+            transport: stopped_clock(0),
+            value,
+            discrete: false,
+        });
+    }
+    let phrase = buf.extract_latest_phrase(1, editor.project()).unwrap();
+    let plan = build_capture_automation(editor.project(), &phrase, 48_000).unwrap();
+    assert_eq!((plan.start_beat, plan.end_beat), (q(2), q(5)));
+    for cmd in plan.commands {
+        editor.execute(cmd).unwrap();
+    }
+    let preview = hex_engine::GainAutomationPreview::prepare(editor.project()).unwrap();
+    assert_eq!(
+        [48_000, 96_000, 144_000].map(|f| preview.value_at(track, f).unwrap()),
+        [0.5, 1.5, 1.0]
+    );
+}
