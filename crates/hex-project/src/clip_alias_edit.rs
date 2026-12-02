@@ -29,15 +29,31 @@ fn shared(edit: &ClipEdit) -> bool {
             | ClipEdit::WarpAdjust { .. }
     )
 }
+#[derive(Default)]
+struct MemberCheck {
+    detached: Vec<ClipId>,
+    rebind: bool,
+}
+
+impl MemberCheck {
+    fn matches<T: PartialEq>(&mut self, current: &Arc<T>, stored: &Arc<T>) -> bool {
+        if Arc::ptr_eq(current, stored) {
+            return true;
+        }
+        self.rebind = true;
+        current == stored
+    }
+}
+
 /// Visit live placements once. Missing IDs are handled by pruning; a live
 /// placement that changed kind or lost its editable audio root must detach.
-fn mismatched_members(project: &Project, allowed: &BTreeSet<AliasSourceId>) -> Vec<ClipId> {
+fn inspect_members(project: &Project, allowed: &BTreeSet<AliasSourceId>) -> MemberCheck {
     enum Placement<'a> {
         Midi(&'a crate::MidiSource),
         Audio(&'a Clip),
         ConsoleAudio(crate::AssetId),
     }
-    let mut detached = Vec::new();
+    let mut members = MemberCheck::default();
     let mut check = |id, placement: Placement<'_>| {
         let Some(source) = project.clip_alias(id) else {
             return;
@@ -46,13 +62,15 @@ fn mismatched_members(project: &Project, allowed: &BTreeSet<AliasSourceId>) -> V
             return;
         }
         let matches = match (placement, project.aliases.sources.get(&source)) {
-            (Placement::Midi(current), Some(Content::Midi(stored))) => current.content == *stored,
+            (Placement::Midi(current), Some(Content::Midi(stored))) => {
+                members.matches(&current.content, stored)
+            }
             (Placement::Audio(clip), Some(Content::Audio { asset, content })) => {
                 clip.asset == *asset
                     && clip
                         .edit
                         .as_ref()
-                        .is_some_and(|edit| edit.domain.content == *content)
+                        .is_some_and(|edit| members.matches(&edit.domain.content, content))
             }
             (Placement::ConsoleAudio(asset), Some(Content::ConsoleAudio(stored))) => {
                 asset == *stored
@@ -60,7 +78,7 @@ fn mismatched_members(project: &Project, allowed: &BTreeSet<AliasSourceId>) -> V
             _ => false,
         };
         if !matches {
-            detached.push(id);
+            members.detached.push(id);
         }
     };
     for row in &project.tracks {
@@ -81,8 +99,8 @@ fn mismatched_members(project: &Project, allowed: &BTreeSet<AliasSourceId>) -> V
         }
     }
     // Preserve the registry's original allocation order for fresh note IDs.
-    detached.sort_unstable();
-    detached
+    members.detached.sort_unstable();
+    members
 }
 
 fn content(project: &Project, clip: ClipId) -> Option<Content> {
@@ -236,9 +254,14 @@ impl Plan {
         let allowed: BTreeSet<_> = self.writes.iter().map(|write| write.source).collect();
         // Baking/replacing a placement is independent content. It must not edit
         // siblings merely because an old placement ID survived the operation.
-        let detached = mismatched_members(project, &allowed);
+        let MemberCheck { detached, rebind } = inspect_members(project, &allowed);
         if detached.is_empty() {
             crate::clip_alias_commands::prune(project);
+            // All live placements already own their registered immutable
+            // payload. Shared writes still require propagation and rebinding.
+            if !rebind && self.writes.is_empty() {
+                return Ok(validate || original_members != project.aliases.members.len());
+            }
         } else {
             validate = true;
             // Make Unique also prunes missing placements and unused sources.
