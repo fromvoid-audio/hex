@@ -1155,3 +1155,27 @@ fn unique_reserves_all_note_identities_before_detaching_in_selection_order() {
     assert!(editor.undo());
     assert!(editor.project().clip_alias(second).is_some());
 }
+
+#[test]
+fn reconciliation_rebinds_equal_but_independently_owned_content() {
+    let (mut editor, track, first) = midi();
+    let second = duplicate(&mut editor, first);
+    let mut command = Command::RenameTrack {
+        track,
+        name: "new".into(),
+    };
+    let plan = crate::clip_alias_edit::Plan::capture(editor.project(), &mut command).unwrap();
+    let mut candidate = editor.project().clone();
+    let source = candidate.midi_source_mut(second).unwrap();
+    source.content = Arc::new((*source.content).clone());
+    let shared = |p: &Project| {
+        Arc::ptr_eq(
+            &p.midi_source(first).unwrap().content,
+            &p.midi_source(second).unwrap().content,
+        )
+    };
+    assert!(!shared(&candidate));
+    plan.finish(&mut candidate).unwrap();
+    assert!(shared(&candidate));
+    assert_eq!(candidate, *editor.project());
+}
