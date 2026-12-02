@@ -1,0 +1,132 @@
+//! Capability presence predicates and declared-capability validation.
+use super::features::{SCHEMA_FEATURES, SUPPORTED_CAPABILITIES, post_112_feature_count};
+use crate::{Project, StorageError};
+
+/// True when `project` carries any clip MIDI CC/pitch-bend lanes or non-default
+/// per-note MPE expression, requiring schema 127 (`midi_expression`).
+pub(crate) fn contains_midi_expression(project: &Project) -> bool {
+    let source_has_expr = |source: &hex_project::MidiSource| {
+        !source.expression_lanes().is_empty()
+            || source
+                .notes()
+                .iter()
+                .any(|n| !n.expression().is_default() || !n.expression_points().is_empty())
+    };
+    project
+        .tracks()
+        .iter()
+        .flat_map(|track| track.midi_clips())
+        .any(|clip| source_has_expr(clip.source()))
+        || project
+            .session_cells()
+            .iter()
+            .any(|cell| match cell.content() {
+                hex_project::SessionCellContent::Midi(clip) => source_has_expr(clip.source()),
+                _ => false,
+            })
+}
+
+/// True when `project` carries curved device automation, canonical mixer
+/// pan/mute/send automation lanes, or persisted reversible track freeze,
+/// requiring schema 128 (`automation_curves_and_freeze`).
+pub(crate) fn contains_automation_curves_and_freeze(project: &Project) -> bool {
+    project.has_curved_device_automation()
+        || project.has_mixer_automation()
+        || project.has_frozen_tracks()
+}
+
+/// True when `project` carries non-default per-track exclusive output routing or
+/// input monitoring, requiring schema 129 (`track_io_routing`).
+pub(crate) fn contains_track_io_routing(project: &Project) -> bool {
+    project.has_custom_track_io()
+}
+
+/// True when any Arrangement section carries a Console scene link, requiring
+/// schema 131 (`linked_scene_placements`).
+pub(crate) fn contains_linked_scene_placements(project: &Project) -> bool {
+    project
+        .arrangement_sections()
+        .iter()
+        .any(|section| section.linked_scene().is_some())
+}
+
+/// True when any ordinary track carries a pre-instrument native MIDI processor,
+/// requiring schema 132 (`midi_processor`).
+pub(crate) fn contains_midi_processor(project: &Project) -> bool {
+    project
+        .tracks()
+        .iter()
+        .any(|track| track.midi_processor().is_some())
+}
+
+/// True when `project` carries any multi-output device bus routes, requiring
+/// schema 133 (`device_output_routes`).
+pub(crate) fn contains_device_output_routes(project: &Project) -> bool {
+    !project.device_output_routes().is_empty()
+}
+
+/// True when `project` carries an armed or active automatic first section,
+/// requiring schema 134 (`auto_first_section`).
+pub(crate) fn contains_auto_first_section(project: &Project) -> bool {
+    project.auto_first_section() != hex_project::AutoFirstSection::Manual
+}
+
+/// True when any track in `project` carries visual Arrangement focal ranges,
+/// requiring schema 135 (`track_focal_ranges`).
+pub(crate) fn contains_track_focal_ranges(project: &Project) -> bool {
+    project
+        .tracks()
+        .iter()
+        .any(|track| !track.focal_ranges().is_empty())
+}
+
+/// True when `project` should be saved directly as unified schema 126..=135
+/// rather than stacking historical post-112 `RawValue` wrappers.
+/// Projects with zero post-112 features retain their oldest compatible format;
+/// historical schemas `1..=125` remain readable via explicit versioned decoders.
+pub(crate) fn requires_manifest_schema(project: &Project) -> bool {
+    contains_track_focal_ranges(project)
+        || contains_auto_first_section(project)
+        || contains_device_output_routes(project)
+        || contains_midi_processor(project)
+        || contains_linked_scene_placements(project)
+        || contains_session_follow_action(project)
+        || contains_track_io_routing(project)
+        || contains_automation_curves_and_freeze(project)
+        || contains_midi_expression(project)
+        || post_112_feature_count(project) >= 1
+}
+
+/// Deterministic, strictly sorted capability manifest for `project`.
+pub(crate) fn capabilities_for(project: &Project) -> Vec<&'static str> {
+    SCHEMA_FEATURES
+        .iter()
+        .filter(|feature| (feature.present)(project))
+        .map(|feature| feature.capability)
+        .collect()
+}
+
+pub(super) fn contains_session_follow_action(project: &Project) -> bool {
+    project
+        .scenes()
+        .iter()
+        .any(|scene| scene.follow_action() != hex_project::SceneFollowAction::None)
+}
+
+pub(super) fn validate_declared_capabilities(capabilities: &[String]) -> Result<(), StorageError> {
+    for window in capabilities.windows(2) {
+        if window[0] >= window[1] {
+            return Err(StorageError::Invalid(
+                "project capability manifest must be strictly sorted and unique",
+            ));
+        }
+    }
+    for cap in capabilities {
+        if SUPPORTED_CAPABILITIES.binary_search(&cap.as_str()).is_err() {
+            return Err(StorageError::Invalid(
+                "project requires a newer hex capability; open it with a newer hex version; original file unchanged",
+            ));
+        }
+    }
+    Ok(())
+}

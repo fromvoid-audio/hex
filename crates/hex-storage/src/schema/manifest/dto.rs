@@ -1,0 +1,273 @@
+//! Serde wire DTOs and bounded deserializers for the unified capability-manifest schema.
+use super::audio::{AliasesDe, AliasesSer, SessionDe, SessionSer};
+use super::devices::{
+    AssetDe, AssetSer, AudioFeedDto, DeviceDe, DeviceOutputRouteDto, DeviceSer, FrozenTrackDto,
+    LocatorDe, LocatorSer, LoopRegionDto, MeterPointDto, MidiRouteDto, NativeSourceDe,
+    NativeSourceSer, ProvenanceDe, ProvenanceSer, ReturnFeedDto, ReturnTrackDe, ReturnTrackSer,
+    SampleRateModeDto, SectionDe, SectionSer, SidechainDto, TempoPointDto, TrackDe, TrackIoDto,
+    TrackMixerAutomationDto, TrackSer, TuningDto, read_audio_feeds, read_device_output_routes,
+    read_frozen_tracks, read_locators, read_main_devices, read_midi_routes, read_mixer_automation,
+    read_return_feeds, read_sections, read_sidechains, read_track_io,
+};
+use super::{SliceSeq, bounded, required_option};
+use hex_project::{
+    MAX_ASSETS, MAX_METER_POINTS, MAX_NATIVE_SOURCES, MAX_RETURN_TRACKS, MAX_TEMPO_POINTS,
+    MAX_TRACKS, MeterPoint, TempoPoint,
+};
+use serde::{Deserialize, Deserializer, Serialize, de};
+
+fn read_capabilities<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    bounded(d, 256)
+}
+
+fn read_assets<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<AssetDe<'de>>, D::Error> {
+    bounded(d, MAX_ASSETS)
+}
+
+fn read_tracks<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<TrackDe<'de>>, D::Error> {
+    bounded(d, MAX_TRACKS)
+}
+
+fn read_return_tracks<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<ReturnTrackDe<'de>>, D::Error> {
+    bounded(d, MAX_RETURN_TRACKS)
+}
+
+fn read_native_sources<'de, D: Deserializer<'de>>(
+    d: D,
+) -> Result<Vec<NativeSourceDe<'de>>, D::Error> {
+    bounded(d, MAX_NATIVE_SOURCES)
+}
+
+fn read_tempo_points<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<TempoPointDto>, D::Error> {
+    bounded(d, MAX_TEMPO_POINTS)
+}
+
+fn read_meter_points<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<MeterPointDto>, D::Error> {
+    bounded(d, MAX_METER_POINTS)
+}
+
+#[derive(Serialize)]
+pub(super) struct ProjectSer<'a> {
+    pub(super) sample_rate: u32,
+    pub(super) sample_rate_mode: SampleRateModeDto,
+    pub(super) next_id: u64,
+    pub(super) master_gain: f32,
+    pub(super) loop_region: Option<LoopRegionDto>,
+    pub(super) tempo_points: SliceSeq<'a, TempoPoint, TempoPointDto>,
+    pub(super) meter_points: SliceSeq<'a, MeterPoint, MeterPointDto>,
+    pub(super) tuning: TuningDto,
+    pub(super) import_provenance: Option<ProvenanceSer<'a>>,
+    pub(super) assets: Vec<AssetSer<'a>>,
+    pub(super) native_sources: Vec<NativeSourceSer<'a>>,
+    pub(super) tracks: Vec<TrackSer<'a>>,
+    pub(super) return_tracks: Vec<ReturnTrackSer<'a>>,
+    pub(super) main_devices: Vec<DeviceSer>,
+    pub(super) session: SessionSer<'a>,
+    pub(super) aliases: AliasesSer<'a>,
+    pub(super) return_feeds: SliceSeq<'a, hex_project::ReturnFeed, ReturnFeedDto>,
+    pub(super) audio_feeds: SliceSeq<'a, hex_project::AudioFeed, AudioFeedDto>,
+    pub(super) midi_routes: SliceSeq<'a, hex_project::MidiRoute, MidiRouteDto>,
+    pub(super) sidechains: SliceSeq<'a, hex_project::SidechainRoute, SidechainDto>,
+    pub(super) arrangement_sections: SliceSeq<'a, hex_project::ArrangementSection, SectionSer<'a>>,
+    pub(super) arrangement_locators: SliceSeq<'a, hex_project::ArrangementLocator, LocatorSer<'a>>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) mixer_automation: Vec<TrackMixerAutomationDto>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) frozen_tracks: Vec<FrozenTrackDto>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) track_io: Vec<TrackIoDto>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) scene_follow_actions: Vec<SceneFollowActionDto>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) track_midi_processors: Vec<TrackMidiProcessorSer>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) device_output_routes: Vec<DeviceOutputRouteDto>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) auto_first_section: Option<AutoFirstSectionDto>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub(super) track_focal_ranges: Vec<TrackFocalRangesDto>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct FocalRangeDto {
+    pub(super) start_raw: u64,
+    pub(super) end_raw: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TrackFocalRangesDto {
+    pub(super) track: u64,
+    pub(super) ranges: Vec<FocalRangeDto>,
+}
+
+fn read_track_focal_ranges<'de, D>(deserializer: D) -> Result<Vec<TrackFocalRangesDto>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let items: Vec<TrackFocalRangesDto> = Vec::deserialize(deserializer)?;
+    if items.len() > MAX_TRACKS {
+        return Err(de::Error::custom(
+            "track focal ranges count exceeds track limit",
+        ));
+    }
+    for entry in &items {
+        if entry.ranges.len() > hex_project::MAX_FOCAL_RANGES_PER_TRACK {
+            return Err(de::Error::custom("track focal range limit exceeded"));
+        }
+    }
+    Ok(items)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub(super) enum AutoFirstSectionDto {
+    Armed,
+    Active { section: u64 },
+}
+
+impl AutoFirstSectionDto {
+    pub(super) fn from_model(state: hex_project::AutoFirstSection) -> Option<Self> {
+        match state {
+            hex_project::AutoFirstSection::Manual => None,
+            hex_project::AutoFirstSection::Armed => Some(Self::Armed),
+            hex_project::AutoFirstSection::Active(id) => Some(Self::Active {
+                section: id.value(),
+            }),
+        }
+    }
+
+    pub(super) fn into_snapshot(self) -> hex_project::AutoFirstSectionSnapshot {
+        match self {
+            Self::Armed => hex_project::AutoFirstSectionSnapshot::Armed,
+            Self::Active { section } => hex_project::AutoFirstSectionSnapshot::Active(section),
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub(super) struct TrackMidiProcessorSer {
+    pub(super) track: u64,
+    pub(super) device: DeviceSer,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct TrackMidiProcessorDe<'a> {
+    pub(super) track: u64,
+    #[serde(borrow)]
+    pub(super) device: DeviceDe<'a>,
+}
+
+fn read_track_midi_processors<'de, D>(
+    deserializer: D,
+) -> Result<Vec<TrackMidiProcessorDe<'de>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let items: Vec<TrackMidiProcessorDe<'de>> = Vec::deserialize(deserializer)?;
+    if items.len() > MAX_TRACKS {
+        return Err(de::Error::custom(
+            "track midi processor count exceeds limit",
+        ));
+    }
+    Ok(items)
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct SceneFollowActionDto {
+    pub(super) scene: u64,
+    pub(super) after_bars: u16,
+}
+
+fn read_scene_follow_actions<'de, D>(deserializer: D) -> Result<Vec<SceneFollowActionDto>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let items: Vec<SceneFollowActionDto> = Vec::deserialize(deserializer)?;
+    if items.len() > hex_project::MAX_SCENES {
+        return Err(de::Error::custom("scene follow action count exceeds limit"));
+    }
+    Ok(items)
+}
+
+#[derive(Serialize)]
+pub(super) struct DocumentSer<'a> {
+    pub(super) format: &'static str,
+    pub(super) version: u32,
+    pub(super) capabilities: Vec<&'static str>,
+    pub(super) project: ProjectSer<'a>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ProjectDe<'a> {
+    pub(super) sample_rate: u32,
+    pub(super) sample_rate_mode: SampleRateModeDto,
+    pub(super) next_id: u64,
+    pub(super) master_gain: f32,
+    #[serde(deserialize_with = "required_option")]
+    pub(super) loop_region: Option<LoopRegionDto>,
+    #[serde(deserialize_with = "read_tempo_points")]
+    pub(super) tempo_points: Vec<TempoPointDto>,
+    #[serde(deserialize_with = "read_meter_points")]
+    pub(super) meter_points: Vec<MeterPointDto>,
+    pub(super) tuning: TuningDto,
+    #[serde(borrow, deserialize_with = "required_option")]
+    pub(super) import_provenance: Option<ProvenanceDe<'a>>,
+    #[serde(borrow, deserialize_with = "read_assets")]
+    pub(super) assets: Vec<AssetDe<'a>>,
+    #[serde(borrow, deserialize_with = "read_native_sources")]
+    pub(super) native_sources: Vec<NativeSourceDe<'a>>,
+    #[serde(borrow, deserialize_with = "read_tracks")]
+    pub(super) tracks: Vec<TrackDe<'a>>,
+    #[serde(borrow, deserialize_with = "read_return_tracks")]
+    pub(super) return_tracks: Vec<ReturnTrackDe<'a>>,
+    #[serde(borrow, deserialize_with = "read_main_devices")]
+    pub(super) main_devices: Vec<DeviceDe<'a>>,
+    pub(super) session: SessionDe,
+    pub(super) aliases: AliasesDe,
+    #[serde(deserialize_with = "read_return_feeds")]
+    pub(super) return_feeds: Vec<ReturnFeedDto>,
+    #[serde(deserialize_with = "read_audio_feeds")]
+    pub(super) audio_feeds: Vec<AudioFeedDto>,
+    #[serde(deserialize_with = "read_midi_routes")]
+    pub(super) midi_routes: Vec<MidiRouteDto>,
+    #[serde(deserialize_with = "read_sidechains")]
+    pub(super) sidechains: Vec<SidechainDto>,
+    #[serde(borrow, deserialize_with = "read_sections")]
+    pub(super) arrangement_sections: Vec<SectionDe<'a>>,
+    #[serde(borrow, deserialize_with = "read_locators")]
+    pub(super) arrangement_locators: Vec<LocatorDe<'a>>,
+    #[serde(default, deserialize_with = "read_mixer_automation")]
+    pub(super) mixer_automation: Vec<TrackMixerAutomationDto>,
+    #[serde(default, deserialize_with = "read_frozen_tracks")]
+    pub(super) frozen_tracks: Vec<FrozenTrackDto>,
+    #[serde(default, deserialize_with = "read_track_io")]
+    pub(super) track_io: Vec<TrackIoDto>,
+    #[serde(default, deserialize_with = "read_scene_follow_actions")]
+    pub(super) scene_follow_actions: Vec<SceneFollowActionDto>,
+    #[serde(default, borrow, deserialize_with = "read_track_midi_processors")]
+    pub(super) track_midi_processors: Vec<TrackMidiProcessorDe<'a>>,
+    #[serde(default, deserialize_with = "read_device_output_routes")]
+    pub(super) device_output_routes: Vec<DeviceOutputRouteDto>,
+    #[serde(default)]
+    pub(super) auto_first_section: Option<AutoFirstSectionDto>,
+    #[serde(default, deserialize_with = "read_track_focal_ranges")]
+    pub(super) track_focal_ranges: Vec<TrackFocalRangesDto>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct DocumentDe<'a> {
+    pub(super) format: &'a str,
+    pub(super) version: u32,
+    #[serde(deserialize_with = "read_capabilities")]
+    pub(super) capabilities: Vec<String>,
+    #[serde(borrow)]
+    pub(super) project: ProjectDe<'a>,
+}
