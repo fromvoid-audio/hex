@@ -16,16 +16,18 @@
 //!   device automation lanes so captured curves play back immediately.
 
 use crate::capture_midi::CaptureTransportClock;
-use hex_engine::NativeDeviceClass;
-use hex_lattice_contract::{DeviceAutomationTarget, HostGain, ParameterKind, ParameterValue};
+use hex_lattice_contract::DeviceAutomationTarget;
 use hex_project::{
     AutomationInterpolation, AutomationPoint, AutomationReadSelection, AutomationValue, BeatTime,
-    Command, DeviceAutomationTouchSpan, DeviceAutomationTouchStep, DeviceId, DeviceUnitClass,
-    GainInterpolation, GainPoint, MAX_DEVICE_AUTOMATION_POINTS_PER_LANE,
-    MAX_DEVICE_AUTOMATION_TOUCH_STEPS_PER_LANE, MAX_GAIN_POINTS_PER_TRACK,
-    MAX_MIXER_AUTOMATION_POINTS_PER_LANE, MixerAutomationPoint, MixerLaneTarget, Project, TrackId,
+    Command, DeviceAutomationTouchSpan, DeviceAutomationTouchStep, DeviceId, GainInterpolation,
+    GainPoint, MAX_DEVICE_AUTOMATION_POINTS_PER_LANE, MAX_DEVICE_AUTOMATION_TOUCH_STEPS_PER_LANE,
+    MAX_GAIN_POINTS_PER_TRACK, MAX_MIXER_AUTOMATION_POINTS_PER_LANE, MixerAutomationPoint,
+    MixerLaneTarget, Project, TrackId,
 };
 use std::collections::{BTreeMap, VecDeque};
+
+mod normalization;
+pub use normalization::{DeviceCaptureNormalizer, normalize_device_parameter_value};
 
 /// Maximum retained raw automation events in the retrospective ring buffer.
 pub const MAX_CAPTURE_AUTOMATION_EVENTS: usize = 16_384;
@@ -290,53 +292,6 @@ pub struct CaptureAutomationPlan {
     pub point_count: usize,
     pub start_beat: BeatTime,
     pub end_beat: BeatTime,
-}
-
-/// Convert a native or host device `ParameterValue` into canonical normalized
-/// `0.0..=1.0` automation space alongside whether the parameter is discrete.
-pub fn normalize_device_parameter_value(
-    project: &Project,
-    device: DeviceId,
-    target: DeviceAutomationTarget,
-    value: ParameterValue,
-) -> Option<(f32, bool)> {
-    if !hex_engine::project_device_automation_target_supported(project, device, target) {
-        return None;
-    }
-    let location = project.device_location(device)?;
-    match target {
-        DeviceAutomationTarget::Vst3 { .. } => None,
-        DeviceAutomationTarget::HostInputGain | DeviceAutomationTarget::HostOutputGain => {
-            let ParameterValue::Float(db) = value else {
-                return None;
-            };
-            let normalized = HostGain::from_db(db).ok()?.normalized();
-            Some((normalized, false))
-        }
-        DeviceAutomationTarget::Parameter(parameter) => {
-            let class = match location.class {
-                DeviceUnitClass::MidiProcessor => NativeDeviceClass::MidiProcessor,
-                DeviceUnitClass::Instrument => NativeDeviceClass::Instrument,
-                DeviceUnitClass::Effect => NativeDeviceClass::Effect,
-            };
-            let view =
-                hex_engine::native_device_view_for_class(class, location.device.state()).ok()?;
-            let entry = view
-                .parameters
-                .iter()
-                .find(|entry| entry.descriptor.id == parameter)?;
-            let semantics = entry.semantics?;
-            let normalized = semantics
-                .normalization
-                .normalize(entry.descriptor, value)
-                .ok()?;
-            let discrete = matches!(
-                entry.descriptor.kind,
-                ParameterKind::Bool | ParameterKind::Choice { .. }
-            );
-            Some((normalized, discrete))
-        }
-    }
 }
 
 /// Build canonical Arrangement automation commands for a captured phrase.

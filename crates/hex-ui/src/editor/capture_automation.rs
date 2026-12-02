@@ -15,7 +15,7 @@ use hex_project::{Command, DeviceId, MixerLaneTarget, RelativeTrackGains, TrackI
 use hex_session::{
     capture_automation::{
         CaptureAutomationBuffer, CaptureAutomationEvent, CaptureAutomationTarget,
-        build_capture_automation, normalize_device_parameter_value,
+        DeviceCaptureNormalizer, build_capture_automation,
     },
     capture_midi::CaptureTransportClock,
     device_gesture::{
@@ -60,6 +60,7 @@ impl ActiveGestureContext {
 
 pub(super) struct CaptureAutomationState {
     epoch: Instant,
+    normalizer: DeviceCaptureNormalizer,
     buffer: super::capture_history::CaptureHistory<CaptureAutomationBuffer>,
     active_gesture: Option<ActiveGestureContext>,
     planning: bool,
@@ -79,6 +80,7 @@ impl CaptureAutomationState {
     pub(super) fn new() -> Self {
         Self {
             epoch: Instant::now(),
+            normalizer: DeviceCaptureNormalizer::default(),
             buffer: super::capture_history::CaptureHistory::new(
                 CaptureAutomationBuffer::has_capturable_automation,
             ),
@@ -98,6 +100,7 @@ impl CaptureAutomationState {
     pub(super) fn reset(&mut self) {
         self.planning = false;
         self.buffer.clear();
+        self.normalizer = DeviceCaptureNormalizer::default();
         self.active_gesture = None;
         self.pending_cutoff = None;
         self.pending_reveal_targets.clear();
@@ -199,10 +202,10 @@ impl EditorView {
         let Some(state) = self.state.as_ref().map(std::sync::Arc::clone) else {
             return;
         };
+        let mut normalizer = std::mem::take(&mut self.capture_automation.normalizer);
         let samples = parameters.into_iter().filter_map(|(parameter, value)| {
             let target = super::native_automation_recording::automation_target(parameter);
-            let (norm, discrete) =
-                normalize_device_parameter_value(&state.project, device, target, value)?;
+            let (norm, discrete) = normalizer.normalize(&state.project, device, target, value)?;
             Some((
                 CaptureAutomationTarget::Device { device, target },
                 norm,
@@ -210,6 +213,7 @@ impl EditorView {
             ))
         });
         self.push_capture_samples(gesture, samples);
+        self.capture_automation.normalizer = normalizer;
     }
 
     /// Observe a submitted continuous gesture step from `pump_device_gesture`.
