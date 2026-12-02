@@ -148,22 +148,46 @@ impl EditorView {
         value: f32,
         discrete: bool,
     ) {
+        self.push_capture_samples(gesture, [(target, value, discrete)]);
+    }
+
+    fn push_capture_gains(
+        &mut self,
+        gesture: Option<GestureKey>,
+        gains: impl IntoIterator<Item = (TrackId, f32)>,
+    ) {
+        self.push_capture_samples(
+            gesture,
+            gains
+                .into_iter()
+                .map(|(track, gain)| (CaptureAutomationTarget::TrackGain { track }, gain, false)),
+        );
+    }
+
+    /// One gesture update must not straddle two clocks or a loop boundary.
+    fn push_capture_samples(
+        &mut self,
+        gesture: Option<GestureKey>,
+        samples: impl IntoIterator<Item = (CaptureAutomationTarget, f32, bool)>,
+    ) {
         if self.automation_capture_suppressed() {
             return;
         }
         let timestamp_ns = self.capture_automation.now_ns();
         let transport = self.current_automation_capture_transport();
-        self.capture_automation.buffer.push_with_gesture(
-            CaptureAutomationEvent {
-                generation: self.project_generation,
-                target,
-                timestamp_ns,
-                transport,
-                value,
-                discrete,
-            },
-            gesture,
-        );
+        for (target, value, discrete) in samples {
+            self.capture_automation.buffer.push_with_gesture(
+                CaptureAutomationEvent {
+                    generation: self.project_generation,
+                    target,
+                    timestamp_ns,
+                    transport,
+                    value,
+                    discrete,
+                },
+                gesture,
+            );
+        }
     }
 
     fn push_capture_device_param(
@@ -215,14 +239,7 @@ impl EditorView {
                     Some(ActiveGestureContext::Single { key, target });
             }
             GestureRequest::BeginTrackGains { key, group } => {
-                for (track, gain) in group.entries() {
-                    self.push_capture_automation_sample(
-                        Some(key),
-                        CaptureAutomationTarget::TrackGain { track },
-                        gain,
-                        false,
-                    );
-                }
+                self.push_capture_gains(Some(key), group.entries());
                 self.capture_automation.active_gesture = Some(ActiveGestureContext::TrackGains {
                     key,
                     group: Box::new(group),
@@ -316,14 +333,7 @@ impl EditorView {
                         if let ParameterValue::Float(anchor_gain) = value
                             && let Ok(values) = group.values(anchor_gain)
                         {
-                            for (track, gain) in values {
-                                self.push_capture_automation_sample(
-                                    Some(key),
-                                    CaptureAutomationTarget::TrackGain { track },
-                                    gain,
-                                    false,
-                                );
-                            }
+                            self.push_capture_gains(Some(key), values);
                         }
                     }
                     _ => {}
@@ -447,15 +457,7 @@ impl EditorView {
                 );
             }
             Request::Edit(Command::SetTrackGains { gains }) => {
-                let gains = gains.clone();
-                for (track, gain) in gains {
-                    self.push_capture_automation_sample(
-                        None,
-                        CaptureAutomationTarget::TrackGain { track },
-                        gain,
-                        false,
-                    );
-                }
+                self.push_capture_gains(None, gains.iter().copied());
             }
             Request::Edit(Command::Balance { track, balance }) => {
                 self.push_capture_automation_sample(

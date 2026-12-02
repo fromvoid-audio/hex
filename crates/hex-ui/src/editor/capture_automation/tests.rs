@@ -385,3 +385,56 @@ fn live_device_gesture_and_mute_toggle_feed_capture_automation_while_recording_o
         assert!(!view.has_capturable_automation());
     });
 }
+
+#[gpui::test]
+fn grouped_gain_samples_share_one_clock_per_step(cx: &mut TestAppContext) {
+    let (mut visual, editor, _env, track, _device) = live_utility_window(cx);
+    editor.update(&mut visual, |view, _| {
+        let mut project =
+            hex_project::Editor::new((*view.state.as_ref().unwrap().project).clone(), 4).unwrap();
+        let hex_project::Created::Track(second) = project
+            .execute(Command::AddTrack {
+                name: "second".into(),
+            })
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let group =
+            RelativeTrackGains::capture(project.project(), track, &[track, second]).unwrap();
+        let key = GestureKey {
+            generation: view.project_generation,
+            token: 7,
+        };
+        view.record_capture_automation_gesture(&GestureRequest::BeginTrackGains { key, group });
+        view.record_capture_automation_gesture(&GestureRequest::Change {
+            key,
+            sequence: 1,
+            value: ParameterValue::Float(0.75),
+        });
+        view.record_capture_automation_gesture(&GestureRequest::Commit {
+            key,
+            sequence: 2,
+            manual_edit: true,
+            value: ParameterValue::Float(0.5),
+        });
+        view.record_capture_automation_request(&Request::Edit(Command::SetTrackGains {
+            gains: vec![(track, 0.9), (second, 0.8)],
+        }));
+        let phrase = view
+            .capture_automation
+            .buffer
+            .extract_latest_phrase(view.project_generation, project.project())
+            .unwrap();
+        assert_eq!(phrase.lanes.len(), 2);
+        let clocks = |index: usize| {
+            phrase.lanes[index]
+                .events
+                .iter()
+                .map(|e| (e.timestamp_ns, e.transport))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(clocks(0).len(), 4);
+        assert_eq!(clocks(0), clocks(1));
+    });
+}
