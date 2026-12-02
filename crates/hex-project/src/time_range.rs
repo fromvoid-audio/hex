@@ -6,6 +6,7 @@ use crate::{
 use std::sync::Arc;
 mod fill;
 mod insert;
+mod midi_expression;
 mod midi_volume;
 pub(crate) use fill::{
     match_target_tracks, paste_into, resize_looping_audio_clip, resize_looping_midi_clip,
@@ -106,6 +107,8 @@ struct MidiFragment {
 }
 #[derive(Debug, Clone)]
 struct FrameNote {
+    expression: crate::NoteExpression,
+    curve: midi_expression::FrameCurve,
     active: bool,
     start: u64,
     duration: u64,
@@ -229,6 +232,15 @@ impl Project {
                         if note_start < note_end {
                             reserve(&mut notes, 1)?;
                             notes.push(FrameNote {
+                                expression: note.expression(),
+                                curve: midi_expression::FrameCurve::capture(
+                                    self.tempo_map(),
+                                    note,
+                                    playback,
+                                    occurrence,
+                                    onset,
+                                    note_start..=note_end,
+                                )?,
                                 active: note.active(),
                                 start: note_start - start,
                                 duration: note_end - note_start,
@@ -500,8 +512,13 @@ fn paste_rows_with_source(
                 pitch: original.pitch,
                 channel: original.channel,
                 velocity: original.velocity,
-                expression: crate::NoteExpression::default(),
-                expression_points: Vec::new(),
+                expression: original.expression,
+                expression_points: original.curve.paste(
+                    project.tempo_map(),
+                    onset_frame,
+                    gate_frame,
+                    onset,
+                )?,
             });
         }
         let source = MidiSource {

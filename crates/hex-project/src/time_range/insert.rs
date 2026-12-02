@@ -407,7 +407,20 @@ fn materialize_shifted_midi(
                 channel: note.channel(),
                 velocity: note.velocity(),
                 expression: note.expression(),
-                expression_points: Vec::new(),
+                expression_points: super::midi_expression::FrameCurve::capture(
+                    project.tempo_map(),
+                    note,
+                    playback,
+                    occurrence,
+                    onset,
+                    kept_start..=kept_end,
+                )?
+                .paste(
+                    project.tempo_map(),
+                    shifted_start,
+                    shifted_end,
+                    note_start,
+                )?,
             });
         }
     }

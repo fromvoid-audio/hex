@@ -240,7 +240,7 @@ pub(super) fn materialize_expression_lanes(
     Ok(materialized)
 }
 
-pub(super) fn materialize_note_expression(
+pub(crate) fn materialize_note_expression(
     note: &super::MidiNote,
     playback: crate::MidiSourcePlayback,
     start: BeatTime,

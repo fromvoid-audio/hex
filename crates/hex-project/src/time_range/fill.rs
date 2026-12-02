@@ -394,8 +394,13 @@ fn build_tiled_fill(
                         pitch: original.pitch,
                         channel: original.channel,
                         velocity: original.velocity,
-                        expression: crate::NoteExpression::default(),
-                        expression_points: Vec::new(),
+                        expression: original.expression,
+                        expression_points: original.curve.paste(
+                            project.tempo_map(),
+                            onset_frame,
+                            gate_frame,
+                            onset,
+                        )?,
                     });
                 }
                 let volume = if end_frame < full_end {
