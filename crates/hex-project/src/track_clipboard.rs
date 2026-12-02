@@ -33,9 +33,6 @@ impl Project {
     ) -> Result<TrackClipboard, Invalid> {
         let expanded = self.expand_track_selection(selection)?;
         let ids = expanded.ids();
-        if ids.iter().any(|id| self.track(*id).is_none()) {
-            return Err(Invalid("selected track no longer exists"));
-        }
         let mut tracks = Vec::new();
         tracks
             .try_reserve_exact(ids.len())
@@ -47,19 +44,21 @@ impl Project {
         {
             let mut copy = track.clone();
             if without_clips {
-                copy.content.audio_clips.clear();
-                copy.content.midi_clips.clear();
+                copy.content = Default::default();
                 copy.group_output_mutes = Default::default();
                 copy.focal_ranges = Default::default();
             }
             tracks.push(copy);
         }
-        let cells: Vec<_> = self
-            .session_cells()
-            .iter()
-            .filter(|cell| !without_clips && ids.contains(&cell.track()))
-            .cloned()
-            .collect();
+        let cells = if without_clips {
+            Vec::new()
+        } else {
+            self.session_cells()
+                .iter()
+                .filter(|cell| ids.contains(&cell.track()))
+                .cloned()
+                .collect()
+        };
         let mut asset_ids = std::collections::BTreeSet::new();
         for track in &tracks {
             asset_ids.extend(
