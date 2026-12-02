@@ -68,23 +68,33 @@ pub fn same_existing_file(left: &Path, right: &Path) -> bool {
 /// Opaque exact-byte content snapshot, shared cheaply between owners.
 /// This is a content check, not a filesystem lock, identity or overwrite permit.
 #[derive(Clone)]
-pub struct FileToken(pub(super) Arc<[u8]>, Option<u32>, Option<Vec<String>>);
+pub struct FileToken(pub(super) Arc<TokenData>);
+
+pub(super) struct TokenData {
+    bytes: Box<[u8]>,
+    version: Option<u32>,
+    capabilities: Option<Vec<String>>,
+}
 
 impl std::fmt::Debug for FileToken {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("FileToken")
-            .field("byte_count", &self.0.len())
+            .field("byte_count", &self.bytes().len())
             .finish_non_exhaustive()
     }
 }
 
 impl FileToken {
+    pub(super) fn bytes(&self) -> &[u8] {
+        &self.0.bytes
+    }
+
     /// True when the file is older than [`crate::CURRENT_SCHEMA_VERSION`], so
     /// saving any project over it writes a format older readers cannot open.
     /// Tokens are constructed only after validated decoding or current encoding;
     /// an unexpected header conservatively requires confirmation too.
     pub fn requires_format_upgrade(&self) -> bool {
-        self.1.is_none_or(|version| {
+        self.0.version.is_none_or(|version| {
             !(crate::CURRENT_SCHEMA_VERSION..=crate::NEWEST_SCHEMA_VERSION).contains(&version)
         })
     }
@@ -97,7 +107,7 @@ impl FileToken {
         if self.requires_format_upgrade() {
             return true;
         }
-        let Some(version) = self.1 else {
+        let Some(version) = self.0.version else {
             return true;
         };
         if version < crate::schema_version_for(project) {
@@ -116,7 +126,7 @@ impl FileToken {
                 | crate::AUTO_FIRST_SECTION_SCHEMA_VERSION
                 | crate::TRACK_FOCAL_RANGES_SCHEMA_VERSION
         ) {
-            let Some(existing) = self.2.as_deref() else {
+            let Some(existing) = self.0.capabilities.as_deref() else {
                 return true;
             };
             return crate::capabilities_for(project).into_iter().any(|cap| {
@@ -145,10 +155,10 @@ impl FileToken {
         limit: usize,
     ) -> Result<bool, StorageError> {
         Ok(self.requires_schema_upgrade_for(project)
-            || (self.0.len() <= limit && encode(project)?.len() > limit))
+            || (self.bytes().len() <= limit && encode(project)?.len() > limit))
     }
 
-    pub(super) fn from_validated_bytes(bytes: Arc<[u8]>) -> Self {
+    pub(super) fn from_validated_bytes(bytes: Box<[u8]>) -> Self {
         #[derive(serde::Deserialize)]
         struct Header {
             version: u32,
@@ -158,7 +168,11 @@ impl FileToken {
         let parsed = serde_json::from_slice::<Header>(&bytes).ok();
         let version = parsed.as_ref().map(|header| header.version);
         let capabilities = parsed.and_then(|header| header.capabilities);
-        Self(bytes, version, capabilities)
+        Self(Arc::new(TokenData {
+            bytes,
+            version,
+            capabilities,
+        }))
     }
 
     /// Compare the current document with the captured bytes without modifying it.
@@ -171,7 +185,7 @@ impl FileToken {
         if metadata.len() > limit as u64 {
             return Err(document_too_large(path, limit).into());
         }
-        if metadata.len() == self.0.len() as u64 && matches_bytes(file, &self.0)? {
+        if metadata.len() == self.bytes().len() as u64 && matches_bytes(file, self.bytes())? {
             Ok(())
         } else {
             Err(StorageError::Conflict {
@@ -182,7 +196,11 @@ impl FileToken {
 
     /// True when the original on-disk document bytes already contain `needle`.
     pub fn contains_bytes(&self, needle: &[u8]) -> bool {
-        !needle.is_empty() && self.0.windows(needle.len()).any(|window| window == needle)
+        !needle.is_empty()
+            && self
+                .bytes()
+                .windows(needle.len())
+                .any(|window| window == needle)
     }
 }
 
@@ -447,7 +465,7 @@ fn save_with_hooks(
         .map(|(operation, source)| ReplaceWarning { operation, source });
     Ok(SaveNewOutcome {
         path: path.to_path_buf(),
-        token: FileToken::from_validated_bytes(Arc::from(bytes)),
+        token: FileToken::from_validated_bytes(bytes.into()),
         warning,
         retained_stage,
     })
@@ -496,6 +514,20 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn save_token_keeps_owned_bytes_and_shares_all_metadata() {
+        let bytes = encode(&Project::new(48_000).unwrap())
+            .unwrap()
+            .into_boxed_slice();
+        let ptr = bytes.as_ptr();
+        let token = FileToken::from_validated_bytes(bytes);
+        assert_eq!(token.bytes().as_ptr(), ptr);
+        let other = token.clone();
+        assert!(Arc::ptr_eq(&token.0, &other.0));
+        drop(token);
+        assert!(decode(other.bytes()).is_ok());
     }
 
     #[test]

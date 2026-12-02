@@ -617,7 +617,7 @@ fn save_document_at(
         });
     Ok(SaveNewOutcome {
         path: final_path.to_path_buf(),
-        token: crate::files::FileToken::from_validated_bytes(std::sync::Arc::from(bytes)),
+        token: crate::files::FileToken::from_validated_bytes(bytes.into()),
         warning,
         retained_stage,
     })
