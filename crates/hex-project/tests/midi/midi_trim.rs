@@ -227,6 +227,19 @@ fn midi_unchanged_resize_keeps_redo_and_source_identity() {
 #[test]
 fn one_shot_left_extension_prepends_blank_time_and_preserves_absolute_notes_and_history() {
     let (mut editor, id) = fixture(false, 3);
+    let kind = hex_project::MidiLaneKind::ControlChange(74);
+    let point = hex_project::MidiLanePoint {
+        beat: beat(4),
+        channel: 2,
+        value: 35,
+    };
+    editor
+        .execute(Command::SetMidiExpressionLane {
+            clip: id,
+            kind,
+            points: vec![point],
+        })
+        .unwrap();
     let before = editor.project().snapshot();
     let original = editor.project().midi_clip(id).unwrap().clone();
     let old_note = &original.notes()[0];
@@ -246,6 +259,13 @@ fn one_shot_left_extension_prepends_blank_time_and_preserves_absolute_notes_and_
         .unwrap();
     let extended = editor.project().midi_clip(id).unwrap();
     assert_eq!(extended.source_start(), BeatTime::ZERO);
+    assert_eq!(
+        extended.expression_lane(kind).unwrap().points,
+        [hex_project::MidiLanePoint {
+            beat: beat(9),
+            ..point
+        }]
+    );
     assert_eq!(extended.source_length(), beat(13));
     assert_eq!(
         (extended.loop_start(), extended.loop_end()),

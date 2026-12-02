@@ -488,6 +488,42 @@ impl MidiClip {
         &self.source.notes
     }
 
+    /// Apply a validated trim to a private editor or clipboard candidate.
+    pub(crate) fn apply_edge_trim(&mut self, preview: MidiClipTrim) -> Result<(), Invalid> {
+        if preview.source_prefix() != BeatTime::ZERO {
+            let shifted = |value: BeatTime| {
+                value
+                    .raw()
+                    .checked_add(preview.source_prefix().raw())
+                    .map(BeatTime::from_raw)
+                    .ok_or(Invalid("midi source prefix overflow"))
+            };
+            let source = Arc::make_mut(&mut self.source);
+            source.source_length = shifted(source.source_length)?;
+            self.volume = self
+                .volume
+                .shifted(preview.source_prefix(), source.source_length)?;
+            source.loop_start = shifted(source.loop_start)?;
+            source.loop_end = shifted(source.loop_end)?;
+            for note in &mut source.notes {
+                note.start = shifted(note.start)?;
+            }
+            for lane in &mut source.expression_lanes {
+                for point in &mut lane.points {
+                    point.beat = shifted(point.beat)?;
+                }
+            }
+        }
+        self.content_view = preview.content_view;
+        self.start = preview.start();
+        self.length = preview.length();
+        self.playback_offset = preview.playback_offset();
+        if self.source_start() != preview.source_start() {
+            Arc::make_mut(&mut self.source).source_start = preview.source_start();
+        }
+        Ok(())
+    }
+
     /// Retain the leading placement and its exact directed source window.
     pub(crate) fn retained_prefix(&self, length: BeatTime) -> Result<Self, Invalid> {
         if length == BeatTime::ZERO || length > self.length {

@@ -238,35 +238,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
                 return Ok(Created::None);
             }
             let mut target = original.clone();
-            if preview.source_prefix != BeatTime::ZERO {
-                let shifted = |value: BeatTime| {
-                    value
-                        .raw()
-                        .checked_add(preview.source_prefix.raw())
-                        .map(BeatTime::from_raw)
-                        .ok_or(Invalid("midi source prefix overflow"))
-                };
-                // This is the existing private history/preparation candidate.
-                // Detach only this source; other Arrangement/Session owners and
-                // the previous history state keep their original coordinates.
-                let source = Arc::make_mut(&mut target.source);
-                source.source_length = shifted(source.source_length)?;
-                target.volume = target
-                    .volume
-                    .shifted(preview.source_prefix, source.source_length)?;
-                source.loop_start = shifted(source.loop_start)?;
-                source.loop_end = shifted(source.loop_end)?;
-                for note in &mut source.notes {
-                    note.start = shifted(note.start)?;
-                }
-            }
-            target.content_view = preview.content_view;
-            target.start = preview.start;
-            target.length = preview.length;
-            target.playback_offset = preview.playback_offset;
-            if target.source_start() != preview.source_start {
-                target.source_start = preview.source_start;
-            }
+            target.apply_edge_trim(preview)?;
             crate::clip_group::replace_midi(project, target)
         }
         Command::SplitMidiClip { clip, beat } => super::split::split_clip(project, clip, beat),
