@@ -89,7 +89,7 @@ fn capture_context_is_coherent_during_concurrent_publication() {
     std::thread::scope(|scope| {
         scope.spawn(|| {
             for generation in 1..10_000 {
-                input.update_snapshot(
+                input.publish(CaptureContext::new(
                     generation,
                     None,
                     CaptureTransportClock {
@@ -99,7 +99,7 @@ fn capture_context_is_coherent_during_concurrent_publication() {
                     },
                     false,
                     None,
-                );
+                ));
             }
         });
         for _ in 0..10_000 {
@@ -125,7 +125,7 @@ fn overflow_rejects_partial_notes_and_a_full_drain_keeps_the_release() {
     };
     let mut state = CaptureMidiState::new();
     let input = state.ingress();
-    input.update_snapshot(
+    input.publish(CaptureContext::new(
         4,
         Some(track),
         CaptureTransportClock {
@@ -135,7 +135,7 @@ fn overflow_rejects_partial_notes_and_a_full_drain_keeps_the_release() {
         },
         false,
         None,
-    );
+    ));
     let on = CaptureMidiEventKind::NoteOn {
         channel: 0,
         pitch: 60,
@@ -669,7 +669,7 @@ fn admitted_hardware_releases_follow_the_old_target_during_recording() {
         velocity: 99,
     };
     input.push_hardware_note_event(on);
-    capture.update_snapshot(
+    capture.publish(CaptureContext::new(
         1,
         None,
         CaptureTransportClock {
@@ -679,7 +679,7 @@ fn admitted_hardware_releases_follow_the_old_target_during_recording() {
         },
         true,
         None,
-    );
+    ));
     input.push_hardware_note_event(on);
     input.push_hardware_note_event(hex_midi::NoteEvent::Off {
         channel: 1,
@@ -687,7 +687,7 @@ fn admitted_hardware_releases_follow_the_old_target_during_recording() {
         velocity: 0,
     });
     input.close();
-    capture.update_snapshot(
+    capture.publish(CaptureContext::new(
         1,
         Some(track),
         CaptureTransportClock {
@@ -697,7 +697,7 @@ fn admitted_hardware_releases_follow_the_old_target_during_recording() {
         },
         false,
         None,
-    );
+    ));
     input.push_hardware_note_event(on);
     input.hardware_input_lost();
     assert!(!capture.missed_input());
@@ -740,4 +740,30 @@ fn interpolated_hardware_frames_follow_the_exclusive_loop_boundary() {
     assert_eq!(clock.frame_at(2_000_000), 248);
     clock.playing = false;
     assert_eq!(clock.frame_at(2_000_000), 152);
+}
+
+#[test]
+fn unchanged_stopped_ticks_keep_the_same_slot_but_playback_refreshes() {
+    let mut state = CaptureMidiState::new();
+    let mut context = CaptureContext {
+        sample_rate: 48_000,
+        ..Default::default()
+    };
+    state.publish_context(context);
+    let slot = state.ingress.current.load(Acquire);
+    for _ in 0..1000 {
+        state.publish_context(context);
+        assert_eq!(state.ingress.current.load(Acquire), slot);
+    }
+    context.anchor_frame = 800;
+    state.publish_context(context);
+    assert_eq!(state.ingress.snapshot().unwrap().anchor_frame, 800);
+    context.playing = true;
+    state.publish_context(context);
+    let slot = state.ingress.current.load(Acquire);
+    state.publish_context(context);
+    assert_ne!(state.ingress.current.load(Acquire), slot);
+    context.playing = false;
+    state.publish_context(context);
+    assert!(!state.ingress.snapshot().unwrap().playing);
 }

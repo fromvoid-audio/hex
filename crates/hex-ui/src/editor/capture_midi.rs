@@ -30,7 +30,7 @@ const MAX_DRAIN_PER_TICK: usize = 512;
 const MAX_INLINE_NOTES: usize = 512;
 const MAX_INTERPOLATION_NS: u64 = 250_000_000;
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct CaptureContext {
     generation: u64,
     track: Option<TrackId>,
@@ -43,6 +43,24 @@ struct CaptureContext {
 }
 
 impl CaptureContext {
+    fn new(
+        generation: u64,
+        track: Option<TrackId>,
+        transport: CaptureTransportClock,
+        recording_midi: bool,
+        loop_region: Option<hex_project::LoopRegion>,
+    ) -> Self {
+        CaptureContext {
+            generation,
+            track,
+            playing: transport.playing,
+            anchor_frame: transport.arrangement_frame,
+            anchor_ns: 0,
+            sample_rate: transport.sample_rate.max(1),
+            loop_region,
+            recording_midi,
+        }
+    }
     fn frame_at(&self, now_ns: u64) -> u64 {
         if !self.playing {
             return self.anchor_frame;
@@ -80,7 +98,7 @@ impl CaptureMidiIngress {
     #[cfg(test)]
     pub(super) fn for_test_track(track: TrackId) -> (Arc<Self>, Receiver<CaptureMidiEvent>) {
         let (input, rx) = Self::new();
-        input.update_snapshot(
+        input.publish(CaptureContext::new(
             1,
             Some(track),
             CaptureTransportClock {
@@ -90,7 +108,7 @@ impl CaptureMidiIngress {
             },
             false,
             None,
-        );
+        ));
         (input, rx)
     }
 
@@ -111,27 +129,14 @@ impl CaptureMidiIngress {
         self.epoch.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
     }
 
-    fn update_snapshot(
-        &self,
-        generation: u64,
-        track: Option<TrackId>,
-        transport: CaptureTransportClock,
-        recording_midi: bool,
-        loop_region: Option<hex_project::LoopRegion>,
-    ) {
+    fn publish(&self, mut context: CaptureContext) {
         let next = 1 - self.current.load(Relaxed);
+        if context.playing {
+            context.anchor_ns = self.now_ns();
+        }
         *self.snapshots[next]
             .write()
-            .unwrap_or_else(|e| e.into_inner()) = CaptureContext {
-            generation,
-            track,
-            playing: transport.playing,
-            anchor_frame: transport.arrangement_frame,
-            anchor_ns: self.now_ns(),
-            sample_rate: transport.sample_rate.max(1),
-            loop_region,
-            recording_midi,
-        };
+            .unwrap_or_else(|e| e.into_inner()) = context;
         self.current.store(next, Release);
     }
 
@@ -210,6 +215,7 @@ pub(super) struct CaptureMidiState {
     ingress: Arc<CaptureMidiIngress>,
     rx: Receiver<CaptureMidiEvent>,
     buffer: super::capture_history::CaptureHistory<CaptureMidiBuffer>,
+    stopped_context: Option<CaptureContext>,
     pending: Option<(u64, TrackId, u64, String)>,
     keyboard_notes: Vec<(u8, TrackId)>,
     planning: bool,
@@ -233,6 +239,7 @@ impl CaptureMidiState {
             buffer: super::capture_history::CaptureHistory::new(
                 CaptureMidiBuffer::has_capturable_notes,
             ),
+            stopped_context: None,
             pending: None,
             keyboard_notes: Vec::new(),
             planning: false,
@@ -247,6 +254,7 @@ impl CaptureMidiState {
     }
 
     pub(super) fn reset(&mut self) {
+        self.stopped_context = None;
         self.keyboard_notes.clear();
         self.planning = false;
         self.buffer.clear();
@@ -269,11 +277,23 @@ impl CaptureMidiState {
         self.pending_auto_play = false;
     }
 
+    fn publish_context(&mut self, context: CaptureContext) {
+        if self.stopped_context == Some(context) {
+            return;
+        }
+        // Playback always refreshes the interpolation anchor.
+        self.stopped_context = (!context.playing).then_some(context);
+        self.ingress.publish(context);
+    }
+
     pub(super) fn needs_poll(&self) -> bool {
         self.ingress.has_pending.load(Acquire) || self.pending.is_some() || self.pending_auto_play
     }
 
     fn drain_ingress(&mut self, generation: u64, limit: usize) -> Result<bool, &'static str> {
+        if limit == MAX_DRAIN_PER_TICK && !self.ingress.has_pending.load(Acquire) {
+            return Ok(false);
+        }
         self.ingress.has_pending.swap(false, AcqRel);
         let mut count = 0;
         for event in self.rx.try_iter().take(limit) {
@@ -314,12 +334,12 @@ impl EditorView {
         }
     }
 
-    pub(super) fn sync_capture_midi_snapshot(&self) {
+    pub(super) fn sync_capture_midi_snapshot(&mut self) {
         let state = self.state.as_ref();
         let target_track = state.and_then(|s| self.live_midi_target_track(&s.project));
         let transport = self.current_capture_transport();
         let recording_midi = self.midi_editor.recorder.blocks_edits();
-        self.capture_midi.ingress.update_snapshot(
+        let context = CaptureContext::new(
             self.project_generation,
             target_track,
             transport,
@@ -330,6 +350,7 @@ impl EditorView {
                 .filter(|audible| audible.project_generation == self.project_generation)
                 .and_then(|audible| audible.state.project.loop_region()),
         );
+        self.capture_midi.publish_context(context);
     }
 
     pub(super) fn capture_key_down(&mut self, pitch: u8, velocity: u8) {
