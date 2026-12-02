@@ -69,7 +69,7 @@ fn publish_as(
                 save_document_as(path, &image.project)
             } else {
                 hex_storage::save_new_with_outcome(path, &image.project)
-                    .map(super::bind_new_save)
+                    .map(|outcome| super::bind_new_save(outcome, &image.project))
                     .map_err(display)
             }
         }
@@ -88,7 +88,7 @@ fn publish_as(
             let outcome = folder
                 .publish(&image.project, || cancellation.is_cancelled())
                 .map_err(display)?;
-            Ok(super::bind_new_save(outcome))
+            Ok(super::bind_new_save(outcome, &image.project))
         }
     }
 }

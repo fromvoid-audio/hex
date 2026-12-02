@@ -238,6 +238,71 @@ fn operator_modulation_supported(state: &NativeDeviceState) -> bool {
             .is_ok_and(|settings| settings.has_global_voice_runtime())
 }
 
+/// Vector quality migrations already represented in the saved document.
+/// A current-format device elsewhere in the project cannot authorize another.
+#[derive(Default)]
+pub struct SavedOperatorQuality(std::collections::BTreeSet<DeviceId>);
+
+impl SavedOperatorQuality {
+    pub fn for_project(project: &Project) -> Self {
+        use hex_devices::operator_state::{
+            OPERATOR_STATE_VERSION, operator_state_requires_quality_upgrade_warning,
+        };
+        Self(
+            project
+                .devices()
+                .filter(|device| {
+                    device.state().state_version() >= OPERATOR_STATE_VERSION
+                        && operator_state_requires_quality_upgrade_warning(device.state())
+                })
+                .map(|device| device.id())
+                .collect(),
+        )
+    }
+
+    pub fn needs_confirmation(&self, project: &Project) -> bool {
+        project.devices().any(|device| {
+            !self.0.contains(&device.id())
+                && hex_devices::operator_state::operator_state_requires_quality_upgrade_warning(
+                    device.state(),
+                )
+        })
+    }
+}
+
+#[test]
+fn saved_vector_upgrade_cannot_authorize_another_instrument() {
+    use hex_project::{Command, Created, Editor};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let mut settings = hex_devices::operator_state::OperatorSettings::defaults();
+    settings.mod_matrix.quality_upgraded_from_legacy = true;
+    let add = |editor: &mut Editor| {
+        let Created::Track(track) = editor
+            .execute(Command::AddMidiTrack {
+                name: "keys".into(),
+            })
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        editor
+            .execute(Command::InsertInstrument {
+                track,
+                state: settings.to_state().unwrap(),
+            })
+            .unwrap();
+    };
+    add(&mut editor);
+    assert!(SavedOperatorQuality::default().needs_confirmation(editor.project()));
+    let saved = SavedOperatorQuality::for_project(editor.project());
+    assert!(!saved.needs_confirmation(editor.project()));
+    add(&mut editor);
+    assert!(saved.needs_confirmation(editor.project()));
+    assert!(
+        !SavedOperatorQuality::for_project(editor.project()).needs_confirmation(editor.project())
+    );
+}
+
 /// True when any Vector (`hex.instrument.operator`) device in `project` was
 /// migrated from a pre-v26 state that had `interpolation` or `antialias` off.
 pub fn project_has_operator_quality_upgrade(project: &Project) -> bool {
