@@ -835,6 +835,16 @@ impl Track {
     pub fn clips(&self) -> &[Clip] {
         self.content.audio_clips()
     }
+    /// Locate the placement before detaching copy-on-write track content.
+    pub(crate) fn audio_clip_mut(&mut self, id: ClipId) -> Option<&mut Clip> {
+        let index = self.clips().iter().position(|clip| clip.id == id)?;
+        Some(&mut self.content.audio_clips[index])
+    }
+    pub(crate) fn midi_clip_mut(&mut self, id: ClipId) -> Option<&mut MidiClip> {
+        let index = self.midi_clips().iter().position(|clip| clip.id == id)?;
+        Some(&mut self.content.midi_clips[index])
+    }
+
     /// Beat-anchored MIDI clips on this track.
     pub fn midi_clips(&self) -> &[MidiClip] {
         self.content.midi_clips()
@@ -1279,12 +1289,10 @@ impl Project {
         edit(device)
     }
     pub(crate) fn clip_mut(&mut self, id: ClipId) -> Result<&mut Clip, Invalid> {
-        for track in &mut self.tracks {
-            if let Some(index) = track.clips().iter().position(|clip| clip.id == id) {
-                return Ok(&mut track.content.audio_clips[index]);
-            }
-        }
-        Err(Invalid("clip no longer exists"))
+        self.tracks
+            .iter_mut()
+            .find_map(|track| track.audio_clip_mut(id))
+            .ok_or(Invalid("clip no longer exists"))
     }
     pub(crate) fn audio_clips_mut(&mut self, id: TrackId) -> Result<&mut Vec<Clip>, Invalid> {
         Ok(&mut self.track_mut(id)?.content.audio_clips)
@@ -1298,12 +1306,12 @@ impl Project {
         Ok(&mut self.tracks[index].content.midi_clips)
     }
     pub(crate) fn midi_source_mut(&mut self, id: ClipId) -> Result<&mut MidiSource, Invalid> {
-        for track in &mut self.tracks {
-            if let Some(index) = track.midi_clips().iter().position(|clip| clip.id == id) {
-                return Ok(std::sync::Arc::make_mut(
-                    &mut track.content.midi_clips[index].source,
-                ));
-            }
+        if let Some(clip) = self
+            .tracks
+            .iter_mut()
+            .find_map(|track| track.midi_clip_mut(id))
+        {
+            return Ok(Arc::make_mut(&mut clip.source));
         }
         self.session
             .cells

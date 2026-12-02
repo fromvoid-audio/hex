@@ -208,12 +208,12 @@ impl Project {
         flavor: ClipFlavor,
     ) -> Result<Created, Invalid> {
         for track in &mut self.tracks {
-            if let Some(c) = track.content.audio_clips.iter_mut().find(|c| c.id == id) {
-                c.flavor = flavor;
+            if let Some(clip) = track.audio_clip_mut(id) {
+                clip.flavor = flavor;
                 return Ok(Created::None);
             }
-            if let Some(c) = track.content.midi_clips.iter_mut().find(|c| c.id == id) {
-                c.flavor = flavor;
+            if let Some(clip) = track.midi_clip_mut(id) {
+                clip.flavor = flavor;
                 return Ok(Created::None);
             }
         }

@@ -13,12 +13,12 @@ impl Project {
 pub(crate) fn rename(project: &mut Project, id: ClipId, name: String) -> Result<Created, Invalid> {
     crate::edit::name_valid(&name)?;
     for track in &mut project.tracks {
-        if let Some(index) = track.clips().iter().position(|c| c.id == id) {
-            track.content.audio_clips[index].name = name.into();
+        if let Some(clip) = track.audio_clip_mut(id) {
+            clip.name = name.into();
             return Ok(Created::None);
         }
-        if let Some(index) = track.midi_clips().iter().position(|c| c.id == id) {
-            track.content.midi_clips[index].name = name;
+        if let Some(clip) = track.midi_clip_mut(id) {
+            clip.name = name;
             return Ok(Created::None);
         }
     }
