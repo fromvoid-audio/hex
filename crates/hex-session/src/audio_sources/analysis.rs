@@ -95,14 +95,41 @@ impl VerifiedAudioFile {
                 wf = wf.with_identical_channels().ok()?;
             }
             source.waveform = Some(Arc::new(wf));
+            source.analysis_restored = true;
+            #[cfg(target_os = "macos")]
+            {
+                use hex_storage::playback_cache::{PlaybackCache, PlaybackKey};
+                let key = PlaybackKey {
+                    fingerprint: *source.fingerprint(),
+                    frames,
+                    rate,
+                    conversion: law,
+                };
+                source.playback_cache = PlaybackCache::reopen_local(&dir.join("prepared-v1"), key)
+                    .map(|cache| (identity, cache));
+            }
         }
         Some(source)
     }
 
-    pub(crate) fn publish_analysis(&self, dir: &Path) -> Option<()> {
+    pub(crate) fn publish_analysis(
+        &self,
+        dir: &Path,
+        mut cancel: impl FnMut() -> bool,
+    ) -> Option<()> {
         let identity = self.analysis_identity?;
         if hex_media::SourceFileIdentity::observe(self.path()).ok()? != Some(identity) {
             return None;
+        }
+        if cancel() {
+            return None;
+        }
+        #[cfg(target_os = "macos")]
+        if let Some((_, cache)) = &self.playback_cache {
+            let _ = cache.retain_local(&dir.join("prepared-v1"), &mut cancel);
+        }
+        if self.analysis_restored {
+            return Some(());
         }
         let stamp = identity.analysis_stamp()?;
         let manifest = self.verified_manifest();
@@ -186,7 +213,7 @@ impl crate::PreparedImport {
             peaks.observe(chunk).ok()?;
         }
         source.waveform = Some(Arc::new(peaks.finish().ok()?));
-        source.publish_analysis(dir)
+        source.publish_analysis(dir, cancel)
     }
 }
 
@@ -209,8 +236,10 @@ mod tests {
         let cold = std::time::Instant::now();
         let mut source =
             VerifiedAudioFile::inspect(path.clone(), 44_100, limits, || false).unwrap();
-        source.prepare_waveform_on_control(|| false).unwrap();
-        source.publish_analysis(&cache).unwrap();
+        source
+            .prepare_waveform_with_progress(true, || false, |_, _| {})
+            .unwrap();
+        source.publish_analysis(&cache, || false).unwrap();
         let cold = cold.elapsed();
         let expected = source.cached_waveform().unwrap().bins().to_vec();
         drop(source);
@@ -218,6 +247,11 @@ mod tests {
         let source =
             VerifiedAudioFile::load_analysis(&cache, &path, 44_100, None, limits, || false)
                 .unwrap();
+        #[cfg(target_os = "macos")]
+        assert!(
+            source.playback_cache().is_some(),
+            "repeat import must restore playable data"
+        );
         let warm = warm.elapsed();
         assert_eq!(expected, source.cached_waveform().unwrap().bins());
         eprintln!(
@@ -256,7 +290,7 @@ mod tests {
         let mut first =
             VerifiedAudioFile::inspect(path.to_owned(), 44_100, limits, || false).unwrap();
         first.prepare_waveform_on_control(|| false).unwrap();
-        first.publish_analysis(&cache).unwrap();
+        first.publish_analysis(&cache, || false).unwrap();
         let reopened =
             VerifiedAudioFile::load_analysis(&cache, path, 44_100, None, limits, || false).unwrap();
         assert_eq!(reopened.fingerprint(), first.fingerprint());

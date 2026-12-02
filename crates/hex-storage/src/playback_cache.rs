@@ -10,6 +10,9 @@ use std::{
     },
 };
 
+#[cfg(target_os = "macos")]
+mod persistent;
+
 const GIB: u64 = 1 << 30;
 const LIMIT: u64 = 64 * GIB;
 const WINDOW: usize = 4096;

@@ -230,7 +230,7 @@ impl BackgroundAudioRead {
                     )?;
                 }
                 if let Some(dir) = hex_storage::wav_analysis::cache_directory() {
-                    let _ = source.publish_analysis(&dir);
+                    let _ = source.publish_analysis(&dir, cancel);
                 }
                 budget.max_manifest_bytes = budget
                     .max_manifest_bytes

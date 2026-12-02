@@ -80,6 +80,7 @@ impl SourcePlanReservation {
 #[derive(Clone, Debug)]
 pub struct VerifiedAudioFile {
     analysis_identity: Option<hex_media::SourceFileIdentity>,
+    analysis_restored: bool,
     facts: Arc<VerifiedAudioFileFacts>,
     // Derived display cache is deliberately excluded from complete file-fact
     // equality. It cannot refresh a fingerprint or confer source authority.
@@ -191,6 +192,7 @@ impl VerifiedAudioFile {
         )?;
         Ok(Self {
             analysis_identity: identity,
+            analysis_restored: false,
             facts: Arc::new(VerifiedAudioFileFacts {
                 path,
                 manifest: reader.manifest().clone(),
