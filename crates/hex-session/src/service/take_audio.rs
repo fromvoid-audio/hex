@@ -136,6 +136,7 @@ pub fn preview_excerpt(
 struct ExcerptSummary {
     frames: u64,
     processed: u64,
+    index: usize,
     playback_frames: u64,
     size: usize,
     bins: Vec<[hex_media::waveform::Peak; 2]>,
@@ -175,6 +176,7 @@ impl ExcerptSummary {
         Ok(Self {
             frames,
             processed: 0,
+            index: 0,
             playback_frames,
             size,
             bins,
@@ -182,31 +184,36 @@ impl ExcerptSummary {
         })
     }
 
-    fn observe(&mut self, samples: &[[f32; 2]]) -> Result<(), &'static str> {
+    fn observe(&mut self, mut samples: &[[f32; 2]]) -> Result<(), &'static str> {
+        if samples.len() as u64 > self.frames - self.processed {
+            return Err("take preview exceeds selected range");
+        }
         let count = self.bins.len() as u64;
-        for frame in samples {
-            if !frame.iter().all(|sample| sample.is_finite()) {
-                return Err("render produced a non-finite sample");
+        let width = self.frames / count;
+        let extra = self.frames % count;
+        while !samples.is_empty() {
+            // Match the waveform cache's source geometry independent of
+            // the render worker's block boundaries.
+            let next = self.index as u64 + 1;
+            let end = width * next + extra.min(next);
+            let take = (end - self.processed).min(samples.len() as u64) as usize;
+            let (block, rest) = samples.split_at(take);
+            let peaks = &mut self.bins[self.index];
+            for frame in block {
+                if !frame.iter().all(|sample| sample.is_finite()) {
+                    return Err("render produced a non-finite sample");
+                }
+                self.identical_channels &= frame[0].to_bits() == frame[1].to_bits();
+                for (peak, sample) in peaks.iter_mut().zip(frame) {
+                    peak.min = peak.min.min(*sample);
+                    peak.max = peak.max.max(*sample);
+                }
             }
-            let index = self
-                .processed
-                .checked_mul(count)
-                .ok_or("take preview index overflows")?
-                / self.frames;
-            let index = usize::try_from(index).map_err(|_| "take preview index overflows")?;
-            let bins = self
-                .bins
-                .get_mut(index)
-                .ok_or("take preview exceeds selected range")?;
-            self.identical_channels &= frame[0].to_bits() == frame[1].to_bits();
-            for (peak, sample) in bins.iter_mut().zip(frame) {
-                peak.min = peak.min.min(*sample);
-                peak.max = peak.max.max(*sample);
+            self.processed += take as u64;
+            if self.processed == end {
+                self.index += 1;
             }
-            self.processed = self
-                .processed
-                .checked_add(1)
-                .ok_or("take preview position overflows")?;
+            samples = rest;
         }
         Ok(())
     }
@@ -215,7 +222,10 @@ impl ExcerptSummary {
         if self.processed != self.frames {
             return Err(hex_media::ImportError::Invalid("incomplete take preview"));
         }
-        let waveform = hex_media::waveform::Waveform::from_peaks(self.size, self.bins)?;
+        let original = usize::try_from(self.frames)
+            .map_err(|_| hex_media::ImportError::LimitExceeded("take preview frames"))?;
+        let waveform =
+            hex_media::waveform::Waveform::from_preview_peaks(original, self.size, self.bins)?;
         if self.identical_channels {
             waveform.with_identical_channels()
         } else {
@@ -370,6 +380,35 @@ mod tests {
     use crate::service::service_tests::{TestDir, wav_mono};
 
     #[test]
+    fn recorder_peaks_follow_source_time_across_chunks_and_rate_changes() {
+        let take = TakeSource {
+            path: std::path::Path::new("unused"),
+            frames: 1536,
+            sample_rate: 48_000,
+        };
+        let mut pcm = vec![[0.0; 2]; 1536];
+        pcm[768] = [1.0; 2];
+        for rate in [32_000, 48_000, 96_000] {
+            let mut summary = super::ExcerptSummary::new(take, &(0..take.frames), rate).unwrap();
+            assert!(summary.observe(&[[f32::NAN, 0.0]]).is_err());
+            for chunk in pcm.chunks(17) {
+                summary.observe(chunk).unwrap();
+            }
+            assert!(summary.observe(&[[0.; 2]]).is_err());
+            let wave = summary.waveform().unwrap();
+            let mid = wave.source_frames() / 2;
+            assert_eq!(wave.peaks_for_frames(0, mid).unwrap()[0].max, 0.);
+            assert_eq!(wave.peaks_for_frames(mid, mid + 1).unwrap()[0].max, 1.);
+            assert_eq!(
+                wave.peaks_for_frames(mid + 4, wave.source_frames())
+                    .unwrap()[0]
+                    .max,
+                0.
+            );
+        }
+    }
+
+    #[test]
     fn excerpt_waveform_failure_preserves_and_reports_the_path() {
         for substituted in [false, true] {
             let dir = TestDir::new();
@@ -490,13 +529,18 @@ mod tests {
                     preview.waveform.has_identical_channels(),
                     excerpt.preview.waveform.has_identical_channels()
                 );
-                // Independently derive each bin's source interval from its
-                // inverse boundaries, rather than replaying the accumulator.
+                // Derive each interval from the wider leading bins and
+                // narrower trailing bins of the source waveform grid.
                 let bins = preview.waveform.bins();
                 let length = (range.end - range.start) as usize;
+                let boundary = |i: usize| {
+                    let front = i * length.div_ceil(bins.len());
+                    let back = length - (bins.len() - i) * (length / bins.len());
+                    range.start as usize + front.min(back)
+                };
                 for (index, pair) in bins.iter().enumerate() {
-                    let start = range.start as usize + (index * length).div_ceil(bins.len());
-                    let end = range.start as usize + ((index + 1) * length).div_ceil(bins.len());
+                    let start = boundary(index);
+                    let end = boundary(index + 1);
                     let selected = &frames[start..end];
                     for (channel, peak) in pair.iter().enumerate() {
                         let mut values = selected.iter().map(|&v| {
