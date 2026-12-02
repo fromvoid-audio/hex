@@ -40,7 +40,7 @@ fn amplitude(frames: &[[f32; 2]], rate: u32, frequency: f64, channel: usize) -> 
 fn windowed_cancellable_conversion_matches_one_window_and_honours_cancel() {
     use std::sync::atomic::AtomicBool;
     // Several cancellation windows; the global phase must be continuous.
-    let source = sine(44_100, 3 * CANCEL_CHECK_OUTPUT_FRAMES / 2, 997.0, false);
+    let source = sine(44_100, 3 * CANCEL_CHECK_FRAMES / 2, 997.0, false);
     let limits = ResampleLimits {
         max_source_frames: 1 << 20,
         max_output_frames: 1 << 20,
@@ -59,7 +59,7 @@ fn windowed_cancellable_conversion_matches_one_window_and_honours_cancel() {
     let mut whole = vec![[0.0; 2]; plan.output_frames() as usize];
     plan.render_window(0, source.frames(), 0, &mut whole)
         .unwrap();
-    assert!(whole.len() > CANCEL_CHECK_OUTPUT_FRAMES);
+    assert!(whole.len() > CANCEL_CHECK_FRAMES);
     assert_eq!(windowed.frames(), whole.as_slice());
     let cancel = AtomicBool::new(true);
     assert!(matches!(
@@ -496,5 +496,18 @@ fn reciprocal_phase_cursor_matches_exact_division_across_boundary_rates() {
                 "v2 rate={target_rate} rem={rem}"
             );
         }
+    }
+}
+
+#[test]
+fn silence_scan_accepts_only_signed_zeros_including_short_tail() {
+    let mut frames = [[0.0, -0.0]; 129];
+    assert!(super::render::silent_frames(&frames));
+    for i in [0, 63, 64, 127, 128] {
+        for sample in [f32::from_bits(1), -0.1, f32::INFINITY, f32::NAN] {
+            frames[i][1] = sample;
+            assert!(!super::render::silent_frames(&frames));
+        }
+        frames[i][1] = -0.0;
     }
 }

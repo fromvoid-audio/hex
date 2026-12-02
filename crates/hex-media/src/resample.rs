@@ -9,8 +9,8 @@ mod render;
 #[cfg(test)]
 mod tests;
 
-/// Converted frames rendered between cooperative cancellation checks.
-const CANCEL_CHECK_OUTPUT_FRAMES: usize = 64 * 1024;
+/// Source or converted frames processed between cooperative cancellation checks.
+const CANCEL_CHECK_FRAMES: usize = 64 * 1024;
 
 /// Caller-owned bounds for one resampling operation.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,7 +42,7 @@ pub fn resample_with_version(
 
 /// [`resample_with_version`] with cooperative cancellation for superseded
 /// control work. `cancel` is polled before allocation and before each window
-/// of 65,536 converted frames; once observed, conversion stops and reports
+/// of 65,536 source or converted frames; once observed, conversion stops and reports
 /// [`ImportError::Cancelled`]. Windows share one global phase, so the output
 /// is identical to an uninterrupted conversion.
 pub fn resample_cancellable(
@@ -71,36 +71,52 @@ pub fn resample_cancellable(
     if source.sample_rate() == target_rate {
         return Ok(source.clone());
     }
-    if !render::all_finite_frames(source.frames()) {
-        return Err(ImportError::Invalid("source samples must be finite"));
+    let mut silent = true;
+    for block in source.frames().chunks(CANCEL_CHECK_FRAMES) {
+        crate::cancelled(cancel)?;
+        if silent && render::silent_frames(block) {
+            continue;
+        }
+        silent = false;
+        if !render::all_finite_frames(block) {
+            return Err(ImportError::Invalid("source samples must be finite"));
+        }
     }
+    crate::cancelled(cancel)?;
+    let kernel = if silent {
+        None
+    } else {
+        Some(crate::resample_kernel::CompactResampleKernel::for_output(
+            source.sample_rate(),
+            target_rate,
+            version,
+            output_frames,
+        )?)
+    };
+    crate::cancelled(cancel)?;
     let mut output = Vec::new();
     output
         .try_reserve_exact(output_capacity)
         .map_err(|_| ImportError::AllocationFailed)?;
-    output.resize(output_capacity, [0.0; 2]);
-    if source.frames().iter().all(|frame| *frame == [0.0; 2]) {
-        return Audio::new(target_rate, output)
-            .map_err(|_| ImportError::Invalid("resampler produced invalid audio"));
-    }
-    let kernel = crate::resample_kernel::CompactResampleKernel::for_output(
-        source.sample_rate(),
-        target_rate,
-        version,
-        output_frames,
-    )?;
-    let mut window_start = 0_u64;
-    for window in output.chunks_mut(CANCEL_CHECK_OUTPUT_FRAMES) {
+    while output.len() < output_capacity {
         crate::cancelled(cancel)?;
-        render::render_compact_window(&kernel, source.frames(), window_start, window)?;
-        let count = u64::try_from(window.len())
-            .map_err(|_| ImportError::Invalid("output window frame count overflow"))?;
-        window_start = window_start
-            .checked_add(count)
-            .ok_or(ImportError::Invalid("output window range overflow"))?;
+        let start = output.len();
+        let count = (output_capacity - start).min(CANCEL_CHECK_FRAMES);
+        output.resize(start + count, [0.0; 2]);
+        if let Some(kernel) = &kernel {
+            render::render_compact_window(
+                kernel,
+                source.frames(),
+                start as u64,
+                &mut output[start..],
+            )?;
+        }
     }
-    Audio::new(target_rate, output)
-        .map_err(|_| ImportError::Invalid("resampler produced invalid audio"))
+    crate::cancelled(cancel)?;
+    let audio = Audio::new(target_rate, output)
+        .map_err(|_| ImportError::Invalid("resampler produced invalid audio"))?;
+    crate::cancelled(cancel)?;
+    Ok(audio)
 }
 
 /// Immutable global-phase conversion configuration for bounded output windows.

@@ -83,7 +83,7 @@ impl ResamplePlan {
 
         // Both kernels accumulate from +0. A silent *complete* halo therefore
         // yields zero output, including at source and window edges.
-        if halo.iter().all(|frame| *frame == [0.0; 2]) {
+        if silent_frames(halo) {
             output.fill([0.0; 2]);
             return Ok(());
         }
@@ -433,4 +433,13 @@ fn render_window_with_table(
         }
     }
     Ok(())
+}
+
+// Reduce the magnitude bits in small blocks. Both signs of zero are
+// silent. Subnormals and non-finite values must reach normal validation.
+pub(super) fn silent_frames(frames: &[[f32; 2]]) -> bool {
+    frames
+        .as_flattened()
+        .chunks(128)
+        .all(|block| block.iter().fold(0, |bits, x| bits | x.to_bits()) & 0x7fff_ffff == 0)
 }
