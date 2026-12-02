@@ -8,7 +8,7 @@ use std::{
     fmt,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicU8, AtomicU64, Ordering},
     },
 };
@@ -79,8 +79,26 @@ pub enum AudioBatchCancel {
     Finished,
 }
 
-/// Contains only fixed-size atomics, never paths, PCM or project ownership.
-/// Polling uses bounded atomic loads; cancellation uses one CAS and never waits.
+/// Maximum peak bins carried by a live display preview while an import reads.
+pub const MAX_LIVE_WAVEFORM_BINS: usize = 1024;
+
+/// Bounded display-only prefix peak snapshot observed while an audio import
+/// reads on a background worker. Never confers audio, source or commit
+/// authority, and contains only completed verified peak bins (`bins.len() <=
+/// total_bins`, with `total_bins <= MAX_LIVE_WAVEFORM_BINS`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LoadingWaveformPreview {
+    pub member_index: usize,
+    pub total_bins: usize,
+    pub total_frames: u64,
+    pub bins: Arc<[[hex_media::waveform::Peak; 2]]>,
+    pub identical_channels: bool,
+}
+
+/// Fixed-size progress/cancel atomics plus an optional bounded display-only
+/// live waveform preview slot (`<= MAX_LIVE_WAVEFORM_BINS` peaks). Never owns
+/// paths, PCM or project state. Polling progress and live-waveform revisions
+/// uses bounded atomic loads; cancellation uses one CAS and never waits.
 /// Phase and counts are atomic together. Commit/cancel arbitration is separate;
 /// an intermediate poll may straddle a phase transition. Terminal polls after
 /// completion observe the final member counts via acquire/release publication.
@@ -88,6 +106,8 @@ pub enum AudioBatchCancel {
 pub struct AudioBatchControl {
     state: AtomicU8,
     progress: AtomicU64,
+    live_waveform_revision: AtomicU64,
+    live_waveform: Mutex<Option<LoadingWaveformPreview>>,
     total: usize,
 }
 impl AudioBatchControl {
@@ -98,18 +118,118 @@ impl AudioBatchControl {
         Ok(Self {
             state: AtomicU8::new(OPEN),
             progress: AtomicU64::new(0),
+            live_waveform_revision: AtomicU64::new(0),
+            live_waveform: Mutex::new(None),
             total,
         })
     }
     pub(crate) fn refuse(&self) {
         // A rejection must never rewrite a prior accepted operation's outcome.
-        let _ = self
+        if self
             .state
             .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| match state {
                 OPEN => Some(FAILED),
                 CANCEL_REQUESTED => Some(CANCELED),
                 _ => None,
-            });
+            })
+            .is_ok()
+        {
+            self.clear_live_waveform();
+        }
+    }
+
+    /// Monotonic revision bumped whenever the live waveform preview changes.
+    /// UI poll ticks check this with a single atomic load before locking.
+    pub fn live_waveform_revision(&self) -> u64 {
+        self.live_waveform_revision.load(Ordering::Acquire)
+    }
+
+    /// Latest display-only completed prefix peak snapshot, if any.
+    pub fn live_waveform(&self) -> Option<LoadingWaveformPreview> {
+        self.live_waveform.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    pub(crate) fn publish_live_waveform(
+        &self,
+        member_index: usize,
+        total_bins: usize,
+        total_frames: u64,
+        bins: &[[hex_media::waveform::Peak; 2]],
+        identical_channels: bool,
+    ) {
+        if member_index >= self.total
+            || total_bins == 0
+            || total_bins > MAX_LIVE_WAVEFORM_BINS
+            || total_frames == 0
+            || bins.is_empty()
+        {
+            return;
+        }
+        let len = bins.len().min(total_bins);
+        let preview = LoadingWaveformPreview {
+            member_index,
+            total_bins,
+            total_frames,
+            bins: Arc::from(&bins[..len]),
+            identical_channels,
+        };
+        if let Ok(mut slot) = self.live_waveform.lock() {
+            *slot = Some(preview);
+            drop(slot);
+            self.live_waveform_revision.fetch_add(1, Ordering::Release);
+        }
+    }
+
+    pub(crate) fn publish_live_waveform_summary(
+        &self,
+        member_index: usize,
+        waveform: &hex_media::waveform::Waveform,
+    ) {
+        let source_bins = waveform.bins();
+        let total_frames = waveform.source_frames() as u64;
+        if source_bins.is_empty() || total_frames == 0 {
+            return;
+        }
+        if source_bins.len() <= MAX_LIVE_WAVEFORM_BINS {
+            self.publish_live_waveform(
+                member_index,
+                source_bins.len(),
+                total_frames,
+                source_bins,
+                waveform.has_identical_channels(),
+            );
+            return;
+        }
+        let count = MAX_LIVE_WAVEFORM_BINS;
+        let mut reduced = Vec::with_capacity(count);
+        for bin in 0..count {
+            let start = bin * source_bins.len() / count;
+            let end = ((bin + 1) * source_bins.len() / count).max(start + 1);
+            let mut merged = source_bins[start];
+            for peak in &source_bins[start + 1..end.min(source_bins.len())] {
+                merged[0].min = merged[0].min.min(peak[0].min);
+                merged[0].max = merged[0].max.max(peak[0].max);
+                merged[1].min = merged[1].min.min(peak[1].min);
+                merged[1].max = merged[1].max.max(peak[1].max);
+            }
+            reduced.push(merged);
+        }
+        self.publish_live_waveform(
+            member_index,
+            count,
+            total_frames,
+            &reduced,
+            waveform.has_identical_channels(),
+        );
+    }
+
+    pub(crate) fn clear_live_waveform(&self) {
+        if let Ok(mut slot) = self.live_waveform.lock()
+            && slot.take().is_some()
+        {
+            drop(slot);
+            self.live_waveform_revision.fetch_add(1, Ordering::Release);
+        }
     }
 
     pub fn request_cancel(&self) -> AudioBatchCancel {
@@ -453,10 +573,17 @@ impl AudioBatchImport {
         match &result {
             Ok(_) => {
                 self.control.publish(0, self.paths.len(), self.paths.len());
+                self.control.clear_live_waveform();
                 self.control.state.store(COMPLETED, Ordering::Release);
             }
-            Err(AudioBatchError::Canceled) => self.control.state.store(CANCELED, Ordering::Release),
-            Err(_) => self.control.state.store(FAILED, Ordering::Release),
+            Err(AudioBatchError::Canceled) => {
+                self.control.clear_live_waveform();
+                self.control.state.store(CANCELED, Ordering::Release);
+            }
+            Err(_) => {
+                self.control.clear_live_waveform();
+                self.control.state.store(FAILED, Ordering::Release);
+            }
         }
         result
     }
@@ -621,6 +748,8 @@ impl AudioBatchImport {
             remaining = remaining
                 .checked_sub(member.retained_pcm_frames()?)
                 .ok_or(SessionError::Invalid("resident audio frame limit reached"))?;
+            self.control
+                .publish_live_waveform_summary(index, member.waveform());
             prepared.push(member);
             self.control.publish(3, index + 1, index + 1);
         }
@@ -651,7 +780,7 @@ impl AudioBatchImport {
             };
             self.control.publish(6, index + 1, index);
             let waveform = session.audio_mode() == crate::DocumentAudioMode::Resident;
-            let inspected = session.verify_with(
+            let inspected = session.verify_with_peaks(
                 path,
                 &sources,
                 None,
@@ -661,6 +790,15 @@ impl AudioBatchImport {
                     self.control
                         .report_work(phase, index, done, total, waveform)
                 },
+                |peaks| {
+                    self.control.publish_live_waveform(
+                        index,
+                        peaks.total_bins(),
+                        peaks.playback_frames() as u64,
+                        peaks.completed_bins(),
+                        peaks.is_identical_channels(),
+                    );
+                },
             );
             self.check(current)?;
             let source = inspected.map_err(|source| AudioBatchError::Member {
@@ -668,6 +806,12 @@ impl AudioBatchImport {
                 path: original.clone(),
                 source,
             })?;
+            if waveform
+                && source.was_analysis_restored()
+                && let Some(cached) = source.cached_waveform()
+            {
+                self.control.publish_live_waveform_summary(index, cached);
+            }
             sources.push(source);
             self.control.publish(3, index + 1, index + 1);
         }

@@ -9,6 +9,34 @@ use hex_media::{
 const MAX_BINS: usize = 1024;
 const WINDOW: usize = 4096;
 const MAX_SCRATCH: usize = 4096;
+/// Minimum newly completed peak bins between live display preview publications
+/// during background import reads (also publishes immediately upon completion).
+const LIVE_PEAK_BIN_STEP: usize = 8;
+
+pub(super) struct PeakPublishThrottle {
+    published_bins: usize,
+}
+
+impl PeakPublishThrottle {
+    pub(super) fn new() -> Self {
+        Self { published_bins: 0 }
+    }
+
+    pub(super) fn maybe_publish(
+        &mut self,
+        peaks: &PeakBuilder,
+        publish: &mut dyn FnMut(&PeakBuilder),
+    ) {
+        let completed = peaks.completed_bins().len();
+        if completed > self.published_bins
+            && (completed - self.published_bins >= LIVE_PEAK_BIN_STEP
+                || completed == peaks.total_bins())
+        {
+            self.published_bins = completed;
+            publish(peaks);
+        }
+    }
+}
 
 pub(super) struct SinglePassOutput {
     pub(super) waveform: Arc<Waveform>,
@@ -23,6 +51,7 @@ pub(super) struct SinglePassOutput {
 /// identity-rate WAV sources, eliminating the second full-file read.
 pub(super) struct SinglePassWaveform {
     peaks: PeakBuilder,
+    throttle: PeakPublishThrottle,
     cache: Option<(
         hex_media::SourceFileIdentity,
         hex_storage::playback_cache::PlaybackWriter,
@@ -54,10 +83,18 @@ impl SinglePassWaveform {
             };
             hex_storage::playback_cache::PlaybackWriter::new(key).map(|writer| (identity, writer))
         });
-        Ok(Some(Self { peaks, cache }))
+        Ok(Some(Self {
+            peaks,
+            throttle: PeakPublishThrottle::new(),
+            cache,
+        }))
     }
 
-    pub(super) fn observe(&mut self, frames: &[[f32; 2]]) -> Result<(), hex_media::ImportError> {
+    pub(super) fn observe(
+        &mut self,
+        frames: &[[f32; 2]],
+        on_peaks: &mut dyn FnMut(&PeakBuilder),
+    ) -> Result<(), hex_media::ImportError> {
         if let Some((_, writer)) = &mut self.cache
             && writer.append(frames).is_err()
         {
@@ -65,7 +102,9 @@ impl SinglePassWaveform {
         }
         self.peaks
             .observe(frames)
-            .map_err(hex_media::ImportError::Invalid)
+            .map_err(hex_media::ImportError::Invalid)?;
+        self.throttle.maybe_publish(&self.peaks, on_peaks);
+        Ok(())
     }
 
     pub(super) fn finish(
@@ -159,11 +198,22 @@ impl VerifiedAudioFile {
         self.prepare_waveform_with_progress(false, cancelled, |_, _| {})
     }
 
+    #[cfg(test)]
     pub(crate) fn prepare_waveform_with_progress(
+        &mut self,
+        dense: bool,
+        cancelled: impl FnMut() -> bool,
+        progress: impl FnMut(usize, usize),
+    ) -> Result<(), SessionError> {
+        self.prepare_waveform_with_progress_and_peaks(dense, cancelled, progress, |_| {})
+    }
+
+    pub(crate) fn prepare_waveform_with_progress_and_peaks(
         &mut self,
         dense: bool,
         mut cancelled: impl FnMut() -> bool,
         mut progress: impl FnMut(usize, usize),
+        mut on_peaks: impl FnMut(&PeakBuilder),
     ) -> Result<(), SessionError> {
         let needs_cache =
             dense || self.source_rate() != self.project_rate() || separate_volume(self.path());
@@ -211,6 +261,7 @@ impl VerifiedAudioFile {
             hex_storage::playback_cache::PlaybackWriter::new(key).map(|writer| (identity, writer))
         });
         let mut peaks = PeakBuilder::new(frames, frames, count)?;
+        let mut throttle = PeakPublishThrottle::new();
         // Decode contiguous bounded windows across peak-bin boundaries. Opening
         // a fresh verified read for each tiny bin repeatedly hashes the same raw
         // header/data pages; bin aggregation does not require that extra I/O.
@@ -250,6 +301,7 @@ impl VerifiedAudioFile {
             peaks
                 .observe(&output[..take])
                 .map_err(SessionError::Invalid)?;
+            throttle.maybe_publish(&peaks, &mut on_peaks);
             progress(peaks.processed(), frames);
         }
         if cancelled() {

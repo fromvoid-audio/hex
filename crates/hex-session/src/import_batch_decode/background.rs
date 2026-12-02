@@ -201,7 +201,16 @@ impl BackgroundAudioRead {
                     || self.shutdown.load(Ordering::Acquire) || job.control.check_cancel().is_err();
                 job.control.publish(6, index + 1, index);
                 let dense = self.existing_files.saturating_add(index) >= 48;
-                let mut source = VerifiedAudioFile::inspect_with_waveform_inner(
+                let mut publish_peaks = |peaks: &hex_media::waveform::PeakBuilder| {
+                    job.control.publish_live_waveform(
+                        index,
+                        peaks.total_bins(),
+                        peaks.playback_frames() as u64,
+                        peaks.completed_bins(),
+                        peaks.is_identical_channels(),
+                    );
+                };
+                let mut source = VerifiedAudioFile::inspect_with_waveform_and_peaks(
                     path,
                     job.project.sample_rate(),
                     None,
@@ -218,15 +227,37 @@ impl BackgroundAudioRead {
                             waveform,
                         )
                     },
+                    &mut publish_peaks,
                 )?;
+                let has_cached_waveform = source.cached_waveform().is_some();
                 if waveform
-                    && (source.cached_waveform().is_none()
+                    && source.was_analysis_restored()
+                    && let Some(cached) = source.cached_waveform()
+                {
+                    job.control.publish_live_waveform_summary(index, cached);
+                }
+                if waveform
+                    && (!has_cached_waveform
                         || (source.playback_cache().is_none() && source.was_analysis_restored()))
                 {
-                    source.prepare_waveform_with_progress(dense, cancel, |done, total| {
-                        job.control
-                            .report_work(AudioBatchPhase::Waveform, index, done, total, true)
-                    })?;
+                    source.prepare_waveform_with_progress_and_peaks(
+                        dense,
+                        cancel,
+                        |done, total| {
+                            job.control.report_work(
+                                AudioBatchPhase::Waveform,
+                                index,
+                                done,
+                                total,
+                                true,
+                            )
+                        },
+                        |peaks| {
+                            if !has_cached_waveform {
+                                publish_peaks(peaks);
+                            }
+                        },
+                    )?;
                 }
                 if let Some(dir) = hex_storage::wav_analysis::cache_directory() {
                     let _ = source.publish_analysis(&dir, cancel);
