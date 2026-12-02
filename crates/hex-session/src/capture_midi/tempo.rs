@@ -1,0 +1,161 @@
+//! Musical tempo estimation, bar length resolution, and beat conversion helpers.
+
+use hex_project::{BeatTime, Project};
+
+/// Chord onset clustering window for rhythmic tempo analysis (35 ms).
+const CHORD_CLUSTER_SEC: f64 = 0.035;
+
+/// Returns true when the project has no audio or MIDI clips on any track or session slot
+/// (the Ableton Live condition for Capture MIDI to automatically set project tempo & loop).
+pub fn project_is_empty(project: &Project) -> bool {
+    project
+        .tracks()
+        .iter()
+        .all(|t| t.clips().is_empty() && t.midi_clips().is_empty())
+        && project.session_cells().is_empty()
+}
+
+/// Estimate musical tempo in BPM (`60.0..=180.0`) from raw note onset timestamps in seconds.
+/// Clusters simultaneous chord notes (`<= 35 ms`), scores beat-grid alignment plus
+/// adjacent IOI periodicity, and breaks exact octave ties gently toward `85..=145 BPM`.
+pub fn estimate_tempo_bpm(onsets_sec: &[f64]) -> Option<f64> {
+    let mut sorted: Vec<f64> = onsets_sec
+        .iter()
+        .copied()
+        .filter(|t| t.is_finite())
+        .collect();
+    if sorted.len() < 2 {
+        return None;
+    }
+    sorted.sort_by(|a, b| a.total_cmp(b));
+
+    // Cluster simultaneous chord notes within 35 ms into weighted rhythmic onsets.
+    let mut clusters: Vec<(f64, f64)> = Vec::new();
+    let mut i = 0;
+    while i < sorted.len() {
+        let anchor = sorted[i];
+        let mut sum = anchor;
+        let mut count = 1_usize;
+        let mut j = i + 1;
+        while j < sorted.len() && sorted[j] - anchor <= CHORD_CLUSTER_SEC {
+            sum += sorted[j];
+            count += 1;
+            j += 1;
+        }
+        let mean_t = sum / count as f64;
+        let weight = 1.0 + 0.25 * (count.saturating_sub(1).min(4) as f64);
+        clusters.push((mean_t, weight));
+        i = j;
+    }
+    if clusters.len() < 2 {
+        return None;
+    }
+    let span = clusters.last()?.0 - clusters.first()?.0;
+    if span < 0.25 {
+        return None;
+    }
+
+    let t0 = clusters[0].0;
+    let total_weight: f64 = clusters.iter().map(|&(_, w)| w).sum();
+    let mut best_bpm = 120.0_f64;
+    let mut best_score = f64::NEG_INFINITY;
+
+    // Evaluate 60.0..=180.0 BPM in 0.5 BPM increments (241 candidates).
+    for step in 0..=240 {
+        let bpm = 60.0 + 0.5 * f64::from(step);
+        let beat_sec = 60.0 / bpm;
+
+        // 1. Beat-grid alignment anchored at the phrase's first clustered onset.
+        let mut grid_score = 0.0_f64;
+        for &(t, w) in &clusters {
+            let rel = (t - t0) / beat_sec;
+            let d_whole = (rel - rel.round()).abs();
+            let d_eighth = (rel * 2.0 - (rel * 2.0).round()).abs() * 0.5;
+            let d_sixteenth = (rel * 4.0 - (rel * 4.0).round()).abs() * 0.25;
+            let s_whole = (-(d_whole / 0.085).powi(2)).exp();
+            let s_eighth = 0.62 * (-(d_eighth / 0.060).powi(2)).exp();
+            let s_sixteenth = 0.30 * (-(d_sixteenth / 0.045).powi(2)).exp();
+            grid_score += w * s_whole.max(s_eighth).max(s_sixteenth);
+        }
+        let norm_grid = grid_score / total_weight;
+
+        // 2. Adjacent inter-onset interval periodicity score.
+        let mut ioi_score = 0.0_f64;
+        let mut ioi_count = 0.0_f64;
+        for pair in clusters.windows(2) {
+            let dt = pair[1].0 - pair[0].0;
+            if !(0.12..=2.5).contains(&dt) {
+                continue;
+            }
+            let ratio = dt / beat_sec;
+            let mut best_mult = 0.0_f64;
+            for &(target, mult_w) in &[
+                (1.0_f64, 1.0_f64),
+                (0.5, 0.72),
+                (2.0, 0.85),
+                (0.25, 0.35),
+                (4.0, 0.50),
+                (1.5, 0.40),
+            ] {
+                let err = (ratio - target).abs() / target.max(0.5);
+                let s = mult_w * (-(err / 0.10).powi(2)).exp();
+                best_mult = best_mult.max(s);
+            }
+            ioi_score += best_mult;
+            ioi_count += 1.0;
+        }
+        let norm_ioi = if ioi_count > 0.0 {
+            ioi_score / ioi_count
+        } else {
+            0.0
+        };
+
+        // 3. Gentle musical octave-preference prior centered at 115 BPM.
+        let prior = 0.07 * (-((bpm - 115.0) / 42.0).powi(2)).exp();
+
+        let score = 0.60 * norm_grid + 0.40 * norm_ioi + prior;
+        if score > best_score {
+            best_score = score;
+            best_bpm = bpm;
+        }
+    }
+
+    // Snap to integer BPM if within 0.5 BPM of a clean whole BPM and score is tied.
+    Some(best_bpm)
+}
+
+pub(super) fn bar_length_beats(project: &Project, beat: BeatTime) -> BeatTime {
+    let meter = project.meter_map().meter_at(beat);
+    let num = u64::from(meter.numerator());
+    let den = u64::from(meter.denominator());
+    // Quarter-note beats per bar = num * (4 / den) = (num * 4) / den.
+    BeatTime::from_ratio(num.saturating_mul(4), den.max(1))
+        .unwrap_or_else(|_| BeatTime::from_quarters(4).unwrap_or(BeatTime::ONE))
+}
+
+pub(super) fn musical_bar_count(phrase_beats: f64, bar_beats: f64) -> u64 {
+    if !phrase_beats.is_finite() || !bar_beats.is_finite() || bar_beats <= 0.0 {
+        return 1;
+    }
+    let raw_bars = phrase_beats / bar_beats;
+    if raw_bars <= 0.15 {
+        return 1;
+    }
+    let floored = raw_bars.floor();
+    let bars = if floored >= 1.0 && raw_bars - floored <= 0.18 {
+        floored as u64
+    } else {
+        raw_bars.ceil() as u64
+    };
+    bars.clamp(1, 64)
+}
+
+pub(super) fn seconds_to_beat_raw(seconds: f64, bpm: f64) -> u64 {
+    let beats = (seconds.max(0.0) * bpm / 60.0).max(0.0);
+    let raw = (beats * (BeatTime::ONE.raw() as f64)).round();
+    if !raw.is_finite() || raw <= 0.0 {
+        0
+    } else {
+        raw.min(u64::MAX as f64) as u64
+    }
+}

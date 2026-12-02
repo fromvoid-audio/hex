@@ -1,0 +1,221 @@
+//! Note pairing, sustain pedal (CC 64) resolution, and per-note expression tracking.
+
+use super::{
+    CaptureMidiEvent, CaptureMidiEventKind, CaptureTransportClock, CapturedPhraseNote,
+    MIN_NOTE_DURATION_SEC,
+};
+use hex_project::{MAX_NOTE_EXPRESSION_POINTS, MAX_NOTES, NoteExpression};
+
+struct PendingCaptureNote {
+    start_ns: u64,
+    start_frame: u64,
+    pitch: u8,
+    channel: u8,
+    velocity: u8,
+    key_released: bool,
+    expression: NoteExpression,
+    expression_samples: Vec<(u64, NoteExpression)>,
+}
+
+pub(super) fn pair_phrase_notes(
+    events: &[CaptureMidiEvent],
+    mut sustain_down: [bool; 16],
+    was_playing: bool,
+    close_ns: u64,
+    now_transport: CaptureTransportClock,
+    sample_rate: u32,
+) -> Vec<CapturedPhraseNote> {
+    let min_dur_ns = (MIN_NOTE_DURATION_SEC * 1_000_000_000.0) as u64;
+    let min_dur_frames = ((MIN_NOTE_DURATION_SEC * f64::from(sample_rate)).round() as u64).max(1);
+    let mut active: Vec<PendingCaptureNote> = Vec::new();
+    let mut completed: Vec<CapturedPhraseNote> = Vec::new();
+
+    let finalize_note = |pending: PendingCaptureNote,
+                         end_ns: u64,
+                         end_frame: u64,
+                         out: &mut Vec<CapturedPhraseNote>| {
+        if out.len() >= MAX_NOTES {
+            return;
+        }
+        let end_ns = end_ns.max(pending.start_ns.saturating_add(min_dur_ns));
+        let end_frame = if was_playing {
+            let inferred = if end_frame > pending.start_frame {
+                end_frame
+            } else {
+                let dt_sec = end_ns.saturating_sub(pending.start_ns) as f64 / 1_000_000_000.0;
+                pending
+                    .start_frame
+                    .saturating_add((dt_sec * f64::from(sample_rate)).round() as u64)
+            };
+            inferred.max(pending.start_frame.saturating_add(min_dur_frames))
+        } else {
+            pending.start_frame.saturating_add(min_dur_frames)
+        };
+        out.push(CapturedPhraseNote {
+            start_ns: pending.start_ns,
+            end_ns,
+            start_frame: pending.start_frame,
+            end_frame,
+            pitch: pending.pitch,
+            channel: pending.channel,
+            velocity: pending.velocity,
+            expression: pending.expression,
+            expression_samples: pending.expression_samples,
+        });
+    };
+
+    for &ev in events {
+        match ev.kind {
+            CaptureMidiEventKind::NoteOff { channel, pitch }
+            | CaptureMidiEventKind::NoteOn {
+                channel,
+                pitch,
+                velocity: 0,
+            } => {
+                if let Some(pos) = active
+                    .iter()
+                    .position(|n| n.channel == channel && n.pitch == pitch && !n.key_released)
+                {
+                    if sustain_down[usize::from(channel)] {
+                        active[pos].key_released = true;
+                    } else {
+                        let done = active.swap_remove(pos);
+                        finalize_note(
+                            done,
+                            ev.timestamp_ns,
+                            ev.transport.arrangement_frame,
+                            &mut completed,
+                        );
+                    }
+                }
+            }
+            CaptureMidiEventKind::NoteOn {
+                channel,
+                pitch,
+                velocity,
+            } => {
+                // Close any previous still-active note on the same channel+pitch.
+                if let Some(pos) = active
+                    .iter()
+                    .position(|n| n.channel == channel && n.pitch == pitch)
+                {
+                    let old = active.swap_remove(pos);
+                    finalize_note(
+                        old,
+                        ev.timestamp_ns,
+                        ev.transport.arrangement_frame,
+                        &mut completed,
+                    );
+                }
+                if active.len() < 320 {
+                    active.push(PendingCaptureNote {
+                        start_ns: ev.timestamp_ns,
+                        start_frame: ev.transport.arrangement_frame,
+                        pitch,
+                        channel,
+                        velocity,
+                        key_released: false,
+                        expression: NoteExpression::default(),
+                        expression_samples: Vec::new(),
+                    });
+                }
+            }
+            CaptureMidiEventKind::Sustain { channel, down } => {
+                sustain_down[usize::from(channel)] = down;
+                if !down {
+                    let mut i = 0;
+                    while i < active.len() {
+                        if active[i].channel == channel && active[i].key_released {
+                            let done = active.swap_remove(i);
+                            finalize_note(
+                                done,
+                                ev.timestamp_ns,
+                                ev.transport.arrangement_frame,
+                                &mut completed,
+                            );
+                        } else {
+                            i += 1;
+                        }
+                    }
+                }
+            }
+            CaptureMidiEventKind::PolyPressure {
+                channel,
+                pitch,
+                value,
+            } => {
+                if let Some(note) = active
+                    .iter_mut()
+                    .find(|n| n.channel == channel && n.pitch == pitch)
+                {
+                    note.expression.pressure = value;
+                    push_expr_sample(note, ev.timestamp_ns);
+                }
+            }
+            CaptureMidiEventKind::NotePitchBend {
+                channel,
+                pitch,
+                cents,
+            } => {
+                if let Some(note) = active
+                    .iter_mut()
+                    .find(|n| n.channel == channel && n.pitch == pitch)
+                {
+                    note.expression.pitch_offset_cents = cents;
+                    push_expr_sample(note, ev.timestamp_ns);
+                }
+            }
+            CaptureMidiEventKind::NoteTimbre {
+                channel,
+                pitch,
+                value,
+            } => {
+                if let Some(note) = active
+                    .iter_mut()
+                    .find(|n| n.channel == channel && n.pitch == pitch)
+                {
+                    note.expression.timbre = value;
+                    push_expr_sample(note, ev.timestamp_ns);
+                }
+            }
+            CaptureMidiEventKind::AllNotesOff => {
+                for pending in active.drain(..) {
+                    finalize_note(
+                        pending,
+                        ev.timestamp_ns,
+                        ev.transport.arrangement_frame,
+                        &mut completed,
+                    );
+                }
+            }
+        }
+    }
+
+    // Close any notes still held down when Capture MIDI was pressed.
+    let close_frame = if now_transport.playing {
+        now_transport.arrangement_frame
+    } else {
+        events.last().map_or(now_transport.arrangement_frame, |e| {
+            e.transport.arrangement_frame
+        })
+    };
+    for pending in active.drain(..) {
+        finalize_note(pending, close_ns, close_frame, &mut completed);
+    }
+
+    completed.sort_by_key(|n| (n.start_ns, n.pitch, n.channel));
+    completed
+}
+
+fn push_expr_sample(note: &mut PendingCaptureNote, timestamp_ns: u64) {
+    if let Some(last) = note.expression_samples.last_mut()
+        && timestamp_ns <= last.0
+    {
+        last.1 = note.expression;
+        return;
+    }
+    if note.expression_samples.len() < MAX_NOTE_EXPRESSION_POINTS {
+        note.expression_samples
+            .push((timestamp_ns, note.expression));
+    }
+}
