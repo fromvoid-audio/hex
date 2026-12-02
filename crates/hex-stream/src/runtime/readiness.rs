@@ -598,7 +598,14 @@ impl ProtectedStreamPages<'_> {
     }
 }
 
-/// Leave two pages per source for current and boundary demand. Even when
+/// On release the consumed page becomes MRU. Reserve room for both the
+/// upcoming pages and the equally recent consumed pages, plus the live
+/// page. Otherwise distant lookahead can evict its own nearest successor.
+fn lookahead_depth(capacity: usize, sources: usize) -> usize {
+    (capacity / sources.max(1)).saturating_sub(1) / 2
+}
+
+/// Even when
 /// many pages are available, never speculate more than six pages out, and
 /// never queue a farther page before the nearer ones have arrived.
 fn next_missing(
@@ -665,7 +672,7 @@ impl MediaPages for ProtectedStreamPages<'_> {
         // pins, never satisfies or changes readiness, and the page it may
         // load stays evictable, so readiness keeps sole custody of demand.
         let count = self.extents.len();
-        let depth = (self.pages.endpoint.cache_capacity() / count.max(1)).saturating_sub(2);
+        let depth = lookahead_depth(self.pages.endpoint.cache_capacity(), count);
         let source = StreamResourceKey::Audio(key);
         if count >= 16 && depth >= 2 && index > 0 && self.contains(source, index - 1) {
             let Ok(row) = self
@@ -1222,6 +1229,10 @@ mod lookahead_tests {
     use super::next_missing;
     #[test]
     fn dense_lookahead_only_advances_over_present_pages_and_never_past_eof() {
+        for n in [47, 100, 200] {
+            let depth = super::lookahead_depth(1023, n);
+            assert!(depth >= 2 && (2 * depth + 1) * n <= 1023);
+        }
         assert_eq!(next_missing(8, 30, 3, |i| i == 8), Some(9));
         assert_eq!(next_missing(8, 30, 3, |i| i != 8), Some(8));
         assert_eq!(next_missing(8, 10, 3, |i| i < 10), None);
