@@ -352,7 +352,10 @@ pub fn summarize_preview(
         bins.push(peaks.expect("each preview bin covers at least one frame"));
         start = end;
     }
-    let mut summary = Waveform::from_peaks(playback_frames, bins)?;
+    // Keep source bin geometry. Redistributing the longer bins over the
+    // playback extent would shift transients when the rates differ.
+    let mut summary = Waveform::from_peaks(frames.len(), bins)?;
+    summary.source_frames = playback_frames;
     summary.identical_channels = identical;
     crate::cancelled(cancel)?;
     Ok(summary)
