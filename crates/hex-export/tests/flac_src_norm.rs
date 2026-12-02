@@ -383,3 +383,40 @@ fn flac_stem_batch_writes_dot_flac_files() {
     assert_eq!(decoded.frames(), 256);
     assert!((decoded.audio().frames()[0][0] - 0.25).abs() < 1e-5);
 }
+
+#[test]
+fn converted_unity_gain_progress_includes_wave_and_flac_encoding() {
+    let dir = TempDir::new();
+    let revision = sine_revision(48_000, 5000, 440.0, 0.25);
+    for (name, format) in [
+        ("mix.wav", ExportFormat::Pcm16),
+        ("mix.flac", ExportFormat::Flac24),
+    ] {
+        let control = ExportControl::default();
+        let dest = dir.path().join(name);
+        let report = render_prepared_with_options(
+            ExportJobSpec {
+                path: &dest,
+                revision: Arc::clone(&revision),
+                resources: None,
+                start: 0,
+                frames: 5000,
+                signal: ExportSignal::Main,
+                format,
+                control: &control,
+                publication: &Publication::CreateNew,
+            },
+            ExportOptions {
+                target_sample_rate: Some(96_000),
+                ..Default::default()
+            },
+            None,
+        )
+        .unwrap();
+        assert_eq!(report.applied_gain_linear, 1.0);
+        assert_eq!(report.frames, 10_000);
+        let progress = control.progress();
+        assert_eq!(progress.total_frames, 5000 + report.frames * 2);
+        assert_eq!(progress.processed_frames, progress.total_frames);
+    }
+}

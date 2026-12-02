@@ -185,7 +185,7 @@ fn resample_export_frames_with_hook(
     }
     let output_capacity = usize::try_from(plan.output_frames())
         .map_err(|_| ExportError::Invalid("resampled export frame count exceeds range"))?;
-    control.add_total(output_capacity as u64);
+    // Conversion work was included in the job total at preflight.
     fill_pcm(output_capacity, control, |start, window| {
         plan.render_window(0, &frames, start as u64, window)
             .map_err(map_conversion_error)?;
