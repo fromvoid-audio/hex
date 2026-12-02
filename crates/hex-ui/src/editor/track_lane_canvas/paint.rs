@@ -538,7 +538,15 @@ impl TrackLaneCanvas {
         }
 
         // PASS 3: Audio waveforms, MIDI notes/tiles, and non-raised fade overlays.
-        let waveform_grid = view.waveform_grid_for(self.track_id, self.viewport, scale);
+        // Build the waveform sampling grid directly from live lane bounds so it
+        // shares the exact coordinate origin and width as PASS 2 musical grid lines.
+        let waveform_grid = waveform::WaveformGrid::arrangement(
+            self.viewport,
+            f32::from(bounds.left()),
+            lane_width,
+            scale,
+            self.snapshot.project.sample_rate(),
+        );
         for clip in &wide_clips {
             if !clip.is_midi {
                 let Some(audio_clip) = track.clips().get(clip.index) else {

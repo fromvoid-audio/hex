@@ -1138,9 +1138,14 @@ fn coarse_arranger_bins_keep_narrow_stereo_peaks_silence_and_dc() {
             Some(grid),
         )
         .unwrap();
+        assert!(step.is_power_of_two(), "overview step must be power of two");
         assert!(
-            geometry.columns < 200,
-            "overview still builds pixel-dense geometry"
+            grid.columns < waveform_column_count(200.0, 2.0),
+            "overview should bin below full physical pixel density"
+        );
+        assert!(
+            geometry.columns <= MAX_WAVEFORM_ENVELOPE_POINTS,
+            "overview exceeded shared waveform point budget"
         );
         for column in 0..geometry.columns / 2 {
             let start = grid.start + column as u64 * step;
@@ -1241,6 +1246,101 @@ fn coarse_peak_remains_visible_inside_a_clip_narrower_than_a_bin() {
         visible_peak,
         "clip masking hid a narrow transient between bin centers"
     );
+}
+
+#[cfg(all(test, not(feature = "ui-test-support")))]
+#[test]
+fn transient_stays_locked_to_musical_grid_line_across_continuous_zoom() {
+    use crate::editor::viewport::Viewport;
+    let sample_rate = 48_000_u32;
+    let total_frames = u64::from(sample_rate) * 300; // 5-minute stem
+    let transient_frame = u64::from(sample_rate) * 2; // exact beat at 2.0 s
+    let bins = hex_media::waveform::MAX_BINS;
+    let mut peaks = vec![[CachedPeak { min: 0.0, max: 0.0 }; 2]; bins];
+    let spike_bin =
+        ((u128::from(transient_frame) * bins as u128) / u128::from(total_frames)) as usize;
+    peaks[spike_bin] = [CachedPeak {
+        min: -1.0,
+        max: 1.0,
+    }; 2];
+    let source = CachedWaveform::from_peaks(total_frames as usize, peaks).unwrap();
+
+    let lane_left = 12.0_f32;
+    let lane_width = 1000.0_f32;
+    let scale = 2.0_f32;
+    let extent = Bounds::new(
+        point(px(lane_left), px(34.0)),
+        size(px(lane_width), px(80.0)),
+    );
+
+    let mut length = total_frames;
+    for step_idx in 0..24 {
+        // Keep the transient near ~37% across the viewport at every zoom level.
+        let start = transient_frame.saturating_sub((length as f64 * 0.37) as u64);
+        let view = Viewport { start, length };
+        let grid = WaveformGrid::arrangement(view, lane_left, lane_width, scale, sample_rate)
+            .expect("valid arrangement grid");
+        let clip_visible_start = view.start;
+        let clip_visible_end = view.end().unwrap().min(total_frames);
+        let geometry = prepare_waveform_geometry(
+            &source,
+            &WaveformMapping::Source { timeline_origin: 0 },
+            clip_visible_start,
+            clip_visible_end,
+            extent,
+            waveform_column_count(lane_width, scale),
+            Some(grid),
+        )
+        .expect("waveform geometry");
+
+        let x_grid = lane_left
+            + ((transient_frame - view.start) as f64 / view.length as f64) as f32 * lane_width;
+        let outline = &geometry.channels[0].outline;
+        // Identify the rendered peak relative to the channel's baseline y (works
+        // for both single-lane mono and dual-lane stereo layouts).
+        let upper = &outline[..geometry.columns];
+        let baseline_y = upper
+            .iter()
+            .map(|pt| f32::from(pt.y))
+            .fold(f32::NEG_INFINITY, f32::max);
+        let peak_y = upper
+            .iter()
+            .map(|pt| f32::from(pt.y))
+            .fold(f32::INFINITY, f32::min);
+        assert!(
+            baseline_y - peak_y > 10.0,
+            "zoom step {step_idx} (length={length}) lost the transient peak (baseline={baseline_y:.2}, peak={peak_y:.2})"
+        );
+        let mut min_peak_x = f32::INFINITY;
+        let mut max_peak_x = f32::NEG_INFINITY;
+        for pt in upper {
+            if f32::from(pt.y) < baseline_y - 5.0 {
+                let x = f32::from(pt.x);
+                min_peak_x = min_peak_x.min(x);
+                max_peak_x = max_peak_x.max(x);
+            }
+        }
+        assert!(
+            min_peak_x.is_finite() && max_peak_x.is_finite(),
+            "zoom step {step_idx} (length={length}) lost the transient peak"
+        );
+        // The rendered peak must straddle or sit within <= 1.5 logical px of the
+        // exact musical grid line at every zoom level (bin + 65k summary width).
+        let center_error = ((min_peak_x + max_peak_x) * 0.5 - x_grid).abs();
+        let summary_bin_px =
+            (total_frames as f64 / bins as f64 / view.length as f64) as f32 * lane_width;
+        let tolerance = 1.4_f32 + summary_bin_px;
+        assert!(
+            center_error <= tolerance,
+            "zoom step {step_idx} (length={length}): transient center drifted {center_error:.2} px from grid line {x_grid:.2} (peak [{min_peak_x:.2}, {max_peak_x:.2}], tol={tolerance:.2})"
+        );
+        assert!(
+            min_peak_x <= x_grid + tolerance && max_peak_x >= x_grid - tolerance,
+            "zoom step {step_idx} (length={length}): transient [{min_peak_x:.2}, {max_peak_x:.2}] missed grid line {x_grid:.2}"
+        );
+
+        length = ((length as f64) * 0.68).round().max(2400.0) as u64;
+    }
 }
 
 #[cfg(all(test, not(feature = "ui-test-support")))]

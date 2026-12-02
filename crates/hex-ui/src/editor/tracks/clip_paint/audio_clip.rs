@@ -236,15 +236,6 @@ impl EditorView {
         }
     }
 
-    pub(in crate::editor) fn waveform_grid_for(
-        &self,
-        track: hex_project::TrackId,
-        viewport: Viewport,
-        scale: f32,
-    ) -> Option<crate::editor::waveform::WaveformGrid> {
-        self.waveform_grid(track, viewport, scale)
-    }
-
     pub(in crate::editor::tracks) fn audio_clip_body(
         &self,
         state: &ViewState,
