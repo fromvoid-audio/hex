@@ -10,7 +10,6 @@ use hex_audio::prepared::SessionRouteOwner;
 use hex_project::{AssetId, ClipId, Command, SessionAudioClip, SessionCellContent, TrackId};
 use hex_session::CachedWaveform;
 use playhead::playhead_fraction;
-use std::ops::Range;
 
 const WAVEFORM_COLUMNS: usize = 48;
 pub(super) const DETAIL_HEIGHT: f32 = 38.0;
@@ -641,13 +640,10 @@ fn waveform_bars(waveform: &CachedWaveform, start: u64, end: u64) -> Vec<f32> {
             let right = (start + fraction(end - start, column + 1, WAVEFORM_COLUMNS))
                 .max(left + 1)
                 .min(end);
-            let bins = bin_range(waveform, left, right);
             waveform
-                .bins()
-                .get(bins)
-                .unwrap_or(&[])
-                .iter()
-                .flat_map(|stereo| stereo.iter())
+                .peaks_for_frames(left, right)
+                .into_iter()
+                .flatten()
                 .map(|peak| peak.min.abs().max(peak.max.abs()))
                 .fold(0.0_f32, f32::max)
                 .clamp(0.0, 1.0)
@@ -657,26 +653,6 @@ fn waveform_bars(waveform: &CachedWaveform, start: u64, end: u64) -> Vec<f32> {
 
 fn fraction(length: usize, numerator: usize, denominator: usize) -> usize {
     usize::try_from((length as u128 * numerator as u128) / denominator as u128).unwrap_or(length)
-}
-
-fn bin_range(waveform: &CachedWaveform, start: usize, end: usize) -> Range<usize> {
-    let start = start.min(waveform.source_frames());
-    let end = end.min(waveform.source_frames()).max(start);
-    let count = waveform.bins().len();
-    if start == end || count == 0 || waveform.source_frames() == 0 {
-        return 0..0;
-    }
-    let width = waveform.source_frames() / count;
-    let extra = waveform.source_frames() % count;
-    let wide_frames = (width + 1).saturating_mul(extra);
-    let at = |frame: usize| {
-        if frame < wide_frames {
-            frame / (width + 1)
-        } else {
-            extra + (frame - wide_frames) / width
-        }
-    };
-    at(start).min(count)..(at(end - 1) + 1).min(count)
 }
 
 #[cfg(all(test, feature = "ui-test-support"))]

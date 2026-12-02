@@ -1,5 +1,5 @@
 use super::{
-    SourceEdge, SourceWindow, WAVEFORM_COLUMNS, adjusted_source_range, bin_range, source_step,
+    SourceEdge, SourceWindow, WAVEFORM_COLUMNS, adjusted_source_range, source_step,
     source_window_is_current, waveform_bars,
 };
 use hex_project::{Command, Created, Editor, Project, SessionCellContent};
@@ -26,7 +26,8 @@ fn source_waveform_is_cropped_to_the_half_open_one_shot_window() {
     let bars = waveform_bars(&waveform, 3, 7);
     assert_eq!(bars.len(), WAVEFORM_COLUMNS);
     assert!(bars.iter().all(|value| *value == 0.75));
-    assert_eq!(bin_range(&waveform, 3, 7), 3..7);
+    assert!(waveform_bars(&waveform, 0, 3).iter().all(|v| *v == 0.0));
+    assert!(waveform_bars(&waveform, 7, 9).iter().all(|v| *v == 0.0));
     assert!(
         waveform_bars(&waveform, 7, 7)
             .iter()
@@ -154,4 +155,14 @@ fn source_controls_reject_stale_generation_revision_or_selection() {
         project.session_cell(track, scene),
         Some(SessionCellContent::Audio(item)) if item.id() == clip
     ));
+}
+
+#[test]
+fn trimmed_panel_does_not_display_a_transient_outside_the_window() {
+    let mut samples = vec![[0.0; 2]; 96];
+    samples[7] = [1.0; 2];
+    let audio = hex_engine::Audio::new(48_000, samples).unwrap();
+    let waveform = hex_media::waveform::summarize(&audio, 1).unwrap();
+    assert!(waveform_bars(&waveform, 8, 96).iter().all(|v| *v == 0.0));
+    assert!(waveform_bars(&waveform, 0, 96).contains(&1.0));
 }
