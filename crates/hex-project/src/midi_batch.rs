@@ -75,6 +75,22 @@ fn edit_bounded(
     insert: Vec<MidiNoteInsert>,
     source_length: Option<BeatTime>,
 ) -> Result<Created, Invalid> {
+    apply_notes(project, clip_id, remove, insert, source_length, |_, _| {
+        Default::default()
+    })
+}
+
+fn apply_notes(
+    project: &mut Project,
+    clip_id: ClipId,
+    remove: Vec<NoteId>,
+    insert: Vec<MidiNoteInsert>,
+    source_length: Option<BeatTime>,
+    mut expression: impl FnMut(
+        usize,
+        BeatTime,
+    ) -> (crate::NoteExpression, Vec<crate::NoteExpressionPoint>),
+) -> Result<Created, Invalid> {
     if remove.is_empty() && insert.is_empty() {
         return Err(Invalid("midi note edit batch must not be empty"));
     }
@@ -136,8 +152,12 @@ fn edit_bounded(
         let surviving = insert
             .into_iter()
             .zip(plan.authored)
-            .filter_map(|(note, gate)| gate.map(|duration| MidiNoteInsert { duration, ..note }));
-        for (id, note) in (first..=last).zip(surviving) {
+            .enumerate()
+            .filter_map(|(i, (note, gate))| {
+                gate.map(|duration| (i, MidiNoteInsert { duration, ..note }))
+            });
+        for (id, (i, note)) in (first..=last).zip(surviving) {
+            let (expression, expression_points) = expression(i, note.duration);
             target.notes.push(MidiNote {
                 id: NoteId(id),
                 active: note.active,
@@ -146,8 +166,8 @@ fn edit_bounded(
                 pitch: note.pitch,
                 channel: note.channel,
                 velocity: note.velocity,
-                expression: crate::NoteExpression::default(),
-                expression_points: Vec::new(),
+                expression,
+                expression_points,
             });
         }
         Ok(Created::Notes {
@@ -164,16 +184,15 @@ pub(crate) fn edit_expressive(
     project: &mut Project,
     clip_id: ClipId,
     remove: Vec<NoteId>,
-    insert: Vec<crate::MidiExpressiveNoteInsert>,
+    mut insert: Vec<crate::MidiExpressiveNoteInsert>,
 ) -> Result<Created, Invalid> {
-    if remove.is_empty() && insert.is_empty() {
-        return Err(Invalid("midi note edit batch must not be empty"));
+    if insert.len() > MAX_NOTES || remove.len() > MAX_NOTES {
+        return Err(Invalid("midi note batch exceeds note limit"));
     }
-    let length = project
-        .midi_source(clip_id)
-        .ok_or(Invalid("midi clip no longer exists"))?
-        .source_length();
-    let mut plain = Vec::with_capacity(insert.len());
+    let mut plain = Vec::new();
+    plain
+        .try_reserve_exact(insert.len())
+        .map_err(|_| Invalid("could not reserve midi note geometry"))?;
     for note in &insert {
         note.expression.validate()?;
         crate::midi::validate_note_expression_points(&note.expression_points, note.duration)?;
@@ -186,76 +205,14 @@ pub(crate) fn edit_expressive(
             velocity: note.velocity,
         });
     }
-    let target = project
-        .midi_source(clip_id)
-        .ok_or(Invalid("midi clip no longer exists"))?;
-    let plan = target.preview_note_overwrite(&remove, &plain)?;
-    let authored_count = plan.authored.iter().filter(|gate| gate.is_some()).count();
-    let final_clip_len = plan
-        .retained
-        .iter()
-        .filter(|gate| gate.is_some())
-        .count()
-        .checked_add(authored_count)
-        .ok_or(Invalid("midi clip note count overflow"))?;
-    let final_count = note_count(project)
-        .checked_sub(target.notes().len())
-        .ok_or(Invalid("note count underflow"))?
-        .checked_add(final_clip_len)
-        .ok_or(Invalid("note count overflow"))?;
-    if final_count > MAX_NOTES {
-        return Err(Invalid("note limit reached"));
-    }
-
-    let additional_capacity = final_clip_len.saturating_sub(target.notes().len());
-    let target = project.midi_source_mut(clip_id)?;
-    target
-        .notes
-        .try_reserve(additional_capacity)
-        .map_err(|_| Invalid("could not reserve midi note storage"))?;
-
-    let id_range = if authored_count == 0 {
-        None
-    } else {
-        Some(project.allocate_id_range(authored_count)?)
-    };
-
-    let target = project.midi_source_mut(clip_id)?;
-    target.source_length = length;
-    crate::midi_note_overwrite::retain_gates(target, &plan.retained)?;
-
-    if let Some((first, last)) = id_range {
-        let surviving = insert
-            .into_iter()
-            .zip(plan.authored)
-            .filter_map(|(mut note, gate)| {
-                gate.map(|duration| {
-                    note.duration = duration;
-                    note.expression_points.retain(|p| p.offset <= duration);
-                    note
-                })
-            });
-        for (id, note) in (first..=last).zip(surviving) {
-            target.notes.push(MidiNote {
-                id: NoteId(id),
-                active: note.active,
-                start: note.start,
-                duration: note.duration,
-                pitch: note.pitch,
-                channel: note.channel,
-                velocity: note.velocity,
-                expression: note.expression,
-                expression_points: note.expression_points,
-            });
+    apply_notes(project, clip_id, remove, plain, None, |i, duration| {
+        let note = &mut insert[i];
+        let mut points = std::mem::take(&mut note.expression_points);
+        if duration < note.duration {
+            points.truncate(points.partition_point(|p| p.offset <= duration));
         }
-        Ok(Created::Notes {
-            clip: clip_id,
-            first: NoteId(first),
-            last: NoteId(last),
-        })
-    } else {
-        Ok(Created::None)
-    }
+        (note.expression, points)
+    })
 }
 
 #[cfg(test)]
@@ -309,6 +266,31 @@ mod tests {
             panic!("clip")
         };
         let before = editor.project().snapshot();
+        // A later same-pitch overwrite cannot legitimize an invalid input.
+        let invalid = crate::MidiExpressiveNoteInsert {
+            active: true,
+            start: BeatTime::ZERO,
+            duration: BeatTime::from_quarters(5).unwrap(),
+            pitch: 60,
+            channel: 1,
+            velocity: 100,
+            expression: Default::default(),
+            expression_points: vec![],
+        };
+        let valid = crate::MidiExpressiveNoteInsert {
+            duration: BeatTime::ONE,
+            ..invalid.clone()
+        };
+        assert!(
+            editor
+                .execute(crate::Command::AddMidiNotesWithExpression {
+                    clip,
+                    notes: vec![invalid, valid]
+                })
+                .is_err()
+        );
+        assert_eq!(editor.project().snapshot(), before);
+
         // Invalid pitch bend (> 4800) must refuse without mutating.
         assert!(
             editor
