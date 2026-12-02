@@ -272,8 +272,8 @@ fn encode_pcm24_in_range(frames: &[Frame], out: &mut [u8]) {
     for (fc, oc) in f_chunks.iter().zip(o_chunks) {
         let mut q = [0_i32; 8];
         for i in 0..4 {
-            q[i * 2] = (f64::from(fc[i][0]) * PCM24_FULL_SCALE).round() as i32;
-            q[i * 2 + 1] = (f64::from(fc[i][1]) * PCM24_FULL_SCALE).round() as i32;
+            q[i * 2] = round_pcm24(fc[i][0]);
+            q[i * 2 + 1] = round_pcm24(fc[i][1]);
         }
         let (o6, _) = oc.as_chunks_mut::<6>();
         for i in 0..4 {
@@ -284,8 +284,8 @@ fn encode_pcm24_in_range(frames: &[Frame], out: &mut [u8]) {
     }
     let (o_rem_chunks, _) = o_rem.as_chunks_mut::<6>();
     for (&[left, right], dst) in f_rem.iter().zip(o_rem_chunks) {
-        let ql = (f64::from(left) * PCM24_FULL_SCALE).round() as i32;
-        let qr = (f64::from(right) * PCM24_FULL_SCALE).round() as i32;
+        let ql = round_pcm24(left);
+        let qr = round_pcm24(right);
         let l = ql.to_le_bytes();
         let r = qr.to_le_bytes();
         *dst = [l[0], l[1], l[2], r[0], r[1], r[2]];
@@ -300,8 +300,8 @@ fn encode_pcm24_clamped(frames: &[Frame], out: &mut [u8]) -> u64 {
     for (&[left, right], dst) in frames.iter().zip(chunks) {
         let ol = left.abs() > 1.0;
         let or = right.abs() > 1.0;
-        let ql = (f64::from(left.min(1.0).max(-1.0)) * PCM24_FULL_SCALE).round() as i32;
-        let qr = (f64::from(right.min(1.0).max(-1.0)) * PCM24_FULL_SCALE).round() as i32;
+        let ql = round_pcm24(left.min(1.0).max(-1.0));
+        let qr = round_pcm24(right.min(1.0).max(-1.0));
         clipped += u64::from(ol) + u64::from(or);
         let l = ql.to_le_bytes();
         let r = qr.to_le_bytes();
@@ -395,16 +395,22 @@ pub(crate) fn quantise_integer_block(
     if out.len() != frames.len() {
         return Err(ExportError::Invalid("incorrect PCM block size"));
     }
-    let (all_finite, any_nonzero, _, _) = scan_frames_flags(frames);
+    let (all_finite, any_nonzero, _, no_overs) = scan_frames_flags(frames);
     if !all_finite {
         return Err(ExportError::Invalid("render produced a non-finite sample"));
     }
+    if !any_nonzero && format.is_integer() {
+        out.fill([0, 0]);
+        return Ok(0);
+    }
     match format {
-        ExportFormat::Pcm16 | ExportFormat::Flac16 => {
-            if !any_nonzero {
-                out.fill([0, 0]);
-                return Ok(0);
+        ExportFormat::Pcm24 | ExportFormat::Flac24 if no_overs => {
+            for (sample, dst) in frames.as_flattened().iter().zip(out.as_flattened_mut()) {
+                *dst = round_pcm24(*sample);
             }
+            Ok(0)
+        }
+        ExportFormat::Pcm16 | ExportFormat::Flac16 => {
             let mut clipped = 0_u64;
             let mut pos = start.wrapping_mul(2);
             for (&[left, right], dst) in frames.iter().zip(out) {
@@ -483,17 +489,48 @@ pub(crate) fn encode_sample(
     }
 }
 
+/// The caller guarantees a finite sample in the symmetric full-scale range.
+#[inline]
+fn round_pcm24(sample: f32) -> i32 {
+    (f64::from(sample) * PCM24_FULL_SCALE).round() as i32
+}
+
 /// Round one finite sample to symmetric 24-bit PCM, reporting a clamped over.
 #[inline]
 fn quantise_pcm24(sample: f32) -> (i32, bool) {
     let over = sample.abs() > 1.0;
-    let scaled = (f64::from(sample.clamp(-1.0, 1.0)) * PCM24_FULL_SCALE).round();
-    (scaled as i32, over)
+    (round_pcm24(sample.clamp(-1.0, 1.0)), over)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flac24_block_rounds_symmetrically_and_counts_only_overs() {
+        let mut out = [[123; 2]; 3];
+        for (amplitude, clipped) in [(0.0, 0), (1.0, 0), (2.0, 2)] {
+            let half = if amplitude == 0.0 { 0.0 } else { 0.5 };
+            let frames = [[half, -half], [0.0, -0.0], [amplitude, -amplitude]];
+            let count = quantise_integer_block(
+                ExportFormat::Flac24,
+                Pcm16Quantiser::main(),
+                &frames,
+                11,
+                &mut out,
+            )
+            .unwrap();
+            assert_eq!(count, clipped);
+            if amplitude == 0.0 {
+                assert_eq!(out, [[0; 2]; 3]);
+            } else {
+                assert_eq!(
+                    out,
+                    [[4_194_304, -4_194_304], [0, 0], [8_388_607, -8_388_607]]
+                );
+            }
+        }
+    }
 
     #[test]
     fn invalid_block_layout_leaves_output_untouched() {
