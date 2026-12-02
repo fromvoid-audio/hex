@@ -12,6 +12,8 @@ pub(crate) use console::{ResolvedCell, normalize as normalize_imports};
 pub struct AudioImportOptions {
     pub warp: hex_project::AudioImportWarp,
     pub overwrite: bool,
+    /// With a new-track destination, concatenate onto the first created track.
+    pub sequence_on_new_track: bool,
     /// Captured linear gain for newly created Arrangement or Console tracks.
     pub new_track_gain: Option<f32>,
 }
@@ -28,11 +30,47 @@ impl Default for AudioImportOptions {
         Self {
             warp: hex_project::AudioImportWarp::Off,
             overwrite: true,
+            sequence_on_new_track: false,
             new_track_gain: None,
         }
     }
 }
 impl AudioImportOptions {
+    pub(crate) fn new_tracks(self, count: usize) -> usize {
+        if self.sequence_on_new_track { 1 } else { count }
+    }
+
+    /// Project the first insertion on the captured project, just as Console
+    /// insertion does. The first import allocates that track in the atomic
+    /// batch; subsequent members use ordinary sequential clip placement.
+    pub(crate) fn following_destination(
+        self,
+        project: &Project,
+        destination: AudioBatchDestination,
+        count: usize,
+    ) -> Result<AudioBatchDestination, SessionError> {
+        if let AudioBatchDestination::NewTracks {
+            before_track,
+            start,
+        } = destination
+            && self.sequence_on_new_track
+            && count > 1
+        {
+            let mut projected = hex_project::Editor::new(project.clone(), 1)?;
+            let Created::Track(track) = projected.execute(Command::InsertTrack {
+                name: "imported audio".into(),
+                before_track,
+            })?
+            else {
+                return Err(SessionError::Invalid(
+                    "audio import could not resolve new track",
+                ));
+            };
+            return Ok(AudioBatchDestination::Track { track, start });
+        }
+        Ok(destination)
+    }
+
     pub(crate) fn validate(self) -> Result<(), SessionError> {
         if self
             .new_track_gain
@@ -122,8 +160,8 @@ impl Session {
         }
         AudioImportOptions {
             warp,
-            overwrite: true,
             new_track_gain,
+            ..Default::default()
         }
         .validate()?;
         let path = self
@@ -291,7 +329,7 @@ impl Session {
                     .project()
                     .tracks()
                     .len()
-                    .checked_add(count)
+                    .checked_add(options.new_tracks(count))
                     .is_none_or(|n| n > hex_project::MAX_TRACKS)
                 {
                     return Err(SessionError::Invalid("track limit reached"));
@@ -334,7 +372,9 @@ impl Session {
             AudioBatchDestination::Track { start, .. }
             | AudioBatchDestination::NewTracks { start, .. } => start,
         };
-        for member in prepared {
+        let following = options.following_destination(self.project(), destination, count)?;
+        for (index, member) in prepared.into_iter().enumerate() {
+            let destination = if index == 0 { destination } else { following };
             if member.audio.sample_rate() != self.project().sample_rate() {
                 return Err(SessionError::Invalid(
                     "prepared audio sample rate differs from project",
@@ -370,7 +410,7 @@ impl Session {
                     }
                 };
                 commands.push(Command::ImportExistingAudio { asset, placement });
-                if matches!(destination, AudioBatchDestination::Track { .. }) {
+                if matches!(following, AudioBatchDestination::Track { .. }) {
                     cursor = cursor
                         .checked_add(frames)
                         .ok_or(SessionError::Invalid("timeline end overflow"))?;
@@ -463,7 +503,7 @@ impl Session {
                     }
                 }
             });
-            if matches!(destination, AudioBatchDestination::Track { .. }) {
+            if matches!(following, AudioBatchDestination::Track { .. }) {
                 cursor = end;
             }
             residents.push(Some(ResidentAsset {

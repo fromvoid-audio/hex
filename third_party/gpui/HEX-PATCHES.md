@@ -580,3 +580,8 @@ and degenerate/empty rectangles clear or bypass the cached path. Confined to
 `src/bounds_tree.rs`; verified by `BoundsTree::verify_ordering` against the
 independent leaf-scan oracle across duplicates, intervening overlaps,
 degenerate rectangles, reservations, ordered groups and clears.
+
+Native file drops sample the platform modifiers on every update and submit.
+Synthetic mouse events carry those modifiers and leaving refreshes the window
+to retire drop previews. Test support can construct external path payloads
+for the same window dispatch path.

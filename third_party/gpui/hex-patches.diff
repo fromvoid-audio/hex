@@ -1793,7 +1793,7 @@ index 805dbbd..79bf062 100644
 +mod accessibility;
 +pub use accessibility::*;
 diff --git a/src/interactive.rs b/src/interactive.rs
-index dafe623..9131ad9 100644
+index dafe623..9d1b56a 100644
 --- a/src/interactive.rs
 +++ b/src/interactive.rs
 @@ -88,0 +89,2 @@ pub enum TouchPhase {
@@ -1839,6 +1839,14 @@ index dafe623..9131ad9 100644
 +            ScrollDelta::Pixels(delta) => ScrollDelta::Pixels(point(-delta.x, -delta.y)),
 +            ScrollDelta::Lines(delta) => ScrollDelta::Lines(point(-delta.x, -delta.y)),
 +        }
++    }
++}
++
+@@ -498,0 +542,7 @@ pub struct ExternalPaths(pub(crate) SmallVec<[PathBuf; 2]>);
++#[cfg(feature = "test-support")]
++impl From<Vec<PathBuf>> for ExternalPaths {
++    fn from(paths: Vec<PathBuf>) -> Self {
++        Self(paths.into())
 +    }
 +}
 +
@@ -6026,7 +6034,7 @@ index 2179717..0b9d92e 100644
 @@ -325,0 +346 @@ impl AnyWeakView {
 +            cache_epoch: 0,
 diff --git a/src/window.rs b/src/window.rs
-index 6d74a0e..cb3939a 100644
+index 6d74a0e..e70c143 100644
 --- a/src/window.rs
 +++ b/src/window.rs
 @@ -55,0 +56,3 @@ use uuid::Uuid;
@@ -6208,14 +6216,23 @@ index 6d74a0e..cb3939a 100644
 +                    .unwrap_or(false)
 +            })
 +        });
-@@ -1210,0 +1335 @@ impl Window {
+@@ -1128 +1252,7 @@ impl Window {
+-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
++                    .update(&mut cx, |_, window, cx| {
++                        // Finder may own keyboard focus throughout the native drag.
++                        if matches!(event, PlatformInput::FileDrop(_)) {
++                            window.modifiers = window.platform_window.modifiers();
++                        }
++                        window.dispatch_event(event, cx)
++                    })
+@@ -1210,0 +1341 @@ impl Window {
 +            hidden_cursor_restore: None,
-@@ -1238,0 +1364,4 @@ impl Window {
+@@ -1238,0 +1370,4 @@ impl Window {
 +            pointer_press: None,
 +            pointer_dragging: false,
 +            pointer_capture: None,
 +            suppressed_pointer_ups: SmallVec::new(),
-@@ -1373,0 +1503,7 @@ impl Window {
+@@ -1373,0 +1509,7 @@ impl Window {
 +    /// Whether this window currently owns an invisible cursor override.
 +    /// Test support only: this does not establish physical cursor appearance.
 +    #[cfg(any(test, feature = "test-support"))]
@@ -6223,10 +6240,10 @@ index 6d74a0e..cb3939a 100644
 +        self.hidden_cursor_restore.is_some()
 +    }
 +
-@@ -1375,0 +1512,2 @@ impl Window {
+@@ -1375,0 +1518,2 @@ impl Window {
 +        self.platform_window.revoke_accessibility();
 +        self.hidden_cursor_restore.take();
-@@ -1910,0 +2049,55 @@ impl Window {
+@@ -1910,0 +2055,55 @@ impl Window {
 +    /// Current bounded, actually mounted semantic nodes in rendered order.
 +    pub fn accessibility_nodes(&self) -> impl Iterator<Item = &crate::AccessibilityNode> {
 +        self.rendered_frame
@@ -6282,14 +6299,14 @@ index 6d74a0e..cb3939a 100644
 +        })
 +    }
 +
-@@ -1924,0 +2118 @@ impl Window {
+@@ -1924,0 +2124 @@ impl Window {
 +        self.next_frame.generation = self.rendered_frame.generation.wrapping_add(1);
-@@ -1943,0 +2138,4 @@ impl Window {
+@@ -1943,0 +2144,4 @@ impl Window {
 +        self.platform_window.publish_accessibility(
 +            self.accessibility_nodes().cloned().collect(),
 +            self.rendered_frame.accessibility.invalid,
 +        );
-@@ -1977,0 +2176,15 @@ impl Window {
+@@ -1977,0 +2182,15 @@ impl Window {
 +        let pointer_owners = &self.rendered_frame.pointer_capture_owners;
 +        let pointer_owners = self.rendered_frame.modal_mouse_scopes.last().map_or(
 +            pointer_owners.as_slice(),
@@ -6305,7 +6322,7 @@ index 6d74a0e..cb3939a 100644
 +            self.cancel_pointer_capture(cx);
 +            self.reset_cursor_style(cx);
 +        }
-@@ -2005,0 +2219,8 @@ impl Window {
+@@ -2005,0 +2225,8 @@ impl Window {
 +    pub(crate) fn should_present_drawn_scene(&self, required: bool, keepalive: bool) -> bool {
 +        // Snapping and held previews can leave a scene unchanged across many
 +        // display requests. On macOS, skip optional drawable acquisition while
@@ -6314,15 +6331,15 @@ index 6d74a0e..cb3939a 100644
 +            || (keepalive && (!cfg!(target_os = "macos") || !self.is_pointer_dragging()))
 +    }
 +
-@@ -2088,0 +2310,5 @@ impl Window {
+@@ -2088,0 +2316,5 @@ impl Window {
 +        // Hoverable tooltips may otherwise retain themselves or wait through a
 +        // hide delay even after their source stops being eligible.
 +        if self.is_pointer_dragging() {
 +            return None;
 +        }
-@@ -2222,0 +2449 @@ impl Window {
+@@ -2222,0 +2455 @@ impl Window {
 +            accessibility_index: self.next_frame.accessibility.nodes.len(),
-@@ -2232,0 +2460,8 @@ impl Window {
+@@ -2232,0 +2466,8 @@ impl Window {
 +        for (node, callback) in &self.rendered_frame.accessibility.nodes
 +            [range.start.accessibility_index..range.end.accessibility_index]
 +        {
@@ -6331,15 +6348,15 @@ index 6d74a0e..cb3939a 100644
 +                .insert(node.clone(), callback.clone());
 +        }
 +        self.next_frame.accessibility.invalid |= self.rendered_frame.accessibility.invalid;
-@@ -2284,0 +2520 @@ impl Window {
+@@ -2284,0 +2526 @@ impl Window {
 +            modal_mouse_scopes_index: self.next_frame.modal_mouse_scopes.len(),
-@@ -2286,0 +2523,2 @@ impl Window {
+@@ -2286,0 +2529,2 @@ impl Window {
 +            pointer_hover_observers_index: self.next_frame.pointer_hover_observers.len(),
 +            pointer_capture_owners_index: self.next_frame.pointer_capture_owners.len(),
-@@ -2289,0 +2528,2 @@ impl Window {
+@@ -2289,0 +2534,2 @@ impl Window {
 +            #[cfg(any(test, feature = "test-support"))]
 +            debug_bounds_index: self.next_frame.debug_bounds.insertion_history.len(),
-@@ -2293,0 +2534,43 @@ impl Window {
+@@ -2293,0 +2540,43 @@ impl Window {
 +        #[cfg(any(test, feature = "test-support"))]
 +        self.next_frame.debug_bounds.replay(
 +            &self.rendered_frame.debug_bounds.insertion_history
@@ -6383,7 +6400,7 @@ index 6d74a0e..cb3939a 100644
 +                    painted_hover: observer.painted_hover,
 +                }),
 +        );
-@@ -2549,0 +2833,7 @@ impl Window {
+@@ -2549,0 +2839,7 @@ impl Window {
 +    /// Whether the active element and its ancestors apply no opacity attenuation.
 +    /// Call during paint. Individual fills can still have their own transparency.
 +    pub fn is_paint_fully_opaque(&self) -> bool {
@@ -6391,7 +6408,7 @@ index 6d74a0e..cb3939a 100644
 +        self.element_opacity() == 1.0
 +    }
 +
-@@ -2802,0 +3093,20 @@ impl Window {
+@@ -2802,0 +3099,20 @@ impl Window {
 +    /// Record a test-support debug selector rectangle for a custom-painted
 +    /// surface that does not instantiate a separate `Div` per logical region.
 +    #[cfg(any(test, feature = "test-support"))]
@@ -6412,7 +6429,7 @@ index 6d74a0e..cb3939a 100644
 +        result
 +    }
 +
-@@ -2954,0 +3265,25 @@ impl Window {
+@@ -2954,0 +3271,25 @@ impl Window {
 +    ) -> Result<()> {
 +        self.paint_oriented_glyph(origin, font_id, glyph_id, font_size, color, false)
 +    }
@@ -6438,7 +6455,7 @@ index 6d74a0e..cb3939a 100644
 +        font_size: Pixels,
 +        color: Hsla,
 +        vertical: bool,
-@@ -2988,0 +3324,9 @@ impl Window {
+@@ -2988,0 +3330,9 @@ impl Window {
 +            let transformation = if vertical {
 +                let Point { x, y } = glyph_origin;
 +                TransformationMatrix {
@@ -6448,10 +6465,10 @@ index 6d74a0e..cb3939a 100644
 +            } else {
 +                TransformationMatrix::unit()
 +            };
-@@ -2996 +3340 @@ impl Window {
+@@ -2996 +3346 @@ impl Window {
 -                transformation: TransformationMatrix::unit(),
 +                transformation,
-@@ -3415,0 +3760,14 @@ impl Window {
+@@ -3415,0 +3766,14 @@ impl Window {
 +    pub(crate) fn with_modal_mouse_scope(&mut self, modal: bool, paint: impl FnOnce(&mut Self)) {
 +        if modal {
 +            let first_listener = self.next_frame.mouse_listeners.len();
@@ -6466,7 +6483,7 @@ index 6d74a0e..cb3939a 100644
 +        }
 +    }
 +
-@@ -3527,7 +3885,11 @@ impl Window {
+@@ -3527,7 +3891,11 @@ impl Window {
 -    fn reset_cursor_style(&self, cx: &mut App) {
 -        // Set the cursor only if we're the active window.
 -        if self.is_window_hovered() {
@@ -6485,7 +6502,7 @@ index 6d74a0e..cb3939a 100644
 +            if self.hidden_cursor_restore.is_none() {
 +                self.hidden_cursor_restore = Some(HiddenCursorRestore(cx.platform.clone()));
 +            }
-@@ -3534,0 +3897,10 @@ impl Window {
+@@ -3534,0 +3903,10 @@ impl Window {
 +        } else {
 +            self.hidden_cursor_restore.take();
 +            if self.is_window_hovered() {
@@ -6496,7 +6513,7 @@ index 6d74a0e..cb3939a 100644
 +                        style
 +                    });
 +            }
-@@ -3578,0 +3951,182 @@ impl Window {
+@@ -3578,0 +3957,182 @@ impl Window {
 +    /// Record a paint dependency on pressed-pointer hover state. Entries retain
 +    /// their insertion ranges through cached/deferred paint replay.
 +    pub(crate) fn observe_pointer_hover(
@@ -6679,7 +6696,7 @@ index 6d74a0e..cb3939a 100644
 +        self.dispatch_event(event, cx);
 +    }
 +
-@@ -3587,0 +4142,57 @@ impl Window {
+@@ -3587,0 +4148,57 @@ impl Window {
 +        let was_dragging = self.is_pointer_dragging();
 +        // Retain isolation for the entire terminal event, even if cancellation
 +        // or the owner clears its lease while handling it.
@@ -6737,7 +6754,18 @@ index 6d74a0e..cb3939a 100644
 +            }
 +            _ => {}
 +        }
-@@ -3664,0 +4276,7 @@ impl Window {
+@@ -3636 +4253 @@ impl Window {
+-                        modifiers: Modifiers::default(),
++                        modifiers: self.modifiers,
+@@ -3644 +4261 @@ impl Window {
+-                        modifiers: Modifiers::default(),
++                        modifiers: self.modifiers,
+@@ -3653 +4270 @@ impl Window {
+-                        modifiers: Modifiers::default(),
++                        modifiers: self.modifiers,
+@@ -3658,0 +4276 @@ impl Window {
++                    self.refresh();
+@@ -3664,0 +4283,7 @@ impl Window {
 +        let pointer_hover_transition = was_dragging != self.is_pointer_dragging();
 +        let keyboard_hover_transition =
 +            event.keyboard_event().is_some() && pointer_hover_transition;
@@ -6745,7 +6773,7 @@ index 6d74a0e..cb3939a 100644
 +            self.invalidate_pointer_hover();
 +            self.dispatch_pointer_hover(cx);
 +        }
-@@ -3666 +4284,6 @@ impl Window {
+@@ -3666 +4291,6 @@ impl Window {
 -            self.dispatch_mouse_event(any_mouse_event, cx);
 +            self.dispatch_mouse_event(
 +                any_mouse_event,
@@ -6753,7 +6781,7 @@ index 6d74a0e..cb3939a 100644
 +                isolated_mouse_event,
 +                cx,
 +            );
-@@ -3670,0 +4294,38 @@ impl Window {
+@@ -3670,0 +4301,38 @@ impl Window {
 +        if keyboard_hover_transition {
 +            self.dispatch_pointer_hover(cx);
 +            self.invalidate_pointer_hover();
@@ -6792,7 +6820,7 @@ index 6d74a0e..cb3939a 100644
 +            self.reset_cursor_style(cx);
 +        }
 +
-@@ -3677 +4338,7 @@ impl Window {
+@@ -3677 +4345,7 @@ impl Window {
 -    fn dispatch_mouse_event(&mut self, event: &dyn Any, cx: &mut App) {
 +    fn dispatch_mouse_event(
 +        &mut self,
@@ -6801,14 +6829,14 @@ index 6d74a0e..cb3939a 100644
 +        isolated: bool,
 +        cx: &mut App,
 +    ) {
-@@ -3683,0 +4351,6 @@ impl Window {
+@@ -3683,0 +4358,6 @@ impl Window {
 +        if hover_transition {
 +            // Use the updated hit test: both painted hover and newly eligible
 +            // hover must retire/restore even if capture consumes this event.
 +            self.invalidate_pointer_hover();
 +        }
 +
-@@ -3690,0 +4364,21 @@ impl Window {
+@@ -3690,0 +4371,21 @@ impl Window {
 +        if event.is::<MouseMoveEvent>() {
 +            self.dispatch_pointer_hover(cx);
 +        }
@@ -6830,7 +6858,7 @@ index 6d74a0e..cb3939a 100644
 +            return;
 +        }
 +
-@@ -3691,0 +4386,7 @@ impl Window {
+@@ -3691,0 +4393,7 @@ impl Window {
 +        let modal_range = self
 +            .rendered_frame
 +            .modal_mouse_scopes
@@ -6838,20 +6866,20 @@ index 6d74a0e..cb3939a 100644
 +            .map(|scope| scope.listeners.clone())
 +            .unwrap_or(0..mouse_listeners.len());
 +        let listeners = &mut mouse_listeners[modal_range];
-@@ -3695 +4396 @@ impl Window {
+@@ -3695 +4403 @@ impl Window {
 -        for listener in &mut mouse_listeners {
 +        for listener in &mut *listeners {
-@@ -3705 +4406 @@ impl Window {
+@@ -3705 +4413 @@ impl Window {
 -            for listener in mouse_listeners.iter_mut().rev() {
 +            for listener in listeners.iter_mut().rev() {
-@@ -4450,0 +5152,6 @@ impl Window {
+@@ -4450,0 +5159,6 @@ impl Window {
 +    /// Whether an active inspector is attached to this window.
 +    #[cfg(any(feature = "inspector", debug_assertions))]
 +    pub(crate) fn has_active_inspector(&self) -> bool {
 +        self.inspector.is_some()
 +    }
 +
-@@ -5103,0 +5811,42 @@ pub fn outline(
+@@ -5103,0 +5818,42 @@ pub fn outline(
 +
 +impl Window {
 +    /// Paint two retained paths at a logical-pixel offset. Visible paths at least

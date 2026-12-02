@@ -109,7 +109,18 @@ fn ordinary_batch_exceeds_working_pcm_without_partial_commit_and_keeps_one_undo(
     assert_eq!(session.resident_frames(), 0);
     assert!(!session.editor.can_undo());
 
-    let batch = AudioBatchImport::capture(vec![a, b], destination, &session, context).unwrap();
+    let batch = AudioBatchImport::capture_with_control(
+        vec![a, b],
+        destination,
+        &session,
+        context,
+        std::sync::Arc::new(crate::import_batch_decode::AudioBatchControl::new(2).unwrap()),
+        crate::import_batch::AudioImportOptions {
+            sequence_on_new_track: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
     let control = batch.control();
     let (_, prepared) = batch.run(&mut session, None, || context).unwrap();
     assert_eq!(
@@ -129,6 +140,9 @@ fn ordinary_batch_exceeds_working_pcm_without_partial_commit_and_keeps_one_undo(
             .collect::<Vec<_>>(),
         vec![6, 7]
     );
+    assert_eq!(session.project().tracks().len(), 1);
+    let clips = session.project().tracks()[0].clips();
+    assert_eq!((clips[0].start(), clips[1].start()), (8, 14));
     let committed = session.project().clone();
     let undone = session
         .undo_prepared_revision(Some(&prepared))

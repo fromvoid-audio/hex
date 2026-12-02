@@ -477,7 +477,9 @@ impl EditorView {
                 .inset_0(),
             );
         }
-        body = body.children(self.arrangement_device_drop_preview());
+        body = body
+            .children(self.arrangement_device_drop_preview())
+            .children(self.external_audio_preview());
         if let Some(drag) = self.browser.active_audio_drag.as_ref()
             && self.browser_sampler_drop_ready(drag, cx).is_ok()
             && let Some(line_y) = self.device_panel.sampler_load.header_insertion_line_y

@@ -803,3 +803,37 @@ fn final_admission_refusal_preserves_exact_current_waveform_owners() {
         // cache contract. This check targets the uncharged canonical display map.
     }
 }
+
+#[test]
+fn sequence_in_gap_creates_one_track_with_converted_contiguous_members() {
+    let mut s = session();
+    let before = track(&mut s);
+    let original = s.project().clone();
+    s.import_prepared_batch_revision_using(
+        vec![media(24_000, 3, 8192), media(48_000, 7, -4096)],
+        AudioBatchDestination::NewTracks {
+            before_track: Some(before),
+            start: 19,
+        },
+        &original,
+        None,
+        AudioImportOptions {
+            sequence_on_new_track: true,
+            new_track_gain: Some(0.25),
+            ..Default::default()
+        },
+        || Ok(()),
+        prepare_asset_free,
+    )
+    .unwrap();
+    let tracks = s.project().tracks();
+    assert_eq!(tracks.len(), 2);
+    assert_eq!(tracks[1].id(), before);
+    assert_eq!(tracks[0].gain(), 0.25);
+    let clips = tracks[0].clips();
+    assert_eq!(clips.len(), 2);
+    assert_eq!((clips[0].start(), clips[1].start()), (19, 25));
+    assert!(s.editor.undo());
+    assert_eq!(s.project().tracks(), original.tracks());
+    assert!(s.project().assets().next().is_none());
+}

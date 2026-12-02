@@ -514,6 +514,13 @@ impl EditorView {
                     view.drop_arrangement_device(payload, window, cx);
                 },
             ))
+            .on_drag_move::<ExternalPaths>(cx.listener(
+                |view, event: &gpui::DragMoveEvent<ExternalPaths>, window, cx| {
+                    if let Some(paths) = event.dragged_item().downcast_ref::<ExternalPaths>() {
+                        view.hover_external_audio(paths.paths(), window, cx);
+                    }
+                },
+            ))
             .on_drop(cx.listener(|view, paths: &ExternalPaths, window, cx| {
                 view.drop_external_paths(paths.paths(), window, cx);
             }))

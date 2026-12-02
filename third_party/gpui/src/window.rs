@@ -1249,7 +1249,13 @@ impl Window {
             let mut cx = cx.to_async();
             Box::new(move |event| {
                 handle
-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
+                    .update(&mut cx, |_, window, cx| {
+                        // Finder may own keyboard focus throughout the native drag.
+                        if matches!(event, PlatformInput::FileDrop(_)) {
+                            window.modifiers = window.platform_window.modifiers();
+                        }
+                        window.dispatch_event(event, cx)
+                    })
                     .log_err()
                     .unwrap_or(DispatchEventResult::default())
             })
@@ -4244,7 +4250,7 @@ impl Window {
                     PlatformInput::MouseMove(MouseMoveEvent {
                         position,
                         pressed_button: Some(MouseButton::Left),
-                        modifiers: Modifiers::default(),
+                        modifiers: self.modifiers,
                     })
                 }
                 FileDropEvent::Pending { position } => {
@@ -4252,7 +4258,7 @@ impl Window {
                     PlatformInput::MouseMove(MouseMoveEvent {
                         position,
                         pressed_button: Some(MouseButton::Left),
-                        modifiers: Modifiers::default(),
+                        modifiers: self.modifiers,
                     })
                 }
                 FileDropEvent::Submit { position } => {
@@ -4261,12 +4267,13 @@ impl Window {
                     PlatformInput::MouseUp(MouseUpEvent {
                         button: MouseButton::Left,
                         position,
-                        modifiers: Modifiers::default(),
+                        modifiers: self.modifiers,
                         click_count: 1,
                     })
                 }
                 FileDropEvent::Exited => {
                     cx.active_drag.take();
+                    self.refresh();
                     PlatformInput::FileDrop(FileDropEvent::Exited)
                 }
             },
