@@ -124,7 +124,7 @@ pub fn load_recovery(target: impl AsRef<Path>) -> Result<RecoveryDocument, Stora
     let basename = target_basename(target)?;
     let recovery = recovery_path(target)?;
     let bytes = read_recovery_file(&recovery)?;
-    let (project, token) = decode_envelope(&bytes, &basename)?;
+    let (project, token) = decode_envelope(bytes.into_boxed_slice(), &basename)?;
     Ok(RecoveryDocument {
         target: target.to_path_buf(),
         recovery_path: recovery,
@@ -651,18 +651,19 @@ pub(crate) fn encode_envelope(basename: &str, payload: &[u8]) -> Result<Vec<u8>,
     Ok(bytes)
 }
 
-pub(crate) fn decode_envelope(
-    bytes: &[u8],
+fn decode_envelope(
+    bytes: Box<[u8]>,
     expected_basename: &str,
 ) -> Result<(Project, FileToken), StorageError> {
-    let (basename, payload) = parse_envelope(bytes)?;
+    let (basename, payload) = parse_envelope(&bytes)?;
     if basename != expected_basename {
         return Err(StorageError::Invalid(
             "recovery sidecar belongs to a different project target; use save as",
         ));
     }
     let project = decode(payload)?;
-    Ok((project, FileToken::from_validated_bytes(payload.into())))
+    let start = bytes.len() - payload.len();
+    Ok((project, FileToken::from_validated_suffix(bytes, start)))
 }
 
 /// Validate envelope framing and return its bound target name and payload.
@@ -1516,4 +1517,19 @@ fn journal_generation_fits_without_reallocating_the_envelope() {
     let capacity = bytes.capacity();
     bytes.extend_from_slice(&42_u64.to_le_bytes());
     assert_eq!(capacity, bytes.capacity());
+}
+
+#[test]
+fn recovered_token_shares_the_exact_document_suffix() {
+    let project = Project::new(48_000).unwrap();
+    let original = encode(&project).unwrap();
+    let envelope = encode_envelope("song.hex", &original)
+        .unwrap()
+        .into_boxed_slice();
+    let ptr = parse_envelope(&envelope).unwrap().1.as_ptr();
+    let (decoded, token) = decode_envelope(envelope, "song.hex").unwrap();
+    assert_eq!(decoded, project);
+    assert_eq!(token.bytes().as_ptr(), ptr);
+    assert_eq!(token.bytes(), original);
+    assert!(!token.requires_schema_upgrade_for(&decoded));
 }

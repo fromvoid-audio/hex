@@ -72,6 +72,7 @@ pub struct FileToken(pub(super) Arc<TokenData>);
 
 pub(super) struct TokenData {
     bytes: Box<[u8]>,
+    payload_start: usize,
     version: Option<u32>,
     capabilities: Option<Vec<String>>,
 }
@@ -86,7 +87,7 @@ impl std::fmt::Debug for FileToken {
 
 impl FileToken {
     pub(super) fn bytes(&self) -> &[u8] {
-        &self.0.bytes
+        &self.0.bytes[self.0.payload_start..]
     }
 
     /// True when the file is older than [`crate::CURRENT_SCHEMA_VERSION`], so
@@ -159,17 +160,24 @@ impl FileToken {
     }
 
     pub(super) fn from_validated_bytes(bytes: Box<[u8]>) -> Self {
+        Self::from_validated_suffix(bytes, 0)
+    }
+
+    /// Recovery payloads are the complete suffix of a validated sidecar.
+    /// Keeping its small header avoids copying the whole project.
+    pub(super) fn from_validated_suffix(bytes: Box<[u8]>, payload_start: usize) -> Self {
         #[derive(serde::Deserialize)]
         struct Header {
             version: u32,
             #[serde(default)]
             capabilities: Option<Vec<String>>,
         }
-        let parsed = serde_json::from_slice::<Header>(&bytes).ok();
+        let parsed = serde_json::from_slice::<Header>(&bytes[payload_start..]).ok();
         let version = parsed.as_ref().map(|header| header.version);
         let capabilities = parsed.and_then(|header| header.capabilities);
         Self(Arc::new(TokenData {
             bytes,
+            payload_start,
             version,
             capabilities,
         }))
