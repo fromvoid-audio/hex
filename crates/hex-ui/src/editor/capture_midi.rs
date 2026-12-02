@@ -128,7 +128,7 @@ impl CaptureMidiIngress {
         self.epoch.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
     }
 
-    fn publish(&self, mut context: CaptureContext) {
+    fn publish(&self, mut context: CaptureContext) -> CaptureContext {
         let next = 1 - self.current.load(Relaxed);
         if context.playing {
             context.anchor_ns = self.now_ns();
@@ -137,6 +137,7 @@ impl CaptureMidiIngress {
             .write()
             .unwrap_or_else(|e| e.into_inner()) = context;
         self.current.store(next, Release);
+        context
     }
 
     fn snapshot(&self) -> Option<CaptureContext> {
@@ -152,7 +153,8 @@ impl CaptureMidiIngress {
         None
     }
 
-    pub(super) fn push_live_event(&self, kind: CaptureMidiEventKind) {
+    #[cfg(all(test, feature = "ui-test-support"))]
+    fn push_live_event(&self, kind: CaptureMidiEventKind) {
         let Some(context) = self.snapshot() else {
             self.report_loss();
             return;
@@ -214,7 +216,10 @@ pub(super) struct CaptureMidiState {
     ingress: Arc<CaptureMidiIngress>,
     rx: Receiver<CaptureMidiEvent>,
     buffer: super::capture_history::CaptureHistory<CaptureMidiBuffer>,
-    stopped_context: Option<CaptureContext>,
+    published: Option<(
+        CaptureContext,
+        Option<hex_audio::prepared::TransportObservation>,
+    )>,
     pending: Option<(u64, TrackId, u64, String)>,
     keyboard_notes: Vec<(u8, TrackId)>,
     planning: bool,
@@ -238,7 +243,7 @@ impl CaptureMidiState {
             buffer: super::capture_history::CaptureHistory::new(
                 CaptureMidiBuffer::has_capturable_notes,
             ),
-            stopped_context: None,
+            published: None,
             pending: None,
             keyboard_notes: Vec::new(),
             planning: false,
@@ -253,7 +258,7 @@ impl CaptureMidiState {
     }
 
     pub(super) fn reset(&mut self) {
-        self.stopped_context = None;
+        self.published = None;
         self.keyboard_notes.clear();
         self.planning = false;
         self.buffer.clear();
@@ -276,13 +281,29 @@ impl CaptureMidiState {
         self.pending_auto_play = false;
     }
 
-    fn publish_context(&mut self, context: CaptureContext) {
-        if self.stopped_context == Some(context) {
-            return;
+    fn publish_context(
+        &mut self,
+        context: CaptureContext,
+        observation: Option<hex_audio::prepared::TransportObservation>,
+    ) -> CaptureContext {
+        if let Some((prior, clock)) = self.published {
+            // Re-anchoring one callback twice sends interpolated MIDI time
+            // backwards. Repeated arrangement positions on another loop pass
+            // are distinct observations. Legacy playback still refreshes.
+            let same_clock = !context.playing || (observation.is_some() && observation == clock);
+            if same_clock
+                && prior
+                    == (CaptureContext {
+                        anchor_ns: prior.anchor_ns,
+                        ..context
+                    })
+            {
+                return prior;
+            }
         }
-        // Playback always refreshes the interpolation anchor.
-        self.stopped_context = (!context.playing).then_some(context);
-        self.ingress.publish(context);
+        let anchored = self.ingress.publish(context);
+        self.published = Some((anchored, observation));
+        anchored
     }
 
     pub(super) fn needs_poll(&self) -> bool {
@@ -317,17 +338,17 @@ impl CaptureMidiState {
 }
 
 impl EditorView {
-    pub(super) fn sync_capture_midi_snapshot(&mut self) {
+    fn sync_capture_midi_snapshot(&mut self) -> CaptureContext {
         let state = self.state.as_ref();
         let target_track = state.and_then(|s| self.live_midi_target_track(&s.project));
-        let (transport, loop_state) = self.capture_transport_snapshot();
+        let (transport, observation) = self.capture_transport_snapshot();
         let recording_midi = self.midi_editor.recorder.blocks_edits();
         let context = CaptureContext::new(
             self.project_generation,
             target_track,
             transport,
             recording_midi,
-            match loop_state {
+            match observation.and_then(|clock| clock.loop_state) {
                 Some(state) => state
                     .active_region
                     .and_then(|(start, end)| hex_project::LoopRegion::new(start, end, true).ok()),
@@ -339,27 +360,31 @@ impl EditorView {
                     .and_then(|audible| audible.state.project.loop_region()),
             },
         );
-        self.capture_midi.publish_context(context);
+        self.capture_midi.publish_context(context, observation)
     }
 
     pub(super) fn capture_key_down(&mut self, pitch: u8, velocity: u8) {
-        self.sync_capture_midi_snapshot();
-        let Some(CaptureContext {
-            track: Some(track),
-            recording_midi: false,
-            ..
-        }) = self.capture_midi.ingress.snapshot()
-        else {
+        let context = self.sync_capture_midi_snapshot();
+        let Some(track) = context.track.filter(|_| !context.recording_midi) else {
             return;
         };
-        self.capture_key_up(pitch);
+        self.release_capture_pitch(pitch, context);
         self.capture_midi.keyboard_notes.push((pitch, track));
-        self.capture_midi
-            .ingress
-            .push_live_event(CaptureMidiEventKind::ComputerKey { pitch, velocity });
+        self.capture_midi.ingress.push_in_context(
+            CaptureMidiEventKind::ComputerKey { pitch, velocity },
+            context,
+        );
     }
 
     pub(super) fn capture_key_up(&mut self, pitch: u8) {
+        if self.capture_midi.keyboard_notes.is_empty() {
+            return;
+        }
+        let context = self.sync_capture_midi_snapshot();
+        self.release_capture_pitch(pitch, context);
+    }
+
+    fn release_capture_pitch(&mut self, pitch: u8, context: CaptureContext) {
         let Some(index) = self
             .capture_midi
             .keyboard_notes
@@ -369,20 +394,25 @@ impl EditorView {
             return;
         };
         let (_, track) = self.capture_midi.keyboard_notes.swap_remove(index);
-        // A target change or recording start must not redirect or suppress
-        // the release of a note already admitted to recent history.
-        self.capture_midi.ingress.enqueue(CaptureMidiEvent {
-            generation: self.project_generation,
-            track,
-            timestamp_ns: self.capture_midi.ingress.now_ns(),
-            transport: self.current_capture_transport(),
-            kind: CaptureMidiEventKind::ComputerKey { pitch, velocity: 0 },
-        });
+        // Release uses the onset's owner even if a different track is armed
+        // or recording began. Both edges use the same interpolated clock.
+        self.capture_midi.ingress.push_in_context(
+            CaptureMidiEventKind::ComputerKey { pitch, velocity: 0 },
+            CaptureContext {
+                track: Some(track),
+                recording_midi: false,
+                ..context
+            },
+        );
     }
 
     pub(super) fn release_capture_keys(&mut self) {
+        if self.capture_midi.keyboard_notes.is_empty() {
+            return;
+        }
+        let context = self.sync_capture_midi_snapshot();
         while let Some(&(pitch, _)) = self.capture_midi.keyboard_notes.last() {
-            self.capture_key_up(pitch);
+            self.release_capture_pitch(pitch, context);
         }
     }
 

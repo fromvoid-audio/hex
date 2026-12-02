@@ -749,21 +749,62 @@ fn unchanged_stopped_ticks_keep_the_same_slot_but_playback_refreshes() {
         sample_rate: 48_000,
         ..Default::default()
     };
-    state.publish_context(context);
+    state.publish_context(context, None);
     let slot = state.ingress.current.load(Acquire);
     for _ in 0..1000 {
-        state.publish_context(context);
+        state.publish_context(context, None);
         assert_eq!(state.ingress.current.load(Acquire), slot);
     }
     context.anchor_frame = 800;
-    state.publish_context(context);
+    state.publish_context(context, None);
     assert_eq!(state.ingress.snapshot().unwrap().anchor_frame, 800);
     context.playing = true;
-    state.publish_context(context);
+    state.publish_context(context, None);
     let slot = state.ingress.current.load(Acquire);
-    state.publish_context(context);
+    state.publish_context(context, None);
     assert_ne!(state.ingress.current.load(Acquire), slot);
     context.playing = false;
-    state.publish_context(context);
+    state.publish_context(context, None);
     assert!(!state.ingress.snapshot().unwrap().playing);
+}
+
+#[test]
+fn identical_callback_keeps_its_anchor_but_same_position_on_a_new_pass_refreshes() {
+    let mut state = CaptureMidiState::new();
+    let context = CaptureContext {
+        playing: true,
+        sample_rate: 48000,
+        anchor_frame: 200,
+        ..Default::default()
+    };
+    let mut clock = hex_audio::prepared::TransportObservation {
+        playing: true,
+        arrangement_frame: 200,
+        performance_frame: 200,
+        audio_revision: 1,
+        control_generation: 2,
+        consumed_command_ticket: 7,
+        loop_state: None,
+    };
+    let first = state.publish_context(context, Some(clock));
+    let slot = state.ingress.current.load(Acquire);
+    for _ in 0..1000 {
+        let same = state.publish_context(context, Some(clock));
+        assert_eq!(same.frame_at(first.anchor_ns + 1_000_000), 248);
+        assert_eq!(state.ingress.current.load(Acquire), slot);
+    }
+    clock.performance_frame += 96000;
+    state.publish_context(context, Some(clock));
+    assert_ne!(state.ingress.current.load(Acquire), slot);
+    clock.consumed_command_ticket += 1;
+    state.publish_context(context, Some(clock));
+    assert_eq!(state.ingress.current.load(Acquire), slot);
+    state.publish_context(
+        CaptureContext {
+            recording_midi: true,
+            ..context
+        },
+        Some(clock),
+    );
+    assert_ne!(state.ingress.current.load(Acquire), slot);
 }
