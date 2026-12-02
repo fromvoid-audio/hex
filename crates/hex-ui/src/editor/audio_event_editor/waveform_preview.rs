@@ -2,14 +2,19 @@
 //! edits still use canonical event coordinates; this only projects cached peaks
 //! into a pending paste's destination using the owning root-clock APIs.
 use super::*;
-use crate::editor::waveform::{
-    aggregate_peaks, aggregate_ranges, fraction_u64, timeline_source_ranges_at,
-};
+use crate::editor::waveform::{aggregate_peaks, aggregate_ranges, timeline_source_ranges_at};
 use hex_project::TempoMap;
 use hex_session::{CachedWaveform, service::ViewState};
 use std::sync::Arc;
 
 const MAX_BINS: usize = 1_024;
+
+/// Match the peak cache, which puts the remainder in the first bins.
+fn bin_boundaries(frames: u64, count: usize) -> impl Fn(usize) -> u64 {
+    let width = frames / count as u64;
+    let extra = frames % count as u64;
+    move |i| width * i as u64 + extra.min(i as u64)
+}
 
 pub(super) struct Source {
     waveform: Arc<CachedWaveform>,
@@ -49,10 +54,11 @@ impl Source {
         if prepared.is_none() && (clip_data.audio_edit().is_some() || original.is_none()) {
             return None;
         }
+        let boundary = bin_boundaries(frames, count);
         let mut bins = Vec::with_capacity(count);
         for i in 0..count {
-            let a = frame_origin.checked_add(fraction_u64(frames, i, count))?;
-            let b = frame_origin.checked_add(fraction_u64(frames, i + 1, count))?;
+            let a = frame_origin.checked_add(boundary(i))?;
+            let b = frame_origin.checked_add(boundary(i + 1))?;
             let peaks = if let Some(prepared) = prepared {
                 aggregate_peaks(
                     &prepared.waveform,
@@ -108,9 +114,21 @@ impl Source {
         if count == 0 {
             return None;
         }
+        // A frame-clock translation preserves every source-relative bin.
+        if matches!(root.domain.clock, hex_project::AudioDomainClock::Frames(_))
+            && frame_count == self.waveform.source_frames()
+        {
+            return Some(Preview {
+                waveform: Arc::clone(&self.waveform),
+                frame_start: first,
+                start,
+                end,
+            });
+        }
+        let boundary = bin_boundaries(frames, count);
         let mut bins = Vec::with_capacity(count);
         for i in 0..count {
-            let frame = |index: usize| first.checked_add(fraction_u64(frames, index, count));
+            let frame = |index: usize| first.checked_add(boundary(index));
             let source_frame = |frame| {
                 let position = root.root_position_at(frame, tempo).ok()?;
                 let source = self
@@ -137,4 +155,53 @@ impl Source {
             end,
         })
     }
+}
+
+#[test]
+fn clipboard_frame_translation_preserves_uneven_peak_bins() {
+    use hex_project::{Command, Created, Editor, Project};
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+    let Created::Imported { clip, .. } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "clip".into(),
+            path: "clip.wav".into(),
+            sample_rate: 48_000,
+            frames: 4096,
+        })
+        .unwrap()
+    else {
+        panic!("expected audio")
+    };
+    let root =
+        AudioClipEdit::reconstruct_plain_pitch(editor.project().clip(clip).unwrap(), 100).unwrap();
+    let tempo = editor.project().tempo_map();
+    let frames = 1536;
+    let bounds = bin_boundaries(frames, MAX_BINS);
+    let bins = (0..MAX_BINS)
+        .map(|i| {
+            let hit = (bounds(i)..bounds(i + 1)).contains(&768);
+            [hex_session::CachedPeak {
+                min: 0.,
+                max: if hit { 1. } else { 0. },
+            }; 2]
+        })
+        .collect();
+    let source = Source {
+        root: root.clone(),
+        tempo: tempo.clone(),
+        first: 0,
+        frame_origin: 0,
+        waveform: Arc::new(CachedWaveform::from_peaks(frames as usize, bins).unwrap()),
+    };
+    let preview = source.preview(&root, tempo, 2000, frames).unwrap();
+    assert!(Arc::ptr_eq(&source.waveform, &preview.waveform));
+    assert_eq!(preview.frame_start, 2000);
+    assert_eq!(
+        preview.waveform.peaks_for_frames(768, 769).unwrap()[0].max,
+        1.
+    );
+    assert_eq!(
+        preview.waveform.peaks_for_frames(1024, 1025).unwrap()[0].max,
+        0.
+    );
 }
