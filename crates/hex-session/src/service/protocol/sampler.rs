@@ -1,0 +1,152 @@
+//! Sampler load targets, slot validation, and sampler edit payloads.
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SamplerLoadCompletion {
+    pub request_id: u64,
+    pub project_generation: u64,
+    /// Existing track captured by the request. A new track has no captured ID.
+    pub track: Option<hex_project::TrackId>,
+}
+/// A captured existing instrument slot or an ordered insertion in the project.
+#[derive(Clone, Debug)]
+pub enum SamplerLoadTarget {
+    Track {
+        track: hex_project::TrackId,
+        slot: SamplerLoadSlot,
+    },
+    NewTrack {
+        before_track: Option<hex_project::TrackId>,
+    },
+}
+
+impl SamplerLoadTarget {
+    /// The existing track whose instrument the request owns, if any.
+    pub fn track(&self) -> Option<hex_project::TrackId> {
+        match self {
+            Self::Track { track, .. } => Some(*track),
+            Self::NewTrack { .. } => None,
+        }
+    }
+}
+
+/// The captured instrument slot for a prepared first sample load.
+#[derive(Clone, Debug)]
+pub enum SamplerLoadSlot {
+    /// A new sampler replaces the exact current instrument, if any.
+    New(hex_project::InstrumentLoadPlacement),
+    /// Preserve the identity and settings of an exact empty sampler.
+    Existing {
+        device: hex_project::DeviceId,
+        expected_state: hex_lattice_contract::NativeDeviceState,
+    },
+}
+pub(in crate::service) fn validate_sampler_load_target(
+    project: &hex_project::Project,
+    target: &SamplerLoadTarget,
+) -> Result<(), SessionError> {
+    let (track, slot) = match target {
+        SamplerLoadTarget::Track { track, slot } => (*track, slot),
+        SamplerLoadTarget::NewTrack { before_track } => {
+            return if before_track.is_none_or(|anchor| project.track(anchor).is_some()) {
+                Ok(())
+            } else {
+                Err(SessionError::Invalid(
+                    "sampler track insertion anchor changed",
+                ))
+            };
+        }
+    };
+    let track = project
+        .track(track)
+        .ok_or(SessionError::Invalid("sampler track no longer exists"))?;
+    let slot_current = match slot {
+        SamplerLoadSlot::New(placement) => {
+            track.instrument().map(hex_project::Device::id) == placement.replacement()
+        }
+        SamplerLoadSlot::Existing {
+            device,
+            expected_state,
+        } => track.instrument().is_some_and(|instrument| {
+            instrument.id() == *device
+                && instrument.state() == expected_state
+                && !instrument.bypassed()
+                && hex_engine::is_empty_sampler_state_on_control(expected_state)
+        }),
+    };
+    if !slot_current
+        || track.is_group()
+        || (track.instrument().is_some() && !track.receives_source_audio())
+    {
+        return Err(SessionError::Invalid(
+            "sampler load target changed or is ineligible",
+        ));
+    }
+    Ok(())
+}
+
+pub(in crate::service) fn new_sampler_load_destination(
+    frames: usize,
+    destination: hex_project::InstrumentLoadDestination,
+) -> Result<crate::native_assets::NativeAssetDestination, SessionError> {
+    let (state, source_slot) =
+        hex_engine::native_device_resources::sampler_import_template_on_control(frames)?;
+    Ok(
+        crate::native_assets::NativeAssetDestination::NewInstrument {
+            destination,
+            state,
+            source_slot,
+        },
+    )
+}
+
+/// Captured owner of a sampler parameter edit.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SamplerParameterOwner {
+    /// The instrument of an existing track.
+    Track(hex_project::TrackId),
+    /// An unassigned retained source; binding it invalidates this target.
+    Source(hex_project::SourceId),
+}
+/// One completed sampler parameter gesture, bound to its captured canonical target.
+#[derive(Clone, Debug)]
+pub struct SamplerParameterEdit {
+    pub request_id: u64,
+    pub project_generation: u64,
+    pub revision: u64,
+    pub owner: SamplerParameterOwner,
+    pub device: hex_project::DeviceId,
+    pub parameter: hex_engine::SamplerParameter,
+    pub value: f64,
+    pub cancel: Arc<AtomicBool>,
+}
+/// One captured existing-device source replacement; all file work stays on control.
+#[derive(Clone, Debug)]
+pub struct SamplerReplacementEdit {
+    pub request_id: u64,
+    pub project_generation: u64,
+    pub revision: u64,
+    pub owner: hex_project::InstrumentAssetOwner,
+    pub device: hex_project::DeviceId,
+    pub expected_state: hex_lattice_contract::NativeDeviceState,
+    pub path: PathBuf,
+    pub cancel: Arc<AtomicBool>,
+}
+/// One captured canonical MIDI composition command, never retargeted by UI selection.
+#[derive(Debug)]
+pub struct SamplerMidiEdit {
+    pub request_id: u64,
+    pub project_generation: u64,
+    pub revision: u64,
+    pub command: Box<Command>,
+    pub cancel: Arc<AtomicBool>,
+}
+/// Global history intent bound to one project revision, never to UI selection.
+#[derive(Clone, Debug)]
+pub struct SamplerHistoryEdit {
+    pub request_id: u64,
+    pub project_generation: u64,
+    pub revision: u64,
+    pub redo: bool,
+    pub cancel: Arc<AtomicBool>,
+}
