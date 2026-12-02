@@ -57,50 +57,57 @@ pub(super) fn estimate_from_onsets(onsets_sec: impl Iterator<Item = f64>) -> Opt
 
     let t0 = clusters[0].0;
     let total_weight: f64 = clusters.iter().map(|&(_, w)| w).sum();
+    let intervals: Vec<_> = clusters
+        .windows(2)
+        .map(|pair| pair[1].0 - pair[0].0)
+        .filter(|dt| (0.12..=2.5).contains(dt))
+        .collect();
+    const SCORE_BLOCK: usize = 32;
+    let interval_count = intervals.len().max(1) as f64;
+    let max_ioi = if intervals.is_empty() { 0.0 } else { 0.40 };
     let mut best_bpm = 120.0_f64;
     let mut best_score = f64::NEG_INFINITY;
 
     // Evaluate 60.0..=180.0 BPM in 0.5 BPM increments (241 candidates).
     // A common tempo supplies a useful lower bound before scanning the
     // remaining candidates. Equal scores still favor the lower BPM.
-    for step in std::iter::once(120).chain((0..=240).filter(|&step| step != 120)) {
+    'candidate: for step in std::iter::once(120).chain((0..=240).filter(|&step| step != 120)) {
         let bpm = 60.0 + 0.5 * f64::from(step);
         let beat_sec = 60.0 / bpm;
-
-        // 1. Beat-grid alignment anchored at the phrase's first clustered onset.
-        let mut grid_score = 0.0_f64;
-        for &(t, w) in &clusters {
-            let rel = (t - t0) / beat_sec;
-            grid_score += w * beat_grid_score(rel);
-        }
-        let norm_grid = grid_score / total_weight;
 
         // Gentle musical octave-preference prior centered at 115 BPM.
         let prior = 0.07 * (-((bpm - 115.0) / 42.0).powi(2)).exp();
 
-        // Every interval score is at most one. Skip the pass only
-        // when even perfect timing loses.
-        if 0.60 * norm_grid + 0.40 + prior < best_score {
-            continue;
-        }
-
-        // 2. Adjacent inter-onset interval periodicity score.
-        let mut ioi_score = 0.0_f64;
-        let mut ioi_count = 0.0_f64;
-        for pair in clusters.windows(2) {
-            let dt = pair[1].0 - pair[0].0;
-            if !(0.12..=2.5).contains(&dt) {
-                continue;
+        let mut grid_score = 0.0_f64;
+        let mut remaining = total_weight;
+        for block in clusters.chunks(SCORE_BLOCK) {
+            // All scores are at most one. Round the partial score upward
+            // so adding any remaining quarter-integer weights stays exact.
+            let upper = (grid_score.ceil() + remaining) / total_weight;
+            if 0.60 * upper + max_ioi + prior < best_score {
+                continue 'candidate;
             }
-            let ratio = dt / beat_sec;
-            ioi_score += interval_score(ratio);
-            ioi_count += 1.0;
+            for &(t, w) in block {
+                grid_score += w * beat_grid_score((t - t0) / beat_sec);
+                remaining -= w;
+            }
         }
-        let norm_ioi = if ioi_count > 0.0 {
-            ioi_score / ioi_count
-        } else {
-            0.0
-        };
+        let norm_grid = grid_score / total_weight;
+
+        // Adjacent onset intervals use the same upper bound with unit weights.
+        let mut ioi_score = 0.0_f64;
+        let mut remaining = intervals.len();
+        for block in intervals.chunks(SCORE_BLOCK) {
+            let upper = (ioi_score.ceil() + remaining as f64) / interval_count;
+            if 0.60 * norm_grid + 0.40 * upper + prior < best_score {
+                continue 'candidate;
+            }
+            remaining -= block.len();
+            for dt in block {
+                ioi_score += interval_score(dt / beat_sec);
+            }
+        }
+        let norm_ioi = ioi_score / interval_count;
 
         let score = 0.60 * norm_grid + 0.40 * norm_ioi + prior;
         if score > best_score || (score == best_score && bpm < best_bpm) {
@@ -266,5 +273,14 @@ fn beat_grid_pruning_matches_exhaustive_subdivisions() {
             };
             assert_eq!(beat_grid_score(rel), exhaustive, "beat {rel}");
         }
+    }
+}
+
+#[test]
+fn partial_score_bounds_preserve_tempo_across_multiple_blocks() {
+    // Regular eighths and a faster sequence with no eligible intervals.
+    for (spacing, bpm) in [(0.25, 120.0), (0.09, 166.5)] {
+        let onsets: Vec<_> = (0..73).map(|i| f64::from(i) * spacing).collect();
+        assert_eq!(estimate_tempo_bpm(&onsets), Some(bpm));
     }
 }
