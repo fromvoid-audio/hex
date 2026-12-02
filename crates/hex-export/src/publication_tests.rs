@@ -426,10 +426,13 @@ fn confirmed_replacement_retains_prior_file_and_unexpected_external_race() {
     let target = dir.0.join("overwrite.wav");
     fs::write(&target, b"prior recording").unwrap();
     let consent = OverwriteConsent::inspect(&target).unwrap();
+    let reads = publication::DIGEST_READS.with(|n| n.get());
     let report = publish(&target, 48000, 0, 1, &Publication::Replace(consent), || {
         Ok(Silence)
     })
     .unwrap();
+    // Preflight, pre-exchange validation and one displaced-file check.
+    assert_eq!(publication::DIGEST_READS.with(|n| n.get()) - reads, 3);
     let recovery = report.recovery_path.expect("report previous file");
     assert_eq!(fs::read(&recovery).unwrap(), b"prior recording");
     assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 2);
