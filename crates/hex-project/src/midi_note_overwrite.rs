@@ -197,9 +197,19 @@ pub(crate) struct NoteGates {
 }
 
 impl MidiSource {
+    pub(crate) fn sorted_removals(&self, ids: &[NoteId]) -> Result<Vec<usize>, Invalid> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut indices = crate::midi::note_indices(self, ids.iter().copied())?;
+        indices.sort_unstable();
+        Ok(indices)
+    }
+
+    /// Exclusions are validated source indices in ascending order.
     pub(crate) fn overwrite_gates(
         &self,
-        removed: &[NoteId],
+        removed: &[usize],
         authored: &[MidiNoteInsert],
     ) -> Result<NoteGates, Invalid> {
         let mut retained = Vec::new();
@@ -218,8 +228,9 @@ impl MidiSource {
         removed: &[NoteId],
         authored: &[MidiNoteInsert],
     ) -> Result<MidiNoteOverwritePreview, Invalid> {
+        let removed = self.sorted_removals(removed)?;
         let mut changes = Vec::new();
-        let authored = self.visit_overwrite(removed, authored, |note, gate| {
+        let authored = self.visit_overwrite(&removed, authored, |note, gate| {
             if gate != Some(note.duration) {
                 changes
                     .try_reserve(1)
@@ -240,21 +251,16 @@ impl MidiSource {
 
     fn visit_overwrite(
         &self,
-        removed: &[NoteId],
+        removed: &[usize],
         authored: &[MidiNoteInsert],
         mut visit: impl FnMut(&crate::MidiNote, Option<BeatTime>) -> Result<(), Invalid>,
     ) -> Result<Vec<Option<BeatTime>>, Invalid> {
         if self.notes.len() > MAX_NOTES {
             return Err(Invalid("midi note batch exceeds note limit"));
         }
-        let mut removed = if removed.is_empty() {
-            Vec::new()
-        } else {
-            crate::midi::note_indices(self, removed.iter().copied())?
-        };
-        removed.sort_unstable();
+        debug_assert!(removed.is_sorted());
         let geometry = MidiNoteOverwriteGeometry::new(authored)?;
-        let mut removed = removed.into_iter().peekable();
+        let mut removed = removed.iter().copied().peekable();
         for (index, note) in self.notes.iter().enumerate() {
             let gate = if removed.peek() == Some(&index) {
                 removed.next();

@@ -673,16 +673,24 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
                     update.velocity,
                 )?;
             }
-            let mut removed = Vec::new();
+            // Preserve input priority in indices. Exclusion only needs the
+            // same source positions in ascending order, never another ID lookup.
+            let mut sorted = Vec::new();
+            let removed = if indices.is_sorted() {
+                &indices
+            } else {
+                sorted
+                    .try_reserve_exact(indices.len())
+                    .map_err(|_| Invalid("could not reserve selected midi indices"))?;
+                sorted.extend_from_slice(&indices);
+                sorted.sort_unstable();
+                &sorted
+            };
             let mut authored = Vec::new();
-            removed
-                .try_reserve_exact(notes.len())
-                .map_err(|_| Invalid("could not reserve selected midi identities"))?;
             authored
                 .try_reserve_exact(notes.len())
                 .map_err(|_| Invalid("could not reserve authored midi geometry"))?;
             for update in &notes {
-                removed.push(update.note);
                 authored.push(crate::MidiNoteInsert {
                     active: true,
                     start: update.start,
@@ -692,7 +700,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
                     velocity: update.velocity,
                 });
             }
-            let mut plan = target.overwrite_gates(&removed, &authored)?;
+            let mut plan = target.overwrite_gates(removed, &authored)?;
             for (&index, gate) in indices.iter().zip(&plan.authored) {
                 let retained = plan
                     .retained
