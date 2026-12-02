@@ -1,6 +1,8 @@
 //! Shared compact title and toolbar rows for editor startup and loaded projects.
 use crate::theme;
-use gpui::{App, ClickEvent, Div, Stateful, Window, div, prelude::*, px, rgb};
+#[cfg(not(target_os = "windows"))]
+use gpui::{App, ClickEvent, Window};
+use gpui::{Div, Stateful, div, prelude::*, px, rgb};
 use std::path::Path;
 
 pub(super) const TOOLBAR_HEIGHT: f32 = 22.0;
@@ -9,7 +11,11 @@ pub(super) const WINDOW_CONTROL_HEIGHT: f32 = TOOLBAR_HEIGHT;
 // Keep every transport action, full view name and useful output status at the
 // minimum window width. Reserve the wide single-row bar for the three-zone
 // layout with the longest input policy, position readout and status indicators.
-pub(super) const WIDE_TOOLBAR_MIN_WIDTH: f32 = 1_288.0;
+pub(super) const WIDE_TOOLBAR_MIN_WIDTH: f32 = if cfg!(target_os = "windows") {
+    1_306.0
+} else {
+    1_288.0
+};
 pub(super) fn toolbar_height(width: f32) -> f32 {
     if width < WIDE_TOOLBAR_MIN_WIDTH {
         // Two full rows plus the existing bottom divider.
@@ -28,6 +34,7 @@ pub(super) fn project_title(document_path: Option<&Path>) -> String {
         .unwrap_or_else(|| "hex".into())
 }
 
+#[cfg(not(target_os = "windows"))]
 #[derive(Clone, Copy)]
 pub(super) enum TitlebarControl {
     Close,
@@ -35,6 +42,7 @@ pub(super) enum TitlebarControl {
     Fullscreen,
 }
 
+#[cfg(not(target_os = "windows"))]
 pub(super) fn window_controls(
     on_control: impl Fn(TitlebarControl) -> Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>,
 ) -> Stateful<Div> {
@@ -102,7 +110,7 @@ pub(super) fn window_controls(
 }
 
 pub(super) fn toolbar_row() -> Stateful<Div> {
-    div()
+    let row = div()
         .id("editor-toolbar")
         .debug_selector(|| "editor-toolbar".into())
         .h(px(TOOLBAR_HEIGHT))
@@ -114,13 +122,19 @@ pub(super) fn toolbar_row() -> Stateful<Div> {
         .pr_2()
         .border_b_1()
         .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-        .bg(rgb(theme::color(theme::PaletteRole::Surface)))
-        .on_click(|event, window, cx| {
+        .bg(rgb(theme::color(theme::PaletteRole::Surface)));
+    if cfg!(target_os = "windows") {
+        // On Windows, `WindowControlArea::Drag` (`HTCAPTION`) handles
+        // double-click maximize/restore natively.
+        row
+    } else {
+        row.on_click(|event, window, cx| {
             if event.standard_click() && event.click_count() == 2 {
                 cx.stop_propagation();
                 window.titlebar_double_click();
             }
         })
+    }
 }
 
 #[cfg(all(test, not(feature = "ui-test-support")))]
@@ -372,6 +386,43 @@ mod ui_tests {
                     assert!(control.left() >= right && control.right() <= tempo.left());
                     assert!(control.bottom() <= toolbar.top() + px(super::WINDOW_CONTROL_HEIGHT));
                     right = control.right();
+                }
+            } else if cfg!(target_os = "windows") {
+                let drag = visual.debug_bounds("window-drag-region").unwrap();
+                assert_eq!(drag.left(), toolbar.left());
+                assert_eq!(drag.right(), toolbar.right());
+                assert_eq!(
+                    drag.top(),
+                    toolbar.top() + px(crate::window_chrome::WINDOWS_TOP_RESIZE_INSET)
+                );
+                assert_eq!(
+                    drag.bottom(),
+                    toolbar.top() + px(super::WINDOW_CONTROL_HEIGHT)
+                );
+                let min = visual.debug_bounds("window-control-minimize").unwrap();
+                let max = visual.debug_bounds("window-control-maximize").unwrap();
+                let close = visual.debug_bounds("window-control-close").unwrap();
+                for control in [min, max, close] {
+                    assert_eq!(
+                        control.size,
+                        gpui::size(
+                            px(crate::window_chrome::WINDOWS_CAPTION_BUTTON_WIDTH),
+                            px(super::WINDOW_CONTROL_HEIGHT),
+                        )
+                    );
+                    assert_eq!(control.top(), toolbar.top());
+                }
+                assert!(min.right() <= max.left() && max.right() <= close.left());
+                assert_eq!(close.right(), toolbar.right());
+                assert!(
+                    center_zone.right() <= min.left(),
+                    "{width}: center={center_zone:?} min={min:?}"
+                );
+                if width >= super::WIDE_TOOLBAR_MIN_WIDTH {
+                    assert!(
+                        mode.right() <= min.left(),
+                        "{width}: mode={mode:?} min={min:?}"
+                    );
                 }
             }
         }

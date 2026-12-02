@@ -13,7 +13,12 @@ use hex_session::service::Request as SessionRequest;
 
 impl EditorView {
     pub(super) fn attach_workspace_actions(root: gpui::Div, cx: &mut Context<Self>) -> gpui::Div {
-        root.capture_action(
+        root.on_action(
+            cx.trace(|_, _: &super::super::ToggleFullscreen, window, _| {
+                window.toggle_fullscreen();
+            }),
+        )
+        .capture_action(
             cx.trace(|view, _: &super::super::SearchBrowser, window, cx| {
                 view.search_browser(window, cx);
             }),

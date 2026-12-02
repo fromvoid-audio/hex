@@ -415,6 +415,7 @@ pub(super) struct PendingSceneDuplicate {
 actions!(
     hex_editor,
     [
+        ToggleFullscreen,
         TogglePlay,
         ToggleTrackLatency,
         ToggleBrowser,

@@ -520,7 +520,7 @@ fn level_badge(line: &LogLine) -> (&'static str, hex_project::ElementColor) {
 }
 
 impl Render for Viewer {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let snapshot = self.snapshot.clone();
         let rows = self.rows.clone();
         let selection = self
@@ -672,27 +672,34 @@ impl Render for Viewer {
             .bg(rgb(theme::color(theme::PaletteRole::Background)))
             .child(
                 div()
+                    .relative()
                     .h(px(34.0))
                     .pl(px(theme::TITLEBAR_LEADING_INSET))
-                    .pr(px(8.0))
+                    .pr(px(theme::TITLEBAR_TRAILING_INSET))
                     .flex()
                     .items_center()
                     .gap(px(6.0))
+                    .children(crate::window_chrome::windows_drag_region(window, 34.0))
                     .child(theme::text("diagnostic log · utc"))
                     .child(
                         control("previous session")
+                            .when(cfg!(target_os = "windows"), |btn| btn.occlude())
                             .on_click(cx.listener(|view, _, _, cx| view.shift_session(-1, cx))),
                     )
                     .child(
                         control("next session")
+                            .when(cfg!(target_os = "windows"), |btn| btn.occlude())
                             .on_click(cx.listener(|view, _, _, cx| view.shift_session(1, cx))),
                     )
                     .child(div().flex_1().overflow_hidden().child(session))
                     .child(
-                        control("refresh").on_click(cx.listener(|view, _, _, cx| view.reload(cx))),
+                        control("refresh")
+                            .when(cfg!(target_os = "windows"), |btn| btn.occlude())
+                            .on_click(cx.listener(|view, _, _, cx| view.reload(cx))),
                     )
                     .child(
                         control("report...")
+                            .when(cfg!(target_os = "windows"), |btn| btn.occlude())
                             .debug_selector(|| "log-report".into())
                             .on_click(cx.listener(|view, _, _, cx| {
                                 if !crate::editor::issue_report::open_from_app(cx) {
@@ -700,7 +707,10 @@ impl Render for Viewer {
                                     cx.notify();
                                 }
                             })),
-                    ),
+                    )
+                    .children(crate::window_chrome::windows_caption_controls(
+                        window, 34.0, None,
+                    )),
             )
             .child(
                 div()
