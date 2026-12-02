@@ -21,6 +21,7 @@ use std::{
 };
 
 pub(super) struct Source {
+    pub(super) playback_window: hex_storage::playback_cache::PlaybackWindow,
     pub(super) definition: SourceDefinition,
     pub(super) asset_index: usize,
     pub(super) plan: ResamplePlan,
@@ -35,6 +36,26 @@ pub(super) fn pitch_law(law: hex_project::WarpResampler) -> Resampler {
     match law {
         hex_project::WarpResampler::V1 => Resampler::V1,
         hex_project::WarpResampler::V2 => Resampler::V2,
+    }
+}
+
+fn playback_window_bytes(config: StreamConfig, definitions: &[SourceDefinition]) -> usize {
+    if definitions.len() < 64 {
+        return 0;
+    }
+    let n = definitions
+        .iter()
+        .filter(|d| d.playback_cache.is_some())
+        .count();
+    let readers =
+        definitions.len().min(super::MAX_OPEN_STREAM_READERS) * hex_media::VERIFIED_WAV_PAGE_BYTES;
+    let page = hex_engine::STREAM_PAGE_FRAMES * std::mem::size_of::<hex_engine::Frame>();
+    let affordable = config.max_reader_scratch_bytes.saturating_sub(readers) / n.max(1) / page;
+    match affordable {
+        0 | 1 => 0,
+        2 | 3 => 2 * page,
+        4..=7 => 4 * page,
+        _ => 8 * page,
     }
 }
 
@@ -101,7 +122,10 @@ pub(crate) fn preparation_data_bound(
             .iter()
             .filter(|d| d.playback_cache.is_some())
             .count()
-            .checked_mul(hex_storage::playback_cache::PlaybackCache::owner_payload_bytes())?,
+            .checked_mul(
+                hex_storage::playback_cache::PlaybackCache::owner_payload_bytes()
+                    .checked_add(playback_window_bytes(config, definitions))?,
+            )?,
         count.checked_mul(std::mem::size_of::<Source>())?,
         paths,
         paths,
@@ -342,6 +366,7 @@ pub(super) fn build_catalog_with_progress(
     if definitions.len() > config.max_sources {
         return Err(StreamFailureKind::CapacityExhausted);
     }
+    let window_bytes = playback_window_bytes(*config, &definitions);
     let max_open_readers = (config.max_reader_scratch_bytes / hex_media::VERIFIED_WAV_PAGE_BYTES)
         .clamp(1, MAX_OPEN_STREAM_READERS);
     let mut catalog_path_bytes = 0_usize;
@@ -630,7 +655,20 @@ pub(super) fn build_catalog_with_progress(
             None
         };
         checked();
+        let playback_window = hex_storage::playback_cache::PlaybackWindow::new(
+            if definition.playback_cache.is_some() {
+                window_bytes
+            } else {
+                0
+            },
+        )
+        .map_err(|_| StreamFailureKind::CapacityExhausted)?;
+        data.playback_windows = data
+            .playback_windows
+            .checked_add(playback_window.backing_bytes())
+            .ok_or(StreamFailureKind::CapacityExhausted)?;
         sources.push(Source {
+            playback_window,
             definition,
             asset_index,
             plan,
@@ -664,6 +702,7 @@ pub(super) fn build_catalog_with_progress(
             plan,
             pitch: _,
             repitch: _,
+            playback_window: _,
         } = source;
         if !kernels
             .iter()

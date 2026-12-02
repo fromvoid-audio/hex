@@ -83,6 +83,7 @@ pub struct WorkerData {
     pub constructor_complete: bool,
     pub granular: Option<crate::GranularRuntimeData>,
     pub source_slots: AllocationData,
+    pub playback_windows: usize,
     pub definition_paths: usize,
     pub reader_paths: usize,
     /// Digest backing plus sized manifest owner DATA, conservatively charged
@@ -122,6 +123,7 @@ impl WorkerData {
             self.granular
                 .map_or(Some(0), crate::GranularRuntimeData::bytes)?,
             self.source_slots.bytes()?,
+            self.playback_windows,
             self.definition_paths,
             self.reader_paths,
             self.manifests,
