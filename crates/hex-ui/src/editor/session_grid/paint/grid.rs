@@ -1,0 +1,436 @@
+//! Session grid container, track header strip and pinned console layout.
+
+use super::super::*;
+
+impl EditorView {
+    pub(in crate::editor) fn session_grid(
+        &mut self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let Some(state) = self.state.clone() else {
+            return div().flex_1().min_h_0();
+        };
+        let revision = state.revision;
+        let generation = self.project_generation;
+        let tracks = state.project.tracks();
+        let scenes = state.project.scenes();
+        let audible = self.audio_pub.audible_playback.as_ref().map(|candidate| {
+            (
+                candidate.audio_revision,
+                candidate.state.revision,
+                candidate.project_generation,
+            )
+        });
+        let route_snapshot = self.audio.as_ref().and_then(|audio| {
+            self.session_grid.routes.matching_snapshot(
+                audio.control.output_identity()?,
+                audible,
+                revision,
+                generation,
+            )
+        });
+        let transport_playing = self
+            .audio_status()
+            .is_some_and(|status| status.playing.load(std::sync::atomic::Ordering::Acquire));
+        let routes_ready = route_snapshot.is_some_and(|snapshot| {
+            self.session_grid.routes.routes_available(
+                snapshot,
+                &state.project,
+                revision,
+                generation,
+            )
+        });
+        let available_width = self.workspace_body_width(window);
+        crate::editor::device_panel::retire_removed_send_controls(self, cx);
+        let pending_send = crate::editor::device_panel::pending_send(self, cx);
+        let pending_return = self
+            .track_name
+            .pending_return(generation)
+            .or_else(|| self.track_gain_controls.pending_return_gain(generation, cx))
+            .or_else(|| pending_send.map(|(_, id)| id));
+        let return_page = self.session_grid.console_returns.page(
+            &state.project,
+            generation,
+            available_width - TRACK_COLUMN_WIDTH - SCENE_HEADER_WIDTH - 12.0,
+            pending_return,
+        );
+        let return_width = return_page.width();
+        let visible_columns = ((available_width - return_width - SCENE_HEADER_WIDTH - 12.0)
+            / TRACK_COLUMN_WIDTH)
+            .floor()
+            .max(1.0) as usize;
+        self.session_grid.visible_columns = visible_columns;
+        let indices = &self.arrangement_focus.projection.console_indices;
+        if let Some(index) = pending_send.and_then(|(track, _)| {
+            indices.iter().position(|&index| {
+                tracks
+                    .get(index)
+                    .is_some_and(|candidate| candidate.id() == track)
+            })
+        }) {
+            let range = crate::editor::console_track_page::visible_track_range(
+                indices.len(),
+                self.session_grid.track_start,
+                visible_columns,
+            );
+            if index < range.start || index >= range.end {
+                self.session_grid.track_start = index.saturating_sub(visible_columns - 1);
+            }
+        }
+        let track_count = indices.len();
+        let page = self.session_track_page(&state.project, visible_columns);
+        let column_start = page.range.start;
+        let next_track = page.next;
+        let frame = ColumnFrame::capture(self, window, revision);
+        let row_context = SessionRowContext {
+            frame,
+            revision,
+            generation,
+            page: page.clone(),
+            route_snapshot,
+            routes_ready,
+            transport_playing,
+            stroke: 1.0 / window.scale_factor().max(1.0),
+            return_width,
+        };
+        let header = div()
+            .relative()
+            .w_full()
+            .h(px(TRACK_HEADER_HEIGHT))
+            .flex_shrink_0()
+            .flex()
+            .border_b_1()
+            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            .children(
+                page.displayed_columns()
+                    .enumerate()
+                    .filter_map(|(index, column)| match column {
+                        Some(column) => tracks
+                            .get(column.index)
+                            .filter(|track| track.id() == column.id)
+                            .map(Ok),
+                        None => page.proposal_at(index).map(Err),
+                    })
+                    .map(|column| {
+                        let track = match column {
+                            Ok(track) => track,
+                            Err(TrackProposal::Device { .. }) => {
+                                return self.proposed_session_track(TRACK_COLUMN_WIDTH, cx);
+                            }
+                            Err(TrackProposal::Empty(id)) => {
+                                return self.proposed_session_empty_track(id, TRACK_COLUMN_WIDTH);
+                            }
+                        };
+                        let track_id = track.id();
+                        let selected = self.track_selection.contains(track_id);
+                        let hierarchy_indent = self.track_hierarchy_indent.pixels(track_id);
+                        let ancestors = self.track_hierarchy_indent.ancestors(track_id);
+                        let band_height = ancestors.len() as f32 * GROUP_BAND_HEIGHT;
+                        let group_bands = ancestors
+                            .iter()
+                            .enumerate()
+                            .map(|(depth, &(ancestor, color))| {
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .right_0()
+                                    .top(px(depth as f32 * GROUP_BAND_HEIGHT))
+                                    .h(px(GROUP_BAND_HEIGHT))
+                                    .debug_selector(move || {
+                                        format!(
+                                            "session-group-band-{}-{}",
+                                            track_id.value(),
+                                            ancestor.value()
+                                        )
+                                    })
+                                    .bg(rgb(theme::element_colors(color).accent))
+                            })
+                            .collect::<Vec<_>>();
+                        let header_focus = self.track_header_focus(track_id, cx);
+                        let click_focus = header_focus.clone();
+                        let header = div()
+                            .id(("session-track", track.id().value()))
+                            .track_focus(&header_focus)
+                            .key_context("hex_track_header")
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(
+                                    move |view, event: &gpui::MouseDownEvent, window, cx| {
+                                        if event.click_count == 1 {
+                                            view.begin_track_reorder(
+                                                track_id,
+                                                event.position,
+                                                window,
+                                                cx,
+                                            );
+                                        }
+                                    },
+                                ),
+                            )
+                            .on_click(cx.listener(
+                                move |view, event: &gpui::ClickEvent, window, cx| {
+                                    view.select_track_with_modifiers(
+                                        track_id,
+                                        event.modifiers(),
+                                        window,
+                                    );
+                                    view.session_grid.selected_cell = None;
+                                    view.session_grid.selected_scene = None;
+                                    click_focus.focus(window);
+                                    cx.notify();
+                                },
+                            ))
+                            .debug_selector(move || format!("session-track-{}", track_id.value()))
+                            .relative()
+                            .children(selected.then(|| {
+                                div()
+                                    .absolute()
+                                    .inset_0()
+                                    .border_1()
+                                    .border_color(rgb(theme::color(theme::PaletteRole::Primary)))
+                                    .debug_selector(move || {
+                                        format!("selected-console-track-{}", track_id.value())
+                                    })
+                            }))
+                            .children(group_bands)
+                            .child(
+                                div()
+                                    .absolute()
+                                    .left_0()
+                                    .right_0()
+                                    .top(px(band_height))
+                                    .h(px(4.0))
+                                    .debug_selector(move || {
+                                        format!("session-track-color-strip-{}", track_id.value())
+                                    })
+                                    .bg(rgb(theme::element_colors(track.color()).accent)),
+                            )
+                            .on_mouse_down(
+                                gpui::MouseButton::Right,
+                                cx.listener(
+                                    move |view, event: &gpui::MouseDownEvent, window, cx| {
+                                        cx.stop_propagation();
+                                        view.open_track_color_context_menu(
+                                            event.position,
+                                            track_id,
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                ),
+                            )
+                            .w(px(TRACK_COLUMN_WIDTH))
+                            .pt(px(if band_height > 0.0 {
+                                band_height + 4.0
+                            } else {
+                                0.0
+                            }))
+                            .flex_shrink_0()
+                            .px_2()
+                            .flex()
+                            .items_center()
+                            .border_l_1()
+                            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                            .bg(rgb(theme::element_colors(track.color()).accent))
+                            .text_size(px(11.0))
+                            .line_height(px(14.0))
+                            .text_color(rgb(theme::color(theme::PaletteRole::ClipText)))
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .truncate()
+                                    .flex()
+                                    .items_center()
+                                    .debug_selector(move || {
+                                        format!("session-track-label-{}", track_id.value())
+                                    })
+                                    .children((hierarchy_indent > 0.0).then(|| {
+                                        div()
+                                            .w(px(hierarchy_indent))
+                                            .flex_shrink_0()
+                                            .debug_selector(move || {
+                                                format!(
+                                                    "track-hierarchy-indent-{}",
+                                                    track_id.value()
+                                                )
+                                            })
+                                    }))
+                                    .children(track.is_group().then(|| {
+                                        let folded =
+                                            self.arrangement_focus.projection.folded(track_id);
+                                        div()
+                                            .id(("console-group-fold", track_id.value()))
+                                            .debug_selector(move || {
+                                                format!("console-group-fold-{}", track_id.value())
+                                            })
+                                            .w(px(14.0))
+                                            .flex_shrink_0()
+                                            .cursor_pointer()
+                                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                                cx.stop_propagation()
+                                            })
+                                            .on_click(cx.listener(move |view, _, _, cx| {
+                                                cx.stop_propagation();
+                                                if view.mode == EditorMode::Session
+                                                    && view.track_view_change_available(cx)
+                                                    && view
+                                                        .state
+                                                        .as_ref()
+                                                        .and_then(|state| {
+                                                            state.project.track(track_id)
+                                                        })
+                                                        .is_some_and(hex_project::Track::is_group)
+                                                {
+                                                    view.arrangement_focus
+                                                        .projection
+                                                        .toggle_fold(track_id);
+                                                    view.reconcile_arrangement_focus();
+                                                    cx.notify();
+                                                }
+                                            }))
+                                            .tooltip(move |_, cx| {
+                                                cx.new(|_| crate::editor::transport::MiniTooltip {
+                                                    kind: crate::tooltips::Kind::Identification,
+                                                    description: if folded {
+                                                        "expand group"
+                                                    } else {
+                                                        "fold group"
+                                                    }
+                                                    .into(),
+                                                })
+                                                .into()
+                                            })
+                                            .child(theme::text(if folded { "▸" } else { "▾" }))
+                                    }))
+                                    .child(div().flex_1().min_w_0().truncate().child(theme::text(
+                                        hex_session::service::text::verbatim(track.name()),
+                                    )))
+                                    .children(self.track_performance_indicator(
+                                        hex_engine::OutputCaptureId::Track(track_id),
+                                    ))
+                                    .children(self.track_latency_indicator(
+                                        crate::editor::track_latency::Owner::Track(track_id),
+                                    ))
+                                    .children(self.track_tags_header(track, cx)),
+                            )
+                            .children(self.route_marker_for_track(
+                                track.id().value(),
+                                route_snapshot,
+                                routes_ready,
+                                transport_playing,
+                            ))
+                            .children([self.focal_header_slot_or_inline(track_id)]);
+                        let header = self.device_drop_header(track_id, header, cx);
+                        header.child(self.console_column_edge(
+                            Some(track_id),
+                            SessionSceneTarget::Insert { before: None },
+                            frame,
+                            true,
+                            format!("console-column-header-before-{}", track_id.value()),
+                            cx,
+                        ))
+                    }),
+            )
+            .child(
+                self.console_column_surface(
+                    div()
+                        .id("console-column-header-tail")
+                        .debug_selector(|| "console-column-header-tail".into())
+                        .flex_1()
+                        .min_w(px(12.0))
+                        .h_full(),
+                    next_track,
+                    SessionSceneTarget::Insert { before: None },
+                    frame,
+                    true,
+                    cx,
+                ),
+            );
+        let header = crate::editor::console_columns::pinned_row(
+            header,
+            return_width,
+            self.console_main_header(SCENE_HEADER_WIDTH, &return_page, frame, cx),
+            TRACK_HEADER_HEIGHT,
+        )
+        .child(self.console_reorder_layer(
+            page.clone(),
+            frame,
+            TRACK_COLUMN_WIDTH,
+            SCENE_HEADER_WIDTH + return_width,
+            cx,
+        ));
+
+        let scene_rows = uniform_list(
+            "session-scene-rows",
+            scenes.len().saturating_add(1),
+            cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
+                let mut rows = Vec::with_capacity(range.end.saturating_sub(range.start));
+                for index in range {
+                    rows.push(this.session_scene_row(index, row_context.clone(), cx));
+                }
+                rows
+            }),
+        )
+        .flex_1()
+        .min_h_0()
+        .track_scroll(self.session_grid.scene_scroll.clone());
+
+        let route_feedback = if routes_ready {
+            None
+        } else if route_snapshot.is_some() || self.audio.is_none() {
+            Some("session routes unavailable")
+        } else {
+            Some("audio updating")
+        };
+        let body = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .w_full()
+                    .min_w_0()
+                    .flex_shrink_0()
+                    .flex()
+                    .overflow_hidden()
+                    .child(header),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .flex()
+                    .child(scene_rows),
+            )
+            .child(self.console_mixer_row(
+                &page,
+                TRACK_COLUMN_WIDTH,
+                SCENE_HEADER_WIDTH,
+                &return_page,
+                cx,
+            ))
+            .children(self.console_return_bank(&return_page, frame, SCENE_HEADER_WIDTH, cx));
+        div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .min_h_0()
+            .flex()
+            .flex_col()
+            .child(self.session_toolbar(
+                cx,
+                visible_columns,
+                column_start,
+                track_count,
+                route_feedback,
+            ))
+            .child(body)
+            .child(self.track_reorder_events(cx))
+    }
+}

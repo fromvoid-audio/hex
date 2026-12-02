@@ -1,0 +1,345 @@
+//! Session grid toolbar actions, track paging and cell helpers.
+
+use super::super::*;
+
+impl EditorView {
+    pub(in crate::editor::session_grid) fn session_toolbar(
+        &self,
+        cx: &mut Context<Self>,
+        page_size: usize,
+        page_start: usize,
+        track_count: usize,
+        route_feedback: Option<&'static str>,
+    ) -> Div {
+        let revision = self.state.as_ref().map(|state| state.revision);
+        let generation = self.project_generation;
+        let selected_scene = self.session_grid.selected_scene;
+        let selected_track = self
+            .session_grid
+            .selected_cell
+            .map(|cell| cell.0)
+            .or(self.selected_track);
+        let mut row = div()
+            .h(px(26.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_1()
+            .border_b_1()
+            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            .bg(rgb(theme::color(theme::PaletteRole::Surface)));
+        row = row
+            .child(
+                self.session_icon(
+                    "‹",
+                    "previous tracks",
+                    "session-page-previous",
+                    cx.listener(move |view, _, _, cx| {
+                        if !view.track_reorder_active() && view.track_view_change_available(cx) {
+                            view.session_grid.track_start =
+                                page_start.saturating_sub(page_size.max(1));
+                        }
+                        cx.notify();
+                    }),
+                )
+                .opacity(if page_start == 0 { 0.45 } else { 1.0 }),
+            )
+            .child(self.session_icon(
+                "+",
+                "add scene",
+                "session-add-scene",
+                cx.listener(move |view, _, _, cx| {
+                    if revision
+                        .is_some_and(|revision| view.session_callback_current(revision, generation))
+                    {
+                        view.enqueue(Request::Edit(Command::AddScene {
+                            name: format!(
+                                "scene {}",
+                                view.state
+                                    .as_ref()
+                                    .map_or(1, |state| state.project.scenes().len() + 1)
+                            ),
+                        }));
+                    }
+                    cx.notify();
+                }),
+            ))
+            .child(self.session_icon(
+                "▶",
+                "launch selected scene",
+                "session-launch-selected-scene",
+                cx.listener(move |view, _, _, cx| {
+                    if let (Some(scene), Some(revision)) = (selected_scene, revision)
+                        && view.session_callback_current(revision, generation)
+                    {
+                        view.launch_scene(scene, revision, view.session_grid.quantization);
+                    }
+                    cx.notify();
+                }),
+            ))
+            .child(self.session_icon(
+                "■",
+                "stop selected track",
+                "session-stop-track",
+                cx.listener(move |view, _, _, cx| {
+                    if let (Some(track), Some(revision)) = (selected_track, revision)
+                        && view.session_callback_current(revision, generation)
+                    {
+                        view.queue_session_command(
+                            with_quantization(
+                                SessionPlaybackCommand::StopTrack {
+                                    track,
+                                    quantization: LaunchQuantization::Immediate,
+                                },
+                                view.session_grid.quantization,
+                            ),
+                            revision,
+                        );
+                    }
+                    cx.notify();
+                }),
+            ))
+            .child(self.session_icon(
+                "■■",
+                "stop all session clips",
+                "session-stop-all",
+                cx.listener(move |view, _, _, cx| {
+                    if let Some(revision) = revision
+                        .filter(|revision| view.session_callback_current(*revision, generation))
+                    {
+                        view.queue_session_command(
+                            with_quantization(
+                                SessionPlaybackCommand::StopAllClips {
+                                    quantization: LaunchQuantization::Immediate,
+                                },
+                                view.session_grid.quantization,
+                            ),
+                            revision,
+                        );
+                    }
+                    cx.notify();
+                }),
+            ))
+            .child(self.session_icon(
+                "↩",
+                "back to arrange view",
+                "session-back-arrangement",
+                cx.listener(move |view, _, _, cx| {
+                    if let Some(revision) = revision
+                        .filter(|revision| view.session_callback_current(*revision, generation))
+                    {
+                        view.queue_session_command(
+                            with_quantization(
+                                SessionPlaybackCommand::BackToArrangement {
+                                    quantization: LaunchQuantization::Immediate,
+                                },
+                                view.session_grid.quantization,
+                            ),
+                            revision,
+                        );
+                    }
+                    view.set_mode(EditorMode::Arrangement);
+                    cx.notify();
+                }),
+            ));
+        if self.session_grid.selected_cell.is_none()
+            && let (Some(scene), Some(revision)) = (selected_scene, revision)
+        {
+            let can_move_up = self.state.as_ref().is_some_and(|state| {
+                crate::editor::session_navigation::resolve_scene_move(
+                    &state.project,
+                    scene,
+                    crate::editor::session_navigation::Direction::Up,
+                )
+                .is_some()
+            });
+            let can_move_down = self.state.as_ref().is_some_and(|state| {
+                crate::editor::session_navigation::resolve_scene_move(
+                    &state.project,
+                    scene,
+                    crate::editor::session_navigation::Direction::Down,
+                )
+                .is_some()
+            });
+            row = row
+                .child(self.session_icon(
+                    "⧉",
+                    "duplicate scene · cmd-d",
+                    "session-duplicate-scene",
+                    cx.listener(move |view, _, _, cx| {
+                        view.duplicate_scene_if_current(scene, revision, generation);
+                        cx.notify();
+                    }),
+                ))
+                .child(
+                    self.session_icon(
+                        "↑",
+                        "move scene up · cmd-alt-up",
+                        "session-move-scene-up",
+                        cx.listener(move |view, _, _, cx| {
+                            view.move_scene_if_current(
+                                scene,
+                                crate::editor::session_navigation::Direction::Up,
+                                revision,
+                                generation,
+                            );
+                            cx.notify();
+                        }),
+                    )
+                    .opacity(if can_move_up { 1.0 } else { 0.45 }),
+                )
+                .child(
+                    self.session_icon(
+                        "↓",
+                        "move scene down · cmd-alt-down",
+                        "session-move-scene-down",
+                        cx.listener(move |view, _, _, cx| {
+                            view.move_scene_if_current(
+                                scene,
+                                crate::editor::session_navigation::Direction::Down,
+                                revision,
+                                generation,
+                            );
+                            cx.notify();
+                        }),
+                    )
+                    .opacity(if can_move_down { 1.0 } else { 0.45 }),
+                );
+        }
+        row = row.child(self.session_icon(
+            "×",
+            "cancel queued session launches",
+            "session-cancel-pending",
+            cx.listener(move |view, _, _, cx| {
+                if let Some(revision) = revision
+                    && view.session_callback_current(revision, generation)
+                {
+                    view.queue_session_command(
+                        SessionPlaybackCommand::CancelPending { track: None },
+                        revision,
+                    );
+                }
+                cx.notify();
+            }),
+        ));
+        row = row.child(
+            self.session_icon(
+                "›",
+                "next tracks",
+                "session-page-next",
+                cx.listener(move |view, _, _, cx| {
+                    if !view.track_reorder_active() && view.track_view_change_available(cx) {
+                        view.session_grid.track_start = page_start
+                            .saturating_add(page_size.max(1))
+                            .min(track_count.saturating_sub(page_size));
+                    }
+                    cx.notify();
+                }),
+            )
+            .opacity(if page_start.saturating_add(page_size) >= track_count {
+                0.45
+            } else {
+                1.0
+            }),
+        );
+        if track_count > 0 {
+            let first = page_start.saturating_add(1).min(track_count);
+            let last = page_start.saturating_add(page_size).min(track_count);
+            row = row.child(
+                div()
+                    .px_1()
+                    .text_xs()
+                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .child(theme::text(format!(
+                        "tracks {first}–{last} / {track_count}"
+                    ))),
+            );
+        }
+
+        if let Some((track, scene)) = self.session_grid.selected_cell {
+            let is_empty_destination = self.state.as_ref().is_some_and(|state| {
+                state.project.track(track).is_some()
+                    && state.project.session_cell(track, scene).is_none()
+            });
+            if is_empty_destination {
+                row = row.child(self.session_icon(
+                    "↓",
+                    "import audio source to empty cell · one-shot",
+                    "session-import-audio-source",
+                    cx.listener(move |view, _, _, cx| {
+                        if revision.is_some_and(|revision| {
+                            view.session_callback_current(revision, generation)
+                        }) {
+                            view.import_audio_to_session_dialog(track, scene, cx);
+                        }
+                        cx.notify();
+                    }),
+                ));
+                row = row.child(self.session_icon(
+                    "♪",
+                    "create midi cell",
+                    "session-create-midi",
+                    cx.listener(move |view, _, _, cx| {
+                        if revision.is_some_and(|revision| {
+                            view.session_callback_current(revision, generation)
+                        }) {
+                            view.create_session_midi(track, scene);
+                        }
+                        cx.notify();
+                    }),
+                ));
+            }
+            row = row
+                .child(self.session_icon(
+                    "⇥",
+                    "copy audio source from arrange view · one-shot source only",
+                    "session-copy-audio-source",
+                    cx.listener(move |view, _, _, cx| {
+                        if revision.is_some_and(|revision| {
+                            view.session_callback_current(revision, generation)
+                        }) {
+                            view.copy_arrangement_audio_to_session(track, scene);
+                        }
+                        cx.notify();
+                    }),
+                ))
+                .child(self.session_icon(
+                    "♪",
+                    "copy selected arrange view midi clip",
+                    "session-copy-midi",
+                    cx.listener(move |view, _, _, cx| {
+                        if revision.is_some_and(|revision| {
+                            view.session_callback_current(revision, generation)
+                        }) {
+                            view.copy_arrangement_midi_to_session(track, scene);
+                        }
+                        cx.notify();
+                    }),
+                ))
+                .child(self.session_icon(
+                    "■",
+                    "set stop cell",
+                    "session-set-stop",
+                    cx.listener(move |view, _, _, cx| {
+                        if revision.is_some_and(|revision| {
+                            view.session_callback_current(revision, generation)
+                        }) {
+                            view.set_session_stop_cell(track, scene);
+                        }
+                        cx.notify();
+                    }),
+                ));
+        }
+        if let Some(message) = route_feedback {
+            row = row.child(
+                div()
+                    .px_1()
+                    .text_xs()
+                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .child(theme::text(message)),
+            );
+        }
+        row
+    }
+}
