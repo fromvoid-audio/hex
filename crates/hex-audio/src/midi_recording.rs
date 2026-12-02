@@ -480,6 +480,14 @@ impl Callback {
                 audible_frame
             };
             if matches!(note.event, MidiCaptureEvent::On { .. }) {
+                // The arrangement loop can extend beyond this clip. Only
+                // admitted gates consume capacity. Releases outside the
+                // window may still close a gate from the previous pass.
+                if content_frame < target.capture.first_frame
+                    || content_frame >= target.capture.end_frame
+                {
+                    continue;
+                }
                 if self.note_ons >= MAX_TAKE_NOTES {
                     self.abort(AbortReason::TakeFull);
                     return;
@@ -708,6 +716,49 @@ mod tests {
         assert!(control.try_receipt().is_none());
         assert!(control.begin(next).is_ok());
     }
+    #[test]
+    fn loop_onsets_outside_the_clip_do_not_consume_take_capacity() {
+        let (mut control, mut callback) = channel();
+        let mut target = target();
+        target.capture.first_frame = 2;
+        target.capture.end_frame = 3;
+        target.capture.loop_region = Some((0, 8));
+        control.begin(target).unwrap();
+        let requested = callback.next_arm().unwrap();
+        callback.accept(requested);
+        callback.note_ons = MAX_TAKE_NOTES - 1;
+        let clock = MidiCaptureClock {
+            content_frame: 0,
+            performance_frame: 0,
+            loop_pass: 1,
+        };
+        let notes = [
+            note(target, 0),
+            note(target, 2),
+            note(target, 3),
+            note(target, 4),
+        ];
+        callback.stage(clock, 5, 0);
+        callback.delivered(MidiCaptureRender {
+            binding: target.capture,
+            clock,
+            frames: 5,
+            events: &notes,
+        });
+        callback.finish();
+        assert!(matches!(control.try_receipt(), Some(Receipt::Armed { .. })));
+        for frame in [2, 3] {
+            assert!(
+                matches!(control.try_receipt(),Some(Receipt::Note{content_frame,..}) if content_frame==frame)
+            );
+        }
+        assert!(matches!(
+            control.try_receipt(),
+            Some(Receipt::Finished { .. })
+        ));
+        assert!(control.try_receipt().is_none());
+    }
+
     #[test]
     fn note_limit_and_clock_refusals_are_explicit_and_do_not_publish_finish() {
         for invalid_clock in [false, true] {
