@@ -89,6 +89,7 @@ pub(super) fn build_overdub_or_place_command(
         && clip.source_start() == BeatTime::ZERO
         && clip.playback_offset() == BeatTime::ZERO
         && clip.source_length() == clip.length()
+        && clip.source().effective_end() == clip.length()
     {
         return Ok(extend_clip_command(
             clip.id(),

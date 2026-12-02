@@ -935,6 +935,85 @@ fn capture_track_auto_creates_clip_when_empty_and_supports_undo_redo_and_save_re
 }
 
 #[test]
+fn extending_recording_respects_a_narrow_scope_and_refuses_hidden_notes() {
+    let (project, track, clip) = fixture();
+    let mut e = Editor::new(project, 8).unwrap();
+    e.execute(Command::ResizeMidiClipView {
+        clip,
+        operation: hex_project::MidiViewResizeOperation::RepeatOuterEnd { beat: beat(6) },
+    })
+    .unwrap();
+    e.execute(Command::SetMidiClipSource {
+        clip,
+        source_length: beat(4),
+        source_start: beat(1),
+        loop_start: beat(1),
+        loop_end: beat(3),
+        length: beat(2),
+        looping: false,
+    })
+    .unwrap();
+    let expression = [RecordedNoteExpression {
+        initial: hex_project::NoteExpression {
+            pressure: 70,
+            ..Default::default()
+        },
+        points: vec![],
+    }];
+    for hidden in [false, true] {
+        if hidden {
+            e.execute(Command::AddMidiNote {
+                clip,
+                start: beat(3),
+                duration: beat(1),
+                pitch: 67,
+                channel: 0,
+                velocity: 90,
+            })
+            .unwrap();
+        }
+        for expr in [&[][..], &expression[..]] {
+            let original = e.project().midi_clip(clip).unwrap().clone();
+            assert_eq!(original.source().effective_end(), beat(3));
+            let binding = MidiTakeBinding::capture_track(
+                e.project(),
+                track,
+                12_000,
+                hex_project::ResolvedInputGrid::off(),
+            )
+            .unwrap();
+            let cmd = finish_take_with_expression(
+                e.project(),
+                &binding,
+                &[note(16_000, 19_000, 67)],
+                expr,
+                20_000,
+            )
+            .unwrap()
+            .unwrap();
+            let result = e.execute(cmd);
+            if hidden {
+                assert!(result.unwrap_err().0.contains("hidden source notes"));
+            } else {
+                result.unwrap();
+                let extended = e.project().midi_clip(clip).unwrap();
+                assert_eq!(extended.source_length(), beat(4));
+                assert_eq!(extended.source().effective_end(), beat(4));
+                let n = &extended.notes()[0];
+                let plan = extended
+                    .source_playback()
+                    .unwrap()
+                    .note_occurrences(n.start(), n.duration())
+                    .unwrap();
+                assert_eq!(plan.iter().next().unwrap().gate_duration(), n.duration());
+                assert!(e.undo());
+            }
+            assert_eq!(e.project().midi_clip(clip).unwrap(), &original);
+        }
+    }
+}
+
+#[test]
 fn capture_track_extends_existing_clip_past_end_as_one_atomic_persisted_edit() {
     let (project, track, clip) = fixture();
     let mut editor = Editor::new(project, 8).unwrap();
