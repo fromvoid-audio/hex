@@ -759,19 +759,19 @@ impl EditorView {
             if !visible.contains(&frame) {
                 return None;
             }
-            let x = (((frame - visible_start) as f32
+            let knot_x = ((frame - visible_start) as f32
                 / (visible_end - visible_start).saturating_sub(1).max(1) as f32)
-                * inner_width)
-                .clamp(inset, inner_width - inset);
+                * inner_width;
+            let x = knot_x.clamp(inset, inner_width - inset);
             let adjustment = i128::from(displayed_source) - i128::from(source);
-            Some((handle, x, gain, adjustment))
+            Some((handle, x, knot_x - x, gain, adjustment))
         });
         let [in_top, _, _, out_top, _, _] = placed;
         let top_overlap = in_top
             .zip(out_top)
-            .is_some_and(|((_, in_x, _, _), (_, out_x, _, _))| (in_x - out_x).abs() < size);
+            .is_some_and(|((_, in_x, ..), (_, out_x, ..))| (in_x - out_x).abs() < size);
         let narrow = width < 16.0 || controls.span() == 1;
-        for (handle, x, gain, source_adjustment) in placed.into_iter().flatten() {
+        for (handle, x, knot_offset_x, gain, source_adjustment) in placed.into_iter().flatten() {
             let y = match handle {
                 Handle::InTop => 20.0,
                 Handle::OutTop if top_overlap => 28.0,
@@ -804,7 +804,8 @@ impl EditorView {
                     .w(px(size))
                     .h(px(size))
                     .children([fade_handles::handle_shape(
-                        matches!(handle, Handle::InCurve | Handle::OutCurve),
+                        handle,
+                        knot_offset_x,
                         paint_state,
                     )])
                     .cursor(gpui::CursorStyle::Arrow)
