@@ -103,7 +103,7 @@ impl Session {
             conversion_version: asset.conversion_version(),
             source_audio: resident.source_audio.clone(),
             audio: resident.audio.clone(),
-            waveform: resident.waveform.as_ref().clone(),
+            waveform: std::sync::Arc::clone(&resident.waveform),
             file_identity: Some(identity),
         })
     }

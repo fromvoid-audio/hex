@@ -344,6 +344,7 @@ fn pre_decode_lookup_matches_only_an_unchanged_resident_file_and_shares_its_pcm(
         .unchanged_resident_import(&path)
         .expect("unchanged file matches");
     let resident = session.media.values().next().expect("resident");
+    assert!(std::sync::Arc::ptr_eq(&member.waveform, &resident.waveform));
     assert!(member.audio.shares_pcm_with(&resident.audio));
     assert!(member.source_audio.shares_pcm_with(&resident.source_audio));
     batch(&mut session, vec![member], destination);

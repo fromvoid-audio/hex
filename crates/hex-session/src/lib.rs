@@ -172,7 +172,7 @@ pub struct PreparedImport {
     conversion_version: u32,
     source_audio: Audio,
     audio: Audio,
-    waveform: Waveform,
+    waveform: Arc<Waveform>,
     /// Identity of the decoded file, used by `import_reuse` to match re-imports.
     file_identity: Option<hex_media::SourceFileIdentity>,
 }
@@ -226,7 +226,7 @@ impl PreparedImport {
         }
         let version = hex_media::ResampleVersion::for_conversion(conversion_version)?;
         let audio = resample_with_version(decoded.audio(), project_rate, limits, version)?;
-        let waveform = waveform::summarize(&audio, waveform::MAX_BINS)?;
+        let waveform = Arc::new(waveform::summarize(&audio, waveform::MAX_BINS)?);
         Ok(Self {
             file_identity: decoded.file_identity(),
             path: decoded.path().to_path_buf(),

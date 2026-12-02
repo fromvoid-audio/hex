@@ -238,7 +238,7 @@ fn fixture_at_rate(
         conversion_version: hex_project::IDENTITY_CONVERSION,
         source_audio: audio.clone(),
         audio,
-        waveform,
+        waveform: waveform.into(),
         file_identity: None,
     };
     let (Created::Imported { clip, .. }, revision) =
@@ -997,7 +997,7 @@ fn long_dense_clip_edge_stretch_commits_and_renders_late_attacks_through_history
                 conversion_version: hex_project::IDENTITY_CONVERSION,
                 source_audio: audio.clone(),
                 audio,
-                waveform,
+                waveform: waveform.into(),
                 file_identity: None,
             },
             None,
@@ -1086,7 +1086,7 @@ fn grouped_repeat_transaction_prepares_complete_multi_source_waveform_root() {
         source_frames: 128,
         conversion_version: hex_project::IDENTITY_CONVERSION,
         source_audio: audio.clone(),
-        waveform: waveform::summarize(&audio, 128).unwrap(),
+        waveform: waveform::summarize(&audio, 128).unwrap().into(),
         audio,
         file_identity: None,
     };
