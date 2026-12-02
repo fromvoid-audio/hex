@@ -254,8 +254,7 @@ impl EditorView {
             .bg(rgb(theme::color(Color::Surface)))
             .border_b_1()
             .border_color(rgb(theme::color(Color::Border)))
-            .child(lane)
-            .child(self.import_header(row, header))
+            .children([lane, self.import_header(row, header)])
     }
 
     pub(in crate::editor) fn import_progress_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
@@ -337,8 +336,7 @@ impl EditorView {
                 .bg(rgb(theme::color(Color::Surface)))
                 .border_1()
                 .border_color(rgb(theme::color(Color::Border)))
-                .child(title)
-                .child(div().truncate().child(theme::text(detail)))
+                .children([title, div().truncate().child(theme::text(detail))])
                 .child(
                     div()
                         .w_full()
