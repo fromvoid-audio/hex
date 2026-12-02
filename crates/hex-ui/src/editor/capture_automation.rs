@@ -690,7 +690,7 @@ impl EditorView {
 
         let cursor = self.playback_start_frame();
         let through = phrase.latest_event_ns;
-        if phrase.lanes.iter().map(|l| l.events.len()).sum::<usize>() > 512 {
+        if phrase.exceeds_inline_budget(&state.project, 512) {
             let generation = self.project_generation;
             let revision = state.revision;
             let project = state.project.clone();
