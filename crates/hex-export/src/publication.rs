@@ -168,12 +168,22 @@ impl OverwriteConsent {
 
 pub(super) fn replace_staged(
     source: &Path,
+    rendered: &fs::Metadata,
     destination: &Path,
     consent: &OverwriteConsent,
     before_exchange: impl FnOnce(),
 ) -> Result<(), ExportError> {
     consent.validate(destination)?;
     before_exchange();
+    // Validating a large destination can take time. Check the completed
+    // render after that work, immediately before the pathname exchange.
+    let staged = fs::symlink_metadata(source).map_err(|source| ExportError::Io {
+        operation: "inspect the rendered staging file",
+        source,
+    })?;
+    if !unchanged_metadata(rendered, &staged) {
+        return Err(ExportError::Invalid("rendered staging file changed"));
+    }
     exchange(source, destination).map_err(|source| ExportError::Io {
         operation: "exchange the confirmed overwrite destination",
         source,
@@ -1022,7 +1032,14 @@ mod windows_tests {
         fs::write(&old, b"previous-mix").unwrap();
         fs::write(&staged, b"replacement-mix").unwrap();
         let consent = OverwriteConsent::inspect(&old).unwrap();
-        replace_staged(&staged, &old, &consent, || {}).unwrap();
+        replace_staged(
+            &staged,
+            &fs::metadata(&staged).unwrap(),
+            &old,
+            &consent,
+            || {},
+        )
+        .unwrap();
         assert_eq!(fs::read(&old).unwrap(), b"replacement-mix");
         assert_eq!(fs::read(&staged).unwrap(), b"previous-mix");
     }

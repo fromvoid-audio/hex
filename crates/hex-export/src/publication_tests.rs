@@ -437,11 +437,17 @@ fn confirmed_replacement_retains_prior_file_and_unexpected_external_race() {
     let consent = OverwriteConsent::inspect(&target).unwrap();
     let stage = dir.0.join("stage.wav");
     fs::write(&stage, b"new staged export").unwrap();
-    let error = publication::replace_staged(&stage, &target, &consent, || {
-        let concurrent = dir.0.join("external.wav");
-        fs::write(&concurrent, b"external changed recording").unwrap();
-        fs::rename(concurrent, &target).unwrap();
-    })
+    let error = publication::replace_staged(
+        &stage,
+        &fs::metadata(&stage).unwrap(),
+        &target,
+        &consent,
+        || {
+            let concurrent = dir.0.join("external.wav");
+            fs::write(&concurrent, b"external changed recording").unwrap();
+            fs::rename(concurrent, &target).unwrap();
+        },
+    )
     .unwrap_err();
     assert!(
         matches!(error,ExportError::PublicationConflict {path,recovery_path} if path==target && recovery_path==stage)
@@ -486,11 +492,17 @@ fn in_place_same_size_same_mtime_mutation_after_consent_is_detected_and_preserve
     let mtime2 = fs::metadata(&target).unwrap().modified().unwrap();
     let stage = dir.0.join("stage.wav");
     fs::write(&stage, b"newly-rendered-wav").unwrap();
-    let conflict = publication::replace_staged(&stage, &target, &consent2, || {
-        let mut f = fs::OpenOptions::new().write(true).open(&target).unwrap();
-        f.write_all(b"RACED!!!-16bytes").unwrap();
-        f.set_modified(mtime2).unwrap();
-    })
+    let conflict = publication::replace_staged(
+        &stage,
+        &fs::metadata(&stage).unwrap(),
+        &target,
+        &consent2,
+        || {
+            let mut f = fs::OpenOptions::new().write(true).open(&target).unwrap();
+            f.write_all(b"RACED!!!-16bytes").unwrap();
+            f.set_modified(mtime2).unwrap();
+        },
+    )
     .expect_err("in-place same-size same-mtime race must report PublicationConflict");
     assert!(matches!(
         conflict,
@@ -681,4 +693,59 @@ fn exclusive_directory_publication_refuses_even_empty_existing_directory_and_lin
     publication::rename_exclusive(&stage, &target).unwrap();
     assert!(!stage.exists());
     assert_eq!(fs::read(target.join("complete.wav")).unwrap(), b"complete");
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[test]
+fn changed_render_never_replaces_a_confirmed_destination() {
+    struct Change {
+        dir: PathBuf,
+        replace: bool,
+    }
+    impl BlockRenderer for Change {
+        fn render_block(&mut self, frames: &mut [Frame]) -> Result<(), ExportError> {
+            frames.fill([0.25; 2]);
+            Ok(())
+        }
+        fn before_publication(&mut self) -> Result<(), ExportError> {
+            let stage = fs::read_dir(&self.dir)
+                .unwrap()
+                .map(|entry| entry.unwrap().path())
+                .find(|path| {
+                    path.file_name()
+                        .unwrap()
+                        .to_string_lossy()
+                        .starts_with(".hex-export-")
+                })
+                .unwrap();
+            let length = fs::metadata(&stage).unwrap().len();
+            if self.replace {
+                fs::rename(&stage, self.dir.join("moved")).unwrap();
+                fs::write(&stage, vec![42; length as usize]).unwrap();
+            } else {
+                fs::write(&stage, b"short").unwrap();
+            }
+            Ok(())
+        }
+    }
+    for (existing, replace) in [(true, true), (true, false), (false, false)] {
+        let dir = TestDir::new();
+        let target = dir.0.join("mix.wav");
+        if existing {
+            fs::write(&target, b"old").unwrap();
+        }
+        let policy = Publication::confirmed_save(&target).unwrap();
+        let result = publish(&target, 48000, 0, 2, &policy, || {
+            Ok(Change {
+                dir: dir.0.clone(),
+                replace,
+            })
+        });
+        assert!(result.is_err());
+        if existing {
+            assert_eq!(fs::read(&target).unwrap(), b"old");
+        } else {
+            assert!(!target.exists());
+        }
+    }
 }
