@@ -288,10 +288,11 @@ mod tests {
         assert_eq!(drag_region_top_inset(false), WINDOWS_TOP_RESIZE_INSET);
         assert_eq!(drag_region_top_inset(true), 0.0);
         assert_eq!(WINDOWS_CAPTION_WIDTH, WINDOWS_CAPTION_BUTTON_WIDTH * 3.0);
-        if cfg!(target_os = "windows") {
+        #[cfg(target_os = "windows")]
+        const {
             assert!(theme::TITLEBAR_TRAILING_INSET > WINDOWS_CAPTION_WIDTH);
-        } else {
-            assert_eq!(theme::TITLEBAR_TRAILING_INSET, 8.0);
         }
+        #[cfg(not(target_os = "windows"))]
+        assert_eq!(theme::TITLEBAR_TRAILING_INSET, 8.0);
     }
 }
