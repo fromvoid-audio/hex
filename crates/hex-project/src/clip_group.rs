@@ -68,19 +68,19 @@ pub(crate) fn place_batch(
     Ok(batch::apply_with_cuts(project, incoming, batch::Mode::Copy, cuts)?.created)
 }
 
-/// A dragged alias copy must leave every original placement intact.
-pub(crate) fn place_protected_copy(
+/// Linked placements keep their source payload. A drag also protects every original.
+pub(crate) fn place_linked_copy(
     project: &mut Project,
     incoming: Vec<ClipGroupPreview>,
+    protect_originals: bool,
 ) -> Result<Created, Invalid> {
-    let protected = incoming.iter().map(ClipGroupPreview::id).collect();
-    Ok(batch::apply_with_cuts(
-        project,
-        incoming,
-        batch::Mode::ProtectOriginals(&protected),
-        &[],
-    )?
-    .created)
+    let protected = if protect_originals {
+        incoming.iter().map(ClipGroupPreview::id).collect()
+    } else {
+        BTreeSet::new()
+    };
+    let mode = batch::Mode::LinkedCopy(&protected);
+    Ok(batch::apply_with_cuts(project, incoming, mode, &[])?.created)
 }
 
 /// Cold validation happens before staging reconciles links. A complete

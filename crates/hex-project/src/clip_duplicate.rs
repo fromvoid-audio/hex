@@ -153,59 +153,21 @@ fn place_incoming(
     alias: bool,
     protect_originals: bool,
 ) -> Result<Created, Invalid> {
-    let originals: Vec<_> = incoming.iter().map(|member| member.id()).collect();
-    if alias {
+    let created = if alias {
         for member in &mut incoming {
             let original = member.id();
             crate::clip_alias_commands::source(project, original)?;
-            match &mut member.content {
-                ClipGroupContent::Midi(clip) => {
-                    std::sync::Arc::make_mut(&mut clip.source).content =
-                        std::sync::Arc::new(crate::MidiContent {
-                            source_length: clip.source_length(),
-                            notes: Vec::new(),
-                            expression_lanes: Vec::new(),
-                        });
-                }
-                ClipGroupContent::Audio(clip) => {
-                    if clip.edit.is_none() {
-                        clip.edit = project
-                            .clip(original)
-                            .and_then(|original| original.edit.clone());
-                    }
-                }
+            // First admission of plain audio installs an editable source.
+            if let ClipGroupContent::Audio(clip) = &mut member.content
+                && clip.edit.is_none()
+            {
+                clip.edit = project.clip(original).and_then(|clip| clip.edit.clone());
             }
         }
-    }
-    let created = if protect_originals {
-        crate::clip_group::place_protected_copy(project, incoming)?
+        crate::clip_group::place_linked_copy(project, incoming, protect_originals)?
     } else {
         crate::clip_group::place_batch(project, incoming, &[])?
     };
-    if alias {
-        let Created::Clips { first, last } = created else {
-            return Err(Invalid("alias duplication returned no placements"));
-        };
-        let mut copied: Vec<_> = project
-            .tracks()
-            .iter()
-            .flat_map(|track| {
-                track
-                    .clips()
-                    .iter()
-                    .map(|clip| clip.id())
-                    .chain(track.midi_clips().iter().map(|clip| clip.id()))
-            })
-            .filter(|id| *id >= first && *id <= last)
-            .collect();
-        copied.sort_unstable();
-        if copied.len() != originals.len() {
-            return Err(Invalid("alias duplication member count differs"));
-        }
-        for (original, copied) in originals.into_iter().zip(copied) {
-            crate::clip_alias_commands::bind_copy(project, original, copied)?;
-        }
-    }
     crate::clip_group::validate_replacement(project)?;
     Ok(created)
 }
