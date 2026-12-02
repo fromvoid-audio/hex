@@ -161,23 +161,65 @@ fn validate_gain(gain: f32) -> Result<(), Invalid> {
 }
 /// Validate every destination before any write. After validation the write pass
 /// cannot fail and never allocates. Same seam serves ordinary single-track gain.
-pub(crate) fn apply(project: &mut Project, gains: &[(TrackId, f32)]) -> Result<Created, Invalid> {
+pub(crate) fn apply(
+    project: &mut Project,
+    gains: &mut [(TrackId, f32)],
+) -> Result<Created, Invalid> {
     if gains.is_empty() || gains.len() > MAX_TRACKS {
         return Err(Invalid("selected gain cohort is empty or too large"));
     }
-    for (index, &(id, gain)) in gains.iter().enumerate() {
+    if let [(id, gain)] = gains {
+        validate_gain(*gain)?;
+        let target = project.track_mut(*id)?;
+        if !eligible(target) {
+            return Err(Invalid("track gain is owned by automation"));
+        }
+        target.gain = *gain;
+        return Ok(Created::None);
+    }
+
+    // RelativeTrackGains already emits sorted IDs. Other callers may send a
+    // different order. The command owns this slice, so sorting needs no copy.
+    gains.sort_unstable_by_key(|(id, _)| *id);
+    let mut previous = None;
+    for &(id, gain) in gains.iter() {
         validate_gain(gain)?;
-        if gains.iter().take(index).any(|(prior, _)| *prior == id) {
+        if previous == Some(id) {
             return Err(Invalid("selected gain cohort has duplicate tracks"));
         }
-        let track = project.track(id).ok_or(Invalid("track no longer exists"))?;
+        previous = Some(id);
+    }
+
+    let mut planned = [None; MAX_TRACKS];
+    let mut matched = 0;
+    for (track, slot) in project.tracks.iter().zip(&mut planned) {
+        let Some((_, gain)) = gains
+            .get(matched)
+            .filter(|(id, _)| *id == track.id)
+            .or_else(|| {
+                gains
+                    .binary_search_by_key(&track.id, |(id, _)| *id)
+                    .ok()
+                    .and_then(|index| gains.get(index))
+            })
+        else {
+            continue;
+        };
         if !eligible(track) {
             return Err(Invalid("track gain is owned by automation"));
         }
+        *slot = Some(*gain);
+        matched += 1;
+        if matched == gains.len() {
+            break;
+        }
     }
-    for target in &mut project.tracks {
-        if let Some((_, gain)) = gains.iter().find(|(id, _)| *id == target.id) {
-            target.gain = *gain;
+    if matched != gains.len() {
+        return Err(Invalid("track no longer exists"));
+    }
+    for (track, gain) in project.tracks.iter_mut().zip(&planned) {
+        if let Some(gain) = gain {
+            track.gain = *gain;
         }
     }
     Ok(Created::None)
