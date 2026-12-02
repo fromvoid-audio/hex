@@ -514,3 +514,34 @@ fn offline_media_report_records_frozen_track_usage() {
     );
     assert_eq!(report[0].usages[0].describe(), "pad · frozen");
 }
+
+#[test]
+fn collected_sample_loss_refuses_save_until_explicitly_reopened_offline() {
+    let files = Files::new();
+    fs::write(files.0.join(".hex-project"), []).unwrap();
+    let media = files.wav("samples/recorded/take.wav", 48_000, 256);
+    let saved = files.0.join("song.hex");
+    let service = Service::new(48_000, 16, 1 << 20).unwrap();
+    let _ = next(&service);
+    run(&service, Request::Import(media.clone()));
+    run(&service, Request::SaveNew(saved.clone()));
+    run(&service, Request::SaveCurrent);
+    let before = fs::read(&saved).unwrap();
+    fs::remove_file(&media).unwrap();
+    service.submit(Request::SaveCurrent).unwrap();
+    assert!(next(&service).error.is_some());
+    assert_eq!(fs::read(&saved).unwrap(), before);
+    let opened = run(&service, Request::Open(saved.clone()));
+    assert_eq!(opened.state.project.offline_assets().count(), 1);
+    run(&service, Request::SaveCurrent);
+    assert_eq!(
+        hex_storage::load(&saved)
+            .unwrap()
+            .assets()
+            .next()
+            .unwrap()
+            .path(),
+        Path::new("samples/recorded/take.wav")
+    );
+    assert!(!media.exists());
+}
