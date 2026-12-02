@@ -43,7 +43,8 @@ impl SessionPlayback {
         index: usize,
         audio: &mut [Frame],
         ctx: &RouteBlockContext<'_>,
-        send_scratch: &mut [Frame; 256],
+        send_scratch: &mut [Frame],
+        mut return_accum: Option<&mut [Frame]>,
         return_written_mask: &mut u64,
     ) -> Result<(), SessionPlaybackError> {
         let count = ctx.count;
@@ -132,31 +133,28 @@ impl SessionPlayback {
             let send = &compensation.graph.tracks[index].sends[send_index];
             let (target, static_gain, edge) = (send.target, send.gain, send.edge);
             let target_unwritten = target < 64 && (*return_written_mask & (1_u64 << target)) == 0;
+            let target_buf: &mut [Frame] = match return_accum.as_deref_mut() {
+                Some(flat) => {
+                    let start = target * count;
+                    &mut flat[start..start + count]
+                }
+                None => &mut self.return_scratch[target][..count],
+            };
             if !send_automated {
                 if target_unwritten {
                     compensation
-                        .edge_scaled_write_block(
-                            edge,
-                            audio,
-                            static_gain,
-                            &mut self.return_scratch[target][..count],
-                        )
+                        .edge_scaled_write_block(edge, audio, static_gain, target_buf)
                         .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                     *return_written_mask |= 1_u64 << target;
                 } else {
                     compensation
-                        .edge_scaled_add_block(
-                            edge,
-                            audio,
-                            static_gain,
-                            &mut self.return_scratch[target][..count],
-                        )
+                        .edge_scaled_add_block(edge, audio, static_gain, target_buf)
                         .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
                 }
                 continue;
             }
             if target_unwritten {
-                self.return_scratch[target][..count].fill([0.0; 2]);
+                target_buf.fill([0.0; 2]);
                 *return_written_mask |= 1_u64 << target;
             }
             let buf = &mut send_scratch[..count];
@@ -177,7 +175,7 @@ impl SessionPlayback {
             compensation
                 .edge_block(edge, buf)
                 .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-            add_main_track(&mut self.return_scratch[target][..count], buf);
+            add_main_track(target_buf, buf);
         }
         Ok(())
     }

@@ -16,10 +16,12 @@
 //! offsets, and transactional chain reclamation on any error.
 use super::post_fader::apply_return_bus_mix;
 use super::*;
-use crate::wave_executor::{MAX_WAVE_STAGES, MAX_WAVE_TASKS, WAVE_MAX_FRAMES, WaveStageArrival};
+use crate::wave_executor::{
+    MAX_WAVE_STAGES, MAX_WAVE_TASKS, OFFLINE_WIDE_WAVE_FRAMES, WAVE_MAX_FRAMES, WaveStageArrival,
+};
 
-const BLOCK_FRAMES: usize = WAVE_MAX_FRAMES;
 const MIN_PIPELINED_BLOCKS: usize = 3;
+const MAX_WIDE_RETURNS: usize = 4;
 
 #[derive(Clone, Copy)]
 enum PipelinedStageOwner {
@@ -29,19 +31,79 @@ enum PipelinedStageOwner {
 }
 
 impl SessionPlayback {
-    /// Attempt to execute `blocks` consecutive 256-frame compensated blocks
-    /// (`blocks >= 3`) using cross-block software pipelining over `wave`.
+    /// Attempt to execute `blocks` consecutive compensated blocks (`blocks >= 3`)
+    /// using cross-block software pipelining over `wave`.
     ///
-    /// Returns:
-    /// - `Ok(Some(frames))` when at least one 256-frame block was rendered and
-    ///   committed into `output[output_offset..output_offset + frames]`.
-    /// - `Ok(None)` when the graph, runtime state, or wave executor is not
-    ///   eligible for pipelining (the caller falls back transparently to the
-    ///   ordinary per-256-frame block path).
-    /// - `Err(err)` if any source, device, capture, or compensation step fails;
-    ///   every moved `NativeRuntimeChain` is reclaimed before returning.
+    /// When `wave` advertises `max_wave_frames() >= OFFLINE_WIDE_WAVE_FRAMES` and
+    /// the span/graph qualifies, runs wide blocks (`OFFLINE_WIDE_WAVE_FRAMES`) to
+    /// amortize cross-core barriers and PDC transactions; otherwise runs standard
+    /// `WAVE_MAX_FRAMES` (`256`) blocks.
     #[allow(clippy::too_many_arguments)]
     pub(in super::super::super) fn try_render_pipelined_compensated_blocks<
+        P: MediaPages + ?Sized,
+    >(
+        &mut self,
+        revision: &PreparedRevision,
+        performance_frame: u64,
+        arrangement_frame: u64,
+        loop_pass: u64,
+        output: &mut [Frame],
+        output_offset: usize,
+        max_span: usize,
+        mut pages: Option<&mut P>,
+        observer: &Option<&mut crate::NodeSignalObserver<'_>>,
+        capture: &mut Option<&mut dyn CaptureSink>,
+        wave: &mut Option<&mut dyn crate::wave_executor::WaveExecutor>,
+        inputs: RenderBlockInputs<'_>,
+        render_scratch: &mut RenderScratch,
+    ) -> Result<Option<usize>, SessionPlaybackError> {
+        let try_wide = wave.as_deref().is_some_and(|exec| {
+            exec.worker_count() > 0
+                && exec.slot_capacity() > 0
+                && exec.max_wave_frames() >= OFFLINE_WIDE_WAVE_FRAMES
+                && max_span / OFFLINE_WIDE_WAVE_FRAMES >= MIN_PIPELINED_BLOCKS
+        });
+        if try_wide
+            && let Some(rendered) = self
+                .try_render_pipelined_compensated_blocks_width::<OFFLINE_WIDE_WAVE_FRAMES, true, P>(
+                    revision,
+                    performance_frame,
+                    arrangement_frame,
+                    loop_pass,
+                    output,
+                    output_offset,
+                    max_span,
+                    pages.as_deref_mut(),
+                    observer,
+                    capture,
+                    wave,
+                    inputs,
+                    render_scratch,
+                )?
+        {
+            return Ok(Some(rendered));
+        }
+        self.try_render_pipelined_compensated_blocks_width::<WAVE_MAX_FRAMES, false, P>(
+            revision,
+            performance_frame,
+            arrangement_frame,
+            loop_pass,
+            output,
+            output_offset,
+            max_span,
+            pages,
+            observer,
+            capture,
+            wave,
+            inputs,
+            render_scratch,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn try_render_pipelined_compensated_blocks_width<
+        const BLOCK_FRAMES: usize,
+        const WIDE: bool,
         P: MediaPages + ?Sized,
     >(
         &mut self,
@@ -66,7 +128,10 @@ impl SessionPlayback {
         let Some(exec) = wave.as_deref_mut() else {
             return Ok(None);
         };
-        if exec.worker_count() == 0 || exec.slot_capacity() == 0 {
+        if exec.worker_count() == 0
+            || exec.slot_capacity() == 0
+            || exec.max_wave_frames() < BLOCK_FRAMES
+        {
             return Ok(None);
         }
         if observer.is_some()
@@ -85,7 +150,7 @@ impl SessionPlayback {
                 .as_deref()
                 .is_some_and(|state| state.processing.is_some())
             || self.return_effect_tails.slots().iter().any(Option::is_some)
-            || !self.can_block_compensated_route(BLOCK_FRAMES)
+            || !self.can_block_compensated_route(WAVE_MAX_FRAMES)
         {
             return Ok(None);
         }
@@ -269,12 +334,24 @@ impl SessionPlayback {
                     output_delay: planned.output_arrival_frames,
                 };
             }
+            if WIDE && (return_count > MAX_WIDE_RETURNS || region.is_some()) {
+                return Ok(None);
+            }
+            if WIDE && fast_resident_track[..track_count].iter().any(|&ok| !ok) {
+                return Ok(None);
+            }
             compensation.graph.main_devices.len()
         };
 
         let scratch = &mut render_scratch.route;
 
         let mut pending_main_in = [[[0.0_f32; 2]; BLOCK_FRAMES]; 2];
+        // Wide mode uses stack-resident return accumulators + fallback/send scratch
+        // so `self.return_scratch` and `RouteBlockScratch` keep their exact 256-frame
+        // real-time storage quotes untouched.
+        let mut wide_returns = [[[0.0_f32; 2]; BLOCK_FRAMES]; MAX_WIDE_RETURNS];
+        let mut wide_fallback = [[0.0_f32; 2]; BLOCK_FRAMES];
+        let mut wide_send = [[0.0_f32; 2]; BLOCK_FRAMES];
         let mut prev_return_written_mask = 0_u64;
         let mut effective_blocks = planned_blocks;
         let mut step = 0usize;
@@ -295,32 +372,50 @@ impl SessionPlayback {
                     .checked_add(delta)
                     .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
                 track_ctx_offset = output_offset + step * BLOCK_FRAMES;
-                let (stamps, _) = self.fill_compensated_stamps_incoming(
-                    track_ctx_perf,
-                    track_ctx_arr,
-                    loop_pass,
-                    &mut render_scratch.stamps[..BLOCK_FRAMES],
-                    &mut render_scratch.arr_beats,
-                    &mut render_scratch.perf_beats,
-                )?;
-                let uniform_ok = match stamps {
-                    IncomingStamps::Uniform(run) => {
-                        let mut probe = pipeline_hist;
-                        if run.len == BLOCK_FRAMES && probe.try_extend(&run, hist_max_len) {
-                            current_inc = Some(run);
-                            true
-                        } else {
-                            false
-                        }
+                let uniform_run = if WIDE {
+                    self.try_uniform_stamps_run(
+                        track_ctx_perf,
+                        track_ctx_arr,
+                        loop_pass,
+                        BLOCK_FRAMES,
+                    )?
+                } else {
+                    match self.fill_compensated_stamps_incoming(
+                        track_ctx_perf,
+                        track_ctx_arr,
+                        loop_pass,
+                        &mut render_scratch.stamps[..BLOCK_FRAMES],
+                        &mut render_scratch.arr_beats,
+                        &mut render_scratch.perf_beats,
+                    )? {
+                        (IncomingStamps::Uniform(run), _) => Some(run),
+                        (IncomingStamps::Slice(_), _) => None,
                     }
-                    IncomingStamps::Slice(_) => false,
                 };
-                if !uniform_ok {
+                let uniform_ok = if let Some(run) = uniform_run {
+                    let mut probe = pipeline_hist;
+                    if run.len == BLOCK_FRAMES && probe.try_extend(&run, hist_max_len) {
+                        current_inc = Some(run);
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                };
+                let wide_tracks_ok = !WIDE
+                    || self.revision.arrangement().tracks()[..track_count]
+                        .iter()
+                        .all(|track| {
+                            track.can_render_raw_audio_overwrite(track_ctx_arr, BLOCK_FRAMES)
+                        });
+                if !uniform_ok || !wide_tracks_ok {
                     if step == 0 {
                         return Ok(None);
                     }
                     effective_blocks = step;
                     has_tracks = false;
+                    current_inc = None;
                 }
             }
 
@@ -378,10 +473,15 @@ impl SessionPlayback {
                         );
                         let mut fast_miss = false;
                         let mut fast_err: Option<SessionPlaybackError> = None;
+                        let fallback_slice: &mut [Frame] = if WIDE {
+                            &mut wide_fallback[..BLOCK_FRAMES]
+                        } else {
+                            &mut scratch.audio[..BLOCK_FRAMES]
+                        };
                         let res = exec.stage_task_in_place(
                             index,
                             moved,
-                            &mut scratch.audio[..BLOCK_FRAMES],
+                            fallback_slice,
                             track_ctx_offset,
                             0,
                             device_count,
@@ -420,7 +520,7 @@ impl SessionPlayback {
                             Ok(slot) => Ok(slot),
                             Err(returned) => {
                                 self.device_chains[index] = returned;
-                                if fast_miss {
+                                if fast_miss && !WIDE {
                                     self.stage_parallel_track_task(
                                         index,
                                         &track_ctx,
@@ -434,6 +534,8 @@ impl SessionPlayback {
                                 }
                             }
                         }
+                    } else if WIDE {
+                        Err(SessionPlaybackError::DeviceRuntime)
                     } else {
                         self.stage_parallel_track_task(
                             index,
@@ -458,14 +560,19 @@ impl SessionPlayback {
                 }
             }
 
-            // 2. Stage Returns for block `step - 1` (reading `self.return_scratch`).
+            // 2. Stage Returns for block `step - 1` (reading return accumulators).
             if prep_err.is_none() && has_returns {
                 let b_r = step - 1;
                 let delay_shift = ((history_end_block - b_r) * BLOCK_FRAMES) as u32;
                 let r_offset = output_offset + b_r * BLOCK_FRAMES;
                 for index in 0..return_count {
+                    let ret_audio: &mut [Frame] = if WIDE {
+                        &mut wide_returns[index][..BLOCK_FRAMES]
+                    } else {
+                        &mut self.return_scratch[index][..BLOCK_FRAMES]
+                    };
                     if (prev_return_written_mask & (1_u64 << index)) == 0 {
-                        self.return_scratch[index][..BLOCK_FRAMES].fill([0.0; 2]);
+                        ret_audio.fill([0.0; 2]);
                     }
                     let device_count = return_device_counts[index];
                     let mut arrivals = [WaveStageArrival::default(); MAX_WAVE_STAGES];
@@ -486,7 +593,7 @@ impl SessionPlayback {
                     match exec.push_task(
                         owner_key,
                         moved,
-                        &self.return_scratch[index][..BLOCK_FRAMES],
+                        ret_audio,
                         r_offset,
                         0,
                         device_count,
@@ -594,10 +701,13 @@ impl SessionPlayback {
                 for index in 0..return_count {
                     let slot = staged_slots[ret_start + index];
                     let mut return_res: Result<(), SessionPlaybackError> = Ok(());
-                    let (_, chain, err) = exec.reclaim_task_in_place(
-                        slot,
-                        &mut scratch.audio[..BLOCK_FRAMES],
-                        &mut |buf| {
+                    let fallback_slice: &mut [Frame] = if WIDE {
+                        &mut wide_fallback[..BLOCK_FRAMES]
+                    } else {
+                        &mut scratch.audio[..BLOCK_FRAMES]
+                    };
+                    let (_, chain, err) =
+                        exec.reclaim_task_in_place(slot, fallback_slice, &mut |buf| {
                             if wave_err.is_some() {
                                 return;
                             }
@@ -620,8 +730,7 @@ impl SessionPlayback {
                                 Ok(())
                             })();
                             self.render_work.finish(work_start);
-                        },
-                    );
+                        });
                     self.return_chains[index] = chain;
                     if wave_err.is_none() {
                         if err.is_some() {
@@ -661,20 +770,33 @@ impl SessionPlayback {
                 };
                 for (index, &slot) in staged_slots.iter().enumerate().take(track_count) {
                     let mut track_res: Result<(), SessionPlaybackError> = Ok(());
-                    let (_, chain, err) = exec.reclaim_task_in_place(
-                        slot,
-                        &mut scratch.audio[..BLOCK_FRAMES],
-                        &mut |audio| {
+                    let fallback_slice: &mut [Frame] = if WIDE {
+                        &mut wide_fallback[..BLOCK_FRAMES]
+                    } else {
+                        &mut scratch.audio[..BLOCK_FRAMES]
+                    };
+                    let (_, chain, err) =
+                        exec.reclaim_task_in_place(slot, fallback_slice, &mut |audio| {
                             if wave_err.is_some() {
                                 return;
                             }
                             let work_start = self.render_work.track(index);
                             track_res = (|| {
+                                let (send_buf, ret_accum): (&mut [Frame], Option<&mut [Frame]>) =
+                                    if WIDE {
+                                        (
+                                            &mut wide_send[..BLOCK_FRAMES],
+                                            Some(wide_returns.as_flattened_mut()),
+                                        )
+                                    } else {
+                                        (&mut scratch.send[..BLOCK_FRAMES], None)
+                                    };
                                 self.finish_pipelined_main_track_audio(
                                     index,
                                     audio,
                                     &track_ctx,
-                                    &mut scratch.send,
+                                    send_buf,
+                                    ret_accum,
                                     &mut return_written_mask,
                                 )?;
                                 let track_id = self.route_scratch[index].id;
@@ -712,8 +834,7 @@ impl SessionPlayback {
                                 Ok(())
                             })();
                             self.render_work.finish(work_start);
-                        },
-                    );
+                        });
                     self.device_chains[index] = chain;
                     if wave_err.is_none() {
                         if err.is_some() {

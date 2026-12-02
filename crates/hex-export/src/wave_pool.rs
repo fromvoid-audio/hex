@@ -12,8 +12,8 @@ use hex_engine::{
     Frame, SessionPlayback,
     wave_executor::{
         DeviceContractError, MAX_WAVE_STAGES, MAX_WAVE_TASKS, NativeRuntimeChain,
-        PARALLEL_WAVE_MIN_TASKS, WAVE_MAX_FRAMES, WaveClockWindow, WaveExecutor, WaveStageArrival,
-        WaveTaskSlot, WaveUniformClock,
+        OFFLINE_WIDE_WAVE_FRAMES, PARALLEL_WAVE_MIN_TASKS, WaveClockWindow, WaveExecutor,
+        WaveStageArrival, WaveTaskSlot, WaveUniformClock,
     },
 };
 use std::{
@@ -306,7 +306,7 @@ impl OfflineWaveExecutor {
             + MAX_WAVE_TASKS
                 * (std::mem::size_of::<Option<Box<WaveTaskSlot>>>()
                     + std::mem::size_of::<WaveTaskSlot>()
-                    + std::mem::size_of::<[Frame; WAVE_MAX_FRAMES]>())
+                    + std::mem::size_of::<[Frame; OFFLINE_WIDE_WAVE_FRAMES]>())
             + MAX_WORKERS * std::mem::size_of::<WorkerChannel>()
     }
 
@@ -339,10 +339,14 @@ impl OfflineWaveExecutor {
     pub(crate) fn new(worker_count: usize, slot_capacity: usize) -> Option<Self> {
         let clamped_workers = worker_count.min(MAX_WORKERS);
         let clamped_slots = slot_capacity.clamp(1, MAX_WAVE_TASKS);
-        let local_slots = std::iter::repeat_with(|| Some(Box::new(WaveTaskSlot::new_idle())))
-            .take(clamped_slots)
-            .collect::<Vec<_>>()
-            .into_boxed_slice();
+        let local_slots = std::iter::repeat_with(|| {
+            Some(Box::new(WaveTaskSlot::new_idle_with_frames(
+                OFFLINE_WIDE_WAVE_FRAMES,
+            )))
+        })
+        .take(clamped_slots)
+        .collect::<Vec<_>>()
+        .into_boxed_slice();
         let channels = std::iter::repeat_with(WorkerChannel::new)
             .take(clamped_workers)
             .collect::<Vec<_>>()
@@ -554,6 +558,10 @@ impl WaveExecutor for OfflineWaveExecutor {
         OFFLINE_MIN_WAVE_TASKS
     }
 
+    fn max_wave_frames(&self) -> usize {
+        OFFLINE_WIDE_WAVE_FRAMES
+    }
+
     fn prepare_clock(&mut self) -> Option<&mut WaveClockWindow> {
         if self.staged != 0 {
             return None;
@@ -573,7 +581,7 @@ impl WaveExecutor for OfflineWaveExecutor {
         stage_arrivals: &[WaveStageArrival],
     ) -> Result<usize, NativeRuntimeChain> {
         if self.staged >= self.local_slots.len()
-            || audio.len() > WAVE_MAX_FRAMES
+            || audio.len() > OFFLINE_WIDE_WAVE_FRAMES
             || stage_end.saturating_sub(stage_start) > MAX_WAVE_STAGES
             || (compensated && stage_arrivals.len() < stage_end.saturating_sub(stage_start))
         {
@@ -612,7 +620,7 @@ impl WaveExecutor for OfflineWaveExecutor {
     ) -> Result<usize, NativeRuntimeChain> {
         let frames = fallback.len();
         if self.staged >= self.local_slots.len()
-            || frames > WAVE_MAX_FRAMES
+            || frames > OFFLINE_WIDE_WAVE_FRAMES
             || stage_end.saturating_sub(stage_start) > MAX_WAVE_STAGES
             || (compensated && stage_arrivals.len() < stage_end.saturating_sub(stage_start))
         {
@@ -1052,7 +1060,7 @@ mod tests {
                 .is_err()
         );
         // Oversized audio slice is rejected cleanly.
-        let oversized = [[0.0_f32; 2]; WAVE_MAX_FRAMES + 1];
+        let oversized = [[0.0_f32; 2]; OFFLINE_WIDE_WAVE_FRAMES + 1];
         assert!(
             exec.push_task(
                 2,
