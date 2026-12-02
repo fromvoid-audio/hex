@@ -498,17 +498,35 @@ mod tests {
                 options.history_group = Some(0);
             }
             h.service.submit(request).unwrap();
+            if revision == 1 {
+                // Use the editor's fenced Play while the second file is pending.
+                let audio = h.audio.as_mut().unwrap();
+                let source = audio.status().unwrap().recording_source().unwrap();
+                audio
+                    .control
+                    .play_from_with_note_chase_source_with_ticket(
+                        0,
+                        hex_engine::NoteChase::On,
+                        source,
+                    )
+                    .unwrap();
+                h.render_once();
+                assert!(
+                    h.audio
+                        .as_ref()
+                        .unwrap()
+                        .status()
+                        .unwrap()
+                        .playing
+                        .load(Acquire)
+                );
+            }
             let event = h.recv_event(true, Duration::from_secs(3));
             h.pump_audio_events();
             assert!(event.error.is_none(), "{:?}", event.error);
             if revision == 0 {
                 h.render_once();
-                h.audio
-                    .as_mut()
-                    .unwrap()
-                    .control
-                    .command(hex_engine::PlaybackCommand::Play)
-                    .unwrap();
+                continue;
             }
             let deadline = Instant::now() + Duration::from_secs(1);
             loop {
