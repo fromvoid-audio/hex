@@ -84,7 +84,7 @@ impl Audio {
         if sample_rate == 0 || frames.is_empty() {
             return Err(Invalid("audio needs a sample rate and frames"));
         }
-        if frames.iter().flatten().any(|s| !s.is_finite()) {
+        if !all_finite_frames(&frames) {
             return Err(Invalid("audio must contain finite samples"));
         }
         Ok(Self {
@@ -96,6 +96,36 @@ impl Audio {
             }),
         })
     }
+}
+
+/// Exact branchless finiteness check across stereo `f32` frames.
+///
+/// For any IEEE-754 `f32`, `(bits & 0x7f80_0000).wrapping_add(0x0080_0000)` sets
+/// bit 31 if and only if the biased exponent is `0xff` (`±inf` or any `NaN`),
+/// independent of FTZ/DAZ state.
+#[inline]
+fn all_finite_frames(frames: &[Frame]) -> bool {
+    const EXP_MASK: u32 = 0x7f80_0000;
+    const EXP_STEP: u32 = 0x0080_0000;
+    const SIGN_BIT: u32 = 0x8000_0000;
+
+    let samples = frames.as_flattened();
+    let chunks = samples.chunks_exact(16);
+    let remainder = chunks.remainder();
+    let mut acc = [0_u32; 16];
+    for chunk in chunks {
+        for i in 0..16 {
+            acc[i] |= (chunk[i].to_bits() & EXP_MASK).wrapping_add(EXP_STEP);
+        }
+    }
+    let mut non_finite = 0_u32;
+    for lane in acc {
+        non_finite |= lane;
+    }
+    for &s in remainder {
+        non_finite |= (s.to_bits() & EXP_MASK).wrapping_add(EXP_STEP);
+    }
+    (non_finite & SIGN_BIT) == 0
 }
 
 #[derive(Debug, Clone)]
@@ -1079,5 +1109,47 @@ mod tests {
         let mut untouched = [[9.0_f32, -9.0_f32]; 8];
         assert!(!scaled.render_neutral_overwrite(10, 0, &mut untouched));
         assert_eq!(untouched, [[9.0_f32, -9.0_f32]; 8]);
+    }
+
+    #[test]
+    fn all_finite_frames_covers_simd_lanes_edge_values_and_tail_remainder() {
+        let edge_values = [
+            0.0_f32,
+            -0.0_f32,
+            f32::MIN_POSITIVE,
+            -f32::MIN_POSITIVE,
+            f32::from_bits(1),
+            f32::from_bits(0x8000_0001),
+            f32::from_bits(0x007f_ffff),
+            f32::MAX,
+            f32::MIN,
+        ];
+        let base: Vec<Frame> = (0..13)
+            .map(|i| {
+                [
+                    edge_values[i % edge_values.len()],
+                    edge_values[(i + 3) % edge_values.len()],
+                ]
+            })
+            .collect();
+        assert!(Audio::new(48_000, base.clone()).is_ok());
+
+        let non_finites = [
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+            f32::NAN,
+            f32::from_bits(0x7f80_0001), // signaling NaN
+            f32::from_bits(0xffff_ffff), // negative quiet NaN
+        ];
+        // Exercise every SIMD lane (0..16) and remainder lane (16..26).
+        for sample_idx in 0..(base.len() * 2) {
+            let bad = non_finites[sample_idx % non_finites.len()];
+            let mut frames = base.clone();
+            frames[sample_idx / 2][sample_idx % 2] = bad;
+            assert!(
+                Audio::new(48_000, frames).is_err(),
+                "expected non-finite sample at flat index {sample_idx} ({bad:?}) to be rejected"
+            );
+        }
     }
 }

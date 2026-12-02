@@ -706,18 +706,23 @@ pub(super) fn decode_samples(
     frames
         .try_reserve_exact(frame_count)
         .map_err(|_| ImportError::AllocationFailed)?;
-    frames.resize(frame_count, [0.0_f32; 2]);
     let chunk_frames = crate::CANCEL_CHECK_FRAMES.max(1);
     let chunk_bytes = format.block_align.saturating_mul(chunk_frames).max(1);
-    let mut decoded = 0_usize;
+    let mut stage = [[0.0_f32; 2]; 1024];
     for chunk in data.chunks(chunk_bytes) {
         crate::cancelled(cancel)?;
         let count = chunk.len() / format.block_align;
-        let dst = frames
-            .get_mut(decoded..decoded + count)
-            .ok_or(ImportError::Invalid("decoded frame count exceeds target"))?;
-        decode_chunk_into(&chunk[..count * format.block_align], format, dst)?;
-        decoded += count;
+        let aligned = &chunk[..count * format.block_align];
+        if frames.len().saturating_add(count) > frame_count {
+            return Err(ImportError::Invalid("decoded frame count exceeds target"));
+        }
+        let stage_bytes = stage.len().saturating_mul(format.block_align).max(1);
+        for sub in aligned.chunks(stage_bytes) {
+            let sub_count = sub.len() / format.block_align;
+            let dst = &mut stage[..sub_count];
+            decode_chunk_into(sub, format, dst)?;
+            frames.extend_from_slice(dst);
+        }
     }
     let audio = Audio::new(format.sample_rate, frames)
         .map_err(|_| ImportError::Invalid("decoded samples are not valid finite audio"))?;
@@ -728,6 +733,18 @@ pub(super) fn decode_samples(
 fn sign_extend_24_le(b0: u8, b1: u8, b2: u8) -> i32 {
     let raw = i32::from(b0) | (i32::from(b1) << 8) | (i32::from(b2) << 16);
     (raw << 8) >> 8
+}
+
+#[inline(always)]
+pub(super) fn f32_non_finite_carry(bits: u32) -> u32 {
+    (bits & 0x7f80_0000).wrapping_add(0x0080_0000)
+}
+
+#[inline]
+pub(super) fn decode_pcm24_le_stereo(bytes: &[u8], out: &mut [[f32; 2]]) {
+    for (dst, raw) in out.as_flattened_mut().iter_mut().zip(bytes.chunks_exact(3)) {
+        *dst = sign_extend_24_le(raw[0], raw[1], raw[2]) as f32 * INV_I24_SCALE;
+    }
 }
 
 /// Decodes a chunk of complete WAV frames into `out`, dispatching once on
@@ -742,10 +759,8 @@ pub(super) fn decode_chunk_into(
     }
     match (format.encoding, format.bits_per_sample, format.channels) {
         (1, 16, 2) => {
-            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(4)) {
-                let l = i16::from_le_bytes([raw[0], raw[1]]) as f32 * INV_I16_SCALE;
-                let r = i16::from_le_bytes([raw[2], raw[3]]) as f32 * INV_I16_SCALE;
-                *dst = [l, r];
+            for (dst, raw) in out.as_flattened_mut().iter_mut().zip(bytes.chunks_exact(2)) {
+                *dst = i16::from_le_bytes([raw[0], raw[1]]) as f32 * INV_I16_SCALE;
             }
         }
         (1, 16, 1) => {
@@ -754,13 +769,7 @@ pub(super) fn decode_chunk_into(
                 *dst = [s, s];
             }
         }
-        (1, 24, 2) => {
-            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(6)) {
-                let l = sign_extend_24_le(raw[0], raw[1], raw[2]) as f32 * INV_I24_SCALE;
-                let r = sign_extend_24_le(raw[3], raw[4], raw[5]) as f32 * INV_I24_SCALE;
-                *dst = [l, r];
-            }
-        }
+        (1, 24, 2) => decode_pcm24_le_stereo(bytes, out),
         (1, 24, 1) => {
             for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(3)) {
                 let s = sign_extend_24_le(raw[0], raw[1], raw[2]) as f32 * INV_I24_SCALE;
@@ -768,10 +777,8 @@ pub(super) fn decode_chunk_into(
             }
         }
         (1, 32, 2) => {
-            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(8)) {
-                let l = i32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) as f32 * INV_I32_SCALE;
-                let r = i32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]) as f32 * INV_I32_SCALE;
-                *dst = [l, r];
+            for (dst, raw) in out.as_flattened_mut().iter_mut().zip(bytes.chunks_exact(4)) {
+                *dst = i32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]) as f32 * INV_I32_SCALE;
             }
         }
         (1, 32, 1) => {
@@ -781,22 +788,45 @@ pub(super) fn decode_chunk_into(
             }
         }
         (3, 32, 2) => {
-            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(8)) {
-                let l = f32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
-                let r = f32::from_le_bytes([raw[4], raw[5], raw[6], raw[7]]);
-                if !l.is_finite() || !r.is_finite() {
-                    return Err(ImportError::Invalid("float samples must be finite"));
+            let mut acc = [0_u32; 16];
+            let samples = out.as_flattened_mut();
+            let mut dst_chunks = samples.chunks_exact_mut(16);
+            let mut src_chunks = bytes.chunks_exact(64);
+            for (dst, raw) in dst_chunks.by_ref().zip(src_chunks.by_ref()) {
+                for i in 0..16 {
+                    let o = i * 4;
+                    let bits = u32::from_le_bytes([raw[o], raw[o + 1], raw[o + 2], raw[o + 3]]);
+                    acc[i] |= f32_non_finite_carry(bits);
+                    dst[i] = f32::from_bits(bits);
                 }
-                *dst = [l, r];
+            }
+            let mut non_finite = 0_u32;
+            for lane in acc {
+                non_finite |= lane;
+            }
+            for (dst, raw) in dst_chunks
+                .into_remainder()
+                .iter_mut()
+                .zip(src_chunks.remainder().chunks_exact(4))
+            {
+                let bits = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+                non_finite |= f32_non_finite_carry(bits);
+                *dst = f32::from_bits(bits);
+            }
+            if (non_finite & 0x8000_0000) != 0 {
+                return Err(ImportError::Invalid("float samples must be finite"));
             }
         }
         (3, 32, 1) => {
+            let mut non_finite = 0_u32;
             for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(4)) {
-                let s = f32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
-                if !s.is_finite() {
-                    return Err(ImportError::Invalid("float samples must be finite"));
-                }
+                let bits = u32::from_le_bytes([raw[0], raw[1], raw[2], raw[3]]);
+                non_finite |= f32_non_finite_carry(bits);
+                let s = f32::from_bits(bits);
                 *dst = [s, s];
+            }
+            if (non_finite & 0x8000_0000) != 0 {
+                return Err(ImportError::Invalid("float samples must be finite"));
             }
         }
         (3, 64, 2) => {
@@ -825,10 +855,8 @@ pub(super) fn decode_chunk_into(
             }
         }
         (1, 8, 2) => {
-            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(2)) {
-                let l = (f32::from(raw[0]) - 128.0) * INV_I8_SCALE;
-                let r = (f32::from(raw[1]) - 128.0) * INV_I8_SCALE;
-                *dst = [l, r];
+            for (dst, &b) in out.as_flattened_mut().iter_mut().zip(bytes.iter()) {
+                *dst = (f32::from(b) - 128.0) * INV_I8_SCALE;
             }
         }
         (1, 8, 1) => {
@@ -838,7 +866,19 @@ pub(super) fn decode_chunk_into(
             }
         }
         (6, 8, 2) => {
-            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(2)) {
+            let mut out_quads = out.chunks_exact_mut(4);
+            let mut in_blocks = bytes.chunks_exact(8);
+            for (dst, raw) in out_quads.by_ref().zip(in_blocks.by_ref()) {
+                dst[0] = [ALAW_LUT[usize::from(raw[0])], ALAW_LUT[usize::from(raw[1])]];
+                dst[1] = [ALAW_LUT[usize::from(raw[2])], ALAW_LUT[usize::from(raw[3])]];
+                dst[2] = [ALAW_LUT[usize::from(raw[4])], ALAW_LUT[usize::from(raw[5])]];
+                dst[3] = [ALAW_LUT[usize::from(raw[6])], ALAW_LUT[usize::from(raw[7])]];
+            }
+            for (dst, raw) in out_quads
+                .into_remainder()
+                .iter_mut()
+                .zip(in_blocks.remainder().chunks_exact(2))
+            {
                 *dst = [ALAW_LUT[usize::from(raw[0])], ALAW_LUT[usize::from(raw[1])]];
             }
         }
@@ -849,7 +889,19 @@ pub(super) fn decode_chunk_into(
             }
         }
         (7, 8, 2) => {
-            for (dst, raw) in out.iter_mut().zip(bytes.chunks_exact(2)) {
+            let mut out_quads = out.chunks_exact_mut(4);
+            let mut in_blocks = bytes.chunks_exact(8);
+            for (dst, raw) in out_quads.by_ref().zip(in_blocks.by_ref()) {
+                dst[0] = [ULAW_LUT[usize::from(raw[0])], ULAW_LUT[usize::from(raw[1])]];
+                dst[1] = [ULAW_LUT[usize::from(raw[2])], ULAW_LUT[usize::from(raw[3])]];
+                dst[2] = [ULAW_LUT[usize::from(raw[4])], ULAW_LUT[usize::from(raw[5])]];
+                dst[3] = [ULAW_LUT[usize::from(raw[6])], ULAW_LUT[usize::from(raw[7])]];
+            }
+            for (dst, raw) in out_quads
+                .into_remainder()
+                .iter_mut()
+                .zip(in_blocks.remainder().chunks_exact(2))
+            {
                 *dst = [ULAW_LUT[usize::from(raw[0])], ULAW_LUT[usize::from(raw[1])]];
             }
         }
