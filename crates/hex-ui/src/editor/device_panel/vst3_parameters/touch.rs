@@ -51,24 +51,41 @@ pub(in crate::editor) fn touch_is_current(
     device: DeviceId,
     touch: TouchObservation,
 ) -> bool {
-    if !touch.binding.is_valid() {
-        return false;
-    }
-    let Some(panel) = view.device_panel.vst3_parameters.panels.get(&device) else {
-        return false;
-    };
+    source_is_current(view, touch) && panel_is_current(view, device, touch)
+}
+
+fn source_is_current(view: &EditorView, touch: TouchObservation) -> bool {
     let Some(context) = current_context(view) else {
         return false;
     };
-    touch.source.context.project_generation == context.project_generation
-        && touch.source.context.editor_revision >= context.editor_revision
-        && view
-            .audio
-            .as_ref()
-            .and_then(|audio| audio.control.output_identity())
-            == Some(touch.source.output_identity)
-        && current_applied_source(view) == Some(touch.source)
-        && panel.query.context.project_generation == touch.source.context.project_generation
+    touch.binding.is_valid()
+        && source_matches(
+            touch.source,
+            context,
+            view.audio
+                .as_ref()
+                .and_then(|audio| audio.control.output_identity()),
+            current_applied_source(view),
+        )
+}
+
+fn source_matches(
+    source: AppliedAudioSource,
+    context: AudioSourceContext,
+    output: Option<u64>,
+    applied: Option<AppliedAudioSource>,
+) -> bool {
+    source.context.project_generation == context.project_generation
+        && source.context.editor_revision >= context.editor_revision
+        && output == Some(source.output_identity)
+        && applied == Some(source)
+}
+
+fn panel_is_current(view: &EditorView, device: DeviceId, touch: TouchObservation) -> bool {
+    let Some(panel) = view.device_panel.vst3_parameters.panels.get(&device) else {
+        return false;
+    };
+    panel.query.context.project_generation == touch.source.context.project_generation
         && panel.query.output_identity == touch.source.output_identity
         && view.state.as_ref().is_some_and(|state| {
             super::super::chain_ids(&state.project, panel.owner).contains(&device)
@@ -83,26 +100,29 @@ pub(in crate::editor) fn touched(
     parameter: u32,
     sequence: u64,
     value: Option<PluginParameterValue>,
-) {
-    let Some(device) = view
+) -> bool {
+    let touch = TouchObservation {
+        source,
+        binding,
+        parameter,
+    };
+    if !source_is_current(view, touch) {
+        return false;
+    }
+    // Native editor windows may be active without a visible parameter panel.
+    view.record_capture_automation_vst3_touch(device_id, parameter, value);
+    if let Some(device) = view
         .device_panel
         .vst3_parameters
         .panels
         .keys()
         .copied()
         .find(|device| device.value() == device_id)
-    else {
-        return;
-    };
-    let touch = TouchObservation {
-        source,
-        binding,
-        parameter,
-    };
-    if !touch_is_current(view, device, touch) {
-        return;
+        && panel_is_current(view, device, touch)
+    {
+        record_native_touch(view, device, touch, sequence, value);
     }
-    record_native_touch(view, device, touch, sequence, value);
+    true
 }
 
 pub(super) fn record_native_touch(
@@ -338,4 +358,46 @@ pub(in crate::editor) fn cache_location(
     let home = super::super::super::user_home_directory()?;
     let root = hex_preferences::browser_places_path(&home).with_file_name("vst3-parameters");
     Some((key.clone(), root.join(format!("{key}.json"))))
+}
+
+#[cfg(test)]
+#[test]
+fn native_touch_requires_the_installed_source_even_without_a_panel() {
+    let context = AudioSourceContext {
+        project_generation: 8,
+        editor_revision: 9,
+    };
+    let source = AppliedAudioSource {
+        context,
+        output_identity: 10,
+        audio_revision: 11,
+    };
+    let check = |context, output, applied| source_matches(source, context, output, applied);
+    assert!(check(context, Some(10), Some(source)));
+    assert!(!check(
+        AudioSourceContext {
+            project_generation: 9,
+            ..context
+        },
+        Some(10),
+        Some(source)
+    ));
+    assert!(!check(
+        AudioSourceContext {
+            editor_revision: 10,
+            ..context
+        },
+        Some(10),
+        Some(source)
+    ));
+    assert!(!check(context, Some(12), Some(source)));
+    assert!(!check(context, Some(10), None));
+    assert!(!check(
+        context,
+        Some(10),
+        Some(AppliedAudioSource {
+            audio_revision: 12,
+            ..source
+        })
+    ));
 }
