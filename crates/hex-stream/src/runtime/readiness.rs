@@ -616,8 +616,34 @@ impl MediaPages for ProtectedStreamPages<'_> {
         key: StreamSourceKey,
         index: u64,
     ) -> Option<hex_engine::BorrowedMediaPage<'_>> {
-        self.contains(StreamResourceKey::Audio(key), index)
-            .then_some(())?;
+        let source = StreamResourceKey::Audio(key);
+        let row = self
+            .extents
+            .binary_search_by_key(&(source, index), |e| (e.source, e.page_index))
+            .ok()?;
+        // Give every stem its nearest successor before deeper lookahead
+        // starts. This matters after a cold start or seek. Only speculate
+        // with ample pool headroom, and never replace reverse demand.
+        if self.extents.len() >= 16
+            && self.pages.endpoint.cache_capacity() / self.extents.len() >= 4
+            && self.extents[row].end < hex_engine::STREAM_PAGE_FRAMES / 2
+            && let Some(next) = index.checked_add(1)
+            && !self.pages.endpoint.has_extent(StreamResourceExtent {
+                source,
+                page_index: next,
+                start: 0,
+                end: 1,
+            })
+            && let Ok(pos) = self
+                .sources
+                .binary_search_by_key(&key, hex_engine::StreamedSourceMetadata::key)
+            && next
+                < self.sources[pos]
+                    .playback_frames()
+                    .div_ceil(hex_engine::STREAM_PAGE_FRAMES as u64)
+        {
+            self.pages.prefetch_page(key, next);
+        }
         self.pages.page(key, index)
     }
     fn scalar_page(
