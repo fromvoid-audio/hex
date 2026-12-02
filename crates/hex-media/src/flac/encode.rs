@@ -213,20 +213,38 @@ impl<W: Write + Seek> FlacStreamWriter<W> {
             ));
         }
         let bps = self.bits_per_sample;
-        for &[l, r] in frames {
-            if !sample_in_range(l, bps) || !sample_in_range(r, bps) {
-                return Err(ImportError::Invalid(
-                    "FLAC sample exceeds configured bit depth",
-                ));
-            }
+        let all_in_range = match bps {
+            16 => frames.iter().all(|&[l, r]| {
+                ((l.wrapping_add(1 << 15) as u32) | (r.wrapping_add(1 << 15) as u32)) < (1 << 16)
+            }),
+            24 => frames.iter().all(|&[l, r]| {
+                ((l.wrapping_add(1 << 23) as u32) | (r.wrapping_add(1 << 23) as u32)) < (1 << 24)
+            }),
+            _ => frames
+                .iter()
+                .all(|&[l, r]| sample_in_range(l, bps) && sample_in_range(r, bps)),
+        };
+        if !all_in_range {
+            return Err(ImportError::Invalid(
+                "FLAC sample exceeds configured bit depth",
+            ));
         }
         let mut rest = frames;
         while !rest.is_empty() {
             let space = self.block_size - self.left.len();
             let take = space.min(rest.len());
             let (chunk, tail) = rest.split_at(take);
-            self.left.extend(chunk.iter().map(|&[l, _]| l));
-            self.right.extend(chunk.iter().map(|&[_, r]| r));
+            let old_len = self.left.len();
+            self.left.resize(old_len + take, 0);
+            self.right.resize(old_len + take, 0);
+            for ((dst_l, dst_r), &[l, r]) in self.left[old_len..]
+                .iter_mut()
+                .zip(&mut self.right[old_len..])
+                .zip(chunk)
+            {
+                *dst_l = l;
+                *dst_r = r;
+            }
             if self.left.len() == self.block_size {
                 self.flush_block()?;
             }
@@ -408,6 +426,54 @@ impl<'a> FlacBitWriter<'a> {
         }
     }
 
+    /// Emit a slice of folded Rice residuals whose codes each fit within 64 bits
+    /// (`max_q + 1 + param <= 64`) using register-resident bit accumulation and
+    /// a single pre-sized output buffer to avoid per-word `Vec` growth checks.
+    pub(super) fn push_rice_slice_fast(
+        &mut self,
+        folded: &[u64],
+        param: u32,
+        total_rice_bits: u64,
+    ) {
+        let total_bits = u64::from(self.bits).saturating_add(total_rice_bits);
+        let flush_words = (total_bits / 64) as usize;
+        let base_len = self.bytes.len();
+        self.bytes.resize(base_len + flush_words * 8, 0);
+        let mut word_slots = self.bytes[base_len..].chunks_exact_mut(8);
+        let rem_mask = if param == 0 { 0 } else { (1_u64 << param) - 1 };
+        let one_shifted = 1_u64 << param;
+        let base_bits = 1 + param;
+        let mut buf = self.buf;
+        let mut bits = self.bits;
+        for &f in folded {
+            let q = (f >> param) as u32;
+            let r = f & rem_mask;
+            let n = q + base_bits;
+            let val = one_shifted | r;
+            let total = bits + n;
+            if total < 64 {
+                buf = (buf << n) | val;
+                bits = total;
+            } else {
+                let shift = total - 64;
+                let fill = 64 - bits;
+                let hi = if fill == 64 { 0 } else { buf << fill };
+                let top = hi | (val >> shift);
+                if let Some(slot) = word_slots.next() {
+                    slot.copy_from_slice(&top.to_be_bytes());
+                }
+                bits = shift;
+                buf = if shift == 0 {
+                    0
+                } else {
+                    val & ((1_u64 << shift) - 1)
+                };
+            }
+        }
+        self.buf = buf;
+        self.bits = bits;
+    }
+
     pub(super) fn align(&mut self) {
         if self.bits == 0 {
             return;
@@ -492,18 +558,19 @@ fn encode_subframe(
 
     // Evaluate FIXED order 1 with Rice2 partition order 0 against VERBATIM.
     if bs >= 2 {
-        folded_scratch.clear();
+        let res_count = bs - 1;
+        folded_scratch.resize(res_count, 0);
         let mut sum_folded: u64 = 0;
         let mut prev = i64::from(slice[0]);
-        for &cur_i32 in &slice[1..] {
+        for (dst, &cur_i32) in folded_scratch.iter_mut().zip(&slice[1..]) {
             let cur = i64::from(cur_i32);
             let res = cur - prev;
             prev = cur;
             let folded = ((res << 1) ^ (res >> 63)) as u64;
-            folded_scratch.push(folded);
+            *dst = folded;
             sum_folded = sum_folded.saturating_add(folded);
         }
-        let avg = sum_folded / ((bs - 1) as u64);
+        let avg = sum_folded / (res_count as u64);
         // Rice2 parameter in 0..=30 (31 is escape code).
         let param: u32 = if avg <= 1 {
             0
@@ -511,12 +578,8 @@ fn encode_subframe(
             (63 - avg.leading_zeros()).min(30)
         };
         let verbatim_bits = 8_u64 + (bs as u64) * u64::from(bps);
-        let header_and_base_bits = 8_u64
-            + u64::from(bps)
-            + 2
-            + 4
-            + 5
-            + ((bs - 1) as u64).saturating_mul(1_u64 + u64::from(param));
+        let rice_base_bits = (res_count as u64).saturating_mul(1_u64 + u64::from(param));
+        let header_and_base_bits = 8_u64 + u64::from(bps) + 2 + 4 + 5 + rice_base_bits;
         let mut max_q = 0_u64;
         let mut sum_q = 0_u64;
         for &folded in folded_scratch.iter() {
@@ -532,11 +595,15 @@ fn encode_subframe(
             w.push_bits(1, 2); // Rice2
             w.push_bits(0, 4); // partition order 0
             w.push_bits(u64::from(param), 5);
-            let rem_mask = if param == 0 { 0 } else { (1_u64 << param) - 1 };
-            for &folded in folded_scratch.iter() {
-                let q = (folded >> param) as u32;
-                let r = folded & rem_mask;
-                w.push_rice(q, r, param);
+            if max_q.saturating_add(1).saturating_add(u64::from(param)) <= 64 {
+                w.push_rice_slice_fast(folded_scratch, param, rice_base_bits.saturating_add(sum_q));
+            } else {
+                let rem_mask = if param == 0 { 0 } else { (1_u64 << param) - 1 };
+                for &folded in folded_scratch.iter() {
+                    let q = (folded >> param) as u32;
+                    let r = folded & rem_mask;
+                    w.push_rice(q, r, param);
+                }
             }
             return;
         }
