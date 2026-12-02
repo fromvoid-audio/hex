@@ -157,6 +157,10 @@ impl MidiTake {
             .held
             .iter()
             .position(|held| held.source == event.source && held.occurrence == event.occurrence_id);
+        // Wrapped holds close at the previous pass end. Later controller
+        // events cannot contribute to that gate, even at the same cursor.
+        let expression_owner =
+            held.filter(|&i| self.held[i].start_pass == expected_pass && frame < self.end);
         match event.event {
             MidiCaptureEvent::On { pitch, velocity } => {
                 if frame < self.first || frame >= self.end {
@@ -220,51 +224,30 @@ impl MidiTake {
                 {
                     return Err("midi take per-note pitch bend is invalid");
                 }
-                if let Some(index) = held {
-                    let sample_frame = expression_sample_frame(
-                        self.loop_region,
-                        self.end,
-                        &self.held[index],
-                        expected_pass,
-                        frame,
-                    );
+                if let Some(index) = expression_owner {
                     let entry = &mut self.held[index];
                     entry.current_expression.pitch_offset_cents = cents;
-                    push_expression_sample(entry, sample_frame)?;
+                    push_expression_sample(entry, frame)?;
                 }
             }
             MidiCaptureEvent::Timbre { value } => {
                 if !matches!(event.source, MidiCaptureSource::Hardware { .. }) || value > 127 {
                     return Err("midi take per-note timbre is invalid");
                 }
-                if let Some(index) = held {
-                    let sample_frame = expression_sample_frame(
-                        self.loop_region,
-                        self.end,
-                        &self.held[index],
-                        expected_pass,
-                        frame,
-                    );
+                if let Some(index) = expression_owner {
                     let entry = &mut self.held[index];
                     entry.current_expression.timbre = value;
-                    push_expression_sample(entry, sample_frame)?;
+                    push_expression_sample(entry, frame)?;
                 }
             }
             MidiCaptureEvent::Pressure { value } => {
                 if !matches!(event.source, MidiCaptureSource::Hardware { .. }) || value > 127 {
                     return Err("midi take per-note pressure is invalid");
                 }
-                if let Some(index) = held {
-                    let sample_frame = expression_sample_frame(
-                        self.loop_region,
-                        self.end,
-                        &self.held[index],
-                        expected_pass,
-                        frame,
-                    );
+                if let Some(index) = expression_owner {
                     let entry = &mut self.held[index];
                     entry.current_expression.pressure = value;
-                    push_expression_sample(entry, sample_frame)?;
+                    push_expression_sample(entry, frame)?;
                 }
             }
         }
@@ -397,19 +380,6 @@ impl MidiTake {
     }
 }
 
-fn expression_sample_frame(
-    loop_region: Option<(u64, u64)>,
-    end: u64,
-    held: &Held,
-    expected_pass: u64,
-    frame: u64,
-) -> u64 {
-    let cap = loop_region
-        .filter(|_| expected_pass > held.start_pass)
-        .map_or(end, |(_, loop_end)| loop_end.min(end));
-    frame.clamp(held.note.start_frame, cap)
-}
-
 fn push_expression_sample(held: &mut Held, sample_frame: u64) -> Result<(), &'static str> {
     let sample = RecordedExpressionSample {
         frame: sample_frame,
@@ -441,6 +411,7 @@ fn finalize_held_expression(
     points.retain(|p| p.frame >= start_frame && p.frame <= end_frame);
     let initial = points
         .first()
+        .filter(|p| p.frame == start_frame)
         .map(|p| hex_project::NoteExpression {
             pitch_offset_cents: p.pitch_offset_cents,
             timbre: p.timbre,
@@ -453,6 +424,65 @@ fn finalize_held_expression(
 #[cfg(test)]
 mod preview_tests {
     use super::*;
+
+    #[test]
+    fn later_bends_stay_late_and_a_wrapped_gate_ignores_the_next_pass() {
+        let input = hex_engine::computer_keyboard::ComputerKeyboardInput::default()
+            .with_live_notes()
+            .unwrap()
+            .with_recording_support()
+            .unwrap();
+        let source = MidiCaptureSource::Hardware {
+            activation: input
+                .live_notes()
+                .unwrap()
+                .current_activation_on_control()
+                .unwrap(),
+            channel: 2,
+        };
+        let origin = MidiCaptureClock {
+            content_frame: 0,
+            performance_frame: 0,
+            loop_pass: 0,
+        };
+        let mut take =
+            MidiTake::new_with_latency_and_loop(0, 1000, origin, 0, Some((0, 1000))).unwrap();
+        for (time, event) in [
+            (
+                800,
+                MidiCaptureEvent::On {
+                    pitch: 60,
+                    velocity: 100,
+                },
+            ),
+            (900, MidiCaptureEvent::PitchBend { cents: 300 }),
+            (1100, MidiCaptureEvent::Pressure { value: 80 }),
+            (1200, MidiCaptureEvent::Off),
+        ] {
+            take.push(
+                AcceptedMidiNote {
+                    source,
+                    occurrence_id: 1,
+                    performance_frame: time,
+                    event,
+                },
+                time % 1000,
+            )
+            .unwrap();
+        }
+        take.finish(MidiCaptureClock {
+            content_frame: 201,
+            performance_frame: 1201,
+            loop_pass: 1,
+        })
+        .unwrap();
+        assert_eq!(take.notes()[0].end_frame, 1000);
+        let expr = &take.note_expressions()[0];
+        assert!(expr.initial.is_default());
+        assert_eq!(expr.points.len(), 1);
+        assert_eq!(expr.points[0].frame, 900);
+        assert_eq!(expr.points[0].pitch_offset_cents, 300);
+    }
 
     #[test]
     fn held_notes_exposes_live_notes_before_release_and_moves_to_notes_on_release() {
