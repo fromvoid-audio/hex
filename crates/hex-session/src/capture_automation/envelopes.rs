@@ -171,6 +171,11 @@ pub(super) fn build_spliced_gain_envelope(
         .filter(|p| p.beat == span_end && p.gain == samples[samples.len() - 1].1);
     let right_guard = if existing.is_empty() || matching_end.is_some() {
         None
+    } else if before.last().is_some_and(|p| {
+        p.outgoing == GainInterpolation::Step && p.gain == samples[samples.len() - 1].1
+    }) {
+        boundary_frames(tempo, span_end, suffix.first().map(|p| p.beat))?;
+        None
     } else {
         guard_beat(tempo, span_end, suffix.first().map(|p| p.beat), false)?.and_then(|beat| {
             Some(GainPoint {
@@ -252,6 +257,12 @@ pub(super) fn build_spliced_envelope<P: CapturePoint>(
     });
     let left_guard = if existing.is_empty() || matches_start {
         None
+    } else if let Some(left) = prefix.last().map(|p| p.raw_point())
+        && left.outgoing == AutomationInterpolation::Step
+    {
+        // This segment already holds the incoming value until the start.
+        boundary_frames(tempo, span_start, Some(left.beat))?;
+        None
     } else {
         guard_beat(
             tempo,
@@ -268,6 +279,12 @@ pub(super) fn build_spliced_envelope<P: CapturePoint>(
     let matches_end =
         previous.is_some_and(|p| p.beat == span_end && p.value == samples[samples.len() - 1].1);
     let right_guard = if existing.is_empty() || matches_end {
+        None
+    } else if outgoing == AutomationInterpolation::Step
+        && previous.is_some_and(|p| p.value == samples[samples.len() - 1].1)
+    {
+        // The new endpoint continues the same hold until the next knot.
+        boundary_frames(tempo, span_end, suffix.first().map(|p| p.raw_point().beat))?;
         None
     } else {
         guard_beat(

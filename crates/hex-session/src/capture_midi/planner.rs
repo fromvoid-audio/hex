@@ -11,6 +11,46 @@ use hex_project::{
     NoteExpressionPoint, Project, Tempo, TempoMap,
 };
 
+fn validate_phrase(
+    phrase: &CapturedPhrase,
+    timeline: bool,
+    sample_rate: u32,
+) -> Result<(), &'static str> {
+    if timeline && phrase.sample_rate != sample_rate {
+        return Err("captured midi timeline sample rate changed");
+    }
+    // Each retained note and expression sample required its own input event.
+    const LIMIT: &str = "captured midi exceeds the history limit";
+    let mut remaining = super::MAX_CAPTURE_EVENTS
+        .checked_sub(phrase.notes.len())
+        .ok_or(LIMIT)?;
+    for note in &phrase.notes {
+        if note.start_ns > phrase.latest_event_ns
+            || note.end_ns <= note.start_ns
+            || (timeline && note.end_frame <= note.start_frame)
+            || note.pitch > 127
+            || note.channel > 15
+            || !(1..=127).contains(&note.velocity)
+        {
+            return Err("invalid captured midi note");
+        }
+        note.expression.validate().map_err(|e| e.0)?;
+        // The per-note point limit applies after equal offsets are merged.
+        remaining = remaining
+            .checked_sub(note.expression_samples.len())
+            .ok_or(LIMIT)?;
+        let mut previous = note.start_ns;
+        for &(ts, expr) in &note.expression_samples {
+            if ts < previous || ts > note.end_ns || ts > phrase.latest_event_ns {
+                return Err("invalid captured expression time");
+            }
+            expr.validate().map_err(|e| e.0)?;
+            previous = ts;
+        }
+    }
+    Ok(())
+}
+
 /// Build the canonical Capture MIDI command plan for `phrase` against `project`.
 pub fn build_capture_midi(
     project: &Project,
@@ -28,11 +68,15 @@ pub fn build_capture_midi(
         return Err("capture midi requires an instrument on the target track");
     }
 
-    if !phrase.was_playing || matches!(target, CaptureTarget::Session { .. }) {
+    let timeline = phrase.was_playing && matches!(target, CaptureTarget::Arrangement { .. });
+    validate_phrase(phrase, timeline, project.sample_rate())?;
+    if !timeline {
         // A clip-free document may already have an authored timeline.
         let empty_project = !phrase.was_playing
             && project.tempo_map().points().len() == 1
+            && project.tempo_map().tempo_at(BeatTime::ZERO) == Tempo::DEFAULT
             && project.meter_map().points().len() == 1
+            && project.meter_map().meter_at(BeatTime::ZERO) == hex_project::Meter::COMMON_TIME
             && project.loop_region().is_none()
             && project.arrangement_locators().is_empty()
             && project.arrangement_sections().is_empty()
@@ -102,37 +146,30 @@ pub fn build_capture_midi(
                 .map(|b| b.raw().saturating_sub(clip_start.raw()))
                 .map_err(|e| e.0)
         };
-        let last_start = phrase
-            .notes
-            .iter()
-            .map(|n| n.start_ns)
-            .max()
-            .unwrap_or(t0_ns);
-        let last_end = phrase.notes.iter().map(|n| n.end_ns).max().unwrap_or(t0_ns);
-        // A late onset can round to the bar's final audio frame. Retain
-        // its minimum gate before allowing a short tail to be trimmed.
-        // A release may spill past a bar, but moving a bend or pressure
-        // change back to the bar seam changes the recorded performance.
-        let last_change = phrase
-            .notes
-            .iter()
-            .filter_map(|n| {
-                let samples = &n.expression_samples;
-                let &(first, initial) = samples.first()?;
-                samples
-                    .windows(2)
-                    .rfind(|pair| pair[0].1 != pair[1].1)
-                    .map(|pair| pair[1].0)
-                    .or((initial != n.expression).then_some(first))
-            })
-            .max()
-            .unwrap_or(t0_ns);
-        let minimum_end = tick_at(
-            last_start
-                .saturating_add(MIN_NOTE_DURATION_NS)
-                .max(last_change),
-        )?;
-        let last_required_tick = tick_at(last_start)?.max(minimum_end.saturating_sub(1));
+        // Onsets and changes during a sounding note need a tick inside
+        // the clip. A release or final expression endpoint may sit on its
+        // exclusive end. Preserve the minimum gate of late onsets too.
+        let mut last_inside = t0_ns;
+        let mut required_end = t0_ns;
+        let mut last_end = t0_ns;
+        for note in &phrase.notes {
+            last_inside = last_inside.max(note.start_ns);
+            required_end = required_end.max(note.start_ns.saturating_add(MIN_NOTE_DURATION_NS));
+            last_end = last_end.max(note.end_ns);
+            let mut previous = note.expression;
+            for &(ts, value) in &note.expression_samples {
+                if value != previous {
+                    if ts < note.end_ns {
+                        last_inside = last_inside.max(ts);
+                    } else {
+                        required_end = required_end.max(ts);
+                    }
+                    previous = value;
+                }
+            }
+        }
+        let last_required_tick =
+            tick_at(last_inside)?.max(tick_at(required_end)?.saturating_sub(1));
         let (bars, clip_length_raw) = capture_length(
             project,
             clip_start,
@@ -225,7 +262,7 @@ pub fn build_capture_midi(
             .frame_to_beat(note.start_frame)
             .map_err(|_| "captured midi note start cannot be projected")?;
         let end_beat = tempo_map
-            .frame_to_beat(note.end_frame.max(note.start_frame.saturating_add(1)))
+            .frame_to_beat(note.end_frame)
             .map_err(|_| "captured midi note end cannot be projected")?;
         let end_raw = end_beat.raw().max(start_beat.raw().saturating_add(1));
         min_beat_raw = min_beat_raw.min(start_beat.raw());
@@ -397,13 +434,9 @@ fn build_expr_points(
     dur_raw: u64,
     offset_fn: impl Fn(u64) -> Result<u64, &'static str>,
 ) -> Result<Vec<NoteExpressionPoint>, &'static str> {
-    let mut previous = note.start_ns;
-    let samples = note.expression_samples.iter().map(|&(ts, expr)| {
-        if ts < previous || ts > note.end_ns {
-            return Err("invalid captured expression time");
-        }
-        previous = ts;
-        Ok((offset_fn(ts)?, expr))
-    });
+    let samples = note
+        .expression_samples
+        .iter()
+        .map(|&(ts, expr)| Ok((offset_fn(ts)?, expr)));
     crate::capture_history::expression_points(dur_raw, samples)
 }

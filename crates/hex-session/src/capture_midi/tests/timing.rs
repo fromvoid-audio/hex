@@ -35,6 +35,14 @@ fn stopped_free_time_capture_detects_tempo_creates_bar_aligned_loop_and_starts_p
     assert_eq!(phrase.notes.len(), 10);
 
     for authored in [
+        Command::SetTempoPoint {
+            beat: BeatTime::ZERO,
+            tempo: hex_project::Tempo::new(100_000_000).unwrap(),
+        },
+        Command::SetMeterPoint {
+            beat: BeatTime::ZERO,
+            meter: hex_project::Meter::new(2, 4).unwrap(),
+        },
         Command::SetLoopRegion {
             start: 48000,
             end: 240000,
