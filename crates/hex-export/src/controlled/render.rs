@@ -211,19 +211,17 @@ pub fn render_prepared_with_options(
     };
     discard_latency(&mut renderer, latency)?;
 
-    let mut rendered = Vec::new();
-    rendered
-        .try_reserve_exact(source_frame_count)
-        .map_err(|_| ExportError::Invalid("could not allocate post-processed export buffer"))?;
-    rendered.resize(source_frame_count, [0.0_f32; 2]);
     let mut rendered_peak = 0.0_f32;
-    for chunk in rendered.chunks_mut(crate::wav_pipeline::PIPELINE_CHUNK_FRAMES) {
+    let rendered = crate::post::fill_pcm(source_frame_count, control, |_, chunk| {
         renderer.render_block(chunk)?;
         rendered_peak = rendered_peak.max(crate::post::scan_finite_peak(chunk)?);
-    }
+        Ok(())
+    })?;
     if let Some(pages) = renderer.pages.as_deref_mut() {
         pages.finish(control)?;
     }
+    // Release the playback graph and join its workers before reserving converted PCM.
+    drop(renderer);
     control.check()?;
 
     // Perform deterministic windowed-sinc target SRC if requested, polling live cancellation.
