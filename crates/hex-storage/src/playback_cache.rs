@@ -132,6 +132,14 @@ impl PlaybackCache {
         }
         let mut bytes = [0; WINDOW * 8];
         let mut file = self.segment.file.lock().map_err(|_| io::ErrorKind::Other)?;
+        // A shared descriptor sees scattered reads across stems. Give
+        // the OS each stem's sequential window explicitly. Stagger the
+        // hints after startup and never advise past the immutable extent.
+        #[cfg(target_os = "macos")]
+        if start == 0 || (start / WINDOW as u64 + u64::from(self.key.fingerprint[0])) % 4 == 0 {
+            let ahead = (self.key.frames - start).min(8 * WINDOW as u64);
+            let _ = rustix::fs::fcntl_rdadvise(&*file, self.offset + start * 8, ahead * 8);
+        }
         file.seek(SeekFrom::Start(self.offset + start * 8))?;
         file.read_exact(&mut bytes[..frames.len() * 8])?;
         drop(file);

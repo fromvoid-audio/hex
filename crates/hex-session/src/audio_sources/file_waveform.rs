@@ -75,11 +75,12 @@ impl VerifiedAudioFile {
         &mut self,
         cancelled: impl FnMut() -> bool,
     ) -> Result<(), SessionError> {
-        self.prepare_waveform_with_progress(cancelled, |_, _| {})
+        self.prepare_waveform_with_progress(false, cancelled, |_, _| {})
     }
 
     pub(crate) fn prepare_waveform_with_progress(
         &mut self,
+        dense: bool,
         mut cancelled: impl FnMut() -> bool,
         mut progress: impl FnMut(usize, usize),
     ) -> Result<(), SessionError> {
@@ -118,7 +119,9 @@ impl VerifiedAudioFile {
         // Reuse the exact converted frames instead of doing sinc conversion
         // or scattered external-volume reads on a playback deadline.
         let mut cache = identity
-            .filter(|_| self.source_rate() != self.project_rate() || separate_volume(self.path()))
+            .filter(|_| {
+                dense || self.source_rate() != self.project_rate() || separate_volume(self.path())
+            })
             .and_then(|identity| {
                 let key = hex_storage::playback_cache::PlaybackKey {
                     fingerprint: *self.fingerprint(),
