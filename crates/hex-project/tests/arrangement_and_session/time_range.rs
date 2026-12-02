@@ -864,3 +864,62 @@ fn ripple_and_section_slices_keep_the_leading_reversed_source_window() {
         assert_eq!(editor.project().snapshot(), before);
     }
 }
+
+#[test]
+fn ripple_detaches_only_a_remapped_linked_source() {
+    let (mut editor, peer_track, track) = fixture();
+    let clip = editor.project().track(track).unwrap().midi_clips()[0].id();
+    let Created::Clips { first: peer, .. } = editor
+        .execute(Command::DuplicateAliasClipsAt {
+            clips: vec![clip],
+            anchor: clip,
+            track: peer_track,
+            position: hex_project::ClipGroupPosition::Midi(beat(8)),
+        })
+        .unwrap()
+    else {
+        panic!("peer")
+    };
+    for remap in [false, true] {
+        if remap {
+            editor
+                .execute(Command::SetTempoPoint {
+                    beat: beat(2),
+                    tempo: hex_project::Tempo::new(60_000_000).unwrap(),
+                })
+                .unwrap();
+        }
+        let gap = TimeRange::new(vec![track], 192_000, 216_000).unwrap();
+        let clipboard = Arc::new(editor.project().capture_time_range(&gap).unwrap());
+        let mut before = editor.project().snapshot();
+        let old_end = editor.project().tempo_map().beat_to_frame(beat(4)).unwrap();
+        editor
+            .execute(Command::InsertTimeRange {
+                clipboard,
+                track,
+                frame: 0,
+            })
+            .unwrap();
+        let project = editor.project();
+        let moved = project.midi_clip(clip).unwrap();
+        assert_eq!(project.clip_alias(clip).is_none(), remap);
+        assert!(project.clip_alias(peer).is_some());
+        assert_eq!(
+            moved.notes()[0].id() != project.midi_clip(peer).unwrap().notes()[0].id(),
+            remap
+        );
+        let end = BeatTime::from_raw(moved.start().raw() + moved.length().raw());
+        assert_eq!(
+            project.tempo_map().beat_to_frame(end).unwrap(),
+            old_end + 24_000
+        );
+        let after = project.snapshot();
+        before.next_id = after.next_id;
+        assert_eq!(
+            Project::from_snapshot(after.clone()).unwrap().snapshot(),
+            after
+        );
+        assert!(editor.undo());
+        assert_eq!(editor.project().snapshot(), before);
+    }
+}
