@@ -95,18 +95,67 @@ impl MultisampleInstrumentRuntime {
                         && next_pos < source_frames_f64
                         && last_pos < (stereo.len().saturating_sub(1)) as f64 =>
                 {
-                    let limit = ((last_pos.floor() as usize) + 2).min(stereo.len());
-                    let slice = &stereo[..limit];
-                    for dst in acc.iter_mut() {
+                    let max_idx = (last_pos.floor() as usize).min(stereo.len().saturating_sub(2));
+                    let slice = &stereo[..max_idx + 2];
+                    let mut chunks = acc.chunks_exact_mut(4);
+                    for chunk in &mut chunks {
+                        let p0 = pos;
+                        let p1 = p0 + step;
+                        let p2 = p1 + step;
+                        let p3 = p2 + step;
+                        pos = p3 + step;
+
+                        let f0 = p0.floor();
+                        let f1 = p1.floor();
+                        let f2 = p2.floor();
+                        let f3 = p3.floor();
+
+                        let i0 = (f0 as usize).min(max_idx);
+                        let i1 = (f1 as usize).min(max_idx);
+                        let i2 = (f2 as usize).min(max_idx);
+                        let i3 = (f3 as usize).min(max_idx);
+
+                        let r0 = p0 - f0;
+                        let r1 = p1 - f1;
+                        let r2 = p2 - f2;
+                        let r3 = p3 - f3;
+
+                        let a0 = slice[i0];
+                        let b0 = slice[i0 + 1];
+                        let a1 = slice[i1];
+                        let b1 = slice[i1 + 1];
+                        let a2 = slice[i2];
+                        let b2 = slice[i2 + 1];
+                        let a3 = slice[i3];
+                        let b3 = slice[i3 + 1];
+
+                        chunk[0][0] +=
+                            (f64::from(a0[0]) + (f64::from(b0[0]) - f64::from(a0[0])) * r0) * scale;
+                        chunk[0][1] +=
+                            (f64::from(a0[1]) + (f64::from(b0[1]) - f64::from(a0[1])) * r0) * scale;
+                        chunk[1][0] +=
+                            (f64::from(a1[0]) + (f64::from(b1[0]) - f64::from(a1[0])) * r1) * scale;
+                        chunk[1][1] +=
+                            (f64::from(a1[1]) + (f64::from(b1[1]) - f64::from(a1[1])) * r1) * scale;
+                        chunk[2][0] +=
+                            (f64::from(a2[0]) + (f64::from(b2[0]) - f64::from(a2[0])) * r2) * scale;
+                        chunk[2][1] +=
+                            (f64::from(a2[1]) + (f64::from(b2[1]) - f64::from(a2[1])) * r2) * scale;
+                        chunk[3][0] +=
+                            (f64::from(a3[0]) + (f64::from(b3[0]) - f64::from(a3[0])) * r3) * scale;
+                        chunk[3][1] +=
+                            (f64::from(a3[1]) + (f64::from(b3[1]) - f64::from(a3[1])) * r3) * scale;
+                    }
+                    for dst in chunks.into_remainder() {
                         let floor = pos.floor();
-                        let idx = floor as usize;
+                        let idx = (floor as usize).min(max_idx);
                         let frac = pos - floor;
-                        if let Some(&[a, b]) = slice.get(idx..idx + 2) {
-                            let s0 = f64::from(a[0]) + (f64::from(b[0]) - f64::from(a[0])) * frac;
-                            let s1 = f64::from(a[1]) + (f64::from(b[1]) - f64::from(a[1])) * frac;
-                            dst[0] += s0 * scale;
-                            dst[1] += s1 * scale;
-                        }
+                        let a = slice[idx];
+                        let b = slice[idx + 1];
+                        let s0 = f64::from(a[0]) + (f64::from(b[0]) - f64::from(a[0])) * frac;
+                        let s1 = f64::from(a[1]) + (f64::from(b[1]) - f64::from(a[1])) * frac;
+                        dst[0] += s0 * scale;
+                        dst[1] += s1 * scale;
                         pos += step;
                     }
                     voice.position = pos;
@@ -119,19 +168,63 @@ impl MultisampleInstrumentRuntime {
                         && next_pos < source_frames_f64
                         && last_pos < (mono.len().saturating_sub(1)) as f64 =>
                 {
-                    let limit = ((last_pos.floor() as usize) + 2).min(mono.len());
-                    let slice = &mono[..limit];
-                    for dst in acc.iter_mut() {
+                    let max_idx = (last_pos.floor() as usize).min(mono.len().saturating_sub(2));
+                    let slice = &mono[..max_idx + 2];
+                    let mut chunks = acc.chunks_exact_mut(4);
+                    for chunk in &mut chunks {
+                        let p0 = pos;
+                        let p1 = p0 + step;
+                        let p2 = p1 + step;
+                        let p3 = p2 + step;
+                        pos = p3 + step;
+
+                        let f0 = p0.floor();
+                        let f1 = p1.floor();
+                        let f2 = p2.floor();
+                        let f3 = p3.floor();
+
+                        let i0 = (f0 as usize).min(max_idx);
+                        let i1 = (f1 as usize).min(max_idx);
+                        let i2 = (f2 as usize).min(max_idx);
+                        let i3 = (f3 as usize).min(max_idx);
+
+                        let r0 = p0 - f0;
+                        let r1 = p1 - f1;
+                        let r2 = p2 - f2;
+                        let r3 = p3 - f3;
+
+                        let a0 = f64::from(slice[i0]);
+                        let b0 = f64::from(slice[i0 + 1]);
+                        let a1 = f64::from(slice[i1]);
+                        let b1 = f64::from(slice[i1 + 1]);
+                        let a2 = f64::from(slice[i2]);
+                        let b2 = f64::from(slice[i2 + 1]);
+                        let a3 = f64::from(slice[i3]);
+                        let b3 = f64::from(slice[i3 + 1]);
+
+                        let o0 = (a0 + (b0 - a0) * r0) * scale;
+                        let o1 = (a1 + (b1 - a1) * r1) * scale;
+                        let o2 = (a2 + (b2 - a2) * r2) * scale;
+                        let o3 = (a3 + (b3 - a3) * r3) * scale;
+
+                        chunk[0][0] += o0;
+                        chunk[0][1] += o0;
+                        chunk[1][0] += o1;
+                        chunk[1][1] += o1;
+                        chunk[2][0] += o2;
+                        chunk[2][1] += o2;
+                        chunk[3][0] += o3;
+                        chunk[3][1] += o3;
+                    }
+                    for dst in chunks.into_remainder() {
                         let floor = pos.floor();
-                        let idx = floor as usize;
+                        let idx = (floor as usize).min(max_idx);
                         let frac = pos - floor;
-                        if let Some(&[a, b]) = slice.get(idx..idx + 2) {
-                            let a = f64::from(a);
-                            let b = f64::from(b);
-                            let out = (a + (b - a) * frac) * scale;
-                            dst[0] += out;
-                            dst[1] += out;
-                        }
+                        let a = f64::from(slice[idx]);
+                        let b = f64::from(slice[idx + 1]);
+                        let out = (a + (b - a) * frac) * scale;
+                        dst[0] += out;
+                        dst[1] += out;
                         pos += step;
                     }
                     voice.position = pos;

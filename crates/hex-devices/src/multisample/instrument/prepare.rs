@@ -364,9 +364,12 @@ impl PreparedMultisampleInstrumentRuntime {
             let Some(zone) = self.zones[index] else {
                 return false;
             };
-            let found = (0..limit)
-                .filter_map(|i| resources.get(i))
-                .any(|view| zone.source.matches(view));
+            let found = resources
+                .get(index)
+                .is_some_and(|view| zone.source.matches(view))
+                || (0..limit)
+                    .filter_map(|i| resources.get(i))
+                    .any(|view| zone.source.matches(view));
             if !found {
                 return false;
             }
@@ -380,11 +383,20 @@ impl PreparedMultisampleInstrumentRuntime {
     ) -> Option<[Option<DeviceResourceView<'a>>; MAX_ZONES]> {
         let mut views = [None; MAX_ZONES];
         let limit = resources.len().min(MAX_DEVICE_ASSET_REFERENCES);
-        for (slot, zone) in views.iter_mut().zip(self.zones[..self.zone_count].iter()) {
+        for (index, (slot, zone)) in views
+            .iter_mut()
+            .zip(self.zones[..self.zone_count].iter())
+            .enumerate()
+        {
             let zone = (*zone)?;
-            let view = (0..limit)
-                .filter_map(|i| resources.get(i))
-                .find(|view| zone.source.matches(*view))?;
+            let view = resources
+                .get(index)
+                .filter(|view| zone.source.matches(*view))
+                .or_else(|| {
+                    (0..limit)
+                        .filter_map(|i| resources.get(i))
+                        .find(|view| zone.source.matches(*view))
+                })?;
             *slot = Some(view);
         }
         Some(views)
