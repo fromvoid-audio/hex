@@ -1,0 +1,605 @@
+//! Speculative and clean stereo no-hold SVF/Notch+LP/Vowel settled kernels.
+use super::*;
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn run_svf_stereo_no_hold_clean_exact(
+    frames: &mut [StereoFrame],
+    s0_ic1_io: &mut [f64; 2],
+    s0_ic2_io: &mut [f64; 2],
+    s1_ic1_io: &mut [f64; 2],
+    s1_ic2_io: &mut [f64; 2],
+    env_level: &mut f64,
+    atk: f64,
+    rel: f64,
+    full_wet: SvfFrame,
+    svf_a: f64,
+    mix_norm: f64,
+    dry_mix: f64,
+) {
+    let mut s0_ic1 = *s0_ic1_io;
+    let mut s0_ic2 = *s0_ic2_io;
+    let mut s1_ic1 = *s1_ic1_io;
+    let mut s1_ic2 = *s1_ic2_io;
+    let mut env = *env_level;
+    for frame in frames.iter_mut() {
+        let dry = [f64::from(frame[0]), f64::from(frame[1])];
+        step_envelope_no_hold_stereo(dry, &mut env, atk, rel);
+        let w = SvfFilter::step_stereo_precomputed(
+            dry,
+            &mut s0_ic1,
+            &mut s0_ic2,
+            &mut s1_ic1,
+            &mut s1_ic2,
+            full_wet,
+            svf_a,
+        );
+        *frame = [
+            clamp_f32(dry[0] * dry_mix + w[0] * mix_norm),
+            clamp_f32(dry[1] * dry_mix + w[1] * mix_norm),
+        ];
+    }
+    *s0_ic1_io = s0_ic1;
+    *s0_ic2_io = s0_ic2;
+    *s1_ic1_io = s1_ic1;
+    *s1_ic2_io = s1_ic2;
+    *env_level = env;
+}
+
+/// Zero-call leaf kernel for speculative unflushed stereo low-pass SVF +
+/// no-hold envelope. Software-pipelines stage 1 one sample behind stage 0 so
+/// both `f64x2` integrators execute in parallel (halving serial cascade latency)
+/// while preserving 0-ULP bit-exact parity with `step_stereo_precomputed`.
+/// Writes `out_buf[..chunk.len()]` without mutating `chunk` and returns `true`
+/// iff every integrator state, `v2`, and `env` stayed finite with magnitude
+/// `>= QUIET_FLOOR`.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn svf_lowpass_speculative_leaf(
+    chunk: &[StereoFrame],
+    out_buf: &mut [StereoFrame],
+    s0_ic1_io: &mut [f64; 2],
+    s0_ic2_io: &mut [f64; 2],
+    s1_ic1_io: &mut [f64; 2],
+    s1_ic2_io: &mut [f64; 2],
+    env_level: &mut f64,
+    atk: f64,
+    rel: f64,
+    g: f64,
+    svf_a: f64,
+    cascade: f64,
+    wet: f64,
+    mix_norm: f64,
+    dry_mix: f64,
+) -> bool {
+    let n = chunk.len().min(out_buf.len());
+    if n == 0 {
+        return true;
+    }
+    let chunk = &chunk[..n];
+    let out_buf = &mut out_buf[..n];
+
+    let mut s0_ic1 = *s0_ic1_io;
+    let mut s0_ic2 = *s0_ic2_io;
+    let mut s1_ic1 = *s1_ic1_io;
+    let mut s1_ic2 = *s1_ic2_io;
+    let mut env = *env_level;
+    let mut min_env = f64::INFINITY;
+
+    // Prologue (k = 0): advance stage 0 and envelope so the main loop runs
+    // stage 0 on frame `k` in parallel with stage 1 on frame `k - 1`.
+    let mut prev_dry = [f64::from(chunk[0][0]), f64::from(chunk[0][1])];
+    {
+        let peak = prev_dry[0].abs().max(prev_dry[1].abs()).min(1.0);
+        let coeff = if peak > env { atk } else { rel };
+        env += (peak - env) * coeff;
+        min_env = min_env.min(env.abs());
+    }
+    let mut prev_v2_0 = {
+        let v1_0 = [
+            svf_a * (s0_ic1[0] + g * (prev_dry[0] - s0_ic2[0])),
+            svf_a * (s0_ic1[1] + g * (prev_dry[1] - s0_ic2[1])),
+        ];
+        let v2_0 = [s0_ic2[0] + g * v1_0[0], s0_ic2[1] + g * v1_0[1]];
+        s0_ic1 = [2.0 * v1_0[0] - s0_ic1[0], 2.0 * v1_0[1] - s0_ic1[1]];
+        s0_ic2 = [2.0 * v2_0[0] - s0_ic2[0], 2.0 * v2_0[1] - s0_ic2[1]];
+        v2_0
+    };
+    let mut min_s = [
+        s0_ic1[0].abs().min(s0_ic2[0].abs()).min(prev_v2_0[0].abs()),
+        s0_ic1[1].abs().min(s0_ic2[1].abs()).min(prev_v2_0[1].abs()),
+    ];
+
+    for k in 1..n {
+        let dry = [f64::from(chunk[k][0]), f64::from(chunk[k][1])];
+        let peak = dry[0].abs().max(dry[1].abs()).min(1.0);
+        let coeff = if peak > env { atk } else { rel };
+        env += (peak - env) * coeff;
+        min_env = min_env.min(env.abs());
+
+        // Stage 0 on frame `k` and stage 1 on frame `k - 1` have zero data
+        // dependency between them and execute concurrently on dual f64x2 pipes.
+        let v1_0 = [
+            svf_a * (s0_ic1[0] + g * (dry[0] - s0_ic2[0])),
+            svf_a * (s0_ic1[1] + g * (dry[1] - s0_ic2[1])),
+        ];
+        let v1_1 = [
+            svf_a * (s1_ic1[0] + g * (prev_v2_0[0] - s1_ic2[0])),
+            svf_a * (s1_ic1[1] + g * (prev_v2_0[1] - s1_ic2[1])),
+        ];
+        let v2_0 = [s0_ic2[0] + g * v1_0[0], s0_ic2[1] + g * v1_0[1]];
+        let v2_1 = [s1_ic2[0] + g * v1_1[0], s1_ic2[1] + g * v1_1[1]];
+        let next_s0_ic1 = [2.0 * v1_0[0] - s0_ic1[0], 2.0 * v1_0[1] - s0_ic1[1]];
+        let next_s0_ic2 = [2.0 * v2_0[0] - s0_ic2[0], 2.0 * v2_0[1] - s0_ic2[1]];
+        let next_s1_ic1 = [2.0 * v1_1[0] - s1_ic1[0], 2.0 * v1_1[1] - s1_ic1[1]];
+        let next_s1_ic2 = [2.0 * v2_1[0] - s1_ic2[0], 2.0 * v2_1[1] - s1_ic2[1]];
+        s0_ic1 = next_s0_ic1;
+        s0_ic2 = next_s0_ic2;
+        s1_ic1 = next_s1_ic1;
+        s1_ic2 = next_s1_ic2;
+
+        let m0 = [
+            next_s0_ic1[0]
+                .abs()
+                .min(next_s0_ic2[0].abs())
+                .min(v2_0[0].abs()),
+            next_s0_ic1[1]
+                .abs()
+                .min(next_s0_ic2[1].abs())
+                .min(v2_0[1].abs()),
+        ];
+        let m1 = [
+            next_s1_ic1[0]
+                .abs()
+                .min(next_s1_ic2[0].abs())
+                .min(v2_1[0].abs()),
+            next_s1_ic1[1]
+                .abs()
+                .min(next_s1_ic2[1].abs())
+                .min(v2_1[1].abs()),
+        ];
+        min_s = [
+            min_s[0].min(m0[0].min(m1[0])),
+            min_s[1].min(m0[1].min(m1[1])),
+        ];
+
+        let filtered = [
+            prev_v2_0[0] + (v2_1[0] - prev_v2_0[0]) * cascade,
+            prev_v2_0[1] + (v2_1[1] - prev_v2_0[1]) * cascade,
+        ];
+        let w = [
+            prev_dry[0] + (filtered[0] - prev_dry[0]) * wet,
+            prev_dry[1] + (filtered[1] - prev_dry[1]) * wet,
+        ];
+        out_buf[k - 1] = [
+            clamp_f32(prev_dry[0] * dry_mix + w[0] * mix_norm),
+            clamp_f32(prev_dry[1] * dry_mix + w[1] * mix_norm),
+        ];
+
+        prev_dry = dry;
+        prev_v2_0 = v2_0;
+    }
+
+    // Epilogue (k = n - 1): complete stage 1 on the final frame.
+    {
+        let v1_1 = [
+            svf_a * (s1_ic1[0] + g * (prev_v2_0[0] - s1_ic2[0])),
+            svf_a * (s1_ic1[1] + g * (prev_v2_0[1] - s1_ic2[1])),
+        ];
+        let v2_1 = [s1_ic2[0] + g * v1_1[0], s1_ic2[1] + g * v1_1[1]];
+        s1_ic1 = [2.0 * v1_1[0] - s1_ic1[0], 2.0 * v1_1[1] - s1_ic1[1]];
+        s1_ic2 = [2.0 * v2_1[0] - s1_ic2[0], 2.0 * v2_1[1] - s1_ic2[1]];
+        let m1 = [
+            s1_ic1[0].abs().min(s1_ic2[0].abs()).min(v2_1[0].abs()),
+            s1_ic1[1].abs().min(s1_ic2[1].abs()).min(v2_1[1].abs()),
+        ];
+        min_s = [min_s[0].min(m1[0]), min_s[1].min(m1[1])];
+        let filtered = [
+            prev_v2_0[0] + (v2_1[0] - prev_v2_0[0]) * cascade,
+            prev_v2_0[1] + (v2_1[1] - prev_v2_0[1]) * cascade,
+        ];
+        let w = [
+            prev_dry[0] + (filtered[0] - prev_dry[0]) * wet,
+            prev_dry[1] + (filtered[1] - prev_dry[1]) * wet,
+        ];
+        out_buf[n - 1] = [
+            clamp_f32(prev_dry[0] * dry_mix + w[0] * mix_norm),
+            clamp_f32(prev_dry[1] * dry_mix + w[1] * mix_norm),
+        ];
+    }
+
+    if min_s[0] >= hex_dsp::QUIET_FLOOR
+        && min_s[1] >= hex_dsp::QUIET_FLOOR
+        && min_env >= hex_dsp::QUIET_FLOOR
+        && s0_ic1[0].is_finite()
+        && s0_ic1[1].is_finite()
+        && s0_ic2[0].is_finite()
+        && s0_ic2[1].is_finite()
+        && s1_ic1[0].is_finite()
+        && s1_ic1[1].is_finite()
+        && s1_ic2[0].is_finite()
+        && s1_ic2[1].is_finite()
+        && env.is_finite()
+    {
+        *s0_ic1_io = s0_ic1;
+        *s0_ic2_io = s0_ic2;
+        *s1_ic1_io = s1_ic1;
+        *s1_ic2_io = s1_ic2;
+        *env_level = env;
+        true
+    } else {
+        false
+    }
+}
+
+/// Zero-call leaf kernel for speculative unflushed stereo general-mode SVF +
+/// no-hold envelope, software-pipelined 1 sample across stages 0 and 1.
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn svf_general_speculative_leaf(
+    chunk: &[StereoFrame],
+    out_buf: &mut [StereoFrame],
+    s0_ic1_io: &mut [f64; 2],
+    s0_ic2_io: &mut [f64; 2],
+    s1_ic1_io: &mut [f64; 2],
+    s1_ic2_io: &mut [f64; 2],
+    env_level: &mut f64,
+    atk: f64,
+    rel: f64,
+    full_wet: SvfFrame,
+    svf_a: f64,
+    mix_norm: f64,
+    dry_mix: f64,
+) -> bool {
+    let n = chunk.len().min(out_buf.len());
+    if n == 0 {
+        return true;
+    }
+    let chunk = &chunk[..n];
+    let out_buf = &mut out_buf[..n];
+
+    let g = full_wet.g();
+    let k_damp = full_wet.k();
+    let [w0, w1, w2] = full_wet.weights();
+    let cascade = full_wet.cascade();
+    let wet = full_wet.wet();
+
+    let mut s0_ic1 = *s0_ic1_io;
+    let mut s0_ic2 = *s0_ic2_io;
+    let mut s1_ic1 = *s1_ic1_io;
+    let mut s1_ic2 = *s1_ic2_io;
+    let mut env = *env_level;
+    let mut min_env = f64::INFINITY;
+
+    let mut prev_dry = [f64::from(chunk[0][0]), f64::from(chunk[0][1])];
+    {
+        let peak = prev_dry[0].abs().max(prev_dry[1].abs()).min(1.0);
+        let coeff = if peak > env { atk } else { rel };
+        env += (peak - env) * coeff;
+        min_env = min_env.min(env.abs());
+    }
+    let mut prev_first = {
+        let v1_0 = [
+            svf_a * (s0_ic1[0] + g * (prev_dry[0] - s0_ic2[0])),
+            svf_a * (s0_ic1[1] + g * (prev_dry[1] - s0_ic2[1])),
+        ];
+        let v2_0 = [s0_ic2[0] + g * v1_0[0], s0_ic2[1] + g * v1_0[1]];
+        let high_0 = [
+            prev_dry[0] - k_damp * v1_0[0] - v2_0[0],
+            prev_dry[1] - k_damp * v1_0[1] - v2_0[1],
+        ];
+        s0_ic1 = [2.0 * v1_0[0] - s0_ic1[0], 2.0 * v1_0[1] - s0_ic1[1]];
+        s0_ic2 = [2.0 * v2_0[0] - s0_ic2[0], 2.0 * v2_0[1] - s0_ic2[1]];
+        [
+            w0 * v2_0[0] + w1 * v1_0[0] + w2 * high_0[0],
+            w0 * v2_0[1] + w1 * v1_0[1] + w2 * high_0[1],
+        ]
+    };
+    let mut min_s = [
+        s0_ic1[0].abs().min(s0_ic2[0].abs()),
+        s0_ic1[1].abs().min(s0_ic2[1].abs()),
+    ];
+
+    for idx in 1..n {
+        let dry = [f64::from(chunk[idx][0]), f64::from(chunk[idx][1])];
+        let peak = dry[0].abs().max(dry[1].abs()).min(1.0);
+        let coeff = if peak > env { atk } else { rel };
+        env += (peak - env) * coeff;
+        min_env = min_env.min(env.abs());
+
+        let v1_0 = [
+            svf_a * (s0_ic1[0] + g * (dry[0] - s0_ic2[0])),
+            svf_a * (s0_ic1[1] + g * (dry[1] - s0_ic2[1])),
+        ];
+        let v1_1 = [
+            svf_a * (s1_ic1[0] + g * (prev_first[0] - s1_ic2[0])),
+            svf_a * (s1_ic1[1] + g * (prev_first[1] - s1_ic2[1])),
+        ];
+        let v2_0 = [s0_ic2[0] + g * v1_0[0], s0_ic2[1] + g * v1_0[1]];
+        let v2_1 = [s1_ic2[0] + g * v1_1[0], s1_ic2[1] + g * v1_1[1]];
+        let high_0 = [
+            dry[0] - k_damp * v1_0[0] - v2_0[0],
+            dry[1] - k_damp * v1_0[1] - v2_0[1],
+        ];
+        let high_1 = [
+            prev_first[0] - k_damp * v1_1[0] - v2_1[0],
+            prev_first[1] - k_damp * v1_1[1] - v2_1[1],
+        ];
+        s0_ic1 = [2.0 * v1_0[0] - s0_ic1[0], 2.0 * v1_0[1] - s0_ic1[1]];
+        s0_ic2 = [2.0 * v2_0[0] - s0_ic2[0], 2.0 * v2_0[1] - s0_ic2[1]];
+        s1_ic1 = [2.0 * v1_1[0] - s1_ic1[0], 2.0 * v1_1[1] - s1_ic1[1]];
+        s1_ic2 = [2.0 * v2_1[0] - s1_ic2[0], 2.0 * v2_1[1] - s1_ic2[1]];
+        let first = [
+            w0 * v2_0[0] + w1 * v1_0[0] + w2 * high_0[0],
+            w0 * v2_0[1] + w1 * v1_0[1] + w2 * high_0[1],
+        ];
+        let second = [
+            w0 * v2_1[0] + w1 * v1_1[0] + w2 * high_1[0],
+            w0 * v2_1[1] + w1 * v1_1[1] + w2 * high_1[1],
+        ];
+        let m0 = [
+            s0_ic1[0].abs().min(s0_ic2[0].abs()),
+            s0_ic1[1].abs().min(s0_ic2[1].abs()),
+        ];
+        let m1 = [
+            s1_ic1[0].abs().min(s1_ic2[0].abs()),
+            s1_ic1[1].abs().min(s1_ic2[1].abs()),
+        ];
+        min_s = [
+            min_s[0].min(m0[0].min(m1[0])),
+            min_s[1].min(m0[1].min(m1[1])),
+        ];
+
+        let filtered = [
+            prev_first[0] + (second[0] - prev_first[0]) * cascade,
+            prev_first[1] + (second[1] - prev_first[1]) * cascade,
+        ];
+        let w = [
+            prev_dry[0] + (filtered[0] - prev_dry[0]) * wet,
+            prev_dry[1] + (filtered[1] - prev_dry[1]) * wet,
+        ];
+        out_buf[idx - 1] = [
+            clamp_f32(prev_dry[0] * dry_mix + w[0] * mix_norm),
+            clamp_f32(prev_dry[1] * dry_mix + w[1] * mix_norm),
+        ];
+
+        prev_dry = dry;
+        prev_first = first;
+    }
+
+    {
+        let v1_1 = [
+            svf_a * (s1_ic1[0] + g * (prev_first[0] - s1_ic2[0])),
+            svf_a * (s1_ic1[1] + g * (prev_first[1] - s1_ic2[1])),
+        ];
+        let v2_1 = [s1_ic2[0] + g * v1_1[0], s1_ic2[1] + g * v1_1[1]];
+        let high_1 = [
+            prev_first[0] - k_damp * v1_1[0] - v2_1[0],
+            prev_first[1] - k_damp * v1_1[1] - v2_1[1],
+        ];
+        s1_ic1 = [2.0 * v1_1[0] - s1_ic1[0], 2.0 * v1_1[1] - s1_ic1[1]];
+        s1_ic2 = [2.0 * v2_1[0] - s1_ic2[0], 2.0 * v2_1[1] - s1_ic2[1]];
+        let second = [
+            w0 * v2_1[0] + w1 * v1_1[0] + w2 * high_1[0],
+            w0 * v2_1[1] + w1 * v1_1[1] + w2 * high_1[1],
+        ];
+        let m1 = [
+            s1_ic1[0].abs().min(s1_ic2[0].abs()),
+            s1_ic1[1].abs().min(s1_ic2[1].abs()),
+        ];
+        min_s = [min_s[0].min(m1[0]), min_s[1].min(m1[1])];
+        let filtered = [
+            prev_first[0] + (second[0] - prev_first[0]) * cascade,
+            prev_first[1] + (second[1] - prev_first[1]) * cascade,
+        ];
+        let w = [
+            prev_dry[0] + (filtered[0] - prev_dry[0]) * wet,
+            prev_dry[1] + (filtered[1] - prev_dry[1]) * wet,
+        ];
+        out_buf[n - 1] = [
+            clamp_f32(prev_dry[0] * dry_mix + w[0] * mix_norm),
+            clamp_f32(prev_dry[1] * dry_mix + w[1] * mix_norm),
+        ];
+    }
+
+    if min_s[0] >= hex_dsp::QUIET_FLOOR
+        && min_s[1] >= hex_dsp::QUIET_FLOOR
+        && min_env >= hex_dsp::QUIET_FLOOR
+        && s0_ic1[0].is_finite()
+        && s0_ic1[1].is_finite()
+        && s0_ic2[0].is_finite()
+        && s0_ic2[1].is_finite()
+        && s1_ic1[0].is_finite()
+        && s1_ic1[1].is_finite()
+        && s1_ic2[0].is_finite()
+        && s1_ic2[1].is_finite()
+        && env.is_finite()
+    {
+        *s0_ic1_io = s0_ic1;
+        *s0_ic2_io = s0_ic2;
+        *s1_ic1_io = s1_ic1;
+        *s1_ic2_io = s1_ic2;
+        *env_level = env;
+        true
+    } else {
+        false
+    }
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_svf_stereo_no_hold_clean(
+    frames: &mut [StereoFrame],
+    s0_ic1_io: &mut [f64; 2],
+    s0_ic2_io: &mut [f64; 2],
+    s1_ic1_io: &mut [f64; 2],
+    s1_ic2_io: &mut [f64; 2],
+    env_level: &mut f64,
+    atk: f64,
+    rel: f64,
+    full_wet: SvfFrame,
+    svf_a: f64,
+    mix_norm: f64,
+    dry_mix: f64,
+    out_buf: &mut [StereoFrame; SVF_SPECULATIVE_CHUNK],
+) {
+    let is_lowpass = full_wet.weights() == [1.0, 0.0, 0.0];
+    for chunk in frames.chunks_mut(SVF_SPECULATIVE_CHUNK) {
+        let n = chunk.len();
+        let ok = if is_lowpass {
+            svf_lowpass_speculative_leaf(
+                chunk,
+                &mut out_buf[..n],
+                s0_ic1_io,
+                s0_ic2_io,
+                s1_ic1_io,
+                s1_ic2_io,
+                env_level,
+                atk,
+                rel,
+                full_wet.g(),
+                svf_a,
+                full_wet.cascade(),
+                full_wet.wet(),
+                mix_norm,
+                dry_mix,
+            )
+        } else {
+            svf_general_speculative_leaf(
+                chunk,
+                &mut out_buf[..n],
+                s0_ic1_io,
+                s0_ic2_io,
+                s1_ic1_io,
+                s1_ic2_io,
+                env_level,
+                atk,
+                rel,
+                full_wet,
+                svf_a,
+                mix_norm,
+                dry_mix,
+            )
+        };
+        if ok {
+            chunk.copy_from_slice(&out_buf[..n]);
+        } else {
+            run_svf_stereo_no_hold_clean_exact(
+                chunk, s0_ic1_io, s0_ic2_io, s1_ic1_io, s1_ic2_io, env_level, atk, rel, full_wet,
+                svf_a, mix_norm, dry_mix,
+            );
+        }
+    }
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_notch_lp_stereo_no_hold_clean(
+    frames: &mut [StereoFrame],
+    s0_ic1_io: &mut [f64; 2],
+    s0_ic2_io: &mut [f64; 2],
+    s1_ic1_io: &mut [f64; 2],
+    s1_ic2_io: &mut [f64; 2],
+    lp_s1_io: &mut [f64; 2],
+    lp_s2_io: &mut [f64; 2],
+    env_level: &mut f64,
+    atk: f64,
+    rel: f64,
+    full_wet: SvfFrame,
+    svf_a: f64,
+    lp_g: f64,
+    lp_k: f64,
+    lp_norm: f64,
+    mix_norm: f64,
+    dry_mix: f64,
+) {
+    let mut s0_ic1 = *s0_ic1_io;
+    let mut s0_ic2 = *s0_ic2_io;
+    let mut s1_ic1 = *s1_ic1_io;
+    let mut s1_ic2 = *s1_ic2_io;
+    let mut lp_s1 = *lp_s1_io;
+    let mut lp_s2 = *lp_s2_io;
+    let mut env = *env_level;
+    for frame in frames.iter_mut() {
+        let dry = [f64::from(frame[0]), f64::from(frame[1])];
+        step_envelope_no_hold_stereo(dry, &mut env, atk, rel);
+        let notched = SvfFilter::step_stereo_precomputed(
+            dry,
+            &mut s0_ic1,
+            &mut s0_ic2,
+            &mut s1_ic1,
+            &mut s1_ic2,
+            full_wet,
+            svf_a,
+        );
+        let (lp, _, _) = SvfSection::step_stereo_outputs_precomputed(
+            notched, &mut lp_s1, &mut lp_s2, lp_g, lp_k, lp_norm,
+        );
+        *frame = [
+            clamp_f32(dry[0] * dry_mix + lp[0] * mix_norm),
+            clamp_f32(dry[1] * dry_mix + lp[1] * mix_norm),
+        ];
+    }
+    *s0_ic1_io = s0_ic1;
+    *s0_ic2_io = s0_ic2;
+    *s1_ic1_io = s1_ic1;
+    *s1_ic2_io = s1_ic2;
+    *lp_s1_io = lp_s1;
+    *lp_s2_io = lp_s2;
+    *env_level = env;
+}
+
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_vowel_stereo_no_hold_clean(
+    frames: &mut [StereoFrame],
+    s1_0_io: &mut [f64; 2],
+    s2_0_io: &mut [f64; 2],
+    s1_1_io: &mut [f64; 2],
+    s2_1_io: &mut [f64; 2],
+    s1_2_io: &mut [f64; 2],
+    s2_2_io: &mut [f64; 2],
+    env_level: &mut f64,
+    atk: f64,
+    rel: f64,
+    vg: [f64; 3],
+    vk: f64,
+    vnorm: [f64; 3],
+    mix_norm: f64,
+    dry_mix: f64,
+) {
+    let mut s1_0 = *s1_0_io;
+    let mut s2_0 = *s2_0_io;
+    let mut s1_1 = *s1_1_io;
+    let mut s2_1 = *s2_1_io;
+    let mut s1_2 = *s1_2_io;
+    let mut s2_2 = *s2_2_io;
+    let mut env = *env_level;
+    for frame in frames.iter_mut() {
+        let dry = [f64::from(frame[0]), f64::from(frame[1])];
+        step_envelope_no_hold_stereo(dry, &mut env, atk, rel);
+        let (_, band0, _) = SvfSection::step_stereo_outputs_precomputed(
+            dry, &mut s1_0, &mut s2_0, vg[0], vk, vnorm[0],
+        );
+        let (_, band1, _) = SvfSection::step_stereo_outputs_precomputed(
+            dry, &mut s1_1, &mut s2_1, vg[1], vk, vnorm[1],
+        );
+        let (_, band2, _) = SvfSection::step_stereo_outputs_precomputed(
+            dry, &mut s1_2, &mut s2_2, vg[2], vk, vnorm[2],
+        );
+        let s0 = band0[0] + band1[0] * 0.75 + band2[0] * 0.5;
+        let s1 = band0[1] + band1[1] * 0.75 + band2[1] * 0.5;
+        *frame = [
+            clamp_f32(dry[0] * dry_mix + s0 * mix_norm),
+            clamp_f32(dry[1] * dry_mix + s1 * mix_norm),
+        ];
+    }
+    *s1_0_io = s1_0;
+    *s2_0_io = s2_0;
+    *s1_1_io = s1_1;
+    *s2_1_io = s2_1;
+    *s1_2_io = s1_2;
+    *s2_2_io = s2_2;
+    *env_level = env;
+}
