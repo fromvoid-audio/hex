@@ -305,20 +305,43 @@ impl EditorView {
             return;
         };
         self.wake_poll();
-        self.submit_prepared_seek_intent(
-            SeekIntent {
+        let intent = SeekIntent {
+            note_chase,
+            kind: SeekKind::Section(section),
+            recovery_generation: None,
+            destination_frame: section.region.start(),
+            start_playing: true,
+            project_generation: self.project_generation,
+            project_revision,
+            prepared_revision,
+            device_preview_identity: self.active_seek_preview(),
+        };
+        // A stopped clock has no quantization delay. When the applied graph
+        // needs no preroll, use the same source-fenced start as transport Play.
+        if !section.region.enabled()
+            && self
+                .audio_status()
+                .is_some_and(|status| !status.playing.load(Acquire))
+            && !self.desired_playing(false)
+            && self.audio_pub.prepared_seek.is_none()
+            && self.audio_pub.latched_seek_intent.is_none()
+            && intent.device_preview_identity.is_none()
+            && self.current_seek_requires_preroll() == Some(false)
+            && let Some(source) = self.normal_start_source()
+            && source.audio_revision == audio_revision
+            && self
+                .capture_seek_admission_fence(&intent, audio_revision)
+                .is_some()
+        {
+            self.queue_applied_source_play_with_note_chase(
+                intent.destination_frame,
+                source,
+                false,
                 note_chase,
-                kind: SeekKind::Section(section),
-                recovery_generation: None,
-                destination_frame: section.region.start(),
-                start_playing: true,
-                project_generation: self.project_generation,
-                project_revision,
-                prepared_revision,
-                device_preview_identity: self.active_seek_preview(),
-            },
-            audio_revision,
-        );
+            );
+            return;
+        }
+        self.submit_prepared_seek_intent(intent, audio_revision);
     }
 
     pub(super) fn request_quantized_locator_launch(
