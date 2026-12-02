@@ -213,18 +213,11 @@ pub fn render_prepared_with_options(
     rendered
         .try_reserve_exact(source_frame_count)
         .map_err(|_| ExportError::Invalid("could not allocate post-processed export buffer"))?;
-    let mut block = [[0.0_f32; 2]; FRAMES_PER_BLOCK];
-    let mut remaining = source_frame_count;
-    while remaining > 0 {
-        let count = remaining.min(FRAMES_PER_BLOCK);
-        renderer.render_block(&mut block[..count])?;
-        for &[l, r] in &block[..count] {
-            if !l.is_finite() || !r.is_finite() {
-                return Err(ExportError::Invalid("render produced a non-finite sample"));
-            }
-        }
-        rendered.extend_from_slice(&block[..count]);
-        remaining -= count;
+    rendered.resize(source_frame_count, [0.0_f32; 2]);
+    let mut rendered_peak = 0.0_f32;
+    for chunk in rendered.chunks_mut(crate::wav_pipeline::PIPELINE_CHUNK_FRAMES) {
+        renderer.render_block(chunk)?;
+        rendered_peak = rendered_peak.max(crate::post::scan_finite_peak(chunk)?);
     }
     if let Some(pages) = renderer.pages.as_deref_mut() {
         pages.finish(control)?;
@@ -232,20 +225,31 @@ pub fn render_prepared_with_options(
     control.check()?;
 
     // Perform deterministic windowed-sinc target SRC if requested, polling live cancellation.
-    let mut processed =
-        crate::post::resample_export_frames(source_rate, target_rate, rendered, control)?;
+    let (processed, precomputed_peak) = if target_rate == source_rate {
+        (rendered, Some(rendered_peak))
+    } else {
+        let resampled =
+            crate::post::resample_export_frames(source_rate, target_rate, rendered, control)?;
+        (resampled, None)
+    };
     control.check()?;
 
-    // Apply explicit opt-in peak or LUFS normalization and capture exact applied gain.
-    let applied_gain = crate::post::apply_normalization(
-        &mut processed,
+    // Compute explicit opt-in peak or LUFS normalization gain; linear scaling is
+    // fused directly into L1-resident buffered encoding chunks to avoid a full
+    // extra in-place read/write pass over the output buffer.
+    let applied_gain = crate::post::compute_normalization_gain_with_peak(
+        &processed,
         target_rate,
         options.normalization,
+        precomputed_peak,
         control,
     )?;
     control.check()?;
 
     let output_frames = processed.len() as u64;
+    if applied_gain.linear != 1.0 {
+        control.add_total(output_frames);
+    }
     let output_start = if target_rate == source_rate { start } else { 0 };
     publish_encoded_with_gain(
         path,
@@ -259,6 +263,7 @@ pub fn render_prepared_with_options(
             Ok(BufferedExportRenderer {
                 frames: processed,
                 offset: 0,
+                gain: applied_gain.linear,
                 control: control.clone(),
             })
         },
@@ -268,6 +273,7 @@ pub fn render_prepared_with_options(
 struct BufferedExportRenderer {
     frames: Vec<Frame>,
     offset: usize,
+    gain: f64,
     control: ExportControl,
 }
 
@@ -279,12 +285,25 @@ impl BlockRenderer for BufferedExportRenderer {
             .checked_add(out.len())
             .filter(|&end| end <= self.frames.len())
             .ok_or(ExportError::Invalid("buffered export underrun"))?;
-        out.copy_from_slice(&self.frames[self.offset..end]);
+        if self.gain != 1.0 {
+            crate::post::apply_gain_into(&self.frames[self.offset..end], out, self.gain);
+            self.control.advance(out.len());
+        } else {
+            out.copy_from_slice(&self.frames[self.offset..end]);
+        }
         self.offset = end;
         Ok(())
     }
 
     fn before_publication(&mut self) -> Result<(), ExportError> {
         self.control.begin_publication()
+    }
+
+    fn buffered_frames(&self) -> Option<crate::BufferedFrames<'_>> {
+        Some(crate::BufferedFrames {
+            frames: &self.frames,
+            gain: self.gain,
+            control: &self.control,
+        })
     }
 }

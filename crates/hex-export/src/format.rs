@@ -117,6 +117,33 @@ impl ExportFormat {
     }
 }
 
+/// Branchless 16-lane exponent-carry finiteness scan for formats (Float32) that
+/// only need finiteness validation without zero or over-range classification.
+#[inline]
+fn all_finite_frames(frames: &[Frame]) -> bool {
+    const EXP_MASK: u32 = 0x7f80_0000;
+    const EXP_LSB: u32 = 0x0080_0000;
+    const SIGN_BIT: u32 = 0x8000_0000;
+    let samples = frames.as_flattened();
+    let (chunks, rem) = samples.as_chunks::<16>();
+    let mut bad = [0_u32; 16];
+    for chunk in chunks {
+        for i in 0..16 {
+            let bits = chunk[i].to_bits();
+            bad[i] |= (bits & EXP_MASK).wrapping_add(EXP_LSB);
+        }
+    }
+    let mut bad_acc = 0_u32;
+    for b in bad {
+        bad_acc |= b;
+    }
+    for &sample in rem {
+        let bits = sample.to_bits();
+        bad_acc |= (bits & EXP_MASK).wrapping_add(EXP_LSB);
+    }
+    (bad_acc & SIGN_BIT) == 0
+}
+
 /// Branchless exponent-carry finiteness, nonzero, all-nonzero, and in-range
 /// (`|sample| <= 1.0`) scan over stereo frames.
 ///
@@ -310,18 +337,71 @@ fn encode_pcm16_wav_block(
 }
 
 #[inline(never)]
-fn encode_pcm24_wav_block(frames: &[Frame], out: &mut [u8]) -> u64 {
+fn encode_pcm24_in_range(frames: &[Frame], out: &mut [u8]) {
+    let n = frames.len().min(out.len() / 6);
+    let (f_chunks, f_rem) = frames[..n].as_chunks::<4>();
+    let (o_chunks, o_rem) = out[..n * 6].as_chunks_mut::<24>();
+    for (fc, oc) in f_chunks.iter().zip(o_chunks) {
+        let mut q = [0_i32; 8];
+        for i in 0..4 {
+            q[i * 2] = (f64::from(fc[i][0]) * PCM24_FULL_SCALE).round() as i32;
+            q[i * 2 + 1] = (f64::from(fc[i][1]) * PCM24_FULL_SCALE).round() as i32;
+        }
+        let (o6, _) = oc.as_chunks_mut::<6>();
+        for i in 0..4 {
+            let l = q[i * 2].to_le_bytes();
+            let r = q[i * 2 + 1].to_le_bytes();
+            o6[i] = [l[0], l[1], l[2], r[0], r[1], r[2]];
+        }
+    }
+    let (o_rem_chunks, _) = o_rem.as_chunks_mut::<6>();
+    for (&[left, right], dst) in f_rem.iter().zip(o_rem_chunks) {
+        let ql = (f64::from(left) * PCM24_FULL_SCALE).round() as i32;
+        let qr = (f64::from(right) * PCM24_FULL_SCALE).round() as i32;
+        let l = ql.to_le_bytes();
+        let r = qr.to_le_bytes();
+        *dst = [l[0], l[1], l[2], r[0], r[1], r[2]];
+    }
+}
+
+#[allow(clippy::manual_clamp)]
+#[inline(never)]
+fn encode_pcm24_clamped(frames: &[Frame], out: &mut [u8]) -> u64 {
     let mut clipped = 0_u64;
     let (chunks, _) = out.as_chunks_mut::<6>();
     for (&[left, right], dst) in frames.iter().zip(chunks) {
-        let (ql, ol) = quantise_pcm24(left);
-        let (qr, or) = quantise_pcm24(right);
+        let ol = left.abs() > 1.0;
+        let or = right.abs() > 1.0;
+        let ql = (f64::from(left.min(1.0).max(-1.0)) * PCM24_FULL_SCALE).round() as i32;
+        let qr = (f64::from(right.min(1.0).max(-1.0)) * PCM24_FULL_SCALE).round() as i32;
         clipped += u64::from(ol) + u64::from(or);
         let l = ql.to_le_bytes();
         let r = qr.to_le_bytes();
         *dst = [l[0], l[1], l[2], r[0], r[1], r[2]];
     }
     clipped
+}
+
+#[inline(never)]
+fn encode_pcm24_wav_block(
+    frames: &[Frame],
+    out: &mut [u8],
+    any_nonzero: bool,
+    no_overs: bool,
+) -> u64 {
+    let n = frames.len().min(out.len() / 6);
+    let frames = &frames[..n];
+    let out = &mut out[..n * 6];
+    if !any_nonzero {
+        out.fill(0);
+        return 0;
+    }
+    if no_overs {
+        encode_pcm24_in_range(frames, out);
+        0
+    } else {
+        encode_pcm24_clamped(frames, out)
+    }
 }
 
 #[inline(never)]
@@ -344,25 +424,36 @@ pub(crate) fn encode_wav_block(
     start: u64,
     out: &mut [u8],
 ) -> Result<u64, ExportError> {
-    let (all_finite, any_nonzero, all_nonzero, no_overs) = scan_frames_flags(frames);
-    if !all_finite {
-        return Err(ExportError::Invalid("render produced a non-finite sample"));
-    }
     match format {
         ExportFormat::Float32 => {
+            if !all_finite_frames(frames) {
+                return Err(ExportError::Invalid("render produced a non-finite sample"));
+            }
             encode_float32_wav_block(frames, out);
             Ok(0)
         }
-        ExportFormat::Pcm16 | ExportFormat::Flac16 => Ok(encode_pcm16_wav_block(
-            dither,
-            frames,
-            start,
-            out,
-            any_nonzero,
-            all_nonzero,
-            no_overs,
-        )),
-        ExportFormat::Pcm24 | ExportFormat::Flac24 => Ok(encode_pcm24_wav_block(frames, out)),
+        ExportFormat::Pcm16 | ExportFormat::Flac16 => {
+            let (all_finite, any_nonzero, all_nonzero, no_overs) = scan_frames_flags(frames);
+            if !all_finite {
+                return Err(ExportError::Invalid("render produced a non-finite sample"));
+            }
+            Ok(encode_pcm16_wav_block(
+                dither,
+                frames,
+                start,
+                out,
+                any_nonzero,
+                all_nonzero,
+                no_overs,
+            ))
+        }
+        ExportFormat::Pcm24 | ExportFormat::Flac24 => {
+            let (all_finite, any_nonzero, _, no_overs) = scan_frames_flags(frames);
+            if !all_finite {
+                return Err(ExportError::Invalid("render produced a non-finite sample"));
+            }
+            Ok(encode_pcm24_wav_block(frames, out, any_nonzero, no_overs))
+        }
     }
 }
 
@@ -691,6 +782,105 @@ mod tests {
                     quantise_integer_block(ExportFormat::Flac16, dither, &frames, start, &mut ints)
                         .is_err(),
                     "must reject {bad:?} at frame {pos}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn pcm24_and_float32_block_encoders_match_scalar_oracle_across_subpaths() {
+        let dither = Pcm16Quantiser::main();
+        let build_case = |len: usize, kind: u8| -> Vec<Frame> {
+            (0..len)
+                .map(|i| match kind {
+                    // Digital silence (including -0.0).
+                    0 => [if i % 2 == 0 { 0.0 } else { -0.0 }, 0.0],
+                    // In-range non-zero including ±1.0 and subnormals.
+                    1 => match i % 5 {
+                        0 => [1.0, -1.0],
+                        1 => [f32::from_bits(1), -f32::from_bits(1)],
+                        _ => {
+                            let s = ((i as f32) * 0.29).sin() * 0.99;
+                            let t = ((i as f32) * 0.43).cos() * 0.87;
+                            [s, t]
+                        }
+                    },
+                    // Contains overs beyond ±1.0.
+                    _ => {
+                        let l = if i % 4 == 0 { 1.35 } else { -0.5 };
+                        let r = if i % 6 == 0 { -1.25 } else { 0.75 };
+                        [l, r]
+                    }
+                })
+                .collect()
+        };
+
+        for len in [0usize, 1, 3, 4, 5, 15, 16, 17, 65] {
+            for kind in 0..3 {
+                let frames = build_case(len, kind);
+
+                // PCM24 byte-for-byte & clipped-count oracle check.
+                let mut exp24 = vec![0_u8; len * 6];
+                let mut exp_clipped = 0_u64;
+                for (i, &[l, r]) in frames.iter().enumerate() {
+                    let ol = encode_sample(
+                        ExportFormat::Pcm24,
+                        dither,
+                        l,
+                        i as u64,
+                        0,
+                        &mut exp24[i * 6..i * 6 + 3],
+                    );
+                    let or = encode_sample(
+                        ExportFormat::Pcm24,
+                        dither,
+                        r,
+                        i as u64,
+                        1,
+                        &mut exp24[i * 6 + 3..i * 6 + 6],
+                    );
+                    exp_clipped += u64::from(ol) + u64::from(or);
+                }
+                let mut act24 = vec![0x5a_u8; len * 6];
+                let act_clipped =
+                    encode_wav_block(ExportFormat::Pcm24, dither, &frames, 0, &mut act24)
+                        .expect("finite pcm24");
+                assert_eq!(
+                    act_clipped, exp_clipped,
+                    "pcm24 clipped len={len} kind={kind}"
+                );
+                assert_eq!(act24, exp24, "pcm24 bytes len={len} kind={kind}");
+
+                // Float32 byte-for-byte oracle check (preserves overs without clipping).
+                let mut exp32 = vec![0_u8; len * 8];
+                for (i, &[l, r]) in frames.iter().enumerate() {
+                    exp32[i * 8..i * 8 + 4].copy_from_slice(&l.to_le_bytes());
+                    exp32[i * 8 + 4..i * 8 + 8].copy_from_slice(&r.to_le_bytes());
+                }
+                let mut act32 = vec![0x5a_u8; len * 8];
+                let act32_clipped =
+                    encode_wav_block(ExportFormat::Float32, dither, &frames, 0, &mut act32)
+                        .expect("finite float32");
+                assert_eq!(act32_clipped, 0);
+                assert_eq!(act32, exp32, "float32 bytes len={len} kind={kind}");
+            }
+        }
+
+        // Non-finite rejection across 16-wide chunk and remainder lanes for both formats.
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for pos in [0usize, 7, 8, 17] {
+                let mut frames = vec![[0.25_f32, -0.25_f32]; 19];
+                frames[pos][pos % 2] = bad;
+                let mut out24 = vec![0_u8; frames.len() * 6];
+                let mut out32 = vec![0_u8; frames.len() * 8];
+                assert!(
+                    encode_wav_block(ExportFormat::Pcm24, dither, &frames, 0, &mut out24).is_err(),
+                    "pcm24 must reject {bad:?} at {pos}"
+                );
+                assert!(
+                    encode_wav_block(ExportFormat::Float32, dither, &frames, 0, &mut out32)
+                        .is_err(),
+                    "float32 must reject {bad:?} at {pos}"
                 );
             }
         }

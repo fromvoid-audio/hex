@@ -407,10 +407,21 @@ fn discard_latency(renderer: &mut impl BlockRenderer, latency: u32) -> Result<()
     Ok(())
 }
 
+pub(crate) struct BufferedFrames<'a> {
+    pub(crate) frames: &'a [hex_engine::Frame],
+    pub(crate) gain: f64,
+    pub(crate) control: &'a ExportControl,
+}
+
 pub(crate) trait BlockRenderer {
     fn render_block(&mut self, frames: &mut [hex_engine::Frame]) -> Result<(), ExportError>;
     fn before_publication(&mut self) -> Result<(), ExportError> {
         Ok(())
+    }
+    /// Optional zero-copy access to an already-rendered contiguous frame slice
+    /// with an optional deferred linear gain to fuse directly into encoding.
+    fn buffered_frames(&self) -> Option<BufferedFrames<'_>> {
+        None
     }
 }
 
@@ -420,6 +431,9 @@ impl<R: BlockRenderer> BlockRenderer for Box<R> {
     }
     fn before_publication(&mut self) -> Result<(), ExportError> {
         (**self).before_publication()
+    }
+    fn buffered_frames(&self) -> Option<BufferedFrames<'_>> {
+        (**self).buffered_frames()
     }
 }
 

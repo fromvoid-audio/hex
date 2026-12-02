@@ -39,6 +39,56 @@ pub(crate) fn write_wav(
     write_header_encoded(&mut writer, sample_rate, data_bytes, byte_rate, encoding)?;
     let quantiser = dither::Pcm16Quantiser::main();
 
+    if let Some(buffered) = renderer.buffered_frames() {
+        const BUFFERED_ENCODE_FRAMES: usize = 2_048;
+        let mut clipped = 0_u64;
+        let frame_bytes = encoding.frame_bytes() as usize;
+        let mut encoded_block = [0_u8; BUFFERED_ENCODE_FRAMES * format::MAX_FRAME_BYTES];
+        let mut scaled_block = [[0.0_f32; 2]; BUFFERED_ENCODE_FRAMES];
+        let apply_gain = buffered.gain != 1.0;
+        let total = usize::try_from(frames)
+            .ok()
+            .filter(|&n| n <= buffered.frames.len())
+            .ok_or(ExportError::Invalid("buffered export underrun"))?;
+        let mut offset = 0_usize;
+        let mut position = start;
+        while offset < total {
+            buffered.control.check()?;
+            let count = (total - offset).min(BUFFERED_ENCODE_FRAMES);
+            let slice = if apply_gain {
+                crate::post::apply_gain_into(
+                    &buffered.frames[offset..offset + count],
+                    &mut scaled_block[..count],
+                    buffered.gain,
+                );
+                &scaled_block[..count]
+            } else {
+                &buffered.frames[offset..offset + count]
+            };
+            let bytes = &mut encoded_block[..count * frame_bytes];
+            clipped += format::encode_wav_block(encoding, quantiser, slice, position, bytes)?;
+            write_all(&mut writer, bytes, "write samples")?;
+            if apply_gain {
+                buffered.control.advance(count);
+            }
+            offset += count;
+            position = position.wrapping_add(count as u64);
+        }
+        buffered.control.check()?;
+        writer.flush().map_err(|source| ExportError::Io {
+            operation: "flush the temporary wav",
+            source,
+        })?;
+        writer
+            .get_ref()
+            .sync_all()
+            .map_err(|source| ExportError::Io {
+                operation: "synchronize the temporary wav",
+                source,
+            })?;
+        return Ok(clipped);
+    }
+
     if frames >= wav_pipeline::MIN_PIPELINED_WAV_FRAMES {
         match wav_pipeline::PipelinedWavWriter::spawn(writer, encoding, quantiser) {
             Ok((mut pipelined, mut chunk)) => {
@@ -129,21 +179,59 @@ pub(crate) fn write_flac(
     let mut position = start;
     let mut block = [[0.0_f32; 2]; FRAMES_PER_BLOCK];
     let mut pcm_block = [[0_i32; 2]; FRAMES_PER_BLOCK];
-    let mut remaining = frames;
-    while remaining > 0 {
-        let count = remaining.min(FRAMES_PER_BLOCK as u64) as usize;
-        renderer.render_block(&mut block[..count])?;
-        clipped += format::quantise_integer_block(
-            encoding,
-            quantiser,
-            &block[..count],
-            position,
-            &mut pcm_block[..count],
-        )?;
-        flac.write_stereo_frames(&pcm_block[..count])
-            .map_err(map_flac_encode_error)?;
-        remaining -= count as u64;
-        position = position.wrapping_add(count as u64);
+    if let Some(buffered) = renderer.buffered_frames() {
+        let apply_gain = buffered.gain != 1.0;
+        let total = usize::try_from(frames)
+            .ok()
+            .filter(|&n| n <= buffered.frames.len())
+            .ok_or(ExportError::Invalid("buffered export underrun"))?;
+        let mut offset = 0_usize;
+        while offset < total {
+            buffered.control.check()?;
+            let count = (total - offset).min(FRAMES_PER_BLOCK);
+            let slice = if apply_gain {
+                crate::post::apply_gain_into(
+                    &buffered.frames[offset..offset + count],
+                    &mut block[..count],
+                    buffered.gain,
+                );
+                &block[..count]
+            } else {
+                &buffered.frames[offset..offset + count]
+            };
+            clipped += format::quantise_integer_block(
+                encoding,
+                quantiser,
+                slice,
+                position,
+                &mut pcm_block[..count],
+            )?;
+            flac.write_stereo_frames(&pcm_block[..count])
+                .map_err(map_flac_encode_error)?;
+            if apply_gain {
+                buffered.control.advance(count);
+            }
+            offset += count;
+            position = position.wrapping_add(count as u64);
+        }
+        buffered.control.check()?;
+    } else {
+        let mut remaining = frames;
+        while remaining > 0 {
+            let count = remaining.min(FRAMES_PER_BLOCK as u64) as usize;
+            renderer.render_block(&mut block[..count])?;
+            clipped += format::quantise_integer_block(
+                encoding,
+                quantiser,
+                &block[..count],
+                position,
+                &mut pcm_block[..count],
+            )?;
+            flac.write_stereo_frames(&pcm_block[..count])
+                .map_err(map_flac_encode_error)?;
+            remaining -= count as u64;
+            position = position.wrapping_add(count as u64);
+        }
     }
     let (mut writer, bytes_written) = flac.finish().map_err(map_flac_encode_error)?;
     writer.flush().map_err(|source| ExportError::Io {
