@@ -17,8 +17,8 @@ struct PendingCaptureNote {
     expression_samples: Vec<(u64, NoteExpression)>,
 }
 
-pub(super) fn pair_phrase_notes(
-    events: &[CaptureMidiEvent],
+pub(super) fn pair_phrase_notes<'a>(
+    events: impl Iterator<Item = &'a CaptureMidiEvent>,
     mut sustain_down: [bool; 16],
     was_playing: bool,
     close_ns: u64,

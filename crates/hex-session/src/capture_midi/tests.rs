@@ -680,9 +680,21 @@ fn rolling_history_carries_sustain_until_release_or_generation_reset() {
             },
             ..pedal
         });
+        buf.push(CaptureMidiEvent {
+            generation: 1,
+            timestamp_ns: 420_000_000,
+            transport: CaptureTransportClock {
+                sample_rate: 96_000,
+                ..clock
+            },
+            kind: CaptureMidiEventKind::AllNotesOff,
+            ..pedal
+        });
         let phrase = buf
             .extract_latest_phrase(0, track, 500_000_000, clock)
             .unwrap();
+        assert_eq!(phrase.latest_event_ns, 400_000_000);
+        assert_eq!(phrase.sample_rate, 48_000);
         assert_eq!(
             phrase.notes[0].end_ns,
             if reset { 200_000_000 } else { 400_000_000 }
