@@ -246,14 +246,22 @@ fn parse_ds64<R: Read>(reader: &mut R, chunk_size: u64) -> Result<Ds64, ImportEr
     table
         .try_reserve_exact(table_len)
         .map_err(|_| ImportError::AllocationFailed)?;
-    let mut entry = [0_u8; 12];
-    for _ in 0..table_len {
-        read_exact_invalid(reader, &mut entry, "truncated ds64 chunk size table")?;
-        let id = [entry[0], entry[1], entry[2], entry[3]];
-        let size = u64::from_le_bytes([
-            entry[4], entry[5], entry[6], entry[7], entry[8], entry[9], entry[10], entry[11],
-        ]);
-        table.push((id, size));
+    let mut entries = [[0_u8; 12]; 256];
+    for start in (0..table_len).step_by(entries.len()) {
+        let count = (table_len - start).min(entries.len());
+        let batch = &mut entries[..count];
+        read_exact_invalid(
+            reader,
+            batch.as_flattened_mut(),
+            "truncated ds64 chunk size table",
+        )?;
+        for entry in batch {
+            let id = [entry[0], entry[1], entry[2], entry[3]];
+            let size = u64::from_le_bytes([
+                entry[4], entry[5], entry[6], entry[7], entry[8], entry[9], entry[10], entry[11],
+            ]);
+            table.push((id, size));
+        }
     }
     Ok(Ds64 {
         riff_size,
