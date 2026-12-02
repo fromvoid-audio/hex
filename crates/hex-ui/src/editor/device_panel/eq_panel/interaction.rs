@@ -1,0 +1,468 @@
+//! EQ graph auditioning, marquee/node deletion, double-click node creation, and graph event dispatch.
+
+use super::*;
+
+pub(super) fn update_creation_node(node: &mut Node, position: [f32; 2], sample_rate: u32) {
+    node.frequency_hz = frequency_from_x(position[0], sample_rate);
+    if matches!(
+        node.kind,
+        eq::NodeKind::LowCut | eq::NodeKind::HighCut | eq::NodeKind::Notch
+    ) {
+        node.q = q_from_y(position[1]);
+    } else {
+        node.gain_db = position[1] * 48.0 - 24.0;
+    }
+}
+
+pub(super) fn audition(view: &mut EditorView, device: DeviceId, id: NodeId) {
+    let Some(state) = view.state.as_ref() else {
+        return;
+    };
+    let owner = state
+        .project
+        .tracks()
+        .iter()
+        .find(|track| track.devices().iter().any(|d| d.id() == device))
+        .map(|track| hex_engine::ProcessorChainOwner::Track(track.id().value()))
+        .or_else(|| {
+            state
+                .project
+                .return_tracks()
+                .iter()
+                .find(|track| track.devices().iter().any(|d| d.id() == device))
+                .map(|track| hex_engine::ProcessorChainOwner::Return(track.id().value()))
+        });
+    let owner = owner.or_else(|| {
+        state
+            .project
+            .main_devices()
+            .iter()
+            .any(|d| d.id() == device)
+            .then_some(hex_engine::ProcessorChainOwner::Main)
+    });
+    let Some(owner) = owner else {
+        return;
+    };
+    let Some(floor) = view
+        .audio_pub
+        .audio_admission
+        .published_audio_revision(view.project_generation, state.revision)
+    else {
+        view.device_panel.message =
+            Some("wait for the current eq revision before auditioning".into());
+        return;
+    };
+    let Some(encoded) = current(view, device) else {
+        return;
+    };
+    let Ok(settings) = EqState::decode(&encoded) else {
+        return;
+    };
+    let Ok(node) = settings.node(id) else {
+        return;
+    };
+    let lane = if node.bank == 2 || node.bank == 4 {
+        1
+    } else {
+        0
+    };
+    if let Some(audio) = view.audio.as_mut() {
+        let target = hex_audio::processor_audition::ProcessorAuditionTarget {
+            identity: hex_engine::PostNodeIdentity::new(owner, device.value(), eq::EQ_TYPE_ID),
+            project_generation: view.project_generation,
+            activation_floor: floor,
+            sample_rate_hz: audio.sample_rate,
+            selection: hex_engine::ProcessorAuditionSelection {
+                index: id.value(),
+                lane,
+            },
+        };
+        if audio.control.audition_select(target).is_err() {
+            view.device_panel.message = Some("eq audition unavailable for this node".into());
+        }
+    }
+}
+/// Removes `ids` in one atomic replacement, so one Undo restores them all.
+pub(super) fn remove_nodes(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+    device: DeviceId,
+    ids: Vec<NodeId>,
+) {
+    edit(view, cx, device, 0, move |state, _| {
+        ids.iter().try_for_each(|id| state.remove(*id))
+    });
+}
+pub(super) fn marquee_event(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+    device: DeviceId,
+    generation: u64,
+    graph: gpui::EntityId,
+    event: &ResponseGraphMarqueeEvent,
+) {
+    if generation != view.project_generation || !finalize_controls_except_graph(view, cx, graph) {
+        return;
+    }
+    let Some(panel) = view.device_panel.eq_panels.get_mut(&device) else {
+        return;
+    };
+    selection::apply_marquee(&mut panel.selected, &mut panel.group, &event.selected);
+    panel.collapse = None;
+    cx.notify();
+}
+// Input cancellation is separate from admitted preview custody. The last
+// geometry stays with its key until the terminal/canonical installation event.
+pub(super) fn reconcile_creation(
+    view: &mut EditorView,
+    device: DeviceId,
+    canonical: &NativeDeviceState,
+) {
+    let Some((key, valid, finishing)) =
+        view.device_panel.eq_panels.get(&device).and_then(|panel| {
+            panel.creation.as_ref().map(|creation| {
+                (
+                    creation.key,
+                    &creation.expected == canonical
+                        && panel.selected == Some(creation.id)
+                        && view.state.as_ref().is_some_and(|state| {
+                            state.project.next_identity() == creation.next_id
+                                && state.project.device(device).is_some_and(|entry| {
+                                    entry.active_variant() == creation.expected_variant
+                                })
+                        })
+                        && creation
+                            .state
+                            .node(creation.id)
+                            .is_ok_and(|node| node.bank == panel.bank),
+                    creation.terminal.is_some(),
+                )
+            })
+        })
+    else {
+        return;
+    };
+    let owns_key = view
+        .device_panel
+        .gesture
+        .snapshot()
+        .is_some_and(|snapshot| snapshot.key == key);
+    if owns_key && finishing {
+        return;
+    }
+    if owns_key && valid && view.device_panel.gesture.terminal().is_none() {
+        return;
+    }
+    if owns_key && !valid && !view.device_panel.gesture.has_pending_terminal() {
+        let _ = view.cancel_device_gesture();
+    }
+    let terminal = view.device_panel.gesture.terminal();
+    if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
+        panel.cancel_creation_capture = true;
+        if owns_key {
+            if let Some(creation) = panel.creation.as_mut() {
+                creation.terminal = terminal;
+            }
+        } else if let Some(creation) = panel.creation.take()
+            && panel.selected == Some(creation.id)
+        {
+            panel.selected = creation.selected_before;
+        }
+    }
+}
+
+pub(super) fn begin_creation(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+    device: DeviceId,
+    graph: gpui::EntityId,
+    position: [f32; 2],
+    bank: u8,
+) {
+    if view.device_panel.gesture.is_recovery_pending() && view.device_panel.gesture.snapshot().is_some_and(|snapshot| matches!(snapshot.target, GestureTarget::EqNodeCreation { device: target } if target == device)) {
+        let _ = view.cancel_eq_creation();
+        view.device_panel.message = Some("previous eq edit is canceling · retry after it finishes".into());
+        cx.notify();
+        return;
+    }
+    if !ready_with_excluded_graph(view, cx, Some(graph)) {
+        return;
+    }
+    let Some(expected) = current(view, device) else {
+        return;
+    };
+    let Some(project) = view.state.as_ref().map(|s| &s.project) else {
+        return;
+    };
+    let next_id = project.next_identity();
+    let Some(expected_variant) = project
+        .device(device)
+        .map(hex_project::Device::active_variant)
+    else {
+        return;
+    };
+    let sample_rate = project.sample_rate();
+    let result: Result<Creation, String> = (|| {
+        let mut state = EqState::decode(&expected).map_err(|e| e.to_string())?;
+        let id =
+            NodeId::new(next_id.max(u64::from(state.next_node_id))).map_err(|e| e.to_string())?;
+        let mut node = Node::new(id, frequency_from_x(position[0], sample_rate), 0.0, bank)
+            .map_err(|e| e.to_string())?;
+        node.kind = creation_kind(position);
+        update_creation_node(&mut node, position, sample_rate);
+        state.add(node).map_err(|e| e.to_string())?;
+        state.encode().map_err(|e| e.to_string())?;
+        let snapshot =
+            EqNodeCreationSnapshot::new(node, expected_variant, next_id).map_err(str::to_owned)?;
+        let key = view
+            .begin_eq_creation_gesture(device, snapshot)
+            .map_err(str::to_owned)?;
+        if let Err(error) = view.device_panel.gesture.change_eq_creation(snapshot) {
+            let _ = view.cancel_device_gesture();
+            return Err(error.to_owned());
+        }
+        Ok(Creation {
+            key,
+            terminal: None,
+            expected,
+            expected_variant,
+            state,
+            next_id,
+            id,
+            selected_before: None,
+            sample_rate,
+        })
+    })();
+    match result {
+        Ok(mut creation) => {
+            if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
+                creation.selected_before = panel.selected;
+                panel.selected = Some(creation.id);
+                panel.cancel_creation_capture = false;
+                panel.creation = Some(creation);
+            }
+        }
+        Err(error) => {
+            view.device_panel.message = Some(format!(
+                "eq edit refused · {error} · limit: 64 nodes; identity space is finite"
+            ))
+        }
+    }
+    cx.notify();
+}
+
+// Node ID zero belongs to this whole pointer stream. It can never address an
+// ordinary node drag after release, cancellation, publication or ID reuse.
+pub(super) fn creation_event(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+    device: DeviceId,
+    event: ResponseGraphEvent,
+) {
+    let Some(mut creation) = view
+        .device_panel
+        .eq_panels
+        .get_mut(&device)
+        .and_then(|panel| panel.creation.take())
+    else {
+        return;
+    };
+    if creation.terminal.is_some() {
+        if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
+            panel.creation = Some(creation);
+        }
+        return;
+    }
+    let owns_key = view.device_panel.gesture.snapshot().is_some_and(|snapshot| snapshot.key == creation.key
+        && matches!(snapshot.target, GestureTarget::EqNodeCreation { device: target } if target == device));
+    let valid = owns_key
+        && current(view, device).as_ref() == Some(&creation.expected)
+        && view.state.as_ref().is_some_and(|s| {
+            s.project.next_identity() == creation.next_id
+                && s.project
+                    .device(device)
+                    .is_some_and(|entry| entry.active_variant() == creation.expected_variant)
+        })
+        && view
+            .device_panel
+            .eq_panels
+            .get(&device)
+            .is_some_and(|panel| {
+                panel.selected == Some(creation.id)
+                    && creation
+                        .state
+                        .node(creation.id)
+                        .is_ok_and(|node| node.bank == panel.bank)
+            });
+    if !valid || event.phase == ResponseGraphPhase::Cancel {
+        if owns_key && !view.device_panel.gesture.has_pending_terminal() {
+            let _ = view.cancel_device_gesture();
+        }
+        creation.terminal = view.device_panel.gesture.terminal();
+        if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
+            if panel.selected == Some(creation.id) {
+                panel.selected = creation.selected_before;
+            }
+            if owns_key && creation.terminal.is_some() {
+                panel.creation = Some(creation);
+            }
+        }
+        if !valid {
+            view.device_panel.message = Some("eq creation cancelled · source changed".into());
+        }
+    } else if matches!(
+        event.phase,
+        ResponseGraphPhase::Commit
+            | ResponseGraphPhase::Release
+            | ResponseGraphPhase::ReleaseOutside
+    ) {
+        if !view.device_panel.gesture.has_pending_terminal() {
+            creation.update(event.position);
+            let result = creation
+                .snapshot()
+                .and_then(|snapshot| view.device_panel.gesture.finish_eq_creation(snapshot));
+            if let Err(error) = result {
+                view.device_panel.message = Some(error.into());
+            } else {
+                view.pump_device_gesture();
+            }
+        }
+        creation.terminal = view.device_panel.gesture.terminal();
+        if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
+            panel.creation = Some(creation);
+        }
+    } else {
+        if event.phase == ResponseGraphPhase::Change
+            && !view.device_panel.gesture.has_pending_terminal()
+        {
+            creation.update(event.position);
+            let result = creation
+                .snapshot()
+                .and_then(|snapshot| view.device_panel.gesture.change_eq_creation(snapshot));
+            if let Err(error) = result {
+                view.device_panel.message = Some(error.into());
+            } else {
+                view.pump_device_gesture();
+            }
+        }
+        if let Some(panel) = view.device_panel.eq_panels.get_mut(&device) {
+            panel.creation = Some(creation);
+        }
+    }
+    cx.notify();
+}
+pub(super) fn handle_event(
+    view: &mut EditorView,
+    cx: &mut Context<EditorView>,
+    device: DeviceId,
+    generation: u64,
+    graph: gpui::EntityId,
+    event: ResponseGraphEvent,
+) {
+    if generation != view.project_generation {
+        return;
+    }
+    let Some(panel) = view.device_panel.eq_panels.get(&device) else {
+        return;
+    };
+    let (selected, bank) = (panel.selected, panel.bank);
+    let group = panel.group.clone();
+    if event.phase == ResponseGraphPhase::Remove {
+        if view.selection_delete_blocked()
+            || panel.creation.is_some()
+            || current(view, device).as_ref() != Some(&panel.authored_state)
+        {
+            return;
+        }
+        if group.len() > 1 {
+            remove_nodes(view, cx, device, group);
+        } else if let Some(id) = selected.filter(|id| id.value() == event.node_id) {
+            remove_nodes(view, cx, device, vec![id]);
+        }
+        return;
+    }
+    if event.node_id == 0 {
+        if event.phase == ResponseGraphPhase::Create {
+            begin_creation(view, cx, device, graph, event.position, bank);
+        } else {
+            creation_event(view, cx, device, event);
+        }
+        return;
+    }
+    let Ok(id) = NodeId::new(u64::from(event.node_id)) else {
+        return;
+    };
+    let Some(expected) = current(view, device) else {
+        return;
+    };
+    let Ok(state) = EqState::decode(&expected) else {
+        return;
+    };
+    let Ok(node) = state.node(id) else {
+        return;
+    };
+    match event.phase {
+        ResponseGraphPhase::Press => {
+            if view
+                .device_panel
+                .eq_panels
+                .get(&device)
+                .is_some_and(|p| p.armed)
+            {
+                audition(view, device, id);
+            }
+        }
+        ResponseGraphPhase::Release => {
+            if let Some(audio) = view.audio.as_mut() {
+                let _ = audio.control.audition_release();
+            }
+            if let Some(p) = view.device_panel.eq_panels.get_mut(&device)
+                && p.collapse.take() == Some(id)
+            {
+                p.group.clear();
+            }
+        }
+        ResponseGraphPhase::ReleaseOutside => {
+            if let Some(audio) = view.audio.as_mut() {
+                let _ = audio.control.audition_cancel();
+            }
+        }
+        ResponseGraphPhase::Select => {
+            if finalize_controls_except_graph(view, cx, graph)
+                && let Some(p) = view.device_panel.eq_panels.get_mut(&device)
+            {
+                selection::select_node(
+                    &mut p.selected,
+                    &mut p.group,
+                    &mut p.collapse,
+                    id,
+                    event.modifiers.shift,
+                );
+            }
+        }
+        ResponseGraphPhase::Begin => {
+            if let Some(p) = view.device_panel.eq_panels.get_mut(&device) {
+                p.collapse = None;
+            }
+            if group.len() > 1 && group.contains(&id) {
+                gestures::group_event(view, cx, device, *node, &group, event);
+            } else {
+                gestures::paired_event(view, cx, device, *node, event);
+            }
+        }
+        ResponseGraphPhase::Change | ResponseGraphPhase::Commit | ResponseGraphPhase::Cancel => {
+            if view
+                .device_panel
+                .eq_panels
+                .get(&device)
+                .is_some_and(|p| p.group_drag.is_some())
+            {
+                gestures::group_event(view, cx, device, *node, &group, event);
+            } else {
+                gestures::paired_event(view, cx, device, *node, event);
+            }
+        }
+        _ => {}
+    }
+    cx.notify();
+}
