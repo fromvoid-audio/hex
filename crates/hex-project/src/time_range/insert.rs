@@ -202,9 +202,8 @@ fn open_midi_gap(
                 .checked_add(duration)
                 .ok_or(Invalid("shifted midi tail end overflow"))?;
             if split_beat > original.start {
-                let mut left = original.clone();
-                left.length = BeatTime::from_raw(split_beat.raw() - original.start.raw());
-                replacement.push(left);
+                let length = BeatTime::from_raw(split_beat.raw() - original.start.raw());
+                replacement.push(original.retained_prefix(length)?);
             }
             let right_count = materialized_note_bound(&original)?;
             expanded_notes = expanded_notes

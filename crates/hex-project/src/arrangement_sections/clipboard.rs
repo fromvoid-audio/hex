@@ -270,9 +270,7 @@ pub(super) fn capture_interval(
                 continue;
             }
             let fragment = if a == clip_start {
-                let mut prefix = clip.clone();
-                prefix.length = BeatTime::from_raw(b - a);
-                prefix
+                clip.retained_prefix(BeatTime::from_raw(b - a))?
             } else {
                 if crate::midi::overwrite_occurrence_count(clip)? > crate::MAX_NOTES {
                     return Err(Invalid("midi section capture expansion exceeds note limit"));

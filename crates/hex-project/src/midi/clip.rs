@@ -488,6 +488,19 @@ impl MidiClip {
         &self.source.notes
     }
 
+    /// Retain the leading placement and its exact directed source window.
+    pub(crate) fn retained_prefix(&self, length: BeatTime) -> Result<Self, Invalid> {
+        if length == BeatTime::ZERO || length > self.length {
+            return Err(Invalid("invalid midi prefix length"));
+        }
+        let mut prefix = self.clone();
+        prefix.length = length;
+        if let Some(window) = self.content_view {
+            prefix.content_view = Some(window.cropped(0..length.raw())?);
+        }
+        Ok(prefix)
+    }
+
     /// Return the validated finite source mapping used by playback compilers.
     pub fn content_view(&self) -> Option<crate::ContentWindow> {
         self.content_view
