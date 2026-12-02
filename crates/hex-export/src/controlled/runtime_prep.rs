@@ -315,16 +315,7 @@ impl BlockRenderer for ControlledRenderer<'_, '_> {
                     .render_with_capture_and_wave(frames, &mut capture, wave)
                     .map_err(ExportError::SessionRender)?;
             }
-            frames.fill([0.0; 2]);
-            for index in 0..plan.ids().len() {
-                let output = capture
-                    .output(index)
-                    .ok_or(ExportError::Invalid("export capture was not committed"))?;
-                for (destination, source) in frames.iter_mut().zip(output) {
-                    destination[0] += source[0];
-                    destination[1] += source[1];
-                }
-            }
+            mix_outputs(frames, (0..plan.ids().len()).map(|i| capture.output(i)))?;
         } else if let Some(sources) = self.sources.as_ref() {
             self.playback
                 .render_control_sampler_export(frames, sources)

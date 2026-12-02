@@ -194,3 +194,23 @@ fn render_prepared_with_options_preflights_collision_before_rendering() {
     assert_eq!(control.progress().processed_frames, 0);
     assert_eq!(std::fs::read(&existing).unwrap(), b"existing-user-audio");
 }
+
+#[test]
+fn captured_sum_preserves_addition_order_and_refuses_incomplete_channels() {
+    let mut out = [[42.0; 2]; 2];
+    let a = [[-0.0, 1e20], [0.5, 0.25]];
+    let b = [[-0.0, -1e20], [1., -0.25]];
+    let c = [[-0.0, 1.], [0.0, 0.75]];
+    super::mix_outputs(
+        &mut out,
+        [Some(&a[..]), Some(&b[..]), Some(&c[..])].into_iter(),
+    )
+    .unwrap();
+    assert_eq!(out, [[0., 1.], [1.5, 0.75]]);
+    assert_eq!(out[0][0].to_bits(), 0);
+    for bad in [None, Some(&a[..1])] {
+        assert!(super::mix_outputs(&mut out, [bad].into_iter()).is_err());
+        assert!(super::mix_outputs(&mut out, [Some(&a[..]), bad].into_iter()).is_err());
+    }
+    assert!(super::mix_outputs(&mut out, std::iter::empty()).is_err());
+}
