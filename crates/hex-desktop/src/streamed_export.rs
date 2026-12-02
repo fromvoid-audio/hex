@@ -225,9 +225,9 @@ fn prepare_file_seek_runtime<'a>(
         cancelled,
     )
     .map_err(seek_error)?;
-    let runtime = if spec.mode
-        == hex_session::arrangement_seek::ArrangementSeekMode::HistoryPreservingInteractive
-    {
+    let preserve_history = spec.mode
+        == hex_session::arrangement_seek::ArrangementSeekMode::HistoryPreservingInteractive;
+    let runtime = if preserve_history {
         SessionPlayback::prepare_history_preserving_arrangement_preroll_with_pages(
             Arc::clone(&spec.prepared_revision),
             Some(resources),
@@ -250,7 +250,12 @@ fn prepare_file_seek_runtime<'a>(
             &mut pages,
         )?
     };
-    pages.finish_pages(cancelled).map_err(seek_error)?;
+    if preserve_history {
+        pages.finish_pages(cancelled)
+    } else {
+        pages.finish_fresh_seek(cancelled)
+    }
+    .map_err(seek_error)?;
     Ok(runtime)
 }
 

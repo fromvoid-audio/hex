@@ -316,7 +316,23 @@ fn pitched_and_raw_file_pages_case() {
             .iter()
             .any(|definition| definition.key == derived.key())
     );
-    std::fs::write(&path, b"changed source").unwrap();
+    #[cfg(unix)]
+    assert!(file.has_unchanged_source_stamp());
+    assert!(pages.finish_fresh_seek(&cancelled).is_ok());
+    let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+    let mut changed = std::fs::read(&path).unwrap();
+    *changed.last_mut().unwrap() ^= 1;
+    let replacement = path.with_extension("replacement");
+    std::fs::write(&replacement, changed).unwrap();
+    std::fs::File::options()
+        .write(true)
+        .open(&replacement)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    std::fs::rename(replacement, &path).unwrap();
+    assert!(!file.has_unchanged_source_stamp());
+    assert!(pages.finish_fresh_seek(&cancelled).is_err());
     assert!(pages.finish_pages(&cancelled).is_err());
 }
 

@@ -1089,11 +1089,16 @@ fn ordinary_default_drop_grows_beyond_pcm_allowance_and_reaches_real_native_publ
 #[test]
 fn ordinary_file_backed_seek_publishes_exact_native_pcm() {
     let _native = native_fixture();
-    for (sampler, section) in [(false, false), (true, false), (true, true)] {
+    for (sampler, section) in [
+        (false, None),
+        (true, None),
+        (false, Some(false)),
+        (true, Some(true)),
+    ] {
         ordinary_file_seek_case(sampler, section);
     }
 }
-fn ordinary_file_seek_case(sampler: bool, section: bool) {
+fn ordinary_file_seek_case(sampler: bool, section: Option<bool>) {
     let files = Files::new();
     let sampler_files = Files::new();
     let path = files.wav(48_000, 1024);
@@ -1147,7 +1152,7 @@ fn ordinary_file_seek_case(sampler: bool, section: bool) {
         start: 0,
     });
     (initial, _) = h.applied(initial);
-    if section {
+    if section == Some(true) {
         imported = h.run(Request::Edit(Command::SetLoopRegion {
             start: 129,
             end: 513,
@@ -1169,10 +1174,10 @@ fn ordinary_file_seek_case(sampler: bool, section: bool) {
     );
     let intent = |h: &ResidentHarness, id| {
         let mut intent = h.seek_intent(id, imported.state.revision, None, None);
-        if section {
+        if let Some(looped) = section {
             intent.section = Some(hex_session::arrangement_seek::SectionLaunch {
-                region: hex_project::LoopRegion::new(129, 513, true).unwrap(),
-                quantization: hex_engine::LaunchQuantization::Immediate,
+                region: hex_project::LoopRegion::new(129, 513, looped).unwrap(),
+                quantization: hex_engine::LaunchQuantization::OneBar,
             });
         }
         intent
@@ -1215,7 +1220,7 @@ fn ordinary_file_seek_case(sampler: bool, section: bool) {
     assert_eq!(h.render(), [[if sampler { 0.5 } else { 0.25 }; 2]; 64]);
     let status = h.audio.as_ref().unwrap().status().unwrap();
     assert!(status.performance_frame.load(Acquire) >= 193);
-    if section {
+    if section == Some(true) {
         assert!((129..513).contains(&status.position.load(Acquire)));
     }
 

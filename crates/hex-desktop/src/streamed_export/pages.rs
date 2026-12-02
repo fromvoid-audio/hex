@@ -192,6 +192,24 @@ impl VerifiedPages {
         }
     }
 
+    /// A fresh start normally consumes no offline pages. The live stream verifies
+    /// its own pages; only a missing or changed file stamp needs a full rescan.
+    pub(super) fn finish_fresh_seek(
+        &mut self,
+        control: &impl Cancellation,
+    ) -> Result<(), ExportError> {
+        if self.runtime.is_some() {
+            return self.finish_pages(control);
+        }
+        for (_, file) in &self.files {
+            check(control)?;
+            if !file.has_unchanged_source_stamp() {
+                verify_original(file, control)?;
+            }
+        }
+        check(control)
+    }
+
     pub(super) fn finish_pages(&mut self, control: &impl Cancellation) -> Result<(), ExportError> {
         check(control)?;
         if let Some(mut runtime) = self.runtime.take() {
@@ -211,27 +229,34 @@ impl VerifiedPages {
         // silently refresh the captured snapshot or produce a successful file.
         for (_, file) in &self.files {
             check(control)?;
-            let reader = hex_media::VerifiedWavReader::open_with_cancel(
-                file.path(),
-                file.reader_limits(),
-                || control.is_cancelled(),
-            )
-            .map_err(|error| {
-                if control.is_cancelled() {
-                    ExportError::Cancelled
-                } else {
-                    media(error)
-                }
-            })?;
-            if reader.fingerprint() != file.fingerprint() {
-                return Err(ExportError::Media(format!(
-                    "original media changed; reopen or relink {}",
-                    file.path().display()
-                )));
-            }
+            verify_original(file, control)?;
         }
         check(control)
     }
+}
+
+fn verify_original(
+    file: &VerifiedAudioFile,
+    control: &impl Cancellation,
+) -> Result<(), ExportError> {
+    let reader =
+        hex_media::VerifiedWavReader::open_with_cancel(file.path(), file.reader_limits(), || {
+            control.is_cancelled()
+        })
+        .map_err(|error| {
+            if control.is_cancelled() {
+                ExportError::Cancelled
+            } else {
+                media(error)
+            }
+        })?;
+    if reader.fingerprint() != file.fingerprint() {
+        return Err(ExportError::Media(format!(
+            "original media changed; reopen or relink {}",
+            file.path().display()
+        )));
+    }
+    Ok(())
 }
 
 impl PreparedExportPages for VerifiedPages {
