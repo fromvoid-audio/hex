@@ -751,9 +751,15 @@ fn live_waveform_streams_prefix_peaks_for_single_pass_resampled_and_resident_imp
         .expect("live waveform published during background read");
     assert_eq!(preview.member_index, 0);
     assert_eq!(preview.total_frames, 40_000);
-    assert_eq!(preview.total_bins, final_single.bins().len());
-    assert_eq!(preview.bins.as_ref(), final_single.bins());
+    assert_eq!(final_single.bins().len(), 40_000);
+    assert_eq!(preview.total_bins, MAX_LIVE_WAVEFORM_BINS);
+    assert_eq!(preview.bins.len(), MAX_LIVE_WAVEFORM_BINS);
     assert!(preview.identical_channels);
+    // Partial prefix downsampling emits strictly completed display bins (zero fabricated trailing bins).
+    control.publish_live_waveform(0, 40_000, 40_000, &final_single.bins()[..20_000], true);
+    let half_preview = control.live_waveform().expect("half preview");
+    assert_eq!(half_preview.total_bins, MAX_LIVE_WAVEFORM_BINS);
+    assert_eq!(half_preview.bins.len(), MAX_LIVE_WAVEFORM_BINS / 2);
     // Refusal clears the live preview and bumps revision.
     let rev_before_refuse = control.live_waveform_revision();
     control.refuse();

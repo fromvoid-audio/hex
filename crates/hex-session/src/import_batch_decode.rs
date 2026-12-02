@@ -157,20 +157,45 @@ impl AudioBatchControl {
         bins: &[[hex_media::waveform::Peak; 2]],
         identical_channels: bool,
     ) {
-        if member_index >= self.total
-            || total_bins == 0
-            || total_bins > MAX_LIVE_WAVEFORM_BINS
-            || total_frames == 0
-            || bins.is_empty()
-        {
+        if member_index >= self.total || total_bins == 0 || total_frames == 0 || bins.is_empty() {
             return;
         }
-        let len = bins.len().min(total_bins);
+        let completed = bins.len().min(total_bins);
+        let (display_total, display_bins): (usize, Arc<[[hex_media::waveform::Peak; 2]]>) =
+            if total_bins <= MAX_LIVE_WAVEFORM_BINS {
+                (total_bins, Arc::from(&bins[..completed]))
+            } else {
+                // Downsample only fully completed display bins so no partial or
+                // fabricated trailing peaks are ever published while reading.
+                let count = MAX_LIVE_WAVEFORM_BINS;
+                let mut reduced = Vec::new();
+                for bin in 0..count {
+                    let start = bin * total_bins / count;
+                    let end = ((bin + 1) * total_bins / count)
+                        .max(start + 1)
+                        .min(total_bins);
+                    if end > completed {
+                        break;
+                    }
+                    let mut merged = bins[start];
+                    for peak in &bins[start + 1..end] {
+                        merged[0].min = merged[0].min.min(peak[0].min);
+                        merged[0].max = merged[0].max.max(peak[0].max);
+                        merged[1].min = merged[1].min.min(peak[1].min);
+                        merged[1].max = merged[1].max.max(peak[1].max);
+                    }
+                    reduced.push(merged);
+                }
+                if reduced.is_empty() {
+                    return;
+                }
+                (count, Arc::from(reduced))
+            };
         let preview = LoadingWaveformPreview {
             member_index,
-            total_bins,
+            total_bins: display_total,
             total_frames,
-            bins: Arc::from(&bins[..len]),
+            bins: display_bins,
             identical_channels,
         };
         if let Ok(mut slot) = self.live_waveform.lock() {

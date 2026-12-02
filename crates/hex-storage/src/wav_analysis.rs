@@ -11,7 +11,7 @@ use std::{
 };
 
 const MAGIC: &[u8; 8] = b"HEXWAV01";
-const MAX_BYTES: usize = 32 * 1024 * 1024 + 64 * 1024;
+const MAX_BYTES: usize = 32 * 1024 * 1024 + 2 * 1024 * 1024;
 
 pub fn cache_directory() -> Option<PathBuf> {
     let home = std::env::var_os("HOME")?;

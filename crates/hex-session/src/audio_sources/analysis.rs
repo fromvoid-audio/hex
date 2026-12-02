@@ -5,7 +5,7 @@ use super::*;
 use hex_media::waveform::{Peak, Waveform};
 use hex_storage::wav_analysis;
 
-const MAX_BINS: usize = 1024;
+const MAX_BINS: usize = hex_media::waveform::MAX_BINS;
 const HEADER: usize = 32 + 1 + 4 + 4 + 4 + 8 + 1 + 4;
 
 fn wav_path(path: &Path) -> bool {
@@ -89,9 +89,11 @@ impl VerifiedAudioFile {
         if count > MAX_BINS || count.checked_mul(16)? != input.len() {
             return None;
         }
+        let expected_bins = usize::try_from(frames).ok()?.min(MAX_BINS);
         if rate == project_rate
             && law == source.conversion_version()
             && frames == source.playback_frames()
+            && count == expected_bins
             && count != 0
         {
             let mut bins = Vec::new();
@@ -440,5 +442,78 @@ mod tests {
         cache_single.read(4096, &mut a).unwrap();
         cache_two.read(4096, &mut b).unwrap();
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn stale_low_res_analysis_sidecar_is_not_restored_and_refreshes_to_high_res() {
+        let temp = crate::test_temp::TempDir::new("analysis-refresh");
+        let wav_path = temp.join("stem.wav");
+        let cache_dir = temp.join("receipts");
+        // 80,000 mono 16-bit frames (> MAX_BINS = 65_536) ensures high-res reaches 65,536 bins.
+        let frames = 80_000_u32;
+        let data_bytes = frames * 2;
+        let mut bytes = Vec::with_capacity(44 + data_bytes as usize);
+        bytes.extend(b"RIFF");
+        bytes.extend((36 + data_bytes).to_le_bytes());
+        bytes.extend(b"WAVEfmt ");
+        bytes.extend(16u32.to_le_bytes());
+        bytes.extend(1u16.to_le_bytes());
+        bytes.extend(1u16.to_le_bytes());
+        bytes.extend(48_000u32.to_le_bytes());
+        bytes.extend((48_000u32 * 2).to_le_bytes());
+        bytes.extend(2u16.to_le_bytes());
+        bytes.extend(16u16.to_le_bytes());
+        bytes.extend(b"data");
+        bytes.extend(data_bytes.to_le_bytes());
+        for i in 0..frames {
+            let sample: i16 = if i == 40_000 { 24_000 } else { 0 };
+            bytes.extend(sample.to_le_bytes());
+        }
+        std::fs::write(&wav_path, &bytes).unwrap();
+
+        let limits = VerifiedWavReaderLimits::new(
+            hex_media::WavReaderLimits::new(2 << 20, 200_000, 20, 4096),
+            64 * 1024,
+        );
+        let mut high_res = VerifiedAudioFile::inspect_with_waveform_inner(
+            wav_path.clone(),
+            48_000,
+            None,
+            limits,
+            true,
+            false,
+            || false,
+            |_, _| {},
+        )
+        .unwrap();
+        assert_eq!(high_res.cached_waveform().unwrap().bins().len(), MAX_BINS);
+
+        // Simulate a legacy 1024-bin sidecar written before the resolution upgrade.
+        let legacy_bins = vec![[Peak { min: 0.0, max: 0.0 }; 2]; 1024];
+        high_res.waveform = Some(Arc::new(
+            Waveform::from_peaks(frames as usize, legacy_bins).unwrap(),
+        ));
+        high_res.publish_analysis(&cache_dir, || false).unwrap();
+
+        // Loading the legacy 1024-bin sidecar must leave waveform as None so caller rebuilds 65,536 bins.
+        let restored =
+            VerifiedAudioFile::load_analysis(&cache_dir, &wav_path, 48_000, None, limits, || false)
+                .expect("manifest still restored");
+        assert!(restored.cached_waveform().is_none());
+        assert!(!restored.was_analysis_restored());
+
+        // Rebuilding produces 65,536 bins and restores cleanly on next load.
+        let mut rebuilt = restored;
+        rebuilt
+            .prepare_waveform_with_progress(false, || false, |_, _| {})
+            .unwrap();
+        assert_eq!(rebuilt.cached_waveform().unwrap().bins().len(), MAX_BINS);
+        rebuilt.publish_analysis(&cache_dir, || false).unwrap();
+
+        let fresh =
+            VerifiedAudioFile::load_analysis(&cache_dir, &wav_path, 48_000, None, limits, || false)
+                .expect("fresh high-res analysis restored");
+        assert!(fresh.was_analysis_restored());
+        assert_eq!(fresh.cached_waveform().unwrap().bins().len(), MAX_BINS);
     }
 }
