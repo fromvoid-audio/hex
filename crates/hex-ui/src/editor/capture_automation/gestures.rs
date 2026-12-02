@@ -145,8 +145,10 @@ impl EditorView {
             }
             GestureRequest::Change { key, value, .. }
             | GestureRequest::Commit { key, value, .. } => {
-                let active = self.capture_automation.active_gesture.as_ref();
-                match active {
+                // Borrow the frozen cohort while appending into the reusable
+                // submission buffer. Keep ownership until the worker settles.
+                let active = self.capture_automation.active_gesture.take();
+                match &active {
                     Some(ActiveGestureContext::Single {
                         key: active_key,
                         target,
@@ -156,13 +158,14 @@ impl EditorView {
                         group,
                     }) if *active_key == key => {
                         if let ParameterValue::Float(anchor_gain) = value
-                            && let Ok(values) = group.values(anchor_gain)
+                            && let Ok(values) = group.scaled_entries(anchor_gain)
                         {
                             self.push_capture_gains(Some(key), values);
                         }
                     }
                     _ => {}
                 }
+                self.capture_automation.active_gesture = active;
             }
             GestureRequest::ChangePair { key, value, .. }
             | GestureRequest::CommitPair { key, value, .. } => {

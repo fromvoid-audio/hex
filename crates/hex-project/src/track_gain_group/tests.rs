@@ -25,6 +25,14 @@ fn frozen_offsets_clamp_reverse_and_preserve_zero_and_subnormal_members() {
         RelativeTrackGains::capture(editor.project(), ids[0], &[ids[3], ids[1], ids[0], ids[2]])
             .unwrap();
     assert_eq!(origin.len(), 4);
+    for gain in [0.0, tiny, 0.5, 1.0, 2.0] {
+        let projection = origin.scaled_entries(gain).unwrap();
+        assert_eq!(projection.size_hint(), (4, Some(4)));
+        for (id, value) in projection {
+            assert_eq!(origin.gain_for(id, gain).unwrap(), Some(value));
+        }
+    }
+    assert!(origin.scaled_entries(f32::INFINITY).is_err());
     assert_eq!(
         origin
             .values(1.0)
