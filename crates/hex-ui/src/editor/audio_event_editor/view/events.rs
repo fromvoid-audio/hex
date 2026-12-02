@@ -1,0 +1,407 @@
+//! Audio event body, waveform preview, trim edge, gain strip and fade rendering.
+
+use super::super::*;
+use super::{EVENT_RULER_HEIGHT, EVENT_TOP, RenderFrame, prepared_waveform_position};
+use crate::editor::{
+    waveform, waveform_frame,
+    waveform_geometry::{WaveformMapping, WaveformWindow},
+    waveform_musical_event,
+};
+use crate::theme;
+use gpui::{Context, Div, Stateful, div, prelude::*, px, relative, rgb};
+use hex_widgets::RangeSelectionZones;
+use std::{rc::Rc, sync::Arc};
+
+pub(super) fn add_event_elements(
+    mut body: Stateful<Div>,
+    view: &EditorView,
+    frame: &RenderFrame<'_>,
+    cx: &mut Context<EditorView>,
+) -> Option<Stateful<Div>> {
+    let source = frame.state.waveforms.get(&frame.clip.asset());
+    // Structural edits retain their existing prepared/placement previews. The
+    // amplitude path consumes this pane's same resolved events and receipt.
+    let prepared = frame.state.audio_clip_waveforms.get(&frame.clip_id);
+    let event_source = prepared.and_then(|view| view.event_source.as_ref());
+    let live_amplitude =
+        frame.placement.is_none() && frame.operation.is_none_or(is_event_amplitude_edit);
+    let frame_source = if live_amplitude {
+        waveform_frame::Projection::for_display(
+            &frame.state.project,
+            frame.clip,
+            source,
+            prepared,
+            None,
+            Some(frame.preview.clone()),
+            frame.gain_preview,
+        )
+    } else {
+        None
+    };
+    let musical_source =
+        if live_amplitude && event_source.is_some_and(|source| source.musical_clock.is_some()) {
+            waveform_musical_event::Projection::for_display(
+                &frame.state.project,
+                frame.clip,
+                prepared,
+                None,
+                frame.gain_preview,
+                None,
+            )
+        } else {
+            None
+        };
+    let owner = frame.owner;
+    let revision = frame.revision;
+    let bounds_content = content_bounds(frame.root);
+    for event in &frame.preview.events {
+        let raw_a = event.start.max(bounds_content.0);
+        let raw_b = event.end.min(bounds_content.1);
+        if raw_a >= raw_b {
+            continue;
+        }
+        let start = frame.frame_at(raw_a)?;
+        let end = frame.frame_at(raw_b)?;
+        let Some((visible_start, visible_end)) = frame.root_window.intersect(start, end) else {
+            continue;
+        };
+        let event_id = event.id;
+        let event_active = event.active;
+        let selected = view.audio_detail.event.selected == Some(event.id);
+        let mut element = div()
+            .id(("audio-event", event.id))
+            .debug_selector(move || format!("audio-event-{}", event_id))
+            .absolute()
+            .top(px(EVENT_TOP))
+            .bottom(px(3.0))
+            .left(relative(frame.frame_to_x(visible_start)))
+            .w(relative(
+                (visible_end - visible_start) as f32 / frame.local.length.max(1) as f32,
+            ))
+            .overflow_hidden()
+            .border_1()
+            .border_color(rgb(theme::color(if selected {
+                theme::PaletteRole::Secondary
+            } else {
+                theme::PaletteRole::Border
+            })))
+            .bg(rgb(theme::color(theme::PaletteRole::Clip)))
+            .opacity(if event.active { 1.0 } else { 0.5 })
+            .cursor(gpui::CursorStyle::Arrow)
+            .on_mouse_move(
+                cx.listener(move |view, event: &gpui::MouseMoveEvent, _, cx| {
+                    if event.pressed_button.is_some() {
+                        return;
+                    }
+                    let editor = &mut view.audio_detail.event;
+                    let content = editor.bounds.is_some_and(|bounds| {
+                        event.position.y >= bounds.top() + px(EVENT_TOP + fades::CONTENT_TOP)
+                    });
+                    if editor.set_fade_hover(owner, revision, event_id, content) {
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
+                if !*hovered
+                    && view
+                        .audio_detail
+                        .event
+                        .set_fade_hover(owner, revision, event_id, false)
+                {
+                    cx.notify();
+                }
+            }));
+        let handle_height = view
+            .audio_detail
+            .event
+            .bounds
+            .and_then(|bounds| {
+                RangeSelectionZones::new(f32::from(bounds.size.height) - EVENT_RULER_HEIGHT, 0.0)
+            })
+            .map_or(0.0, |zones| (zones.handle_height() - 3.0).max(0.0));
+        element = element.child(
+            div()
+                .absolute()
+                .top_0()
+                .left_0()
+                .right_0()
+                .h(px(handle_height))
+                .cursor(gpui::CursorStyle::OpenHand),
+        );
+        if let Some(pasted) = view
+            .audio_detail
+            .event
+            .pending
+            .as_ref()
+            .filter(|p| p.owner == owner)
+            .and_then(|p| p.waveform.as_ref())
+            .filter(|p| event.start >= p.start && event.end <= p.end)
+        {
+            element = element.child(
+                waveform::waveform_source_segment_gain_view_cached(
+                    Arc::clone(&pasted.waveform),
+                    0,
+                    visible_start.saturating_sub(pasted.frame_start)
+                        ..visible_end.saturating_sub(pasted.frame_start),
+                    frame.clip_gain,
+                    true,
+                    Rc::clone(&view.audio_detail.waveform_geometry_cache),
+                    frame.ink,
+                )
+                .debug_selector(move || format!("audio-event-waveform-{event_id}")),
+            );
+        } else if let Some(placement) = frame.placement {
+            if let Some(waveform) = placement.waveform(
+                event.id,
+                visible_start,
+                visible_end,
+                Rc::clone(&view.audio_detail.waveform_geometry_cache),
+                frame.ink,
+            ) {
+                element = element.child(waveform);
+            }
+        } else if let Some(original) = frame
+            .events
+            .events
+            .iter()
+            .find(|e| e.id == event.id)
+            .or_else(|| {
+                frame.events.events.iter().find(|e| {
+                    e.source_start <= event.source_start
+                        && event.source_start < e.source_start + e.length()
+                })
+            })
+        {
+            let source_raw = prepared_waveform_position(*event, *original, raw_a)?;
+            let source_root = frame.frame_at(source_raw)?;
+            let source_frame = frame
+                .clip
+                .start()
+                .checked_add(source_root.saturating_sub(frame.first))?
+                .checked_add(visible_start - start)?;
+            let end_frame = source_frame.checked_add(visible_end - visible_start)?;
+            let fallback = if let Some(prepared) = prepared {
+                // The prepared peaks include canonical event gain. Scale only
+                // the held or pending difference on this fallback path.
+                let gain = if event.gain == original.gain {
+                    frame.clip_gain
+                } else {
+                    frame.clip_gain * (event.gain.linear() / original.gain.linear())
+                };
+                let waveform = prepared
+                    .preview_root
+                    .as_ref()
+                    .filter(|_| matches!(frame.root.timing, hex_project::AudioClipTiming::Frames))
+                    .map_or(&prepared.waveform, |root| &root.waveform);
+                Some(WaveformWindow {
+                    waveform: Arc::clone(waveform),
+                    mapping: WaveformMapping::GainedSource {
+                        timeline_origin: 0,
+                        gain,
+                        detail: true,
+                    },
+                    visible: source_root.checked_add(visible_start - start)?
+                        ..source_root.checked_add(visible_end - start)?,
+                })
+            } else {
+                source
+                    .filter(|_| frame.events.sources.is_empty())
+                    .map(|waveform| WaveformWindow {
+                        waveform: Arc::clone(waveform),
+                        mapping: WaveformMapping::Clip {
+                            clip: frame.clip.clone(),
+                            timeline_origin: frame.clip.start(),
+                            gain: Some(frame.clip_gain * event.gain.linear()),
+                            fade: None,
+                        },
+                        visible: source_frame..end_frame,
+                    })
+            };
+            let frame_window = frame_source
+                .as_ref()
+                .filter(|_| event.active)
+                .and_then(|source| {
+                    let visible =
+                        waveform_frame::event_source_window(*event, visible_start..visible_end)?;
+                    Some((source, visible))
+                });
+            let musical_window = musical_source.as_ref().filter(|_| event.active);
+            let waveform_active = frame.clip.active()
+                || (frame_window.is_none() && musical_window.is_none() && prepared.is_some());
+            let displayed = if let Some(((waveform, projection), visible)) = frame_window {
+                Some(WaveformWindow {
+                    waveform: Arc::clone(waveform),
+                    mapping: WaveformMapping::Frame {
+                        projection: Arc::clone(projection),
+                        clock: waveform_frame::Clock::Event(event.id),
+                        fallback: fallback.map(Arc::new),
+                    },
+                    visible,
+                })
+            } else if let Some((waveform, projection)) = musical_window {
+                Some(WaveformWindow {
+                    waveform: Arc::clone(waveform),
+                    mapping: WaveformMapping::MusicalEventFade {
+                        projection: Arc::clone(projection),
+                        clock: waveform_musical_event::Clock::Event(*event),
+                        fallback: fallback.map(Arc::new),
+                    },
+                    visible: visible_start..visible_end,
+                })
+            } else {
+                fallback
+            };
+            if let Some(displayed) = displayed {
+                let transient_fade = view.audio_detail.event.gesture.as_ref().is_some_and(
+                    |g| matches!(g.kind, Kind::Fade(fade) if fade.event.id == event.id),
+                );
+                let body = waveform::timeline_waveform_view_cached_transient(
+                    displayed.waveform,
+                    displayed.mapping,
+                    displayed.visible.start,
+                    displayed.visible.end,
+                    Rc::clone(&view.audio_detail.waveform_geometry_cache),
+                    None,
+                    frame.ink,
+                    transient_fade,
+                );
+                let waveform = waveform::clip_waveform_activity(body, waveform_active)
+                    .debug_selector(move || format!("audio-event-waveform-{event_id}"));
+                element = element.child(waveform);
+            }
+        }
+        element = element.child(
+            div()
+                .debug_selector(move || {
+                    format!(
+                        "audio-event-{}-{}",
+                        event_id,
+                        if event_active { "active" } else { "inactive" }
+                    )
+                })
+                .absolute()
+                .top_0()
+                .left(px(3.0))
+                .text_xs()
+                .text_color(rgb(theme::color(if event.active {
+                    theme::PaletteRole::Text
+                } else {
+                    theme::PaletteRole::Muted
+                })))
+                .child(theme::text(if event.active {
+                    format!("event {}", event.id)
+                } else {
+                    format!("inactive · event {}", event.id)
+                })),
+        );
+        if event.start >= bounds_content.0 && i128::from(start) >= frame.root_window.start {
+            element = element.child(
+                div()
+                    .absolute()
+                    .left_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(6.0))
+                    .cursor(gpui::CursorStyle::ResizeLeftBracket),
+            );
+        }
+        if event.end <= bounds_content.1
+            && frame
+                .root_window
+                .end()
+                .is_some_and(|last| i128::from(end) <= last)
+        {
+            element = element.child(
+                div()
+                    .absolute()
+                    .right_0()
+                    .top_0()
+                    .bottom_0()
+                    .w(px(6.0))
+                    .cursor(gpui::CursorStyle::ResizeRightBracket),
+            );
+        }
+        let retained_gain = view
+            .audio_detail
+            .event
+            .retained_selection
+            .as_ref()
+            .filter(|(path, _)| {
+                view.audio_detail.event.selected == Some(event_id)
+                    && path.first() == Some(&event.source)
+            })
+            .and_then(|(path, id)| {
+                frame
+                    .preview
+                    .sources
+                    .iter()
+                    .find(|source| Some(&source.id) == path.first())
+                    .and_then(|source| retained_events(&source.clip, &path[1..]))
+                    .and_then(|events| events.events.into_iter().find(|inner| inner.id == *id))
+            })
+            .map(|inner| inner.gain);
+        let display_gain = retained_gain.unwrap_or(event.gain);
+        if matches!(frame.operation, Some(AudioEventEdit::SetGain { event: id, .. }) if *id == event_id)
+            || (retained_gain.is_some()
+                && matches!(
+                    frame.operation,
+                    Some(AudioEventEdit::SetRetainedGain { .. })
+                ))
+        {
+            element = element.child(
+                div()
+                    .debug_selector(move || format!("audio-event-gain-value-{event_id}"))
+                    .absolute()
+                    .top(px(5.0))
+                    .right(px(7.0))
+                    .text_xs()
+                    .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+                    .child(theme::text(format!(
+                        "{:+.1} db",
+                        f64::from(display_gain.millidb()) / 1000.0
+                    ))),
+            );
+        }
+        if !view.audio_detail.event.fade_key_held && !view.interaction.time_selection_key_held {
+            let gain = display_gain.millidb();
+            element = element.child(
+                div()
+                    .id(("audio-event-gain", event_id))
+                    .debug_selector(move || format!("audio-event-gain-{event_id}"))
+                    .absolute()
+                    .top_0()
+                    .left(px(7.0))
+                    .right(px(7.0))
+                    .h(px(4.0))
+                    .when(view.interaction.option_held, |style| {
+                        style
+                            .cursor(gpui::CursorStyle::ResizeUpDown)
+                            .hover(|style| {
+                                style.bg(rgb(theme::color(theme::PaletteRole::Secondary)))
+                            })
+                    })
+                    .tooltip(move |_, cx| {
+                        cx.new(|_| waveform::ClipTooltip {
+                            kind: crate::tooltips::Kind::control("event gain"),
+                            name: format!(
+                                "gain {:+.1} db · option-drag · shift for fine",
+                                f64::from(gain) / 1000.0
+                            ),
+                        })
+                        .into()
+                    }),
+            );
+        }
+        element = element.children(view.event_fade_elements(
+            frame.root,
+            *event,
+            start..end,
+            visible_start..visible_end,
+            frame.local.length,
+            cx,
+        ));
+        body = body.child(element);
+    }
+    Some(body)
+}
