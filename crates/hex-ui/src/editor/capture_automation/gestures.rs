@@ -49,6 +49,7 @@ impl EditorView {
             == Some(key)
         {
             capture.submitted.clear();
+            capture.submitted_project = None;
             capture.buffer.cancel_gesture(key);
             capture.active_gesture = None;
         }
@@ -70,11 +71,16 @@ impl EditorView {
             || (!ack.accepted && ack.phase == GesturePhase::Change && !ack.source_lost)
         {
             capture.submitted.clear();
+            capture.submitted_project = None;
         } else if !ack.accepted || ack.phase == GesturePhase::Cancel || ack.source_lost {
             self.discard_capture_gesture(ack.key);
         } else {
-            for event in capture.submitted.drain(..) {
-                capture.buffer.push_with_gesture(event, Some(ack.key));
+            if let Some(project) = capture.submitted_project.take() {
+                for event in capture.submitted.drain(..) {
+                    capture
+                        .buffer
+                        .push_in_project(&project, event, Some(ack.key));
+                }
             }
             if ack.phase == GesturePhase::Commit {
                 capture.active_gesture = None;
@@ -86,6 +92,7 @@ impl EditorView {
     /// can shift its transport position or cross a loop boundary.
     pub(in crate::editor) fn stage_capture_gesture(&mut self, request: &GestureRequest) {
         self.capture_automation.submitted.clear();
+        self.capture_automation.submitted_project = None;
         if self.automation_capture_suppressed() {
             return;
         }

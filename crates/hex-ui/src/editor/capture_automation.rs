@@ -31,6 +31,7 @@ pub(super) struct CaptureAutomationState {
     buffer: super::capture_history::CaptureHistory<CaptureAutomationBuffer>,
     active_gesture: Option<ActiveGestureContext>,
     submitted: Vec<CaptureAutomationEvent>,
+    submitted_project: Option<std::sync::Arc<hex_project::Project>>,
     planning: bool,
     pending_cutoff: Option<u64>,
     pending_reveal_targets: Vec<CaptureAutomationTarget>,
@@ -54,6 +55,7 @@ impl CaptureAutomationState {
             ),
             active_gesture: None,
             submitted: Vec::new(),
+            submitted_project: None,
             planning: false,
             pending_cutoff: None,
             pending_reveal_targets: Vec::new(),
@@ -71,6 +73,7 @@ impl CaptureAutomationState {
         self.buffer.clear();
         self.normalizer = DeviceCaptureNormalizer::default();
         self.submitted.clear();
+        self.submitted_project = None;
         self.active_gesture = None;
         self.pending_cutoff = None;
         self.pending_reveal_targets.clear();
@@ -132,6 +135,10 @@ impl EditorView {
         }
         let timestamp_ns = self.capture_automation.now_ns();
         let transport = self.current_capture_transport();
+        let Some(state) = &self.state else { return };
+        if gesture.is_some() {
+            self.capture_automation.submitted_project = Some(state.project.clone());
+        }
         for (target, value, discrete) in samples {
             let event = CaptureAutomationEvent {
                 generation: self.project_generation,
@@ -144,7 +151,9 @@ impl EditorView {
             if gesture.is_some() {
                 self.capture_automation.submitted.push(event);
             } else {
-                self.capture_automation.buffer.push(event);
+                self.capture_automation
+                    .buffer
+                    .push_in_project(&state.project, event, None);
             }
         }
     }
