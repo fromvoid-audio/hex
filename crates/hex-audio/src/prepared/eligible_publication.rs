@@ -128,6 +128,11 @@ impl PublicationControl {
         })
     }
 
+    /// Control-side progress for this exact pending domain. Never authorizes publication.
+    pub fn audio_candidate_catalog_checks(&self, token: crate::AudioCandidateDomainToken) -> u64 {
+        self.candidate_root.catalog_checks(token)
+    }
+
     /// Exact accepted, nonretiring sealed catalog association. This remains
     /// meaningful for source-free successors; it is not page readiness.
     pub fn audio_candidate_domain_is_sealed(

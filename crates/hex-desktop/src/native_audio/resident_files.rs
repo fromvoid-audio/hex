@@ -8,6 +8,41 @@ use hex_session::service::{
     ResidentPublicationPolicy,
 };
 
+/// Only increasing, verified work renews the ordinary publication window.
+/// The private replacement deadline, cancellation and actual delivery remain
+/// independent. A queue retry or callback stall cannot renew this watchdog.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum FileProgress {
+    Waiting,
+    Verifying(u64),
+    AwaitingAudio,
+    Installed,
+}
+
+struct FileWatch {
+    high: FileProgress,
+    advanced: std::time::Instant,
+    timeout: std::time::Duration,
+}
+
+impl FileWatch {
+    fn new(now: std::time::Instant, timeout: std::time::Duration) -> Self {
+        Self {
+            high: FileProgress::Waiting,
+            advanced: now,
+            timeout,
+        }
+    }
+
+    fn stalled(&mut self, progress: FileProgress, now: std::time::Instant) -> bool {
+        if progress > self.high {
+            self.high = progress;
+            self.advanced = now;
+        }
+        now.duration_since(self.advanced) >= self.timeout
+    }
+}
+
 impl NativeAudioSink {
     pub(super) fn prepare_resident_publication_files(
         &mut self,
@@ -46,7 +81,7 @@ impl NativeAudioSink {
         let timeout = self.hooks.resident_files_deadline;
         #[cfg(not(all(test, feature = "allocation-probe")))]
         let timeout = STARTUP_OPEN_DEADLINE;
-        let deadline = std::time::Instant::now() + timeout;
+        let mut watch = FileWatch::new(std::time::Instant::now(), timeout);
         let cancellation = self.request_cancellation.clone();
         let is_cancelled = || {
             files.shutdown.load(Acquire)
@@ -68,12 +103,22 @@ impl NativeAudioSink {
                 self.retire_resident_files(files.sources);
                 return Err(error);
             }
-            if std::time::Instant::now() >= deadline {
-                self.retire_resident_files(files.sources);
-                return Err("timed out preparing ordinary audio files".into());
-            }
-            if self.poll_resident_files(files.sources, &is_cancelled)? {
+            let progress = self.poll_file_progress(files.sources, &is_cancelled)?;
+            if progress == FileProgress::Installed {
                 return Ok(());
+            }
+            if watch.stalled(progress, std::time::Instant::now()) {
+                self.retire_resident_files(files.sources);
+                let stage = match progress {
+                    FileProgress::Waiting => "waiting for audio resources",
+                    FileProgress::Verifying(_) => "verifying playback sources",
+                    _ => "waiting for the audio device",
+                };
+                return Err(format!(
+                    "timed out preparing ordinary audio files · {stage} · {} sources · no progress for {} ms",
+                    files.sources.files().len(),
+                    timeout.as_millis()
+                ));
             }
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
@@ -82,8 +127,17 @@ impl NativeAudioSink {
     pub(super) fn poll_resident_files(
         &mut self,
         files: &ResidentFileSet,
-        mut cancelled: impl FnMut() -> bool,
+        cancelled: impl FnMut() -> bool,
     ) -> Result<bool, String> {
+        self.poll_file_progress(files, cancelled)
+            .map(|p| p == FileProgress::Installed)
+    }
+
+    fn poll_file_progress(
+        &mut self,
+        files: &ResidentFileSet,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<FileProgress, String> {
         let refs = files
             .files()
             .iter()
@@ -152,7 +206,7 @@ impl NativeAudioSink {
                     {
                         domain.request_retirement(control);
                     }
-                    return Ok(false);
+                    return Ok(FileProgress::Waiting);
                 };
                 let sources = DomainSources::capture_files(&input, catalog)?;
                 let (definitions, granular) = sources.prepare_for_files(
@@ -199,7 +253,11 @@ impl NativeAudioSink {
                     domain.ready = true
                 }
                 Ok(hex_audio::AudioCandidateDomainPreparationProgress::Verifying)
-                | Err("candidate publication queue is full") => return Ok(false),
+                | Err("candidate publication queue is full") => {
+                    return Ok(FileProgress::Verifying(
+                        control.audio_candidate_catalog_checks(domain.token),
+                    ));
+                }
                 Ok(hex_audio::AudioCandidateDomainPreparationProgress::Retiring) => {
                     return Err("ordinary source verification is retiring".into());
                 }
@@ -217,7 +275,13 @@ impl NativeAudioSink {
             domain.request_retirement(control);
             return Err("ordinary retained source catalog differs".into());
         }
-        Ok(control.audio_candidate_domain_endpoint_is_installed(domain.token))
+        Ok(
+            if control.audio_candidate_domain_endpoint_is_installed(domain.token) {
+                FileProgress::Installed
+            } else {
+                FileProgress::AwaitingAudio
+            },
+        )
     }
     pub(super) fn retire_resident_files(&mut self, files: &ResidentFileSet) {
         let Some(control) = self
@@ -372,6 +436,65 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
+    }
+
+    #[test]
+    fn forty_seven_advancing_sources_can_exceed_ten_seconds_but_stalls_still_expire() {
+        let start = Instant::now();
+        let timeout = Duration::from_secs(10);
+        let mut watch = FileWatch::new(start, timeout);
+        for i in 1..=47 {
+            assert!(!watch.stalled(FileProgress::Verifying(i), start + Duration::from_secs(i)));
+        }
+        let end = start + Duration::from_secs(47);
+        assert!(watch.stalled(FileProgress::Verifying(47), end + timeout));
+        assert!(!watch.stalled(FileProgress::AwaitingAudio, end + timeout));
+        assert!(watch.stalled(FileProgress::AwaitingAudio, end + 2 * timeout));
+    }
+
+    #[test]
+    fn forty_seven_file_batch_installs_through_native_publication() {
+        use hex_session::{
+            import_batch::AudioBatchDestination, import_batch_decode::AudioBatchContext,
+        };
+        let _native = native_fixture();
+        let files = Files::new();
+        let paths = (0..47)
+            .map(|i| {
+                let path = files.0.join(format!("stem-{i}.wav"));
+                // Float stems also require a full finite-sample verification pass.
+                write_wav(&path, 256);
+                let mut bytes = std::fs::read(&path).unwrap();
+                bytes[20..22].copy_from_slice(&3u16.to_le_bytes());
+                bytes[28..32].copy_from_slice(&192_000u32.to_le_bytes());
+                bytes[32..34].copy_from_slice(&4u16.to_le_bytes());
+                bytes[34..36].copy_from_slice(&32u16.to_le_bytes());
+                for sample in bytes[44..].chunks_exact_mut(4) {
+                    sample.copy_from_slice(&(i as f32 / 128.).to_le_bytes());
+                }
+                std::fs::write(&path, bytes).unwrap();
+                path
+            })
+            .collect();
+        let mut h = StalledHarness::new(Duration::from_secs(1));
+        let (request, _) = Request::audio_batch(
+            paths,
+            AudioBatchDestination::NewTracks {
+                before_track: None,
+                start: 0,
+            },
+            AudioBatchContext {
+                project_generation: 0,
+                revision: 0,
+                active_gesture: false,
+            },
+        )
+        .unwrap();
+        h.service.submit(request).unwrap();
+        let event = h.recv_event(true, Duration::from_secs(3));
+        assert!(event.error.is_none(), "{:?}", event.error);
+        assert_eq!(event.state.project.tracks().len(), 47);
+        assert_eq!(event.state.revision, 1);
     }
 
     #[test]

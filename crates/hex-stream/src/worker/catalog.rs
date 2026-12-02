@@ -301,12 +301,31 @@ pub(super) fn verified_membership(
     })
 }
 
+#[cfg(test)]
 pub(super) fn build_catalog(
+    config: &StreamConfig,
+    definitions: Vec<SourceDefinition>,
+    source_scratch: &mut Vec<[f32; 2]>,
+    pitch_scratch_capacity: usize,
+    stop: &AtomicBool,
+) -> Result<(Vec<Source>, ReaderPool, CatalogFootprint, crate::WorkerData), StreamFailureKind> {
+    build_catalog_with_progress(
+        config,
+        definitions,
+        source_scratch,
+        pitch_scratch_capacity,
+        stop,
+        || {},
+    )
+}
+
+pub(super) fn build_catalog_with_progress(
     config: &StreamConfig,
     mut definitions: Vec<SourceDefinition>,
     source_scratch: &mut Vec<[f32; 2]>,
     pitch_scratch_capacity: usize,
     stop: &AtomicBool,
+    mut checked: impl FnMut(),
 ) -> Result<(Vec<Source>, ReaderPool, CatalogFootprint, crate::WorkerData), StreamFailureKind> {
     if definitions
         .iter()
@@ -434,8 +453,13 @@ pub(super) fn build_catalog(
             let mut reader = match reused {
                 Some(Ok(reader)) => reader,
                 None | Some(Err(hex_media::ImportError::SourceChanged)) => {
-                    VerifiedWavReader::open_with_cancel(&definition.path, reader_limits, cancelled)
-                        .map_err(map_import_error)?
+                    VerifiedWavReader::open_with_progress(
+                        &definition.path,
+                        reader_limits,
+                        cancelled,
+                        |_, _| checked(),
+                    )
+                    .map_err(map_import_error)?
                 }
                 Some(Err(error)) => return Err(map_import_error(error)),
             };
@@ -453,7 +477,7 @@ pub(super) fn build_catalog(
                 return Err(StreamFailureKind::SourceChanged);
             }
             if reader.encoding() == 3 {
-                validate_finite_source(&mut reader, source_scratch, stop)?;
+                validate_finite_with_progress(&mut reader, source_scratch, stop, &mut checked)?;
             }
             reader_pool.insert_open(definition.path.clone(), definition.reader_limits, reader)?
         };
@@ -600,6 +624,7 @@ pub(super) fn build_catalog(
         } else {
             None
         };
+        checked();
         sources.push(Source {
             definition,
             asset_index,
@@ -748,6 +773,15 @@ pub(crate) fn validate_finite_source(
     scratch: &mut [[f32; 2]],
     stop: &AtomicBool,
 ) -> Result<(), StreamFailureKind> {
+    validate_finite_with_progress(reader, scratch, stop, || {})
+}
+
+fn validate_finite_with_progress(
+    reader: &mut VerifiedWavReader,
+    scratch: &mut [[f32; 2]],
+    stop: &AtomicBool,
+    mut checked: impl FnMut(),
+) -> Result<(), StreamFailureKind> {
     let limit = reader.max_window_frames().min(scratch.len()).min(16_384);
     if limit == 0 {
         return Err(StreamFailureKind::DecodeFailed);
@@ -771,6 +805,7 @@ pub(crate) fn validate_finite_source(
         {
             return Err(StreamFailureKind::DecodeFailed);
         }
+        checked();
         start = start
             .checked_add(count as u64)
             .ok_or(StreamFailureKind::DecodeFailed)?;

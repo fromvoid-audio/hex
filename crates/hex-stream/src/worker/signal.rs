@@ -7,7 +7,7 @@ use rtrb::{Consumer, Producer};
 use std::{
     sync::{
         Condvar, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread,
     time::{Duration, Instant},
@@ -18,6 +18,7 @@ use std::{
 /// real-time audio callbacks (only control calls `wake`, `set_idle_park`, or
 /// `request_stop`).
 pub(crate) struct WorkerSignal {
+    pub(crate) catalog_checks: AtomicU64,
     stop: AtomicBool,
     idle_park: AtomicBool,
     wake_epoch: Mutex<u64>,
@@ -27,6 +28,7 @@ pub(crate) struct WorkerSignal {
 impl WorkerSignal {
     pub(crate) fn new() -> Self {
         Self {
+            catalog_checks: AtomicU64::new(0),
             stop: AtomicBool::new(false),
             idle_park: AtomicBool::new(false),
             wake_epoch: Mutex::new(0),
