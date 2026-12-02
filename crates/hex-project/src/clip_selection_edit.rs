@@ -184,16 +184,6 @@ impl ClipEdit {
         clip: ClipId,
     ) -> Result<Command, Invalid> {
         Ok(match self {
-            Self::GainBy { millidb } => Command::SetAudioClipGain {
-                clip,
-                millidb: project
-                    .clip(clip)
-                    .ok_or(Invalid("selected audio clip no longer exists"))?
-                    .gain()
-                    .millidb()
-                    .checked_add(*millidb)
-                    .ok_or(Invalid("relative clip gain exceeds numeric range"))?,
-            },
             Self::PitchBy { cents } => Command::SetAudioClipPitch {
                 clip,
                 cents: project
@@ -203,10 +193,6 @@ impl ClipEdit {
                     .map_or(0, |edit| edit.domain.pitch_cents)
                     .saturating_add(*cents)
                     .clamp(-4_800, 4_800),
-            },
-            Self::Gain { millidb } => Command::SetAudioClipGain {
-                clip,
-                millidb: *millidb,
             },
             Self::Pitch { cents } => Command::SetAudioClipPitch {
                 clip,
@@ -269,8 +255,13 @@ impl ClipEdit {
                 clip,
                 looping: *looping,
             },
-            Self::Active { .. } | Self::Flavor { .. } | Self::Rename { .. } | Self::Delete => {
-                return Err(Invalid("expected an audio-only clip edit"));
+            Self::Active { .. }
+            | Self::Flavor { .. }
+            | Self::Rename { .. }
+            | Self::Delete
+            | Self::Gain { .. }
+            | Self::GainBy { .. } => {
+                return Err(Invalid("expected an audio processing edit"));
             }
         })
     }
@@ -347,6 +338,36 @@ pub(crate) fn apply(
     }
 
     match edit {
+        ClipEdit::Gain { millidb } | ClipEdit::GainBy { millidb } => {
+            // Resolve relative bounds for every placement before touching any row.
+            let mut gains = Vec::new();
+            gains
+                .try_reserve_exact(audio)
+                .map_err(|_| Invalid("could not reserve clip gain edits"))?;
+            for (row, track) in project.tracks().iter().enumerate() {
+                for (index, clip) in track.clips().iter().enumerate() {
+                    if !selected.contains(&clip.id()) {
+                        continue;
+                    }
+                    let value = if matches!(edit, ClipEdit::GainBy { .. }) {
+                        clip.gain()
+                            .millidb()
+                            .checked_add(millidb)
+                            .ok_or(Invalid("relative clip gain exceeds numeric range"))?
+                    } else {
+                        millidb
+                    };
+                    let gain = crate::ClipGain::new(value)?;
+                    if gain != clip.gain() {
+                        gains.push((row, index, gain));
+                    }
+                }
+            }
+            for (row, index, gain) in gains {
+                project.tracks[row].content.audio_clips[index].gain = gain;
+            }
+            return Ok(Created::None);
+        }
         ClipEdit::Delete => {
             for track in &mut project.tracks {
                 let mut ids = track
