@@ -381,6 +381,27 @@ fn live_midi_recording_paints_completed_and_held_notes_on_arrangement_lane(
         let clip = project.midi_clip(clip_id).unwrap();
         let pitch = crate::editor::PitchViewport::default_for_height(480.0);
         let drawn = preview.piano_notes(clip, project.tempo_map(), pitch, 0..i128::MAX);
+        // The coarse viewport check must agree with full projection even
+        // for windows a single beat tick wide at each rounded boundary.
+        for (note, _) in &drawn {
+            for edge in [note.start.raw(), note.start.raw() + note.duration.raw()] {
+                for delta in [-1, 0, 1] {
+                    let left = i128::from(edge) + delta;
+                    let expected: Vec<_> = drawn
+                        .iter()
+                        .filter(|(n, _)| {
+                            i128::from(n.start.raw()) < left + 1
+                                && i128::from(n.start.raw() + n.duration.raw()) > left
+                        })
+                        .copied()
+                        .collect();
+                    assert_eq!(
+                        preview.piano_notes(clip, project.tempo_map(), pitch, left..left + 1),
+                        expected
+                    );
+                }
+            }
+        }
         let target = MidiTakeBinding::capture(project, track, clip_id).unwrap();
         let Some(Command::AddMidiNotes { notes, .. }) =
             hex_session::midi_recording::finish_take(project, &target, preview.completed, 19_200)

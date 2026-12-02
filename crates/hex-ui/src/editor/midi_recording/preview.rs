@@ -20,12 +20,28 @@ impl LiveMidiRecordingPreview<'_> {
         else {
             return Vec::new();
         };
+        if visible.is_empty() || visible.end <= i128::from(origin) {
+            return Vec::new();
+        }
+        // Cull in frame space, where thousands of earlier notes cost only
+        // a comparison. Keep both rounded boundary frames for the exact
+        // source-beat intersection below.
+        let frame_at = |source: i128| {
+            let relative = u64::try_from(source).ok()?.checked_sub(origin)?;
+            let at = hex_project::BeatTime::from_raw(timeline.checked_add(relative)?);
+            tempo.beat_to_frame(at).ok()
+        };
+        let first_visible = frame_at(visible.start).unwrap_or(0);
+        let last_visible = frame_at(visible.end).unwrap_or(u64::MAX);
         let position = |frame| {
             let beat = tempo.frame_to_beat(frame).ok()?;
             origin.checked_add(beat.raw().saturating_sub(timeline))
         };
         self.notes()
             .filter_map(|(first, last, pitch, held)| {
+                if last < first_visible || first > last_visible {
+                    return None;
+                }
                 pitches.note_top(pitch)?;
                 let start = position(first)?;
                 if i128::from(start) >= visible.end {
