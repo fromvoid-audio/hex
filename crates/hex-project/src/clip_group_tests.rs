@@ -1679,3 +1679,55 @@ fn destination_alias_group_keeps_members_and_relative_placement() {
     assert!(f.editor.redo());
     assert_eq!(f.editor.project().snapshot(), after);
 }
+
+#[test]
+fn group_move_and_paste_can_replace_linked_audio_and_midi() {
+    let mut f = fixture();
+    let position = ClipGroupPosition::Audio(288_000);
+    let Created::Clips { first, last } = f
+        .editor
+        .execute(Command::DuplicateAliasClipsAt {
+            clips: vec![f.audio, f.midi],
+            anchor: f.audio,
+            track: f.tracks[0],
+            position,
+        })
+        .unwrap()
+    else {
+        panic!("alias group")
+    };
+    let clipboard = f
+        .editor
+        .project()
+        .capture_clips(&[f.audio, f.midi])
+        .unwrap();
+    for edit in [
+        command(&f, f.audio, f.tracks[0], position),
+        Command::PasteClips {
+            clipboard: std::sync::Arc::new(clipboard),
+            track: f.tracks[0],
+            frame: 288_000,
+            insert: false,
+        },
+    ] {
+        let mut before = f.editor.project().snapshot();
+        f.editor.execute(edit).unwrap();
+        let project = f.editor.project();
+        for removed in [first, last] {
+            assert!(project.clip_alias(removed).is_none());
+            assert!(project.clip(removed).is_none());
+            assert!(project.midi_clip(removed).is_none());
+        }
+        for original in [f.audio, f.midi] {
+            assert!(project.clip_alias(original).is_some());
+        }
+        let after = project.snapshot();
+        before.next_id = after.next_id;
+        assert_eq!(
+            Project::from_snapshot(after.clone()).unwrap().snapshot(),
+            after
+        );
+        assert!(f.editor.undo());
+        assert_eq!(f.editor.project().snapshot(), before);
+    }
+}

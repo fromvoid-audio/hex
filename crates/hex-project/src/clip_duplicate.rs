@@ -242,8 +242,7 @@ fn place_incoming(
             crate::clip_alias_commands::bind_copy(project, original, copied)?;
         }
     }
-    crate::clip_alias_commands::prune(project);
-    Project::from_snapshot(project.snapshot())?;
+    crate::clip_group::validate_replacement(project)?;
     Ok(created)
 }
 

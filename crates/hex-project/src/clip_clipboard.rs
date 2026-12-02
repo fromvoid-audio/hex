@@ -221,7 +221,7 @@ pub(crate) fn paste(
         });
     }
     let created = crate::clip_group::place_batch(project, incoming, &[])?;
-    Project::from_snapshot(project.snapshot())?;
+    crate::clip_group::validate_replacement(project)?;
     // `first..=last` names only pasted clips: overwrite fragments (and ripple
     // splits from `insert`) take their IDs before the first pasted clip, and
     // the pasted MIDI note IDs inside the range are not clip IDs.
@@ -290,7 +290,7 @@ pub(crate) fn paste_into(
     };
 
     let created = crate::clip_group::place_batch(project, incoming, &cuts)?;
-    Project::from_snapshot(project.snapshot())?;
+    crate::clip_group::validate_replacement(project)?;
     Ok(match created {
         Created::Clips { first, last } if first == last => Created::Clip(first),
         other => other,
