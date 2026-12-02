@@ -185,6 +185,7 @@ impl EditorView {
         format: ExportFormat,
         cx: &mut Context<Self>,
     ) {
+        let generation = self.project_generation;
         let batch = matches!(&signal, ExportSignal::Stems(_));
         let Some(directory) = super::user_home_directory() else {
             self.persistence.export_dialog_open = false;
@@ -196,6 +197,8 @@ impl EditorView {
             &directory,
             Some(if batch {
                 "untitled-stems"
+            } else if format.is_flac() {
+                "untitled.flac"
             } else {
                 "untitled.wav"
             }),
@@ -221,19 +224,40 @@ impl EditorView {
                     return;
                 }
             };
+            let problem = if path.as_os_str().len() > 4096 {
+                Some("export path exceeds the 4096-byte limit".to_owned())
+            } else if !batch && !extension_compatible(&path, format) {
+                Some(format!(
+                    "choose a filename ending in .{} for this format",
+                    format.extension()
+                ))
+            } else {
+                None
+            };
+            if let Some(problem) = problem {
+                let _ = this.update(cx, |view, cx| {
+                    view.persistence.export_dialog_open = false;
+                    view.error = Some(problem.into());
+                    cx.notify();
+                });
+                return;
+            }
+            let publication = if batch {
+                Ok(ExportPublication::CreateNew)
+            } else {
+                let inspect = ExportPublication::defer_confirmed_save(path.clone());
+                cx.background_executor()
+                    .spawn(async move { inspect() })
+                    .await
+            };
             let _ = this.update(cx, |view, cx| {
                 view.persistence.export_dialog_open = false;
-                if path.as_os_str().len() > 4096 {
-                    view.error = Some("export path exceeds the 4096-byte limit".into());
+                if view.project_generation != generation {
+                    view.error =
+                        Some("project changed while choosing the export destination".into());
                     cx.notify();
                     return;
                 }
-                // Bind the native save-panel decision before finalizing controls or queuing.
-                let publication = if batch {
-                    Ok(ExportPublication::CreateNew)
-                } else {
-                    ExportPublication::confirmed_save(&path)
-                };
                 let publication = match publication {
                     Ok(publication) => publication,
                     Err(error) => {
@@ -436,6 +460,28 @@ impl EditorView {
             }
             Err(_) => changed,
         }
+    }
+}
+
+fn extension_compatible(path: &std::path::Path, format: ExportFormat) -> bool {
+    path.extension().is_none_or(|ext| {
+        ext.to_str()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case(format.extension()))
+    })
+}
+
+#[test]
+fn export_extension_tracks_encoding() {
+    for format in ExportFormat::ALL {
+        assert_eq!(
+            extension_compatible(std::path::Path::new("x.FLAC"), format),
+            format.is_flac()
+        );
+        assert_eq!(
+            extension_compatible(std::path::Path::new("x.wav"), format),
+            !format.is_flac()
+        );
+        assert!(extension_compatible(std::path::Path::new("x"), format));
     }
 }
 

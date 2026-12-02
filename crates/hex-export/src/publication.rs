@@ -33,6 +33,61 @@ pub enum Publication {
 }
 
 impl Publication {
+    /// Bind the confirmed metadata now; run the returned fingerprint work off
+    /// the UI thread. A newly created path never acquires replacement consent.
+    pub fn defer_confirmed_save(
+        path: PathBuf,
+    ) -> impl FnOnce() -> Result<Self, ExportError> + Send {
+        let initial = fs::symlink_metadata(&path);
+        move || {
+            let before = match initial {
+                Ok(metadata) => metadata,
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                    return Ok(Self::CreateNew);
+                }
+                Err(source) => {
+                    return Err(ExportError::Io {
+                        operation: "inspect the confirmed overwrite destination",
+                        source,
+                    });
+                }
+            };
+            let consent = OverwriteConsent::inspect(&path)?;
+            let unchanged = |current: &fs::Metadata| {
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::MetadataExt;
+                    if (
+                        before.dev(),
+                        before.ino(),
+                        before.ctime(),
+                        before.ctime_nsec(),
+                    ) != (
+                        current.dev(),
+                        current.ino(),
+                        current.ctime(),
+                        current.ctime_nsec(),
+                    ) {
+                        return false;
+                    }
+                }
+                before.is_file()
+                    && current.is_file()
+                    && before.len() == current.len()
+                    && before.modified().ok() == current.modified().ok()
+                    && before.created().ok() == current.created().ok()
+            };
+            if !unchanged(&consent.metadata)
+                || !fs::symlink_metadata(&path).is_ok_and(|m| unchanged(&m))
+            {
+                return Err(ExportError::Invalid(
+                    "confirmed overwrite destination changed",
+                ));
+            }
+            Ok(Self::Replace(consent))
+        }
+    }
+
     /// Capture the policy as soon as the caller confirms this concrete destination,
     /// before queuing or rendering. An existing regular file binds replacement to
     /// its observed identity. An absent path retains no-replace semantics.
@@ -930,4 +985,21 @@ mod windows_tests {
         assert_eq!(fs::read(&old).unwrap(), b"replacement-mix");
         assert_eq!(fs::read(&staged).unwrap(), b"previous-mix");
     }
+}
+
+#[test]
+fn deferred_confirmation_keeps_the_original_overwrite_decision() {
+    let dir = crate::test_temp::TempDir::new("hex-confirm");
+    let path = dir.join("out.wav");
+    let absent = Publication::defer_confirmed_save(path.clone());
+    fs::write(&path, b"first").unwrap();
+    assert!(matches!(absent().unwrap(), Publication::CreateNew));
+    let present = Publication::defer_confirmed_save(path.clone());
+    fs::rename(&path, dir.join("old.wav")).unwrap();
+    fs::write(&path, b"second").unwrap();
+    assert!(present().is_err());
+    assert!(matches!(
+        Publication::defer_confirmed_save(path)().unwrap(),
+        Publication::Replace(_)
+    ));
 }
