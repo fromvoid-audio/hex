@@ -132,8 +132,7 @@ struct Entry {
 impl Entry {
     fn bytes(&self) -> usize {
         self.audio
-            .frames()
-            .len()
+            .pcm_capacity_frames()
             .saturating_mul(std::mem::size_of::<[f32; 2]>())
     }
 }
@@ -220,15 +219,20 @@ impl PreviewSources {
         let decoded = decode_preview_source(path, cancel);
         let mut cache = self.lock();
         cache.loading.retain(|loading| loading != path);
+        let mut retired = Vec::new();
         if let Ok((audio, Some(identity))) = &decoded {
-            cache.insert(Entry {
-                path: path.to_path_buf(),
-                identity: *identity,
-                audio: audio.clone(),
-            });
+            retired = cache.insert(
+                Entry {
+                    path: path.to_path_buf(),
+                    identity: *identity,
+                    audio: audio.clone(),
+                },
+                SOURCE_CACHE_BYTES,
+            );
         }
         drop(cache);
         self.shared.loaded.notify_all();
+        drop(retired);
         decoded.map(|(audio, _)| audio)
     }
 
@@ -282,21 +286,29 @@ impl Cache {
         Some(audio)
     }
 
-    /// Replace any older entry for the path, then evict least-recently-used
-    /// entries beyond the count and byte budgets (possibly the new one).
-    fn insert(&mut self, entry: Entry) {
-        self.entries.retain(|existing| existing.path != entry.path);
+    /// Return displaced audio so the caller can release large allocations
+    /// after unlocking and waking waiters.
+    fn insert(&mut self, entry: Entry, budget: usize) -> Vec<Entry> {
+        let mut retired = Vec::new();
+        if let Some(index) = self.entries.iter().position(|e| e.path == entry.path)
+            && let Some(old) = self.entries.remove(index)
+        {
+            retired.push(old);
+        }
+        if entry.bytes() > budget {
+            retired.push(entry);
+            return retired;
+        }
         self.entries.push_front(entry);
-        let mut bytes = self
-            .entries
-            .iter()
-            .fold(0_usize, |total, entry| total.saturating_add(entry.bytes()));
-        while self.entries.len() > SOURCE_CACHE_ENTRIES || bytes > SOURCE_CACHE_BYTES {
+        let mut bytes: usize = self.entries.iter().map(Entry::bytes).sum();
+        while self.entries.len() > SOURCE_CACHE_ENTRIES || bytes > budget {
             let Some(evicted) = self.entries.pop_back() else {
                 break;
             };
-            bytes = bytes.saturating_sub(evicted.bytes());
+            bytes -= evicted.bytes();
+            retired.push(evicted);
         }
+        retired
     }
 }
 
