@@ -33,6 +33,7 @@ pub(super) use math::{
     MAX_COMB_DELAY, build_frame, mode_magnitude_at_hz, sync_division_beats, vowel_formants_hz,
 };
 pub use prepared::PreparedFilter;
+pub use settled::FilterBlockScratch;
 
 /// Copy-bounded payload charged by the sealed host storage ledger.
 #[derive(Clone, Copy)]

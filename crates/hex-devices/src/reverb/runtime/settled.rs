@@ -27,7 +27,8 @@ use stage3::reverb_stage3_allpass_and_mix;
 /// `ReverbRuntime::process_settled_mature_block`, overlapping non-overlapping
 /// stage lifetimes (`lfo_*`, `stage_buf0/1`, `late0`/`ap_scratch`) to minimize
 /// per-block stack zeroing (`7,168 B` vs `8,448 B`).
-struct ReverbSettledScratch {
+#[derive(Clone, Copy)]
+pub(super) struct ReverbSettledScratch {
     lfo_sin: [f32; CHUNK],
     lfo_cos: [f32; CHUNK],
     lfo_neg_sin: [f32; CHUNK],
@@ -46,7 +47,7 @@ struct ReverbSettledScratch {
 
 impl ReverbSettledScratch {
     #[inline]
-    fn zeroed() -> Self {
+    pub(super) fn zeroed() -> Self {
         Self {
             lfo_sin: [0.0; CHUNK],
             lfo_cos: [0.0; CHUNK],
@@ -198,7 +199,7 @@ impl ReverbRuntime {
         let line_max_delay = tank.line_max_delay;
         let line_min_delay = tank.line_min_delay;
 
-        let mut scratch = ReverbSettledScratch::zeroed();
+        let scratch = &mut self.settled_scratch;
 
         let mut low_s0 = [input_low[0][0], input_low[1][0]];
         let mut low_s1 = [input_low[0][1], input_low[1][1]];

@@ -29,6 +29,7 @@ use std::any::Any;
 pub use definition::{COMPRESSOR_DEFINITION, CompressorDefinition, PreparedCompressor};
 pub use runtime::CompressorRuntime;
 pub use settings::{CompressorTransferCurve, transfer_curve};
+pub use settled::CompressorBlockScratch;
 
 #[allow(unused_imports)]
 use math::{

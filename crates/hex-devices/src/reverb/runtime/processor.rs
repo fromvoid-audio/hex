@@ -165,6 +165,7 @@ pub struct ReverbRuntime {
     pub(super) inputs: [RingPair; 2],
     pub(super) lines: [RingPair; 8],
     pub(super) allpasses: [[RingPair; 2]; 2],
+    pub(super) settled_scratch: settled::ReverbSettledScratch,
 }
 impl ReverbRuntime {
     /// Original exclusive runtime leaf, including every requested Box payload.
@@ -186,6 +187,7 @@ impl ReverbRuntime {
             inputs,
             lines,
             allpasses,
+            settled_scratch,
         } = self;
         fn inline<T: Copy>(_: &T) {}
         inline(rate);
@@ -198,6 +200,7 @@ impl ReverbRuntime {
         inline(tail_controls_frozen);
         inline(block_touched_controls);
         inline(open);
+        inline(settled_scratch);
         let mut committed_heap_bytes = [0; RUNTIME_HEAP_ALLOCATIONS];
         let mut scratch_heap_bytes = [0; RUNTIME_HEAP_ALLOCATIONS];
         let mut observed = 0;
