@@ -233,23 +233,53 @@ fn external_audio_batch_ui_to_real_service_orders_media_and_whole_undo_redo(
     let mut visual = VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     let body = visual.debug_bounds("arrangement-content").unwrap();
-    visual.simulate_mouse_move(
-        point(
-            body.origin.x + body.size.width * 0.4,
-            body.origin.y + body.size.height * 0.5,
-        ),
-        None,
-        Modifiers::default(),
+    let position = point(
+        body.origin.x + body.size.width * 0.4,
+        body.origin.y + body.size.height * 0.5,
     );
-    cx.update_window(handle, |_, window, cx| {
-        editor.update(cx, |view, cx| {
-            view.drop_external_audio_paths(&paths, window, cx);
-            assert!(view.persistence.audio_batch.is_some());
-            assert!(view.error.is_none());
-            assert_eq!(view.state.as_ref().unwrap().project.tracks().len(), 0);
-        })
-    })
-    .unwrap();
+    let enter = || gpui::FileDropEvent::Entered {
+        position,
+        paths: paths.clone().into(),
+    };
+    let drag = |visual: &mut VisualTestContext, event| {
+        visual.update(|window, cx| window.dispatch_input(gpui::PlatformInput::FileDrop(event), cx));
+        visual.run_until_parked();
+    };
+    drag(&mut visual, enter());
+    let first = visual.debug_bounds("finder-clip-0").expect("first preview");
+    let second = visual
+        .debug_bounds("finder-clip-1")
+        .expect("second preview");
+    assert_eq!(first.origin.y, second.origin.y);
+    drag(&mut visual, gpui::FileDropEvent::Exited);
+    assert!(visual.debug_bounds("finder-clip-0").is_none());
+    drag(&mut visual, enter());
+    let option = Modifiers {
+        alt: true,
+        ..Default::default()
+    };
+    visual.simulate_modifiers_change(option);
+    visual.run_until_parked();
+    let second = visual.debug_bounds("finder-clip-1").unwrap();
+    assert!(second.origin.y > first.origin.y);
+    assert_eq!(second.origin.x, first.origin.x);
+    visual.simulate_modifiers_change(Modifiers::default());
+    visual.run_until_parked();
+    assert_eq!(
+        visual.debug_bounds("finder-clip-1").unwrap().origin.y,
+        first.origin.y
+    );
+    visual.simulate_modifiers_change(option);
+    visual.update(|window, cx| {
+        window.dispatch_input(
+            gpui::PlatformInput::FileDrop(gpui::FileDropEvent::Submit { position }),
+            cx,
+        );
+        let view = editor.read(cx);
+        assert!(view.persistence.audio_batch.is_some(), "{:?}", view.error);
+        assert!(view.interaction.external_audio_hover.is_none());
+        assert!(view.state.as_ref().unwrap().project.tracks().is_empty());
+    });
     receive_worker(&editor, cx, false);
     editor.read_with(cx, |view, _| {
         let state = view.state.as_ref().unwrap();
@@ -292,6 +322,56 @@ fn external_audio_batch_ui_to_real_service_orders_media_and_whole_undo_redo(
     receive_worker(&editor, cx, false);
     editor.read_with(cx, |view, _| {
         assert_eq!(view.state.as_ref().unwrap().project.tracks().len(), 2)
+    });
+}
+
+#[gpui::test]
+fn finder_sequence_previews_converted_lengths_and_commits_one_lane(cx: &mut TestAppContext) {
+    let files = BatchFiles::new();
+    let paths = vec![
+        files.wav("first.wav", 24_000, 24_000),
+        files.wav("second.wav", 48_000, 96_000),
+    ];
+    let (handle, editor) = editor_window(
+        cx,
+        hex_project::Project::new(48_000).unwrap(),
+        Arc::default(),
+    );
+    receive_worker(&editor, cx, true);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let body = visual.debug_bounds("arrangement-content").unwrap();
+    let position = point(body.origin.x + body.size.width * 0.2, body.center().y);
+    visual.update(|window, cx| {
+        window.dispatch_input(
+            gpui::PlatformInput::FileDrop(gpui::FileDropEvent::Entered {
+                position,
+                paths: paths.into(),
+            }),
+            cx,
+        )
+    });
+    visual.run_until_parked();
+    let first = visual.debug_bounds("finder-clip-0").unwrap();
+    let second = visual.debug_bounds("finder-clip-1").unwrap();
+    assert_eq!(first.origin.y, second.origin.y);
+    assert!((f32::from(first.right() - second.left())).abs() <= 1.);
+    assert!((f32::from(second.size.width - first.size.width * 2.)).abs() <= 3.);
+    visual.update(|window, cx| {
+        window.dispatch_input(
+            gpui::PlatformInput::FileDrop(gpui::FileDropEvent::Submit { position }),
+            cx,
+        )
+    });
+    receive_worker(&editor, cx, false);
+    editor.read_with(cx, |view, _| {
+        assert!(view.error.is_none(), "{:?}", view.error);
+        let state = view.state.as_ref().unwrap();
+        assert_eq!(state.revision, 1);
+        assert_eq!(state.project.tracks().len(), 1);
+        let clips = state.project.tracks()[0].clips();
+        assert_eq!(clips.len(), 2);
+        assert_eq!(clips[1].start(), clips[0].start() + 48_000);
     });
 }
 

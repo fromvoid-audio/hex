@@ -7,7 +7,92 @@ use hex_session::package_ingress::{ExternalDropKind, classify_external_drop};
 use hex_session::service::Request;
 use std::path::PathBuf;
 
+mod preview;
+pub(super) use preview::AudioHover;
+
+#[derive(Clone, Copy)]
+struct AudioTarget {
+    destination: AudioBatchDestination,
+    lane: super::drag::LaneBounds,
+    start: u64,
+    stacked: bool,
+}
+
+impl AudioTarget {
+    fn new_lane(self) -> bool {
+        matches!(self.destination, AudioBatchDestination::NewTracks { .. })
+    }
+}
+
 impl EditorView {
+    fn external_audio_busy(&self, cx: &Context<Self>) -> bool {
+        self.mode != EditorMode::Arrangement
+            || self.persistence.opening_project
+            || self.persistence.close_prompt_open
+            || self.persistence.save_dialog_open
+            || self.persistence.export_dialog_open
+            || self.persistence.audio_batch.is_some()
+            || self.device_panel.gesture.snapshot().is_some()
+            || self.device_panel.gesture.has_pending_terminal()
+            || !self.device_panel.gesture_barriers.is_empty()
+            || self.device_panel.has_pending_draft(cx)
+            || self.worker_requests_pending != 0
+            || !self.pending_requests.is_empty()
+            || self.interaction.active_clip_drag.is_some()
+            || self.browser.active_audio_drag.is_some()
+            || self.device_panel.active_native_drag.is_some()
+    }
+
+    fn external_audio_target(&self, window: &Window) -> Option<AudioTarget> {
+        use super::arrangement_device_drop::ArrangementDropTarget;
+        let state = self.state.as_ref()?;
+        let pointer = window.mouse_position();
+        let x = f32::from(pointer.x);
+        let stacked = window.modifiers().alt;
+        let (existing, before_track, lane) =
+            match self.painted_arrangement_drop_target(x, f32::from(pointer.y))? {
+                ArrangementDropTarget::ExistingTrack { track, lane } if stacked => {
+                    (None, Some(track), lane)
+                }
+                ArrangementDropTarget::ExistingTrack { track, lane } => (Some(track), None, lane),
+                ArrangementDropTarget::NewTrack {
+                    before_track,
+                    mut lane,
+                    line,
+                } => {
+                    if !state.project.tracks().is_empty() {
+                        lane.top = line;
+                    }
+                    (None, before_track, lane)
+                }
+            };
+        let viewport = self.visible_viewport(state.timeline_frames);
+        let snap = self
+            .snap_grid
+            .with_platform_modifier(window.modifiers().platform);
+        let start = browser_start(
+            &state.project,
+            viewport.start,
+            viewport.length,
+            snap,
+            x,
+            lane,
+        )?;
+        let destination = match existing {
+            Some(track) => AudioBatchDestination::Track { track, start },
+            None => AudioBatchDestination::NewTracks {
+                before_track,
+                start,
+            },
+        };
+        Some(AudioTarget {
+            destination,
+            lane,
+            start,
+            stacked,
+        })
+    }
+
     /// Route external OS file drops (`#2385`, `#2995`): pure audio drops follow
     /// the canonical audio import path, pure `.hexdevice` drops queue package
     /// installation without modifying any hovered track, and mixed drops refuse
@@ -18,6 +103,7 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.interaction.external_audio_hover = None;
         match classify_external_drop(paths) {
             ExternalDropKind::Empty | ExternalDropKind::AudioOnly => {
                 self.drop_external_audio_paths(paths, window, cx);
@@ -65,22 +151,7 @@ impl EditorView {
             cx.notify();
             return;
         }
-        if self.mode != EditorMode::Arrangement
-            || self.persistence.opening_project
-            || self.persistence.close_prompt_open
-            || self.persistence.save_dialog_open
-            || self.persistence.export_dialog_open
-            || self.persistence.audio_batch.is_some()
-            || self.device_panel.gesture.snapshot().is_some()
-            || self.device_panel.gesture.has_pending_terminal()
-            || !self.device_panel.gesture_barriers.is_empty()
-            || self.device_panel.has_pending_draft(cx)
-            || self.worker_requests_pending != 0
-            || !self.pending_requests.is_empty()
-            || self.interaction.active_clip_drag.is_some()
-            || self.browser.active_audio_drag.is_some()
-            || self.device_panel.active_native_drag.is_some()
-        {
+        if self.external_audio_busy(cx) {
             self.error = Some("audio drop canceled · arrangement is busy".into());
             cx.notify();
             return;
@@ -90,44 +161,7 @@ impl EditorView {
             cx.notify();
             return;
         };
-        let pointer = window.mouse_position();
-        let (x, y) = (f32::from(pointer.x), f32::from(pointer.y));
-        let viewport = self.visible_viewport(state.timeline_frames);
-        let snap = self
-            .snap_grid
-            .with_platform_modifier(window.modifiers().platform);
-        let request = match self.painted_arrangement_drop_target(x, y) {
-            Some(super::arrangement_device_drop::ArrangementDropTarget::NewTrack {
-                before_track,
-                lane,
-                ..
-            }) => browser_start(
-                &state.project,
-                viewport.start,
-                viewport.length,
-                snap,
-                x,
-                lane,
-            )
-            .map(|start| AudioBatchDestination::NewTracks {
-                before_track,
-                start,
-            }),
-            Some(super::arrangement_device_drop::ArrangementDropTarget::ExistingTrack {
-                track,
-                lane,
-            }) => browser_start(
-                &state.project,
-                viewport.start,
-                viewport.length,
-                snap,
-                x,
-                lane,
-            )
-            .map(|start| AudioBatchDestination::Track { track, start }),
-            None => None,
-        };
-        let Some(request) = request else {
+        let Some(target) = self.external_audio_target(window) else {
             self.error = Some(
                 "audio drop canceled · choose a regular track or empty arrangement space".into(),
             );
@@ -139,14 +173,18 @@ impl EditorView {
             revision: state.revision,
             active_gesture: false,
         };
-        let (request, control) = match Request::audio_batch(paths.to_vec(), request, context) {
-            Ok(request) => request,
-            Err(error) => {
-                self.error = Some(error.into());
-                cx.notify();
-                return;
-            }
-        };
+        let (mut request, control) =
+            match Request::audio_batch(paths.to_vec(), target.destination, context) {
+                Ok(request) => request,
+                Err(error) => {
+                    self.error = Some(error.into());
+                    cx.notify();
+                    return;
+                }
+            };
+        if let Request::ImportAudioBatch { options, .. } = &mut request {
+            options.sequence_on_new_track = target.new_lane() && !target.stacked;
+        }
         // Only path metadata crosses the UI queue; PCM stays on the worker.
         if self.enqueue(request) {
             self.persistence.audio_batch = Some(control);

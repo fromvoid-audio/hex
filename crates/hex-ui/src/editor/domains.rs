@@ -434,6 +434,7 @@ pub(in crate::editor) struct ArrangementInteractionState {
     pub(in crate::editor) zoom_wheel_accum: f32,
     pub(in crate::editor) hovered_arrangement_clip:
         Option<super::track_lane_canvas::HoveredArrangementClip>,
+    pub(super) external_audio_hover: Option<super::external_audio_drop::AudioHover>,
     pub(in crate::editor) active_clip_drag: Option<super::drag::ClipDrag>,
     pub(in crate::editor) clip_move_audition: Option<super::drag::MoveAudition>,
     pub(in crate::editor) clip_move_gesture: u64,
@@ -497,6 +498,7 @@ impl Default for ArrangementInteractionState {
             scrub: super::scrub::ScrubState::default(),
             zoom_wheel_accum: 0.0,
             hovered_arrangement_clip: None,
+            external_audio_hover: None,
             active_clip_drag: None,
             clip_move_audition: None,
             clip_move_gesture: 0,

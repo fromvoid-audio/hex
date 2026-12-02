@@ -16,6 +16,9 @@ use gpui::{Context, MouseButton, Window, div, prelude::*, rgb};
 
 impl Render for EditorView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if !cx.has_active_drag() {
+            self.interaction.external_audio_hover = None;
+        }
         #[cfg(all(test, feature = "ui-test-support"))]
         {
             self.render_count = self.render_count.saturating_add(1);
