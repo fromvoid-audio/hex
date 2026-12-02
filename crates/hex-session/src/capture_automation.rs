@@ -39,9 +39,6 @@ const PLAYING_PHRASE_GAP_NS: u64 = 12_000_000_000;
 /// Default collinear thinning tolerance for continuous automation curves.
 const DEFAULT_THIN_EPSILON: f32 = 0.0005;
 
-/// Value-equality tolerance used for boundary guards and discrete deduplication.
-const VALUE_EPSILON: f32 = 1e-4;
-
 /// Canonical automation parameter target retained in the retrospective buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum CaptureAutomationTarget {
@@ -553,38 +550,35 @@ fn merge_passes(passes: Vec<Vec<(BeatTime, f32)>>) -> Vec<(BeatTime, f32)> {
     merged.into_iter().collect()
 }
 
-/// Thin a strictly beat-ordered curve using collinear Ramer-Douglas-Peucker
-/// reduction (or transition-only deduplication for discrete lanes) so it stays
-/// well within `max_points` while preserving endpoints and local extrema.
+/// Held values cannot be approximated by a line between their neighbors.
+/// Preserve every transition or refuse the phrase before it can be consumed.
 fn thin_samples(
     samples: &[(BeatTime, f32)],
     discrete: bool,
     max_points: usize,
-) -> Vec<(BeatTime, f32)> {
+) -> Result<Vec<(BeatTime, f32)>, &'static str> {
+    if !discrete {
+        return Ok(thin_continuous(samples, max_points));
+    }
+    let mut steps = Vec::with_capacity(samples.len().min(max_points));
+    for (i, &(beat, value)) in samples.iter().enumerate() {
+        if i + 1 != samples.len() && steps.last().is_some_and(|&(_, prev)| prev == value) {
+            continue;
+        }
+        if steps.len() == max_points {
+            return Err("automation transitions exceed the lane point limit");
+        }
+        steps.push((beat, value));
+    }
+    Ok(steps)
+}
+
+fn thin_continuous(samples: &[(BeatTime, f32)], max_points: usize) -> Vec<(BeatTime, f32)> {
     if samples.len() <= 2 || max_points <= 2 {
         if samples.len() <= max_points {
             return samples.to_vec();
         }
         return vec![samples[0], samples[samples.len() - 1]];
-    }
-
-    if discrete {
-        let mut collapsed = Vec::with_capacity(samples.len());
-        collapsed.push(samples[0]);
-        for &(beat, value) in &samples[1..samples.len() - 1] {
-            if collapsed
-                .last()
-                .is_none_or(|&(_, prev)| (prev - value).abs() > VALUE_EPSILON)
-            {
-                collapsed.push((beat, value));
-            }
-        }
-        let last = samples[samples.len() - 1];
-        collapsed.push(last);
-        if collapsed.len() <= max_points {
-            return collapsed;
-        }
-        return uniform_downsample(&collapsed, max_points);
     }
 
     if let Some(reduced) = rdp_thin(samples, max_points) {
@@ -684,29 +678,6 @@ fn rdp_thin(points: &[(BeatTime, f32)], max_points: usize) -> Option<Vec<(BeatTi
             .filter_map(|(idx, &pt)| keep[idx].then_some(pt))
             .collect(),
     )
-}
-
-fn uniform_downsample(points: &[(BeatTime, f32)], max_points: usize) -> Vec<(BeatTime, f32)> {
-    if points.len() <= max_points {
-        return points.to_vec();
-    }
-    if max_points <= 2 {
-        return vec![points[0], points[points.len() - 1]];
-    }
-    let mut out = Vec::with_capacity(max_points);
-    let last_idx = points.len() - 1;
-    let interior = max_points - 1;
-    out.push(points[0]);
-    for step in 1..interior {
-        let idx = (step * last_idx) / interior;
-        if out.last().is_none_or(|&(b, _)| b < points[idx].0) {
-            out.push(points[idx]);
-        }
-    }
-    if out.last().is_none_or(|&(b, _)| b < points[last_idx].0) {
-        out.push(points[last_idx]);
-    }
-    out
 }
 
 fn eval_gain_envelope(points: &[GainPoint], beat: BeatTime) -> Option<f32> {
@@ -832,7 +803,7 @@ fn build_spliced_gain_envelope(
         return Err("track gain automation point limit reached");
     }
     let budget = MAX_GAIN_POINTS_PER_TRACK - reserved;
-    let thinned = thin_samples(samples, discrete, budget);
+    let thinned = thin_samples(samples, discrete, budget)?;
 
     let incoming_at_start = existing
         .get(prefix.len())
@@ -918,7 +889,7 @@ fn build_spliced_mixer_envelope(
         return Err("mixer automation lane point limit reached");
     }
     let budget = MAX_MIXER_AUTOMATION_POINTS_PER_LANE - reserved;
-    let thinned = thin_samples(samples, discrete, budget);
+    let thinned = thin_samples(samples, discrete, budget)?;
     let interp = if discrete {
         AutomationInterpolation::Step
     } else {
@@ -1000,7 +971,7 @@ fn build_spliced_device_envelope(
         return Err("device automation lane point limit reached");
     }
     let budget = MAX_DEVICE_AUTOMATION_POINTS_PER_LANE - reserved;
-    let thinned = thin_samples(samples, discrete, budget);
+    let thinned = thin_samples(samples, discrete, budget)?;
     let interp = if discrete {
         AutomationInterpolation::Step
     } else {
@@ -1032,9 +1003,9 @@ fn build_device_touch_span(
 ) -> Result<DeviceAutomationTouchSpan, &'static str> {
     let thinned = thin_samples(
         samples,
-        false,
+        true,
         MAX_DEVICE_AUTOMATION_TOUCH_STEPS_PER_LANE.min(MAX_DEVICE_AUTOMATION_POINTS_PER_LANE),
-    );
+    )?;
     let start = thinned[0].0;
     let last_beat = thinned[thinned.len() - 1].0;
     let end_raw = last_beat
@@ -1107,6 +1078,27 @@ mod tests {
             arrangement_frame: frame,
             sample_rate: 48_000,
         }
+    }
+
+    #[test]
+    fn held_automation_retains_ramp_steps_and_never_aliases_switches() {
+        let samples = [
+            (BeatTime::from_raw(1), 0.0),
+            (BeatTime::from_raw(3), 0.5),
+            (BeatTime::from_raw(5), 1.0),
+        ];
+        let span = build_device_touch_span(&samples).unwrap();
+        assert_eq!(span.steps.len(), 3);
+        assert_eq!(span.steps[1].beat, samples[1].0);
+        assert_eq!(span.steps[1].value, AutomationValue::new(0.5).unwrap());
+        assert_eq!(span.end, BeatTime::from_raw(6));
+        let pulses = [
+            (samples[0].0, 0.0),
+            (samples[1].0, 0.00001),
+            (samples[2].0, 0.0),
+        ];
+        assert_eq!(thin_samples(&pulses, true, 3).unwrap(), pulses);
+        assert!(thin_samples(&pulses, true, 2).is_err());
     }
 
     #[test]
@@ -1587,7 +1579,7 @@ mod tests {
         let samples: Vec<_> = (0..MAX_CAPTURE_AUTOMATION_EVENTS)
             .map(|i| (BeatTime::from_raw(i as u64 * 10000), (i % 2) as f32))
             .collect();
-        let reduced = thin_samples(&samples, false, 1024);
+        let reduced = thin_continuous(&samples, 1024);
         assert_eq!(reduced.first(), samples.first());
         assert_eq!(reduced.last(), samples.last());
         assert!(reduced.len() <= 1024);
