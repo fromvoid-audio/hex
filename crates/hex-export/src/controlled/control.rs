@@ -247,13 +247,7 @@ pub fn control_storage_allowance(signal: Option<&ExportSignal>) -> Result<usize,
     if count != 0 {
         // The plan rejects capacity above this existing bound after try_reserve_exact. Its
         // shared revision is already pinned/accounted by the job, not copied into this quote.
-        let plan = std::mem::size_of::<OutputCapturePlan>()
-            .checked_add(
-                hex_engine::MAX_OUTPUT_CAPTURES
-                    .checked_mul(std::mem::size_of::<OutputCaptureId>())
-                    .ok_or_else(overflow)?,
-            )
-            .ok_or_else(overflow)?;
+        let plan = OutputCapturePlan::maximum_storage_bytes(count);
         let outputs = count
             .checked_mul(block + std::mem::size_of::<&mut [Frame]>())
             .ok_or_else(overflow)?;
