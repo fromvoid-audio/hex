@@ -150,6 +150,17 @@ impl<T: Copy + Default> RingPair<T> {
         }
     }
 
+    pub(super) fn commit_direct(&mut self) {
+        self.committed_cursor = self.scratch_cursor;
+        self.dirty_len = 0;
+    }
+
+    pub(super) fn sync_committed_from_scratch(&mut self) {
+        self.committed.copy_from_slice(&self.scratch);
+        self.committed_cursor = self.scratch_cursor;
+        self.dirty_len = 0;
+    }
+
     pub(super) fn commit(&mut self) {
         Self::copy_dirty(
             &self.scratch,
@@ -175,16 +186,25 @@ impl<T: Copy + Default> RingPair<T> {
     pub(super) fn capacity(&self) -> usize {
         self.committed.len()
     }
+    #[cfg(test)]
     pub(super) fn copy_history_from(&mut self, source: &Self) {
+        self.copy_history_from_bank(source, false);
+    }
+    pub(super) fn copy_history_from_bank(&mut self, source: &Self, from_scratch: bool) {
         self.committed.fill(T::default());
         self.scratch.fill(T::default());
+        let src_bank = if from_scratch {
+            &source.scratch
+        } else {
+            &source.committed
+        };
         let valid = source.committed_cursor.valid.min(self.committed.len());
         for index in 0..valid {
             let delay = valid - 1 - index;
-            let source_index = (source.committed_cursor.next + source.committed.len() - 1 - delay)
-                % source.committed.len();
-            self.committed[index] = source.committed[source_index];
-            self.scratch[index] = source.committed[source_index];
+            let source_index =
+                (source.committed_cursor.next + src_bank.len() - 1 - delay) % src_bank.len();
+            self.committed[index] = src_bank[source_index];
+            self.scratch[index] = src_bank[source_index];
         }
         let cursor = Cursor {
             next: if self.committed.is_empty() {
@@ -222,11 +242,23 @@ pub struct DelayPair {
     delay_frames: u32,
     storage_bytes: usize,
     transaction_active: bool,
+    direct_commit: bool,
 }
 
 impl DelayPair {
     pub(super) fn history_is_silent(&self) -> bool {
         self.committed_nonzero == 0
+    }
+    /// Enable or disable single-bank direct-commit mode for non-rolling-back
+    /// offline export renders. While enabled, `commit_transaction` advances
+    /// cursors in place without copying `scratch` into the rollback shadow
+    /// bank. Disabling while no transaction is active resynchronizes the
+    /// committed bank from `scratch` so transactional rollback works again.
+    pub fn set_direct_commit(&mut self, enabled: bool) {
+        if self.direct_commit && !enabled && !self.transaction_active {
+            self.ring.sync_committed_from_scratch();
+        }
+        self.direct_commit = enabled;
     }
     pub(super) fn owned_data_bytes(&self) -> Result<usize, CompensationError> {
         let Self {
@@ -238,6 +270,7 @@ impl DelayPair {
             delay_frames: _,
             storage_bytes: _,
             transaction_active: _,
+            direct_commit: _,
         } = self;
         ring.storage_bytes()
     }
@@ -266,6 +299,7 @@ impl DelayPair {
             delay_frames,
             storage_bytes,
             transaction_active: false,
+            direct_commit: false,
         })
     }
 
@@ -290,14 +324,27 @@ impl DelayPair {
 
     #[inline(always)]
     fn count_slice_activity(frames: &[Frame]) -> (usize, usize) {
-        let mut nonzero = 0_usize;
-        let mut any_bits = 0_usize;
-        for frame in frames {
-            let bits = frame[0].to_bits() | frame[1].to_bits();
-            nonzero += usize::from((bits & 0x7FFF_FFFF) != 0);
-            any_bits += usize::from(bits != 0);
+        let mut nonzero = 0_u32;
+        let mut any_bits = 0_u32;
+        let (chunks, rem) = frames.as_chunks::<4>();
+        for chunk in chunks {
+            let b0 = chunk[0][0].to_bits() | chunk[0][1].to_bits();
+            let b1 = chunk[1][0].to_bits() | chunk[1][1].to_bits();
+            let b2 = chunk[2][0].to_bits() | chunk[2][1].to_bits();
+            let b3 = chunk[3][0].to_bits() | chunk[3][1].to_bits();
+            nonzero += u32::from((b0 & 0x7FFF_FFFF) != 0)
+                + u32::from((b1 & 0x7FFF_FFFF) != 0)
+                + u32::from((b2 & 0x7FFF_FFFF) != 0)
+                + u32::from((b3 & 0x7FFF_FFFF) != 0);
+            any_bits +=
+                u32::from(b0 != 0) + u32::from(b1 != 0) + u32::from(b2 != 0) + u32::from(b3 != 0);
         }
-        (nonzero, any_bits)
+        for frame in rem {
+            let bits = frame[0].to_bits() | frame[1].to_bits();
+            nonzero += u32::from((bits & 0x7FFF_FFFF) != 0);
+            any_bits += u32::from(bits != 0);
+        }
+        (nonzero as usize, any_bits as usize)
     }
 
     pub fn process(
@@ -507,6 +554,17 @@ impl DelayPair {
     }
 
     #[inline(always)]
+    fn scale_frames(output: &mut [Frame], input: &[Frame], gain: f32) {
+        for (dst, &src) in output
+            .as_flattened_mut()
+            .iter_mut()
+            .zip(input.as_flattened())
+        {
+            *dst = src * gain;
+        }
+    }
+
+    #[inline(always)]
     fn add_frames(output: &mut [Frame], input: &[Frame]) {
         for (dst, &src) in output
             .as_flattened_mut()
@@ -602,26 +660,10 @@ impl DelayPair {
             let (in_head, in_tail) = in_rem.split_at(chunk_len);
             let (out_head, out_tail) = out_rem.split_at_mut(chunk_len);
             let ring_slice = &mut scratch[next..next + chunk_len];
-            let mut added_nz = 0_usize;
-            let mut removed_nz = 0_usize;
-            let mut added_ab = 0_usize;
-            let mut removed_ab = 0_usize;
-            for ((&src, dst), slot) in in_head
-                .iter()
-                .zip(out_head.iter_mut())
-                .zip(ring_slice.iter_mut())
-            {
-                let previous = *slot;
-                *slot = src;
-                dst[0] += previous[0];
-                dst[1] += previous[1];
-                let in_bits = src[0].to_bits() | src[1].to_bits();
-                let prev_bits = previous[0].to_bits() | previous[1].to_bits();
-                added_nz += usize::from((in_bits & 0x7FFF_FFFF) != 0);
-                removed_nz += usize::from((prev_bits & 0x7FFF_FFFF) != 0);
-                added_ab += usize::from(in_bits != 0);
-                removed_ab += usize::from(prev_bits != 0);
-            }
+            Self::add_frames(out_head, ring_slice);
+            let (removed_nz, removed_ab) = Self::count_slice_activity(ring_slice);
+            ring_slice.copy_from_slice(in_head);
+            let (added_nz, added_ab) = Self::count_slice_activity(in_head);
             nonzero = nonzero + added_nz - removed_nz;
             any_bits = any_bits + added_ab - removed_ab;
             next += chunk_len;
@@ -678,15 +720,8 @@ impl DelayPair {
             }
             Self::add_scaled_frames(&mut output[capacity..], &input[..len - capacity], gain);
             let tail = &input[len - capacity..];
-            let mut nonzero = 0_usize;
-            let mut any_bits = 0_usize;
-            for (slot, &src) in scratch.iter_mut().zip(tail) {
-                let scaled = [src[0] * gain, src[1] * gain];
-                *slot = scaled;
-                let bits = scaled[0].to_bits() | scaled[1].to_bits();
-                nonzero += usize::from((bits & 0x7FFF_FFFF) != 0);
-                any_bits += usize::from(bits != 0);
-            }
+            Self::scale_frames(scratch, tail, gain);
+            let (nonzero, any_bits) = Self::count_slice_activity(scratch);
             self.ring.scratch_cursor.next = 0;
             self.ring.scratch_cursor.valid = capacity;
             self.ring.dirty_start = 0;
@@ -704,27 +739,10 @@ impl DelayPair {
             let (in_head, in_tail) = in_rem.split_at(chunk_len);
             let (out_head, out_tail) = out_rem.split_at_mut(chunk_len);
             let ring_slice = &mut scratch[next..next + chunk_len];
-            let mut added_nz = 0_usize;
-            let mut removed_nz = 0_usize;
-            let mut added_ab = 0_usize;
-            let mut removed_ab = 0_usize;
-            for ((&src, dst), slot) in in_head
-                .iter()
-                .zip(out_head.iter_mut())
-                .zip(ring_slice.iter_mut())
-            {
-                let scaled = [src[0] * gain, src[1] * gain];
-                let previous = *slot;
-                *slot = scaled;
-                dst[0] += previous[0];
-                dst[1] += previous[1];
-                let in_bits = scaled[0].to_bits() | scaled[1].to_bits();
-                let prev_bits = previous[0].to_bits() | previous[1].to_bits();
-                added_nz += usize::from((in_bits & 0x7FFF_FFFF) != 0);
-                removed_nz += usize::from((prev_bits & 0x7FFF_FFFF) != 0);
-                added_ab += usize::from(in_bits != 0);
-                removed_ab += usize::from(prev_bits != 0);
-            }
+            Self::add_frames(out_head, ring_slice);
+            let (removed_nz, removed_ab) = Self::count_slice_activity(ring_slice);
+            Self::scale_frames(ring_slice, in_head, gain);
+            let (added_nz, added_ab) = Self::count_slice_activity(ring_slice);
             nonzero = nonzero + added_nz - removed_nz;
             any_bits = any_bits + added_ab - removed_ab;
             next += chunk_len;
@@ -785,15 +803,8 @@ impl DelayPair {
                 gain,
             );
             let tail = &input[len - capacity..];
-            let mut nonzero = 0_usize;
-            let mut any_bits = 0_usize;
-            for (slot, &src) in scratch.iter_mut().zip(tail) {
-                let scaled = [src[0] * gain, src[1] * gain];
-                *slot = scaled;
-                let bits = scaled[0].to_bits() | scaled[1].to_bits();
-                nonzero += usize::from((bits & 0x7FFF_FFFF) != 0);
-                any_bits += usize::from(bits != 0);
-            }
+            Self::scale_frames(scratch, tail, gain);
+            let (nonzero, any_bits) = Self::count_slice_activity(scratch);
             self.ring.scratch_cursor.next = 0;
             self.ring.scratch_cursor.valid = capacity;
             self.ring.dirty_start = 0;
@@ -811,27 +822,10 @@ impl DelayPair {
             let (in_head, in_tail) = in_rem.split_at(chunk_len);
             let (out_head, out_tail) = out_rem.split_at_mut(chunk_len);
             let ring_slice = &mut scratch[next..next + chunk_len];
-            let mut added_nz = 0_usize;
-            let mut removed_nz = 0_usize;
-            let mut added_ab = 0_usize;
-            let mut removed_ab = 0_usize;
-            for ((&src, dst), slot) in in_head
-                .iter()
-                .zip(out_head.iter_mut())
-                .zip(ring_slice.iter_mut())
-            {
-                let scaled = [src[0] * gain, src[1] * gain];
-                let previous = *slot;
-                *slot = scaled;
-                dst[0] = 0.0 + previous[0];
-                dst[1] = 0.0 + previous[1];
-                let in_bits = scaled[0].to_bits() | scaled[1].to_bits();
-                let prev_bits = previous[0].to_bits() | previous[1].to_bits();
-                added_nz += usize::from((in_bits & 0x7FFF_FFFF) != 0);
-                removed_nz += usize::from((prev_bits & 0x7FFF_FFFF) != 0);
-                added_ab += usize::from(in_bits != 0);
-                removed_ab += usize::from(prev_bits != 0);
-            }
+            Self::write_frames_from_zero(out_head, ring_slice);
+            let (removed_nz, removed_ab) = Self::count_slice_activity(ring_slice);
+            Self::scale_frames(ring_slice, in_head, gain);
+            let (added_nz, added_ab) = Self::count_slice_activity(ring_slice);
             nonzero = nonzero + added_nz - removed_nz;
             any_bits = any_bits + added_ab - removed_ab;
             next += chunk_len;
@@ -858,7 +852,12 @@ impl DelayPair {
         if !self.transaction_active {
             return Err(CompensationError::TransactionInactive);
         }
-        self.ring.commit();
+        if self.direct_commit {
+            self.ring.committed_cursor = self.ring.scratch_cursor;
+            self.ring.dirty_len = 0;
+        } else {
+            self.ring.commit();
+        }
         self.committed_nonzero = self.scratch_nonzero;
         self.committed_any_bits = self.scratch_any_bits;
         self.transaction_active = false;
@@ -883,7 +882,8 @@ impl DelayPair {
             && self.ring.capacity() == source.ring.capacity()
     }
     pub(super) fn copy_history_from(&mut self, source: &Self) {
-        self.ring.copy_history_from(&source.ring);
+        self.ring
+            .copy_history_from_bank(&source.ring, source.direct_commit);
         // The transfer preflight requires equal ring lengths.
         self.committed_nonzero = source.committed_nonzero;
         self.scratch_nonzero = self.committed_nonzero;
@@ -898,8 +898,13 @@ impl DelayPair {
 
     pub(super) fn committed_main_pass_pcm(&self) -> Option<(&[Frame], usize)> {
         let ring = &self.ring;
-        (!self.transaction_active && ring.committed_cursor.valid == ring.committed.len())
-            .then_some((&ring.committed, ring.committed_cursor.next))
+        let bank = if self.direct_commit {
+            &ring.scratch
+        } else {
+            &ring.committed
+        };
+        (!self.transaction_active && ring.committed_cursor.valid == bank.len())
+            .then_some((bank, ring.committed_cursor.next))
     }
 
     pub fn reset_epoch(&mut self) {

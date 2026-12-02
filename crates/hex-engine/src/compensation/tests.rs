@@ -1017,3 +1017,69 @@ fn delay_pair_process_add_and_scaled_add_match_process_in_place_bitwise() {
         }
     }
 }
+
+#[test]
+fn delay_pair_direct_commit_matches_transactional_and_resyncs_on_disable() {
+    let limits = CompensationLimits::default();
+    for cap in [0_u32, 1, 7, 16, 64] {
+        let mut tx = DelayPair::new(cap, limits).unwrap();
+        let mut direct = DelayPair::new(cap, limits).unwrap();
+        direct.set_direct_commit(true);
+
+        let chunks = [5_usize, 13, 64, 19, 128];
+        for (step, &chunk_len) in chunks.iter().enumerate() {
+            let base = step * 200;
+            let src: Vec<Frame> = (base..base + chunk_len).map(sample).collect();
+            let mut tx_out = vec![[0.25_f32, -0.5]; chunk_len];
+            let mut dir_out = tx_out.clone();
+
+            tx.begin_transaction().unwrap();
+            tx.process_scaled_add(&src, 0.75, &mut tx_out).unwrap();
+            tx.commit_transaction().unwrap();
+
+            direct.begin_transaction().unwrap();
+            direct.process_scaled_add(&src, 0.75, &mut dir_out).unwrap();
+            direct.commit_transaction().unwrap();
+
+            assert_eq!(
+                dir_out, tx_out,
+                "direct_commit output cap={cap} step={step}"
+            );
+            assert_eq!(direct.history_is_silent(), tx.history_is_silent());
+            assert_eq!(
+                direct.committed_main_pass_pcm(),
+                tx.committed_main_pass_pcm(),
+                "committed_main_pass_pcm cap={cap} step={step}"
+            );
+        }
+
+        // Copying history directly out of a direct-commit source must match.
+        let mut copied = DelayPair::new(cap, limits).unwrap();
+        copied.copy_history_from(&direct);
+        assert_eq!(
+            copied.committed_main_pass_pcm(),
+            tx.committed_main_pass_pcm()
+        );
+
+        // Disabling direct_commit resynchronizes the shadow bank so rollback works again.
+        direct.set_direct_commit(false);
+        let mut poison = vec![[99.0_f32, -99.0]; 17];
+        direct.begin_transaction().unwrap();
+        direct.process_in_place(&mut poison).unwrap();
+        direct.rollback_transaction().unwrap();
+
+        let probe: Vec<Frame> = (10_000..10_000 + 32).map(sample).collect();
+        let mut tx_probe = probe.clone();
+        let mut dir_probe = probe;
+        tx.begin_transaction().unwrap();
+        tx.process_in_place(&mut tx_probe).unwrap();
+        tx.commit_transaction().unwrap();
+        direct.begin_transaction().unwrap();
+        direct.process_in_place(&mut dir_probe).unwrap();
+        direct.commit_transaction().unwrap();
+        assert_eq!(
+            dir_probe, tx_probe,
+            "resynced rollback after direct_commit disable cap={cap}"
+        );
+    }
+}

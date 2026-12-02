@@ -13,15 +13,16 @@ use hex_engine::{
     wave_executor::{
         DeviceContractError, MAX_WAVE_STAGES, MAX_WAVE_TASKS, NativeRuntimeChain,
         PARALLEL_WAVE_MIN_TASKS, WAVE_MAX_FRAMES, WaveClockWindow, WaveExecutor, WaveStageArrival,
-        WaveTaskSlot,
+        WaveTaskSlot, WaveUniformClock,
     },
 };
 use std::{
     sync::{
         Arc, Condvar, Mutex, MutexGuard,
         atomic::{
-            AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize,
+            AtomicBool, AtomicU64,
             Ordering::{Acquire, Relaxed, Release, SeqCst},
+            fence,
         },
     },
     thread::{self, JoinHandle},
@@ -57,41 +58,66 @@ const SPIN_BEFORE_CLOCK_CHECK: u32 = 4096;
 /// fast spin window elapses.
 const SPIN_CLOCK_CHECK_MASK: u32 = 0xff;
 
+enum BatchClockMode {
+    /// Advance the worker's cached uniform base clock by `delta` frames (zero Arc/mutex).
+    UniformDelta(u64),
+    /// Install `WorkerBatch::uniform_base` on the worker and execute at delta 0.
+    UniformBase,
+    /// Non-uniform clock fallback (tempo changes, non-contiguous stamps).
+    General(Arc<WaveClockWindow>),
+}
+
 #[repr(align(128))]
-struct SlotCell {
-    slot: Mutex<WaveTaskSlot>,
+struct AlignedAtomicU64(AtomicU64);
+
+#[repr(align(128))]
+struct WorkerBatch {
+    slots: [Option<Box<WaveTaskSlot>>; MAX_WAVE_TASKS],
+    slot_indices: [u8; MAX_WAVE_TASKS],
+    last_ns: [u32; MAX_WAVE_TASKS],
+    len: usize,
+    completed: usize,
+    clock_mode: BatchClockMode,
+    uniform_base: Option<WaveUniformClock>,
+}
+
+impl WorkerBatch {
+    fn new() -> Self {
+        Self {
+            slots: std::array::from_fn(|_| None),
+            slot_indices: [0; MAX_WAVE_TASKS],
+            last_ns: [0; MAX_WAVE_TASKS],
+            len: 0,
+            completed: 0,
+            clock_mode: BatchClockMode::UniformDelta(0),
+            uniform_base: None,
+        }
+    }
 }
 
 #[repr(align(128))]
 struct WorkerChannel {
     epoch: AtomicU64,
-    done_epoch: AtomicU64,
     parked: AtomicBool,
     sample_timing: AtomicBool,
-    plan_len: AtomicUsize,
-    plan_slots: [AtomicU8; MAX_WAVE_TASKS],
-    clock: Mutex<Option<Arc<WaveClockWindow>>>,
+    done_epoch: AlignedAtomicU64,
+    batch: Mutex<WorkerBatch>,
 }
 
 impl WorkerChannel {
     fn new() -> Self {
         Self {
             epoch: AtomicU64::new(0),
-            done_epoch: AtomicU64::new(0),
             parked: AtomicBool::new(false),
             sample_timing: AtomicBool::new(false),
-            plan_len: AtomicUsize::new(0),
-            plan_slots: std::array::from_fn(|_| AtomicU8::new(0)),
-            clock: Mutex::new(None),
+            done_epoch: AlignedAtomicU64(AtomicU64::new(0)),
+            batch: Mutex::new(WorkerBatch::new()),
         }
     }
 }
 
 struct WaveShared {
-    slots: Box<[SlotCell]>,
     channels: Box<[WorkerChannel]>,
-    slot_done: [AtomicBool; MAX_WAVE_TASKS],
-    slot_last_ns: [AtomicU32; MAX_WAVE_TASKS],
     shutdown: AtomicBool,
     degraded: AtomicBool,
     park_lock: Mutex<()>,
@@ -110,11 +136,11 @@ impl Drop for WorkerExitGuard<'_> {
         if !self.clean {
             self.shared.degraded.store(true, Release);
             let ch = &self.shared.channels[self.worker_index];
-            let mut clock_slot = lock_unpoison(&ch.clock);
-            *clock_slot = None;
-            drop(clock_slot);
+            let mut batch = lock_unpoison(&ch.batch);
+            batch.clock_mode = BatchClockMode::UniformDelta(0);
+            drop(batch);
             if let Some(epoch) = self.active_epoch {
-                ch.done_epoch.store(epoch, Release);
+                ch.done_epoch.0.store(epoch, Release);
             }
         }
     }
@@ -139,40 +165,62 @@ fn worker_loop(shared: Arc<WaveShared>, worker_index: usize) {
     let mut seen_epoch = 0_u64;
     let mut last_active = Instant::now();
     let mut idle_spins = 0_u32;
+    let mut local_uniform_base: Option<WaveUniformClock> = None;
 
     loop {
         let current = ch.epoch.load(Acquire);
         if current != seen_epoch {
             seen_epoch = current;
             guard.active_epoch = Some(current);
-            let clock = {
-                let mut cell = lock_unpoison(&ch.clock);
-                cell.take()
-            };
-            if let Some(clock) = clock {
-                let count = ch.plan_len.load(Relaxed);
-                let sample = ch.sample_timing.load(Relaxed);
-                for k in 0..count {
-                    let idx = usize::from(ch.plan_slots[k].load(Relaxed));
-                    let mut task = lock_unpoison(&shared.slots[idx].slot);
-                    if sample {
-                        let t0 = Instant::now();
-                        task.run(&clock);
-                        let ns = t0.elapsed().as_nanos().min(u128::from(u32::MAX)) as u32;
-                        shared.slot_last_ns[idx].store(ns, Relaxed);
-                    } else {
-                        task.run(&clock);
-                    }
-                    drop(task);
-                    shared.slot_done[idx].store(true, Release);
+            let sample = ch.sample_timing.load(Relaxed);
+            let mut batch = lock_unpoison(&ch.batch);
+            let count = batch.len;
+            batch.completed = 0;
+            let clock_mode =
+                std::mem::replace(&mut batch.clock_mode, BatchClockMode::UniformDelta(0));
+            let active_uniform = match &clock_mode {
+                BatchClockMode::UniformDelta(delta) => {
+                    local_uniform_base.and_then(|base| base.advanced(*delta))
                 }
-                // Release the worker's Arc clone before signaling wave completion so
-                // the coordinator regains unique ownership (`Arc::get_mut`) for the
-                // next wave's clock snapshot.
+                BatchClockMode::UniformBase => {
+                    local_uniform_base = batch.uniform_base;
+                    batch.uniform_base
+                }
+                BatchClockMode::General(_) => None,
+            };
+            if let Some(uniform) = active_uniform {
+                for k in 0..count {
+                    if let Some(task) = batch.slots[k].as_deref_mut() {
+                        if sample {
+                            let t0 = Instant::now();
+                            task.run_uniform(&uniform);
+                            let ns = t0.elapsed().as_nanos().min(u128::from(u32::MAX)) as u32;
+                            batch.last_ns[k] = ns;
+                        } else {
+                            task.run_uniform(&uniform);
+                        }
+                    }
+                    batch.completed = k + 1;
+                }
+            } else if let BatchClockMode::General(clock) = clock_mode {
+                for k in 0..count {
+                    if let Some(task) = batch.slots[k].as_deref_mut() {
+                        if sample {
+                            let t0 = Instant::now();
+                            task.run(&clock);
+                            let ns = t0.elapsed().as_nanos().min(u128::from(u32::MAX)) as u32;
+                            batch.last_ns[k] = ns;
+                        } else {
+                            task.run(&clock);
+                        }
+                    }
+                    batch.completed = k + 1;
+                }
                 drop(clock);
             }
+            drop(batch);
             guard.active_epoch = None;
-            ch.done_epoch.store(current, Release);
+            ch.done_epoch.0.store(current, Release);
             idle_spins = 0;
             continue;
         }
@@ -218,7 +266,14 @@ fn worker_loop(shared: Arc<WaveShared>, worker_index: usize) {
 pub(crate) struct OfflineWaveExecutor {
     shared: Arc<WaveShared>,
     workers: Vec<JoinHandle<()>>,
+    /// Coordinator-owned task slots (unlocked during staging, reclaim, and
+    /// coordinator DSP execution; only worker-assigned `Box<WaveTaskSlot>`
+    /// pointers move across `WorkerChannel.batch` during `execute_staged`).
+    local_slots: Box<[Option<Box<WaveTaskSlot>>]>,
     clock: Arc<WaveClockWindow>,
+    /// Per-worker cached uniform base clock so steady uniform-tempo waves pass
+    /// only a `u64` frame delta with zero `Arc::clone` / `Arc::drop` traffic.
+    worker_uniform_bases: [Option<WaveUniformClock>; MAX_WORKERS],
     staged: usize,
     worker_epochs: [u64; MAX_WORKERS],
     lpt_wave_count: u64,
@@ -228,8 +283,9 @@ pub(crate) struct OfflineWaveExecutor {
     last_lpt_sampled: bool,
     coord_plan_len: usize,
     coord_plan_slots: [u8; MAX_WAVE_TASKS],
-    // Cached LPT partition for Track waves so steady-state waves skip sorting
-    // and only update channels whose assigned slots changed since the last wave.
+    worker_plan_lens: [usize; MAX_WORKERS],
+    worker_plan_slots: [[u8; MAX_WAVE_TASKS]; MAX_WORKERS],
+    // Cached LPT partition for Track waves so steady-state waves skip sorting.
     lpt_plan_dirty: bool,
     lpt_cached_total: usize,
     lpt_cached_threads: usize,
@@ -248,7 +304,8 @@ impl OfflineWaveExecutor {
         std::mem::size_of::<WaveShared>()
             + std::mem::size_of::<WaveClockWindow>()
             + MAX_WAVE_TASKS
-                * (std::mem::size_of::<SlotCell>()
+                * (std::mem::size_of::<Option<Box<WaveTaskSlot>>>()
+                    + std::mem::size_of::<WaveTaskSlot>()
                     + std::mem::size_of::<[Frame; WAVE_MAX_FRAMES]>())
             + MAX_WORKERS * std::mem::size_of::<WorkerChannel>()
     }
@@ -282,21 +339,16 @@ impl OfflineWaveExecutor {
     pub(crate) fn new(worker_count: usize, slot_capacity: usize) -> Option<Self> {
         let clamped_workers = worker_count.min(MAX_WORKERS);
         let clamped_slots = slot_capacity.clamp(1, MAX_WAVE_TASKS);
-        let slots = std::iter::repeat_with(|| SlotCell {
-            slot: Mutex::new(WaveTaskSlot::new_idle()),
-        })
-        .take(clamped_slots)
-        .collect::<Vec<_>>()
-        .into_boxed_slice();
+        let local_slots = std::iter::repeat_with(|| Some(Box::new(WaveTaskSlot::new_idle())))
+            .take(clamped_slots)
+            .collect::<Vec<_>>()
+            .into_boxed_slice();
         let channels = std::iter::repeat_with(WorkerChannel::new)
             .take(clamped_workers)
             .collect::<Vec<_>>()
             .into_boxed_slice();
         let shared = Arc::new(WaveShared {
-            slots,
             channels,
-            slot_done: std::array::from_fn(|_| AtomicBool::new(false)),
-            slot_last_ns: std::array::from_fn(|_| AtomicU32::new(0)),
             shutdown: AtomicBool::new(false),
             degraded: AtomicBool::new(false),
             park_lock: Mutex::new(()),
@@ -323,7 +375,9 @@ impl OfflineWaveExecutor {
         Some(Self {
             shared,
             workers,
+            local_slots,
             clock: Arc::new(WaveClockWindow::default()),
+            worker_uniform_bases: [None; MAX_WORKERS],
             staged: 0,
             worker_epochs: [0; MAX_WORKERS],
             lpt_wave_count: 0,
@@ -333,6 +387,8 @@ impl OfflineWaveExecutor {
             last_lpt_sampled: false,
             coord_plan_len: 0,
             coord_plan_slots: [0; MAX_WAVE_TASKS],
+            worker_plan_lens: [0; MAX_WORKERS],
+            worker_plan_slots: [[0; MAX_WAVE_TASKS]; MAX_WORKERS],
             lpt_plan_dirty: true,
             lpt_cached_total: 0,
             lpt_cached_threads: 0,
@@ -346,9 +402,18 @@ impl OfflineWaveExecutor {
     }
 
     fn execute_inline(&mut self) {
-        for cell in &self.shared.slots[..self.staged] {
-            let mut task = lock_unpoison(&cell.slot);
-            task.run(&self.clock);
+        if let Some(uniform) = self.clock.uniform_clock() {
+            for slot in &mut self.local_slots[..self.staged] {
+                if let Some(task) = slot.as_deref_mut() {
+                    task.run_uniform(&uniform);
+                }
+            }
+        } else {
+            for slot in &mut self.local_slots[..self.staged] {
+                if let Some(task) = slot.as_deref_mut() {
+                    task.run(&self.clock);
+                }
+            }
         }
     }
 
@@ -357,9 +422,8 @@ impl OfflineWaveExecutor {
             if total == 2 && threads == 2 {
                 self.coord_plan_len = 1;
                 self.coord_plan_slots[0] = 0;
-                let ch0 = &self.shared.channels[0];
-                ch0.plan_slots[0].store(1, Relaxed);
-                ch0.plan_len.store(1, Relaxed);
+                self.worker_plan_lens[0] = 1;
+                self.worker_plan_slots[0][0] = 1;
             } else {
                 self.build_affinity_plans(total, threads, false);
             }
@@ -382,12 +446,10 @@ impl OfflineWaveExecutor {
                 self.lpt_cached_coord_slots[..self.coord_plan_len]
                     .copy_from_slice(&self.coord_plan_slots[..self.coord_plan_len]);
                 for w in 0..(threads - 1) {
-                    let len = self.shared.channels[w].plan_len.load(Relaxed);
+                    let len = self.worker_plan_lens[w];
                     self.lpt_cached_worker_lens[w] = len;
-                    for k in 0..len {
-                        self.lpt_cached_worker_slots[w][k] =
-                            self.shared.channels[w].plan_slots[k].load(Relaxed);
-                    }
+                    self.lpt_cached_worker_slots[w][..len]
+                        .copy_from_slice(&self.worker_plan_slots[w][..len]);
                 }
                 self.last_dispatched_lpt = true;
             } else {
@@ -402,15 +464,11 @@ impl OfflineWaveExecutor {
             self.coord_plan_len = self.lpt_cached_coord_len;
             self.coord_plan_slots[..self.coord_plan_len]
                 .copy_from_slice(&self.lpt_cached_coord_slots[..self.coord_plan_len]);
-            // Non-LPT Return waves may overwrite worker 0..N-1 plans; restore
-            // cached LPT plans without re-sorting.
             for w in 0..(threads - 1) {
                 let len = self.lpt_cached_worker_lens[w];
-                let ch = &self.shared.channels[w];
-                for k in 0..len {
-                    ch.plan_slots[k].store(self.lpt_cached_worker_slots[w][k], Relaxed);
-                }
-                ch.plan_len.store(len, Relaxed);
+                self.worker_plan_lens[w] = len;
+                self.worker_plan_slots[w][..len]
+                    .copy_from_slice(&self.lpt_cached_worker_slots[w][..len]);
             }
             self.last_dispatched_lpt = true;
         }
@@ -465,7 +523,7 @@ impl OfflineWaveExecutor {
             if best_t == 0 {
                 self.coord_plan_slots[pos] = slot_idx;
             } else {
-                self.shared.channels[best_t - 1].plan_slots[pos].store(slot_idx, Relaxed);
+                self.worker_plan_slots[best_t - 1][pos] = slot_idx;
             }
             counts[best_t] = pos + 1;
             let owner = self.slot_owners[usize::from(slot_idx)];
@@ -478,7 +536,7 @@ impl OfflineWaveExecutor {
         }
         self.coord_plan_len = counts[0];
         for (w, &len) in counts.iter().enumerate().skip(1).take(threads - 1) {
-            self.shared.channels[w - 1].plan_len.store(len, Relaxed);
+            self.worker_plan_lens[w - 1] = len;
         }
     }
 }
@@ -514,7 +572,7 @@ impl WaveExecutor for OfflineWaveExecutor {
         compensated: bool,
         stage_arrivals: &[WaveStageArrival],
     ) -> Result<usize, NativeRuntimeChain> {
-        if self.staged >= self.shared.slots.len()
+        if self.staged >= self.local_slots.len()
             || audio.len() > WAVE_MAX_FRAMES
             || stage_end.saturating_sub(stage_start) > MAX_WAVE_STAGES
             || (compensated && stage_arrivals.len() < stage_end.saturating_sub(stage_start))
@@ -522,7 +580,9 @@ impl WaveExecutor for OfflineWaveExecutor {
             return Err(chain);
         }
         let slot_index = self.staged;
-        let mut task = lock_unpoison(&self.shared.slots[slot_index].slot);
+        let Some(task) = self.local_slots[slot_index].as_deref_mut() else {
+            return Err(chain);
+        };
         task.load(
             owner_index,
             chain,
@@ -533,7 +593,6 @@ impl WaveExecutor for OfflineWaveExecutor {
             compensated,
             stage_arrivals,
         );
-        drop(task);
         self.slot_owners[slot_index] = owner_index;
         self.staged += 1;
         Ok(slot_index)
@@ -552,7 +611,7 @@ impl WaveExecutor for OfflineWaveExecutor {
         fill: &mut dyn FnMut(&mut [Frame]) -> bool,
     ) -> Result<usize, NativeRuntimeChain> {
         let frames = fallback.len();
-        if self.staged >= self.shared.slots.len()
+        if self.staged >= self.local_slots.len()
             || frames > WAVE_MAX_FRAMES
             || stage_end.saturating_sub(stage_start) > MAX_WAVE_STAGES
             || (compensated && stage_arrivals.len() < stage_end.saturating_sub(stage_start))
@@ -560,7 +619,9 @@ impl WaveExecutor for OfflineWaveExecutor {
             return Err(chain);
         }
         let slot_index = self.staged;
-        let mut task = lock_unpoison(&self.shared.slots[slot_index].slot);
+        let Some(task) = self.local_slots[slot_index].as_deref_mut() else {
+            return Err(chain);
+        };
         if !fill(&mut task.buffer[..frames]) {
             return Err(chain);
         }
@@ -574,7 +635,6 @@ impl WaveExecutor for OfflineWaveExecutor {
             compensated,
             stage_arrivals,
         );
-        drop(task);
         self.slot_owners[slot_index] = owner_index;
         self.staged += 1;
         Ok(slot_index)
@@ -594,9 +654,6 @@ impl WaveExecutor for OfflineWaveExecutor {
         let active_workers = threads - 1;
         let use_lpt = total >= PARALLEL_WAVE_MIN_TASKS;
 
-        for idx in 0..total {
-            self.shared.slot_done[idx].store(false, Relaxed);
-        }
         self.apply_plan_for_wave(total, threads, use_lpt);
 
         let sample =
@@ -607,17 +664,45 @@ impl WaveExecutor for OfflineWaveExecutor {
             self.last_lpt_len = total;
         }
 
-        let mut need_notify = false;
+        let current_uniform = self.clock.uniform_clock();
         for w in 0..active_workers {
             let ch = &self.shared.channels[w];
             ch.sample_timing.store(sample, Relaxed);
-            let mut slot = lock_unpoison(&ch.clock);
-            *slot = Some(Arc::clone(&self.clock));
-            drop(slot);
+            let count = self.worker_plan_lens[w];
+            let mut batch = lock_unpoison(&ch.batch);
+            batch.len = count;
+            batch.completed = 0;
+            for k in 0..count {
+                let idx = self.worker_plan_slots[w][k];
+                batch.slot_indices[k] = idx;
+                batch.slots[k] = self.local_slots[usize::from(idx)].take();
+            }
+            batch.clock_mode = match current_uniform {
+                Some(uniform) => {
+                    if let Some(delta) = self.worker_uniform_bases[w]
+                        .as_ref()
+                        .and_then(|base| uniform.frame_delta_from(base))
+                    {
+                        BatchClockMode::UniformDelta(delta)
+                    } else {
+                        self.worker_uniform_bases[w] = Some(uniform);
+                        batch.uniform_base = Some(uniform);
+                        BatchClockMode::UniformBase
+                    }
+                }
+                None => BatchClockMode::General(Arc::clone(&self.clock)),
+            };
+            drop(batch);
             let next_epoch = self.worker_epochs[w].wrapping_add(1);
             self.worker_epochs[w] = next_epoch;
-            ch.epoch.store(next_epoch, SeqCst);
-            if ch.parked.load(SeqCst) {
+            ch.epoch.store(next_epoch, Release);
+        }
+        // Single SeqCst fence pairs with each worker's `parked.store(true, SeqCst)`
+        // + `epoch.load(SeqCst)` so no worker can park after missing a dispatch.
+        fence(SeqCst);
+        let mut need_notify = false;
+        for w in 0..active_workers {
+            if self.shared.channels[w].parked.load(Relaxed) {
                 need_notify = true;
             }
         }
@@ -627,48 +712,82 @@ impl WaveExecutor for OfflineWaveExecutor {
             drop(guard);
         }
 
-        // Coordinator executes its pinned partition (`coord_plan_slots`).
-        for k in 0..self.coord_plan_len {
-            let idx = usize::from(self.coord_plan_slots[k]);
-            let mut task = lock_unpoison(&self.shared.slots[idx].slot);
-            if sample {
-                let t0 = Instant::now();
-                task.run(&self.clock);
-                let ns = t0.elapsed().as_nanos().min(u128::from(u32::MAX)) as u32;
-                self.shared.slot_last_ns[idx].store(ns, Relaxed);
-            } else {
-                task.run(&self.clock);
+        let mut sampled_ns = [0_u32; MAX_WAVE_TASKS];
+        // Coordinator executes its pinned partition directly with zero mutex locks.
+        if let Some(uniform) = current_uniform {
+            for k in 0..self.coord_plan_len {
+                let idx = usize::from(self.coord_plan_slots[k]);
+                if let Some(task) = self.local_slots[idx].as_deref_mut() {
+                    if sample {
+                        let t0 = Instant::now();
+                        task.run_uniform(&uniform);
+                        sampled_ns[idx] = t0.elapsed().as_nanos().min(u128::from(u32::MAX)) as u32;
+                    } else {
+                        task.run_uniform(&uniform);
+                    }
+                }
             }
-            drop(task);
-            self.shared.slot_done[idx].store(true, Release);
+        } else {
+            for k in 0..self.coord_plan_len {
+                let idx = usize::from(self.coord_plan_slots[k]);
+                if let Some(task) = self.local_slots[idx].as_deref_mut() {
+                    if sample {
+                        let t0 = Instant::now();
+                        task.run(&self.clock);
+                        sampled_ns[idx] = t0.elapsed().as_nanos().min(u128::from(u32::MAX)) as u32;
+                    } else {
+                        task.run(&self.clock);
+                    }
+                }
+            }
         }
 
-        // Wait only for the dispatched workers (`0..active_workers`) to finish and release their clocks.
+        // Wait for each dispatched worker and immediately reclaim its slot pointers.
+        let mut degraded = false;
         for w in 0..active_workers {
             let target = self.worker_epochs[w];
             let ch = &self.shared.channels[w];
-            while ch.done_epoch.load(Acquire) != target {
+            while ch.done_epoch.0.load(Acquire) != target {
                 if self.shared.degraded.load(Acquire) {
-                    for idx in 0..total {
-                        if !self.shared.slot_done[idx].load(Acquire) {
-                            let mut task = lock_unpoison(&self.shared.slots[idx].slot);
-                            task.run(&self.clock);
-                            drop(task);
-                            self.shared.slot_done[idx].store(true, Release);
-                        }
-                    }
-                    return;
+                    degraded = true;
+                    break;
                 }
                 std::hint::spin_loop();
             }
+            let mut batch = lock_unpoison(&ch.batch);
+            let count = batch.len;
+            let completed = batch.completed;
+            for k in 0..count {
+                let idx = usize::from(batch.slot_indices[k]);
+                if sample && k < completed {
+                    sampled_ns[idx] = batch.last_ns[k];
+                }
+                if let Some(mut slot) = batch.slots[k].take() {
+                    if k >= completed {
+                        if let Some(uniform) = current_uniform {
+                            slot.run_uniform(&uniform);
+                        } else {
+                            slot.run(&self.clock);
+                        }
+                    }
+                    self.local_slots[idx] = Some(slot);
+                }
+            }
+            batch.len = 0;
+            batch.completed = 0;
+            batch.clock_mode = BatchClockMode::UniformDelta(0);
+            drop(batch);
+        }
+
+        if degraded || self.shared.degraded.load(Acquire) {
+            return;
         }
 
         // Attribute measured durations while `self.slot_owners[..total]` matches
         // this exact wave, so prologue/steady/epilogue waves never misattribute EWMA.
         if sample {
             let fast_warmup = self.lpt_wave_count <= 40;
-            for idx in 0..total {
-                let measured = self.shared.slot_last_ns[idx].load(Relaxed);
+            for (idx, &measured) in sampled_ns.iter().enumerate().take(total) {
                 let owner = self.slot_owners[idx];
                 if measured > 0 && owner < MAX_WAVE_TASKS {
                     let prev = self.owner_ewma_ns[owner];
@@ -694,8 +813,7 @@ impl WaveExecutor for OfflineWaveExecutor {
         slot: usize,
         audio_out: &mut [Frame],
     ) -> (usize, NativeRuntimeChain, Option<DeviceContractError>) {
-        if let Some(cell) = self.shared.slots.get(slot) {
-            let mut task = lock_unpoison(&cell.slot);
+        if let Some(Some(task)) = self.local_slots.get_mut(slot) {
             task.take_result(audio_out)
         } else {
             (
@@ -712,8 +830,7 @@ impl WaveExecutor for OfflineWaveExecutor {
         _fallback: &mut [Frame],
         consume: &mut dyn FnMut(&mut [Frame]),
     ) -> (usize, NativeRuntimeChain, Option<DeviceContractError>) {
-        if let Some(cell) = self.shared.slots.get(slot) {
-            let mut task = lock_unpoison(&cell.slot);
+        if let Some(Some(task)) = self.local_slots.get_mut(slot) {
             task.take_result_in_place(consume)
         } else {
             (
@@ -729,7 +846,7 @@ impl WaveExecutor for OfflineWaveExecutor {
     }
 
     fn slot_capacity(&self) -> usize {
-        self.shared.slots.len()
+        self.local_slots.len()
     }
 }
 
