@@ -506,12 +506,12 @@ fn collect_sample_at(
             "generated sample is not a regular file",
         ));
     }
-    let mut input = File::open(source)?;
+    let mut input = open_regular_sample(source)?;
     let len = input.metadata()?.len();
     match rustix::fs::openat(
         &dir_fd,
         name,
-        OFlags::RDONLY | OFlags::NOFOLLOW,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK,
         Mode::empty(),
     ) {
         Ok(existing_fd) => {
@@ -690,6 +690,31 @@ pub fn sample_directory(root: &Path, subpath: &Path) -> io::Result<PathBuf> {
     Ok(path)
 }
 
+// A file can change between inspection and open. A pipe with no writer
+// would otherwise stall the save worker before it can check cancellation.
+fn open_regular_sample(path: &Path) -> Result<File, StorageError> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let file = {
+        use rustix::fs::{Mode, OFlags};
+        File::from(
+            rustix::fs::open(
+                path,
+                OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+                Mode::empty(),
+            )
+            .map_err(io::Error::from)?,
+        )
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let file = File::open(path)?;
+    if !file.metadata()?.is_file() {
+        return Err(StorageError::Invalid(
+            "generated sample is not a regular file",
+        ));
+    }
+    Ok(file)
+}
+
 /// Place immutable generated audio in the project without replacing another
 /// sample. A repeated save can reuse an exact copy. Stream through a sibling
 /// staging file so failure leaves any existing sample intact.
@@ -716,10 +741,10 @@ pub fn collect_sample(
         check_cancelled(&cancelled)?;
         return Ok(());
     }
-    let mut input = File::open(source)?;
+    let mut input = open_regular_sample(source)?;
     match fs::symlink_metadata(&target) {
         Ok(meta) if meta.is_file() && meta.len() == input.metadata()?.len() => {
-            if same_bytes(&mut input, File::open(&target)?, &cancelled)? {
+            if same_bytes(&mut input, open_regular_sample(&target)?, &cancelled)? {
                 return Ok(());
             }
             return Err(StorageError::Invalid(
@@ -738,7 +763,7 @@ pub fn collect_sample(
         copy_sample(&input, file, &cancelled)
     })?;
     check_cancelled(&cancelled)?;
-    let mut staged = File::open(&temporary.path)?;
+    let mut staged = open_regular_sample(&temporary.path)?;
     let published =
         publication::publish_new_isolated_from_file(&mut staged, &temporary.path, &target)?;
     drop(staged);
@@ -858,6 +883,42 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[test]
+    fn staged_collection_refuses_a_pipe_without_waiting_for_a_writer() {
+        let files = Files::new();
+        let Destination::Folder(folder) =
+            Destination::prepare(files.0.join("Song.hex"), false).unwrap()
+        else {
+            panic!("expected staged project");
+        };
+        let source = files.0.join("take.wav");
+        fs::write(&source, b"sample").unwrap();
+        let occupied = folder.root().join(SAMPLES).join("take.wav");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&occupied)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let (done, result) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            assert!(open_regular_sample(&occupied).is_err());
+            assert!(matches!(
+                folder.collect_sample(Path::new("take.wav"), &source, || false),
+                Err(StorageError::Invalid(
+                    "project sample name is already in use"
+                ))
+            ));
+            done.send(()).unwrap();
+        });
+        result
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .expect("sample collection must not block");
+        worker.join().unwrap();
     }
 
     #[test]
