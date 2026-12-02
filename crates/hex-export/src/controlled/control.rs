@@ -163,6 +163,22 @@ pub enum ExportSignal {
 /// excluded: this is neither whole-graph allocation provenance nor a source-frame reservation.
 /// Invalid counts/names and byte overflow refuse before the job captures/distributes resources.
 pub fn control_storage_allowance(signal: Option<&ExportSignal>) -> Result<usize, ExportError> {
+    storage_allowance(signal, None)
+}
+
+/// Reserve the selected encoder's working set for a known output range.
+pub fn control_storage_allowance_for_format(
+    signal: &ExportSignal,
+    format: ExportFormat,
+    frames: u64,
+) -> Result<usize, ExportError> {
+    storage_allowance(Some(signal), Some((format, frames)))
+}
+
+fn storage_allowance(
+    signal: Option<&ExportSignal>,
+    encoding: Option<(ExportFormat, u64)>,
+) -> Result<usize, ExportError> {
     let overflow = || ExportError::Invalid("export scratch allowance overflows");
     let block = FRAMES_PER_BLOCK
         .checked_mul(std::mem::size_of::<Frame>())
@@ -224,25 +240,26 @@ pub fn control_storage_allowance(signal: Option<&ExportSignal>) -> Result<usize,
         }
     };
     bytes = bytes.checked_add(selection).ok_or_else(overflow)?;
-    let writers = if stems.is_some() { count } else { 1 };
-    let pipeline_bytes = if stems.is_some() {
-        crate::wav_pipeline::max_stem_storage_bytes(count)
-            .checked_add(
-                crate::wav_pipeline::STEM_PIPELINE_CHUNK_FRAMES
-                    .checked_mul(std::mem::size_of::<Frame>())
-                    .ok_or_else(overflow)?,
-            )
-            .ok_or_else(overflow)?
+    let (io, encoder) = if stems.is_some() {
+        let wav = crate::wav_pipeline::max_stem_storage_bytes(count)
+            + crate::wav_pipeline::STEM_PIPELINE_CHUNK_FRAMES * std::mem::size_of::<Frame>();
+        let flac = |frames| count * crate::stems::flac_storage_per_stem(frames);
+        let encoder = match encoding {
+            Some((format, frames)) if format.is_flac() => flac(frames),
+            Some(_) => wav,
+            None => wav.max(flac(u64::MAX)),
+        };
+        (crate::stems::pool_storage_bound(count), encoder)
     } else {
-        crate::wav_pipeline::max_main_storage_bytes()
+        // One Main WAV pipeline is larger than one stereo FLAC encoder.
+        (
+            IO_BUFFER_BYTES + std::mem::size_of::<BufWriter<File>>(),
+            crate::wav_pipeline::max_main_storage_bytes(),
+        )
     };
     bytes = bytes
-        .checked_add(
-            writers
-                .checked_mul(IO_BUFFER_BYTES + std::mem::size_of::<BufWriter<File>>())
-                .ok_or_else(overflow)?,
-        )
-        .and_then(|bytes| bytes.checked_add(pipeline_bytes))
+        .checked_add(io)
+        .and_then(|b| b.checked_add(encoder))
         .ok_or_else(overflow)?;
     if count != 0 {
         // The plan rejects capacity above this existing bound after try_reserve_exact. Its

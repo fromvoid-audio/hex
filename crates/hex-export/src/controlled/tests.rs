@@ -53,6 +53,24 @@ fn control_storage_quote_counts_owned_capacity_and_rejects_unbounded_selection()
         stems[0].name.shrink_to_fit();
     }
     assert!(large > control_storage_allowance(Some(&owned)).unwrap());
+    let many = ExportSignal::Stems(vec![
+        super::super::Stem {
+            id: OutputCaptureId::Track(track),
+            name: String::new()
+        };
+        128
+    ]);
+    let quote =
+        |format, frames| control_storage_allowance_for_format(&many, format, frames).unwrap();
+    let wav = quote(ExportFormat::Pcm16, 48000);
+    let short = quote(ExportFormat::Flac24, 48000);
+    let long = quote(ExportFormat::Flac24, 1 << 30);
+    assert!(wav < short && short < long);
+    assert!(long <= control_storage_allowance(Some(&many)).unwrap());
+    assert!(
+        crate::wav_pipeline::max_main_storage_bytes()
+            >= crate::stems::flac_storage_per_stem(u64::MAX)
+    );
     assert!(control_storage_allowance(Some(&ExportSignal::CapturedMix(Vec::new()))).is_err());
     assert!(
         control_storage_allowance(Some(&ExportSignal::CapturedMix(vec![

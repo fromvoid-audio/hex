@@ -51,6 +51,19 @@ fn sample_in_range(sample: i32, bits_per_sample: u16) -> bool {
 }
 
 impl<W: Write + Seek> FlacStreamWriter<W> {
+    /// Conservative owned storage for one stereo stream up to 24 bits.
+    /// Includes the writer header but excludes its own backing storage.
+    pub fn stereo_storage_bound(total_samples: u64) -> usize {
+        let seeks = total_samples
+            .div_ceil(FLAC_DEFAULT_BLOCK_SIZE as u64)
+            .clamp(1, MAX_SEEKPOINTS as u64) as usize;
+        std::mem::size_of::<Self>()
+            + seeks * std::mem::size_of::<FlacSeekPoint>()
+            + FLAC_DEFAULT_BLOCK_SIZE
+                * (2 * std::mem::size_of::<i32>() + std::mem::size_of::<u64>() + 6)
+            + 64
+    }
+
     /// Start a new FLAC stream with exact known `total_samples` (must be >= 1
     /// to match `flac::scan`'s contract).
     pub fn new(
@@ -667,4 +680,27 @@ fn encode_flac_frame_into(
     w.push_byte((crc16 >> 8) as u8);
     w.push_byte((crc16 & 0xFF) as u8);
     Ok(())
+}
+
+#[cfg(test)]
+#[test]
+fn stereo_storage_bound_covers_encoder_backing() {
+    type Writer = FlacStreamWriter<std::io::Cursor<Vec<u8>>>;
+    for frames in [1, 48000, (1_u64 << 36) - 1] {
+        let mut writer =
+            Writer::new(std::io::Cursor::new(Vec::new()), 48000, 2, 24, frames).unwrap();
+        let block: Vec<_> = (0..frames.min(4096))
+            .map(|i| {
+                let a = ((i * 1_078_901) % 16_777_216) as i32 - 8_388_608;
+                [a, !a]
+            })
+            .collect();
+        writer.write_stereo_frames(&block).unwrap();
+        let actual = std::mem::size_of::<Writer>()
+            + writer.seekpoints.capacity() * std::mem::size_of::<FlacSeekPoint>()
+            + (writer.left.capacity() + writer.right.capacity()) * std::mem::size_of::<i32>()
+            + writer.folded_scratch.capacity() * std::mem::size_of::<u64>()
+            + writer.frame_buf.capacity();
+        assert!(actual <= Writer::stereo_storage_bound(frames));
+    }
 }

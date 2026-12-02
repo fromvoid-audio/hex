@@ -110,8 +110,8 @@ pub use controlled::{
     render_prepared_with_options, render_prepared_with_pages_and_policy,
 };
 pub use controlled::{
-    control_storage_allowance, controlled_frame_count, render_control_sampler_with_policy,
-    render_prepared_with_policy,
+    control_storage_allowance, control_storage_allowance_for_format, controlled_frame_count,
+    render_control_sampler_with_policy, render_prepared_with_policy,
 };
 pub use publication::{OverwriteConsent, Publication};
 pub use stale_temporary::{

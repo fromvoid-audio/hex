@@ -13,7 +13,8 @@ use hex_engine::{Frame, OutputCapture, OutputCaptureId, OutputCapturePlan};
 use std::sync::atomic::{AtomicBool, AtomicU8};
 
 pub use control::{
-    ExportControl, ExportProgress, ExportSignal, control_storage_allowance, controlled_frame_count,
+    ExportControl, ExportProgress, ExportSignal, control_storage_allowance,
+    control_storage_allowance_for_format, controlled_frame_count,
 };
 pub(super) use foreign::foreign_linear_runtime;
 use foreign::{compensated_frames, main_compensation, render_prepared_using_pages};
