@@ -49,6 +49,18 @@ pub struct PendingStreamDomain {
     first_panic: Option<Box<dyn std::any::Any + Send>>,
 }
 impl PendingStreamDomain {
+    /// Monotonic catalog work for stall detection only. No readiness or custody
+    /// can be inferred from a completed source, digest page or finite window.
+    pub fn catalog_checks(&self) -> u64 {
+        self.runtime.control.as_ref().map_or(0, |control| {
+            control
+                .owner
+                .stop
+                .catalog_checks
+                .load(std::sync::atomic::Ordering::Relaxed)
+        })
+    }
+
     /// No owner/thread is created while quoting these finite constructor limits.
     /// Actual capacities are rechecked before worker start and again at sealing.
     pub fn preparation_bound(

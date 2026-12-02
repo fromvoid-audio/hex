@@ -434,6 +434,10 @@ impl CandidateRoot {
         self.0.eligible.domain_has_no_graph_users(token)
     }
 
+    pub(crate) fn catalog_checks(&self, token: AudioCandidateDomainToken) -> u64 {
+        self.0.eligible.catalog_checks(token)
+    }
+
     pub(crate) fn domain_is_sealed(&self, token: AudioCandidateDomainToken) -> bool {
         self.0.eligible.domain_is_sealed(token)
     }

@@ -8,9 +8,9 @@ mod signal;
 #[cfg(test)]
 pub(crate) mod tests;
 
-use catalog::{PITCH_SCRATCH_FRAMES, build_catalog, verified_membership};
+use catalog::{PITCH_SCRATCH_FRAMES, build_catalog_with_progress, verified_membership};
 #[cfg(test)]
-use catalog::{Source, preparation_data_bound};
+use catalog::{Source, build_catalog, preparation_data_bound};
 pub(crate) use catalog::{preparation_data_bound_with_scalar_sources, validate_finite_source};
 pub(crate) use reader_pool::MAX_OPEN_STREAM_READERS;
 pub(crate) use render::map_import_error;
@@ -188,12 +188,17 @@ pub(crate) fn run_worker(
             .try_reserve_exact(config.request_capacity)
             .is_ok();
     let catalog = if scratch_ok && pitch_scratch_ok && held_ok && deferred_ok {
-        build_catalog(
+        build_catalog_with_progress(
             &config,
             definitions,
             &mut source_scratch,
             pitch_scratch.capacity(),
             stop,
+            || {
+                signal
+                    .catalog_checks
+                    .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            },
         )
     } else {
         Err(StreamFailureKind::DecodeFailed)

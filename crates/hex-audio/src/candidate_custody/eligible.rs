@@ -431,6 +431,18 @@ impl Custody {
                     && slot.uses == 0
             })
     }
+    pub(super) fn catalog_checks(&self, token: AudioCandidateDomainToken) -> u64 {
+        let bank = lock(&self.bank);
+        if bank.closing || bank.root != token.root {
+            return 0;
+        }
+        bank.domains
+            .get(token.slot)
+            .filter(|slot| slot.matches(token) && !slot.retiring)
+            .and_then(|slot| slot.preparing.as_ref())
+            .map_or(0, |pending| pending.catalog_checks())
+    }
+
     pub(super) fn domain_is_sealed(&self, token: AudioCandidateDomainToken) -> bool {
         let bank = lock(&self.bank);
         !bank.closing
