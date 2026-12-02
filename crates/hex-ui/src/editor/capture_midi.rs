@@ -476,9 +476,11 @@ impl EditorView {
             }
         };
 
-        self.capture_midi
-            .buffer
-            .mark_consumed_through(phrase.latest_event_ns);
+        self.capture_midi.buffer.consume_track(
+            self.project_generation,
+            phrase.track,
+            phrase.latest_event_ns,
+        );
         self.capture_midi.last_has_capturable = self.has_capturable_midi();
         self.error = None;
 

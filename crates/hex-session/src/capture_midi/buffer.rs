@@ -52,6 +52,13 @@ impl CaptureMidiBuffer {
         );
     }
 
+    /// Retire the captured track only. Other instruments may have older phrases.
+    pub fn consume_track(&mut self, generation: u64, track: TrackId, through_ns: u64) {
+        self.events.retain(|e| {
+            e.generation != generation || e.track != track || e.timestamp_ns > through_ns
+        });
+    }
+
     fn is_unconsumed(&self, event: &CaptureMidiEvent) -> bool {
         self.consumed_through_ns
             .is_none_or(|cutoff| event.timestamp_ns > cutoff)
