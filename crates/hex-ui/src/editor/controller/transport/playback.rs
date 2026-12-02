@@ -538,6 +538,7 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn stop(&mut self) {
+        self.capture_midi.stop_auto_play();
         self.settings.playback.pending = None;
         self.record_mode.disarm_normal_record();
         self.interaction.escape_stop_armed = false;
