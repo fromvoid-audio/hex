@@ -74,7 +74,9 @@ pub fn build_capture_midi(
         // A clip-free document may already have an authored timeline.
         let empty_project = !phrase.was_playing
             && project.tempo_map().points().len() == 1
+            && project.tempo_map().tempo_at(BeatTime::ZERO) == Tempo::DEFAULT
             && project.meter_map().points().len() == 1
+            && project.meter_map().meter_at(BeatTime::ZERO) == hex_project::Meter::COMMON_TIME
             && project.loop_region().is_none()
             && project.arrangement_locators().is_empty()
             && project.arrangement_sections().is_empty()
