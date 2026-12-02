@@ -12,7 +12,7 @@ use hex_audio::{
 };
 use hex_session::service::take_audio::{self, TakeSource};
 use std::{
-    cell::Cell,
+    cell::{Cell, OnceCell},
     rc::Rc,
     sync::{
         Arc,
@@ -30,6 +30,7 @@ pub(super) struct Waveform {
     overview: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(super) range: Range,
     view: Range,
+    guides: OnceCell<Rc<[u64]>>,
     gesture: Option<Gesture>,
     pub(super) excerpt: super::excerpt::ExcerptState,
     snap: bool,
@@ -37,6 +38,25 @@ pub(super) struct Waveform {
     preview: Option<(u64, u64)>,
     snapshot: Option<Snapshot>,
 }
+impl Waveform {
+    fn set_view(&mut self, view: Range) {
+        if self.view != view {
+            self.view = view;
+            self.guides.take();
+        }
+    }
+
+    // The take clock is immutable. Only zoom and pan change the projection.
+    fn guides(&self) -> Rc<[u64]> {
+        self.guides
+            .get_or_init(|| {
+                super::beat_guides::visible(&self.take.timing, self.view, self.take.sample_rate)
+                    .into()
+            })
+            .clone()
+    }
+}
+
 impl Drop for Waveform {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
@@ -78,6 +98,7 @@ impl EditorView {
             overview: Default::default(),
             range,
             view: range,
+            guides: OnceCell::new(),
             gesture: None,
             excerpt: Default::default(),
             snap: false,
@@ -455,13 +476,13 @@ impl EditorView {
                 .on_click(cx.listener(move |view, _, _, cx| {
                     if let Some(wave) = view.device_panel.sample_recorder.waveform.as_mut() {
                         let center = wave.range.start + wave.range.frames() / 2;
-                        wave.view = wave.view.zoom(center, wave.take.frames, inward);
+                        wave.set_view(wave.view.zoom(center, wave.take.frames, inward));
                     }
                     cx.notify();
                 }))
             }));
         let controls = controls.children(self.take_excerpt_grip(cx));
-        let guides = super::beat_guides::visible(&wave.take.timing, view, wave.take.sample_rate);
+        let guides = wave.guides();
         let body = div()
             .id("take-waveform")
             .debug_selector(|| "take-waveform".into())
@@ -535,7 +556,7 @@ impl EditorView {
                         && let Some(bounds) = wave.overview.get()
                     {
                         let at = frame_at(Range::full(wave.take.frames), bounds, event.position);
-                        wave.view = wave.view.pan(at, wave.take.frames);
+                        wave.set_view(wave.view.pan(at, wave.take.frames));
                         cx.notify();
                     }
                 }),
@@ -602,7 +623,7 @@ fn wave_canvas(
     view: Range,
     highlight: Range,
     playhead: Option<u64>,
-    guides: Option<Vec<u64>>,
+    guides: Option<Rc<[u64]>>,
 ) -> impl IntoElement {
     canvas(
         move |bounds, _, _| slot.set(Some(bounds)),
@@ -642,7 +663,7 @@ fn wave_canvas(
             if let Some(guides) = &guides {
                 let color =
                     gpui::Hsla::from(rgb(theme::color(theme::PaletteRole::Text))).opacity(0.28);
-                for &frame in guides {
+                for &frame in guides.iter() {
                     let x = x_at(view, bounds, frame);
                     window.paint_quad(fill(
                         Bounds::new(point(x, bounds.top()), size(px(1.0), bounds.size.height)),
@@ -699,6 +720,59 @@ mod tests {
         }
     }
 
+    fn test_waveform() -> Waveform {
+        let full = Range::full(1024);
+        Waveform {
+            take: Take {
+                source: Source::Main,
+                path: "unused.wav".into(),
+                frames: 1024,
+                sample_rate: 48_000,
+                timing: Default::default(),
+            },
+            name: "take".into(),
+            peaks: Some(vec![0.5; 8].into()),
+            cancel: Arc::default(),
+            cancel_audition: Arc::default(),
+            bounds: Default::default(),
+            overview: Default::default(),
+            range: full,
+            view: full,
+            guides: OnceCell::new(),
+            gesture: None,
+            excerpt: Default::default(),
+            snap: false,
+            repeat: true,
+            preview: None,
+            snapshot: None,
+        }
+    }
+
+    #[test]
+    fn only_view_changes_rebuild_recorded_guides() {
+        use hex_project::{Tempo, TempoMap};
+        let map = TempoMap::constant(48_000, Tempo::new(120_000_000).unwrap()).unwrap();
+        let prepared = hex_engine::PreparedTempoMap::prepare(map, 48_000).unwrap();
+        let mut wave = test_waveform();
+        wave.take.timing = vec![hex_audio::sample_recording::TimingSpan {
+            take_start: 0,
+            take_end: 1024,
+            timeline_start: 0,
+            tempo: prepared.capture_tempo(0).unwrap().0,
+        }]
+        .into();
+        let original = wave.guides();
+        assert_eq!(&*original, &[0]);
+        for _ in 0..1_000 {
+            wave.set_view(wave.view);
+            assert!(Rc::ptr_eq(&original, &wave.guides()));
+        }
+        wave.set_view(wave.view.zoom(768, 1024, true));
+        assert!(wave.guides().is_empty());
+        wave.set_view(wave.view.pan(0, 1024));
+        assert_eq!(&*wave.guides(), &[0]);
+    }
+
     #[gpui::test]
     fn take_waveform_drag_selects_exact_original_frames(cx: &mut TestAppContext) {
         let (project, _, _, _) = audio_project();
@@ -706,30 +780,7 @@ mod tests {
         let mut visual = VisualTestContext::from_window(handle, cx);
         editor.update(cx, |view, cx| {
             view.device_panel.sample_recorder.visible = true;
-            let full = Range::full(1024);
-            view.device_panel.sample_recorder.waveform = Some(Waveform {
-                take: Take {
-                    source: Source::Main,
-                    path: "unused.wav".into(),
-                    frames: 1024,
-                    sample_rate: 48_000,
-                    timing: Default::default(),
-                },
-                name: "take".into(),
-                peaks: Some(vec![0.5; 8].into()),
-                cancel: Arc::default(),
-                cancel_audition: Arc::default(),
-                bounds: Default::default(),
-                overview: Default::default(),
-                range: full,
-                view: full,
-                gesture: None,
-                excerpt: Default::default(),
-                snap: false,
-                repeat: true,
-                preview: None,
-                snapshot: None,
-            });
+            view.device_panel.sample_recorder.waveform = Some(test_waveform());
             cx.notify();
         });
         visual.run_until_parked();
