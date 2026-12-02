@@ -229,18 +229,8 @@ impl MidiTake {
                     if close_frame == start && !self.held[index].clamped_onset {
                         close_frame += 1;
                     }
-                    let mut held = self.held.swap_remove(index);
-                    held.note.end_frame = close_frame;
-                    if held.note.end_frame > held.note.start_frame {
-                        let expr = finalize_held_expression(
-                            held.note.start_frame,
-                            held.note.end_frame,
-                            held.expression_points,
-                        );
-                        self.notes.push(held.note);
-                        self.expressions.push(expr);
-                        self.onset_order.push(held.onset);
-                    }
+                    let held = self.held.swap_remove(index);
+                    self.close_gate(held, close_frame);
                 }
             }
             MidiCaptureEvent::PitchBend { cents } => {
@@ -350,22 +340,12 @@ impl MidiTake {
         } else {
             corrected_end
         };
-        for held in self.held.drain(..) {
-            let mut note = held.note;
-            note.end_frame = self
+        for held in std::mem::take(&mut self.held) {
+            let end_frame = self
                 .loop_region
                 .filter(|_| final_pass > held.start_pass)
                 .map_or(corrected_end, |(_, loop_end)| loop_end.min(self.end));
-            if note.end_frame > note.start_frame {
-                let expr = finalize_held_expression(
-                    note.start_frame,
-                    note.end_frame,
-                    held.expression_points,
-                );
-                self.notes.push(note);
-                self.expressions.push(expr);
-                self.onset_order.push(held.onset);
-            }
+            self.close_gate(held, end_frame);
         }
         order_take(
             &mut self.notes,
@@ -375,6 +355,20 @@ impl MidiTake {
         self.finished = Some(stop_frame);
         Ok(stop_frame)
     }
+    /// Publish a complete row to the three preallocated, index-aligned buffers.
+    fn close_gate(&mut self, held: Held, end_frame: u64) {
+        let mut note = held.note;
+        if end_frame <= note.start_frame {
+            return;
+        }
+        note.end_frame = end_frame;
+        let expression =
+            finalize_held_expression(note.start_frame, end_frame, held.expression_points);
+        self.notes.push(note);
+        self.expressions.push(expression);
+        self.onset_order.push(held.onset);
+    }
+
     /// Borrow captured spans without consuming them; only a successful commit
     /// acknowledgment authorizes the editor to retire this take.
     pub fn notes(&self) -> &[RecordedMidiNote] {
