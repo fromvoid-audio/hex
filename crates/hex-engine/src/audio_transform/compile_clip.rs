@@ -1,0 +1,345 @@
+//! Clip compilation against prepared transforms, outer fades, and domain helpers.
+use super::*;
+
+impl AudioTransformPreparation {
+    pub(crate) fn compile_clip(
+        &self,
+        project: &CanonicalProject,
+        clip: &hex_project::Clip,
+        asset: &Asset,
+        source: PreparedAudioSourceRef<'_>,
+    ) -> Result<Option<Clip>, Invalid> {
+        self.compile_clip_at_tempo(project.tempo_map(), clip, asset, source)
+    }
+    /// Current streamed clip eligibility, shared by compilation and recovery
+    /// planning. Processing roots that materialize PCM keep their original
+    /// resident boundary; this pure query grants no decoding/admission custody.
+    pub fn clip_requires_resident_source(clip: &hex_project::Clip) -> bool {
+        clip.audio_edit()
+            .is_some_and(|edit| edit_requires_resident_source(clip, edit))
+    }
+
+    pub(super) fn compile_clip_at_tempo(
+        &self,
+        tempo_map: &hex_project::TempoMap,
+        clip: &hex_project::Clip,
+        asset: &Asset,
+        source: PreparedAudioSourceRef<'_>,
+    ) -> Result<Option<Clip>, Invalid> {
+        let Some(edit) = clip.audio_edit() else {
+            return direct_clip(clip, source).map(Some);
+        };
+        edit.validate(clip, tempo_map, asset.playback_frames())?;
+        let projection = clip.projected_outer_fade(tempo_map)?;
+        let fade = OuterPlaybackFade::projected(projection.as_ref(), edit.domain.clock)?;
+        self.compile_captured_clip_at_tempo(tempo_map, clip, edit, asset, source, fade)
+    }
+
+    pub(super) fn compile_captured_clip_at_tempo(
+        &self,
+        tempo_map: &hex_project::TempoMap,
+        clip: &hex_project::Clip,
+        edit: &AudioClipEdit,
+        asset: &Asset,
+        source: PreparedAudioSourceRef<'_>,
+        fade: Option<OuterPlaybackFade<'_>>,
+    ) -> Result<Option<Clip>, Invalid> {
+        if fade.is_some() != (edit.domain.fade_clock == hex_project::AudioClipFadeClock::Outer) {
+            return Err(Invalid(
+                "clip source fade differs from its processing clock",
+            ));
+        }
+        if let Some(fade) = fade {
+            fade.admit(
+                clip.duration(),
+                matches!(&source, PreparedAudioSourceRef::Resident(_)),
+            )?;
+        }
+        if edit.is_long_inactive_warp_root(clip.duration()) {
+            return direct_clip(clip, source).map(Some);
+        }
+        let finish = |prepared: Clip| {
+            self.finish_outer_fade(prepared.with_gain(clip.gain()), fade)
+                .map(Some)
+        };
+        if let PreparedAudioSourceRef::StreamedWithPitch(raw, derived_sources) = source
+            && let Ok((map, law)) =
+                streamed_repitch_map(edit, tempo_map, raw.playback_frames(), &self.shutdown)
+        {
+            let expected = raw.with_repitch(&map, law)?;
+            let derived = derived_sources
+                .get(&expected.key())
+                .filter(|candidate| candidate.as_ref() == &expected)
+                .ok_or(Invalid("matching repitch stream is unavailable"))?;
+            let (_, _, view_start, view_end) = edit.projected_domain(tempo_map)?;
+            return Clip::streamed_region(
+                Arc::clone(derived),
+                clip.start(),
+                clip.duration(),
+                view_start,
+                view_end - view_start,
+                false,
+            )
+            .map(|prepared| Some(prepared.with_gain(clip.gain())));
+        }
+        if let PreparedAudioSourceRef::StreamedWithPitch(raw, derived_sources) = source
+            && let Ok(root) = streamed_granular_root(raw, edit, tempo_map, &self.shutdown)
+        {
+            let expected = root.metadata();
+            let derived = derived_sources
+                .get(&expected.key())
+                .filter(|candidate| candidate.as_ref() == expected)
+                .ok_or(Invalid("matching granular stream is unavailable"))?;
+            let (_, _, view_start, view_end) = edit.projected_domain(tempo_map)?;
+            return Clip::streamed_region(
+                Arc::clone(derived),
+                clip.start(),
+                clip.duration(),
+                view_start,
+                view_end - view_start,
+                false,
+            )
+            .map(|prepared| Some(prepared.with_gain(clip.gain())));
+        }
+        if let PreparedAudioSourceRef::StreamedWithPitch(raw, pitched) = source
+            && edit.is_plain_pitch_source(clip)
+            && clip.source_length() == asset.playback_frames()
+        {
+            let expected =
+                raw.with_plain_pitch(edit.domain.pitch_cents, edit.domain.warp_resampler)?;
+            let derived = pitched
+                .get(&expected.key())
+                .filter(|candidate| candidate.as_ref() == &expected)
+                .ok_or(Invalid("matching pitched stream is unavailable"))?;
+            return Clip::streamed_region_with_fade(
+                Arc::clone(derived),
+                clip.start(),
+                clip.duration(),
+                0,
+                clip.duration(),
+                false,
+                match fade {
+                    Some(OuterPlaybackFade::Frame(fade)) => fade,
+                    _ => edit.domain.fade,
+                },
+            )
+            .map(|prepared| Some(prepared.with_gain(clip.gain())));
+        }
+        let source = match source {
+            PreparedAudioSourceRef::StreamedWithPitch(raw, _) => {
+                PreparedAudioSourceRef::Streamed(raw)
+            }
+            source => source,
+        };
+        if edit.content_view.is_some() {
+            if let PreparedAudioSourceRef::Streamed(source) = source
+                && let Some((offset, length)) = edit.plain_reversed_source(clip)
+            {
+                return Clip::streamed_region_reversed(
+                    Arc::clone(source),
+                    clip.start(),
+                    clip.duration(),
+                    offset,
+                    length,
+                    false,
+                )
+                .and_then(finish);
+            }
+            return self
+                .compile_content(tempo_map, clip, edit, asset, source)
+                .map(Some);
+        }
+        if edit.placement.is_some() {
+            return self
+                .compile_view(tempo_map, clip, edit, asset, source)
+                .map(Some);
+        }
+        let (_, _, view_start, view_end) = edit.projected_domain(tempo_map)?;
+        let domain = &edit.domain;
+        let direct = !edit_requires_resident_source(clip, edit);
+        if direct && matches!(source, PreparedAudioSourceRef::Streamed(_)) {
+            if !domain.looping && view_start >= domain.source_length {
+                return Ok(None);
+            }
+            let (offset, length, phase) = if domain.looping {
+                (
+                    domain.source_offset,
+                    domain.source_length,
+                    ((u128::from(domain.source_phase) + u128::from(view_start))
+                        % u128::from(domain.source_length)) as u64,
+                )
+            } else {
+                (
+                    domain
+                        .source_offset
+                        .checked_add(view_start)
+                        .ok_or(Invalid("audio crop source overflow"))?,
+                    domain.source_length - view_start,
+                    0,
+                )
+            };
+            let compiled = match source {
+                PreparedAudioSourceRef::Resident(audio) => Clip::region(
+                    audio.clone(),
+                    clip.start(),
+                    clip.duration(),
+                    offset,
+                    length,
+                    domain.looping,
+                )?,
+                PreparedAudioSourceRef::Streamed(source)
+                | PreparedAudioSourceRef::StreamedWithPitch(source, _) => Clip::streamed_region(
+                    Arc::clone(source),
+                    clip.start(),
+                    clip.duration(),
+                    offset,
+                    length,
+                    domain.looping,
+                )?,
+            }
+            .with_source_phase(phase)?;
+            return finish(compiled);
+        }
+        let PreparedAudioSourceRef::Resident(source) = source else {
+            return Err(Invalid(
+                "audio events, pitch, warp, source-envelope and fade preparation currently require resident audio; streamed source changes were not committed",
+            ));
+        };
+        let audio = self.prepare_audio_at_tempo(tempo_map, edit, asset, source)?;
+        Clip::region(
+            audio,
+            clip.start(),
+            clip.duration(),
+            view_start,
+            view_end - view_start,
+            false,
+        )
+        .and_then(finish)
+    }
+}
+
+pub(crate) fn checked_frame_outer_fade(
+    clip: &hex_project::Clip,
+    tempo: &hex_project::TempoMap,
+) -> Result<Option<hex_project::ClipFade>, Invalid> {
+    let Some(projected) = clip.projected_outer_fade(tempo)? else {
+        return Ok(None);
+    };
+    if projected.is_neutral()
+        && clip.audio_edit().is_some_and(|edit| {
+            matches!(edit.domain.clock, hex_project::AudioDomainClock::Beats(_))
+        })
+    {
+        return Ok(None);
+    }
+    Ok(Some(projected.frame_playback_envelope()?))
+}
+
+pub(super) fn edit_requires_resident_source(
+    clip: &hex_project::Clip,
+    edit: &AudioClipEdit,
+) -> bool {
+    (edit.content_view.is_some() && edit.plain_reversed_source(clip).is_none())
+        || edit.placement.is_some()
+        || edit.domain.events.is_some()
+        || edit.domain.pitch_cents != 0
+        || edit.domain.warp_enabled
+        || !edit.domain.source_gain.is_empty()
+        // Native raw slots have a direct fade route for ordinary clips and
+        // verified plain reversal. Other retained raw edits with a shaped
+        // fade need resident preparation. Pitched sources match separately.
+        || (!edit.domain.fade.is_neutral() && edit.plain_reversed_source(clip).is_none())
+}
+
+/// A root's processing origin only enters its render through tempo points
+/// relative to it, `tempo_at`, and differences `frame(origin + x) - frame(origin)`
+/// / `beat(frame(origin) + f) - origin`. Under one constant tempo, a non-negative
+/// origin on an exact Q32 frame boundary makes every such term independent of
+/// the origin, so all translation-free origins prepare identical PCM. Copies of a
+/// musical clip on the beat grid of a constant-tempo song can then share a root.
+pub(crate) fn translation_free_origin(
+    tempo: &hex_project::TempoMap,
+    origin: i128,
+) -> Result<bool, Invalid> {
+    let ([point], Ok(raw)) = (tempo.points(), u64::try_from(origin)) else {
+        return Ok(false);
+    };
+    if point.beat() != hex_project::BeatTime::ZERO {
+        return Ok(false);
+    }
+    let frame_q32 = tempo.beat_to_frame_q32(hex_project::BeatTime::from_raw(raw))?;
+    Ok(frame_q32 & ((1_u128 << 32) - 1) == 0)
+}
+
+/// A neutral fade never reads its projection, which records the clip's absolute
+/// onset. Translated copies otherwise share every rendered domain input.
+pub(super) fn same_translated_domain(a: &AudioClipDomain, b: &AudioClipDomain) -> bool {
+    a.content == b.content
+        && a.source_phase == b.source_phase
+        && a.looping == b.looping
+        && a.fade == b.fade
+        && a.fade_clock == b.fade_clock
+        && a.fade_start == b.fade_start
+        && (a.fade_projection == b.fade_projection || a.fade.is_neutral())
+}
+
+fn direct_clip(
+    clip: &hex_project::Clip,
+    source: PreparedAudioSourceRef<'_>,
+) -> Result<Clip, Invalid> {
+    let compiled = match source {
+        PreparedAudioSourceRef::Resident(audio) => Clip::region_with_fade(
+            audio.clone(),
+            clip.start(),
+            clip.duration(),
+            clip.source_offset(),
+            clip.source_length(),
+            clip.looping(),
+            clip.fade(),
+        )?,
+        PreparedAudioSourceRef::Streamed(source)
+        | PreparedAudioSourceRef::StreamedWithPitch(source, _) => Clip::streamed_region_with_fade(
+            Arc::clone(source),
+            clip.start(),
+            clip.duration(),
+            clip.source_offset(),
+            clip.source_length(),
+            clip.looping(),
+            clip.fade(),
+        )?,
+    };
+    compiled
+        .with_gain(clip.gain())
+        .with_source_phase(clip.source_phase())
+}
+pub(super) fn warp_error(error: hex_warp::Error) -> Invalid {
+    Invalid(match error {
+        hex_warp::Error::Invalid(message) => message,
+        hex_warp::Error::Allocation => "audio transform allocation failed",
+        hex_warp::Error::Cancelled => "audio preparation cancelled",
+        hex_warp::Error::WorkLimit => "audio preparation exceeds bounded analysis work",
+        hex_warp::Error::ScratchLimit => "audio preparation exceeds the 32 mib scratch limit",
+    })
+}
+
+/// Conservative metadata envelope for one sequential uncached native transform.
+/// Bounded growable map boundaries, two maps, attack/gain points, group bindings
+/// and identities, tempo/projection copies and fixed wrappers are independent of
+/// PCM and of the warp library's separate scratch ceiling.
+pub fn native_metadata_workspace_bytes() -> Option<usize> {
+    use std::mem::size_of;
+    let maps = hex_warp::MAX_MAP_SEGMENTS.checked_mul(
+        4usize
+            .checked_mul(size_of::<(u64, bool)>())?
+            .checked_add(2usize.checked_mul(size_of::<(u64, u64)>())?)?
+            .checked_add(2usize.checked_mul(size_of::<hex_warp::MapSegment>())?)?,
+    )?;
+    let points = hex_project::MAX_AUDIO_POINTS
+        .checked_mul(4usize.checked_mul(size_of::<hex_warp::GainPoint>() + size_of::<u64>())?)?;
+    let sources = hex_project::MAX_AUDIO_EVENTS
+        .checked_mul(size_of::<GroupSource<'static>>() + size_of::<(Audio, u32, u32)>())?;
+    maps.checked_add(points)?
+        .checked_add(sources)?
+        .checked_add(hex_project::MAX_TEMPO_POINTS.checked_mul(128)?)?
+        .checked_add(64 * 1024)
+}
