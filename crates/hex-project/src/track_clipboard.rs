@@ -68,12 +68,17 @@ impl Project {
                     .iter()
                     .flat_map(|clip| clip.referenced_assets()),
             );
-            for device in track.devices().iter().chain(
-                track
-                    .instrument
-                    .iter()
-                    .flat_map(|binding| binding.devices()),
-            ) {
+            for device in track
+                .midi_processor()
+                .into_iter()
+                .chain(track.devices())
+                .chain(
+                    track
+                        .instrument
+                        .iter()
+                        .flat_map(|binding| binding.devices()),
+                )
+            {
                 asset_ids.extend(
                     device
                         .authored_states()
@@ -249,6 +254,9 @@ pub(crate) fn paste(
             device_ids.push((device.id, id));
             device.id = id;
             device.parent = parent;
+        }
+        if let Some(processor) = &mut track.midi_processor {
+            processor.id = DeviceId(project.allocate_id()?);
         }
         if let Some(binding) = &track.instrument {
             // Duplicating a track is an explicit independent-copy operation;
