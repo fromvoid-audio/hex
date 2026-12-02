@@ -118,8 +118,11 @@ impl<C: Copy + PartialEq, D> RecoveryState<C, D> {
 
     /// Retain the latest user cursor without replacing an admitted request's custody.
     pub fn retarget(&mut self, position: u64) {
-        if let Some(attempt) = self.active.as_mut() {
+        if let Some(attempt) = self.active.as_mut()
+            && attempt.position != position
+        {
             attempt.position = position;
+            attempt.busy_seek_retries = 0;
             attempt.prepared_retry_used = false;
         }
     }
@@ -188,7 +191,10 @@ impl<C: Copy + PartialEq, D> RecoveryState<C, D> {
         {
             return false;
         }
-        attempt.busy_seek_retries += 1;
+        // Retire an obsolete request without charging the new cursor.
+        if attempt.seek_position == Some(attempt.position) {
+            attempt.busy_seek_retries += 1;
+        }
         attempt.seek_ticket = None;
         attempt.seek_position = None;
         attempt.seek_outcome = None;
@@ -239,7 +245,7 @@ impl<C: Copy + PartialEq, D> RecoveryState<C, D> {
         }) else {
             return false;
         };
-        attempt.prepared_retry_used = true;
+        attempt.prepared_retry_used = attempt.seek_position == Some(attempt.position);
         attempt.prepared_seek = None;
         attempt.seek_position = None;
         true
@@ -343,6 +349,7 @@ impl<C: Copy + PartialEq, D> RecoveryState<C, D> {
     pub fn stop(&mut self) {
         if let Some(attempt) = self.active.as_mut() {
             attempt.position = 0;
+            attempt.busy_seek_retries = 0;
             attempt.seek_position = None;
             attempt.prepared_retry_used = false;
             attempt.seek_ticket = None;
@@ -460,6 +467,39 @@ mod tests {
         state.seeking(2);
         assert!(!state.complete(true, 1, 0, false));
         assert!(state.complete(true, 2, 0, false));
+    }
+
+    #[test]
+    fn replacement_cursor_has_its_own_bounded_retry_budget() {
+        let mut state: RecoveryState<(), ()> = RecoveryState::default();
+        let gen_id = state.begin(12).unwrap();
+        state.opened(gen_id);
+        state.restored(gen_id);
+        for ticket in 1..=u64::from(super::MAX_BUSY_SEEK_RETRIES) {
+            state.seeking(ticket);
+            assert!(state.retry_busy_seek(ticket));
+        }
+        state.seeking(100);
+        state.retarget(12);
+        assert!(!state.retry_busy_seek(100));
+        state.retarget(24);
+        assert!(state.retry_busy_seek(100));
+        for ticket in 101..=100 + u64::from(super::MAX_BUSY_SEEK_RETRIES) {
+            assert_eq!(state.seek_needed(true), Some(24));
+            state.seeking(ticket);
+            assert!(state.retry_busy_seek(ticket));
+        }
+        state.stop();
+        state.seeking(200);
+        assert!(state.retry_busy_seek(200));
+        assert!(state.prepared_seeking(gen_id, 1));
+        state.retarget(48);
+        assert!(state.retry_prepared_seek(gen_id, 1));
+        assert!(state.prepared_seeking(gen_id, 2));
+        assert!(state.retry_prepared_seek(gen_id, 2));
+        state.retarget(48);
+        assert!(state.prepared_seeking(gen_id, 3));
+        assert!(!state.retry_prepared_seek(gen_id, 3));
     }
 
     #[test]
