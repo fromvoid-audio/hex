@@ -37,7 +37,7 @@ pub struct FlacStreamWriter<W: Write + Seek> {
     seekpoints: Vec<FlacSeekPoint>,
     left: Vec<i32>,
     right: Vec<i32>,
-    folded_scratch: Vec<u64>,
+    folded_scratch: Vec<u32>,
     frame_buf: Vec<u8>,
 }
 
@@ -70,7 +70,7 @@ impl<W: Write + Seek> FlacStreamWriter<W> {
         let samples = scratch_samples(total_samples);
         std::mem::size_of::<Self>()
             + seeks * std::mem::size_of::<FlacSeekPoint>()
-            + samples * (2 * std::mem::size_of::<i32>() + std::mem::size_of::<u64>())
+            + samples * (2 * std::mem::size_of::<i32>() + std::mem::size_of::<u32>())
             + frame_capacity(samples, 2, 24)
     }
 
@@ -452,7 +452,7 @@ impl<'a> FlacBitWriter<'a> {
     /// a single pre-sized output buffer to avoid per-word `Vec` growth checks.
     pub(super) fn push_rice_slice_fast(
         &mut self,
-        folded: &[u64],
+        folded: &[u32],
         param: u32,
         total_rice_bits: u64,
     ) {
@@ -467,8 +467,8 @@ impl<'a> FlacBitWriter<'a> {
         let mut buf = self.buf;
         let mut bits = self.bits;
         for &f in folded {
-            let q = (f >> param) as u32;
-            let r = f & rem_mask;
+            let q = f >> param;
+            let r = u64::from(f) & rem_mask;
             let n = q + base_bits;
             let val = one_shifted | r;
             let total = bits + n;
@@ -564,7 +564,7 @@ fn push_utf8_coded_number(w: &mut FlacBitWriter<'_>, num: u64) -> Result<(), Imp
 
 fn encode_subframe(
     w: &mut FlacBitWriter<'_>,
-    folded_scratch: &mut Vec<u64>,
+    folded_scratch: &mut Vec<u32>,
     slice: &[i32],
     bps: u32,
     mask: u64,
@@ -582,14 +582,14 @@ fn encode_subframe(
         let res_count = bs - 1;
         folded_scratch.resize(res_count, 0);
         let mut sum_folded: u64 = 0;
-        let mut prev = i64::from(slice[0]);
-        for (dst, &cur_i32) in folded_scratch.iter_mut().zip(&slice[1..]) {
-            let cur = i64::from(cur_i32);
-            let res = cur - prev;
-            prev = cur;
-            let folded = ((res << 1) ^ (res >> 63)) as u64;
+        // Input is validated signed PCM up to 24 bits. The difference
+        // fits in 25 signed bits, the zigzag in 25 unsigned bits, and
+        // the sum across at most 4,096 samples in 37 bits.
+        for (dst, pair) in folded_scratch.iter_mut().zip(slice.windows(2)) {
+            let res = pair[1] - pair[0];
+            let folded = ((res << 1) ^ (res >> 31)) as u32;
             *dst = folded;
-            sum_folded = sum_folded.saturating_add(folded);
+            sum_folded += u64::from(folded);
         }
         let avg = sum_folded / (res_count as u64);
         // Rice2 parameter in 0..=30 (31 is escape code).
@@ -604,9 +604,9 @@ fn encode_subframe(
         let mut max_q = 0_u64;
         let mut sum_q = 0_u64;
         for &folded in folded_scratch.iter() {
-            let q = folded >> param;
+            let q = u64::from(folded >> param);
             max_q = max_q.max(q);
-            sum_q = sum_q.saturating_add(q);
+            sum_q += q;
         }
         let feasible = max_q <= 512 && header_and_base_bits.saturating_add(sum_q) < verbatim_bits;
         if feasible {
@@ -621,8 +621,8 @@ fn encode_subframe(
             } else {
                 let rem_mask = if param == 0 { 0 } else { (1_u64 << param) - 1 };
                 for &folded in folded_scratch.iter() {
-                    let q = (folded >> param) as u32;
-                    let r = folded & rem_mask;
+                    let q = folded >> param;
+                    let r = u64::from(folded) & rem_mask;
                     w.push_rice(q, r, param);
                 }
             }
@@ -640,7 +640,7 @@ fn encode_subframe(
 #[allow(clippy::too_many_arguments)]
 fn encode_flac_frame_into(
     out: &mut Vec<u8>,
-    folded_scratch: &mut Vec<u64>,
+    folded_scratch: &mut Vec<u32>,
     _sample_rate: u32,
     channels: u16,
     bits_per_sample: u16,
@@ -711,7 +711,7 @@ fn stereo_storage_bound_covers_encoder_backing() {
         let actual = std::mem::size_of::<Writer>()
             + writer.seekpoints.capacity() * std::mem::size_of::<FlacSeekPoint>()
             + (writer.left.capacity() + writer.right.capacity()) * std::mem::size_of::<i32>()
-            + writer.folded_scratch.capacity() * std::mem::size_of::<u64>()
+            + writer.folded_scratch.capacity() * std::mem::size_of::<u32>()
             + writer.frame_buf.capacity();
         assert!(actual <= Writer::stereo_storage_bound(frames));
     }
