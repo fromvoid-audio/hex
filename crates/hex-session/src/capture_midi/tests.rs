@@ -918,3 +918,60 @@ fn stopped_capture_rounds_to_destination_bars_including_partial_bars() {
         (2, q(5).raw())
     );
 }
+
+#[test]
+fn hardware_reset_sustain_and_expression_cannot_close_or_change_computer_keys() {
+    use CaptureMidiEventKind::*;
+    let (_, track) = instrument_project();
+    let transport = CaptureTransportClock {
+        playing: false,
+        arrangement_frame: 0,
+        sample_rate: 48_000,
+    };
+    let mut buf = CaptureMidiBuffer::new();
+    for (i, kind) in [
+        ComputerKey {
+            pitch: 60,
+            velocity: 100,
+        },
+        NoteOn {
+            channel: 0,
+            pitch: 60,
+            velocity: 90,
+        },
+        PolyPressure {
+            channel: 0,
+            pitch: 60,
+            value: 70,
+        },
+        AllNotesOff,
+        Sustain {
+            channel: 0,
+            down: true,
+        },
+        ComputerKey {
+            pitch: 60,
+            velocity: 0,
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        buf.push(CaptureMidiEvent {
+            generation: 0,
+            track,
+            timestamp_ns: i as u64 * 100_000_000,
+            transport,
+            kind,
+        });
+    }
+    let notes = buf
+        .extract_latest_phrase(0, track, 900_000_000, transport)
+        .unwrap()
+        .notes;
+    assert_eq!(notes.len(), 2);
+    assert_eq!((notes[0].channel, notes[0].end_ns), (0, 500_000_000));
+    assert!(notes[0].expression_samples.is_empty());
+    assert_eq!((notes[1].channel, notes[1].end_ns), (0, 300_000_000));
+    assert_eq!(notes[1].expression_samples[0].1.pressure, 70);
+}

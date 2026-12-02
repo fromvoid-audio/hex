@@ -108,10 +108,7 @@ impl CaptureMidiBuffer {
                 e.generation == generation
                     && e.track == pref
                     && self.is_unconsumed(e)
-                    && matches!(
-                        e.kind,
-                        CaptureMidiEventKind::NoteOn { velocity, .. } if velocity > 0
-                    )
+                    && is_onset(e.kind)
             })
         {
             return Some(pref);
@@ -122,11 +119,8 @@ impl CaptureMidiBuffer {
             .find(|e| {
                 e.generation == generation
                     && self.is_unconsumed(e)
+                    && is_onset(e.kind)
                     && track_eligible(e.track)
-                    && matches!(
-                        e.kind,
-                        CaptureMidiEventKind::NoteOn { velocity, .. } if velocity > 0
-                    )
             })
             .map(|e| e.track)
     }
@@ -154,12 +148,7 @@ impl CaptureMidiBuffer {
                         ))
             })
             .collect();
-        let last_note_on_idx = track_events.iter().rposition(|e| {
-            matches!(
-                e.kind,
-                CaptureMidiEventKind::NoteOn { velocity, .. } if velocity > 0
-            )
-        })?;
+        let last_note_on_idx = track_events.iter().rposition(|e| is_onset(e.kind))?;
         let phrase_playing = track_events[last_note_on_idx].transport.playing;
 
         // Walk backward from the latest NoteOn to find the phrase start boundary.
@@ -169,10 +158,7 @@ impl CaptureMidiBuffer {
         while idx > 0 {
             idx -= 1;
             let ev = track_events[idx];
-            if matches!(
-                ev.kind,
-                CaptureMidiEventKind::NoteOn { velocity, .. } if velocity > 0
-            ) {
+            if is_onset(ev.kind) {
                 if ev.transport.playing != phrase_playing {
                     break;
                 }
@@ -232,8 +218,13 @@ impl CaptureMidiBuffer {
     }
 }
 
+fn is_onset(kind: CaptureMidiEventKind) -> bool {
+    matches!(kind,CaptureMidiEventKind::NoteOn{velocity,..}|CaptureMidiEventKind::ComputerKey{velocity,..} if velocity>0)
+}
+
 fn event_valid(kind: CaptureMidiEventKind) -> bool {
     match kind {
+        CaptureMidiEventKind::ComputerKey { pitch, velocity } => pitch <= 127 && velocity <= 127,
         CaptureMidiEventKind::NoteOn {
             channel,
             pitch,

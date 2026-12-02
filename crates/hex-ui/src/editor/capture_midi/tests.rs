@@ -169,8 +169,8 @@ fn focus_loss_closes_only_the_original_computer_key(cx: &mut TestAppContext) {
         view.capture_midi
             .ingress
             .push_live_event(CaptureMidiEventKind::NoteOn {
-                channel: 1,
-                pitch: 64,
+                channel: 0,
+                pitch: 60,
                 velocity: 100,
             });
         view.selected_track = None;
