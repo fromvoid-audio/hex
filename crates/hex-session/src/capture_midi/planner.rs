@@ -378,8 +378,17 @@ fn build_expr_points(
     dur_raw: u64,
     offset_fn: impl Fn(u64) -> Result<u64, &'static str>,
 ) -> Result<Vec<NoteExpressionPoint>, &'static str> {
-    let mut points: Vec<NoteExpressionPoint> = Vec::new();
+    let mut points: Vec<NoteExpressionPoint> = Vec::with_capacity(
+        note.expression_samples
+            .len()
+            .min(MAX_NOTE_EXPRESSION_POINTS),
+    );
+    let mut previous = note.start_ns;
     for &(ts, expr) in &note.expression_samples {
+        if ts < previous || ts > note.end_ns {
+            return Err("invalid captured expression time");
+        }
+        previous = ts;
         let offset = BeatTime::from_raw(offset_fn(ts)?.min(dur_raw));
         let pt = NoteExpressionPoint {
             offset,
@@ -393,9 +402,10 @@ fn build_expr_points(
             *last = pt;
             continue;
         }
-        if points.len() < MAX_NOTE_EXPRESSION_POINTS {
-            points.push(pt);
+        if points.len() == MAX_NOTE_EXPRESSION_POINTS {
+            return Err("too many captured expression points");
         }
+        points.push(pt);
     }
     Ok(points)
 }
