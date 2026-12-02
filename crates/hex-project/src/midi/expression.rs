@@ -287,3 +287,32 @@ pub(crate) fn materialize_note_expression(
     }
     Ok(points)
 }
+
+/// Project only the retained interval so discarded repeats do not use the point budget.
+pub(crate) fn retained_lanes(
+    original: &super::MidiClip,
+    left: u64,
+    right: u64,
+) -> Result<Vec<MidiExpressionLane>, Invalid> {
+    if original.expression_lanes().is_empty() {
+        return Ok(Vec::new());
+    }
+    let length = right
+        .checked_sub(left)
+        .filter(|n| *n > 0 && right <= original.length.raw())
+        .ok_or(Invalid("invalid midi expression range"))?;
+    let projected = original
+        .source()
+        .playback_for_duration(BeatTime::from_raw(length))?;
+    let projected = if let Some(window) = original.content_view {
+        projected.with_content_window(window.cropped(left..right)?)?
+    } else {
+        let offset = original
+            .playback_offset
+            .raw()
+            .checked_add(left)
+            .ok_or(Invalid("midi retained source offset overflow"))?;
+        projected.with_playback_offset(BeatTime::from_raw(offset))?
+    };
+    materialize_expression_lanes(original.expression_lanes(), projected)
+}

@@ -449,7 +449,18 @@ fn materialize_shifted_midi(
             content: std::sync::Arc::new(crate::MidiContent {
                 source_length: length,
                 notes,
-                expression_lanes: Vec::new(),
+                expression_lanes: super::midi_expression::FrameLanes::capture(
+                    original,
+                    project.tempo_map(),
+                    source_start_frame,
+                    source_end_frame,
+                )?
+                .paste(
+                    project.tempo_map(),
+                    destination_start_frame,
+                    destination_end_frame,
+                    start,
+                )?,
             }),
             one_shot_boundary: crate::MidiOneShotBoundary::SourceEnd,
             source_start: BeatTime::ZERO,
