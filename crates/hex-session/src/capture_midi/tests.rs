@@ -1009,3 +1009,81 @@ fn hardware_reset_sustain_and_expression_cannot_close_or_change_computer_keys() 
     assert_eq!((notes[1].channel, notes[1].end_ns), (0, 300_000_000));
     assert_eq!(notes[1].expression_samples[0].1.pressure, 70);
 }
+
+#[test]
+fn looped_overdub_bounds_expansion_and_preserves_plain_and_expressive_repeats() {
+    let q = |n| BeatTime::from_quarters(n).unwrap();
+    let fresh = MidiNoteInsert {
+        active: true,
+        start: q(0),
+        duration: q(1),
+        pitch: 67,
+        channel: 0,
+        velocity: 99,
+    };
+    for cents in [0, 50] {
+        let (mut editor, track) = instrument_project();
+        let note = hex_project::MidiExpressiveNoteInsert {
+            active: true,
+            start: q(0),
+            duration: q(1),
+            pitch: 60,
+            channel: 1,
+            velocity: 85,
+            expression: NoteExpression {
+                pitch_offset_cents: cents,
+                ..Default::default()
+            },
+            expression_points: vec![],
+        };
+        editor
+            .execute(Command::PlaceMidiClipWithExpressiveNotes {
+                track,
+                start: q(0),
+                length: q(1),
+                notes: vec![note],
+            })
+            .unwrap();
+        let clip = editor.project().track(track).unwrap().midi_clips()[0].id();
+        let resize = |n| Command::SetMidiClipSource {
+            clip,
+            source_length: q(1),
+            source_start: q(0),
+            loop_start: q(0),
+            loop_end: q(1),
+            looping: true,
+            length: q(n),
+        };
+        let plan = |p: &Project| {
+            overdub::build_overdub_or_place_command(
+                p,
+                track,
+                q(0),
+                q(4).raw(),
+                CapturedNoteBatch::Plain(vec![fresh]),
+            )
+        };
+        editor
+            .execute(resize(hex_project::MAX_NOTES as u64))
+            .unwrap();
+        assert!(
+            plan(editor.project())
+                .unwrap_err()
+                .contains("maximum note count")
+        );
+        editor.execute(resize(4)).unwrap();
+        let command = plan(editor.project()).unwrap();
+        assert_eq!(
+            matches!(command, Command::PlaceMidiClipWithNotes { .. }),
+            cents == 0
+        );
+        editor.execute(command).unwrap();
+        let notes = editor.project().track(track).unwrap().midi_clips()[0].notes();
+        assert_eq!(notes.len(), 5);
+        for i in 0..4 {
+            assert!(notes.iter().any(|n| n.pitch() == 60
+                && n.start() == q(i)
+                && n.expression().pitch_offset_cents == cents));
+        }
+    }
+}
