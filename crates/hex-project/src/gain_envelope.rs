@@ -89,15 +89,20 @@ impl Project {
             .ok_or(Invalid("project gain lane limit reached"))
     }
 
+    fn editable_gain_base(&self, track: TrackId) -> Result<&[GainPoint], Invalid> {
+        let owner = self.track(track).ok_or(Invalid("track no longer exists"))?;
+        if !owner.gain_lane.spans.is_empty() {
+            return Err(Invalid(crate::GAIN_TOUCH_UNSUPPORTED));
+        }
+        Ok(&owner.gain_lane.base)
+    }
+
     pub(crate) fn replace_gain_envelope(
         &mut self,
         track: TrackId,
         points: Vec<GainPoint>,
     ) -> Result<Created, Invalid> {
-        let owner = self.track(track).ok_or(Invalid("track no longer exists"))?;
-        if !owner.gain_lane.spans.is_empty() {
-            return Err(Invalid(crate::GAIN_TOUCH_UNSUPPORTED));
-        }
+        self.editable_gain_base(track)?;
         validate_gain_envelope(&points)?;
         if points.len() > self.available_gain_units(track)? {
             return Err(Invalid("project gain envelope point limit reached"));
@@ -110,22 +115,25 @@ impl Project {
         track: TrackId,
         point: GainPoint,
     ) -> Result<Created, Invalid> {
-        let mut points = self
-            .track(track)
-            .ok_or(Invalid("track no longer exists"))?
-            .gain_lane
-            .base
-            .clone();
+        let points = self.editable_gain_base(track)?;
+        validate_gain_envelope(std::slice::from_ref(&point))?;
         match points.binary_search_by_key(&point.beat, |point| point.beat) {
-            Ok(index) => points[index] = point,
+            Ok(index) => self.track_mut(track)?.gain_lane.base[index] = point,
             Err(index) => {
-                if points.len() == MAX_GAIN_POINTS_PER_TRACK {
+                if points.len() >= MAX_GAIN_POINTS_PER_TRACK {
                     return Err(Invalid("track gain envelope point limit reached"));
                 }
+                if points.len() >= self.available_gain_units(track)? {
+                    return Err(Invalid("project gain envelope point limit reached"));
+                }
+                let points = &mut self.track_mut(track)?.gain_lane.base;
+                points
+                    .try_reserve(1)
+                    .map_err(|_| Invalid("could not reserve gain point"))?;
                 points.insert(index, point);
             }
         }
-        self.replace_gain_envelope(track, points)
+        Ok(Created::None)
     }
     pub(crate) fn move_gain_point(
         &mut self,
@@ -133,40 +141,37 @@ impl Project {
         from: BeatTime,
         to: BeatTime,
     ) -> Result<Created, Invalid> {
-        let mut points = self
-            .track(track)
-            .ok_or(Invalid("track no longer exists"))?
-            .gain_lane
-            .base
-            .clone();
+        let points = self.editable_gain_base(track)?;
         let index = points
             .binary_search_by_key(&from, |point| point.beat)
             .map_err(|_| Invalid("gain point no longer exists"))?;
-        let mut point = points.remove(index);
-        point.beat = to;
-        let index = match points.binary_search_by_key(&to, |point| point.beat) {
+        let destination = match points.binary_search_by_key(&to, |point| point.beat) {
+            Ok(other) if other == index => return Ok(Created::None),
             Ok(_) => return Err(Invalid("gain point destination is occupied")),
             Err(index) => index,
         };
-        points.insert(index, point);
-        self.replace_gain_envelope(track, points)
+        // The insertion index includes the original point. Rotate only the
+        // crossed anchors, keeping interpolation and both gains together.
+        let points = &mut self.track_mut(track)?.gain_lane.base;
+        points[index].beat = to;
+        if destination > index {
+            points[index..destination].rotate_left(1);
+        } else {
+            points[destination..=index].rotate_right(1);
+        }
+        Ok(Created::None)
     }
     pub(crate) fn remove_gain_point(
         &mut self,
         track: TrackId,
         beat: BeatTime,
     ) -> Result<Created, Invalid> {
-        let mut points = self
-            .track(track)
-            .ok_or(Invalid("track no longer exists"))?
-            .gain_lane
-            .base
-            .clone();
+        let points = self.editable_gain_base(track)?;
         let index = points
             .binary_search_by_key(&beat, |point| point.beat)
             .map_err(|_| Invalid("gain point no longer exists"))?;
-        points.remove(index);
-        self.replace_gain_envelope(track, points)
+        self.track_mut(track)?.gain_lane.base.remove(index);
+        Ok(Created::None)
     }
 }
 
@@ -181,6 +186,40 @@ mod tests {
             gain,
             outgoing: GainInterpolation::Linear,
         }
+    }
+
+    #[test]
+    fn point_edits_reuse_storage_and_move_both_sides_of_a_step() {
+        let mut project = Project::new(48000).unwrap();
+        let Created::Track(id) = project
+            .apply(crate::Command::AddTrack {
+                name: "gain".into(),
+            })
+            .unwrap()
+        else {
+            panic!("expected a track")
+        };
+        let mut moving = pt(2, 0.7);
+        moving.incoming_gain = Some(1.0);
+        moving.outgoing = GainInterpolation::Step;
+        project
+            .replace_gain_envelope(id, vec![pt(1, 0.1), moving, pt(3, 0.3), pt(4, 0.4)])
+            .unwrap();
+        let storage = project.editable_gain_base(id).unwrap().as_ptr();
+        for (to, index) in [(5, 3), (0, 0), (2, 1)] {
+            let beat = BeatTime::from_quarters(to).unwrap();
+            project.move_gain_point(id, moving.beat, beat).unwrap();
+            moving.beat = beat;
+            let points = project.editable_gain_base(id).unwrap();
+            validate_gain_envelope(points).unwrap();
+            assert_eq!(points[index], moving);
+            assert_eq!(points.as_ptr(), storage);
+        }
+        project.upsert_gain_point(id, pt(3, 0.8)).unwrap();
+        project.remove_gain_point(id, moving.beat).unwrap();
+        let points = project.editable_gain_base(id).unwrap();
+        assert_eq!(points, &[pt(1, 0.1), pt(3, 0.8), pt(4, 0.4)]);
+        assert_eq!(points.as_ptr(), storage);
     }
 
     #[test]
