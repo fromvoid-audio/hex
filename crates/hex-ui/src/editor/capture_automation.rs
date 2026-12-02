@@ -41,6 +41,7 @@ enum ActiveGestureContext {
         key: GestureKey,
         origin: PluginParameterOrigin,
         recording: bool,
+        discrete: bool,
     },
     Snapshot {
         key: GestureKey,
@@ -288,6 +289,10 @@ impl EditorView {
                 origin,
                 recording,
             } => {
+                let discrete = !recording
+                    && super::device_panel::vst3_parameters::hosted_control_is_discrete(
+                        self, origin,
+                    );
                 if !recording {
                     self.push_capture_automation_sample(
                         Some(key),
@@ -298,13 +303,14 @@ impl EditorView {
                             },
                         },
                         origin.initial.normalized() as f32,
-                        false,
+                        discrete,
                     );
                 }
                 self.capture_automation.active_gesture = Some(ActiveGestureContext::Plugin {
                     key,
                     origin,
                     recording,
+                    discrete,
                 });
             }
             GestureRequest::BeginSnapshot { key, device, .. } => {
@@ -406,6 +412,7 @@ impl EditorView {
                     key: active_key,
                     origin,
                     recording,
+                    discrete,
                 }) = self.capture_automation.active_gesture
                     && active_key == key
                     && !recording
@@ -419,7 +426,7 @@ impl EditorView {
                             },
                         },
                         value.normalized() as f32,
-                        false,
+                        discrete,
                     );
                 }
             }
@@ -592,6 +599,7 @@ impl EditorView {
         device_id: u64,
         parameter: u32,
         value: Option<PluginParameterValue>,
+        discrete: bool,
     ) {
         if self.automation_capture_suppressed() {
             return;
@@ -614,7 +622,7 @@ impl EditorView {
                 target: DeviceAutomationTarget::Vst3 { parameter },
             },
             value.normalized() as f32,
-            false,
+            discrete,
         );
     }
 
