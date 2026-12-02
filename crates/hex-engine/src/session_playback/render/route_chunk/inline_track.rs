@@ -99,8 +99,8 @@ impl SessionPlayback {
         };
         let mut release_cursor = 0;
         let mut wave_err: Option<SessionPlaybackError> = None;
-        for (index, staged_slot) in staged_slots.iter().enumerate().take(tracks.len()) {
-            if used_parallel_wave && let Some(slot) = *staged_slot {
+        for (index, _) in tracks.iter().enumerate() {
+            if used_parallel_wave && let Some(slot) = staged_slots[index] {
                 self.finish_parallel_track_slot(
                     index,
                     slot,

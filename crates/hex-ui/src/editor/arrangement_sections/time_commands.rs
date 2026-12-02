@@ -295,6 +295,14 @@ impl EditorView {
         true
     }
 
+    /// Whether `Cmd+I` has a focused Arrangement time or section range to
+    /// insert silence into; otherwise the keystroke propagates to Arrangement
+    /// review-marker placement at the audible playhead.
+    pub(in crate::editor) fn has_arrangement_time_selection(&self, window: &Window) -> bool {
+        self.arrangement_time_commands_focused(window)
+            && self.arrangement_time_selection_beats().is_some()
+    }
+
     /// `Cmd+I`: Insert Silence / Time song-wide for the selected time span,
     /// rippling later content right and creating a new section for the inserted
     /// chunk.

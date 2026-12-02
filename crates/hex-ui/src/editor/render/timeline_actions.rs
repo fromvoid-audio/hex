@@ -204,8 +204,12 @@ impl EditorView {
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &InsertArrangementTime, window, cx| {
-            view.insert_arrangement_time(window);
-            cx.notify();
+            if view.has_arrangement_time_selection(window) {
+                view.insert_arrangement_time(window);
+                cx.notify();
+            } else {
+                cx.propagate();
+            }
         }))
         .on_action(cx.trace(|view, _: &ToggleFocalPoint, window, cx| {
             view.toggle_focal_point(window);

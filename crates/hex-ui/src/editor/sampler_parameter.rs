@@ -750,10 +750,10 @@ impl EditorView {
             control.target = target;
         }
         let active = hex_engine::sampler_parameter_active_on_control(parameter, device.state())
-            .unwrap_or(false);
-        let busy = self.edit_pending()
-            || self.gain_lane.draft.is_some()
-            || self.gain_lane.numeric_draft_active();
+            .unwrap_or(false)
+            && self.gain_lane.draft.is_none()
+            && !self.gain_lane.numeric_draft_active();
+        let busy = self.edit_pending();
         let availability = hex_widgets::ControlAvailability::for_edit(active, busy);
         let Some(control) = self.device_panel.sampler_parameter.controls.get(&parameter) else {
             return div().into_any_element();

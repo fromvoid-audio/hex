@@ -1106,3 +1106,71 @@ fn wide_pipelined_compensated_blocks_match_serial_and_fallback_at_clip_end() {
         }
     }
 }
+
+#[test]
+fn scene_beyond_wave_capacity_renders_last_track_and_capture() {
+    let mut f = fixture(
+        &[&[] as &[u32]; crate::wave_executor::MAX_WAVE_TASKS + 1],
+        32,
+    );
+    let track = *f.tracks.last().unwrap();
+    let asset = f.editor.project().track(track).unwrap().clips()[0].asset();
+    for (&id, audio) in &mut f.media {
+        if id != asset {
+            *audio = crate::Audio::new(48000, vec![[0.; 2]; 32]).unwrap();
+        }
+    }
+    let Created::Scene(scene) = f
+        .editor
+        .execute(Command::AddScene {
+            name: "last".into(),
+        })
+        .unwrap()
+    else {
+        panic!("expected scene")
+    };
+    f.editor
+        .execute(Command::CreateSessionAudioClip {
+            track,
+            scene,
+            asset,
+            name: "last".into(),
+            source_start: 0,
+            source_end: 32,
+        })
+        .unwrap();
+    let revision = PreparedRevision::prepare(
+        f.editor.project(),
+        &f.media,
+        Arc::new(crate::SineTable::new()),
+        None,
+    )
+    .unwrap();
+    let revision = Arc::new(revision);
+    let mut playback = SessionPlayback::new(Arc::clone(&revision)).unwrap();
+    playback
+        .apply(SessionPlaybackCommand::LaunchScene {
+            scene,
+            quantization: crate::LaunchQuantization::Immediate,
+        })
+        .unwrap();
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut launched = [[0.; 2]; 32];
+    playback.render(&mut launched).unwrap();
+    assert_eq!(launched[0], [0.25, -0.5]);
+    let mut playback = SessionPlayback::new_linear_arrangement_export(revision).unwrap();
+    playback.apply(SessionPlaybackCommand::Play).unwrap();
+    let plan = playback
+        .output_capture_plan(&[crate::OutputCaptureId::Track(track)], 32)
+        .unwrap();
+    let mut main = [[0.; 2]; 32];
+    let mut stem = [[0.; 2]; 32];
+    playback
+        .render_with_capture(
+            &mut main,
+            &mut crate::OutputCapture::new(&plan, &mut [&mut stem]),
+        )
+        .unwrap();
+    assert_eq!(main[0], [0.25, -0.5]);
+    assert_eq!(main, stem);
+}
