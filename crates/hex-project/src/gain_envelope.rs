@@ -56,8 +56,7 @@ impl Project {
                 || !track.gain_lane.spans.is_empty()
                 || track.has_mixer_automation()
                 || track
-                    .devices()
-                    .iter()
+                    .owned_devices()
                     .chain(track.instrument())
                     .any(|device| !device.automation().is_empty())
                 || track

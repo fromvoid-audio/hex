@@ -67,6 +67,14 @@ pub(crate) fn serial_unit_span(
     Ok(start..end)
 }
 
+impl crate::Track {
+    /// The processor and serial effects belong to this track. Instrument
+    /// devices belong to their shared source and are visited separately.
+    pub(crate) fn owned_devices(&self) -> impl Iterator<Item = &Device> {
+        self.midi_processor().into_iter().chain(self.devices())
+    }
+}
+
 impl Project {
     /// Each authored device root exactly once, including unbound retained sources.
     ///
@@ -82,7 +90,7 @@ impl Project {
     pub fn devices(&self) -> impl Iterator<Item = &Device> {
         self.tracks()
             .iter()
-            .flat_map(|track| track.midi_processor().into_iter().chain(track.devices()))
+            .flat_map(crate::Track::owned_devices)
             .chain(
                 self.return_tracks()
                     .iter()
