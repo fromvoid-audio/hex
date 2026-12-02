@@ -703,7 +703,7 @@ fn exclusive_directory_publication_refuses_even_empty_existing_directory_and_lin
 fn changed_render_never_replaces_a_confirmed_destination() {
     struct Change {
         dir: PathBuf,
-        replace: bool,
+        change: &'static str,
     }
     impl BlockRenderer for Change {
         fn render_block(&mut self, frames: &mut [Frame]) -> Result<(), ExportError> {
@@ -722,16 +722,30 @@ fn changed_render_never_replaces_a_confirmed_destination() {
                 })
                 .unwrap();
             let length = fs::metadata(&stage).unwrap().len();
-            if self.replace {
+            if self.change == "replace" {
                 fs::rename(&stage, self.dir.join("moved")).unwrap();
                 fs::write(&stage, vec![42; length as usize]).unwrap();
+            } else if self.change == "rewrite" {
+                fs::write(&stage, vec![42; length as usize]).unwrap();
+                let file = std::fs::OpenOptions::new()
+                    .write(true)
+                    .open(&stage)
+                    .unwrap();
+                file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000))
+                    .unwrap();
             } else {
                 fs::write(&stage, b"short").unwrap();
             }
             Ok(())
         }
     }
-    for (existing, replace) in [(true, true), (true, false), (false, false)] {
+    for (existing, change) in [
+        (true, "replace"),
+        (true, "short"),
+        (false, "short"),
+        (true, "rewrite"),
+        (false, "rewrite"),
+    ] {
         let dir = TestDir::new();
         let target = dir.0.join("mix.wav");
         if existing {
@@ -741,7 +755,7 @@ fn changed_render_never_replaces_a_confirmed_destination() {
         let result = publish(&target, 48000, 0, 2, &policy, || {
             Ok(Change {
                 dir: dir.0.clone(),
-                replace,
+                change,
             })
         });
         assert!(result.is_err());

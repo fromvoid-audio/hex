@@ -196,10 +196,21 @@ pub(crate) fn publish_encoded_with_gain<R: BlockRenderer>(
             return Err(ExportError::Invalid("rendered file length changed"));
         }
         renderer.before_publication()?;
-        // Create-new can publish by descriptor after a staging rename.
-        if matches!(publication, Publication::CreateNew) && inspect_render()?.len() != expected_len
-        {
-            return Err(ExportError::Invalid("rendered file length changed"));
+        if matches!(publication, Publication::CreateNew) {
+            let current = inspect_render()?;
+            if current.len() != expected_len {
+                return Err(ExportError::Invalid("rendered file length changed"));
+            }
+            // A staging rename may change Unix ctime while leaving the
+            // descriptor's data intact. If the name still refers to this
+            // file, require the same metadata as for confirmed replacement.
+            if current.modified().ok() != rendered.modified().ok()
+                || (!publication::unchanged_metadata(&rendered, &current)
+                    && std::fs::symlink_metadata(&temporary_path)
+                        .is_ok_and(|m| publication::unchanged_metadata(&current, &m)))
+            {
+                return Err(ExportError::Invalid("rendered file changed"));
+            }
         }
         Ok((clipped, actual_data_bytes, rendered))
     })();
