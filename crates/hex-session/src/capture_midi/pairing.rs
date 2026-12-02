@@ -59,7 +59,12 @@ pub(super) fn pair_phrase_notes(
             pitch: pending.pitch,
             channel: pending.channel,
             velocity: pending.velocity,
-            expression: pending.expression,
+            expression: pending
+                .expression_samples
+                .first()
+                .filter(|(ts, _)| *ts <= pending.start_ns)
+                .map(|(_, expr)| *expr)
+                .unwrap_or_default(),
             expression_samples: pending.expression_samples,
         });
     };
@@ -214,8 +219,38 @@ fn push_expr_sample(note: &mut PendingCaptureNote, timestamp_ns: u64) {
         last.1 = note.expression;
         return;
     }
-    if note.expression_samples.len() < MAX_NOTE_EXPRESSION_POINTS {
-        note.expression_samples
-            .push((timestamp_ns, note.expression));
+    let samples = &mut note.expression_samples;
+    if samples.len() == MAX_NOTE_EXPRESSION_POINTS {
+        // Keep both endpoints and drop the interior sample best approximated
+        // by its neighbors. Consider the new endpoint before removing anything.
+        let next = (timestamp_ns, note.expression);
+        let mut best = (f64::INFINITY, u64::MAX);
+        let mut remove = 1;
+        for i in 1..samples.len() {
+            let (t0, a) = samples[i - 1];
+            let (t, b) = samples[i];
+            let (t1, c) = samples.get(i + 1).copied().unwrap_or(next);
+            let fraction = (t - t0) as f64 / (t1 - t0) as f64;
+            let error = |a: f64, b: f64, c: f64| (a + (c - a) * fraction - b).abs();
+            // Compare pitch in cents and controller values in MIDI steps.
+            let deviation = error(
+                a.pitch_offset_cents.into(),
+                b.pitch_offset_cents.into(),
+                c.pitch_offset_cents.into(),
+            )
+            .max(error(
+                a.pressure.into(),
+                b.pressure.into(),
+                c.pressure.into(),
+            ))
+            .max(error(a.timbre.into(), b.timbre.into(), c.timbre.into()));
+            let score = (deviation, t1 - t0);
+            if score < best {
+                best = score;
+                remove = i;
+            }
+        }
+        samples.remove(remove);
     }
+    samples.push((timestamp_ns, note.expression));
 }
