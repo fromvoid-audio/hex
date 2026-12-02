@@ -12,6 +12,65 @@ use crate::{
 };
 use std::sync::Arc;
 
+fn extend_recording_clip(
+    project: &mut Project,
+    clip: ClipId,
+    length: BeatTime,
+) -> Result<(), Invalid> {
+    let original = project
+        .midi_clip(clip)
+        .ok_or(Invalid("midi clip no longer exists"))?;
+    if original.content_view().is_some() || original.looping() || !original.active() {
+        return Err(Invalid(
+            "extending midi recording requires an active forward non-looping clip",
+        ));
+    }
+    validate_clip(original.start, length)?;
+    if length < original.length {
+        return Err(Invalid("extending midi clip cannot shrink its length"));
+    }
+    let original_length = original.length;
+    let original_source_length = original.source().source_length();
+    let needed_source = original
+        .source_start()
+        .raw()
+        .checked_add(original.playback_offset().raw())
+        .and_then(|start| start.checked_add(length.raw()))
+        .map(BeatTime::from_raw)
+        .ok_or(Invalid("midi clip source extent overflow"))?;
+    let old_end = needed_source.raw() - (length.raw() - original_length.raw());
+    if old_end > original.source().effective_end().raw() {
+        return Err(Invalid("recording clip extends beyond its audible source"));
+    }
+    if length > original_length
+        && old_end < original_source_length.raw()
+        && original.notes().iter().any(|note| {
+            note.start() < needed_source
+                && note.start().raw().saturating_add(note.duration().raw()) > old_end
+        })
+    {
+        return Err(Invalid(
+            "extending midi recording would expose hidden source notes",
+        ));
+    }
+    if needed_source > original.source().effective_end() {
+        let source = project.midi_source_mut(clip)?;
+        if needed_source > original_source_length {
+            source.source_length = needed_source;
+        }
+        source.loop_end = needed_source;
+    }
+    if length > original_length {
+        let mut target = project
+            .midi_clip(clip)
+            .ok_or(Invalid("midi clip no longer exists"))?
+            .clone();
+        target.length = length;
+        crate::clip_group::replace_midi(project, target)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, Invalid> {
     let grow_source = matches!(&command, Command::UpdateMidiNotesWithSourceExtent { .. });
     match command {
@@ -148,42 +207,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             if notes.is_empty() {
                 return Err(Invalid("midi note edit batch must not be empty"));
             }
-            let original = project
-                .midi_clip(clip)
-                .ok_or(Invalid("midi clip no longer exists"))?;
-            if original.content_view().is_some() || original.looping() || !original.active() {
-                return Err(Invalid(
-                    "extending midi recording requires an active forward non-looping clip",
-                ));
-            }
-            validate_clip(original.start, length)?;
-            if length < original.length {
-                return Err(Invalid("extending midi clip cannot shrink its length"));
-            }
-            let original_length = original.length;
-            let original_source_length = original.source().source_length();
-            let needed_source = original
-                .source_start()
-                .raw()
-                .checked_add(original.playback_offset().raw())
-                .and_then(|start| start.checked_add(length.raw()))
-                .map(BeatTime::from_raw)
-                .ok_or(Invalid("midi clip source extent overflow"))?;
-            if needed_source > original_source_length {
-                let source = project.midi_source_mut(clip)?;
-                source.source_length = needed_source;
-                if source.loop_end < needed_source {
-                    source.loop_end = needed_source;
-                }
-            }
-            if length > original_length {
-                let mut target = project
-                    .midi_clip(clip)
-                    .ok_or(Invalid("midi clip no longer exists"))?
-                    .clone();
-                target.length = length;
-                crate::clip_group::replace_midi(project, target)?;
-            }
+            extend_recording_clip(project, clip, length)?;
             crate::midi_batch::edit(project, clip, Vec::new(), notes)
         }
         Command::ExtendMidiClipWithExpressiveNotes {
@@ -198,42 +222,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
                 note.expression.validate()?;
                 validate_note_expression_points(&note.expression_points, note.duration)?;
             }
-            let original = project
-                .midi_clip(clip)
-                .ok_or(Invalid("midi clip no longer exists"))?;
-            if original.content_view().is_some() || original.looping() || !original.active() {
-                return Err(Invalid(
-                    "extending midi recording requires an active forward non-looping clip",
-                ));
-            }
-            validate_clip(original.start, length)?;
-            if length < original.length {
-                return Err(Invalid("extending midi clip cannot shrink its length"));
-            }
-            let original_length = original.length;
-            let original_source_length = original.source().source_length();
-            let needed_source = original
-                .source_start()
-                .raw()
-                .checked_add(original.playback_offset().raw())
-                .and_then(|start| start.checked_add(length.raw()))
-                .map(BeatTime::from_raw)
-                .ok_or(Invalid("midi clip source extent overflow"))?;
-            if needed_source > original_source_length {
-                let source = project.midi_source_mut(clip)?;
-                source.source_length = needed_source;
-                if source.loop_end < needed_source {
-                    source.loop_end = needed_source;
-                }
-            }
-            if length > original_length {
-                let mut target = project
-                    .midi_clip(clip)
-                    .ok_or(Invalid("midi clip no longer exists"))?
-                    .clone();
-                target.length = length;
-                crate::clip_group::replace_midi(project, target)?;
-            }
+            extend_recording_clip(project, clip, length)?;
             crate::midi_batch::edit_expressive(project, clip, Vec::new(), notes)
         }
         Command::StretchMidiClipEdge { clip, edge, beat } => {
