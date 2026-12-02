@@ -93,18 +93,24 @@ fn validate_unordered_occupancy(
     Ok(())
 }
 
-fn sources(project: &Project) -> impl Iterator<Item = &Arc<MidiSource>> {
+fn contents(project: &Project) -> impl Iterator<Item = &Arc<crate::MidiContent>> {
     project
         .tracks
         .iter()
-        .flat_map(|track| track.content.midi_clips.iter().map(|clip| &clip.source))
+        .flat_map(|track| {
+            track
+                .content
+                .midi_clips
+                .iter()
+                .map(|clip| &clip.source.content)
+        })
         .chain(
             project
                 .session
                 .cells
                 .iter()
                 .filter_map(|cell| match &cell.content {
-                    crate::SessionCellContent::Midi(clip) => Some(&clip.source),
+                    crate::SessionCellContent::Midi(clip) => Some(&clip.source.content),
                     _ => None,
                 }),
         )
@@ -112,23 +118,28 @@ fn sources(project: &Project) -> impl Iterator<Item = &Arc<MidiSource>> {
 
 impl Project {
     /// Final private-candidate guard, including copy/flatten/alternate callers.
-    /// Unchanged COW sources need no note traversal. Borrowing both projects
-    /// prevents source-address reuse; this local identity set owns no sources.
+    /// Occupancy depends only on immutable notes, independent of placement
+    /// markers. Borrowing both projects prevents content-address reuse.
     pub(crate) fn validate_changed_midi_occupancy(&self, before: &Self) -> Result<(), Invalid> {
-        if sources(self)
+        if contents(self)
             .map(Arc::as_ptr)
-            .eq(sources(before).map(Arc::as_ptr))
+            .eq(contents(before).map(Arc::as_ptr))
         {
             return Ok(());
         }
         let mut validated = HashSet::new();
         validated
-            .try_reserve(sources(before).count())
+            .try_reserve(contents(before).count())
             .map_err(|_| Invalid("could not reserve midi source validation identities"))?;
-        validated.extend(sources(before).map(Arc::as_ptr));
-        for source in sources(self) {
-            if !validated.contains(&Arc::as_ptr(source)) {
-                validate_occupancy(&source.notes)?;
+        validated.extend(contents(before).map(Arc::as_ptr));
+        for content in contents(self) {
+            let identity = Arc::as_ptr(content);
+            if !validated.contains(&identity) {
+                validate_occupancy(&content.notes)?;
+                validated
+                    .try_reserve(1)
+                    .map_err(|_| Invalid("could not reserve midi source validation identities"))?;
+                validated.insert(identity);
             }
         }
         Ok(())

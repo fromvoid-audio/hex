@@ -601,6 +601,23 @@ fn alias_refusal_and_malformed_snapshots_preserve_ids_and_history() {
 }
 
 #[test]
+fn shared_note_content_is_rechecked_when_a_candidate_replaces_it() {
+    let (mut editor, _, original) = midi();
+    let alias = duplicate(&mut editor, original);
+    let before = editor.project();
+    let mut candidate = before.clone();
+    candidate.midi_source_mut(alias).unwrap().looping = true;
+    assert!(candidate.validate_changed_midi_occupancy(before).is_ok());
+    let source = candidate.midi_source_mut(original).unwrap();
+    let duplicate = source.notes[0].clone();
+    source.notes.push(duplicate);
+    let content = Arc::clone(&source.content);
+    candidate.midi_source_mut(alias).unwrap().content = content;
+    assert!(candidate.validate_changed_midi_occupancy(before).is_err());
+    assert_eq!(before.midi_source(alias).unwrap().notes().len(), 1);
+}
+
+#[test]
 fn unrelated_edits_retain_effective_source_identity_for_every_alias() {
     let (mut editor, track, original) = midi();
     let alias = duplicate(&mut editor, original);
