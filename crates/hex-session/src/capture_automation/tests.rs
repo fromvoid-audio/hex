@@ -1,4 +1,6 @@
 use super::*;
+use hex_engine::NativeDeviceClass;
+use hex_lattice_contract::ParameterValue;
 use hex_lattice_contract::{DeviceTypeId, ParameterId};
 use hex_project::{Created, Editor};
 
@@ -953,4 +955,42 @@ fn mixed_loop_passes_match_incremental_range_replacement() {
         merge_passes(input),
         expected.into_iter().collect::<Vec<_>>()
     );
+}
+
+#[test]
+fn drag_normalization_checks_each_value_and_expires_with_the_project_or_device() {
+    use std::sync::Arc;
+    let (mut editor, track, device, _) = make_project_with_utility_and_return();
+    let mut project = Arc::new(editor.project().clone());
+    let state = project.device(device).unwrap().state().clone();
+    let Created::Device(absent) = editor
+        .execute(Command::InsertDevice {
+            track,
+            before: None,
+            state,
+        })
+        .unwrap()
+    else {
+        panic!("expected device")
+    };
+    let mut cache = DeviceCaptureNormalizer::default();
+    let gain = DeviceAutomationTarget::Parameter(ParameterId::new(1).unwrap());
+    let value = ParameterValue::Float(0.5);
+    for target in [gain, DeviceAutomationTarget::HostInputGain, gain] {
+        for value in [
+            value,
+            ParameterValue::Float(f32::NAN),
+            ParameterValue::Float(1.0),
+        ] {
+            assert_eq!(
+                cache.normalize(&project, device, target, value),
+                normalize_device_parameter_value(&project, device, target, value)
+            );
+        }
+    }
+    assert!(cache.normalize(&project, device, gain, value).is_some());
+    assert!(cache.normalize(&project, absent, gain, value).is_none());
+    assert!(cache.normalize(&project, device, gain, value).is_some());
+    *Arc::make_mut(&mut project) = Project::new(48_000).unwrap();
+    assert!(cache.normalize(&project, device, gain, value).is_none());
 }

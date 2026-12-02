@@ -4,6 +4,7 @@ use super::*;
 use gpui::{AppContext, Modifiers, TestAppContext, VisualTestContext};
 use hex_lattice_contract::{DeviceTypeId, ParameterId};
 use hex_project::BeatTime;
+use hex_session::capture_automation::normalize_device_parameter_value;
 use hex_session::service::Service;
 use std::sync::Arc;
 

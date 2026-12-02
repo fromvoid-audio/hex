@@ -1,0 +1,125 @@
+use hex_engine::{NativeDeviceClass, NativeDeviceParameterView, NativeDeviceView};
+use hex_lattice_contract::{DeviceAutomationTarget, HostGain, ParameterKind, ParameterValue};
+use hex_project::{DeviceId, DeviceUnitClass, Project};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Weak},
+};
+
+/// Retain only the last device's view and approved targets. A weak reference
+/// distinguishes snapshots without keeping old projects alive across edits.
+#[derive(Default)]
+pub struct DeviceCaptureNormalizer {
+    project: Weak<Project>,
+    device: Option<DeviceId>,
+    view: Option<NativeDeviceView>,
+    approved: BTreeMap<DeviceAutomationTarget, Law>,
+}
+
+impl DeviceCaptureNormalizer {
+    pub fn normalize(
+        &mut self,
+        project: &Arc<Project>,
+        device: DeviceId,
+        target: DeviceAutomationTarget,
+        value: ParameterValue,
+    ) -> Option<(f32, bool)> {
+        if self.device != Some(device) || self.project.as_ptr() != Arc::as_ptr(project) {
+            self.project = Arc::downgrade(project);
+            self.device = Some(device);
+            self.view = None;
+            self.approved.clear();
+        }
+        let law = match self.approved.entry(target) {
+            std::collections::btree_map::Entry::Occupied(entry) => *entry.get(),
+            std::collections::btree_map::Entry::Vacant(entry) => {
+                *entry.insert(resolve(project, device, target, &mut self.view)?)
+            }
+        };
+        law.normalize(self.view.as_ref(), value)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Law {
+    Host,
+    Parameter(usize),
+}
+
+impl Law {
+    fn normalize(
+        self,
+        view: Option<&NativeDeviceView>,
+        value: ParameterValue,
+    ) -> Option<(f32, bool)> {
+        match self {
+            Self::Host => {
+                let ParameterValue::Float(db) = value else {
+                    return None;
+                };
+                Some((HostGain::from_db(db).ok()?.normalized(), false))
+            }
+            Self::Parameter(index) => {
+                let NativeDeviceParameterView {
+                    descriptor,
+                    semantics,
+                    ..
+                } = *view?.parameters.get(index)?;
+                let normalized = semantics?.normalization.normalize(descriptor, value).ok()?;
+                let discrete = matches!(
+                    descriptor.kind,
+                    ParameterKind::Bool | ParameterKind::Choice { .. }
+                );
+                Some((normalized, discrete))
+            }
+        }
+    }
+}
+
+/// Convert a native or host device `ParameterValue` into canonical normalized
+/// `0.0..=1.0` automation space alongside whether the parameter is discrete.
+pub fn normalize_device_parameter_value(
+    project: &Project,
+    device: DeviceId,
+    target: DeviceAutomationTarget,
+    value: ParameterValue,
+) -> Option<(f32, bool)> {
+    let mut view = None;
+    resolve(project, device, target, &mut view)?.normalize(view.as_ref(), value)
+}
+
+fn resolve(
+    project: &Project,
+    device: DeviceId,
+    target: DeviceAutomationTarget,
+    view: &mut Option<NativeDeviceView>,
+) -> Option<Law> {
+    if !hex_engine::project_device_automation_target_supported(project, device, target) {
+        return None;
+    }
+    match target {
+        DeviceAutomationTarget::Vst3 { .. } => None,
+        DeviceAutomationTarget::HostInputGain | DeviceAutomationTarget::HostOutputGain => {
+            Some(Law::Host)
+        }
+        DeviceAutomationTarget::Parameter(parameter) => {
+            if view.is_none() {
+                let location = project.device_location(device)?;
+                let class = match location.class {
+                    DeviceUnitClass::MidiProcessor => NativeDeviceClass::MidiProcessor,
+                    DeviceUnitClass::Instrument => NativeDeviceClass::Instrument,
+                    DeviceUnitClass::Effect => NativeDeviceClass::Effect,
+                };
+                *view = Some(
+                    hex_engine::native_device_view_for_class(class, location.device.state())
+                        .ok()?,
+                );
+            }
+            view.as_ref()?
+                .parameters
+                .iter()
+                .position(|entry| entry.descriptor.id == parameter)
+                .map(Law::Parameter)
+        }
+    }
+}
