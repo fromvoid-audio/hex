@@ -175,10 +175,18 @@ impl CaptureMidiBuffer {
             .filter(|(_, e)| relevant(e));
         let (mut phrase_start_idx, onset) = recent.find(|(_, e)| is_onset(e.kind))?;
         let phrase_playing = onset.transport.playing;
+        let mut timeline_rate = (phrase_playing && onset.transport.sample_rate != 0)
+            .then_some(onset.transport.sample_rate);
         // Pairing determines stopped silence from actual key and pedal releases.
         for (idx, ev) in recent {
             if ev.transport.playing != phrase_playing {
                 break;
+            }
+            if phrase_playing && ev.transport.sample_rate != 0 {
+                if timeline_rate.is_some_and(|rate| rate != ev.transport.sample_rate) {
+                    break;
+                }
+                timeline_rate = Some(ev.transport.sample_rate);
             }
             if is_onset(ev.kind) {
                 phrase_start_idx = idx;
@@ -206,10 +214,15 @@ impl CaptureMidiBuffer {
         let phrase = self.events.range(phrase_start_idx..).filter(relevant);
         let latest_event_ns = phrase.clone().next_back()?.timestamp_ns;
         let close_ns = now_ns.max(latest_event_ns);
-        let sample_rate = phrase
-            .clone()
-            .rev()
-            .find_map(|e| (e.transport.sample_rate > 0).then_some(e.transport.sample_rate))
+        // A release or controller delivered after a rate change must not
+        // relabel earlier arrangement anchors with the new sample rate.
+        let sample_rate = timeline_rate
+            .or_else(|| {
+                phrase
+                    .clone()
+                    .rev()
+                    .find_map(|e| (e.transport.sample_rate > 0).then_some(e.transport.sample_rate))
+            })
             .or((now_transport.sample_rate != 0).then_some(now_transport.sample_rate))
             .unwrap_or(44_100);
 
