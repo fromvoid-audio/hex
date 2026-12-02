@@ -202,11 +202,17 @@ impl MidiTake {
                         .loop_region
                         .filter(|_| expected_pass > self.held[index].start_pass)
                         .map(|(_, loop_end)| loop_end.min(self.end));
-                    let close_frame = wrapped_hold.unwrap_or_else(|| frame.min(self.end));
-                    if close_frame <= self.held[index].note.start_frame
-                        && (self.latency_frames == 0 || close_frame != self.first)
-                    {
-                        return Err("midi take note has no positive duration");
+                    let mut close_frame = wrapped_hold.unwrap_or_else(|| frame.min(self.end));
+                    let start = self.held[index].note.start_frame;
+                    if close_frame < start {
+                        return Err("midi take release precedes its onset");
+                    }
+                    // A matched onset and release can share a delivery frame.
+                    // Accepted onsets are strictly inside the take and pass,
+                    // so a one-frame gate fits. Keep omitting pairs collapsed
+                    // onto the first frame by preroll compensation.
+                    if close_frame == start && (self.latency_frames == 0 || start != self.first) {
+                        close_frame += 1;
                     }
                     let mut held = self.held.swap_remove(index);
                     held.note.end_frame = close_frame;
@@ -572,6 +578,54 @@ mod preview_tests {
             loop_pass: 0,
         };
         (source, origin)
+    }
+
+    #[test]
+    fn tied_release_on_the_final_frame_keeps_the_take_and_expression() {
+        let (source, origin) = hardware_origin();
+        let mut take = MidiTake::new(0, 100, origin).unwrap();
+        let mut push = |occurrence_id, frame, event| {
+            take.push(
+                AcceptedMidiNote {
+                    source,
+                    occurrence_id,
+                    performance_frame: frame,
+                    event,
+                },
+                frame,
+            )
+            .unwrap()
+        };
+        push(
+            1,
+            5,
+            MidiCaptureEvent::On {
+                pitch: 60,
+                velocity: 99,
+            },
+        );
+        push(1, 40, MidiCaptureEvent::Off);
+        push(
+            2,
+            99,
+            MidiCaptureEvent::On {
+                pitch: 62,
+                velocity: 88,
+            },
+        );
+        push(2, 99, MidiCaptureEvent::Pressure { value: 76 });
+        push(2, 99, MidiCaptureEvent::Off);
+        let stop = MidiCaptureClock {
+            content_frame: 100,
+            performance_frame: 100,
+            ..origin
+        };
+        assert_eq!(take.finish(stop).unwrap(), 100);
+        let notes = take.notes();
+        assert_eq!(notes.len(), 2);
+        assert_eq!((notes[0].start_frame, notes[0].end_frame), (5, 40));
+        assert_eq!((notes[1].start_frame, notes[1].end_frame), (99, 100));
+        assert_eq!(take.note_expressions()[1].initial.pressure, 76);
     }
 
     #[test]
