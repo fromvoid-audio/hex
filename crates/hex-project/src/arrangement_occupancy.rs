@@ -104,7 +104,7 @@ fn ramp(clip: &Clip, tempo: &TempoMap, incoming: bool) -> Result<Option<(i128, i
     };
     Ok(project(start)?.zip(project(end)?))
 }
-fn crossfade_covers(a: &Clip, b: &Clip, tempo: &TempoMap) -> Result<bool, Invalid> {
+pub(crate) fn crossfade_covers(a: &Clip, b: &Clip, tempo: &TempoMap) -> Result<bool, Invalid> {
     let first = i128::from(a.start().max(b.start()));
     let last = i128::from((a.start() + a.duration()).min(b.start() + b.duration()) - 1);
     let covers =

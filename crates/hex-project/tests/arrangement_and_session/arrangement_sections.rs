@@ -2218,6 +2218,40 @@ fn repeatedly_duplicating_beat_aligned_audio_never_overlaps_at_rounded_section_f
         selected = copy;
     }
 
+    // A section edge may now fall a sample inside a musical placement.
+    // Reordering must keep these seven clips whole, including their PCM lengths.
+    let sizes = |project: &Project| {
+        project.tracks()[0]
+            .clips()
+            .iter()
+            .map(|clip| (clip.id(), clip.duration()))
+            .collect::<std::collections::BTreeMap<_, _>>()
+    };
+    let original = sizes(editor.project());
+    for (from, to) in [(1, 4), (0, 6), (0, 3)]
+        .into_iter()
+        .chain((0..7).flat_map(|from| {
+            (0..7)
+                .filter(move |&to| from != to)
+                .map(move |to| (from, to))
+        }))
+    {
+        let sections = editor.project().arrangement_sections();
+        editor
+            .execute(Command::ReorderSectionAfter {
+                section: sections[from].id(),
+                after: sections[to].id(),
+            })
+            .unwrap();
+        assert_eq!(sizes(editor.project()), original);
+        let clips = editor.project().tracks()[0].clips();
+        assert!(
+            clips
+                .windows(2)
+                .all(|pair| pair[0].start() + pair[0].duration() <= pair[1].start())
+        );
+    }
+
     // Projects saved before the fix can already carry a first copy whose
     // frozen processing spans one sample past its nominal section fence.
     let (section, mut legacy) = first_copy.unwrap();

@@ -208,6 +208,24 @@ impl SectionReorderPreview {
         cuts
     }
 }
+/// An authored musical edge can carry a one-sample placement residual.
+fn audio_fence(clip: &crate::Clip, end: u64, frame: u64) -> u64 {
+    let Some(edit) = clip
+        .audio_edit()
+        .filter(|edit| edit.live_musical_start().is_some())
+    else {
+        return frame;
+    };
+    let nominal = |actual: u64, offset: i8| i128::from(actual) - i128::from(offset);
+    if i128::from(frame) == nominal(clip.start(), edit.placement_start_offset) {
+        clip.start()
+    } else if i128::from(frame) == nominal(end, edit.placement_end_offset) {
+        end
+    } else {
+        frame
+    }
+}
+
 impl Project {
     pub fn arrangement_sections(&self) -> &[ArrangementSection] {
         &self.arrangement_sections

@@ -59,20 +59,7 @@ fn append_audio(
         if frames.copy_length.is_some() {
             return frame;
         }
-        let Some(edit) = original
-            .audio_edit()
-            .filter(|edit| edit.live_musical_start().is_some())
-        else {
-            return frame;
-        };
-        let nominal = |actual: u64, offset: i8| i128::from(actual) - i128::from(offset);
-        if i128::from(frame) == nominal(original.start(), edit.placement_start_offset) {
-            original.start()
-        } else if i128::from(frame) == nominal(clip_end, edit.placement_end_offset) {
-            clip_end
-        } else {
-            frame
-        }
+        crate::arrangement_sections::audio_fence(original, clip_end, frame)
     };
     let (start_frame, end_frame, frame_length) =
         (fence(frames.start), fence(frames.end), frames.length);
