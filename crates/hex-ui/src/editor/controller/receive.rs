@@ -240,6 +240,9 @@ impl EditorView {
         }
         if event.request_complete && !event.plugin_parameter_observation {
             self.worker_requests_pending = self.worker_requests_pending.saturating_sub(1);
+            self.complete_direct_capture(
+                (event.error.is_none() && !event.project_replaced).then_some(&event.state.project),
+            );
         }
         if self
             .browser

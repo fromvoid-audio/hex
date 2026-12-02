@@ -339,7 +339,6 @@ impl EditorView {
                 return false;
             }
         }
-        self.record_capture_automation_request(&request);
         #[cfg(test)]
         match &request {
             Request::CopyTimeRange(_) => self.test_probes.last_time_request = Some(("copy", None)),
