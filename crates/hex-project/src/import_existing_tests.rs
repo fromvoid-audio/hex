@@ -421,3 +421,40 @@ fn captured_gain_refusal_preserves_project_and_redo() {
     assert_eq!(editor.project(), &before);
     assert!(editor.can_redo());
 }
+
+#[test]
+fn progressive_import_preserves_separate_edits_and_refused_parts_do_not_consume_history() {
+    let (mut editor, track, _) = fixture();
+    let part = |editor: &mut Editor, start, reject| {
+        editor.execute_grouped_audio_imports_prepared(
+            vec![new_import(track, start, "part.wav", 10, false)],
+            AudioImportWarp::Off,
+            None,
+            Some(42),
+            |_, _| {
+                if reject {
+                    Err(Invalid("refused"))
+                } else {
+                    Ok(())
+                }
+            },
+        )
+    };
+    part(&mut editor, 100, false).unwrap();
+    assert!(part(&mut editor, 110, true).is_err());
+    part(&mut editor, 110, false).unwrap();
+    editor
+        .execute(Command::AddTrack {
+            name: "separate".into(),
+        })
+        .unwrap();
+    part(&mut editor, 120, false).unwrap();
+    assert!(editor.undo());
+    assert_eq!(editor.project().tracks().len(), 2);
+    assert!(editor.undo());
+    assert_eq!(editor.project().tracks()[0].clips().len(), 3);
+    assert!(editor.undo());
+    assert_eq!(editor.project().tracks()[0].clips().len(), 1);
+    assert!(editor.redo());
+    assert_eq!(editor.project().tracks()[0].clips().len(), 3);
+}

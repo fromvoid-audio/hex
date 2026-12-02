@@ -453,6 +453,115 @@ mod tests {
     }
 
     #[test]
+    fn completed_stems_join_running_playback_without_resetting_the_cursor() {
+        check_progressive_playback(3, 48000);
+    }
+
+    #[test]
+    #[ignore = "extended native publication stress fixture"]
+    fn forty_seven_stems_join_running_playback() {
+        check_progressive_playback(47, 480000);
+    }
+
+    fn check_progressive_playback(count: u64, frames: u32) {
+        use hex_session::{
+            import_batch::AudioBatchDestination, import_batch_decode::AudioBatchContext,
+        };
+        let _native = native_fixture();
+        let files = Files::new();
+        let mut h = StalledHarness::new(Duration::from_secs(1));
+        let mut position = 0;
+        for revision in 0..count {
+            let path = files.0.join(format!("stem-{revision}.wav"));
+            write_wav(&path, 0);
+            let mut bytes = std::fs::read(&path).unwrap();
+            bytes[4..8].copy_from_slice(&(36u32 + 2 * frames).to_le_bytes());
+            bytes[40..44].copy_from_slice(&(2 * frames).to_le_bytes());
+            // Vary the first sample so each stem has a distinct content identity.
+            bytes.extend((revision as i16).to_le_bytes());
+            bytes.extend(512i16.to_le_bytes().repeat(frames as usize - 1));
+            std::fs::write(&path, bytes).unwrap();
+            let (mut request, _) = Request::audio_batch(
+                vec![path],
+                AudioBatchDestination::NewTracks {
+                    before_track: None,
+                    start: 0,
+                },
+                AudioBatchContext {
+                    project_generation: 0,
+                    revision,
+                    active_gesture: false,
+                },
+            )
+            .unwrap();
+            if let Request::ImportAudioBatch { options, .. } = &mut request {
+                options.history_group = Some(0);
+            }
+            h.service.submit(request).unwrap();
+            if revision == 1 {
+                // Use the editor's fenced Play while the second file is pending.
+                let audio = h.audio.as_mut().unwrap();
+                let source = audio.status().unwrap().recording_source().unwrap();
+                audio
+                    .control
+                    .play_from_with_note_chase_source_with_ticket(
+                        0,
+                        hex_engine::NoteChase::On,
+                        source,
+                    )
+                    .unwrap();
+                // A streamed seek can require multiple callbacks to prime.
+                let deadline = Instant::now() + Duration::from_secs(1);
+                while !h
+                    .audio
+                    .as_ref()
+                    .unwrap()
+                    .status()
+                    .unwrap()
+                    .playing
+                    .load(Acquire)
+                {
+                    h.render_once();
+                    assert!(Instant::now() < deadline, "play was not acknowledged");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            }
+            let event = h.recv_event(true, Duration::from_secs(3));
+            h.pump_audio_events();
+            assert!(event.error.is_none(), "{:?}", event.error);
+            if revision == 0 {
+                h.render_once();
+                continue;
+            }
+            let deadline = Instant::now() + Duration::from_secs(1);
+            loop {
+                let mut pcm = [[0.; 2]; 64];
+                h.backend
+                    .lock()
+                    .unwrap()
+                    .as_mut()
+                    .unwrap()
+                    .render_direct(&mut pcm, &mut [0.; 128])
+                    .unwrap();
+                let status = h.audio.as_ref().unwrap().status().unwrap();
+                let now = status.position.load(Acquire);
+                assert!(now >= position, "playhead rewound on stem {revision}");
+                position = now;
+                if pcm[63][0] >= (revision + 1) as f32 / 64. - 0.001 {
+                    assert!(status.playing.load(Acquire));
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "stem {revision} did not join: {:?}",
+                    pcm[63]
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+    }
+
+    #[test]
     fn forty_seven_file_batch_installs_through_native_publication() {
         use hex_session::{
             import_batch::AudioBatchDestination, import_batch_decode::AudioBatchContext,

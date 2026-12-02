@@ -90,6 +90,7 @@ impl StagedProjectHistory {
 }
 
 pub struct Editor {
+    import_group: Option<u64>,
     project: Arc<Project>,
     undo: VecDeque<HistoryEntry>,
     redo: Vec<HistoryEntry>,
@@ -111,6 +112,7 @@ impl Editor {
             capacity,
             identity: Arc::new(()),
             history_revision: 0,
+            import_group: None,
         })
     }
     pub fn project(&self) -> &Project {
@@ -267,6 +269,7 @@ impl Editor {
     }
 
     fn advance_history_revision(&mut self) {
+        self.import_group = None;
         self.history_revision = self.history_revision.saturating_add(1);
     }
 

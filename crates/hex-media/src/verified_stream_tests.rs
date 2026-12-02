@@ -987,3 +987,23 @@ fn sequential_reads_within_one_64kib_page_reuse_cached_verified_page_and_single_
         "sequential 16 KiB reads within one 64 KiB raw page must reuse the verified cache"
     );
 }
+
+#[test]
+fn finite_proof_requires_complete_decode_and_belongs_only_to_the_verified_manifest() {
+    let fixture = TempFile::create(&float32_wav(&[[0.1, 0.2]; 8]));
+    let mut reader = VerifiedWavReader::open(fixture.path(), limits(8)).unwrap();
+    let original = reader.manifest().clone();
+    let mut output = [[0.; 2]; 4];
+    for gap in [true, false] {
+        let mut pass = reader.track_complete_verification(1024).unwrap();
+        pass.read_frames_into_with_cancel(0, &mut output, || false)
+            .unwrap();
+        pass.read_frames_into_with_cancel(if gap { 5 } else { 4 }, &mut output, || false)
+            .unwrap();
+        pass.finish(|| false).unwrap();
+        assert_eq!(original.has_finite_samples(), !gap);
+    }
+    let fresh = VerifiedWavReader::open(fixture.path(), limits(8)).unwrap();
+    assert_eq!(&original, fresh.manifest());
+    assert!(!fresh.manifest().has_finite_samples());
+}

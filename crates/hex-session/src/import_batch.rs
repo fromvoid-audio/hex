@@ -14,6 +14,8 @@ pub struct AudioImportOptions {
     pub overwrite: bool,
     /// With a new-track destination, concatenate onto the first created track.
     pub sequence_on_new_track: bool,
+    /// First service revision of a progressive drop, scoped to this editor.
+    pub history_group: Option<u64>,
     /// Captured linear gain for newly created Arrangement or Console tracks.
     pub new_track_gain: Option<f32>,
 }
@@ -31,6 +33,7 @@ impl Default for AudioImportOptions {
             warp: hex_project::AudioImportWarp::Off,
             overwrite: true,
             sequence_on_new_track: false,
+            history_group: None,
             new_track_gain: None,
         }
     }
@@ -532,10 +535,11 @@ impl Session {
         let limits = self.native_reservation;
         let max_frames = self.max_resident_frames;
         let shutdown = &self.shutdown;
-        let (_, (created, revision)) = self.editor.execute_audio_imports_with_track_gain_prepared(
+        let (_, (created, revision)) = self.editor.execute_grouped_audio_imports_prepared(
             commands,
             options.warp,
             options.new_track_gain,
+            options.history_group,
             |candidate, results| {
                 let created =
                     console::normalize(candidate, results, console_cell, residents.len())?;

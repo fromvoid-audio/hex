@@ -11,7 +11,7 @@ impl Editor {
         commands: Vec<Command>,
         prepare: impl FnOnce(&Project, &[Created]) -> Result<T, E>,
     ) -> Result<(Vec<Created>, T), E> {
-        self.execute_batch_prepared(commands, None, prepare)
+        self.execute_batch_prepared(commands, None, None, prepare)
     }
 
     /// Import an Arrangement audio batch as one replacement plan. Console imports
@@ -51,6 +51,19 @@ impl Editor {
         commands: Vec<Command>,
         warp: crate::AudioImportWarp,
         new_track_gain: Option<f32>,
+        prepare: impl FnOnce(&Project, &[Created]) -> Result<T, E>,
+    ) -> Result<(Vec<Created>, T), E> {
+        self.execute_grouped_audio_imports_prepared(commands, warp, new_track_gain, None, prepare)
+    }
+
+    /// Consecutive parts of a progressive Arrangement import share one undo edge.
+    /// Any intervening history mutation closes the group. Refusal never extends it.
+    pub fn execute_grouped_audio_imports_prepared<T, E: From<Invalid>>(
+        &mut self,
+        commands: Vec<Command>,
+        warp: crate::AudioImportWarp,
+        new_track_gain: Option<f32>,
+        group: Option<u64>,
         prepare: impl FnOnce(&Project, &[Created]) -> Result<T, E>,
     ) -> Result<(Vec<Created>, T), E> {
         if new_track_gain.is_some_and(|gain| !gain.is_finite() || !(0.0..=2.0).contains(&gain)) {
@@ -93,6 +106,7 @@ impl Editor {
         self.execute_batch_prepared(
             commands,
             arrangement.then_some((warp, new_track_gain)),
+            group.filter(|_| arrangement),
             prepare,
         )
     }
@@ -101,6 +115,7 @@ impl Editor {
         &mut self,
         commands: Vec<Command>,
         arrangement_import: Option<(crate::AudioImportWarp, Option<f32>)>,
+        group: Option<u64>,
         prepare: impl FnOnce(&Project, &[Created]) -> Result<T, E>,
     ) -> Result<(Vec<Created>, T), E> {
         if commands.len() > crate::MAX_CLIPS {
@@ -151,7 +166,13 @@ impl Editor {
         };
         let prepared = prepare(&candidate, &results)?;
         if changed {
-            self.commit_candidate(candidate, None, section_publication, false);
+            if group.is_some() && self.import_group == group && !self.undo.is_empty() {
+                self.project = candidate;
+                self.advance_history_revision();
+            } else {
+                self.commit_candidate(candidate, None, section_publication, false);
+            }
+            self.import_group = group;
         }
         Ok((results, prepared))
     }
