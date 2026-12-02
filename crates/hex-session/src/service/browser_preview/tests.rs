@@ -468,6 +468,8 @@ fn windowed_wav_refuses_replacement_with_same_length_and_time() {
     fs::write(&path, wav_at(48_000, &[100; 512])).unwrap();
     let modified = fs::metadata(&path).unwrap().modified().unwrap();
     let mut source = PreviewWindowSource::open(&path, 48_000, &RUNNING).unwrap();
+    let cache = PreviewSources::default();
+    let first = cache.source(&path, &RUNNING).unwrap();
     fs::rename(&path, directory.0.join("original.wav")).unwrap();
     fs::write(&path, wav_at(48_000, &[200; 512])).unwrap();
     fs::File::options()
@@ -480,6 +482,9 @@ fn windowed_wav_refuses_replacement_with_same_length_and_time() {
         source.read_window(0, 32, &RUNNING),
         Err(PreviewFailure::SourceChanged)
     );
+    let fresh = cache.source(&path, &RUNNING).unwrap();
+    assert_ne!(first.frames()[0], fresh.frames()[0]);
+    assert_eq!(decodes(&cache), 2);
 }
 
 fn rf64_mono(rate: u32, samples: &[i16]) -> Vec<u8> {

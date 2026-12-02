@@ -4,7 +4,7 @@
 //!
 //! One [`PreviewSources`] handle is shared by the browser's waveform and
 //! resident-fallback jobs. It shares decoded PCM through a small least-recently-
-//! used cache keyed by path, file length and modification time; concurrent
+//! used cache keyed by path and source file identity. Concurrent
 //! resident requests for a path wait for the same in-flight decode. Incremental
 //! fixed-frame WAV audition instead uses [`PreviewWindowSource`] and can open a
 //! separate descriptor while waveform preparation is still running. The

@@ -1,11 +1,8 @@
 //! Identity of a decoded source file, captured from its open handle.
 //!
-//! The identity is the file's byte length and modification time. It lets
-//! control-side owners recognise a re-import of an unchanged file without
-//! hashing its contents. It is in-memory only, never saved, and is not a
-//! content fingerprint: an edit that preserves both length and modification
-//! time is not detected. A decode whose file changed while it was being read
-//! is refused instead of reporting an identity.
+//! Resident imports and previews compare length and modification time,
+//! plus the file identity and change time on Unix. These observations are
+//! ephemeral. Edits that preserve every observed field can still go unnoticed.
 use crate::ImportError;
 use std::{
     fs::{File, Metadata},
@@ -50,11 +47,14 @@ pub(crate) fn check_observation(
     Ok(())
 }
 
-/// Byte length and modification time of the file a decode actually read.
+/// Metadata of the file a decode actually read. Unix identities include the
+/// device, inode and change time to detect replacements with restored mtime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct SourceFileIdentity {
     len: u64,
     modified: SystemTime,
+    #[cfg(unix)]
+    stamp: UnixStamp,
 }
 
 impl SourceFileIdentity {
@@ -73,24 +73,32 @@ impl SourceFileIdentity {
         self.modified
     }
 
-    /// Current length and modification time of the file at `path`, for
+    /// Current metadata identity of the file at `path`, for
     /// recognising an unchanged file before reading it. `None` when the
     /// platform reports no modification time. Like every identity here, this
     /// is not a content fingerprint, and a decode still checks its own read.
     pub fn observe(path: impl AsRef<Path>) -> Result<Option<Self>, ImportError> {
         let observation = Observation::of(&std::fs::metadata(path)?);
-        Ok(observation.modified.map(|modified| Self {
-            len: observation.len,
-            modified,
-        }))
+        Ok(observation.identity())
     }
 }
 
-/// Metadata observed at one instant: length and, where supported, mtime.
+#[cfg(unix)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+struct UnixStamp {
+    device: u64,
+    inode: u64,
+    ctime: i64,
+    ctime_nsec: i64,
+}
+
+/// Metadata observed at one instant.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Observation {
     len: u64,
     modified: Option<SystemTime>,
+    #[cfg(unix)]
+    stamp: UnixStamp,
 }
 
 impl Observation {
@@ -99,7 +107,26 @@ impl Observation {
             len: metadata.len(),
             // A platform without modification times yields no identity below.
             modified: metadata.modified().ok(),
+            #[cfg(unix)]
+            stamp: {
+                use std::os::unix::fs::MetadataExt;
+                UnixStamp {
+                    device: metadata.dev(),
+                    inode: metadata.ino(),
+                    ctime: metadata.ctime(),
+                    ctime_nsec: metadata.ctime_nsec(),
+                }
+            },
         }
+    }
+
+    pub(crate) fn identity(self) -> Option<SourceFileIdentity> {
+        Some(SourceFileIdentity {
+            len: self.len,
+            modified: self.modified?,
+            #[cfg(unix)]
+            stamp: self.stamp,
+        })
     }
 }
 
@@ -114,10 +141,7 @@ pub(crate) fn stable_identity(
     if before != after || read != before.len {
         return Err(ImportError::SourceChanged);
     }
-    Ok(before.modified.map(|modified| SourceFileIdentity {
-        len: before.len,
-        modified,
-    }))
+    Ok(before.identity())
 }
 
 #[cfg(test)]
@@ -202,12 +226,16 @@ mod tests {
         let observed = Observation {
             len: 44,
             modified: Some(time),
+            #[cfg(unix)]
+            stamp: UnixStamp::default(),
         };
         assert_eq!(
             stable_identity(observed, observed, 44).expect("stable"),
             Some(SourceFileIdentity {
                 len: 44,
-                modified: time
+                modified: time,
+                #[cfg(unix)]
+                stamp: UnixStamp::default(),
             })
         );
         let touched = Observation {

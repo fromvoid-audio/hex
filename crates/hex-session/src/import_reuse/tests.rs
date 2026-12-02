@@ -359,3 +359,37 @@ fn pre_decode_lookup_matches_only_an_unchanged_resident_file_and_shares_its_pcm(
     fs::remove_file(&path).expect("remove");
     assert!(session.unchanged_resident_import(&path).is_none());
 }
+
+#[cfg(unix)]
+#[test]
+fn replacing_audio_with_restored_modification_time_never_reuses_stale_pcm() {
+    let folder = Folder::new();
+    let path = folder.0.join("take.wav");
+    write_wav(&path, 64);
+    let mut session = session();
+    let dest = AudioBatchDestination::NewTracks {
+        before_track: None,
+        start: 0,
+    };
+    batch(&mut session, vec![prepared(&path)], dest);
+    let reader =
+        hex_media::WavFrameReader::open(&path, hex_media::WavReaderLimits::new(8192, 256, 64, 64))
+            .unwrap();
+    let modified = fs::metadata(&path).unwrap().modified().unwrap();
+    let mut bytes = fs::read(&path).unwrap();
+    *bytes.last_mut().unwrap() ^= 1;
+    fs::rename(&path, folder.0.join("old.wav")).unwrap();
+    fs::write(&path, bytes).unwrap();
+    fs::File::options()
+        .write(true)
+        .open(&path)
+        .unwrap()
+        .set_modified(modified)
+        .unwrap();
+    assert!(!reader.matches_file_identity(hex_media::SourceFileIdentity::observe(&path).unwrap()));
+    assert!(!reader.path_matches_open_file().unwrap());
+    assert!(session.unchanged_resident_import(&path).is_none());
+    batch(&mut session, vec![prepared(&path)], dest);
+    assert_eq!(session.project().assets().count(), 2);
+    assert!(session.unchanged_resident_import(&path).is_some());
+}

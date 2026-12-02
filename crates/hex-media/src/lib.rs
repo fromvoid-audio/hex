@@ -128,7 +128,7 @@ impl DecodedAudio {
         2
     }
 
-    /// Length and modification time of the file that was read, or `None` when
+    /// Metadata identity of the file that was read, or `None` when
     /// the platform reports no modification time. In-memory only; never saved.
     pub const fn file_identity(&self) -> Option<SourceFileIdentity> {
         self.file_identity
@@ -207,9 +207,9 @@ impl From<io::Error> for ImportError {
 
 /// Read and decode a WAV file, rejecting input above the caller's byte limit.
 /// At most one sentinel byte beyond the limit is read to detect an oversized file.
-/// The open handle's length and modification time must be identical before and
-/// after the read, and match the bytes read, or the decode reports
-/// [`ImportError::SourceChanged`]; see [`DecodedAudio::file_identity`].
+/// Decoding reports [`ImportError::SourceChanged`] if the observed metadata
+/// changes during the read or the byte count differs from the observed length.
+/// See [`DecodedAudio::file_identity`].
 pub fn decode_wav_file(
     path: impl AsRef<Path>,
     limits: Limits,
