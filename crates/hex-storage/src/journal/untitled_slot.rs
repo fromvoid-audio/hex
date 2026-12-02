@@ -91,14 +91,19 @@ pub fn untitled_slot_path(directory: &Path, index: usize) -> PathBuf {
     }
 }
 
-/// Acquire the slot's owner lock, or `None` while another live owner holds it.
-fn try_own(journal: &Path) -> Result<Option<File>, StorageError> {
+/// Stable sibling held by an instance owning the untitled recovery slot.
+pub fn untitled_owner_path(journal: &Path) -> Result<PathBuf, StorageError> {
     let mut name = journal
         .file_name()
         .ok_or(StorageError::Invalid("untitled slot has no file name"))?
         .to_os_string();
     name.push(OWNER_SUFFIX);
-    let owner = journal.with_file_name(name);
+    Ok(journal.with_file_name(name))
+}
+
+/// Acquire the slot's owner lock, or `None` while another live owner holds it.
+fn try_own(journal: &Path) -> Result<Option<File>, StorageError> {
+    let owner = untitled_owner_path(journal)?;
     match fs::symlink_metadata(&owner) {
         Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
             return Err(StorageError::Invalid(

@@ -5,13 +5,16 @@ mod slot_lock;
 mod untitled_slot;
 use hex_project::Project;
 pub use restart::{JournalRestartOutcome, JournalRestartToken, restart_journal};
+pub use slot_lock::journal_lock_path;
 use slot_lock::{SlotLock, lock_slot};
 use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
-pub use untitled_slot::{MAX_UNTITLED_SLOTS, UntitledSlotClaim, untitled_slot_path};
+pub use untitled_slot::{
+    MAX_UNTITLED_SLOTS, UntitledSlotClaim, untitled_owner_path, untitled_slot_path,
+};
 
 const MAGIC: &[u8; 8] = b"HEXJRNL\0";
 const LOCK_MAGIC: &[u8; 8] = b"HEXJLOC\0";

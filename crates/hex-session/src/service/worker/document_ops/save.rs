@@ -21,6 +21,29 @@ pub(crate) fn is_open_document(document: &DocumentHandle, destination: &Path) ->
     document.path == destination || matches_reserved_paths(destination, [&document.path])
 }
 
+/// Also reserve future checkpoints. An export there would prevent the next
+/// autosave even if the journal or previous-save file does not exist yet.
+fn is_recovery_destination(
+    destination: &Path,
+    document: Option<&Path>,
+    untitled: Option<&Path>,
+    active: Option<&Path>,
+) -> bool {
+    let previous = document.and_then(|p| hex_storage::recovery_path(p).ok());
+    let saved_slot = document.and_then(|p| hex_storage::journal_path(p).ok());
+    let owner = untitled.and_then(|p| hex_storage::untitled_owner_path(p).ok());
+    let slots = [saved_slot.as_deref(), untitled, active];
+    let locks = slots.map(|slot| slot.and_then(|p| hex_storage::journal_lock_path(p).ok()));
+    matches_reserved_paths(
+        destination,
+        [previous.as_deref(), owner.as_deref()]
+            .into_iter()
+            .chain(slots)
+            .chain(locks.iter().map(Option::as_deref))
+            .flatten(),
+    )
+}
+
 /// Save As can collect distinct copies while the live session retains its
 /// original sources for playback and history. Protect the actual saved paths.
 fn check_saved_export_destination(
@@ -408,6 +431,16 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     .is_some_and(|document| is_open_document(document, &path))
                 {
                     Err("export destination is the open project; choose another path".to_owned())
+                } else if is_recovery_destination(
+                    &path,
+                    ctx.worker.document.as_ref().map(|doc| doc.path.as_path()),
+                    ctx.worker.recovery.as_deref(),
+                    ctx.worker.journal.as_ref().map(hex_storage::Journal::path),
+                ) {
+                    Err(
+                        "export destination is project recovery data; choose another path"
+                            .to_owned(),
+                    )
                 } else if export_destination_is_original_media(
                     ctx.worker.session.project(),
                     &path,
@@ -482,4 +515,22 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         }
     }
     ControlFlow::Continue(())
+}
+
+#[test]
+fn export_reserves_untitled_recovery_and_its_siblings() {
+    let slot = Path::new("untitled.hex-journal");
+    for path in [
+        slot.to_owned(),
+        hex_storage::journal_lock_path(slot).unwrap(),
+        hex_storage::untitled_owner_path(slot).unwrap(),
+    ] {
+        assert!(is_recovery_destination(&path, None, Some(slot), None));
+    }
+    assert!(!is_recovery_destination(
+        Path::new("mix.wav"),
+        None,
+        Some(slot),
+        None
+    ));
 }
