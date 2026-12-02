@@ -111,6 +111,15 @@ impl Pcm16Quantiser {
         ]
     }
 
+    /// Round a finite in-range sample with a precomputed offset.
+    /// Callers handle exact silence before adding dither.
+    #[allow(clippy::manual_clamp)]
+    #[inline(always)]
+    pub(crate) fn round_in_range(sample: f32, offset: f32) -> i32 {
+        let scaled = sample * FULL_SCALE + offset;
+        scaled.round().min(FULL_SCALE).max(-FULL_SCALE) as i32
+    }
+
     /// Branchless, bit-exact quantisation of a known-finite sample using a
     /// precomputed TPDF dither offset; exact `±0.0` remains `0`.
     ///
@@ -121,9 +130,7 @@ impl Pcm16Quantiser {
     pub(crate) fn quantise_finite_with_offset(sample: f32, dither: f32) -> (i16, bool) {
         let over = sample.abs() > 1.0;
         let clamped = sample.min(1.0).max(-1.0);
-        let scaled = clamped * FULL_SCALE + dither;
-        let rounded = scaled.round().min(FULL_SCALE).max(-FULL_SCALE);
-        let q = (rounded as i32) as i16;
+        let q = Self::round_in_range(clamped, dither) as i16;
         (if sample == 0.0 { 0 } else { q }, over)
     }
 }
