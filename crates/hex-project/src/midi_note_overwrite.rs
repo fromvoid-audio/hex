@@ -21,13 +21,17 @@ pub(crate) fn validate_occupancy(notes: &[MidiNote]) -> Result<(), Invalid> {
     // gates are valid. A backwards step may be a legitimate reordered
     // source, so fall back to the order-independent check in that case.
     let mut ends = [0; 128];
+    let mut unordered = [false; 128];
     for note in notes {
         let (pitch, start, end) = occupancy_interval(note)?;
         let previous = &mut ends[usize::from(pitch)];
         if start < *previous {
-            return validate_unordered_occupancy(notes);
+            unordered[usize::from(pitch)] = true;
         }
         *previous = end;
+    }
+    if unordered.contains(&true) {
+        validate_unordered_occupancy(notes, &unordered)?;
     }
     Ok(())
 }
@@ -43,20 +47,48 @@ fn occupancy_interval(note: &MidiNote) -> Result<(u8, u64, u64), Invalid> {
     Ok((note.pitch, start, end))
 }
 
-fn validate_unordered_occupancy(notes: &[MidiNote]) -> Result<(), Invalid> {
-    let mut intervals = Vec::new();
-    intervals
-        .try_reserve_exact(notes.len())
-        .map_err(|_| Invalid("could not reserve midi note occupancy validation"))?;
+fn validate_unordered_occupancy(
+    notes: &[MidiNote],
+    unordered: &[bool; 128],
+) -> Result<(), Invalid> {
+    // Only pitches with a backwards step need sorting. Keep them separate
+    // so a dense polyphonic clip does not require one full-source sort.
+    // Count intervals by pitch and partition a single bounded allocation.
+    let mut offsets = [0; 128];
     for note in notes {
-        intervals.push(occupancy_interval(note)?);
+        let pitch = usize::from(note.pitch);
+        if unordered[pitch] {
+            offsets[pitch] += 1;
+        }
     }
-    intervals.sort_unstable();
-    if intervals.windows(2).any(|pair| {
-        matches!(pair, [left, right]
-        if left.0 == right.0 && left.2 > right.1)
-    }) {
-        return Err(Invalid("midi notes on the same pitch must not overlap"));
+    let mut total = 0;
+    for count in &mut offsets {
+        let start = total;
+        total += *count;
+        *count = start;
+    }
+    let mut gates = Vec::new();
+    gates
+        .try_reserve_exact(total)
+        .map_err(|_| Invalid("could not reserve midi note occupancy validation"))?;
+    gates.resize(total, (0, 0));
+    for note in notes {
+        let pitch = usize::from(note.pitch);
+        if unordered[pitch] {
+            let (_, start, end) = occupancy_interval(note)?;
+            gates[offsets[pitch]] = (start, end);
+            offsets[pitch] += 1;
+        }
+    }
+    // Each cursor now marks its pitch's exclusive end.
+    let mut start = 0;
+    for end in offsets {
+        let intervals = &mut gates[start..end];
+        start = end;
+        intervals.sort_unstable();
+        if intervals.windows(2).any(|pair| pair[0].1 > pair[1].0) {
+            return Err(Invalid("midi notes on the same pitch must not overlap"));
+        }
     }
     Ok(())
 }
@@ -423,15 +455,18 @@ mod tests {
                 expression_points: vec![],
             })
             .collect();
-        for rotation in [0, 19, 235] {
+        for rotation in [0, 1, 19, 235] {
             notes.rotate_left(rotation);
             assert_eq!(validate_occupancy(&notes), Ok(()));
             for i in [0, 23, 498] {
                 notes[i].duration = BeatTime::from_raw(2);
-                assert_eq!(
-                    validate_occupancy(&notes),
-                    validate_unordered_occupancy(&notes)
-                );
+                let mut all: Vec<_> = notes
+                    .iter()
+                    .map(|n| occupancy_interval(n).unwrap())
+                    .collect();
+                all.sort_unstable();
+                let overlap = all.windows(2).any(|p| p[0].0 == p[1].0 && p[0].2 > p[1].1);
+                assert_eq!(validate_occupancy(&notes).is_err(), overlap);
                 notes[i].duration = BeatTime::from_raw(1);
             }
         }
