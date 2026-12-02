@@ -193,7 +193,10 @@ impl FileToken {
         if metadata.len() > limit as u64 {
             return Err(document_too_large(path, limit).into());
         }
-        if metadata.len() == self.bytes().len() as u64 && matches_bytes(file, self.bytes())? {
+        if metadata.len() == self.bytes().len() as u64
+            && matches_bytes(&file, self.bytes())?
+            && read_still_current(path, &file, &metadata)?
+        {
             Ok(())
         } else {
             Err(StorageError::Conflict {
@@ -256,7 +259,28 @@ fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, StorageError> {
     if metadata.len() > limit as u64 {
         return Err(document_too_large(path, limit).into());
     }
-    Ok(read_sized(file, metadata.len() as usize)?)
+    let bytes = read_sized(&file, metadata.len() as usize)?;
+    if !read_still_current(path, &file, &metadata)? {
+        return Err(StorageError::Conflict {
+            path: path.to_path_buf(),
+        });
+    }
+    Ok(bytes)
+}
+
+/// Check the open handle as well as the path. A rename can leave the
+/// handle readable even though the path now refers to another document.
+pub(super) fn read_still_current(
+    path: &Path,
+    file: &File,
+    opened: &fs::Metadata,
+) -> std::io::Result<bool> {
+    use crate::replacement::FileFingerprint;
+    let expected = FileFingerprint::from_metadata(opened);
+    Ok(
+        FileFingerprint::from_metadata(&file.metadata()?) == expected
+            && FileFingerprint::from_metadata(&fs::metadata(path)?) == expected,
+    )
 }
 
 fn document_too_large(path: &Path, limit: usize) -> std::io::Error {
@@ -598,6 +622,29 @@ mod tests {
         fs::write(&path, b"bytes").unwrap();
         std::os::unix::fs::symlink(&path, &link).unwrap();
         assert_eq!(read_document(&link).unwrap(), b"bytes");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_detects_a_same_length_replacement_or_rewrite() {
+        let dir = TestDir::new();
+        let path = dir.0.join("project");
+        let link = dir.0.join("link");
+        let other = dir.0.join("other");
+        fs::write(&path, b"old").unwrap();
+        fs::write(&other, b"new").unwrap();
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        let (file, opened) = open_document(&link).unwrap();
+        assert!(read_still_current(&link, &file, &opened).unwrap());
+        fs::remove_file(&link).unwrap();
+        std::os::unix::fs::symlink(&other, &link).unwrap();
+        assert!(!read_still_current(&link, &file, &opened).unwrap());
+        let writer = File::create(&path).unwrap();
+        (&writer).write_all(b"new").unwrap();
+        writer
+            .set_modified(std::time::SystemTime::UNIX_EPOCH)
+            .unwrap();
+        assert!(!read_still_current(&path, &file, &opened).unwrap());
     }
 
     #[test]
