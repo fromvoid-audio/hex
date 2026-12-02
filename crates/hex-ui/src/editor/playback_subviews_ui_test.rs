@@ -1048,3 +1048,148 @@ fn hovered_device_meter_and_eq8_spectrum_do_not_rerender_editor_view(cx: &mut Te
         "EQ8 live spectrum and hovered device meter updates must not re-render root EditorView"
     );
 }
+
+#[cfg(target_os = "windows")]
+#[gpui::test]
+fn windows_header_drag_does_not_prevent_default_and_retains_control_hitboxes_across_cached_replay(
+    cx: &mut TestAppContext,
+) {
+    let (handle, editor) = open_hosted_editor_window(cx, Project::new(48_000).unwrap());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1240.0), px(760.0)));
+    visual.run_until_parked();
+
+    let left_zone = visual.debug_bounds("transport-left-zone").expect("left");
+    let center_zone = visual
+        .debug_bounds("transport-center-zone")
+        .expect("center");
+    let drag = visual.debug_bounds("window-drag-region").expect("drag");
+    let min_btn = visual
+        .debug_bounds("window-control-minimize")
+        .expect("minimize");
+    let max_btn = visual
+        .debug_bounds("window-control-maximize")
+        .expect("maximize");
+    let close_btn = visual.debug_bounds("window-control-close").expect("close");
+    assert!(
+        center_zone.left() > left_zone.right() + px(4.0),
+        "expected draggable gap between left and center zones"
+    );
+    let gap_point = point(
+        (left_zone.right() + center_zone.left()) / 2.0,
+        drag.top() + drag.size.height / 2.0,
+    );
+
+    let hit_area_at = |visual: &mut VisualTestContext, pos| {
+        visual.simulate_mouse_move(pos, None, Modifiers::default());
+        visual.update(|window, cx| {
+            editor
+                .read(cx)
+                .playback_subviews
+                .window_controls
+                .hit_test(window)
+        })
+    };
+
+    // Interactive transport controls occlude the drag strip; empty header space
+    // and each caption button hit their own WindowControlArea.
+    assert_eq!(hit_area_at(&mut visual, center_zone.center()), None);
+    assert_eq!(
+        hit_area_at(&mut visual, min_btn.center()),
+        Some(gpui::WindowControlArea::Min)
+    );
+    assert_eq!(
+        hit_area_at(&mut visual, max_btn.center()),
+        Some(gpui::WindowControlArea::Max)
+    );
+    assert_eq!(
+        hit_area_at(&mut visual, close_btn.center()),
+        Some(gpui::WindowControlArea::Close)
+    );
+    assert_eq!(
+        hit_area_at(&mut visual, gap_point),
+        Some(gpui::WindowControlArea::Drag)
+    );
+
+    // Pressing in the empty top-bar drag area must NOT bubble into EditorView's
+    // root `.track_focus(...)` handler (which calls `window.prevent_default()`
+    // and would cause GPUI's `WM_NCLBUTTONDOWN` handler to swallow `HTCAPTION`).
+    let default_prevented = visual.update(|window, cx| {
+        window.dispatch_input(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: MouseButton::Left,
+                position: gap_point,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        window.default_prevented()
+    });
+    assert!(
+        !default_prevented,
+        "clicking empty Windows top-bar drag space must let DefWindowProcW handle HTCAPTION"
+    );
+
+    // All four WindowControlArea hitboxes must remain cached and replayed across
+    // a sibling playback tick that replays EditorView from AnyView::cached.
+    let expected = vec![
+        gpui::WindowControlArea::Drag,
+        gpui::WindowControlArea::Min,
+        gpui::WindowControlArea::Max,
+        gpui::WindowControlArea::Close,
+    ];
+    let areas_before = editor.read_with(&visual, |view, _| {
+        view.playback_subviews.window_controls.cached_areas()
+    });
+    assert_eq!(areas_before, expected);
+
+    let baseline_renders = editor.read_with(&visual, |view, _| view.render_count);
+    editor.update(&mut visual, |view, cx| {
+        view.playback_subviews
+            .position_readout
+            .update(cx, |_, cx| cx.notify());
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        window.draw(cx).clear();
+    });
+    assert_eq!(
+        editor.read_with(&visual, |view, _| view.render_count),
+        baseline_renders,
+        "sibling playback tick should replay EditorView from cache"
+    );
+    assert!(
+        editor.read_with(&visual, |view, _| {
+            view.playback_subviews.window_controls.replayed_last_frame()
+        }),
+        "cached EditorView replay must re-insert cached WindowControlArea hitboxes"
+    );
+    let areas_after = editor.read_with(&visual, |view, _| {
+        view.playback_subviews.window_controls.cached_areas()
+    });
+    assert_eq!(areas_after, expected);
+    assert_eq!(
+        hit_area_at(&mut visual, gap_point),
+        Some(gpui::WindowControlArea::Drag),
+        "replayed drag hitbox must remain matched against GPUI's restored frame hitboxes"
+    );
+    let cached_default_prevented = visual.update(|window, cx| {
+        window.dispatch_input(
+            gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
+                button: MouseButton::Left,
+                position: gap_point,
+                modifiers: Modifiers::default(),
+                click_count: 1,
+                first_mouse: false,
+            }),
+            cx,
+        );
+        window.default_prevented()
+    });
+    assert!(
+        !cached_default_prevented,
+        "clicking empty Windows top-bar drag space after cached replay must still allow HTCAPTION"
+    );
+}
