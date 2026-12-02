@@ -213,6 +213,7 @@ fn target_src_and_peak_loudness_normalization_report_exact_applied_gain() {
 
     // 1. Target SRC 48 kHz -> 44.1 kHz + peak normalization to -1.0 dBFS -> FLAC24.
     let peak_path = dir.path().join("resampled-peak.flac");
+    let control = ExportControl::default();
     let peak_report = render_prepared_with_options(
         ExportJobSpec {
             path: &peak_path,
@@ -222,7 +223,7 @@ fn target_src_and_peak_loudness_normalization_report_exact_applied_gain() {
             frames: source_frames as u64,
             signal: ExportSignal::Main,
             format: ExportFormat::Flac24,
-            control: &ExportControl::default(),
+            control: &control,
             publication: &Publication::CreateNew,
         },
         ExportOptions {
@@ -232,6 +233,41 @@ fn target_src_and_peak_loudness_normalization_report_exact_applied_gain() {
         None,
     )
     .unwrap();
+    let progress = control.progress();
+    assert_eq!(progress.total_frames, 48_000 + 2 * 44_100);
+    assert_eq!(progress.processed_frames, progress.total_frames);
+    let reference = dir.path().join("converted.wav");
+    render_prepared_with_options(
+        ExportJobSpec {
+            path: &reference,
+            revision: Arc::clone(&revision),
+            resources: None,
+            start: 0,
+            frames: source_frames as u64,
+            signal: ExportSignal::Main,
+            format: ExportFormat::Float32,
+            control: &ExportControl::default(),
+            publication: &Publication::CreateNew,
+        },
+        ExportOptions {
+            target_sample_rate: Some(44_100),
+            ..Default::default()
+        },
+        None,
+    )
+    .unwrap();
+    let reference = decode_audio_file(&reference, Limits::new(1_000_000, 48_000)).unwrap();
+    let peak = reference
+        .audio()
+        .frames()
+        .iter()
+        .flatten()
+        .fold(0.0_f32, |v, s| v.max(s.abs()));
+    assert_ne!(peak, 0.25);
+    assert_eq!(
+        peak_report.applied_gain_linear,
+        10_f64.powf(-1.0 / 20.0) / f64::from(peak)
+    );
     assert_eq!(peak_report.sample_rate, 44_100);
     assert_eq!(peak_report.frames, 44_100);
     assert!(peak_report.applied_gain_db > 10.0 && peak_report.applied_gain_db < 12.0);

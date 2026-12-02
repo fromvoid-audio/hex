@@ -168,15 +168,7 @@ pub(crate) fn resample_export_frames(
     plan: ResamplePlan,
     frames: Vec<Frame>,
     control: &ExportControl,
-) -> Result<Vec<Frame>, ExportError> {
-    resample_export_frames_with_hook(plan, frames, control, |_| {})
-}
-
-fn resample_export_frames_with_hook(
-    plan: ResamplePlan,
-    frames: Vec<Frame>,
-    control: &ExportControl,
-    mut after_chunk: impl FnMut(usize),
+    mut observe: impl FnMut(&[Frame]) -> Result<(), ExportError>,
 ) -> Result<Vec<Frame>, ExportError> {
     if frames.len() as u64 != plan.source_frames() {
         return Err(ExportError::Invalid(
@@ -190,8 +182,7 @@ fn resample_export_frames_with_hook(
         plan.render_window(0, &frames, start as u64, window)
             .map_err(map_conversion_error)?;
         control.advance(window.len());
-        after_chunk(start / SRC_CANCEL_CHUNK_FRAMES);
-        Ok(())
+        observe(window)
     })
 }
 
@@ -1198,11 +1189,10 @@ mod tests {
         let plan = plan_export_conversion(48_000, 44_100, frames.len() as u64)
             .unwrap()
             .unwrap();
-        let result = resample_export_frames_with_hook(plan, frames, &control, |chunk_index| {
+        let result = resample_export_frames(plan, frames, &control, |_| {
             chunks_completed += 1;
-            if chunk_index == 0 {
-                control.cancel();
-            }
+            control.cancel();
+            Ok(())
         });
         assert!(matches!(result, Err(ExportError::Cancelled)));
         assert_eq!(chunks_completed, 1);
