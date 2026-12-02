@@ -136,17 +136,17 @@ pub fn render_arrangement_bounce_with_pages(
 /// error aborts the job before its WAV or model edit can be published.
 pub trait ForeignBounceRenderer {
     fn max_block_frames(&self) -> usize;
-    /// True only when the processor's declared finite tail allowance has
-    /// elapsed since the selected span ended and the engine released its
     /// Truthful opt-out for plugins that cannot render accurately offline and
     /// require a real-time render pass instead. Checked before staging output.
     fn requires_realtime_fallback(&self) -> bool {
         false
     }
-    /// source gates. Unknown tails retain the existing finite render cap.
+    /// True only after the declared finite tail allowance elapsed and the
+    /// engine released its source gates. Unknown tails keep the finite cap.
     fn tail_is_drained(&self, _quiescent_source_frames: u64) -> bool {
         false
     }
+    /// Write both channels of every output frame on success.
     fn render_block(
         &mut self,
         playback: &mut SessionPlayback,
@@ -248,6 +248,11 @@ impl RenderInputs<'_, '_, '_> {
         output: &mut [hex_engine::Frame],
         control: &ExportControl,
     ) -> Result<(), ExportError> {
+        // Scratch is reused across preroll and render blocks. A provider
+        // that writes only part of it must not publish old channel samples.
+        if self.foreign.is_some() {
+            output.fill([f32::NAN; 2]);
+        }
         if let Some(pages) = self.pages.as_deref_mut() {
             pages.prepare_chunk(playback, output.len(), control)?;
             let mut view = crate::pages::PageView(pages);
@@ -263,7 +268,13 @@ impl RenderInputs<'_, '_, '_> {
             foreign.render_block(playback, output, None, control)
         } else {
             playback.render(output).map_err(ExportError::SessionRender)
+        }?;
+        if self.foreign.is_some() && output.iter().flatten().any(|s| !s.is_finite()) {
+            return Err(ExportError::Invalid(
+                "incomplete or non-finite foreign render block",
+            ));
         }
+        Ok(())
     }
 }
 
@@ -330,7 +341,7 @@ fn render_arrangement_bounce_partitioned(
         control.check()?;
         let count = remaining_latency.min(block_frames as u64) as usize;
         inputs.render(&mut playback, &mut block[..count], control)?;
-        if block[..count].iter().flatten().any(|s| !s.is_finite()) {
+        if inputs.foreign.is_none() && block[..count].iter().flatten().any(|s| !s.is_finite()) {
             return Err(ExportError::Invalid("bounce produced a non-finite sample"));
         }
         remaining_latency -= count as u64;
@@ -368,7 +379,7 @@ fn render_arrangement_bounce_partitioned(
         let count = (boundary - rendered).min(block_frames as u64) as usize;
         if count != 0 {
             inputs.render(&mut playback, &mut block[..count], control)?;
-            if block[..count].iter().flatten().any(|s| !s.is_finite()) {
+            if inputs.foreign.is_none() && block[..count].iter().flatten().any(|s| !s.is_finite()) {
                 return Err(ExportError::Invalid("bounce produced a non-finite sample"));
             }
             audio.append(&block[..count])?;

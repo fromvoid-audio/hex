@@ -124,6 +124,62 @@ fn foreign_bounce_requires_completed_provider_before_wav_publication() {
             }
         }
     }
+    struct Partial {
+        calls: usize,
+        missing: usize,
+    }
+    impl ForeignBounceRenderer for Partial {
+        fn max_block_frames(&self) -> usize {
+            8
+        }
+        fn render_block(
+            &mut self,
+            _: &mut SessionPlayback,
+            output: &mut [hex_engine::Frame],
+            _: Option<&mut dyn hex_engine::MediaPages>,
+            _: &ExportControl,
+        ) -> Result<(), ExportError> {
+            self.calls += 1;
+            if self.calls == self.missing {
+                if self.calls > 1 {
+                    for frame in output {
+                        frame[0] = 0.25;
+                    }
+                }
+            } else {
+                output.fill([0.5; 2]);
+            }
+            Ok(())
+        }
+        fn finish(&mut self, _: &ExportControl) -> Result<(), ExportError> {
+            panic!("an incomplete render must abort before publication")
+        }
+    }
+    let partial = directory.join("partial.wav");
+    for missing in [1, 4] {
+        let mut provider = Partial { calls: 0, missing };
+        let report = render_arrangement_bounce_with_foreign(
+            BounceSpec {
+                path: &partial,
+                revision: Arc::clone(&revision),
+                resources: None,
+                start: 5,
+                frames: 19,
+                include_tails: false,
+                control: &ExportControl::default(),
+            },
+            None,
+            &mut provider,
+        );
+        assert!(matches!(
+            report,
+            Err(ExportError::Invalid(
+                "incomplete or non-finite foreign render block"
+            ))
+        ));
+        assert_eq!(provider.calls, missing);
+        assert!(!partial.exists());
+    }
     let path = directory.join("existing.wav");
     std::fs::write(&path, b"keep").unwrap();
     for include_tails in [false, true] {
