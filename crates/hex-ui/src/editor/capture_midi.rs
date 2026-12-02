@@ -52,7 +52,7 @@ pub(super) struct CaptureMidiIngress {
 }
 
 impl CaptureMidiIngress {
-    #[cfg(all(test, feature = "ui-test-support"))]
+    #[cfg(test)]
     pub(super) fn for_test_track(track: TrackId) -> (Arc<Self>, Receiver<CaptureMidiEvent>) {
         let (input, rx) = Self::new();
         input.update_snapshot(1, Some(track), false, 0, 48_000, false);
@@ -116,8 +116,7 @@ impl CaptureMidiIngress {
 
     pub(super) fn push_live_event(&self, kind: CaptureMidiEventKind) {
         let Some(context) = self.snapshot() else {
-            self.incomplete.store(true, Release);
-            self.has_pending.store(true, Release);
+            self.report_loss();
             return;
         };
         let CaptureContext {
@@ -155,9 +154,29 @@ impl CaptureMidiIngress {
         self.enqueue(event);
     }
 
+    fn report_loss(&self) {
+        self.incomplete.store(true, Release);
+        self.has_pending.store(true, Release);
+    }
+
+    pub(super) fn hardware_input_lost(&self) {
+        if self
+            .snapshot()
+            .is_none_or(|s| s.track.is_some() && !s.recording_midi)
+        {
+            self.report_loss();
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn missed_input(&self) -> bool {
+        self.incomplete.load(Acquire)
+    }
+
     fn enqueue(&self, event: CaptureMidiEvent) {
         if self.tx.try_send(event).is_err() {
-            self.incomplete.store(true, Release);
+            self.report_loss();
+            return;
         }
         self.has_pending.store(true, Release);
     }

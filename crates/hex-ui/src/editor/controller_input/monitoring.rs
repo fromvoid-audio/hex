@@ -85,15 +85,27 @@ pub(super) fn sink_with_capture(
                 }
                 hex_midi::NoteEvent::AllNotesOff => LiveNoteEvent::AllNotesOff,
                 hex_midi::NoteEvent::InputLost(_) => {
-                    let _ = input.cancel_activation(activation);
+                    if input.cancel_activation(activation).is_ok()
+                        && let Some(capture) = &capture
+                    {
+                        capture.hardware_input_lost();
+                    }
                     held_cancel.cancel();
                     return;
                 }
             };
-            if input
-                .publish_at(activation, event, timed.timestamp_ns)
-                .is_err()
-            {
+            if let Err(error) = input.publish_at(activation, event, timed.timestamp_ns) {
+                use hex_engine::computer_keyboard::LiveNotePublishError as Error;
+                if matches!(
+                    error,
+                    Error::Full
+                        | Error::ConcurrentProducer
+                        | Error::InvalidEvent
+                        | Error::IdentityExhausted
+                ) && let Some(capture) = &capture
+                {
+                    capture.hardware_input_lost();
+                }
                 held_cancel.cancel();
             } else if let Some(capture) = &capture {
                 // Late callbacks from an old activation must not leak
@@ -181,7 +193,7 @@ mod tests {
             Arc::clone(&held),
             Arc::clone(&input),
             activation,
-            Some(capture),
+            Some(Arc::clone(&capture)),
         );
         let mut clock = hex_midi::MonotonicTimestampClock::default();
         hex_midi::deliver_timed_packets_with_notes(
@@ -232,6 +244,11 @@ mod tests {
             events.try_recv().is_err(),
             "stale release entered capture history"
         );
+        (sink.note)(hex_midi::TimestampedNoteEvent {
+            timestamp_ns: 0,
+            event: hex_midi::NoteEvent::InputLost(hex_midi::HeldNoteFault::TokenLimit),
+        });
+        assert!(!capture.missed_input());
         assert!(input.live_notes().unwrap().same_current_activation(fresh));
         assert!(!input.is_cancelled());
         input
@@ -375,7 +392,7 @@ mod tests {
 
 #[cfg(all(test, not(feature = "ui-test-support")))]
 mod unit_tests {
-    use super::sink;
+    use super::{sink, sink_with_capture};
     use std::sync::Arc;
 
     #[test]
@@ -427,7 +444,25 @@ mod unit_tests {
         );
         let activation = input.begin_live_notes_activation_on_control().unwrap();
         let held = Arc::new(hex_midi::HeldNoteInput::default());
-        let sink = sink(None, Arc::clone(&held), Arc::clone(&input), activation);
+        let mut project =
+            hex_project::Editor::new(hex_project::Project::new(48000).unwrap(), 1).unwrap();
+        let hex_project::Created::Track(track) = project
+            .execute(hex_project::Command::AddTrack {
+                name: "input".into(),
+            })
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let (capture, events) =
+            crate::editor::capture_midi::CaptureMidiIngress::for_test_track(track);
+        let sink = sink_with_capture(
+            None,
+            Arc::clone(&held),
+            Arc::clone(&input),
+            activation,
+            Some(Arc::clone(&capture)),
+        );
         // One pressure status plus 512 running-status messages remains inside
         // the decoder's packet budget. The smaller host queue must reject it.
         let mut packet = vec![0x92, 60, 91, 0xa2];
@@ -447,6 +482,8 @@ mod unit_tests {
             sink.publish.as_ref(),
             sink.note.as_ref(),
         );
+        assert!(events.try_iter().count() < 513);
+        assert!(capture.missed_input());
         assert!((sink.is_cancelled)());
         assert!(held.is_cancelled());
         assert!(
