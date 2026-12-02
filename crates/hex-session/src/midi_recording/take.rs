@@ -301,12 +301,12 @@ impl MidiTake {
             self.faulted = true;
             return Err("midi take end is not a delivered boundary");
         };
-        let corrected_end = compensated_end.clamp(self.first, self.end);
+        // Compare delivery cursors before limiting note gates to the clip.
         if self
             .previous
             .is_some_and(|(prev_pass, prev_frame, prev_perf)| {
-                (final_pass, corrected_end) < (prev_pass, prev_frame)
-                    || ((final_pass, corrected_end) == (prev_pass, prev_frame)
+                (final_pass, compensated_end) < (prev_pass, prev_frame)
+                    || ((final_pass, compensated_end) == (prev_pass, prev_frame)
                         && (self.latency_frames == 0 || prev_frame != self.first))
                     || clock.performance_frame <= prev_perf
             })
@@ -317,6 +317,7 @@ impl MidiTake {
         if final_pass > self.origin.loop_pass || clock.loop_pass > self.origin.loop_pass {
             self.wrapped = true;
         }
+        let corrected_end = compensated_end.clamp(self.first, self.end);
         for held in self.held.drain(..) {
             let mut note = held.note;
             note.end_frame = self
@@ -425,8 +426,7 @@ fn finalize_held_expression(
 mod preview_tests {
     use super::*;
 
-    #[test]
-    fn later_bends_stay_late_and_a_wrapped_gate_ignores_the_next_pass() {
+    fn hardware_origin() -> (MidiCaptureSource, MidiCaptureClock) {
         let input = hex_engine::computer_keyboard::ComputerKeyboardInput::default()
             .with_live_notes()
             .unwrap()
@@ -445,6 +445,54 @@ mod preview_tests {
             performance_frame: 0,
             loop_pass: 0,
         };
+        (source, origin)
+    }
+
+    #[test]
+    fn stop_after_clip_end_checks_the_unclipped_delivery_cursor() {
+        let (source, origin) = hardware_origin();
+        for stop in [1200, 1201] {
+            let mut take =
+                MidiTake::new_with_latency_and_loop(0, 1000, origin, 0, Some((0, 2000))).unwrap();
+            for (time, event) in [
+                (
+                    800,
+                    MidiCaptureEvent::On {
+                        pitch: 60,
+                        velocity: 100,
+                    },
+                ),
+                (1200, MidiCaptureEvent::Off),
+            ] {
+                take.push(
+                    AcceptedMidiNote {
+                        source,
+                        occurrence_id: 1,
+                        performance_frame: time,
+                        event,
+                    },
+                    time,
+                )
+                .unwrap();
+            }
+            let end = take.finish(MidiCaptureClock {
+                content_frame: stop,
+                performance_frame: stop,
+                loop_pass: 0,
+            });
+            if stop == 1200 {
+                assert!(end.is_err());
+            } else {
+                assert_eq!(end.unwrap(), 1000);
+                assert_eq!(take.notes()[0].end_frame, 1000);
+                assert!(take.complete());
+            }
+        }
+    }
+
+    #[test]
+    fn later_bends_stay_late_and_a_wrapped_gate_ignores_the_next_pass() {
+        let (source, origin) = hardware_origin();
         let mut take =
             MidiTake::new_with_latency_and_loop(0, 1000, origin, 0, Some((0, 1000))).unwrap();
         for (time, event) in [
