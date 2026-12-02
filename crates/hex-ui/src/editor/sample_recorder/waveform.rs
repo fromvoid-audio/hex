@@ -39,6 +39,28 @@ pub(super) struct Waveform {
     snapshot: Option<Snapshot>,
 }
 impl Waveform {
+    fn preview_snapshot(&self, audio: Option<&crate::EditorAudio>) -> Option<Snapshot> {
+        let (output, generation) = self.preview?;
+        let audio = audio.filter(|a| a.control.output_identity() == Some(output))?;
+        audio
+            .control
+            .preview_snapshot()
+            .filter(|p| p.generation == generation)
+    }
+
+    fn refresh_preview(&mut self, audio: Option<&crate::EditorAudio>) -> bool {
+        let snapshot = self.preview_snapshot(audio);
+        let lost = self.preview.is_some() && snapshot.is_none();
+        if lost {
+            // Never send a cancel command to the replacement output or preview.
+            self.cancel_audition.store(true, Ordering::Relaxed);
+            self.preview = None;
+        }
+        let changed = lost || self.snapshot != snapshot;
+        self.snapshot = snapshot;
+        changed
+    }
+
     fn set_view(&mut self, view: Range) {
         if self.view != view {
             self.view = view;
@@ -152,21 +174,13 @@ impl EditorView {
     }
 
     fn play_take_range(&mut self, cx: &mut Context<Self>) {
-        let preview = self
+        let active = self
             .device_panel
             .sample_recorder
             .waveform
             .as_ref()
-            .and_then(|wave| wave.preview);
-        let active = preview.is_some_and(|(output, generation)| {
-            self.audio.as_ref().is_some_and(|audio| {
-                audio.control.output_identity() == Some(output)
-                    && audio.control.preview_snapshot().is_some_and(|p| {
-                        p.generation == generation
-                            && matches!(p.phase, Phase::Preparing | Phase::Playing)
-                    })
-            })
-        });
+            .and_then(|wave| wave.preview_snapshot(self.audio.as_ref()))
+            .is_some_and(|p| matches!(p.phase, Phase::Preparing | Phase::Playing));
         self.stop_take_preview();
         if active {
             cx.notify();
@@ -261,15 +275,7 @@ impl EditorView {
         let Some(wave) = self.device_panel.sample_recorder.waveform.as_mut() else {
             return false;
         };
-        let snapshot = wave.preview.and_then(|(output, generation)| {
-            self.audio
-                .as_ref()
-                .filter(|audio| audio.control.output_identity() == Some(output))
-                .and_then(|audio| audio.control.preview_snapshot())
-                .filter(|snapshot| snapshot.generation == generation)
-        });
-        let changed = wave.snapshot != snapshot;
-        wave.snapshot = snapshot;
+        let changed = wave.refresh_preview(self.audio.as_ref());
         changed && self.device_panel.sample_recorder.visible
     }
 
@@ -403,13 +409,7 @@ impl EditorView {
         let full = Range::full(wave.take.frames);
         let view = wave.view;
         let range = wave.range;
-        let preview = wave.preview.and_then(|(output, generation)| {
-            self.audio
-                .as_ref()
-                .filter(|audio| audio.control.output_identity() == Some(output))
-                .and_then(|audio| audio.control.preview_snapshot())
-                .filter(|p| p.generation == generation)
-        });
+        let preview = wave.preview_snapshot(self.audio.as_ref());
         let playing = preview.is_some_and(|p| matches!(p.phase, Phase::Playing | Phase::Preparing));
         let playhead = preview
             .filter(|p| p.phase == Phase::Playing && p.frames > 0)
@@ -771,6 +771,32 @@ mod tests {
         assert!(wave.guides().is_empty());
         wave.set_view(wave.view.pan(0, 1024));
         assert_eq!(&*wave.guides(), &[0]);
+    }
+
+    #[test]
+    fn superseded_audition_stops_only_its_decoder_before_first_tick() {
+        let _serial = hex_audio::worker_fixture::serial_output();
+        let (mut output, _backend) =
+            hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
+        let mut audio = crate::EditorAudio {
+            control: output.take_client().unwrap(),
+            sample_rate: 48_000,
+            label: "test".into(),
+            spectrum_error: None,
+            mode: hex_session::DocumentAudioMode::Resident,
+        };
+        let mut wave = test_waveform();
+        wave.preview = Some((
+            audio.control.output_identity().unwrap(),
+            audio.control.preview_request().unwrap(),
+        ));
+        assert!(wave.preview_snapshot(Some(&audio)).is_some());
+        let next = audio.control.preview_request().unwrap();
+        assert!(wave.refresh_preview(Some(&audio)));
+        assert!(wave.cancel_audition.load(Ordering::Relaxed));
+        assert!(wave.preview.is_none());
+        assert_eq!(audio.control.preview_snapshot().unwrap().generation, next);
+        assert!(!wave.refresh_preview(Some(&audio)));
     }
 
     #[gpui::test]
