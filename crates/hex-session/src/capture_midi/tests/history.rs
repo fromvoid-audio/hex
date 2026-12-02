@@ -429,3 +429,39 @@ fn stopped_phrase_splits_only_after_silence_from_the_last_sounding_key() {
         assert_eq!(phrase.notes[0].pitch, 63);
     }
 }
+
+#[test]
+fn stale_or_invalid_timeline_notes_do_not_produce_a_capture_plan() {
+    let (editor, track) = instrument_project();
+    let mut buf = CaptureMidiBuffer::new();
+    push_note(&mut buf, track, 60, 100, 200, true, 100, 4900);
+    let phrase = buf
+        .extract_latest_phrase(0, track, 200_000_000, buf.events[1].transport)
+        .unwrap();
+    let target = CaptureTarget::Arrangement {
+        cursor_frame: 0,
+        overdub: false,
+    };
+    let edits: &[fn(&mut CapturedPhrase)] = &[
+        |p| p.sample_rate = 44_100,
+        |p| p.notes[0].end_frame = 0,
+        |p| p.notes[0].end_ns = 0,
+        |p| p.latest_event_ns = 0,
+        |p| p.notes[0].velocity = 0,
+        |p| p.notes[0].channel = 16,
+        |p| p.notes[0].pitch = 128,
+        |p| p.notes[0].expression.pressure = 128,
+        |p| p.notes[0].expression_samples.push((0, Default::default())),
+        |p| p.notes.resize(MAX_CAPTURE_EVENTS + 1, p.notes[0].clone()),
+    ];
+    for edit in edits {
+        let mut invalid = phrase.clone();
+        edit(&mut invalid);
+        assert!(build_capture_midi(editor.project(), &invalid, target).is_err());
+    }
+    assert!(build_capture_midi(editor.project(), &phrase, target).is_ok());
+    let mut stopped = phrase;
+    stopped.was_playing = false;
+    stopped.sample_rate = 44_100;
+    assert!(build_capture_midi(editor.project(), &stopped, target).is_ok());
+}
