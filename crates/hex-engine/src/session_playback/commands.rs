@@ -669,13 +669,19 @@ impl SessionPlayback {
             _ => return Err(SessionPlaybackError::InvalidCommand),
         };
         let immediate = !self.playing || target_frame == self.performance_frame;
+        // Only roots with downstream MIDI destinations need a fan-out scan.
+        // Build one compact mask for the action, without callback allocation.
+        let mut midi_fanout = [0u64; MAX_TRACKS.div_ceil(64)];
+        for track in self.revision.arrangement().tracks() {
+            if let Some(source) = track.midi_source_index {
+                let word = midi_fanout
+                    .get_mut(source / 64)
+                    .ok_or(SessionPlaybackError::UnknownTrack)?;
+                *word |= 1 << (source % 64);
+            }
+        }
         let moment = TransitionMoment {
-            has_midi_routes: self
-                .revision
-                .arrangement()
-                .tracks()
-                .iter()
-                .any(|track| track.midi_source_index.is_some()),
+            midi_fanout,
             target_frame,
             target_beat,
             immediate,
@@ -1060,9 +1066,7 @@ impl SessionPlayback {
         } else {
             None
         };
-        // A flat route has exactly one MIDI destination. Scan fan-out
-        // only when the revision actually contains cross-track MIDI routes.
-        let destinations = if moment.has_midi_routes {
+        let destinations = if moment.midi_fanout[index / 64] & (1 << (index % 64)) != 0 {
             0..self.route_scratch.len()
         } else {
             index..index + 1
