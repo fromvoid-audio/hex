@@ -549,6 +549,20 @@ fn clip_previews_on_later_track_keeps_earlier_rows_shared() {
             active: false,
         },
         Command::SetClipFlavor { clip, flavor },
+        Command::EditClips {
+            clips: vec![clip],
+            edit: crate::ClipEdit::Active { active: false },
+        },
+        Command::EditClips {
+            clips: vec![clip],
+            edit: crate::ClipEdit::Flavor { flavor },
+        },
+        Command::EditClips {
+            clips: vec![clip],
+            edit: crate::ClipEdit::Rename {
+                name: "renamed".into(),
+            },
+        },
     ] {
         let preview = editor.stage_preview(command).unwrap();
         assert!(editor.project().tracks()[0].ptr_eq(&preview.tracks()[0]));
