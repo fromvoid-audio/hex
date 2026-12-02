@@ -92,27 +92,18 @@ fn capture(
         }
         return Ok(request);
     }
-    let (path, destination, overwrite) = match request {
-        Request::ImportAudioBatch {
-            paths,
-            destination,
-            context,
-            control,
-            mut options,
-            audition_timing,
-        } => {
-            if !matches!(destination, AudioBatchDestination::Console(_)) {
-                options.warp = warp;
-            }
-            return Ok(Request::ImportAudioBatch {
-                paths,
-                destination,
-                context,
-                control,
-                options,
-                audition_timing,
-            });
+    if let Request::ImportAudioBatch {
+        destination,
+        options,
+        ..
+    } = &mut request
+    {
+        if !matches!(destination, AudioBatchDestination::Console(_)) {
+            options.warp = warp;
         }
+        return Ok(request);
+    }
+    let (path, destination, overwrite) = match request {
         other if warp == AudioImportWarp::Off => return Ok(other),
         Request::Import(path) => (
             path,
