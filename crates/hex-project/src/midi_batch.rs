@@ -396,6 +396,7 @@ mod tests {
         let note_64 = notes.iter().find(|n| n.pitch() == 64).unwrap();
         assert_eq!(note_64.expression().pitch_offset_cents, -300);
         assert_eq!(note_64.expression_points().len(), 1);
+        let id = note_64.id();
         let after = editor.project().snapshot();
         assert!(editor.undo());
         let mut expected_before = before;
@@ -403,5 +404,29 @@ mod tests {
         assert_eq!(editor.project().snapshot(), expected_before);
         assert!(editor.redo());
         assert_eq!(editor.project().snapshot(), after);
+        for (duration, count) in [(BeatTime::ONE, 1), (BeatTime::from_ratio(1, 2).unwrap(), 0)] {
+            editor
+                .execute(crate::Command::UpdateMidiNote {
+                    note: id,
+                    start: BeatTime::ONE,
+                    duration,
+                    pitch: 64,
+                    channel: 2,
+                    velocity: 105,
+                })
+                .unwrap();
+            let moved = editor
+                .project()
+                .midi_clip(clip)
+                .unwrap()
+                .notes()
+                .iter()
+                .find(|n| n.id() == id)
+                .unwrap();
+            assert_eq!(moved.duration(), duration);
+            assert_eq!(moved.expression_points().len(), count);
+            assert!(editor.undo());
+            assert_eq!(editor.project().snapshot(), after);
+        }
     }
 }
