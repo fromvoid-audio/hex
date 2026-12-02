@@ -1297,3 +1297,165 @@ fn span_rendering_pitch_bend_cc121_and_fading_are_bit_exact_across_block_partiti
     );
     assert!(whole.iter().flatten().any(|&s| s.abs() > 1e-3));
 }
+
+#[test]
+fn steady_sustain_fast_path_matches_scalar_and_handles_reordered_resources() {
+    let s1 = DeviceAssetSlot::new(1).unwrap();
+    let s2 = DeviceAssetSlot::new(2).unwrap();
+    let stereo_pcm: Vec<[f32; 2]> = (0..120)
+        .map(|i| {
+            let t = i as f32 / 120.0;
+            [(t * 17.0).sin() * 0.6, (t * 23.0).cos() * 0.5]
+        })
+        .collect();
+    let mono_pcm: Vec<f32> = (0..115)
+        .map(|i| ((i as f32 / 115.0) * 19.0).sin() * 0.55)
+        .collect();
+
+    let state = MultisampleState {
+        gain: 0.9,
+        overlap_policy: ZoneOverlapPolicy::FirstMatch,
+        voice_limit: 8,
+        zones: vec![
+            KeyZoneSpec {
+                slot: s1,
+                low_key: 48,
+                high_key: 60,
+                low_velocity: 1,
+                high_velocity: 127,
+                root_key: 60,
+                detune_cents: 13.0,
+                gain: 0.85,
+                release_seconds: 0.01,
+            },
+            KeyZoneSpec {
+                slot: s2,
+                low_key: 61,
+                high_key: 72,
+                low_velocity: 1,
+                high_velocity: 127,
+                root_key: 64,
+                detune_cents: -9.0,
+                gain: 0.8,
+                release_seconds: 0.01,
+            },
+        ],
+    }
+    .to_native()
+    .unwrap()
+    .with_asset_references(vec![ref_for(1, 301), ref_for(2, 302)])
+    .unwrap();
+
+    let view1 = DeviceResourceView {
+        slot: s1,
+        identity: identity(301, 1),
+        sample_rate: 48_000,
+        pcm: DeviceResourcePcm::Stereo(&stereo_pcm),
+    };
+    let view2 = DeviceResourceView {
+        slot: s2,
+        identity: identity(302, 1),
+        sample_rate: 48_000,
+        pcm: DeviceResourcePcm::Mono(&mono_pcm),
+    };
+    let ordered_views = [view1, view2];
+    let reordered_views = [view2, view1];
+    let ordered_res = BorrowedDeviceResources(&ordered_views);
+    let reordered_res = BorrowedDeviceResources(&reordered_views);
+
+    let tuning = TuningTable::default();
+    let factory = MULTISAMPLE_DEFINITION
+        .prepare_instrument(
+            &state,
+            &DevicePreparationContext {
+                sample_rate: 48_000,
+                tuning: &tuning,
+                resources: &ordered_res,
+            },
+        )
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap();
+
+    // Prime two non-4-aligned blocks (55 + 73 = 128 frames) across both stereo and mono
+    // steady-sustain voices, running past the end of each PCM buffer.
+    let events = [
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 1,
+            pitch: 58,
+            velocity: 110,
+        },
+        NativeInstrumentEvent::NoteOn {
+            frame_offset: 0,
+            occurrence_id: 2,
+            pitch: 67,
+            velocity: 95,
+        },
+    ];
+
+    let mut rt_ordered = factory.create_runtime();
+    let mut rt_reordered = factory.create_runtime();
+    let mut out_ordered = vec![[0.0_f32; 2]; 128];
+    let mut out_reordered = vec![[0.0_f32; 2]; 128];
+
+    // Ordered resources: 55 then 73 frames (exercises 4-wide chunks + 3-frame and 1-frame tails).
+    rt_ordered
+        .preflight_events(&events, 55, &ordered_res)
+        .unwrap();
+    rt_ordered.process_block(&events, &mut out_ordered[..55], &ordered_res);
+    rt_ordered.preflight_events(&[], 73, &ordered_res).unwrap();
+    rt_ordered.process_block(&[], &mut out_ordered[55..], &ordered_res);
+
+    // Reordered resources: exercises O(1) hint miss -> linear scan fallback in both
+    // resources_valid and resolve_zone_views.
+    rt_reordered
+        .preflight_events(&events, 128, &reordered_res)
+        .unwrap();
+    rt_reordered.process_block(&events, &mut out_reordered, &reordered_res);
+
+    for (i, (a, b)) in out_ordered.iter().zip(&out_reordered).enumerate() {
+        assert_eq!(
+            a.map(f32::to_bits),
+            b.map(f32::to_bits),
+            "ordered vs reordered mismatch at frame {i}"
+        );
+    }
+
+    // Compare against the exact scalar f64-accumulated linear interpolation oracle.
+    let mut expected = vec![[0.0_f32; 2]; 128];
+    let step1 = (tuning.frequency(58).unwrap() / tuning.frequency(60).unwrap())
+        * 2.0_f64.powf(f64::from(13.0_f32) / 1200.0);
+    let step2 = (tuning.frequency(67).unwrap() / tuning.frequency(64).unwrap())
+        * 2.0_f64.powf(f64::from(-9.0_f32) / 1200.0);
+    let gain1 = (f64::from(0.85_f32) * (110.0 / 127.0)) * f64::from(0.9_f32);
+    let gain2 = (f64::from(0.8_f32) * (95.0 / 127.0)) * f64::from(0.9_f32);
+    let mut pos1 = 0.0_f64;
+    let mut pos2 = 0.0_f64;
+    for frame in &mut expected {
+        let mut sum0 = 0.0_f64;
+        let mut sum1 = 0.0_f64;
+        if pos1 < stereo_pcm.len() as f64 {
+            let s = oracle_interp_stereo(&stereo_pcm, pos1);
+            sum0 += s[0] * gain1;
+            sum1 += s[1] * gain1;
+            pos1 += step1;
+        }
+        if pos2 < mono_pcm.len() as f64 {
+            let s = oracle_interp_mono(&mono_pcm, pos2);
+            sum0 += s[0] * gain2;
+            sum1 += s[1] * gain2;
+            pos2 += step2;
+        }
+        *frame = [sum0 as f32, sum1 as f32];
+    }
+    for (i, (got, want)) in out_ordered.iter().zip(&expected).enumerate() {
+        assert_eq!(
+            got.map(f32::to_bits),
+            want.map(f32::to_bits),
+            "scalar oracle mismatch at frame {i}: got={got:?} want={want:?}"
+        );
+    }
+    assert!(out_ordered.iter().flatten().any(|&s| s.abs() > 1e-3));
+}
