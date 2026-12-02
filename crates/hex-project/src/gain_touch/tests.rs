@@ -533,3 +533,32 @@ fn merged_provenance_matches_all_cross_fragment_event_pairs() {
         }
     }
 }
+
+#[test]
+fn gain_cuts_keep_exactly_the_held_step_and_half_open_interior() {
+    let original = span(10, 30, 1, &[(10, 1.0), (15, 0.5), (20, 1.5)]);
+    for start in 10..30 {
+        for end in start + 1..=30 {
+            let cut = original.fragment(beat(start), beat(end)).unwrap();
+            let held = original
+                .steps
+                .iter()
+                .rfind(|p| p.beat <= beat(start))
+                .unwrap();
+            let mut expected = vec![GainTouchStep {
+                beat: beat(start),
+                ..*held
+            }];
+            expected.extend(
+                original
+                    .steps
+                    .iter()
+                    .filter(|p| p.beat > beat(start) && p.beat < beat(end)),
+            );
+            assert_eq!(cut.steps, expected);
+        }
+    }
+    for (a, b) in [(9, 10), (10, 31), (20, 20), (19, 18)] {
+        assert!(original.fragment(beat(a), beat(b)).is_err());
+    }
+}
