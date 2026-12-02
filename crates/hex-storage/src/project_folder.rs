@@ -780,8 +780,11 @@ pub fn collect_sample(
 }
 
 fn same_bytes(a: &mut File, b: File, cancelled: &impl Fn() -> bool) -> io::Result<bool> {
-    let mut a = BufReader::new(a);
-    let mut b = BufReader::new(b);
+    // Generated takes can span gigabytes. Amortize reads without trusting
+    // timestamps or skipping byte verification on subsequent saves.
+    const COMPARE_BYTES: usize = 128 * 1024;
+    let mut a = BufReader::with_capacity(COMPARE_BYTES, a);
+    let mut b = BufReader::with_capacity(COMPARE_BYTES, b);
     loop {
         check_cancelled(cancelled)?;
         let a_buf = a.fill_buf()?;
