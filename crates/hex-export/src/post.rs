@@ -738,10 +738,10 @@ pub(crate) fn compute_normalization_gain_with_peak(
             target_lufs,
             true_peak_ceiling_dbfs,
         } => {
-            let Some(measured_lufs) = measure_integrated_lufs(frames, sample_rate, control)? else {
-                return Ok(AppliedGain::UNITY);
-            };
-            let mut linear = db_to_linear(target_lufs - measured_lufs);
+            // A transient after the last complete loudness block can be
+            // loud even if every integrated block falls below the gate.
+            let mut linear = measure_integrated_lufs(frames, sample_rate, control)?
+                .map_or(1.0, |measured| db_to_linear(target_lufs - measured));
             if let Some(ceiling_dbfs) = true_peak_ceiling_dbfs {
                 let ceiling_linear = db_to_linear(ceiling_dbfs);
                 let true_peak = measure_true_peak_4x(frames, peak, control)?;
@@ -1084,6 +1084,30 @@ mod tests {
             assert_eq!(gain, AppliedGain::UNITY);
             assert!(silent.iter().all(|&f| f == [0.0, 0.0]));
         }
+    }
+
+    #[test]
+    fn peak_ceiling_still_applies_to_a_transient_after_the_last_loudness_block() {
+        let mut frames = vec![[0.0; 2]; 21_600];
+        frames[21_000] = [1.0, -1.0];
+        let control = ExportControl::default();
+        assert_eq!(
+            measure_integrated_lufs(&frames, 48_000, &control).unwrap(),
+            None
+        );
+        let mode = |ceiling| ExportNormalization::Loudness {
+            target_lufs: -14.0,
+            true_peak_ceiling_dbfs: ceiling,
+        };
+        assert_eq!(
+            apply_normalization(&mut frames, 48_000, mode(None), &control).unwrap(),
+            AppliedGain::UNITY
+        );
+        let gain = apply_normalization(&mut frames, 48_000, mode(Some(-6.0)), &control).unwrap();
+        assert!(gain.linear < 1.0);
+        let peak = f64::from(scan_finite_peak(&frames).unwrap());
+        let actual = measure_true_peak_4x(&frames, peak, &control).unwrap();
+        assert!((actual - db_to_linear(-6.0)).abs() < 1e-6);
     }
 
     #[test]
