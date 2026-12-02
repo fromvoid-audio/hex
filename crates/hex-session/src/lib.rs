@@ -21,7 +21,7 @@ pub mod session_performance;
 
 use hex_engine::{Audio, Project as PlaybackProject};
 use hex_media::{
-    DecodedAudio, ImportError as MediaInvalid, ResampleLimits, resample_with_version,
+    DecodedAudio, ImportError as MediaInvalid, ResampleLimits,
     waveform::{self, Waveform},
 };
 use hex_project::{
@@ -216,6 +216,16 @@ impl PreparedImport {
         limits: ResampleLimits,
         conversion_version: u32,
     ) -> Result<Self, SessionError> {
+        Self::convert(decoded, project_rate, limits, conversion_version, |_, _| {})
+    }
+
+    fn convert(
+        decoded: DecodedAudio,
+        project_rate: u32,
+        limits: ResampleLimits,
+        conversion_version: u32,
+        progress: impl FnMut(usize, usize),
+    ) -> Result<Self, SessionError> {
         let source_sample_rate = decoded.sample_rate();
         let source_frames = u64::try_from(decoded.frames())
             .map_err(|_| SessionError::Invalid("source frame count exceeds project range"))?;
@@ -227,7 +237,14 @@ impl PreparedImport {
             ));
         }
         let version = hex_media::ResampleVersion::for_conversion(conversion_version)?;
-        let audio = resample_with_version(decoded.audio(), project_rate, limits, version)?;
+        let audio = hex_media::resample_with_progress(
+            decoded.audio(),
+            project_rate,
+            limits,
+            version,
+            &std::sync::atomic::AtomicBool::new(false),
+            progress,
+        )?;
         let waveform = Arc::new(waveform::summarize(&audio, waveform::MAX_BINS)?);
         Ok(Self {
             file_identity: decoded.file_identity(),

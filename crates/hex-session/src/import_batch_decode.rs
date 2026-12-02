@@ -44,6 +44,9 @@ pub enum AudioBatchPhase {
     Converting,
     Prepared,
     Compiling,
+    Checking,
+    Verifying,
+    Waveform,
     Committing,
     Completed,
     Canceled,
@@ -57,6 +60,9 @@ pub struct AudioBatchProgress {
     pub phase: AudioBatchPhase,
     pub member: usize,
     pub completed_members: usize,
+    /// Estimated preparation within the current unfinished member, in thousandths.
+    /// Derived from measured pages/frames and approximate stage weights.
+    pub member_progress: u16,
     pub total_members: usize,
     pub cancellation_requested: bool,
 }
@@ -128,13 +134,17 @@ impl AudioBatchControl {
                 2 => AudioBatchPhase::Converting,
                 3 => AudioBatchPhase::Prepared,
                 4 => AudioBatchPhase::Compiling,
+                5 => AudioBatchPhase::Checking,
+                6 => AudioBatchPhase::Verifying,
+                7 => AudioBatchPhase::Waveform,
                 _ => AudioBatchPhase::Queued,
             },
         };
         AudioBatchProgress {
             phase,
             member: ((packed >> 3) & 8191) as usize,
-            completed_members: (packed >> 16) as usize,
+            completed_members: ((packed >> 16) & 8191) as usize,
+            member_progress: (packed >> 32) as u16,
             total_members: self.total,
             cancellation_requested: state == CANCEL_REQUESTED || state == CANCELED,
         }
@@ -144,6 +154,28 @@ impl AudioBatchControl {
             phase | ((member as u64) << 3) | ((completed as u64) << 16),
             Ordering::Release,
         );
+    }
+    fn report_work(
+        &self,
+        phase: AudioBatchPhase,
+        index: usize,
+        done: usize,
+        total: usize,
+        waveform: bool,
+    ) {
+        let (base, span) = match phase {
+            AudioBatchPhase::Verifying if waveform => (0, 250),
+            AudioBatchPhase::Verifying => (0, 999),
+            AudioBatchPhase::Waveform => (250, 749),
+            AudioBatchPhase::Converting => (100, 850),
+            _ => return,
+        };
+        let fraction = base + (span * (done.min(total) as u128) / total.max(1) as u128) as u64;
+        let packed =
+            phase as u64 | (((index + 1) as u64) << 3) | ((index as u64) << 16) | (fraction << 32);
+        if self.progress.load(Ordering::Relaxed) != packed {
+            self.progress.store(packed, Ordering::Release);
+        }
     }
     fn check_cancel(&self) -> Result<(), AudioBatchError> {
         if self.state.load(Ordering::Acquire) == CANCEL_REQUESTED {
@@ -335,7 +367,8 @@ impl AudioBatchImport {
             return Ok(false);
         };
         let mut required = 0u64;
-        for path in &self.paths {
+        for (index, path) in self.paths.iter().enumerate() {
+            self.control.publish(5, index + 1, 0);
             self.check(current)?;
             // Preserve the resident decoder's broader encoding support when a
             // fixed-frame header cannot describe a source that may still fit.
@@ -497,7 +530,11 @@ impl AudioBatchImport {
             self.check(current)?;
             self.control.publish(2, index + 1, index);
             self.check(current)?;
-            let member = PreparedImport::at_rate(
+            let version = hex_project::import_conversion_version(
+                decoded.sample_rate(),
+                self.project.sample_rate(),
+            );
+            let member = PreparedImport::convert(
                 decoded,
                 self.project.sample_rate(),
                 ResampleLimits {
@@ -505,6 +542,11 @@ impl AudioBatchImport {
                     max_output_frames: usize::try_from(remaining).map_err(|_| {
                         SessionError::Invalid("resident frame limit exceeds addressable range")
                     })?,
+                },
+                version,
+                |done, total| {
+                    self.control
+                        .report_work(AudioBatchPhase::Converting, index, done, total, false)
                 },
             )
             .map_err(|source| AudioBatchError::Member {
@@ -585,10 +627,19 @@ impl AudioBatchImport {
                     })?
                     .join(original)
             };
-            self.control.publish(1, index + 1, index);
-            let inspected = session.verify_import_with_pending(path, &sources, || {
-                self.control.check_cancel().is_err()
-            });
+            self.control.publish(6, index + 1, index);
+            let waveform = session.audio_mode() == crate::DocumentAudioMode::Resident;
+            let inspected = session.verify_with(
+                path,
+                &sources,
+                None,
+                None,
+                || self.control.check_cancel().is_err(),
+                |phase, done, total| {
+                    self.control
+                        .report_work(phase, index, done, total, waveform)
+                },
+            );
             self.check(current)?;
             let source = inspected.map_err(|source| AudioBatchError::Member {
                 member: index + 1,

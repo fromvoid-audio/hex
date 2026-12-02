@@ -49,7 +49,11 @@ impl EditorView {
         if resume.is_some() {
             self.stop();
         }
+        let import_display = self.capture_import_display(&request);
         let accepted = self.enqueue_request(request, false);
+        if accepted && import_display.is_some() {
+            self.persistence.import_display = import_display;
+        }
         if let Some(frame) = resume {
             // A refused submission resumes at once; otherwise once it settles.
             self.device_panel.sampler_edit_resume = Some(frame);

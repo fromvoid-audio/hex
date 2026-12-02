@@ -253,6 +253,7 @@ impl Session {
             Some(asset.conversion_version()),
             previous,
             || false,
+            |_, _, _| {},
         )
     }
     pub(crate) fn verify_import_with_pending(
@@ -261,25 +262,29 @@ impl Session {
         pending: &[VerifiedAudioFile],
         canceled: impl FnMut() -> bool,
     ) -> Result<VerifiedAudioFile, SessionError> {
-        self.verify_with(path, pending, None, None, canceled)
+        self.verify_with(path, pending, None, None, canceled, |_, _, _| {})
     }
-    fn verify_with(
+    pub(crate) fn verify_with(
         &self,
         path: PathBuf,
         pending: &[VerifiedAudioFile],
         conversion: Option<u32>,
         previous: Option<&VerifiedAudioFile>,
         mut canceled: impl FnMut() -> bool,
+        mut progress: impl FnMut(crate::import_batch_decode::AudioBatchPhase, usize, usize),
     ) -> Result<VerifiedAudioFile, SessionError> {
         let limits = self.remaining_source_reservation(path.capacity(), pending)?;
         let rate = self.project().sample_rate();
         let cancel = || self.shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled();
-        let mut source = match conversion {
-            None => VerifiedAudioFile::inspect(path, rate, limits, cancel)?,
-            Some(version) => {
-                VerifiedAudioFile::inspect_for_conversion(path, rate, version, limits, cancel)?
-            }
-        };
+        use crate::import_batch_decode::AudioBatchPhase;
+        let mut source = VerifiedAudioFile::inspect_inner(
+            path,
+            rate,
+            conversion,
+            limits,
+            cancel,
+            |done, total| progress(AudioBatchPhase::Verifying, done, total),
+        )?;
         if self.audio_mode() == DocumentAudioMode::Resident {
             let reused = if let Some(previous) = previous {
                 source.reuse_waveform_on_control(previous, || {
@@ -289,9 +294,10 @@ impl Session {
                 false
             };
             if !reused {
-                source.prepare_waveform_on_control(|| {
-                    self.shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled()
-                })?;
+                source.prepare_waveform_with_progress(
+                    || self.shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled(),
+                    |done, total| progress(AudioBatchPhase::Waveform, done, total),
+                )?;
             }
         }
         Ok(source)

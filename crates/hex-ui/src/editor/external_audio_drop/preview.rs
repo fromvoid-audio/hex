@@ -5,9 +5,9 @@ use gpui::{Div, Task, div, prelude::*, px, rgb};
 use std::sync::Arc;
 
 pub(in crate::editor) struct AudioHover {
-    paths: Arc<[PathBuf]>,
+    pub(super) paths: Arc<[PathBuf]>,
     rate: u32,
-    lengths: Vec<Option<u64>>,
+    pub(super) lengths: Vec<Option<u64>>,
     target: Option<AudioTarget>,
     _probe: Task<()>,
 }

@@ -108,7 +108,7 @@ impl VerifiedAudioFile {
         limits: VerifiedWavReaderLimits,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Self, SessionError> {
-        Self::inspect_inner(path, project_rate, None, limits, cancelled)
+        Self::inspect_inner(path, project_rate, None, limits, cancelled, |_, _| {})
     }
 
     /// Verify a file for an existing asset, binding its saved conversion law.
@@ -125,22 +125,24 @@ impl VerifiedAudioFile {
             Some(conversion_version),
             limits,
             cancelled,
+            |_, _| {},
         )
     }
 
-    fn inspect_inner(
+    pub(crate) fn inspect_inner(
         path: PathBuf,
         project_rate: u32,
         conversion: Option<u32>,
         limits: VerifiedWavReaderLimits,
         cancelled: impl FnMut() -> bool,
+        progress: impl FnMut(usize, usize),
     ) -> Result<Self, SessionError> {
         if !path.is_absolute() {
             return Err(SessionError::Invalid(
                 "verified source path must be absolute",
             ));
         }
-        let reader = VerifiedWavReader::open_with_cancel(&path, limits, cancelled)?;
+        let reader = VerifiedWavReader::open_with_progress(&path, limits, cancelled, progress)?;
         let source_rate = reader.sample_rate();
         let source_frames = reader.source_frames();
         let playback_frames =

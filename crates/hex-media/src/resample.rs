@@ -52,6 +52,18 @@ pub fn resample_cancellable(
     version: ResampleVersion,
     cancel: &AtomicBool,
 ) -> Result<Audio, ImportError> {
+    resample_with_progress(source, target_rate, limits, version, cancel, |_, _| {})
+}
+
+/// Control-side conversion reporting completed output frames after each window.
+pub fn resample_with_progress(
+    source: &Audio,
+    target_rate: u32,
+    limits: ResampleLimits,
+    version: ResampleVersion,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(usize, usize),
+) -> Result<Audio, ImportError> {
     crate::cancelled(cancel)?;
     let source_frames = u64::try_from(source.frames().len())
         .map_err(|_| ImportError::Invalid("source frame count exceeds project range"))?;
@@ -111,6 +123,7 @@ pub fn resample_cancellable(
                 &mut output[start..],
             )?;
         }
+        progress(output.len(), output_capacity);
     }
     crate::cancelled(cancel)?;
     let audio = Audio::new(target_rate, output)

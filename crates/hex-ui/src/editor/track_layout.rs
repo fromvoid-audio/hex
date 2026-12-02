@@ -794,7 +794,9 @@ impl EditorView {
                 self.track_scroll.list.reset(ids.len());
             }
             self.track_scroll.list.scroll_to(top);
-            if let Some(row) = new.latest_row()
+            if let Some(row) = new
+                .row_of(TrackProposal::AudioImport(0))
+                .or_else(|| new.latest_row())
                 && new.at(row).is_some_and(|item| prior.row_of(item).is_none())
             {
                 self.track_scroll.list.scroll_to_reveal_item(row);

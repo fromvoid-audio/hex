@@ -615,3 +615,26 @@ fn captured_new_track_gain_survives_decode_reuse_and_leaves_existing_tracks_unch
         assert_eq!(s.resident_frames(), frames);
     }
 }
+
+#[test]
+fn single_file_window_progress_stays_monotonic_and_preserves_cancel() {
+    let control = AudioBatchControl::new(4096).unwrap();
+    let mut previous = 0;
+    for (phase, done) in [
+        (AudioBatchPhase::Verifying, 1),
+        (AudioBatchPhase::Verifying, 2),
+        (AudioBatchPhase::Waveform, 0),
+        (AudioBatchPhase::Waveform, 1),
+        (AudioBatchPhase::Waveform, 2),
+    ] {
+        control.report_work(phase, 4095, done, 2, true);
+        let progress = control.progress();
+        assert_eq!(progress.phase, phase);
+        assert_eq!((progress.member, progress.completed_members), (4096, 4095));
+        assert!((previous..1000).contains(&progress.member_progress));
+        previous = progress.member_progress;
+    }
+    assert_eq!(previous, 999);
+    control.request_cancel();
+    assert!(control.progress().cancellation_requested);
+}

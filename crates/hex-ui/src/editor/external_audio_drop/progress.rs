@@ -1,0 +1,361 @@
+//! UI custody lasts until the matching batch receipt installs or refuses the edit.
+//! Placeholder tracks have no project identities or editable controls.
+use super::*;
+use crate::{
+    editor::track_proposals::{Anchor, TrackProposal},
+    theme::{self, PaletteRole as Color},
+};
+use gpui::{Div, div, prelude::*, px, relative, rgb};
+use hex_session::import_batch_decode::{
+    AudioBatchControl, AudioBatchPhase as Phase, AudioBatchProgress,
+};
+use std::{
+    sync::Arc,
+    time::{Duration, Instant},
+};
+
+pub(in crate::editor) struct ImportDisplay {
+    control: Arc<AudioBatchControl>,
+    generation: u64,
+    names: Vec<String>,
+    lengths: Vec<Option<u64>>,
+    weights: Vec<f64>,
+    destination: AudioBatchDestination,
+    rows: usize,
+    began: Instant,
+    preparing: Option<Instant>,
+    last_change: Instant,
+    fraction: f64,
+    elapsed: u64,
+}
+
+pub(super) fn phase_name(phase: Phase) -> &'static str {
+    match phase {
+        Phase::Queued => "queued",
+        Phase::Checking => "checking files",
+        Phase::Decoding => "reading audio",
+        Phase::Converting => "converting audio",
+        Phase::Verifying => "verifying file",
+        Phase::Waveform => "building waveform",
+        Phase::Prepared => "file ready",
+        Phase::Compiling => "preparing playback",
+        Phase::Committing | Phase::Completed => "finishing",
+        Phase::Canceled => "canceled",
+        Phase::Failed => "failed",
+    }
+}
+
+fn clock(seconds: u64) -> String {
+    format!("{}:{:02}", seconds / 60, seconds % 60)
+}
+
+fn remaining(fraction: f64, active: Duration, stalled: Duration) -> Option<u64> {
+    if !(0.01..1.).contains(&fraction) || active.as_secs() < 1 || stalled.as_secs() >= 5 {
+        return None;
+    }
+    Some((active.as_secs_f64() * (1. - fraction) / fraction).ceil() as u64)
+}
+
+impl ImportDisplay {
+    pub(super) fn observe(&mut self, p: AudioBatchProgress) -> bool {
+        let now = Instant::now();
+        let elapsed = now.duration_since(self.began).as_secs();
+        let changed = self.elapsed != elapsed;
+        self.elapsed = elapsed;
+        if !matches!(p.phase, Phase::Queued | Phase::Checking) {
+            self.preparing.get_or_insert(now);
+            let i = p.completed_members.min(self.names.len());
+            let partial = f64::from(p.member_progress) / 1000.;
+            let fraction = if i == self.names.len() {
+                1.
+            } else {
+                (self.weights[i] + partial * (self.weights[i + 1] - self.weights[i]))
+                    / self.weights[self.names.len()]
+            };
+            if fraction > self.fraction {
+                self.fraction = fraction;
+                self.last_change = now;
+            }
+        }
+        changed
+    }
+}
+
+impl EditorView {
+    pub(in crate::editor) fn capture_import_display(
+        &self,
+        request: &Request,
+    ) -> Option<ImportDisplay> {
+        let Request::ImportAudioBatch {
+            paths,
+            destination,
+            options,
+            control,
+            context,
+            ..
+        } = request
+        else {
+            return None;
+        };
+        let rows = if matches!(destination, AudioBatchDestination::NewTracks { .. }) {
+            if options.sequence_on_new_track {
+                1
+            } else {
+                paths.len()
+            }
+        } else {
+            0
+        };
+        let lengths = self
+            .interaction
+            .external_audio_hover
+            .as_ref()
+            .filter(|h| h.paths.as_ref() == paths.as_slice())
+            .map(|h| h.lengths.clone())
+            .unwrap_or_default();
+        // Use clip durations when the whole selection was probed. Otherwise
+        // each file has equal weight. Freeze the denominator at admission.
+        let weighted = lengths.len() == paths.len() && lengths.iter().all(Option::is_some);
+        let mut weights = Vec::with_capacity(paths.len() + 1);
+        weights.push(0.);
+        for i in 0..paths.len() {
+            weights.push(
+                weights[i]
+                    + if weighted {
+                        lengths[i].unwrap_or(1).max(1) as f64
+                    } else {
+                        1.
+                    },
+            );
+        }
+        let now = Instant::now();
+        Some(ImportDisplay {
+            control: control.clone(),
+            generation: context.project_generation,
+            destination: *destination,
+            rows,
+            names: paths
+                .iter()
+                .map(|p| {
+                    hex_session::service::text::verbatim(
+                        p.file_name().unwrap_or_default().to_string_lossy(),
+                    )
+                })
+                .collect(),
+            lengths,
+            weights,
+            began: now,
+            last_change: now,
+            preparing: None,
+            fraction: 0.,
+            elapsed: 0,
+        })
+    }
+
+    fn active_import(&self) -> Option<&ImportDisplay> {
+        let active = self.persistence.audio_batch.as_ref()?;
+        self.persistence
+            .import_display
+            .as_ref()
+            .filter(|d| d.generation == self.project_generation && Arc::ptr_eq(&d.control, active))
+    }
+
+    pub(in crate::editor) fn import_track_anchors(&self) -> impl Iterator<Item = Anchor> + '_ {
+        self.active_import().into_iter().flat_map(|d| {
+            let anchor = match d.destination {
+                AudioBatchDestination::NewTracks { before_track, .. } => before_track,
+                _ => None,
+            };
+            (0..d.rows).map(move |row| (anchor, TrackProposal::AudioImport(row)))
+        })
+    }
+
+    pub(in crate::editor) fn import_header(&self, row: usize, width: f32) -> Div {
+        let name = self
+            .active_import()
+            .and_then(|d| d.names.get(row))
+            .map_or("", String::as_str);
+        div()
+            .w(px(width))
+            .flex_shrink_0()
+            .h_full()
+            .bg(rgb(theme::color(Color::Raised)))
+            .text_color(rgb(theme::color(Color::Muted)))
+            .text_xs()
+            .px_2()
+            .overflow_hidden()
+            .child(theme::text("importing…"))
+            .child(div().truncate().child(theme::text(name)))
+    }
+
+    pub(in crate::editor) fn pending_audio_row(&self, row: usize) -> Div {
+        let header = self.track_header_width();
+        let mut lane = div()
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .overflow_hidden();
+        if let Some(d) = self.active_import()
+            && let AudioBatchDestination::NewTracks { start, .. } = d.destination
+            && let Some(state) = &self.state
+            && let Some(bounds) = self.timeline_caches.arrangement_bounds
+        {
+            let viewport = self.visible_viewport(state.timeline_frames);
+            let width = f64::from((bounds.width - header).max(1.));
+            let scale = width / viewport.length.max(1) as f64;
+            let mut x = (i128::from(start) - i128::from(viewport.start)) as f64 * scale;
+            let mut visible_end = 0.;
+            let end = if d.rows == 1 { d.names.len() } else { row + 1 };
+            for i in row..end {
+                if x >= width {
+                    break;
+                }
+                let left = x.max(0.).round();
+                x += d
+                    .lengths
+                    .get(i)
+                    .copied()
+                    .flatten()
+                    .map_or(96., |n| n as f64 * scale);
+                let right = x.round().max(left + 1.).min(width);
+                if x > 0. && right > left && right > visible_end {
+                    visible_end = right;
+                    lane = lane.child(
+                        div()
+                            .absolute()
+                            .left(px(left as f32))
+                            .w(px((right - left) as f32))
+                            .h_full()
+                            .border_1()
+                            .border_color(rgb(theme::color(Color::Muted)))
+                            .bg(rgb(theme::color(Color::Raised)))
+                            .text_color(rgb(theme::color(Color::Muted)))
+                            .text_xs()
+                            .truncate()
+                            .child(theme::text(&d.names[i])),
+                    );
+                }
+            }
+        }
+        div()
+            .debug_selector(move || format!("import-track-{row}"))
+            .flex()
+            .w_full()
+            .h(px(crate::editor::tracks::TRACK_ROW_HEIGHT))
+            .bg(rgb(theme::color(Color::Surface)))
+            .border_b_1()
+            .border_color(rgb(theme::color(Color::Border)))
+            .child(lane)
+            .child(self.import_header(row, header))
+    }
+
+    pub(in crate::editor) fn import_progress_panel(&self, cx: &mut Context<Self>) -> Option<Div> {
+        let control = self.persistence.audio_batch.as_ref()?;
+        let p = self
+            .persistence
+            .audio_batch_progress
+            .unwrap_or_else(|| control.progress());
+        let d = self.active_import();
+        let cancel = p.cancellation_requested;
+        let finishing = matches!(
+            p.phase,
+            Phase::Compiling | Phase::Committing | Phase::Completed
+        );
+        let terminal = matches!(p.phase, Phase::Completed | Phase::Failed | Phase::Canceled);
+        let phase = if cancel && !terminal {
+            "canceling…"
+        } else {
+            phase_name(p.phase)
+        };
+        let fraction = d.map_or(0., |d| d.fraction);
+        let index = p.member.saturating_sub(1);
+        let name = d
+            .and_then(|d| d.names.get(index))
+            .map_or("", String::as_str);
+        let mut title = div()
+            .flex()
+            .justify_between()
+            .items_center()
+            .child(theme::text(format!("audio import · {phase}")));
+        let accent = rgb(theme::color(Color::Primary));
+        if !cancel && !terminal && p.phase != Phase::Committing {
+            title = title.child(
+                div()
+                    .id("cancel-audio-import")
+                    .debug_selector(|| "cancel-audio-import".into())
+                    .cursor_pointer()
+                    .text_color(accent)
+                    .child(theme::text("cancel"))
+                    .on_click(cx.listener(|view, _, _, cx| {
+                        view.cancel_audio_batch(cx);
+                    })),
+            );
+        }
+        let elapsed = clock(d.map_or(0, |d| d.elapsed));
+        let timing = if cancel || terminal || finishing || fraction >= 1. {
+            format!("{elapsed} elapsed")
+        } else {
+            let eta = d
+                .and_then(|d| remaining(fraction, d.preparing?.elapsed(), d.last_change.elapsed()));
+            let wait = eta.map_or_else(|| "estimating…".into(), |s| format!("~{} left", clock(s)));
+            format!(
+                "{}% · {elapsed} elapsed · {wait}",
+                (fraction * 100.).floor() as u32
+            )
+        };
+        let detail = if finishing {
+            format!("{} files prepared", p.completed_members)
+        } else {
+            format!("{}/{} · {name}", index + 1, p.total_members)
+        };
+        Some(
+            div()
+                .debug_selector(|| "audio-import-progress".into())
+                .absolute()
+                .bottom(px(30.))
+                .right(px(8.))
+                .w(px(360.))
+                .max_w(relative(0.96))
+                .occlude()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .p_2()
+                .text_xs()
+                .bg(rgb(theme::color(Color::Surface)))
+                .border_1()
+                .border_color(rgb(theme::color(Color::Border)))
+                .child(title)
+                .child(div().truncate().child(theme::text(detail)))
+                .child(
+                    div()
+                        .w_full()
+                        .h(px(4.))
+                        .bg(rgb(theme::color(Color::Border)))
+                        .child(
+                            div()
+                                .h_full()
+                                .w(relative(fraction.min(0.99) as f32))
+                                .bg(accent),
+                        ),
+                )
+                .child(theme::text(timing)),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn estimates_require_recent_measured_progress() {
+        let elapsed = Duration::from_secs(10);
+        assert_eq!(remaining(0.25, elapsed, Duration::ZERO), Some(30));
+        for fraction in [0., 0.001, 1.] {
+            assert_eq!(remaining(fraction, elapsed, Duration::ZERO), None);
+        }
+        assert_eq!(remaining(0.25, elapsed, elapsed), None);
+        assert_eq!(remaining(0.25, Duration::ZERO, Duration::ZERO), None);
+    }
+}

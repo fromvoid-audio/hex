@@ -118,6 +118,11 @@ impl EditorView {
                             Err(TrackProposal::Device { .. }) => {
                                 return self.proposed_session_track(TRACK_COLUMN_WIDTH, cx);
                             }
+                            Err(TrackProposal::AudioImport(row)) => {
+                                return self
+                                    .import_header(row, TRACK_COLUMN_WIDTH)
+                                    .id(("pending-import", row));
+                            }
                             Err(TrackProposal::Empty(id)) => {
                                 return self.proposed_session_empty_track(id, TRACK_COLUMN_WIDTH);
                             }

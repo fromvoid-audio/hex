@@ -660,7 +660,18 @@ fn reopen(
 #[test]
 fn complete_coverage_checks_only_remaining_pages() {
     let (fixture, _) = ten_page_fixture();
-    let mut reader = VerifiedWavReader::open(fixture.path(), limits(64)).unwrap();
+    let mut progress = Vec::new();
+    let mut reader = VerifiedWavReader::open_with_progress(
+        fixture.path(),
+        limits(64),
+        || false,
+        |done, total| progress.push((done, total)),
+    )
+    .unwrap();
+    assert_eq!(
+        progress,
+        (1..=10).map(|page| (page, 10)).collect::<Vec<_>>()
+    );
     let before = reader.raw_page_reads();
     assert!(matches!(
         reader.track_complete_verification(9),
