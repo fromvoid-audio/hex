@@ -184,6 +184,18 @@ pub trait OwnedProcessorRuntime: Any + Send {
     }
     fn commit_block(&mut self);
     fn rollback_block(&mut self);
+    /// Opt into single-pass direct-commit mode for offline rendering where
+    /// transactional rollback is never invoked. Returns `true` when the
+    /// runtime handles direct-commit mode and can safely skip per-block
+    /// `begin_block()` / `commit_block()` synchronization while keeping
+    /// `committed_is_quiescent()` and `take_dynamics_meter()` accurate.
+    /// Passing `false` flushes live state back into the committed history so
+    /// ordinary transactional rendering and inheritance can resume.
+    /// Default returns `false` so non-participating runtimes continue
+    /// receiving ordinary transactional begin/commit calls.
+    fn set_direct_commit(&mut self, _enabled: bool) -> bool {
+        false
+    }
     fn reset(&mut self);
     /// One-way notification after validated ownership moves into a residual
     /// output bank. A provider may release a freeze/sustain so removal cannot

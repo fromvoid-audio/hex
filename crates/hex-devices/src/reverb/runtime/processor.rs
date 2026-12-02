@@ -162,6 +162,7 @@ pub struct ReverbRuntime {
     pub(super) tail_controls_frozen: bool,
     pub(super) block_touched_controls: bool,
     pub(super) open: bool,
+    pub(super) direct_commit: bool,
     pub(super) inputs: [RingPair; 2],
     pub(super) lines: [RingPair; 8],
     pub(super) allpasses: [[RingPair; 2]; 2],
@@ -184,6 +185,7 @@ impl ReverbRuntime {
             tail_controls_frozen,
             block_touched_controls,
             open,
+            direct_commit,
             inputs,
             lines,
             allpasses,
@@ -200,6 +202,7 @@ impl ReverbRuntime {
         inline(tail_controls_frozen);
         inline(block_touched_controls);
         inline(open);
+        inline(direct_commit);
         inline(settled_scratch);
         let mut committed_heap_bytes = [0; RUNTIME_HEAP_ALLOCATIONS];
         let mut scratch_heap_bytes = [0; RUNTIME_HEAP_ALLOCATIONS];
@@ -967,6 +970,9 @@ impl OwnedProcessorRuntime for ReverbRuntime {
         self.control_storage_bytes()
     }
     fn begin_block(&mut self) {
+        if self.direct_commit {
+            return;
+        }
         if self.open {
             self.rollback_block();
         }
@@ -994,7 +1000,7 @@ impl OwnedProcessorRuntime for ReverbRuntime {
         self.process(frames, true);
     }
     fn commit_block(&mut self) {
-        if !self.open {
+        if self.direct_commit || !self.open {
             return;
         }
         for ring in self.rings_mut() {
@@ -1009,7 +1015,7 @@ impl OwnedProcessorRuntime for ReverbRuntime {
         self.open = false;
     }
     fn rollback_block(&mut self) {
-        if !self.open {
+        if self.direct_commit || !self.open {
             return;
         }
         for ring in self.rings_mut() {
@@ -1022,6 +1028,27 @@ impl OwnedProcessorRuntime for ReverbRuntime {
             self.speculative.copy_scalars_from(&self.primary);
         }
         self.open = false;
+    }
+    fn set_direct_commit(&mut self, enabled: bool) -> bool {
+        if enabled {
+            if !self.direct_commit {
+                if !self.open {
+                    self.begin_block();
+                }
+                self.direct_commit = true;
+            }
+        } else if self.direct_commit {
+            self.direct_commit = false;
+            if self.open {
+                for ring in self.rings_mut() {
+                    ring.commit();
+                }
+                self.primary = self.speculative;
+                self.block_touched_controls = false;
+                self.open = false;
+            }
+        }
+        true
     }
     fn begin_output_tail(&mut self) {
         self.tail_controls_frozen = true;
@@ -1059,7 +1086,7 @@ impl OwnedProcessorRuntime for ReverbRuntime {
         self.process_automation(frames, automation, true)
     }
     fn reset(&mut self) {
-        if self.open {
+        if self.open && !self.direct_commit {
             self.rollback_block();
         }
         self.tail_controls_frozen = false;
@@ -1069,10 +1096,14 @@ impl OwnedProcessorRuntime for ReverbRuntime {
         self.primary.reset(self.rate, self.settings);
         self.speculative = self.primary;
         self.block_touched_controls = false;
-        self.open = false;
+        self.open = self.direct_commit;
     }
     fn committed_is_quiescent(&self) -> bool {
-        !self.primary.active
+        if self.direct_commit {
+            !self.speculative.active
+        } else {
+            !self.primary.active
+        }
     }
     fn speculative_is_quiescent(&self) -> bool {
         if self.open {

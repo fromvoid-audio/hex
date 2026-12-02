@@ -358,6 +358,13 @@ impl RuntimeOwnership {
             Self::Memoryless | Self::Foreign(_) => {}
         }
     }
+    pub(super) fn set_direct_commit(&mut self, enabled: bool) -> bool {
+        match self {
+            Self::Memoryless => true,
+            Self::Owned(v) => v.set_direct_commit(enabled),
+            Self::Legacy { .. } | Self::Foreign(_) => false,
+        }
+    }
     pub(super) fn begin(&mut self) {
         match self {
             Self::Legacy { primary, scratch } => {

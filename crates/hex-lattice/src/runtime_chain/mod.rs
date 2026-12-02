@@ -118,6 +118,7 @@ pub(crate) struct RuntimeEntry {
     pub(crate) algorithmic_latency_frames: Option<u32>,
     pub(crate) supports_smoothed_bypass: bool,
     pub(crate) supports_power_off: bool,
+    pub(crate) direct_commit: bool,
     pub(crate) committed_bypass_ramp: bypass_ramp::BypassRamp,
     pub(crate) scratch_bypass_ramp: bypass_ramp::BypassRamp,
     pub(crate) committed_aligned_dry: Option<bypass_ramp::AlignedDry>,
@@ -126,6 +127,19 @@ pub(crate) struct RuntimeEntry {
 }
 
 impl RuntimeEntry {
+    pub(crate) fn direct_fast_eligible(&self) -> bool {
+        self.direct_commit
+            && self.modulation.is_none()
+            && !self.metering
+            && !self.bypassed
+            && !self.powered_off
+            && !self.automation.has_host_targets()
+            && !self.committed_bypass_ramp.is_active()
+            && !self.committed_output_gain_ramp.active()
+            && !self.committed_matrix_ramp.is_active()
+            && self.committed_transient_output_gain == host_output_gain_ramp::TransientGain::Follow
+    }
+
     pub(crate) fn powered_off(&self, ramp: bypass_ramp::BypassRamp) -> bool {
         self.supports_power_off && self.bypassed && !self.removal_bypassing && !ramp.is_active()
     }
@@ -205,6 +219,8 @@ pub struct NativeRuntimeChain {
     pub(crate) entries: Vec<RuntimeEntry>,
     pub(crate) stateful_count: usize,
     pub(crate) declared_pair_bytes: usize,
+    pub(crate) direct_commit: bool,
+    pub(crate) direct_has_hooks: bool,
 }
 
 #[cfg(test)]

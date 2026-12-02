@@ -157,6 +157,7 @@ impl PreparedOwnedProcessorRuntime for Factory {
             open: false,
             releasing: false,
             pristine: true,
+            direct_commit: false,
         };
         if runtime.fixed_storage_pair_bytes() != Some(self.declared_pair_bytes()) {
             return Err(DeviceContractError::RuntimeBudgetExceeded);
@@ -353,6 +354,7 @@ pub struct Runtime {
     // Reset intentionally leaves old bytes in the rings; only constructor-owned
     // rings are known to be empty without a callback-time scan.
     pristine: bool,
+    direct_commit: bool,
 }
 fn time_alpha(rate: u32, hq: bool) -> f64 {
     1.0 - (-1.0 / (f64::from(rate) * if hq { 0.02 } else { 0.01 })).exp()
@@ -554,6 +556,9 @@ impl Runtime {
     }
     #[inline(always)]
     pub(super) fn record_undo_span(&mut self, start: usize, count: usize) {
+        if self.direct_commit {
+            return;
+        }
         let ring_len = self.scratch.len();
         let save = count.min(ring_len - self.dirty_len);
         if save == 0 {
@@ -1360,7 +1365,7 @@ impl Runtime {
             }
             self.dirty_start = s.next;
         } else {
-            if self.dirty_len < ring_len {
+            if !self.direct_commit && self.dirty_len < ring_len {
                 self.undo[self.dirty_len] = self.scratch[s.next];
                 self.dirty_len += 1;
             }
@@ -1418,6 +1423,9 @@ impl OwnedProcessorRuntime for Runtime {
         inline.checked_add(committed)?.checked_add(scratch)
     }
     fn begin_block(&mut self) {
+        if self.direct_commit {
+            return;
+        }
         if self.open {
             self.rollback_block();
         }
@@ -1445,7 +1453,7 @@ impl OwnedProcessorRuntime for Runtime {
         self.process(frames, clock, true);
     }
     fn commit_block(&mut self) {
-        if !self.open {
+        if self.direct_commit || !self.open {
             return;
         }
         self.primary = self.speculative;
@@ -1453,7 +1461,7 @@ impl OwnedProcessorRuntime for Runtime {
         self.open = false;
     }
     fn rollback_block(&mut self) {
-        if !self.open {
+        if self.direct_commit || !self.open {
             return;
         }
         Self::restore_undo_interval(
@@ -1465,6 +1473,24 @@ impl OwnedProcessorRuntime for Runtime {
         self.speculative = self.primary;
         self.dirty_len = 0;
         self.open = false;
+    }
+    fn set_direct_commit(&mut self, enabled: bool) -> bool {
+        if enabled {
+            if !self.direct_commit {
+                if !self.open {
+                    self.begin_block();
+                }
+                self.direct_commit = true;
+            }
+        } else if self.direct_commit {
+            self.direct_commit = false;
+            if self.open {
+                self.primary = self.speculative;
+                self.dirty_len = 0;
+                self.open = false;
+            }
+        }
+        true
     }
     fn begin_output_tail(&mut self) {
         self.pristine = false;
@@ -1480,11 +1506,15 @@ impl OwnedProcessorRuntime for Runtime {
         self.speculative = s;
         self.dirty_start = 0;
         self.dirty_len = 0;
-        self.open = false;
+        self.open = self.direct_commit;
     }
     fn committed_is_quiescent(&self) -> bool {
-        self.primary
-            .quiet(self.primary.controls.effective_ref().flags.freeze && !self.releasing)
+        let scalar = if self.direct_commit {
+            &self.speculative
+        } else {
+            &self.primary
+        };
+        scalar.quiet(scalar.controls.effective_ref().flags.freeze && !self.releasing)
     }
     fn speculative_is_quiescent(&self) -> bool {
         self.speculative

@@ -752,6 +752,9 @@ impl OwnedProcessorRuntime for Eq8Runtime {
         inline.checked_add(heap)?.checked_add(scratch)
     }
     fn begin_block(&mut self) {
+        if self.rollback.direct_commit {
+            return;
+        }
         if self.rollback.open {
             self.rollback_block();
         }
@@ -760,9 +763,21 @@ impl OwnedProcessorRuntime for Eq8Runtime {
         self.rollback.open = true;
     }
     fn commit_block(&mut self) {
+        if self.rollback.direct_commit {
+            return;
+        }
         self.rollback.open = false;
         self.rollback.dirty_flags = 0;
         self.rollback.dirty_history = 0;
+    }
+    fn set_direct_commit(&mut self, enabled: bool) -> bool {
+        if self.rollback.open {
+            self.rollback.open = false;
+            self.rollback.dirty_flags = 0;
+            self.rollback.dirty_history = 0;
+        }
+        self.rollback.direct_commit = enabled;
+        true
     }
     fn rollback_block(&mut self) {
         if !self.rollback.open {

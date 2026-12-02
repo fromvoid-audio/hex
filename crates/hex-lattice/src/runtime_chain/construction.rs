@@ -21,6 +21,8 @@ impl NativeRuntimeChain {
             entries: Vec::new(),
             stateful_count: 0,
             declared_pair_bytes: 0,
+            direct_commit: false,
+            direct_has_hooks: false,
         }
     }
 
@@ -395,6 +397,7 @@ impl NativeRuntimeChain {
                 algorithmic_latency_frames: latency,
                 supports_smoothed_bypass,
                 supports_power_off,
+                direct_commit: false,
                 committed_bypass_ramp: bypass_ramp::BypassRamp::INACTIVE,
                 scratch_bypass_ramp: bypass_ramp::BypassRamp::INACTIVE,
                 committed_aligned_dry,
@@ -406,6 +409,8 @@ impl NativeRuntimeChain {
             entries,
             stateful_count,
             declared_pair_bytes,
+            direct_commit: false,
+            direct_has_hooks: false,
         })
     }
 
@@ -413,6 +418,51 @@ impl NativeRuntimeChain {
         for entry in &mut self.entries {
             entry.metering = enabled;
         }
+        if self.direct_commit {
+            self.refresh_direct_hooks();
+        }
+    }
+
+    /// Enable or disable single-pass direct-commit mode for offline rendering
+    /// where transactional rollback and live bypass/handoff transitions are not
+    /// used. Participating owned runtimes operate directly without per-block
+    /// shadow-twin copying; legacy, foreign, modulated, metered, bypassed, or
+    /// non-participating entries continue receiving transactional hooks.
+    /// Disabling flushes participating runtimes back into committed state.
+    pub fn set_direct_commit(&mut self, enabled: bool) {
+        for entry in &mut self.entries {
+            if enabled {
+                if !entry.bypassed
+                    && !entry.powered_off(entry.committed_bypass_ramp)
+                    && !entry.committed_bypass_ramp.is_active()
+                {
+                    entry.direct_commit = entry.runtime.set_direct_commit(true);
+                } else {
+                    entry.direct_commit = false;
+                }
+            } else if entry.direct_commit {
+                let _ = entry.runtime.set_direct_commit(false);
+                entry.direct_commit = false;
+                entry.committed_host_gains = entry.scratch_host_gains;
+                entry.committed_output_gain_ramp = entry.scratch_output_gain_ramp;
+                entry.committed_transient_output_gain = entry.scratch_transient_output_gain;
+                entry.committed_matrix_ramp = entry.scratch_matrix_ramp;
+                entry.committed_bypass_ramp = entry.scratch_bypass_ramp;
+            }
+        }
+        self.direct_commit = enabled;
+        if enabled {
+            self.refresh_direct_hooks();
+        } else {
+            self.direct_has_hooks = false;
+        }
+    }
+
+    pub(crate) fn refresh_direct_hooks(&mut self) {
+        self.direct_has_hooks = self
+            .entries
+            .iter()
+            .any(|entry| !entry.direct_fast_eligible());
     }
 
     pub fn len(&self) -> usize {

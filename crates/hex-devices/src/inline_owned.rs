@@ -222,6 +222,8 @@ impl_inline_owned_factory!(
 const DIRTY_CLEAN: u8 = 0;
 const DIRTY_DSP: u8 = 1;
 const DIRTY_CONTROLS: u8 = 2;
+const DIRTY_MASK: u8 = 0x03;
+const MODE_DIRECT_COMMIT: u8 = 0x80;
 
 /// Single-owner transactional runtime for a `Copy` inline processor `R`.
 pub struct InlineOwnedRuntime<R: InlineRuntimeState> {
@@ -239,6 +241,11 @@ impl<R: InlineRuntimeState> InlineOwnedRuntime<R> {
             dirty: DIRTY_CLEAN,
             scratch: R::BlockScratch::default(),
         }
+    }
+
+    #[inline(always)]
+    fn is_direct_commit(&self) -> bool {
+        (self.dirty & MODE_DIRECT_COMMIT) != 0
     }
 
     /// Exact inline allocation size of this single-owner runtime box.
@@ -265,10 +272,13 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
     }
 
     fn begin_block(&mut self) {
+        if self.dirty == DIRTY_CLEAN || self.is_direct_commit() {
+            return;
+        }
         if self.dirty == DIRTY_DSP {
             self.speculative.copy_settled_state_from(&self.committed);
             self.dirty = DIRTY_CLEAN;
-        } else if self.dirty != DIRTY_CLEAN {
+        } else {
             rollback_controls_slow(self);
         }
     }
@@ -321,7 +331,7 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
         automation: &dyn NativeParameterAutomation,
         resources: &dyn DeviceResources,
     ) -> Result<(), DeviceContractError> {
-        self.dirty = DIRTY_CONTROLS;
+        self.dirty |= DIRTY_CONTROLS;
         self.speculative.process_block_with_automation_and_scratch(
             frames,
             clock,
@@ -338,7 +348,7 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
         automation: &dyn NativeParameterAutomation,
         resources: &dyn DeviceResources,
     ) -> Result<(), DeviceContractError> {
-        self.dirty = DIRTY_CONTROLS;
+        self.dirty |= DIRTY_CONTROLS;
         self.speculative
             .process_bypassed_block_with_automation_and_scratch(
                 frames,
@@ -357,33 +367,56 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
         bypassed: bool,
         resources: &dyn DeviceResources,
     ) -> Result<(), DeviceContractError> {
-        self.dirty = DIRTY_CONTROLS;
+        self.dirty |= DIRTY_CONTROLS;
         self.speculative
             .process_block_with_auxiliary(block, clock, automation, bypassed, resources)
     }
 
     fn commit_block(&mut self) {
+        if self.dirty == DIRTY_CLEAN || self.is_direct_commit() {
+            return;
+        }
         if self.dirty == DIRTY_DSP {
             self.committed.copy_settled_state_from(&self.speculative);
             self.dirty = DIRTY_CLEAN;
-        } else if self.dirty != DIRTY_CLEAN {
+        } else {
             commit_controls_slow(self);
         }
     }
 
     fn rollback_block(&mut self) {
+        if self.dirty == DIRTY_CLEAN || self.is_direct_commit() {
+            return;
+        }
         if self.dirty == DIRTY_DSP {
             self.speculative.copy_settled_state_from(&self.committed);
             self.dirty = DIRTY_CLEAN;
-        } else if self.dirty != DIRTY_CLEAN {
+        } else {
             rollback_controls_slow(self);
         }
+    }
+
+    fn set_direct_commit(&mut self, enabled: bool) -> bool {
+        if enabled {
+            if !self.is_direct_commit() {
+                self.dirty = MODE_DIRECT_COMMIT | (self.dirty & DIRTY_MASK);
+            }
+        } else if self.is_direct_commit() {
+            let dirty_bits = self.dirty & DIRTY_MASK;
+            if dirty_bits == DIRTY_DSP {
+                self.committed.copy_settled_state_from(&self.speculative);
+            } else if dirty_bits != DIRTY_CLEAN {
+                self.committed.copy_state_from(&self.speculative);
+            }
+            self.dirty = DIRTY_CLEAN;
+        }
+        true
     }
 
     fn reset(&mut self) {
         self.committed.reset();
         self.speculative = self.committed;
-        self.dirty = DIRTY_CLEAN;
+        self.dirty &= MODE_DIRECT_COMMIT;
     }
 
     fn begin_output_tail(&mut self) {
@@ -392,7 +425,11 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
     }
 
     fn committed_is_quiescent(&self) -> bool {
-        self.committed.is_quiescent()
+        if self.is_direct_commit() {
+            self.speculative.is_quiescent()
+        } else {
+            self.committed.is_quiescent()
+        }
     }
 
     fn speculative_is_quiescent(&self) -> bool {
@@ -461,6 +498,9 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
     }
 
     fn take_dynamics_meter(&mut self) -> Option<DynamicsMeter> {
+        if self.is_direct_commit() {
+            return self.speculative.take_dynamics_meter();
+        }
         let meter = self.committed.take_dynamics_meter();
         if meter.is_some() && self.dirty == DIRTY_CLEAN {
             // Committed and speculative are in sync: drain the speculative meter
@@ -915,6 +955,162 @@ mod tests {
                 oracle.take_dynamics_meter(),
                 "{name} meter_b mismatch"
             );
+        }
+    }
+
+    #[test]
+    fn inline_owned_runtime_direct_commit_matches_transactional_and_resyncs_on_disable() {
+        let mut rt = InlineOwnedRuntime::new(CounterRuntime {
+            gain: 0.5,
+            calls: 0,
+            pending_meter: None,
+        });
+        assert!(rt.set_direct_commit(true));
+        assert!(rt.committed_is_quiescent());
+
+        let mut block = [[1.0, -0.5]; 4];
+        rt.begin_block();
+        rt.process_block(&mut block, &EMPTY_DEVICE_RESOURCES);
+        rt.commit_block();
+        assert_eq!(block, [[0.5, -0.25]; 4]);
+        assert!(!rt.committed_is_quiescent());
+        assert_eq!(
+            rt.take_dynamics_meter().map(|m| m.reduction_db),
+            Some([-3.0; 2])
+        );
+        // Reset preserves direct-commit mode.
+        rt.reset();
+        assert!(rt.committed_is_quiescent());
+        assert!(rt.is_direct_commit());
+
+        let mut block2 = [[0.8, -0.4]; 4];
+        rt.process_block(&mut block2, &EMPTY_DEVICE_RESOURCES);
+        assert_eq!(rt.speculative.calls, 1);
+        assert_eq!(rt.committed.calls, 0);
+        // Disabling direct-commit flushes speculative into committed and restores rollback.
+        assert!(rt.set_direct_commit(false));
+        assert_eq!(rt.committed.calls, 1);
+        assert!(!rt.committed_is_quiescent());
+        rt.begin_block();
+        rt.process_block(&mut block2, &EMPTY_DEVICE_RESOURCES);
+        assert_eq!(rt.speculative.calls, 2);
+        rt.rollback_block();
+        assert_eq!(rt.speculative.calls, 1);
+        assert_eq!(rt.committed.calls, 1);
+    }
+
+    #[test]
+    fn owned_device_runtimes_direct_commit_match_transactional_bit_exact_and_resync() {
+        let tuning = hex_lattice::TuningTable::default();
+        let context = DevicePreparationContext {
+            sample_rate: 48_000,
+            tuning: &tuning,
+            resources: &EMPTY_DEVICE_RESOURCES,
+        };
+        let defs: Vec<(&str, &dyn NativeDeviceDefinition)> = vec![
+            ("compressor", &crate::compressor::CompressorDefinition),
+            ("reverb", &crate::reverb::ReverbDefinition),
+            ("delay", &crate::delay::DelayDefinition),
+            ("limiter", &crate::limiter::LimiterDefinition),
+            ("chorus", &crate::chorus::ChorusDefinition),
+            ("eq8", &crate::eq8::Eq8Definition),
+            ("eq", &crate::eq::EqDefinition),
+            ("shifter", &crate::shifter::ShifterDefinition),
+        ];
+        let blocks: Vec<Vec<StereoFrame>> = (0..6)
+            .map(|b| {
+                (0..64)
+                    .map(|i| {
+                        let t = (b * 64 + i) as f32 * 0.13;
+                        [0.7 * t.sin(), -0.6 * (t * 1.37).cos()]
+                    })
+                    .collect()
+            })
+            .collect();
+        let perturbation: Vec<StereoFrame> = (0..64).map(|_| [0.95, -0.95]).collect();
+
+        for (name, def) in defs {
+            let state = def.default_state().unwrap();
+            let PreparedProcessorFactory::Owned(factory) = def
+                .prepare_runtime_factory(&state, &context)
+                .unwrap()
+                .unwrap()
+            else {
+                panic!("{name} expected owned factory");
+            };
+            let mut direct = factory.create_runtime().unwrap();
+            let mut tx = factory.create_runtime().unwrap();
+            assert_eq!(
+                direct.fixed_storage_pair_bytes(),
+                Some(factory.declared_pair_bytes()),
+                "{name} storage pair bytes mismatch"
+            );
+            assert!(direct.set_direct_commit(true), "{name} should opt in");
+
+            // 4 blocks in direct-commit mode without begin/commit calls.
+            for (idx, src) in blocks[..4].iter().enumerate() {
+                let mut a = src.clone();
+                let mut b = src.clone();
+                direct.process_block(&mut a, &EMPTY_DEVICE_RESOURCES);
+                tx.begin_block();
+                tx.process_block(&mut b, &EMPTY_DEVICE_RESOURCES);
+                tx.commit_block();
+                for (f, (lhs, rhs)) in a.iter().zip(b.iter()).enumerate() {
+                    assert_eq!(
+                        [lhs[0].to_bits(), lhs[1].to_bits()],
+                        [rhs[0].to_bits(), rhs[1].to_bits()],
+                        "{name} direct block {idx} frame {f} mismatch"
+                    );
+                }
+                assert_eq!(
+                    direct.committed_is_quiescent(),
+                    tx.committed_is_quiescent(),
+                    "{name} quiescence mismatch at block {idx}"
+                );
+            }
+
+            // Disable direct-commit, verify transactional rollback works cleanly afterward.
+            assert!(direct.set_direct_commit(false));
+            assert_eq!(direct.committed_is_quiescent(), tx.committed_is_quiescent());
+            let mut junk = perturbation.clone();
+            direct.begin_block();
+            direct.process_block(&mut junk, &EMPTY_DEVICE_RESOURCES);
+            direct.rollback_block();
+
+            // Block 5 after disable + rollback must remain 0-ULP bit-exact with tx.
+            let mut a = blocks[4].clone();
+            let mut b = blocks[4].clone();
+            direct.begin_block();
+            direct.process_block(&mut a, &EMPTY_DEVICE_RESOURCES);
+            direct.commit_block();
+            tx.begin_block();
+            tx.process_block(&mut b, &EMPTY_DEVICE_RESOURCES);
+            tx.commit_block();
+            for (f, (lhs, rhs)) in a.iter().zip(b.iter()).enumerate() {
+                assert_eq!(
+                    [lhs[0].to_bits(), lhs[1].to_bits()],
+                    [rhs[0].to_bits(), rhs[1].to_bits()],
+                    "{name} post-disable block frame {f} mismatch"
+                );
+            }
+
+            // Re-enable direct-commit, reset, and verify fresh 0-ULP parity.
+            assert!(direct.set_direct_commit(true));
+            direct.reset();
+            tx.reset();
+            let mut a = blocks[5].clone();
+            let mut b = blocks[5].clone();
+            direct.process_block(&mut a, &EMPTY_DEVICE_RESOURCES);
+            tx.begin_block();
+            tx.process_block(&mut b, &EMPTY_DEVICE_RESOURCES);
+            tx.commit_block();
+            for (f, (lhs, rhs)) in a.iter().zip(b.iter()).enumerate() {
+                assert_eq!(
+                    [lhs[0].to_bits(), lhs[1].to_bits()],
+                    [rhs[0].to_bits(), rhs[1].to_bits()],
+                    "{name} post-reset direct block frame {f} mismatch"
+                );
+            }
         }
     }
 }

@@ -55,6 +55,7 @@ impl<'a> NativeRuntimeEntryStorage<'a> {
             algorithmic_latency_frames: _,
             supports_smoothed_bypass: _,
             supports_power_off: _,
+            direct_commit: _,
             committed_bypass_ramp: _,
             scratch_bypass_ramp: _,
             committed_aligned_dry: _,
@@ -218,6 +219,8 @@ impl NativeRuntimeChain {
             entries: _,
             stateful_count: _,
             declared_pair_bytes: _,
+            direct_commit: _,
+            direct_has_hooks: _,
         } = self;
         NativeRuntimeStorage { chain: self }
     }

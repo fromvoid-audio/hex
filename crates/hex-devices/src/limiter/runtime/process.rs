@@ -528,6 +528,9 @@ impl OwnedProcessorRuntime for Runtime {
         inline.checked_add(committed)?.checked_add(scratch)
     }
     fn begin_block(&mut self) {
+        if self.direct_commit {
+            return;
+        }
         if self.open {
             self.rollback_block();
         }
@@ -550,18 +553,39 @@ impl OwnedProcessorRuntime for Runtime {
         self.process(frames, true);
     }
     fn commit_block(&mut self) {
-        if self.open {
+        if !self.direct_commit && self.open {
             self.primary
                 .commit_from(&mut self.scratch, self.config.delay + 1);
             self.open = false;
         }
     }
     fn rollback_block(&mut self) {
-        if self.open {
+        if !self.direct_commit && self.open {
             self.scratch
                 .rollback_from(&self.primary, self.config.delay + 1);
             self.open = false;
         }
+    }
+    fn set_direct_commit(&mut self, enabled: bool) -> bool {
+        if enabled {
+            if !self.direct_commit {
+                if !self.open {
+                    self.begin_block();
+                }
+                self.direct_commit = true;
+            }
+        } else if self.direct_commit {
+            self.direct_commit = false;
+            if self.open {
+                self.primary.copy_from(&self.scratch);
+                self.scratch.first.dirty = StageDirty::default();
+                if let Some(stage) = &mut self.scratch.final_stage {
+                    stage.dirty = StageDirty::default();
+                }
+                self.open = false;
+            }
+        }
+        true
     }
     fn begin_output_tail(&mut self) {
         self.releasing = true;
@@ -570,10 +594,19 @@ impl OwnedProcessorRuntime for Runtime {
         self.releasing = false;
         self.primary.reset(self.config);
         self.scratch.reset(self.config);
-        self.open = false;
+        if self.direct_commit {
+            self.scratch.begin_block();
+            self.open = true;
+        } else {
+            self.open = false;
+        }
     }
     fn committed_is_quiescent(&self) -> bool {
-        self.primary.quiet()
+        if self.direct_commit {
+            self.scratch.quiet()
+        } else {
+            self.primary.quiet()
+        }
     }
     fn speculative_is_quiescent(&self) -> bool {
         if self.open {
@@ -621,8 +654,13 @@ impl OwnedProcessorRuntime for Runtime {
         self
     }
     fn take_dynamics_meter(&mut self) -> Option<DynamicsMeter> {
-        let result = self.primary.meter;
-        self.primary.meter = DynamicsMeter::default();
+        let meter = if self.direct_commit {
+            &mut self.scratch.meter
+        } else {
+            &mut self.primary.meter
+        };
+        let result = *meter;
+        *meter = DynamicsMeter::default();
         Some(result)
     }
 }

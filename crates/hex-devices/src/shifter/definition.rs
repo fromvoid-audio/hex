@@ -275,6 +275,7 @@ impl PreparedOwnedProcessorRuntime for PreparedShifter {
             delay_dirty_len: 0,
             open: false,
             pristine: true,
+            direct_commit: false,
         };
         if runtime.fixed_storage_pair_bytes() != Some(self.declared_pair_bytes()) {
             return Err(DeviceContractError::RuntimeBudgetExceeded);

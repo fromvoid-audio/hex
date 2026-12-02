@@ -227,6 +227,7 @@ impl Factory {
             scratch: History::new(self.config, self.admitted)?,
             open: false,
             releasing: false,
+            direct_commit: false,
         })
     }
 }
@@ -274,6 +275,7 @@ impl PreparedOwnedProcessorRuntime for Factory {
             scratch: History::new(self.config, self.admitted)?,
             open: false,
             releasing: false,
+            direct_commit: false,
         };
         if runtime.fixed_storage_pair_bytes() != Some(self.declared_pair_bytes()) {
             return Err(DeviceContractError::RuntimeBudgetExceeded);
@@ -432,6 +434,7 @@ pub struct Runtime {
     scratch: History,
     open: bool,
     releasing: bool,
+    direct_commit: bool,
 }
 
 #[cfg(test)]
