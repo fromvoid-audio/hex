@@ -60,6 +60,7 @@ impl EditorView {
         let left_zone = div()
             .id("transport-left-zone")
             .debug_selector(|| "transport-left-zone".into())
+            .when(cfg!(target_os = "windows"), |zone| zone.occlude())
             .on_click(|_, _, cx| cx.stop_propagation())
             .flex()
             .items_center()
@@ -135,6 +136,7 @@ impl EditorView {
         let center_zone = div()
             .id("transport-center-zone")
             .debug_selector(|| "transport-center-zone".into())
+            .when(cfg!(target_os = "windows"), |zone| zone.occlude())
             .on_click(|_, _, cx| cx.stop_propagation())
             .flex()
             .items_center()
@@ -421,15 +423,25 @@ impl EditorView {
 
         let row = header::toolbar_row()
             .relative()
-            .child(self.window_controls(cx))
+            .children(crate::window_chrome::windows_drag_region(
+                window,
+                header::TOOLBAR_HEIGHT,
+            ))
             .h(px(header::toolbar_height(f32::from(
                 window.viewport_size().width,
             ))));
+        #[cfg(target_os = "windows")]
+        let controls = self.windows_caption_controls(window, cx);
+        #[cfg(not(target_os = "windows"))]
+        let controls = Some(self.window_controls(cx));
         if narrow {
             let top_row = div()
                 .id("transport-top-row")
                 .w_full()
                 .h(px(header::TOOLBAR_HEIGHT))
+                .when(cfg!(target_os = "windows"), |row| {
+                    row.pr(px(crate::window_chrome::WINDOWS_CAPTION_WIDTH))
+                })
                 .flex_shrink_0()
                 .flex()
                 .items_center()
@@ -447,20 +459,28 @@ impl EditorView {
                 .justify_between()
                 .gap(px(6.0))
                 .children([right_tools, audio_status]);
-            row.flex_col().items_start().children([top_row, bottom_row])
+            row.flex_col()
+                .items_start()
+                .children([top_row, bottom_row])
+                .children(controls)
         } else {
             let right_zone = div()
                 .id("transport-right-zone")
                 .debug_selector(|| "transport-right-zone".into())
+                .when(cfg!(target_os = "windows"), |zone| zone.occlude())
                 .flex()
                 .items_center()
                 .justify_end()
                 .gap(px(4.0))
                 .min_w_0()
                 .children([right_tools, audio_status]);
-            row.justify_between()
-                .gap(px(6.0))
-                .children([left_zone, center_zone, right_zone])
+            row.when(cfg!(target_os = "windows"), |row| {
+                row.pr(px(theme::TITLEBAR_TRAILING_INSET))
+            })
+            .justify_between()
+            .gap(px(6.0))
+            .children([left_zone, center_zone, right_zone])
+            .children(controls)
         }
     }
 
@@ -505,6 +525,7 @@ impl EditorView {
             .child(crate::build_info::editor_label())
     }
 
+    #[cfg(not(target_os = "windows"))]
     fn window_controls(&self, cx: &mut Context<Self>) -> Stateful<Div> {
         header::window_controls(|control| match control {
             header::TitlebarControl::Close => Box::new(cx.listener(|view, _, window, cx| {
@@ -525,6 +546,23 @@ impl EditorView {
                 }))
             }
         })
+    }
+
+    #[cfg(target_os = "windows")]
+    fn windows_caption_controls(
+        &self,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Stateful<Div>> {
+        crate::window_chrome::windows_caption_controls(
+            window,
+            header::TOOLBAR_HEIGHT,
+            Some(Box::new(cx.listener(|view, _, window, cx| {
+                if view.request_window_close(window, cx) {
+                    window.remove_window();
+                }
+            }))),
+        )
     }
 
     fn vector_icon<A: gpui::Action>(

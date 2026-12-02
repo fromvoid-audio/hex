@@ -169,6 +169,8 @@ pub(super) fn bind_editor_keys(cx: &mut App) {
         KeyBinding::new("alt-left", PanTimelineLeft, Some("hex_editor")),
         KeyBinding::new("alt-right", PanTimelineRight, Some("hex_editor")),
         KeyBinding::new("cmd-q", Quit, None),
+        #[cfg(target_os = "windows")]
+        KeyBinding::new("f11", ToggleFullscreen, None),
         KeyBinding::new("cmd-a", SelectAllMidiNotes, Some("hex_midi")),
         KeyBinding::new("cmd-a", SelectAllMidiNotes, Some("hex_audio_events")),
         KeyBinding::new("cmd-4", ToggleSnapGrid, Some("hex_editor")),
