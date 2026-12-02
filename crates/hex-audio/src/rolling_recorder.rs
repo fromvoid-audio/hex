@@ -62,13 +62,10 @@ impl RollingSource {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum SourceCommand {
-    SetSource {
-        generation: u64,
-        source: RollingSource,
-        epoch: u64,
-    },
-    Stop,
+struct SourceCommand {
+    generation: u64,
+    source: RollingSource,
+    epoch: u64,
 }
 
 struct Packet {
@@ -152,7 +149,7 @@ impl Control {
     /// Preallocates the bounded packet pool on control; never allocates on callback.
     pub fn start(&mut self, generation: u64, source: RollingSource) -> Result<Reader, Invalid> {
         self.reclaim();
-        if self.commands.is_some() || self.incoming.is_abandoned() {
+        if self.is_active() || self.incoming.is_abandoned() {
             return Err(Invalid(
                 "rolling audio recorder is already active or unavailable",
             ));
@@ -222,7 +219,7 @@ impl Control {
             return Err(Invalid("rolling audio recorder epoch exhausted"));
         };
         commands
-            .push(SourceCommand::SetSource {
+            .push(SourceCommand {
                 generation,
                 source,
                 epoch,
@@ -234,9 +231,8 @@ impl Control {
 
     /// Request callback retirement of the active rolling session.
     pub fn stop(&mut self) {
-        if let Some(commands) = self.commands.as_mut() {
-            let _ = commands.push(SourceCommand::Stop);
-        }
+        // Closing the producer cannot lose Stop to a full switch queue.
+        self.commands = None;
     }
 
     /// Reclaim a retired rolling session off the audio callback.
@@ -248,7 +244,8 @@ impl Control {
     }
 
     pub fn is_active(&self) -> bool {
-        self.commands.is_some()
+        // Retain admission until the callback returns its session.
+        self.dropped_blocks.is_some()
     }
 
     pub fn dropped_blocks(&self) -> u64 {
@@ -263,12 +260,6 @@ impl Control {
         use crate::native_callback_owner::ChannelStorage;
         ChannelStorage::ring(callback.incoming.buffer())?
             .plus(ChannelStorage::ring(callback.retired.buffer())?)
-    }
-}
-
-impl Drop for Control {
-    fn drop(&mut self) {
-        self.stop();
     }
 }
 
@@ -301,26 +292,18 @@ impl Callback {
         let Some(active) = &mut self.active else {
             return;
         };
-        let mut stop_requested = false;
-        while let Ok(command) = active.commands.pop() {
-            match command {
-                SourceCommand::SetSource {
-                    generation,
-                    source,
-                    epoch,
-                } => {
-                    active.generation = generation;
-                    active.source = source;
-                    active.epoch = epoch;
-                }
-                SourceCommand::Stop => {
-                    stop_requested = true;
-                }
-            }
-        }
-        if stop_requested {
+        if active.commands.is_abandoned() || active.full.is_abandoned() {
             self.retire();
             return;
+        }
+        // The producer may refill the queue concurrently. Bound the work.
+        for _ in 0..SOURCE_COMMANDS {
+            let Ok(command) = active.commands.pop() else {
+                break;
+            };
+            active.generation = command.generation;
+            active.source = command.source;
+            active.epoch = command.epoch;
         }
         // Discard any leftover unstaged packet if a prior block aborted early.
         if let Some(leftover) = active.stage.packet.take() {
@@ -778,6 +761,31 @@ mod tests {
         callback.finish(true);
         history.drain(&mut reader);
         assert_eq!(kept.frames[capacity - 1], [expected_last, -expected_last]);
+    }
+
+    #[test]
+    fn full_switch_queue_cannot_lose_stop_or_admit_an_early_restart() {
+        let rate = 48_000;
+        let (mut control, mut callback) = channel(rate);
+        let reader = control.start(1, RollingSource::Main).unwrap();
+        for id in 0..SOURCE_COMMANDS {
+            control
+                .set_source(1, RollingSource::Track(id as u64))
+                .unwrap();
+        }
+        assert!(control.set_source(1, RollingSource::Main).is_err());
+        control.stop();
+        control.stop();
+        assert!(control.start(1, RollingSource::Main).is_err());
+        callback.begin(1, Some(1), rate);
+        control.reclaim();
+        assert!(!control.is_active());
+        assert!(reader.is_disconnected());
+        let reader = control.start(1, RollingSource::Main).unwrap();
+        drop(reader);
+        callback.begin(1, Some(1), rate);
+        control.reclaim();
+        assert!(!control.is_active());
     }
 
     #[test]
