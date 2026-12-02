@@ -165,60 +165,60 @@ impl CaptureAutomationBuffer {
         generation: u64,
         project: &Project,
     ) -> Option<CapturedAutomationPhrase> {
-        let mut eligibility = BTreeMap::new();
-        let mut eligible = self
-            .events
-            .iter()
-            .rev()
-            .map(|(event, _)| event)
-            .filter(|event| {
-                event.generation == generation
-                    && *eligibility
-                        .entry(event.target)
-                        .or_insert_with(|| target_eligible(project, event.target))
-            });
-        let last = eligible.next()?;
-        let playing = last.transport.playing;
-        let gap_limit = if playing {
-            PLAYING_PHRASE_GAP_NS
-        } else {
-            AUTOMATION_PHRASE_GAP_NS
-        };
-
-        let latest_event_ns = last.timestamp_ns;
-        let mut earliest_event_ns = latest_event_ns;
-        let mut grouped: BTreeMap<CaptureAutomationTarget, (bool, Vec<CaptureAutomationEvent>)> =
-            BTreeMap::new();
-        for &event in std::iter::once(last).chain(eligible) {
-            if event.transport.playing != playing
-                || earliest_event_ns.saturating_sub(event.timestamp_ns) > gap_limit
-            {
+        let mut grouped = BTreeMap::new();
+        let mut last: Option<&CaptureAutomationEvent> = None;
+        let mut earliest_event_ns = 0u64;
+        let mut gap_limit = 0;
+        for (event, _) in self.events.iter().rev() {
+            // All generations share chronological storage. Even a deleted
+            // target beyond the gap proves that the phrase is complete.
+            if earliest_event_ns.saturating_sub(event.timestamp_ns) > gap_limit {
                 break;
             }
+            if event.generation != generation {
+                continue;
+            }
+            let Some((discrete, events)) = grouped.entry(event.target).or_insert_with(|| {
+                target_eligible(project, event.target).then(|| (false, Vec::new()))
+            }) else {
+                continue;
+            };
+            if let Some(latest) = last {
+                if event.transport.playing != latest.transport.playing {
+                    break;
+                }
+            } else {
+                last = Some(event);
+                gap_limit = if event.transport.playing {
+                    PLAYING_PHRASE_GAP_NS
+                } else {
+                    AUTOMATION_PHRASE_GAP_NS
+                };
+            }
             earliest_event_ns = event.timestamp_ns;
-            let entry = grouped
-                .entry(event.target)
-                .or_insert_with(|| (event.discrete, Vec::new()));
-            entry.0 |= event.discrete;
-            entry.1.push(event);
+            *discrete |= event.discrete;
+            events.push(*event);
         }
-
+        let last = last?;
         let lanes = grouped
             .into_iter()
-            .map(|(target, (discrete, mut events))| {
+            .filter_map(|(target, lane)| {
+                let (discrete, mut events) = lane?;
+                if events.is_empty() {
+                    return None;
+                }
                 events.reverse();
-                CapturedAutomationLane {
+                Some(CapturedAutomationLane {
                     target,
                     discrete,
                     events,
-                }
+                })
             })
             .collect();
-
         Some(CapturedAutomationPhrase {
-            playing,
+            playing: last.transport.playing,
             earliest_event_ns,
-            latest_event_ns,
+            latest_event_ns: last.timestamp_ns,
             lanes,
         })
     }

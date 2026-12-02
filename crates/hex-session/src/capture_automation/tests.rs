@@ -1056,3 +1056,65 @@ fn altered_or_stale_automation_phrases_cannot_partially_capture_or_consume_histo
         Some(phrase)
     );
 }
+
+#[test]
+fn retired_targets_do_not_split_phrases_or_bridge_gaps() {
+    let (mut editor, track, _, _) = make_project_with_utility_and_return();
+    let Created::Track(retired) = editor
+        .execute(Command::AddTrack { name: "old".into() })
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    editor.execute(Command::RemoveTrack(retired)).unwrap();
+    let mut buffer = CaptureAutomationBuffer::new();
+    let first = CaptureAutomationEvent {
+        generation: 1,
+        target: CaptureAutomationTarget::TrackGain { track },
+        timestamp_ns: PLAYING_PHRASE_GAP_NS + 2,
+        transport: playing_clock(200),
+        value: 0.25,
+        discrete: false,
+    };
+    let old = CaptureAutomationEvent {
+        target: CaptureAutomationTarget::TrackGain { track: retired },
+        transport: CaptureTransportClock {
+            playing: false,
+            ..first.transport
+        },
+        ..first
+    };
+    let last = CaptureAutomationEvent {
+        value: 0.75,
+        discrete: true,
+        ..first
+    };
+    for event in [
+        CaptureAutomationEvent {
+            timestamp_ns: 1,
+            ..first
+        },
+        CaptureAutomationEvent {
+            timestamp_ns: 2,
+            ..old
+        },
+        first,
+        old,
+        last,
+        old,
+        CaptureAutomationEvent {
+            generation: 2,
+            ..old
+        },
+    ] {
+        buffer.push(event);
+    }
+    let phrase = buffer.extract_latest_phrase(1, editor.project()).unwrap();
+    assert_eq!(phrase.lanes.len(), 1);
+    assert_eq!(phrase.lanes[0].events, [first, last]);
+    assert!(phrase.lanes[0].discrete);
+    assert!(editor.undo());
+    let phrase = buffer.extract_latest_phrase(1, editor.project()).unwrap();
+    assert_eq!(phrase.lanes.len(), 1);
+    assert_eq!(phrase.lanes[0].events, [old]);
+}
