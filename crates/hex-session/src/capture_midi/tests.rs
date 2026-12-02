@@ -93,6 +93,53 @@ fn stopped_free_time_capture_detects_tempo_creates_bar_aligned_loop_and_starts_p
     assert!(!phrase.was_playing);
     assert_eq!(phrase.notes.len(), 10);
 
+    for authored in [
+        Command::SetLoopRegion {
+            start: 48000,
+            end: 240000,
+            enabled: false,
+        },
+        Command::ReplaceTrackGainEnvelope {
+            track,
+            points: vec![hex_project::GainPoint {
+                beat: BeatTime::ONE,
+                gain: 0.5,
+                incoming_gain: None,
+                outgoing: hex_project::GainInterpolation::Step,
+            }],
+        },
+    ] {
+        let mut existing = hex_project::Editor::new(editor.project().clone(), 4).unwrap();
+        existing.execute(authored).unwrap();
+        let CaptureMidiPlan::Arrangement {
+            commands,
+            detected_tempo_bpm,
+            start_playback,
+            ..
+        } = build_capture_midi(
+            existing.project(),
+            &phrase,
+            CaptureTarget::Arrangement {
+                cursor_frame: 120000,
+                overdub: false,
+            },
+        )
+        .unwrap()
+        else {
+            panic!("arrangement")
+        };
+        assert!(!start_playback);
+        assert!(detected_tempo_bpm.is_none());
+        assert_eq!(commands.len(), 1);
+        existing
+            .execute(commands.into_iter().next().unwrap())
+            .unwrap();
+        assert_eq!(
+            existing.project().track(track).unwrap().midi_clips()[0].start(),
+            BeatTime::from_quarters(4).unwrap()
+        );
+    }
+
     let plan = build_capture_midi(
         editor.project(),
         &phrase,
