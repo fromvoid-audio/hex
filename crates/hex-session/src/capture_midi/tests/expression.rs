@@ -275,3 +275,59 @@ fn planner_refuses_expression_loss_but_coalesces_equal_times_at_capacity() {
         }
     }
 }
+
+#[test]
+fn release_tail_trimming_never_moves_a_late_expression_change() {
+    let (mut editor, track) = instrument_project();
+    let Created::Scene(scene) = editor
+        .execute(Command::AddScene {
+            name: "scene".into(),
+        })
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    let mut buf = CaptureMidiBuffer::new();
+    push_note(&mut buf, track, 60, 0, 2100, false, 0, 0);
+    let clock = CaptureTransportClock {
+        playing: false,
+        arrangement_frame: 0,
+        sample_rate: 48_000,
+    };
+    let mut phrase = buf
+        .extract_latest_phrase(0, track, 2_100_000_000, clock)
+        .unwrap();
+    let late = 2_062_500_000;
+    let base = NoteExpression::default();
+    phrase.notes[0].expression_samples = vec![(0, base), (late, base)];
+    for target in [
+        CaptureTarget::Session { scene },
+        CaptureTarget::Arrangement {
+            cursor_frame: 0,
+            overdub: false,
+        },
+    ] {
+        for (cents, bars) in [(0, 1), (100, 2)] {
+            phrase.notes[0].expression_samples[1].1.pitch_offset_cents = cents;
+            match build_capture_midi(editor.project(), &phrase, target).unwrap() {
+                CaptureMidiPlan::Session {
+                    bar_count,
+                    notes: CapturedNoteBatch::Expressive(notes),
+                    ..
+                } => {
+                    assert_eq!(bar_count, bars);
+                    let last = notes[0].expression_points.last().unwrap();
+                    let expected = if cents == 0 {
+                        BeatTime::from_quarters(4).unwrap()
+                    } else {
+                        BeatTime::from_ratio(33, 8).unwrap()
+                    };
+                    assert_eq!(last.offset, expected);
+                    assert_eq!(last.pitch_offset_cents, cents);
+                }
+                CaptureMidiPlan::Arrangement { bar_count, .. } => assert_eq!(bar_count, bars),
+                _ => panic!("missing expression"),
+            }
+        }
+    }
+}
