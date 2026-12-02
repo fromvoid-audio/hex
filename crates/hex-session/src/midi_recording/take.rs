@@ -9,7 +9,9 @@ use hex_engine::midi_capture::{
 };
 
 const MAX_HELD: usize = 320;
+const _: () = assert!(MAX_MIDI_TAKE_NOTES <= u16::MAX as usize);
 struct Held {
+    onset: u16,
     source: MidiCaptureSource,
     occurrence: u64,
     start_pass: u64,
@@ -30,6 +32,7 @@ pub struct MidiTake {
     held: Vec<Held>,
     notes: Vec<RecordedMidiNote>,
     expressions: Vec<RecordedNoteExpression>,
+    onset_order: Vec<u16>,
     onsets: usize,
     finished: Option<u64>,
     faulted: bool,
@@ -76,6 +79,10 @@ impl MidiTake {
         expressions
             .try_reserve_exact(MAX_MIDI_TAKE_NOTES)
             .map_err(|_| "could not reserve midi take expression storage")?;
+        let mut onset_order = Vec::new();
+        onset_order
+            .try_reserve_exact(MAX_MIDI_TAKE_NOTES)
+            .map_err(|_| "could not reserve midi take onset order")?;
         let mut held = Vec::new();
         held.try_reserve_exact(MAX_HELD)
             .map_err(|_| "could not reserve midi take gates")?;
@@ -89,6 +96,7 @@ impl MidiTake {
             held,
             notes,
             expressions,
+            onset_order,
             onsets: 0,
             finished: None,
             faulted: false,
@@ -184,6 +192,7 @@ impl MidiTake {
                         .checked_add(1)
                         .is_some_and(|next| self.position_at(next) == Ok((frame, expected_pass)));
                 self.held.push(Held {
+                    onset: self.onsets as u16,
                     clamped_onset,
                     source: event.source,
                     occurrence: event.occurrence_id,
@@ -230,6 +239,7 @@ impl MidiTake {
                         );
                         self.notes.push(held.note);
                         self.expressions.push(expr);
+                        self.onset_order.push(held.onset);
                     }
                 }
             }
@@ -354,9 +364,14 @@ impl MidiTake {
                 );
                 self.notes.push(note);
                 self.expressions.push(expr);
+                self.onset_order.push(held.onset);
             }
         }
-        order_take(&mut self.notes, &mut self.expressions)?;
+        order_take(
+            &mut self.notes,
+            &mut self.expressions,
+            &mut self.onset_order,
+        )?;
         self.finished = Some(stop_frame);
         Ok(stop_frame)
     }
@@ -445,34 +460,44 @@ impl MidiTake {
     }
 }
 
-/// Preserve delivery order at equal starts while keeping each expression
+/// Preserve onset order at equal starts while keeping each expression
 /// attached to its note. Ordered takes need no additional storage.
 fn order_take(
     notes: &mut [RecordedMidiNote],
     expressions: &mut [RecordedNoteExpression],
+    onsets: &mut [u16],
 ) -> Result<(), &'static str> {
     debug_assert_eq!(notes.len(), expressions.len());
-    if notes.is_sorted_by_key(|n| n.start_frame) {
+    debug_assert_eq!(notes.len(), onsets.len());
+    let keys = notes
+        .iter()
+        .zip(onsets.iter())
+        .map(|(n, &onset)| (n.start_frame, onset));
+    if keys.clone().is_sorted() {
         return Ok(());
     }
     let mut order = Vec::new();
     order
         .try_reserve_exact(notes.len())
         .map_err(|_| "could not reserve midi take ordering")?;
-    order.extend(notes.iter().enumerate().map(|(i, n)| (n.start_frame, i)));
+    order.extend(
+        keys.enumerate()
+            .map(|(i, (frame, onset))| (frame, onset, i as u16)),
+    );
     order.sort_unstable();
-    // Each destination points to its original source. Rotate both slices
+    // Each destination points to its original source. Rotate all three slices
     // along a cycle, marking each completed destination as fixed.
     for start in 0..order.len() {
         let mut dest = start;
-        while order[dest].1 != start {
-            let src = order[dest].1;
+        while usize::from(order[dest].2) != start {
+            let src = usize::from(order[dest].2);
             notes.swap(dest, src);
             expressions.swap(dest, src);
-            order[dest].1 = dest;
+            onsets.swap(dest, src);
+            order[dest].2 = dest as u16;
             dest = src;
         }
-        order[dest].1 = dest;
+        order[dest].2 = dest as u16;
     }
     Ok(())
 }
@@ -550,8 +575,9 @@ mod preview_tests {
                 .zip(expressions.iter().cloned())
                 .collect();
             expected.sort_by_key(|(note, _)| note.start_frame);
+            let mut onsets: Vec<_> = (0..size as u16).collect();
             for _ in 0..2 {
-                order_take(&mut notes, &mut expressions).unwrap();
+                order_take(&mut notes, &mut expressions, &mut onsets).unwrap();
                 assert!(
                     notes
                         .iter()
@@ -662,6 +688,57 @@ mod preview_tests {
             assert_eq!(note.pitch, pitch);
             assert_eq!((note.start_frame, note.end_frame), (0, 1));
         }
+    }
+
+    #[test]
+    fn loop_retrigger_keeps_priority_when_the_older_gate_closes_last() {
+        let (source, origin) = hardware_origin();
+        let mut take =
+            MidiTake::new_with_latency_and_loop(0, 100, origin, 0, Some((0, 100))).unwrap();
+        for (occurrence_id, performance_frame, event) in [
+            (
+                1,
+                10,
+                MidiCaptureEvent::On {
+                    pitch: 60,
+                    velocity: 80,
+                },
+            ),
+            (
+                2,
+                110,
+                MidiCaptureEvent::On {
+                    pitch: 60,
+                    velocity: 100,
+                },
+            ),
+            (2, 110, MidiCaptureEvent::Pressure { value: 50 }),
+            (2, 120, MidiCaptureEvent::Off),
+        ] {
+            take.push(
+                AcceptedMidiNote {
+                    source,
+                    occurrence_id,
+                    performance_frame,
+                    event,
+                },
+                performance_frame % 100,
+            )
+            .unwrap();
+        }
+        let payload = take
+            .finish_for_commit(MidiCaptureClock {
+                content_frame: 30,
+                performance_frame: 130,
+                loop_pass: 1,
+            })
+            .ok()
+            .unwrap();
+        assert_eq!(payload.notes.len(), 2);
+        assert_eq!(payload.notes[0].end_frame, 100);
+        assert_eq!(payload.notes[1].end_frame, 20);
+        assert_eq!(payload.notes[1].velocity, 100);
+        assert_eq!(payload.expressions[1].initial.pressure, 50);
     }
 
     #[test]
