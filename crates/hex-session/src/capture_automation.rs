@@ -369,7 +369,8 @@ pub fn build_capture_automation(
                         .map_or(&[][..], |lane| lane.points()),
                 };
                 let discrete = lane.discrete || matches!(target, MixerLaneTarget::Mute);
-                let points = build_spliced_envelope(existing, &samples, discrete)?;
+                let points =
+                    build_spliced_envelope(project.tempo_map(), existing, &samples, discrete)?;
                 total_points += captured_count(&points, lane_start, lane_end, |p| p.beat);
                 commands.push(Command::SetTrackMixerAutomation {
                     track,
@@ -400,7 +401,12 @@ pub fn build_capture_automation(
                     captured_targets.push(lane.target);
                 } else {
                     let existing_points = existing_lane.map_or(&[][..], |l| l.points.as_slice());
-                    let points = build_spliced_envelope(existing_points, &samples, lane.discrete)?;
+                    let points = build_spliced_envelope(
+                        project.tempo_map(),
+                        existing_points,
+                        &samples,
+                        lane.discrete,
+                    )?;
                     total_points += captured_count(&points, lane_start, lane_end, |p| p.beat);
                     commands.push(Command::ReplaceDeviceAutomationTarget {
                         device,
@@ -789,6 +795,38 @@ fn eval_envelope<P: CapturePoint>(points: &[P], beat: BeatTime) -> Option<f32> {
     )
 }
 
+// Several beat ticks can quantize to one audio frame. Keep splice
+// boundaries distinct from the endpoints and reuse adjacent authored points.
+fn guard_beat(
+    tempo: &hex_project::TempoMap,
+    endpoint: BeatTime,
+    neighbor: Option<BeatTime>,
+    before: bool,
+) -> Result<Option<BeatTime>, &'static str> {
+    let frame = tempo
+        .beat_to_frame(endpoint)
+        .map_err(|_| CAPTURE_TIME_ERROR)?;
+    let neighbor = neighbor
+        .map(|beat| tempo.beat_to_frame(beat))
+        .transpose()
+        .map_err(|_| CAPTURE_TIME_ERROR)?;
+    if neighbor == Some(frame) {
+        return Err("capture boundary shares an audio frame with existing automation");
+    }
+    let adjacent = if before {
+        frame.checked_sub(1)
+    } else if endpoint.raw() == u64::MAX {
+        None
+    } else {
+        frame.checked_add(1)
+    };
+    adjacent
+        .filter(|&frame| Some(frame) != neighbor)
+        .map(|frame| tempo.frame_to_beat(frame))
+        .transpose()
+        .map_err(|_| CAPTURE_TIME_ERROR)
+}
+
 fn build_spliced_gain_envelope(
     tempo: &hex_project::TempoMap,
     existing: &[GainPoint],
@@ -812,38 +850,19 @@ fn build_spliced_gain_envelope(
             outgoing: GainInterpolation::Step,
         });
 
-    // A one-tick restoration would usually replace the captured endpoint
-    // during frame quantization and redirect the entire preceding ramp.
-    let right_guard = if existing.is_empty() || span_end.raw() == u64::MAX {
+    let right_guard = if existing.is_empty() {
         None
     } else {
-        let frame = tempo
-            .beat_to_frame(span_end)
-            .map_err(|_| CAPTURE_TIME_ERROR)?;
-        let next_frame = frame.checked_add(1).ok_or(CAPTURE_TIME_ERROR)?;
-        let suffix_frame = suffix
-            .first()
-            .map(|p| tempo.beat_to_frame(p.beat))
-            .transpose()
-            .map_err(|_| CAPTURE_TIME_ERROR)?;
-        if suffix_frame == Some(frame) {
-            return Err("gain capture ends on the same audio frame as existing automation");
-        }
-        if suffix_frame == Some(next_frame) {
-            None
-        } else {
-            let beat = tempo
-                .frame_to_beat(next_frame)
-                .map_err(|_| CAPTURE_TIME_ERROR)?;
+        guard_beat(tempo, span_end, suffix.first().map(|p| p.beat), false)?.and_then(|beat| {
             Some(GainPoint {
                 beat,
-                gain: eval_gain_envelope(existing, beat).ok_or(CAPTURE_TIME_ERROR)?,
+                gain: eval_gain_envelope(existing, beat)?,
                 incoming_gain: None,
                 outgoing: before
                     .last()
                     .map_or(GainInterpolation::Step, |p| p.outgoing),
             })
-        }
+        })
     };
     let reserved = prefix.len()
         + suffix.len()
@@ -889,6 +908,7 @@ fn build_spliced_gain_envelope(
 }
 
 fn build_spliced_envelope<P: CapturePoint>(
+    tempo: &hex_project::TempoMap,
     existing: &[P],
     samples: &[(BeatTime, f32)],
     discrete: bool,
@@ -907,16 +927,17 @@ fn build_spliced_envelope<P: CapturePoint>(
             outgoing,
         })
     };
-    let left_guard = span_start
-        .raw()
-        .checked_sub(1)
-        .map(BeatTime::from_raw)
-        .filter(|beat| {
-            prefix
-                .last()
-                .is_none_or(|prev| prev.raw_point().beat < *beat)
-        })
-        .and_then(|beat| guard(beat, AutomationInterpolation::Step));
+    let left_guard = if existing.is_empty() {
+        None
+    } else {
+        guard_beat(
+            tempo,
+            span_start,
+            prefix.last().map(|p| p.raw_point().beat),
+            true,
+        )?
+        .and_then(|beat| guard(beat, AutomationInterpolation::Step))
+    };
     let previous = before.last().map(|p| p.raw_point());
     let outgoing = previous.map_or(AutomationInterpolation::Step, |p| p.outgoing);
     // A truncated power curve cannot be represented by reusing its tension.
@@ -926,16 +947,17 @@ fn build_spliced_envelope<P: CapturePoint>(
     {
         return Err("end capture at a curve breakpoint to preserve the existing automation");
     }
-    let right_guard = span_end
-        .raw()
-        .checked_add(1)
-        .map(BeatTime::from_raw)
-        .filter(|beat| {
-            suffix
-                .first()
-                .is_none_or(|next| next.raw_point().beat > *beat)
-        })
-        .and_then(|beat| guard(beat, outgoing));
+    let right_guard = if existing.is_empty() {
+        None
+    } else {
+        guard_beat(
+            tempo,
+            span_end,
+            suffix.first().map(|p| p.raw_point().beat),
+            false,
+        )?
+        .and_then(|beat| guard(beat, outgoing))
+    };
 
     let reserved = prefix.len()
         + suffix.len()
@@ -961,7 +983,11 @@ fn build_spliced_envelope<P: CapturePoint>(
         out.push(P::from_point(MixerAutomationPoint {
             beat,
             value,
-            outgoing: interp,
+            outgoing: if beat == span_end && !existing.is_empty() {
+                AutomationInterpolation::Step
+            } else {
+                interp
+            },
         })?);
     }
     if let Some(guard) = right_guard {
