@@ -566,10 +566,10 @@ fn write_f32_wav_header(file: &mut std::fs::File, rate: u32, frames: u64) -> io:
 /// Control-owned bounded RAM circular buffer retaining up to `window_seconds`
 /// (default [`ROLLING_WINDOW_SECONDS`] = 60 s) of stereo f32 audio in RAM.
 pub struct RollingHistory {
-    ring: Box<[Frame]>,
+    ring: Vec<Frame>,
     capacity: usize,
+    // Equals ring.len() while filling, then points at the oldest frame.
     write_pos: usize,
-    len: usize,
     source: RollingSource,
     project_generation: u64,
     epoch: u64,
@@ -594,12 +594,10 @@ impl RollingHistory {
         let mut ring = Vec::new();
         ring.try_reserve_exact(capacity)
             .map_err(|_| Invalid("could not reserve rolling audio RAM buffer"))?;
-        ring.resize(capacity, [0.0; 2]);
         Ok(Self {
-            ring: ring.into_boxed_slice(),
+            ring,
             capacity,
             write_pos: 0,
-            len: 0,
             source: RollingSource::Main,
             project_generation: 0,
             epoch: 0,
@@ -619,11 +617,11 @@ impl RollingHistory {
     }
 
     pub fn buffered_frames(&self) -> usize {
-        self.len
+        self.ring.len()
     }
 
     pub fn buffered_seconds(&self) -> f64 {
-        self.len as f64 / f64::from(self.sample_rate)
+        self.ring.len() as f64 / f64::from(self.sample_rate)
     }
 
     pub fn source(&self) -> RollingSource {
@@ -636,7 +634,7 @@ impl RollingHistory {
 
     pub fn clear(&mut self) {
         self.write_pos = 0;
-        self.len = 0;
+        self.ring.clear();
     }
 
     /// Drain all available callback packets into the circular RAM buffer and
@@ -687,7 +685,11 @@ impl RollingHistory {
             frames
         };
         let first = (self.capacity - self.write_pos).min(src.len());
-        self.ring[self.write_pos..self.write_pos + first].copy_from_slice(&src[..first]);
+        if self.ring.len() < self.capacity {
+            self.ring.extend_from_slice(&src[..first]);
+        } else {
+            self.ring[self.write_pos..self.write_pos + first].copy_from_slice(&src[..first]);
+        }
         let rem = src.len() - first;
         if rem > 0 {
             self.ring[..rem].copy_from_slice(&src[first..]);
@@ -695,19 +697,15 @@ impl RollingHistory {
         } else {
             self.write_pos = (self.write_pos + first) % self.capacity;
         }
-        self.len = (self.len + src.len()).min(self.capacity);
     }
 
     /// Copy the currently retained history (up to `capacity` frames) in exact
     /// chronological order without clearing or interrupting rolling capture.
     pub fn snapshot(&self) -> RollingSnapshot {
-        let mut out = Vec::with_capacity(self.len);
-        if self.len < self.capacity {
-            out.extend_from_slice(&self.ring[..self.len]);
-        } else if self.len == self.capacity {
-            out.extend_from_slice(&self.ring[self.write_pos..self.capacity]);
-            out.extend_from_slice(&self.ring[..self.write_pos]);
-        }
+        let mut out = Vec::with_capacity(self.ring.len());
+        let (head, tail) = self.ring.split_at(self.write_pos);
+        out.extend_from_slice(tail);
+        out.extend_from_slice(head);
         RollingSnapshot {
             source: self.source,
             project_generation: self.project_generation,
@@ -786,6 +784,23 @@ mod tests {
         callback.finish(true);
         history.drain(&mut reader);
         assert_eq!(kept.frames[capacity - 1], [expected_last, -expected_last]);
+    }
+
+    #[test]
+    fn first_fill_wrap_and_clear_reuse_reserved_storage() {
+        let mut history = RollingHistory::new(8000, 1).unwrap();
+        let storage = history.ring.as_ptr();
+        assert!(history.ring.is_empty());
+        let frames: Vec<_> = (0..8010).map(|i| [i as f32; 2]).collect();
+        history.push_frames(&frames[..7998]);
+        history.push_frames(&frames[7998..]);
+        assert_eq!(history.snapshot().frames, frames[10..]);
+        history.clear();
+        history.push_frames(&frames[..7]);
+        assert_eq!(history.snapshot().frames, frames[..7]);
+        history.push_frames(&frames);
+        assert_eq!(history.snapshot().frames, frames[10..]);
+        assert_eq!(history.ring.as_ptr(), storage);
     }
 
     #[test]
