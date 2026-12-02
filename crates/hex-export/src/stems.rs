@@ -17,6 +17,9 @@ struct StemFileSlot {
 
 struct StemFilePool {
     slots: Vec<StemFileSlot>,
+    // Above the handle cap, buffer PCM by stem rather than by open file.
+    // Eviction can then close a file without flushing a tiny partial block.
+    pending_pcm: Vec<Vec<u8>>,
     open_count: usize,
     max_open: usize,
     peak_open: usize,
@@ -27,11 +30,56 @@ impl StemFilePool {
     fn new(max_open: usize) -> Self {
         Self {
             slots: Vec::new(),
+            pending_pcm: Vec::new(),
             open_count: 0,
             max_open: max_open.max(1),
             peak_open: 0,
             tick: 0,
         }
+    }
+
+    fn for_batch(max_open: usize, stems: usize, format: ExportFormat) -> Self {
+        let mut pool = Self::new(max_open);
+        if !format.is_flac() && stems > pool.max_open {
+            let capacity = IO_BUFFER_BYTES * pool.max_open / stems;
+            pool.pending_pcm = (0..stems).map(|_| Vec::with_capacity(capacity)).collect();
+        }
+        pool
+    }
+
+    fn writer_capacity(&self) -> usize {
+        if self.pending_pcm.is_empty() {
+            IO_BUFFER_BYTES
+        } else {
+            0
+        }
+    }
+
+    fn write_pcm(&mut self, index: usize, bytes: &[u8]) -> io::Result<()> {
+        if self.pending_pcm.is_empty() {
+            return self.write_all_slot(index, bytes);
+        }
+        let pending = &self.pending_pcm[index];
+        if bytes.len() > pending.capacity() - pending.len() {
+            self.flush_pcm(index)?;
+        }
+        let pending = &mut self.pending_pcm[index];
+        if bytes.len() > pending.capacity() {
+            return self.write_all_slot(index, bytes);
+        }
+        pending.extend_from_slice(bytes);
+        Ok(())
+    }
+
+    fn flush_pcm(&mut self, index: usize) -> io::Result<()> {
+        if self.pending_pcm.is_empty() || self.pending_pcm[index].is_empty() {
+            return Ok(());
+        }
+        let mut bytes = std::mem::take(&mut self.pending_pcm[index]);
+        self.write_all_slot(index, &bytes)?;
+        bytes.clear();
+        self.pending_pcm[index] = bytes;
+        Ok(())
     }
 
     fn next_tick(&mut self) -> u64 {
@@ -69,7 +117,7 @@ impl StemFilePool {
         self.slots.push(StemFileSlot {
             path,
             pos: 0,
-            writer: Some(BufWriter::with_capacity(IO_BUFFER_BYTES, file)),
+            writer: Some(BufWriter::with_capacity(self.writer_capacity(), file)),
             last_use: tick,
         });
         self.open_count += 1;
@@ -94,7 +142,7 @@ impl StemFilePool {
             };
             let mut file = OpenOptions::new().write(true).open(&path)?;
             file.seek(io::SeekFrom::Start(pos))?;
-            self.slots[index].writer = Some(BufWriter::with_capacity(IO_BUFFER_BYTES, file));
+            self.slots[index].writer = Some(BufWriter::with_capacity(self.writer_capacity(), file));
             self.open_count += 1;
             self.peak_open = self.peak_open.max(self.open_count);
         }
@@ -118,6 +166,7 @@ impl StemFilePool {
     }
 
     fn sync_and_close(&mut self, index: usize) -> io::Result<()> {
+        self.flush_pcm(index)?;
         let slot = self.ensure_open(index)?;
         let result = if let Some(mut writer) = slot.writer.take() {
             writer.flush().and_then(|()| writer.get_ref().sync_all())
@@ -677,7 +726,11 @@ fn render_stems_with_resources_and_hook(
             Wav(PooledStemWriter),
             Flac(Box<hex_media::FlacStreamWriter<PooledStemWriter>>),
         }
-        let file_pool = Rc::new(RefCell::new(StemFilePool::new(max_open_files)));
+        let file_pool = Rc::new(RefCell::new(StemFilePool::for_batch(
+            max_open_files,
+            stem_count,
+            format,
+        )));
         let mut writers = Vec::with_capacity(ordered.len());
         for stem in &ordered {
             control.check()?;
@@ -813,11 +866,12 @@ fn render_stems_with_resources_and_hook(
                         clipped_samples += crate::format::encode_wav_block(
                             format, *quantiser, output, position, bytes,
                         )?;
-                        pool.write_all_slot(wav_writer.index, bytes)
-                            .map_err(|source| ExportError::Io {
+                        pool.write_pcm(wav_writer.index, bytes).map_err(|source| {
+                            ExportError::Io {
                                 operation: "write staged stem samples",
                                 source,
-                            })?;
+                            }
+                        })?;
                     }
                 }
             }
@@ -1177,6 +1231,33 @@ mod tests {
             String::from_utf8_lossy(&output.stderr)
         );
         assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+    }
+
+    #[test]
+    fn large_wav_batches_keep_pcm_order_and_bound_file_access() {
+        for count in [65, 128] {
+            let root = crate::test_temp::TempDir::new("hex-stems-batch");
+            let mut pool = StemFilePool::for_batch(64, count, ExportFormat::Float32);
+            for i in 0..count {
+                pool.create_slot(root.join(format!("{i}"))).unwrap();
+            }
+            for block in 0..64u8 {
+                for i in 0..count {
+                    pool.write_pcm(i, &[block ^ i as u8; 2048]).unwrap();
+                }
+            }
+            for i in 0..count {
+                pool.flush_pcm(i).unwrap();
+                let bytes = fs::read(&pool.slots[i].path).unwrap();
+                assert_eq!(bytes.len(), 64 * 2048);
+                for (block, chunk) in bytes.chunks_exact(2048).enumerate() {
+                    assert_eq!(chunk, &[block as u8 ^ i as u8; 2048]);
+                }
+            }
+            // One create and at most two PCM writes per stem, even at 128.
+            assert!(pool.tick <= 3 * count as u64);
+            assert!(pool.peak_open <= 64);
+        }
     }
 
     #[test]
