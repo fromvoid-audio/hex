@@ -1065,3 +1065,161 @@ fn single_pass_finite_open_verifies_page_straddling_floats_and_direct_decode() {
     .unwrap();
     assert!(!inf_reader.manifest().has_finite_samples());
 }
+
+#[test]
+fn single_pass_wav_frame_visitor_matches_random_access_across_multi_mib_and_straddles() {
+    // 150,000 stereo 32-bit float frames = 1.2 MB (>16 x 64 KiB pages, exercising
+    // multi-chunk 1 MiB reads and page-straddling 24-bit/32-bit frames).
+    let frames = 150_000_usize;
+    let payload: Vec<[f32; 2]> = (0..frames)
+        .map(|i| {
+            let v = ((i as f32 * 0.001_37).sin()) * 0.85;
+            [v, -v * 0.5]
+        })
+        .collect();
+
+    // 1) Multi-MiB 32-bit float stereo WAV with odd header padding (straddles 64 KiB).
+    let mut wav_f32 = Vec::with_capacity(44 + 6 + frames * 8);
+    let data_bytes = (frames * 8) as u32;
+    wav_f32.extend_from_slice(b"RIFF");
+    wav_f32.extend_from_slice(&(36 + 10 + data_bytes).to_le_bytes());
+    wav_f32.extend_from_slice(b"WAVE");
+    wav_f32.extend_from_slice(b"JUNK");
+    wav_f32.extend_from_slice(&2_u32.to_le_bytes());
+    wav_f32.extend_from_slice(&[0_u8; 2]);
+    wav_f32.extend_from_slice(b"fmt ");
+    wav_f32.extend_from_slice(&16_u32.to_le_bytes());
+    wav_f32.extend_from_slice(&3_u16.to_le_bytes());
+    wav_f32.extend_from_slice(&2_u16.to_le_bytes());
+    wav_f32.extend_from_slice(&44_100_u32.to_le_bytes());
+    wav_f32.extend_from_slice(&(44_100_u32 * 8).to_le_bytes());
+    wav_f32.extend_from_slice(&8_u16.to_le_bytes());
+    wav_f32.extend_from_slice(&32_u16.to_le_bytes());
+    wav_f32.extend_from_slice(b"data");
+    wav_f32.extend_from_slice(&data_bytes.to_le_bytes());
+    for frame in &payload {
+        wav_f32.extend_from_slice(&frame[0].to_le_bytes());
+        wav_f32.extend_from_slice(&frame[1].to_le_bytes());
+    }
+    let file_f32 = TempFile::create(&wav_f32);
+
+    let mut progress_pages = 0_usize;
+    let mut max_batch = 0_usize;
+    let (reader, collected, complete) = VerifiedWavReader::open_verifying_finite_with_wav_frames(
+        file_f32.path(),
+        limits(4096),
+        || false,
+        |done, _total| progress_pages = done,
+        |rate, count| {
+            assert_eq!(rate, 44_100);
+            assert_eq!(count, frames as u64);
+            Ok(Some(Vec::with_capacity(frames)))
+        },
+        |out, batch| {
+            max_batch = max_batch.max(batch.len());
+            out.extend_from_slice(batch);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(complete);
+    assert!(reader.manifest().has_finite_samples());
+    assert!(max_batch <= 4096);
+    assert_eq!(progress_pages, reader.manifest().page_digests().len());
+    assert_eq!(
+        reader.raw_page_reads(),
+        reader.manifest().page_digests().len() as u64
+    );
+    let visited = collected.unwrap();
+    assert_eq!(visited.len(), frames);
+
+    let mut baseline = VerifiedWavReader::open(file_f32.path(), limits(4096)).unwrap();
+    assert_eq!(baseline.fingerprint(), reader.fingerprint());
+    assert_eq!(
+        baseline.manifest().page_digests(),
+        reader.manifest().page_digests()
+    );
+    let mut decoded = vec![[0.0; 2]; frames];
+    let mut pos = 0;
+    while pos < frames {
+        let take = (frames - pos).min(4096);
+        let got = baseline
+            .read_frames_into(pos as u64, &mut decoded[pos..pos + take])
+            .unwrap();
+        assert_eq!(got, take);
+        pos += take;
+    }
+    for i in 0..frames {
+        assert_eq!(visited[i][0].to_bits(), decoded[i][0].to_bits());
+        assert_eq!(visited[i][1].to_bits(), decoded[i][1].to_bits());
+    }
+
+    // 2) 24-bit stereo PCM (6-byte frames, guaranteed to straddle 64 KiB boundary!).
+    let pcm24_frames = 12_000_usize;
+    let pcm24_bytes = (pcm24_frames * 6) as u32;
+    let mut wav_24 = Vec::with_capacity(44 + pcm24_bytes as usize);
+    wav_24.extend_from_slice(b"RIFF");
+    wav_24.extend_from_slice(&(36 + pcm24_bytes).to_le_bytes());
+    wav_24.extend_from_slice(b"WAVEfmt ");
+    wav_24.extend_from_slice(&16_u32.to_le_bytes());
+    wav_24.extend_from_slice(&1_u16.to_le_bytes());
+    wav_24.extend_from_slice(&2_u16.to_le_bytes());
+    wav_24.extend_from_slice(&48_000_u32.to_le_bytes());
+    wav_24.extend_from_slice(&(48_000_u32 * 6).to_le_bytes());
+    wav_24.extend_from_slice(&6_u16.to_le_bytes());
+    wav_24.extend_from_slice(&24_u16.to_le_bytes());
+    wav_24.extend_from_slice(b"data");
+    wav_24.extend_from_slice(&pcm24_bytes.to_le_bytes());
+    for i in 0..pcm24_frames {
+        let l = ((i as i32 * 513) % 8_388_607) - 4_194_304;
+        let r = -l / 2;
+        wav_24.extend_from_slice(&l.to_le_bytes()[..3]);
+        wav_24.extend_from_slice(&r.to_le_bytes()[..3]);
+    }
+    let file_24 = TempFile::create(&wav_24);
+    let (_, visited_24, complete_24) = VerifiedWavReader::open_verifying_finite_with_wav_frames(
+        file_24.path(),
+        limits(4096),
+        || false,
+        |_, _| {},
+        |_, count| Ok(Some(Vec::with_capacity(count as usize))),
+        |out, batch| {
+            out.extend_from_slice(batch);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(complete_24);
+    let visited_24 = visited_24.unwrap();
+    let mut base_24 = VerifiedWavReader::open(file_24.path(), limits(4096)).unwrap();
+    let mut decoded_24 = vec![[0.0; 2]; pcm24_frames];
+    for pos in (0..pcm24_frames).step_by(4096) {
+        let take = (pcm24_frames - pos).min(4096);
+        base_24
+            .read_frames_into(pos as u64, &mut decoded_24[pos..pos + take])
+            .unwrap();
+    }
+    assert_eq!(visited_24, decoded_24);
+
+    // 3) Non-finite float WAV returns complete = false and has_finite_samples() = false.
+    let mut wav_nan = wav_f32[..44 + 10 + 16 * 8].to_vec();
+    let small_data = (16 * 8) as u32;
+    wav_nan[4..8].copy_from_slice(&(36 + 10 + small_data).to_le_bytes());
+    wav_nan[44 + 6..44 + 10].copy_from_slice(&small_data.to_le_bytes());
+    wav_nan[44 + 10 + 16..44 + 10 + 20].copy_from_slice(&f32::NAN.to_le_bytes());
+    let file_nan = TempFile::create(&wav_nan);
+    let (nan_reader, _, nan_complete) = VerifiedWavReader::open_verifying_finite_with_wav_frames(
+        file_nan.path(),
+        limits(4096),
+        || false,
+        |_, _| {},
+        |_, _| Ok(Some(Vec::<Frame>::new())),
+        |out, batch| {
+            out.extend_from_slice(batch);
+            Ok(())
+        },
+    )
+    .unwrap();
+    assert!(!nan_complete);
+    assert!(!nan_reader.manifest().has_finite_samples());
+}
