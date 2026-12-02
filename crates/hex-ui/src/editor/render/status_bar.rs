@@ -251,20 +251,6 @@ impl EditorView {
             );
         }
         bar = bar.child(self.controller_input_row(cx));
-        if self.persistence.audio_batch.is_some() {
-            bar = bar.child(
-                div()
-                    .id("cancel-audio-import")
-                    .debug_selector(|| "cancel-audio-import".into())
-                    .px_1()
-                    .cursor_pointer()
-                    .text_color(rgb(theme::color(theme::PaletteRole::Primary)))
-                    .child(theme::text("cancel import"))
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.cancel_audio_batch(cx);
-                    })),
-            );
-        }
         let unsaved = self.state.as_ref().is_some_and(|state| state.unsaved);
         let revision_label = self.audio_pub.audio_admission.label();
         let pending_commands = self

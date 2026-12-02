@@ -136,7 +136,17 @@ impl VerifiedWavReader {
     pub fn open_with_cancel(
         path: impl AsRef<Path>,
         limits: VerifiedWavReaderLimits,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Self, ImportError> {
+        Self::open_with_progress(path, limits, cancelled, |_, _| {})
+    }
+
+    /// Control-side verification with completed and total raw page counts.
+    pub fn open_with_progress(
+        path: impl AsRef<Path>,
+        limits: VerifiedWavReaderLimits,
         mut cancelled: impl FnMut() -> bool,
+        mut progress: impl FnMut(usize, usize),
     ) -> Result<Self, ImportError> {
         let path = path.as_ref().to_path_buf();
         if cancelled() {
@@ -207,6 +217,7 @@ impl VerifiedWavReader {
                 }
             }
             page_digests.push(page_digest);
+            progress(page + 1, page_count);
         }
         check_metadata(&file, captured_len, captured_modified)?;
         let fingerprint = manifest_fingerprint(&page_digests);

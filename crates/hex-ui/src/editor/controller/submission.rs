@@ -357,6 +357,7 @@ impl EditorView {
                 .is_some_and(|active| std::sync::Arc::ptr_eq(active, control))
         {
             control.request_cancel();
+            self.persistence.import_display = None;
             self.persistence.audio_batch = None;
             self.persistence.audio_batch_progress = None;
         }

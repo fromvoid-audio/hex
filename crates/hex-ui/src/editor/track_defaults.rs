@@ -308,6 +308,7 @@ impl EditorView {
     pub(super) fn track_proposal_anchors(&self) -> Vec<Anchor> {
         self.proposed_plugin_track()
             .into_iter()
+            .chain(self.import_track_anchors())
             .chain(
                 self.pending_empty_tracks
                     .iter()

@@ -64,7 +64,7 @@ fn mixed_rate_source_survives_derivation_history_and_open_with_exact_budget() {
     let decoded = decoded(32_000, 12);
     let original = decoded.audio().clone();
     let law = hex_project::import_conversion_version(32_000, 16_000);
-    let expected = resample_with_version(
+    let expected = hex_media::resample_with_version(
         &original,
         16_000,
         ResampleLimits {

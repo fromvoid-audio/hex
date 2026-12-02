@@ -290,7 +290,28 @@ fn external_audio_batch_ui_to_real_service_orders_media_and_whole_undo_redo(
         assert!(view.interaction.external_audio_hover.is_none());
         assert!(view.state.as_ref().unwrap().project.tracks().is_empty());
     });
+    // Withhold the worker receipt for two complete repaints. No canonical
+    // track ID or hit-test target exists until the result is installed.
+    for _ in 0..2 {
+        visual.update(|window, _| window.refresh());
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("audio-import-progress").is_some());
+        let first = visual.debug_bounds("import-track-0").unwrap();
+        let second = visual.debug_bounds("import-track-1").unwrap();
+        assert!(second.top() >= first.bottom());
+        editor.read_with(cx, |view, _| {
+            assert_eq!(view.arrangement_list_track_index(0), None);
+            assert_eq!(view.arrangement_list_track_index(1), None);
+        });
+    }
     receive_worker(&editor, cx, false);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("audio-import-progress").is_none());
+    assert!(visual.debug_bounds("import-track-0").is_none());
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.arrangement_list_track_index(0), Some(0))
+    });
+
     editor.read_with(cx, |view, _| {
         let state = view.state.as_ref().unwrap();
         assert_eq!(state.revision, 1);
@@ -593,7 +614,12 @@ fn finder_revalidates_after_hover_and_recovers_from_missing_member(cx: &mut Test
         visual.update(|w, cx| {
             w.dispatch_input(PlatformInput::FileDrop(Drop::Submit { position }), cx)
         });
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("import-track-0").is_some());
+        assert!(visual.debug_bounds("import-track-1").is_none());
         receive_worker(&editor, cx, false);
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("import-track-0").is_none());
         editor.read_with(cx, |view, _| {
             let state = view.state.as_ref().unwrap();
             assert_eq!(state.revision, u64::from(retry));

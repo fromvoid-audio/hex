@@ -46,8 +46,18 @@ fn windowed_cancellable_conversion_matches_one_window_and_honours_cancel() {
         max_output_frames: 1 << 20,
     };
     let running = AtomicBool::new(false);
-    let windowed =
-        resample_cancellable(&source, 48_000, limits, ResampleVersion::V1, &running).unwrap();
+    let mut progress = Vec::new();
+    let windowed = resample_with_progress(
+        &source,
+        48_000,
+        limits,
+        ResampleVersion::V1,
+        &running,
+        |done, total| progress.push((done, total)),
+    )
+    .unwrap();
+    let total = windowed.frames().len();
+    assert_eq!(progress, [(CANCEL_CHECK_FRAMES, total), (total, total)]);
     let plan = ResamplePlan::with_kernel(
         ResampleKernel::with_version(44_100, 48_000, ResampleVersion::V1).unwrap(),
         source.frames().len() as u64,

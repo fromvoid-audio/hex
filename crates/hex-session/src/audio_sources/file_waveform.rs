@@ -64,9 +64,18 @@ impl VerifiedAudioFile {
         }
         Ok(reader)
     }
+    #[cfg(test)]
     pub(crate) fn prepare_waveform_on_control(
         &mut self,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<(), SessionError> {
+        self.prepare_waveform_with_progress(cancelled, |_, _| {})
+    }
+
+    pub(crate) fn prepare_waveform_with_progress(
+        &mut self,
         mut cancelled: impl FnMut() -> bool,
+        mut progress: impl FnMut(usize, usize),
     ) -> Result<(), SessionError> {
         if self.waveform.is_some() {
             return Ok(());
@@ -103,6 +112,7 @@ impl VerifiedAudioFile {
         // Decode contiguous bounded windows across peak-bin boundaries. Opening
         // a fresh verified read for each tiny bin repeatedly hashes the same raw
         // header/data pages; bin aggregation does not require that extra I/O.
+        progress(0, frames);
         while peaks.processed() < frames {
             let cursor = peaks.processed();
             if cancelled() {
@@ -133,6 +143,7 @@ impl VerifiedAudioFile {
             peaks
                 .observe(&output[..take])
                 .map_err(SessionError::Invalid)?;
+            progress(peaks.processed(), frames);
         }
         if cancelled() {
             return Err(SessionError::Invalid("file waveform preparation cancelled"));

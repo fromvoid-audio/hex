@@ -322,6 +322,9 @@ impl EditorView {
                             super::track_proposals::TrackProposal::Device { .. } => {
                                 this.proposed_plugin_track_row(cx)
                             }
+                            super::track_proposals::TrackProposal::AudioImport(row) => {
+                                this.pending_audio_row(row)
+                            }
                             super::track_proposals::TrackProposal::Empty(id) => {
                                 this.proposed_arrangement_empty_track(id)
                             }

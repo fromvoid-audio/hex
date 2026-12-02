@@ -7,12 +7,14 @@ use std::ops::Range;
 pub enum TrackProposal {
     Device { before_empty: u64 },
     Empty(u64),
+    AudioImport(usize),
 }
 
 impl TrackProposal {
     fn order(self) -> (u64, bool) {
         match self {
             Self::Device { before_empty } => (before_empty, false),
+            Self::AudioImport(index) => (index as u64, false),
             Self::Empty(id) => (id, true),
         }
     }

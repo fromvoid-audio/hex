@@ -207,6 +207,7 @@ impl EditorView {
             } else {
                 self.audio_recorder.pending_commit_path = None;
             }
+            self.persistence.import_display = None;
             self.persistence.audio_batch = None;
             self.persistence.audio_batch_progress = None;
         }

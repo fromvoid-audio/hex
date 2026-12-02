@@ -2,13 +2,15 @@
 use super::{EditorMode, EditorView, drag::browser_start};
 use gpui::{Context, Window};
 use hex_session::import_batch::AudioBatchDestination;
-use hex_session::import_batch_decode::{AudioBatchCancel, AudioBatchContext, AudioBatchPhase};
+use hex_session::import_batch_decode::{AudioBatchCancel, AudioBatchContext};
 use hex_session::package_ingress::{ExternalDropKind, classify_external_drop};
 use hex_session::service::Request;
 use std::path::PathBuf;
 
 mod preview;
+mod progress;
 pub(super) use preview::AudioHover;
+pub(super) use progress::ImportDisplay;
 
 #[derive(Clone, Copy, PartialEq)]
 struct AudioTarget {
@@ -111,7 +113,6 @@ impl EditorView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.interaction.external_audio_hover = None;
         match classify_external_drop(paths) {
             ExternalDropKind::Empty | ExternalDropKind::AudioOnly => {
                 self.drop_external_audio_paths(paths, window, cx);
@@ -146,6 +147,7 @@ impl EditorView {
                 cx.notify();
             }
         }
+        self.interaction.external_audio_hover = None;
     }
 
     pub(super) fn drop_external_audio_paths(
@@ -212,21 +214,16 @@ impl EditorView {
             return false;
         };
         let progress = control.progress();
+        let elapsed_changed = self
+            .persistence
+            .import_display
+            .as_mut()
+            .is_some_and(|display| display.observe(progress));
         if self.persistence.audio_batch_progress == Some(progress) {
-            return false;
+            return elapsed_changed;
         }
         self.persistence.audio_batch_progress = Some(progress);
-        let phase = match progress.phase {
-            AudioBatchPhase::Queued => "queued",
-            AudioBatchPhase::Decoding => "decoding",
-            AudioBatchPhase::Converting => "converting",
-            AudioBatchPhase::Prepared => "preparing",
-            AudioBatchPhase::Compiling => "compiling",
-            AudioBatchPhase::Committing => "committing",
-            AudioBatchPhase::Completed | AudioBatchPhase::Canceled | AudioBatchPhase::Failed => {
-                "result pending"
-            }
-        };
+        let phase = progress::phase_name(progress.phase);
         self.status = if progress.cancellation_requested {
             "audio import cancellation requested · waiting for worker".into()
         } else {

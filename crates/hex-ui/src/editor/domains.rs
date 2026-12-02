@@ -239,6 +239,7 @@ pub(in crate::editor) struct PersistenceState {
     pub(in crate::editor) committed_copy: save::CommittedCopy,
     pub(in crate::editor) audio_batch:
         Option<Arc<hex_session::import_batch_decode::AudioBatchControl>>,
+    pub(in crate::editor) import_display: Option<super::external_audio_drop::ImportDisplay>,
     pub(in crate::editor) audio_batch_progress:
         Option<hex_session::import_batch_decode::AudioBatchProgress>,
 }
