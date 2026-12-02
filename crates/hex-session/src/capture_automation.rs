@@ -848,7 +848,10 @@ fn build_spliced_gain_envelope(
             outgoing: GainInterpolation::Step,
         });
 
-    let right_guard = if existing.is_empty() {
+    let matching_end = before
+        .last()
+        .filter(|p| p.beat == span_end && p.gain == samples[samples.len() - 1].1);
+    let right_guard = if existing.is_empty() || matching_end.is_some() {
         None
     } else {
         guard_beat(tempo, span_end, suffix.first().map(|p| p.beat), false)?.and_then(|beat| {
@@ -894,7 +897,7 @@ fn build_spliced_gain_envelope(
             beat,
             gain: gain.clamp(0.0, 2.0),
             outgoing: if beat == span_end && !existing.is_empty() {
-                GainInterpolation::Step
+                matching_end.map_or(GainInterpolation::Step, |p| p.outgoing)
             } else {
                 interp
             },
@@ -925,7 +928,11 @@ fn build_spliced_envelope<P: CapturePoint>(
             outgoing,
         })
     };
-    let left_guard = if existing.is_empty() {
+    let matches_start = existing.get(prefix.len()).is_some_and(|p| {
+        let p = p.raw_point();
+        p.beat == span_start && p.value == samples[0].1
+    });
+    let left_guard = if existing.is_empty() || matches_start {
         None
     } else {
         guard_beat(
