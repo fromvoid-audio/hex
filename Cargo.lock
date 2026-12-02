@@ -2691,6 +2691,7 @@ dependencies = [
  "hex-storage",
  "hex-tuning",
  "rustix 1.1.5",
+ "sha2 0.11.0",
 ]
 
 [[package]]

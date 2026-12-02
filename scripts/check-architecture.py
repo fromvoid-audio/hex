@@ -79,7 +79,7 @@ BOUNDARIES = {'mts-esp-master-adapter': {'hex-mts'}, 'hex-shm-ring': {'hex-plugi
               'qos-threads': {'hex-audio'},
               # Source/scanner identities, automation draft integrity and bounded
               # control-side hashes of retained PCM and selected desktop update receipts; never callback DSP.
-              'sha2': {'hex-storage', 'hex-media', 'hex-engine', 'hex-plugin-scan', 'hex-clap-scan', 'hex-scan-supervisor', 'hex-desktop'},
+              'sha2': {'hex-export', 'hex-storage', 'hex-media', 'hex-engine', 'hex-plugin-scan', 'hex-clap-scan', 'hex-scan-supervisor', 'hex-desktop'},
               # Standalone scanner supervisor child disposition and CLI export SIGINT/SIGTERM cancel.
               'signal-hook': {'hex-scan-supervisor', 'hex-cli'},
               # Signal only the owned local-update helper group on desktop control workers.
