@@ -74,22 +74,7 @@ fn materialize_overwrite_ranges_inner(
             .checked_sub(original.start.raw())
             .ok_or(Invalid("midi retained range precedes clip"))?;
         let right = end - original.start.raw();
-        let expression_lanes = if original.expression_lanes().is_empty() {
-            Vec::new()
-        } else {
-            let projected = original.source().playback_for_duration(length)?;
-            let projected = if let Some(window) = original.content_view {
-                projected.with_content_window(window.cropped(left..right)?)?
-            } else {
-                let offset = original
-                    .playback_offset
-                    .raw()
-                    .checked_add(left)
-                    .ok_or(Invalid("midi retained source offset overflow"))?;
-                projected.with_playback_offset(BeatTime::from_raw(offset))?
-            };
-            super::expression::materialize_expression_lanes(original.expression_lanes(), projected)?
-        };
+        let expression_lanes = super::expression::retained_lanes(original, left, right)?;
         fragments.push(MidiClip {
             content_view: None,
             active: original.active,

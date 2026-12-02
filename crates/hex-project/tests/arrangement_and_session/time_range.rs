@@ -727,6 +727,29 @@ fn frame_edits_keep_static_expression_and_crop_curve_offsets() {
             points: vec![point(1, 10), point(2, 20), point(3, 30)],
         })
         .unwrap();
+    let clip = editor.project().track(track).unwrap().midi_clips()[0].id();
+    let kind = hex_project::MidiLaneKind::ControlChange(74);
+    let cc = |at, channel, value| hex_project::MidiLanePoint {
+        beat: beat(at),
+        channel,
+        value,
+    };
+    editor
+        .execute(Command::SetMidiExpressionLane {
+            clip,
+            kind,
+            points: vec![
+                cc(0, 0, 1),
+                cc(1, 0, 2),
+                cc(1, 1, 3),
+                hex_project::MidiLanePoint {
+                    beat: BeatTime::from_raw(beat(1).raw() + 1),
+                    ..cc(1, 0, 4)
+                },
+                cc(2, 0, 5),
+            ],
+        })
+        .unwrap();
     let range = TimeRange::new(vec![track], 24_000, 96_000).unwrap();
     let clipboard = Arc::new(editor.project().capture_time_range(&range).unwrap());
     let full = vec![point(0, 10), point(1, 20), point(2, 30)];
@@ -771,6 +794,11 @@ fn frame_edits_keep_static_expression_and_crop_curve_offsets() {
         let note = &clip.notes()[0];
         assert_eq!(note.expression(), expression);
         assert_eq!(note.expression_points(), expected);
+        let mut controllers = vec![cc(0, 0, 4), cc(0, 1, 3)];
+        if clip.length() > beat(1) {
+            controllers.push(cc(1, 0, 5));
+        }
+        assert_eq!(clip.expression_lane(kind).unwrap().points, controllers);
         let after = editor.project().snapshot();
         before.next_id = after.next_id;
         assert_eq!(

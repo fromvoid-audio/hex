@@ -93,6 +93,7 @@ impl RangeClipboard {
 }
 #[derive(Debug, Clone)]
 struct MidiFragment {
+    lanes: midi_expression::FrameLanes,
     active: bool,
     volume: midi_volume::FrameVolume,
     name: String,
@@ -285,6 +286,12 @@ impl Project {
                 reserve(&mut result.midi, 1)?;
                 result.midi.push(MidiFragment {
                     active: clip.active,
+                    lanes: midi_expression::FrameLanes::capture(
+                        clip,
+                        self.tempo_map(),
+                        start,
+                        end,
+                    )?,
                     volume: midi_volume::FrameVolume::capture(clip, self.tempo_map(), start, end)?,
                     name: clip.name().into(),
                     flavor: clip.flavor,
@@ -525,7 +532,12 @@ fn paste_rows_with_source(
             content: std::sync::Arc::new(crate::MidiContent {
                 source_length: length,
                 notes,
-                expression_lanes: Vec::new(),
+                expression_lanes: fragment.lanes.paste(
+                    project.tempo_map(),
+                    start_frame,
+                    end_frame,
+                    start,
+                )?,
             }),
             one_shot_boundary: crate::MidiOneShotBoundary::SourceEnd,
             source_start: BeatTime::ZERO,

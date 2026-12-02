@@ -416,7 +416,12 @@ fn build_tiled_fill(
                     content: Arc::new(crate::MidiContent {
                         source_length: length,
                         notes,
-                        expression_lanes: Vec::new(),
+                        expression_lanes: fragment.lanes.paste(
+                            project.tempo_map(),
+                            start_frame,
+                            end_frame,
+                            start,
+                        )?,
                     }),
                     one_shot_boundary: MidiOneShotBoundary::SourceEnd,
                     source_start: BeatTime::ZERO,

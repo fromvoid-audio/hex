@@ -40,7 +40,7 @@ pub use expression::{
     MidiLanePoint, NoteExpression, NoteExpressionPoint,
 };
 pub(crate) use expression::{
-    materialize_note_expression, validate_expression_lanes, validate_lane_points,
+    materialize_note_expression, retained_lanes, validate_expression_lanes, validate_lane_points,
     validate_note_expression_points,
 };
 pub(crate) use overwrite::{
