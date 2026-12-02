@@ -238,14 +238,6 @@ pub(crate) fn publish_encoded_with_gain<R: BlockRenderer>(
                 }
                 return Err(retained_stage(temporary_path, error));
             }
-            #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
-            after_exchange_hook::run(&temporary_path);
-            if !consent.matches(&temporary_path) {
-                return Err(ExportError::PublicationConflict {
-                    path: path.to_path_buf(),
-                    recovery_path: temporary_path,
-                });
-            }
             // The pathname can be changed after the exchange, so deleting it
             // cannot safely discard only the file that was displaced.
             (false, Some(temporary_path.clone()))

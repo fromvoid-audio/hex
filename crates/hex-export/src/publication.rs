@@ -188,6 +188,8 @@ pub(super) fn replace_staged(
         operation: "exchange the confirmed overwrite destination",
         source,
     })?;
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+    super::after_exchange_hook::run(source);
     if !consent.matches(source) {
         return Err(ExportError::PublicationConflict {
             path: destination.to_owned(),
@@ -263,7 +265,14 @@ fn digest_regular_file(path: &Path, expected: &fs::Metadata) -> io::Result<Conte
     Ok(digest)
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(super) static DIGEST_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn digest_contents(file: &mut File, expected_len: u64) -> io::Result<ContentDigest> {
+    #[cfg(test)]
+    DIGEST_READS.with(|n| n.set(n.get() + 1));
     let mut hasher = Sha256::new();
     hasher.update(expected_len.to_le_bytes());
     let mut buf = [0_u8; 16 * 1024];
