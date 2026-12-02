@@ -606,29 +606,29 @@ impl Clip {
 }
 
 #[derive(Debug, Clone, Default)]
-pub(crate) struct CowTrackContent(Arc<TrackContent>);
+pub(crate) struct CowContent<T>(Arc<T>);
 
-impl From<TrackContent> for CowTrackContent {
-    fn from(content: TrackContent) -> Self {
+impl<T> From<T> for CowContent<T> {
+    fn from(content: T) -> Self {
         Self(Arc::new(content))
     }
 }
 
-impl PartialEq for CowTrackContent {
+impl<T: PartialEq> PartialEq for CowContent<T> {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0) || *self.0 == *other.0
     }
 }
 
-impl std::ops::Deref for CowTrackContent {
-    type Target = TrackContent;
+impl<T> std::ops::Deref for CowContent<T> {
+    type Target = T;
 
     fn deref(&self) -> &Self::Target {
         &self.0
     }
 }
 
-impl std::ops::DerefMut for CowTrackContent {
+impl<T: Clone> std::ops::DerefMut for CowContent<T> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         Arc::make_mut(&mut self.0)
     }
@@ -670,7 +670,7 @@ pub struct TrackData {
     /// Number of serial effects that precede the optional instrument.
     /// `None` exactly when `instrument` is absent.
     pub(crate) instrument_position: Option<usize>,
-    pub(crate) content: CowTrackContent,
+    pub(crate) content: CowContent<TrackContent>,
     pub(crate) sends: Vec<SendLevel>,
 }
 
@@ -915,7 +915,7 @@ pub struct Project {
     pub(crate) assets: BTreeMap<AssetId, Asset>,
     pub(crate) tracks: Vec<Track>,
     pub(crate) returns: Vec<ReturnTrack>,
-    pub(crate) session: SessionGrid,
+    pub(crate) session: CowContent<SessionGrid>,
     pub(crate) loop_region: Option<LoopRegion>,
     pub(crate) master_gain: f32,
     pub(crate) main_devices: Vec<Device>,
@@ -951,7 +951,7 @@ impl Project {
             assets: BTreeMap::new(),
             tracks: Vec::new(),
             returns: Vec::new(),
-            session: SessionGrid::default(),
+            session: CowContent::default(),
             loop_region: None,
             master_gain: 1.0,
             main_devices: Vec::new(),

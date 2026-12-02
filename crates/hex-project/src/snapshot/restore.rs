@@ -362,7 +362,7 @@ impl Project {
         project.tracks = tracks;
         project.returns = returns;
         project.main_devices = main_devices;
-        project.session = session;
+        project.session = session.into();
         project.loop_region = snapshot.loop_region;
         project.master_gain = snapshot.master_gain;
         for track in project.tracks() {

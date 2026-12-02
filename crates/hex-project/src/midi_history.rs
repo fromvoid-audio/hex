@@ -1061,7 +1061,7 @@ fn same_shell(
     let crate::SessionGrid {
         scenes: _,
         cells: _,
-    } = &a.session;
+    } = &*a.session;
     let Project {
         aliases,
         native_sources,
