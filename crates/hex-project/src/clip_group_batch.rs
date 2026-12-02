@@ -9,6 +9,8 @@ type Interval = (u64, u64);
 #[derive(Default)]
 struct Row {
     touched: bool,
+    incoming_audio: usize,
+    incoming_midi: usize,
     frames: Vec<Interval>,
     beats: Vec<Interval>,
     // Integer frame starts, bounded by the same incoming cuts. Distinguish
@@ -205,6 +207,7 @@ pub(super) fn apply_with_cuts(
         let (frames, beats) = match &member.content {
             ClipGroupContent::Audio(clip) => {
                 count.clip(0)?;
+                row.incoming_audio += 1;
                 let end = clip
                     .start()
                     .checked_add(clip.duration())
@@ -215,6 +218,7 @@ pub(super) fn apply_with_cuts(
                 )
             }
             ClipGroupContent::Midi(clip) => {
+                row.incoming_midi += 1;
                 if copy {
                     count.clip(clip.notes().len())?;
                 } else {
@@ -396,28 +400,15 @@ pub(super) fn apply_with_cuts(
         }
     }
     // Reserve each complete final row, not one future push repeatedly.
-    for (original, row) in project.tracks.iter().zip(&mut rows) {
+    for row in &mut rows {
         if !row.touched {
             continue;
         }
-        let audio = incoming
-            .iter()
-            .filter(|member| {
-                member.track == original.id()
-                    && matches!(member.content, ClipGroupContent::Audio(_))
-            })
-            .count();
-        let midi = incoming
-            .iter()
-            .filter(|member| {
-                member.track == original.id() && matches!(member.content, ClipGroupContent::Midi(_))
-            })
-            .count();
         row.audio
-            .try_reserve_exact(audio)
+            .try_reserve_exact(row.incoming_audio)
             .map_err(|_| Invalid("could not reserve incoming audio"))?;
         row.midi
-            .try_reserve_exact(midi)
+            .try_reserve_exact(row.incoming_midi)
             .map_err(|_| Invalid("could not reserve incoming midi"))?;
     }
     // Prepare unique note storage before reserving IDs or installing anything.
@@ -501,8 +492,8 @@ pub(super) fn apply_with_cuts(
     // untouched tracks keep their shared `Arc<TrackData>` allocation intact.
     for (row, replacement) in project.tracks.iter_mut().zip(&rows) {
         if replacement.touched {
-            row.content.audio_clips.clear();
-            row.content.midi_clips.clear();
+            // Clearing through DerefMut would clone every shared clip first.
+            row.content = Default::default();
         }
     }
     for (row, replacement) in project.tracks.iter_mut().zip(rows) {
