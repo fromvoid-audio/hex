@@ -299,6 +299,28 @@ fn row(project: &mut Project, index: usize) -> Result<&mut TrackContent, Invalid
         .ok_or(Invalid("clip edit track changed"))
 }
 
+/// Placement metadata cannot change occupancy or a shared source. Read
+/// through untouched rows before acquiring mutable clip storage.
+fn edit_metadata(
+    project: &mut Project,
+    selected: &BTreeSet<ClipId>,
+    audio: impl Fn(&mut crate::Clip),
+    midi: impl Fn(&mut crate::MidiClip),
+) {
+    for track in &mut project.tracks {
+        for index in 0..track.clips().len() {
+            if selected.contains(&track.clips()[index].id()) {
+                audio(&mut track.content.audio_clips[index]);
+            }
+        }
+        for index in 0..track.midi_clips().len() {
+            if selected.contains(&track.midi_clips()[index].id()) {
+                midi(&mut track.content.midi_clips[index]);
+            }
+        }
+    }
+}
+
 pub(crate) fn selection_ids(clips: &[ClipId]) -> Result<BTreeSet<ClipId>, Invalid> {
     if clips.is_empty() || clips.len() > MAX_CLIPS {
         return Err(Invalid("clip selection must contain 1..16384 clips"));
@@ -339,22 +361,37 @@ pub(crate) fn apply(
         return Err(Invalid("clip property requires a selected audio clip"));
     }
 
-    // The validated selection is complete. Activation is a placement flag,
-    // so it cannot change row geometry or shared source content.
-    if let ClipEdit::Active { active } = edit {
-        for track in &mut project.tracks {
-            for clip in &mut track.content.audio_clips {
-                if selected.contains(&clip.id()) {
-                    clip.active = active;
-                }
-            }
-            for clip in &mut track.content.midi_clips {
-                if selected.contains(&clip.id()) {
-                    clip.active = active;
-                }
-            }
+    match edit {
+        ClipEdit::Active { active } => {
+            edit_metadata(
+                project,
+                &selected,
+                |clip| clip.active = active,
+                |clip| clip.active = active,
+            );
+            return Ok(Created::None);
         }
-        return Ok(Created::None);
+        ClipEdit::Flavor { flavor } => {
+            edit_metadata(
+                project,
+                &selected,
+                |clip| clip.flavor = flavor,
+                |clip| clip.flavor = flavor,
+            );
+            return Ok(Created::None);
+        }
+        ClipEdit::Rename { name } => {
+            crate::edit::name_valid(&name)?;
+            let label: std::sync::Arc<str> = name.as_str().into();
+            edit_metadata(
+                project,
+                &selected,
+                |clip| clip.name = label.clone(),
+                |clip| clip.name.clone_from(&name),
+            );
+            return Ok(Created::None);
+        }
+        _ => (),
     }
 
     let mut candidate = project.clone();
