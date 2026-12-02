@@ -213,28 +213,79 @@ fn measure_true_peak_4x(
     measure_true_peak_4x_with_hook(frames, sample_peak, control, |_| {})
 }
 
-/// Register-resident 16-frame 3-phase `f32` FIR over `win: &[f32; 27]`.
-/// Keeps all 3 phases x 16 lanes (12 NEON `f32x4` registers) live in registers
-/// across all 12 taps with zero intermediate memory traffic or bounds checks.
+/// Register-resident 16-frame Center-6 `f32` screening pass over `win: &[f32; 27]`.
+///
+/// Exploits both `p1` symmetry (`p1[11 - j] == p1[j]`) and `p0`/`p2` time
+/// reversal (`p2[j] == p0[11 - j]`) so all 3 phases x 6 central taps (`j = 3..9`)
+/// evaluate in just 3 loop-inverted NEON passes over 16 lanes with 3 tap scalars
+/// live per pass and zero stack spills. Returns `true` iff any phase exceeds its
+/// exact Hölder tail cutoff `thresh - tile_max * outer6_l1[p]`, meaning the full
+/// 12-tap block must be evaluated.
 #[inline(always)]
-fn screen_true_peak_block16_f32(
+fn center6_may_exceed_block16_f32(
+    win: &[f32; 27],
+    p0: &[f32; 12],
+    p1: &[f32; 12],
+    cut_02: f32,
+    cut_1: f32,
+) -> bool {
+    let mut o0 = [0.0_f32; 16];
+    let mut o1 = [0.0_f32; 16];
+    let mut o2 = [0.0_f32; 16];
+    for j in 3..6 {
+        let j_hi = 11 - j;
+        let s_lo = &win[j..j + 16];
+        let s_hi = &win[j_hi..j_hi + 16];
+        let c0_lo = p0[j];
+        let c0_hi = p0[j_hi];
+        let c1 = p1[j];
+        for i in 0..16 {
+            let xl = s_lo[i];
+            let xh = s_hi[i];
+            o0[i] += xl * c0_lo + xh * c0_hi;
+            o1[i] += (xl + xh) * c1;
+            o2[i] += xl * c0_hi + xh * c0_lo;
+        }
+    }
+    let mut m0 = 0.0_f32;
+    let mut m1 = 0.0_f32;
+    let mut m2 = 0.0_f32;
+    for i in 0..16 {
+        m0 = m0.max(o0[i].abs());
+        m1 = m1.max(o1[i].abs());
+        m2 = m2.max(o2[i].abs());
+    }
+    m0 > cut_02 || m1 > cut_1 || m2 > cut_02
+}
+
+/// Cold out-of-line full 12-tap 3-phase `f32` evaluation for a 16-frame block
+/// that exceeded the Center-6 cutoff. Kept `#[inline(never)]` so the hot
+/// Center-6 screening loop stays completely register-resident with zero spills.
+#[inline(never)]
+fn eval_full12_block16_f32(
     win: &[f32; 27],
     p0: &[f32; 12],
     p1: &[f32; 12],
     p2: &[f32; 12],
+    thresh: f32,
     out_max: &mut [f32; 16],
-) -> f32 {
+) -> bool {
     let mut o0 = [0.0_f32; 16];
     let mut o1 = [0.0_f32; 16];
     let mut o2 = [0.0_f32; 16];
-    for j in 0..12 {
-        let (c0, c1, c2) = (p0[j], p1[j], p2[j]);
-        let src = &win[j..j + 16];
+    for j in 0..6 {
+        let j_hi = 11 - j;
+        let s_lo = &win[j..j + 16];
+        let s_hi = &win[j_hi..j_hi + 16];
+        let (c0_lo, c0_hi) = (p0[j], p0[j_hi]);
+        let c1 = p1[j];
+        let (c2_lo, c2_hi) = (p2[j], p2[j_hi]);
         for i in 0..16 {
-            let x = src[i];
-            o0[i] += x * c0;
-            o1[i] += x * c1;
-            o2[i] += x * c2;
+            let xl = s_lo[i];
+            let xh = s_hi[i];
+            o0[i] += xl * c0_lo + xh * c0_hi;
+            o1[i] += (xl + xh) * c1;
+            o2[i] += xl * c2_lo + xh * c2_hi;
         }
     }
     let mut peak = 0.0_f32;
@@ -243,53 +294,104 @@ fn screen_true_peak_block16_f32(
         out_max[i] = m;
         peak = peak.max(m);
     }
-    peak
+    peak > thresh
 }
 
-/// Loop-inverted 3-phase `f32` FIR over one channel of a tile (`tile_len <= 64`).
-/// Processes 16-frame register-resident SIMD blocks (`fmul.4s`/`fadd.4s`), then
-/// handles any final `< 16`-frame remainder cleanly. Returns the tile maximum;
-/// candidate frames exceeding `thresh` are then verified in exact `f64`.
-fn screen_true_peak_channel_f32(
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn screen_remainder_true_peak_f32(
     buf: &[f32],
+    window: &[Frame],
+    rem: usize,
+    p0: &[f32; 12],
+    p1: &[f32; 12],
+    p2: &[f32; 12],
+    margin: f32,
+    phases: &[[f64; 12]; 3],
+    true_peak: f64,
+) -> f64 {
+    let mut o0 = [0.0_f32; 16];
+    let mut o1 = [0.0_f32; 16];
+    let mut o2 = [0.0_f32; 16];
+    let mut out_max = [0.0_f32; 16];
+    for j in 0..12 {
+        let src = &buf[j..j + rem];
+        let (c0, c1, c2) = (p0[j], p1[j], p2[j]);
+        for i in 0..rem {
+            let x = src[i];
+            o0[i] += x * c0;
+            o1[i] += x * c1;
+            o2[i] += x * c2;
+        }
+    }
+    let mut peak = 0.0_f32;
+    for i in 0..rem {
+        let m = o0[i].abs().max(o1[i].abs()).max(o2[i].abs());
+        out_max[i] = m;
+        peak = peak.max(m);
+    }
+    if peak > (true_peak as f32) - margin {
+        verify_true_peak_candidates_f64(window, rem, &out_max, margin, phases, true_peak)
+    } else {
+        true_peak
+    }
+}
+
+/// Two-stage Center-6 / Full-12 `f32` screening over one channel of a tile
+/// (`tile_len <= 64`). Verifies candidate frames in exact `f64` immediately so
+/// `true_peak` ratchets up for subsequent blocks in the same tile.
+#[allow(clippy::too_many_arguments)]
+fn screen_and_verify_true_peak_channel(
+    buf: &[f32],
+    window: &[Frame],
     tile_len: usize,
     p0: &[f32; 12],
     p1: &[f32; 12],
     p2: &[f32; 12],
-    out_max: &mut [f32; 64],
-) -> f32 {
-    let mut peak = 0.0_f32;
+    tail6_02: f32,
+    tail6_1: f32,
+    margin: f32,
+    phases: &[[f64; 12]; 3],
+    mut true_peak: f64,
+) -> f64 {
+    let mut out_max = [0.0_f32; 16];
+    let mut thresh = (true_peak as f32) - margin;
+    let mut cut_02 = thresh - tail6_02;
+    let mut cut_1 = thresh - tail6_1;
     let mut k = 0;
     while k + 16 <= tile_len {
         if let Some(win) = buf[k..].first_chunk::<27>()
-            && let Some(dst) = out_max[k..].first_chunk_mut::<16>()
+            && center6_may_exceed_block16_f32(win, p0, p1, cut_02, cut_1)
+            && eval_full12_block16_f32(win, p0, p1, p2, thresh, &mut out_max)
         {
-            peak = peak.max(screen_true_peak_block16_f32(win, p0, p1, p2, dst));
+            true_peak = verify_true_peak_candidates_f64(
+                &window[k..],
+                16,
+                &out_max,
+                margin,
+                phases,
+                true_peak,
+            );
+            thresh = (true_peak as f32) - margin;
+            cut_02 = thresh - tail6_02;
+            cut_1 = thresh - tail6_1;
         }
         k += 16;
     }
     if k < tile_len {
-        let rem = tile_len - k;
-        let mut o0 = [0.0_f32; 16];
-        let mut o1 = [0.0_f32; 16];
-        let mut o2 = [0.0_f32; 16];
-        for j in 0..12 {
-            let src = &buf[k + j..k + j + rem];
-            let (c0, c1, c2) = (p0[j], p1[j], p2[j]);
-            for i in 0..rem {
-                let x = src[i];
-                o0[i] += x * c0;
-                o1[i] += x * c1;
-                o2[i] += x * c2;
-            }
-        }
-        for i in 0..rem {
-            let m = o0[i].abs().max(o1[i].abs()).max(o2[i].abs());
-            out_max[k + i] = m;
-            peak = peak.max(m);
-        }
+        true_peak = screen_remainder_true_peak_f32(
+            &buf[k..],
+            &window[k..],
+            tile_len - k,
+            p0,
+            p1,
+            p2,
+            margin,
+            phases,
+            true_peak,
+        );
     }
-    peak
+    true_peak
 }
 
 #[inline(never)]
@@ -421,10 +523,21 @@ fn measure_true_peak_4x_with_hook(
     let p0_f32: [f32; 12] = std::array::from_fn(|j| p0[j] as f32);
     let p1_f32: [f32; 12] = std::array::from_fn(|j| p1[j] as f32);
     let p2_f32: [f32; 12] = std::array::from_fn(|j| p2[j] as f32);
+    // Rigorous outer-6 L1 tail bounds (taps 0..3 and 9..12) with 1e-4 safety
+    // factor for conservative two-stage Center-6 / Full-12 screening. Phases 0
+    // and 2 are exact time-reversals and share the same tail bound.
+    let outer6_l1 = |taps: &[f64; 12]| -> f32 {
+        let sum: f64 = [0, 1, 2, 9, 10, 11]
+            .into_iter()
+            .map(|j| taps[j].abs())
+            .sum();
+        (sum * (1.0 + 1.0e-4)) as f32
+    };
+    let outer6_02 = outer6_l1(&p0).max(outer6_l1(&p2));
+    let outer6_1 = outer6_l1(&p1);
 
     const TILE: usize = 64;
     let mut buf = [0.0_f32; TILE + 11];
-    let mut out_max = [0.0_f32; TILE];
 
     let len = frames.len();
     let interior_limit = len.saturating_sub(6);
@@ -442,7 +555,7 @@ fn measure_true_peak_4x_with_hook(
 
         // Interior frames (indices 5..len-6):
         // 1. 64-frame Hölder L1 tile skip (skips quiet/body tiles in O(1) NEON scan).
-        // 2. Active tiles run a register-resident SIMD `f32` screening pass with a
+        // 2. Active tiles run two-stage Center-4 / Outer-8 `f32` screening with a
         //    1e-4*tile_max conservative margin (~25x the rigorous worst-case f32
         //    FIR rounding error), verifying only candidate peak frames in exact `f64`.
         let int_start = chunk_start.max(5);
@@ -451,12 +564,7 @@ fn measure_true_peak_4x_with_hook(
         while tile_start < int_end {
             let tile_end = (tile_start + TILE).min(int_end);
             let window = &frames[tile_start - 5..tile_end + 6];
-            let mut tile_max_l = 0.0_f32;
-            let mut tile_max_r = 0.0_f32;
-            for &[l, r] in window {
-                tile_max_l = tile_max_l.max(l.abs());
-                tile_max_r = tile_max_r.max(r.abs());
-            }
+            let (tile_max_l, tile_max_r) = scan_tile_max_stereo(window);
             let win_len = window.len();
             let tile_len = tile_end - tile_start;
             if f64::from(tile_max_l) * max_phase_l1 > true_peak {
@@ -464,38 +572,38 @@ fn measure_true_peak_4x_with_hook(
                     *dst = l;
                 }
                 let margin = (tile_max_l * 1.0e-4).max(f32::MIN_POSITIVE);
-                let est = screen_true_peak_channel_f32(
+                true_peak = screen_and_verify_true_peak_channel(
                     &buf[..win_len],
+                    window,
                     tile_len,
                     &p0_f32,
                     &p1_f32,
                     &p2_f32,
-                    &mut out_max,
+                    tile_max_l * outer6_02,
+                    tile_max_l * outer6_1,
+                    margin,
+                    &phases,
+                    true_peak,
                 );
-                if est > (true_peak as f32) - margin {
-                    true_peak = verify_true_peak_candidates_f64(
-                        window, tile_len, &out_max, margin, &phases, true_peak,
-                    );
-                }
             }
             if f64::from(tile_max_r) * max_phase_l1 > true_peak {
                 for (dst, &[_, r]) in buf[..win_len].iter_mut().zip(window) {
                     *dst = r;
                 }
                 let margin = (tile_max_r * 1.0e-4).max(f32::MIN_POSITIVE);
-                let est = screen_true_peak_channel_f32(
+                true_peak = screen_and_verify_true_peak_channel(
                     &buf[..win_len],
+                    window,
                     tile_len,
                     &p0_f32,
                     &p1_f32,
                     &p2_f32,
-                    &mut out_max,
+                    tile_max_r * outer6_02,
+                    tile_max_r * outer6_1,
+                    margin,
+                    &phases,
+                    true_peak,
                 );
-                if est > (true_peak as f32) - margin {
-                    true_peak = verify_true_peak_candidates_f64(
-                        window, tile_len, &out_max, margin, &phases, true_peak,
-                    );
-                }
             }
             tile_start = tile_end;
         }
@@ -513,12 +621,119 @@ fn measure_true_peak_4x_with_hook(
     Ok(true_peak)
 }
 
-/// Compute and apply explicit opt-in normalization in-place, returning the
-/// exact applied gain. Digital silence is left untouched with unity gain.
-pub(crate) fn apply_normalization(
-    frames: &mut [Frame],
+/// 4-way unrolled per-channel peak magnitude scan over a stereo tile window.
+#[inline]
+fn scan_tile_max_stereo(window: &[Frame]) -> (f32, f32) {
+    let mut ml = [0.0_f32; 4];
+    let mut mr = [0.0_f32; 4];
+    let (chunks, rem) = window.as_chunks::<4>();
+    for c in chunks {
+        for i in 0..4 {
+            ml[i] = ml[i].max(c[i][0].abs());
+            mr[i] = mr[i].max(c[i][1].abs());
+        }
+    }
+    let mut max_l = ml[0].max(ml[1]).max(ml[2].max(ml[3]));
+    let mut max_r = mr[0].max(mr[1]).max(mr[2].max(mr[3]));
+    for &[l, r] in rem {
+        max_l = max_l.max(l.abs());
+        max_r = max_r.max(r.abs());
+    }
+    (max_l, max_r)
+}
+
+/// Branchless 16-lane exponent-carry finiteness check and exact sample-peak
+/// magnitude scan over stereo frames.
+///
+/// For any finite IEEE-754 `f32`, `bits & 0x7fff_ffff` is strictly monotonic
+/// with `sample.abs()`, so `u32::max` over magnitude bits computes the bit-exact
+/// peak while reusing the bit extraction already required for finiteness.
+#[inline]
+pub(crate) fn scan_finite_peak(frames: &[Frame]) -> Result<f32, ExportError> {
+    const EXP_MASK: u32 = 0x7f80_0000;
+    const EXP_LSB: u32 = 0x0080_0000;
+    const SIGN_BIT: u32 = 0x8000_0000;
+    const MAG_MASK: u32 = 0x7fff_ffff;
+    let samples = frames.as_flattened();
+    let (chunks, rem) = samples.as_chunks::<16>();
+    let mut bad = [0_u32; 16];
+    let mut max_mag = [0_u32; 16];
+    for chunk in chunks {
+        for i in 0..16 {
+            let bits = chunk[i].to_bits();
+            bad[i] |= (bits & EXP_MASK).wrapping_add(EXP_LSB);
+            let mag = bits & MAG_MASK;
+            if mag > max_mag[i] {
+                max_mag[i] = mag;
+            }
+        }
+    }
+    let mut bad_acc = 0_u32;
+    let mut peak_bits = 0_u32;
+    for i in 0..16 {
+        bad_acc |= bad[i];
+        if max_mag[i] > peak_bits {
+            peak_bits = max_mag[i];
+        }
+    }
+    for &sample in rem {
+        let bits = sample.to_bits();
+        bad_acc |= (bits & EXP_MASK).wrapping_add(EXP_LSB);
+        let mag = bits & MAG_MASK;
+        if mag > peak_bits {
+            peak_bits = mag;
+        }
+    }
+    if (bad_acc & SIGN_BIT) != 0 {
+        return Err(ExportError::Invalid("render produced a non-finite sample"));
+    }
+    Ok(f32::from_bits(peak_bits))
+}
+
+/// Apply exact `f64` linear gain from `src` into `dst` (same length), preserving
+/// bit-identical `(f64::from(sample) * linear) as f32` rounding.
+#[inline]
+pub(crate) fn apply_gain_into(src: &[Frame], dst: &mut [Frame], linear: f64) {
+    let s = src.as_flattened();
+    let d = dst.as_flattened_mut();
+    let n = s.len().min(d.len());
+    let (s_chunks, s_rem) = s[..n].as_chunks::<8>();
+    let (d_chunks, d_rem) = d[..n].as_chunks_mut::<8>();
+    for (sc, dc) in s_chunks.iter().zip(d_chunks) {
+        for i in 0..8 {
+            dc[i] = (f64::from(sc[i]) * linear) as f32;
+        }
+    }
+    for (&sv, dv) in s_rem.iter().zip(d_rem) {
+        *dv = (f64::from(sv) * linear) as f32;
+    }
+}
+
+/// Apply exact `f64` linear gain in-place across stereo frames.
+#[inline]
+fn apply_gain_in_place(frames: &mut [Frame], linear: f64) {
+    let samples = frames.as_flattened_mut();
+    let (chunks, rem) = samples.as_chunks_mut::<8>();
+    for c in chunks {
+        for s in c.iter_mut() {
+            *s = (f64::from(*s) * linear) as f32;
+        }
+    }
+    for s in rem {
+        *s = (f64::from(*s) * linear) as f32;
+    }
+}
+
+/// Compute explicit opt-in normalization gain without mutating `frames`.
+///
+/// When `precomputed_peak` is `Some(peak)`, the caller has already verified
+/// finiteness and computed the exact sample peak over `frames`, avoiding a
+/// redundant full-buffer scan.
+pub(crate) fn compute_normalization_gain_with_peak(
+    frames: &[Frame],
     sample_rate: u32,
     mode: ExportNormalization,
+    precomputed_peak: Option<f32>,
     control: &ExportControl,
 ) -> Result<AppliedGain, ExportError> {
     control.check()?;
@@ -527,20 +742,19 @@ pub(crate) fn apply_normalization(
         return Ok(AppliedGain::UNITY);
     }
 
-    control.add_total(frames.len() as u64);
-    let mut peak_f32 = 0.0_f32;
-    for chunk in frames.chunks(POST_CANCEL_CHUNK_FRAMES) {
-        control.check()?;
-        let mut non_finite = false;
-        for &[left, right] in chunk {
-            non_finite |= !left.is_finite() | !right.is_finite();
-            peak_f32 = peak_f32.max(left.abs()).max(right.abs());
+    let peak_f32 = match precomputed_peak {
+        Some(peak) => peak,
+        None => {
+            control.add_total(frames.len() as u64);
+            let mut peak = 0.0_f32;
+            for chunk in frames.chunks(POST_CANCEL_CHUNK_FRAMES) {
+                control.check()?;
+                peak = peak.max(scan_finite_peak(chunk)?);
+                control.advance(chunk.len());
+            }
+            peak
         }
-        if non_finite {
-            return Err(ExportError::Invalid("render produced a non-finite sample"));
-        }
-        control.advance(chunk.len());
-    }
+    };
     let peak = f64::from(peak_f32);
     if peak == 0.0 {
         return Ok(AppliedGain::UNITY);
@@ -572,15 +786,30 @@ pub(crate) fn apply_normalization(
     if !gain.is_finite() || gain <= 0.0 {
         return Ok(AppliedGain::UNITY);
     }
-    let applied = AppliedGain::from_linear(gain);
+    Ok(AppliedGain::from_linear(gain))
+}
+
+/// Compute and apply explicit opt-in normalization in-place, returning the
+/// exact applied gain. Digital silence is left untouched with unity gain.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(crate) fn apply_normalization(
+    frames: &mut [Frame],
+    sample_rate: u32,
+    mode: ExportNormalization,
+    control: &ExportControl,
+) -> Result<AppliedGain, ExportError> {
+    let applied = compute_normalization_gain_with_peak(frames, sample_rate, mode, None, control)?;
+    if frames.is_empty()
+        || matches!(mode, ExportNormalization::Off)
+        || applied == AppliedGain::UNITY
+    {
+        return Ok(applied);
+    }
     let linear = applied.linear;
     control.add_total(frames.len() as u64);
     for chunk in frames.chunks_mut(POST_CANCEL_CHUNK_FRAMES) {
         control.check()?;
-        for frame in chunk.iter_mut() {
-            frame[0] = (f64::from(frame[0]) * linear) as f32;
-            frame[1] = (f64::from(frame[1]) * linear) as f32;
-        }
+        apply_gain_in_place(chunk, linear);
         control.advance(chunk.len());
     }
     control.check()?;
@@ -1145,6 +1374,75 @@ mod tests {
                 expected.to_bits(),
                 "case {case_idx}: actual={actual} expected={expected}"
             );
+        }
+    }
+
+    #[test]
+    fn scan_finite_peak_and_apply_gain_match_scalar_bit_for_bit() {
+        for len in [0usize, 1, 7, 8, 9, 15, 16, 17, 33, 131] {
+            let frames: Vec<Frame> = (0..len)
+                .map(|i| {
+                    if i == 0 {
+                        [-0.0_f32, 0.0_f32]
+                    } else if i % 9 == 0 {
+                        [f32::from_bits(1), -f32::from_bits(1)]
+                    } else {
+                        let a = ((i as f32) * 0.37).sin() * 0.91;
+                        let b = -((i as f32) * 0.61).cos() * 0.97;
+                        [a, b]
+                    }
+                })
+                .collect();
+            let expected_peak = frames
+                .iter()
+                .flat_map(|&[l, r]| [l.abs(), r.abs()])
+                .fold(0.0_f32, f32::max);
+            let actual_peak = scan_finite_peak(&frames).expect("finite frames");
+            assert_eq!(actual_peak.to_bits(), expected_peak.to_bits(), "len={len}");
+
+            let linear = 0.713_921_45_f64;
+            let mut out = vec![[0.0_f32; 2]; len];
+            apply_gain_into(&frames, &mut out, linear);
+            let mut in_place = frames.clone();
+            apply_gain_in_place(&mut in_place, linear);
+            for (i, &[l, r]) in frames.iter().enumerate() {
+                let exp = [
+                    (f64::from(l) * linear) as f32,
+                    (f64::from(r) * linear) as f32,
+                ];
+                assert_eq!(
+                    out[i][0].to_bits(),
+                    exp[0].to_bits(),
+                    "out L len={len} i={i}"
+                );
+                assert_eq!(
+                    out[i][1].to_bits(),
+                    exp[1].to_bits(),
+                    "out R len={len} i={i}"
+                );
+                assert_eq!(
+                    in_place[i][0].to_bits(),
+                    exp[0].to_bits(),
+                    "in_place L len={len} i={i}"
+                );
+                assert_eq!(
+                    in_place[i][1].to_bits(),
+                    exp[1].to_bits(),
+                    "in_place R len={len} i={i}"
+                );
+            }
+        }
+
+        // Non-finite samples must be rejected in both 16-wide chunks and remainder lanes.
+        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            for pos in [0usize, 7, 8, 17] {
+                let mut frames = vec![[0.25_f32, -0.25_f32]; 19];
+                frames[pos][pos % 2] = bad;
+                assert!(
+                    scan_finite_peak(&frames).is_err(),
+                    "must reject {bad:?} at frame {pos}"
+                );
+            }
         }
     }
 }
