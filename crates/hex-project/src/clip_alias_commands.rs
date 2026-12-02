@@ -317,43 +317,45 @@ pub(crate) fn apply_settings(project: &mut Project, picked: ClipId) -> Result<Cr
     let group = project
         .clip_alias(picked)
         .ok_or(Invalid("clip is not an alias"))?;
-    let members: Vec<_> = project
+    let mut members: BTreeSet<_> = project
         .aliases
         .members
         .iter()
         .filter_map(|(clip, source)| (*source == group && *clip != picked).then_some(*clip))
         .collect();
     if let Some(original) = project.clip(picked).cloned() {
-        for id in members {
-            let mut replacement = original.clone();
-            let target = project
-                .clip(id)
-                .ok_or(Invalid("alias audio member missing"))?;
-            replacement.id = id;
-            crate::audio_edit::move_clip(&mut replacement, target.start, project.tempo_map())?;
-            *project.clip_mut(id)? = replacement;
+        for track in &mut project.tracks {
+            for index in 0..track.clips().len() {
+                if members.remove(&track.clips()[index].id) {
+                    let target = &mut track.content.audio_clips[index];
+                    let mut replacement = original.clone();
+                    replacement.id = target.id;
+                    crate::audio_edit::move_clip(
+                        &mut replacement,
+                        target.start,
+                        &project.tempo_map,
+                    )?;
+                    *target = replacement;
+                }
+            }
         }
     } else if let Some(original) = project.midi_clip(picked).cloned() {
-        for id in members {
-            if let Some(target) = project.midi_clip(id) {
-                let mut replacement = original.clone();
-                replacement.id = id;
-                replacement.start = target.start;
-                *project
-                    .midi_clips_mut(id)?
-                    .iter_mut()
-                    .find(|clip| clip.id == id)
-                    .ok_or(Invalid("alias midi member missing"))? = replacement;
-            } else {
-                let target = project
-                    .session
-                    .cells
-                    .iter_mut()
-                    .find_map(|cell| match &mut cell.content {
-                        SessionCellContent::Midi(clip) if clip.id == id => Some(clip),
-                        _ => None,
-                    })
-                    .ok_or(Invalid("alias midi cell missing"))?;
+        for track in &mut project.tracks {
+            for index in 0..track.midi_clips().len() {
+                if members.remove(&track.midi_clips()[index].id) {
+                    let target = &mut track.content.midi_clips[index];
+                    *target = crate::MidiClip {
+                        id: target.id,
+                        start: target.start,
+                        ..original.clone()
+                    };
+                }
+            }
+        }
+        for cell in &mut project.session.cells {
+            if let SessionCellContent::Midi(target) = &mut cell.content
+                && members.remove(&target.id)
+            {
                 target.source = Arc::clone(&original.source);
                 target.active = original.active;
                 target.name.clone_from(&original.name);
@@ -377,42 +379,46 @@ pub(crate) fn apply_settings(project: &mut Project, picked: ClipId) -> Result<Cr
                 _ => None,
             })
             .ok_or(Invalid("alias cell missing"))?;
-        for id in members {
-            if let SessionCellContent::Midi(original) = &original
-                && project.midi_clip(id).is_some()
-            {
-                let target = project
-                    .midi_clips_mut(id)?
-                    .iter_mut()
-                    .find(|clip| clip.id == id)
-                    .ok_or(Invalid("alias midi member missing"))?;
-                target.source = Arc::clone(&original.source);
-                target.active = original.active;
-                target.name.clone_from(&original.name);
-                target.flavor = original.flavor;
-                target.volume = original.volume.clone();
-                target.playback_offset = original.playback_offset;
-            } else {
-                let target = project
-                    .session
-                    .cells
-                    .iter_mut()
-                    .find_map(|cell| match &cell.content {
-                        SessionCellContent::Midi(clip) if clip.id == id => Some(&mut cell.content),
-                        SessionCellContent::Audio(clip) if clip.id == id => Some(&mut cell.content),
-                        _ => None,
-                    })
-                    .ok_or(Invalid("alias cell missing"))?;
-                *target = original.clone();
-                match target {
-                    SessionCellContent::Midi(clip) => clip.id = id,
-                    SessionCellContent::Audio(clip) => clip.id = id,
-                    SessionCellContent::Stop => {
-                        return Err(Invalid("alias settings cannot be a stop cell"));
+        if let SessionCellContent::Midi(original) = &original {
+            for track in &mut project.tracks {
+                for index in 0..track.midi_clips().len() {
+                    if !members.remove(&track.midi_clips()[index].id) {
+                        continue;
                     }
+                    let target = &mut track.content.midi_clips[index];
+                    target.source = Arc::clone(&original.source);
+                    target.active = original.active;
+                    target.name.clone_from(&original.name);
+                    target.flavor = original.flavor;
+                    target.volume = original.volume.clone();
+                    target.playback_offset = original.playback_offset;
                 }
             }
         }
+        for cell in &mut project.session.cells {
+            match (&original, &mut cell.content) {
+                (SessionCellContent::Midi(source), SessionCellContent::Midi(target))
+                    if members.remove(&target.id) =>
+                {
+                    *target = crate::SessionMidiClip {
+                        id: target.id,
+                        ..source.clone()
+                    };
+                }
+                (SessionCellContent::Audio(source), SessionCellContent::Audio(target))
+                    if members.remove(&target.id) =>
+                {
+                    *target = crate::SessionAudioClip {
+                        id: target.id,
+                        ..source.clone()
+                    };
+                }
+                _ => {}
+            }
+        }
+    }
+    if !members.is_empty() {
+        return Err(Invalid("alias member missing or incompatible"));
     }
     Ok(Created::None)
 }
