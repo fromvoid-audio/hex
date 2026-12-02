@@ -364,6 +364,32 @@ impl MidiTake {
     pub fn note_expressions(&self) -> &[RecordedNoteExpression] {
         &self.expressions
     }
+    /// Transfer the completed spans to immutable commit storage without
+    /// cloning the per-note curves. Return the entire take on failure.
+    #[allow(clippy::result_large_err)] // Return ownership intact on refusal.
+    pub fn finish_for_commit(
+        mut self,
+        clock: MidiCaptureClock,
+    ) -> Result<super::CompletedMidiTake, (Self, &'static str)> {
+        let stop_frame = match self.finish(clock) {
+            Ok(frame) => frame,
+            Err(reason) => return Err((self, reason)),
+        };
+        let expressions = if self
+            .expressions
+            .iter()
+            .all(RecordedNoteExpression::is_empty)
+        {
+            Vec::new()
+        } else {
+            self.expressions
+        };
+        Ok(super::CompletedMidiTake {
+            stop_frame,
+            notes: self.notes,
+            expressions,
+        })
+    }
     pub fn complete(&self) -> bool {
         self.finished.is_some() && !self.faulted
     }
@@ -584,10 +610,15 @@ mod preview_tests {
             });
             if stop == 1200 {
                 assert!(end.is_err());
+                let (retained, _) = take.finish_for_commit(origin).err().unwrap();
+                assert_eq!(retained.notes().len(), 1);
             } else {
                 assert_eq!(end.unwrap(), 1000);
                 assert_eq!(take.notes()[0].end_frame, 1000);
                 assert!(take.complete());
+                let payload = take.finish_for_commit(origin).ok().unwrap();
+                assert_eq!(payload.notes.len(), 1);
+                assert!(payload.expressions.is_empty());
             }
         }
     }
@@ -632,6 +663,10 @@ mod preview_tests {
         assert_eq!(expr.points.len(), 1);
         assert_eq!(expr.points[0].frame, 900);
         assert_eq!(expr.points[0].pitch_offset_cents, 300);
+        let curve = expr.points.as_ptr();
+        let expressions = take.finish_for_commit(origin).ok().unwrap().expressions;
+        let shared: std::sync::Arc<[RecordedNoteExpression]> = expressions.into();
+        assert_eq!(curve, shared[0].points.as_ptr());
     }
 
     #[test]
