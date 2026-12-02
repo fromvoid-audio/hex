@@ -71,6 +71,47 @@ impl fmt::Debug for ResampleKernel {
 }
 
 impl ResampleKernel {
+    /// Bounded table allocation for one specific rate pair and saved law.
+    /// The constructor uses these same dimensions and checks actual capacity.
+    pub fn table_reservation_bytes(
+        source_rate: u32,
+        target_rate: u32,
+        version: ResampleVersion,
+    ) -> Result<usize, ImportError> {
+        let (_, _, count) = Self::dimensions(source_rate, target_rate, version)?;
+        Ok(count * std::mem::size_of::<f64>())
+    }
+
+    fn dimensions(
+        source_rate: u32,
+        target_rate: u32,
+        version: ResampleVersion,
+    ) -> Result<(usize, usize, usize), ImportError> {
+        validate_rates(source_rate, target_rate)?;
+        let (base_radius, rows) = match version {
+            ResampleVersion::V1 => (BASE_SUPPORT_RADIUS, PHASE_COUNT),
+            ResampleVersion::V2 => (V2_BASE_SUPPORT_RADIUS, V2_PHASE_COUNT + 1),
+        };
+        if source_rate == target_rate {
+            return Ok((0, 0, 0));
+        }
+        let radius = support_radius(base_radius, source_rate, target_rate)?;
+        let taps = radius
+            .checked_mul(2)
+            .and_then(|count| count.checked_add(1))
+            .ok_or(ImportError::Invalid("resampling kernel size overflow"))?;
+        let weight_count = rows
+            .checked_mul(taps)
+            .ok_or(ImportError::Invalid("resampling table size overflow"))?;
+        let requested_bytes = weight_count
+            .checked_mul(std::mem::size_of::<f64>())
+            .ok_or(ImportError::Invalid("resampling table size overflow"))?;
+        if requested_bytes > MAX_KERNEL_TABLE_BYTES {
+            return Err(ImportError::LimitExceeded("resampling kernel table"));
+        }
+        Ok((radius, taps, weight_count))
+    }
+
     /// Prepares the v1 table for one source/target rate pair.
     pub fn new(source_rate: u32, target_rate: u32) -> Result<Self, ImportError> {
         Self::with_version(source_rate, target_rate, ResampleVersion::V1)
@@ -82,45 +123,23 @@ impl ResampleKernel {
         target_rate: u32,
         version: ResampleVersion,
     ) -> Result<Self, ImportError> {
-        validate_rates(source_rate, target_rate)?;
-        let (base_radius, rows) = match version {
-            ResampleVersion::V1 => (BASE_SUPPORT_RADIUS, PHASE_COUNT),
-            ResampleVersion::V2 => (V2_BASE_SUPPORT_RADIUS, V2_PHASE_COUNT + 1),
-        };
-        let (radius, taps, weights) = if source_rate == target_rate {
-            (0, 0, Vec::new())
+        let (radius, taps, weight_count) = Self::dimensions(source_rate, target_rate, version)?;
+        let weights = if source_rate == target_rate {
+            Vec::new()
         } else {
             let ratio = if target_rate < source_rate {
                 f64::from(target_rate) / f64::from(source_rate)
             } else {
                 1.0
             };
-            let radius = support_radius(base_radius, source_rate, target_rate)?;
-            let taps = radius
-                .checked_mul(2)
-                .and_then(|count| count.checked_add(1))
-                .ok_or(ImportError::Invalid("resampling kernel size overflow"))?;
-            let weight_count = rows
-                .checked_mul(taps)
-                .ok_or(ImportError::Invalid("resampling table size overflow"))?;
-            let requested_bytes = weight_count
-                .checked_mul(std::mem::size_of::<f64>())
-                .ok_or(ImportError::Invalid("resampling table size overflow"))?;
-            if requested_bytes > MAX_KERNEL_TABLE_BYTES {
-                return Err(ImportError::LimitExceeded("resampling kernel table"));
-            }
             let weights = match version {
                 ResampleVersion::V1 => build_kernel_table(radius, taps, ratio, weight_count)?,
                 ResampleVersion::V2 => build_v2_kernel_table(radius, taps, ratio, weight_count)?,
             };
-            let allocated_bytes = weights
-                .capacity()
-                .checked_mul(std::mem::size_of::<f64>())
-                .ok_or(ImportError::Invalid("resampling table size overflow"))?;
-            if allocated_bytes > MAX_KERNEL_TABLE_BYTES {
+            if weights.capacity() > weight_count {
                 return Err(ImportError::LimitExceeded("resampling kernel table"));
             }
-            (radius, taps, weights)
+            weights
         };
         Ok(Self {
             inner: Arc::new(KernelData {
