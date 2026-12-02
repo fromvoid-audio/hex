@@ -92,7 +92,7 @@ impl CaptureAutomationBuffer {
 
     /// Push one live parameter event, evicting the oldest entry at capacity.
     pub fn push(&mut self, event: CaptureAutomationEvent) {
-        if !value_valid(event.target, event.value) {
+        if !value_valid(event.target, event.value) || !self.is_unconsumed(&event) {
             return;
         }
         if self.events.len() >= MAX_CAPTURE_AUTOMATION_EVENTS {
@@ -116,10 +116,11 @@ impl CaptureAutomationBuffer {
     /// Mark events up to `timestamp_ns` as consumed after a successful capture
     /// so the Capture Automation indicator dims until new movements occur.
     pub fn mark_consumed_through(&mut self, timestamp_ns: u64) {
-        self.consumed_through_ns = Some(
-            self.consumed_through_ns
-                .map_or(timestamp_ns, |prev| prev.max(timestamp_ns)),
-        );
+        let cutoff = self
+            .consumed_through_ns
+            .map_or(timestamp_ns, |prev| prev.max(timestamp_ns));
+        self.consumed_through_ns = Some(cutoff);
+        self.events.retain(|e| e.timestamp_ns > cutoff);
     }
 
     fn is_unconsumed(&self, event: &CaptureAutomationEvent) -> bool {
@@ -130,11 +131,10 @@ impl CaptureAutomationBuffer {
     /// True when at least one unconsumed, still-valid automation event exists
     /// for `generation`.
     pub fn has_capturable_automation(&self, generation: u64, project: &Project) -> bool {
-        self.events.iter().rev().any(|event| {
-            event.generation == generation
-                && self.is_unconsumed(event)
-                && target_eligible(project, event.target)
-        })
+        self.events
+            .iter()
+            .rev()
+            .any(|event| event.generation == generation && target_eligible(project, event.target))
     }
 
     /// Extract the latest continuous jamming phrase for `generation`, grouping
@@ -144,17 +144,14 @@ impl CaptureAutomationBuffer {
         generation: u64,
         project: &Project,
     ) -> Option<CapturedAutomationPhrase> {
-        let eligible: Vec<CaptureAutomationEvent> = self
-            .events
-            .iter()
-            .copied()
-            .filter(|event| {
-                event.generation == generation
-                    && self.is_unconsumed(event)
-                    && target_eligible(project, event.target)
-            })
-            .collect();
-        let last = *eligible.last()?;
+        let mut eligibility = BTreeMap::new();
+        let mut eligible = self.events.iter().rev().filter(|event| {
+            event.generation == generation
+                && *eligibility
+                    .entry(event.target)
+                    .or_insert_with(|| target_eligible(project, event.target))
+        });
+        let last = eligible.next()?;
         let playing = last.transport.playing;
         let gap_limit = if playing {
             PLAYING_PHRASE_GAP_NS
@@ -162,26 +159,17 @@ impl CaptureAutomationBuffer {
             AUTOMATION_PHRASE_GAP_NS
         };
 
-        let mut start_idx = eligible.len().saturating_sub(1);
-        while start_idx > 0 {
-            let prev = eligible[start_idx - 1];
-            let curr = eligible[start_idx];
-            if prev.transport.playing != playing {
-                break;
-            }
-            if curr.timestamp_ns.saturating_sub(prev.timestamp_ns) > gap_limit {
-                break;
-            }
-            start_idx -= 1;
-        }
-
-        let slice = &eligible[start_idx..];
-        let earliest_event_ns = slice.first()?.timestamp_ns;
-        let latest_event_ns = slice.last()?.timestamp_ns;
-
+        let latest_event_ns = last.timestamp_ns;
+        let mut earliest_event_ns = latest_event_ns;
         let mut grouped: BTreeMap<CaptureAutomationTarget, (bool, Vec<CaptureAutomationEvent>)> =
             BTreeMap::new();
-        for &event in slice {
+        for &event in std::iter::once(last).chain(eligible) {
+            if event.transport.playing != playing
+                || earliest_event_ns.saturating_sub(event.timestamp_ns) > gap_limit
+            {
+                break;
+            }
+            earliest_event_ns = event.timestamp_ns;
             let entry = grouped
                 .entry(event.target)
                 .or_insert_with(|| (event.discrete, Vec::new()));
@@ -191,10 +179,13 @@ impl CaptureAutomationBuffer {
 
         let lanes = grouped
             .into_iter()
-            .map(|(target, (discrete, events))| CapturedAutomationLane {
-                target,
-                discrete,
-                events,
+            .map(|(target, (discrete, mut events))| {
+                events.reverse();
+                CapturedAutomationLane {
+                    target,
+                    discrete,
+                    events,
+                }
             })
             .collect();
 
@@ -1116,6 +1107,33 @@ mod tests {
             arrangement_frame: frame,
             sample_rate: 48_000,
         }
+    }
+
+    #[test]
+    fn late_events_cannot_evict_movements_received_during_capture() {
+        let (editor, track, _, _) = make_project_with_utility_and_return();
+        let mut buf = CaptureAutomationBuffer::new();
+        let event = |timestamp_ns| CaptureAutomationEvent {
+            generation: 1,
+            target: CaptureAutomationTarget::TrackGain { track },
+            timestamp_ns,
+            transport: playing_clock(0),
+            value: 0.5,
+            discrete: false,
+        };
+        buf.push(event(10));
+        buf.push(event(20));
+        buf.mark_consumed_through(10);
+        for _ in 0..MAX_CAPTURE_AUTOMATION_EVENTS {
+            buf.push(event(10));
+        }
+        let phrase = buf.extract_latest_phrase(1, editor.project()).unwrap();
+        assert_eq!(phrase.lanes[0].events, vec![event(20)]);
+        buf.mark_consumed_through(20);
+        assert!(buf.events.is_empty());
+        buf.clear();
+        buf.push(event(10));
+        assert!(buf.has_capturable_automation(1, editor.project()));
     }
 
     #[test]
