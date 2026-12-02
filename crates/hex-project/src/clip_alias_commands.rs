@@ -112,56 +112,82 @@ pub(crate) fn prune(project: &mut Project) {
     let used: BTreeSet<_> = project.aliases.members.values().copied().collect();
     project.aliases.sources.retain(|id, _| used.contains(id));
 }
+/// Count the actual replacement payloads, including edits that staging
+/// detached because their content no longer matches the old shared source.
+fn detached_note_count(project: &Project, selected: &BTreeSet<ClipId>) -> Result<usize, Invalid> {
+    let arrangement = project
+        .tracks
+        .iter()
+        .flat_map(|track| track.midi_clips())
+        .map(|clip| (clip.id(), clip.notes().len()));
+    let session = project
+        .session
+        .cells
+        .iter()
+        .filter_map(|cell| match &cell.content {
+            SessionCellContent::Midi(clip) => Some((clip.id, clip.source.notes.len())),
+            _ => None,
+        });
+    let mut shared = BTreeSet::new();
+    let mut remaining = crate::MAX_NOTES;
+    let mut detached = 0;
+    for (id, count) in arrangement.chain(session) {
+        let alias = project.clip_alias(id);
+        let independent = alias.is_some() && selected.contains(&id);
+        if let Some(source) = alias
+            && !independent
+            && !shared.insert(source)
+        {
+            continue;
+        }
+        remaining = remaining
+            .checked_sub(count)
+            .ok_or(Invalid("make unique exceeds midi note limit"))?;
+        if independent {
+            detached += count;
+        }
+    }
+    Ok(detached)
+}
+
 pub(crate) fn unique(project: &mut Project, clips: Vec<ClipId>) -> Result<Created, Invalid> {
-    if clips.is_empty()
-        || clips.len() > crate::MAX_CLIPS
-        || clips.iter().copied().collect::<BTreeSet<_>>().len() != clips.len()
-    {
+    if clips.is_empty() || clips.len() > crate::MAX_CLIPS {
         return Err(Invalid("invalid make unique selection"));
     }
     let selected: BTreeSet<_> = clips.iter().copied().collect();
-    let mut final_notes = crate::midi::note_count(project);
-    for (source, content) in &project.aliases.sources {
-        let Content::Midi(content) = content else {
-            continue;
-        };
-        let total = project
-            .aliases
-            .members
-            .values()
-            .filter(|id| **id == *source)
-            .count();
-        let detached = project
-            .aliases
-            .members
-            .iter()
-            .filter(|(clip, id)| **id == *source && selected.contains(clip))
-            .count();
-        if detached == 0 {
-            continue;
-        }
-        let extra_sources = detached + usize::from(detached < total) - 1;
-        let extra_notes = extra_sources
-            .checked_mul(content.notes.len())
-            .ok_or(Invalid("make unique note count overflow"))?;
-        final_notes = final_notes
-            .checked_add(extra_notes)
-            .filter(|count| *count <= crate::MAX_NOTES)
-            .ok_or(Invalid("make unique exceeds midi note limit"))?;
+    if selected.len() != clips.len() {
+        return Err(Invalid("invalid make unique selection"));
     }
+    let count = detached_note_count(project, &selected)?;
+    let mut next = if count == 0 {
+        project.next_id
+    } else {
+        project.allocate_id_range(count)?.0
+    };
     for clip in clips {
-        if project.midi_source(clip).is_none() && project.clip(clip).is_none() && project.session.cells.iter().all(|cell| !matches!(&cell.content, SessionCellContent::Audio(audio) if audio.id == clip)) { return Err(Invalid("selected clip no longer exists")); }
-        if project.aliases.members.remove(&clip).is_none() {
+        let midi = project.midi_source(clip);
+        if midi.is_none()
+            && project.clip(clip).is_none()
+            && !project.session.cells.iter().any(
+                |cell| matches!(&cell.content,SessionCellContent::Audio(audio) if audio.id==clip),
+            )
+        {
+            return Err(Invalid("selected clip no longer exists"));
+        }
+        if project.clip_alias(clip).is_none() {
             continue;
         }
-        if let Some(source) = project.midi_source(clip) {
-            let mut content = source.content.as_ref().clone();
-            for note in &mut content.notes {
-                note.id = crate::NoteId(project.allocate_id()?);
+        if let Some(source) = midi {
+            let mut copy = source.private_copy()?;
+            for note in &mut copy.notes {
+                note.id = crate::NoteId(next);
+                next += 1;
             }
-            project.midi_source_mut(clip)?.content = Arc::new(content);
+            project.midi_source_mut(clip)?.content = copy.content;
         }
+        project.aliases.members.remove(&clip);
     }
+    debug_assert_eq!(next, project.next_id);
     prune(project);
     Ok(Created::None)
 }

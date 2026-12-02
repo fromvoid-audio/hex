@@ -1124,3 +1124,34 @@ fn midi_note_extent_edits_keep_linked_content_and_independent_playback_windows()
     assert_eq!(linked.source_length(), beat(9));
     assert_eq!(linked.loop_end(), beat(4));
 }
+
+#[test]
+fn unique_reserves_all_note_identities_before_detaching_in_selection_order() {
+    let (mut editor, _, first) = midi();
+    let second = duplicate(&mut editor, first);
+    let mut limited = editor.project().clone();
+    limited.next_id = u64::MAX - 1;
+    let before = limited.clone();
+    assert!(crate::clip_alias_commands::unique(&mut limited, vec![second, first]).is_err());
+    assert_eq!(limited, before);
+    let next = editor.project().next_id;
+    editor
+        .execute(Command::MakeClipsUnique(vec![second, first]))
+        .unwrap();
+    let project = editor.project();
+    assert_eq!(
+        project.midi_clip(second).unwrap().notes()[0].id(),
+        crate::NoteId(next)
+    );
+    assert_eq!(
+        project.midi_clip(first).unwrap().notes()[0].id(),
+        crate::NoteId(next + 1)
+    );
+    assert!(!project.has_clip_aliases());
+    assert_eq!(
+        Project::from_snapshot(project.snapshot()).unwrap(),
+        *project
+    );
+    assert!(editor.undo());
+    assert!(editor.project().clip_alias(second).is_some());
+}
