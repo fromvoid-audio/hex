@@ -32,12 +32,12 @@ pub use journal::{
 mod audio_edit;
 mod extended_attributes;
 pub mod playback_cache;
-pub mod wav_analysis;
 mod replacement;
 mod schema;
 pub mod temporaries;
 #[cfg(test)]
 pub(crate) mod test_temp;
+pub mod wav_analysis;
 pub use extended_attributes::MetadataWarning;
 pub use files::{
     FileToken, SaveNewOutcome, load, load_with_token, matches_any_existing_file,
