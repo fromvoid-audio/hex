@@ -13,7 +13,7 @@ use hex_lattice_contract::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, OpenOptions},
     io::{Read, Write},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
@@ -285,9 +285,8 @@ pub fn load(path: &Path) -> Result<Preset, Error> {
 
 fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, Error> {
     let mut bytes = Vec::new();
-    File::open(path)?
-        .take(limit as u64 + 1)
-        .read_to_end(&mut bytes)?;
+    let (file, _) = crate::files::open_document(path)?;
+    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -331,7 +330,9 @@ fn publish_new(path: &Path, encode: impl FnOnce() -> Result<Vec<u8>, Error>) -> 
         .then(|| fs::remove_file(&temporary.0).err())
         .flatten();
     #[cfg(unix)]
-    let sync_error = File::open(parent).and_then(|file| file.sync_all()).err();
+    let sync_error = fs::File::open(parent)
+        .and_then(|file| file.sync_all())
+        .err();
     #[cfg(not(unix))]
     let sync_error = None;
     if let Some(source) = cleanup_error.or(sync_error) {
