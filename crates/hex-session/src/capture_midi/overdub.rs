@@ -39,6 +39,9 @@ pub(super) fn build_overdub_or_place_command(
     {
         return Err("capture overdub overlaps a linked clip · make it unique and retry");
     }
+    if overlapping.iter().any(|clip| !clip.active()) {
+        return Err("capture overdub overlaps an inactive clip · enable it and retry");
+    }
     overlapping.sort_by_key(|c| c.start());
     let mut merged_start_raw = clip_start.raw();
     let mut merged_end_raw = clip_end_raw;
@@ -81,7 +84,6 @@ pub(super) fn build_overdub_or_place_command(
     // coordinates agree and extending cannot expose hidden source material.
     if let [clip] = overlapping.as_slice()
         && clip.start().raw() == merged_start_raw
-        && clip.active()
         && !clip.looping()
         && clip.content_view().is_none()
         && clip.source_start() == BeatTime::ZERO
@@ -135,13 +137,15 @@ pub(super) fn build_overdub_or_place_command(
                 .note_occurrences(note.start(), note.duration())
                 .map_err(|_| "overlapping midi note cannot be projected for capture overdub")?
                 .count();
+            if count == 0 {
+                return Err("capture overdub would discard hidden source notes");
+            }
             total = total.saturating_add(count);
             if total > MAX_NOTES as u64 {
                 return Err("capture overdub clip exceeds maximum note count");
             }
-            any_expr |= count != 0
-                && (note.expression() != NoteExpression::default()
-                    || !note.expression_points().is_empty());
+            any_expr |= note.expression() != NoteExpression::default()
+                || !note.expression_points().is_empty();
         }
     }
     let mut plain = Vec::new();
@@ -166,6 +170,7 @@ pub(super) fn build_overdub_or_place_command(
             let occurrences = playback
                 .note_occurrences(note.start(), note.duration())
                 .map_err(|_| "overlapping midi note cannot be projected for capture overdub")?;
+            let mut keeps_full_note = false;
             for occ in occurrences.iter() {
                 let start_raw = offset
                     .checked_add(occ.timeline_start().raw())
@@ -175,8 +180,9 @@ pub(super) fn build_overdub_or_place_command(
                     continue;
                 }
                 let clamped_dur = BeatTime::from_raw(dur.raw().min(merged_len_raw - start_raw));
+                keeps_full_note |= clamped_dur == note.duration();
                 let insert = MidiNoteInsert {
-                    active: note.active() && c.active(),
+                    active: note.active(),
                     start: BeatTime::from_raw(start_raw),
                     duration: clamped_dur,
                     pitch: note.pitch(),
@@ -196,6 +202,9 @@ pub(super) fn build_overdub_or_place_command(
                 } else {
                     plain.push(insert);
                 }
+            }
+            if !keeps_full_note {
+                return Err("capture overdub would truncate hidden source notes");
             }
         }
     }
