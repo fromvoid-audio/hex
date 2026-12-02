@@ -1136,9 +1136,52 @@ fn option_drag_copies_audio_with_exact_release_history_and_saved_source(cx: &mut
         assert_eq!(view.state.as_ref().unwrap().project, before);
     });
 
+    let plain = Modifiers::default();
+    // The mouse-up flags are authoritative even without an intervening move.
     visual.simulate_mouse_down(down, MouseButton::Left, option);
     visual.simulate_mouse_move(destination, Some(MouseButton::Left), option);
+    visual.simulate_mouse_up(destination, MouseButton::Left, plain);
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let events = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events();
+        assert_eq!(events.events.len(), 1);
+        assert!(events.events[0].start > 0);
+    });
+    editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump(&editor, &mut visual);
+    assert_eq!(visual.debug_bounds("audio-event-1"), Some(original));
+
+    visual.simulate_mouse_down(down, MouseButton::Left, plain);
+    visual.simulate_mouse_move(destination, Some(MouseButton::Left), plain);
     visual.run_until_parked();
+    let moved = visual.debug_bounds("audio-event-1").unwrap();
+    assert_ne!(moved, original);
+    for modifiers in [option, plain, option] {
+        visual.simulate_modifiers_change(modifiers);
+        visual.run_until_parked();
+        if modifiers.alt {
+            assert_eq!(
+                visual.rendered_cursor_style(),
+                Some(gpui::CursorStyle::DragCopy)
+            );
+            assert_eq!(visual.debug_bounds("audio-event-1"), Some(original));
+            assert_eq!(visual.debug_bounds("audio-event-2"), Some(moved));
+        } else {
+            assert_eq!(
+                visual.rendered_cursor_style(),
+                Some(gpui::CursorStyle::OpenHand)
+            );
+            assert_eq!(visual.debug_bounds("audio-event-1"), Some(moved));
+            assert!(visual.debug_bounds("audio-event-2").is_none());
+        }
+    }
     let held = visual.debug_bounds("audio-event-2").unwrap();
     assert_eq!(visual.debug_bounds("audio-event-1"), Some(original));
     assert!(visual.debug_bounds("audio-event-waveform-2").is_some());
@@ -3543,9 +3586,7 @@ fn grouped_event_warp_marker_drag_forks_only_the_selected_source(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn event_fade_shift_fine_drag_toggles_without_jumping_and_shows_live_readout(
-    cx: &mut TestAppContext,
-) {
+fn event_fade_shift_fine_drag_stays_continuous_without_a_drag_tooltip(cx: &mut TestAppContext) {
     let (_files, mut visual, editor, clip) = open(cx);
     focus_events(&mut visual);
     fade_key(&mut visual, true);
@@ -3553,24 +3594,20 @@ fn event_fade_shift_fine_drag_toggles_without_jumping_and_shows_live_readout(
         visual.debug_bounds("audio-event-fade-shade-1").is_none(),
         "neutral fade-free event must not paint an extraneous fade stroke"
     );
-    assert!(
-        visual.debug_bounds("audio-event-fade-readout-1").is_none(),
-        "readout is hidden while idle"
-    );
     let down = visual
         .debug_bounds("audio-event-fade-in-top-1")
         .unwrap()
         .center();
     visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    assert!(
-        visual.debug_bounds("audio-event-fade-readout-1").is_some(),
-        "readout appears while dragging an event fade handle"
-    );
 
     let mid = point(down.x + px(50.0), down.y);
     visual.simulate_mouse_move(mid, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
+    assert!(
+        visual.debug_bounds("audio-event-fade-readout-1").is_none(),
+        "drag leaves the waveform unobscured"
+    );
     let read_fade_in = |v: &EditorView| match v
         .audio_detail
         .event
@@ -3610,10 +3647,6 @@ fn event_fade_shift_fine_drag_toggles_without_jumping_and_shows_live_readout(
 
     visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    assert!(
-        visual.debug_bounds("audio-event-fade-readout-1").is_none(),
-        "readout hides on release"
-    );
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
         let fade = v

@@ -4,7 +4,7 @@ use super::{EditorView, ViewState, drag::LaneBounds, viewport::Viewport};
 use crate::theme;
 use gpui::{
     Context, Div, MouseButton, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Window,
-    canvas, div, point, prelude::*, px, relative, rgb, rgba,
+    canvas, div, point, prelude::*, px, relative, rgba,
 };
 use hex_project::{Clip, ClipFade, ClipId, Command, TrackId, TrimEdge};
 use hex_session::service::Request;
@@ -34,7 +34,7 @@ struct FadeControls {
     lane: LaneBounds,
     local_fade: ClipFade,
     reanchors: bool,
-    positions: Vec<(Handle, Point<f32>)>,
+    positions: Vec<(Handle, Point<f32>, f32)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -50,24 +50,46 @@ impl Hover {
     }
 }
 
-// Center the compact marker within the square hit target.
-pub(super) fn handle_shape(curve: bool, state: theme::FadeHandleState) -> impl gpui::IntoElement {
+fn marker_vertices(
+    bounds: gpui::Bounds<Pixels>,
+    handle: Handle,
+    knot_offset_x: f32,
+) -> [(f32, f32); 4] {
+    let center = bounds.center();
+    let (x, y) = (f32::from(center.x), f32::from(center.y));
+    let half_extent = |extent: Pixels| (f32::from(extent) / 2.0 - 0.75).max(0.0) / 2.0;
+    let half_width = half_extent(bounds.size.width);
+    let half_height = half_extent(bounds.size.height);
+    // Keep the outer half of the 1 px outline inside the target.
+    let room_x = (f32::from(bounds.size.width) / 2.0 - half_width - 0.5).max(0.0);
+    let room_y = (f32::from(bounds.size.height) / 2.0 - half_height - 0.5).max(0.0);
+    let (x, y) = match handle {
+        Handle::InTop | Handle::OutTop => (x + knot_offset_x.clamp(-room_x, room_x), y - room_y),
+        Handle::InBottom | Handle::OutBottom => {
+            (x + knot_offset_x.clamp(-room_x, room_x), y + room_y)
+        }
+        Handle::InCurve | Handle::OutCurve => (x, y),
+    };
+    let (left, right) = (x - half_width, x + half_width);
+    let (top, bottom) = (y - half_height, y + half_height);
+    if handle.curve_side().is_some() {
+        [(x, top), (right, y), (x, bottom), (left, y)]
+    } else {
+        [(left, top), (right, top), (right, bottom), (left, bottom)]
+    }
+}
+
+// Endpoints follow the waveform edge inside the larger pointer target.
+pub(super) fn handle_shape(
+    handle: Handle,
+    knot_offset_x: f32,
+    state: theme::FadeHandleState,
+) -> impl gpui::IntoElement {
     let style = theme::fade_handle_style(state);
     canvas(
         |_, _, _| (),
         move |bounds, _, window, _| {
-            let center = bounds.center();
-            let (x, y) = (f32::from(center.x), f32::from(center.y));
-            let half_extent = |extent: Pixels| (f32::from(extent) / 2.0 - 0.75).max(0.0) / 2.0;
-            let half_width = half_extent(bounds.size.width);
-            let half_height = half_extent(bounds.size.height);
-            let (left, right) = (x - half_width, x + half_width);
-            let (top, bottom) = (y - half_height, y + half_height);
-            let vertices = if curve {
-                [(x, top), (right, y), (x, bottom), (left, y)]
-            } else {
-                [(left, top), (right, top), (right, bottom), (left, bottom)]
-            };
+            let vertices = marker_vertices(bounds, handle, knot_offset_x);
             for fill in [true, false] {
                 let mut path = if fill {
                     PathBuilder::fill()
@@ -578,48 +600,6 @@ impl EditorView {
                 .is_some_and(|(hovered_clip, _)| hovered_clip == clip)
     }
 
-    pub(super) fn fade_drag_readout(
-        &self,
-        state: &ViewState,
-        clip_id: ClipId,
-    ) -> Option<gpui::AnyElement> {
-        let drag = self
-            .interaction
-            .active_fade_drag
-            .as_ref()
-            .filter(|drag| drag.clip.id() == clip_id && self.fade_drag_current(drag))?;
-        let label = super::fade_calculation::fade_handle_readout(
-            drag.preview,
-            drag.handle,
-            state.project.sample_rate(),
-        );
-        let mut pill = div()
-            .id(("fade-drag-readout", clip_id.value()))
-            .debug_selector(move || format!("fade-drag-readout-{}", clip_id.value()))
-            .absolute()
-            .px(px(4.0))
-            .py(px(1.0))
-            .rounded(px(2.0))
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
-            .border_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-            .text_xs()
-            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
-            .whitespace_nowrap()
-            .child(theme::text(label));
-        pill = match drag.handle {
-            Handle::InTop | Handle::InCurve => pill.left(px(6.0)).bottom(px(4.0)),
-            Handle::OutTop | Handle::OutCurve => pill.right(px(6.0)).bottom(px(4.0)),
-            Handle::InBottom => pill
-                .left(px(6.0))
-                .top(px(super::clip_name::CLIP_NAME_HEIGHT + 4.0)),
-            Handle::OutBottom => pill
-                .right(px(6.0))
-                .top(px(super::clip_name::CLIP_NAME_HEIGHT + 4.0)),
-        };
-        Some(pill.into_any_element())
-    }
-
     fn fade_controls(
         &self,
         track: TrackId,
@@ -714,7 +694,8 @@ impl EditorView {
                 continue;
             }
             let inset = (4.0_f32).min(pixel_width / 2.0);
-            let fraction = (fraction * pixel_width).clamp(inset, pixel_width - inset) / pixel_width;
+            let knot_x = fraction * pixel_width;
+            let target_x = knot_x.clamp(inset, pixel_width - inset);
             let name_height = super::clip_name::CLIP_NAME_HEIGHT;
             let body_height = (lane.height - name_height).max(8.0);
             let vertical_inset = (4.0 / body_height).min(0.5);
@@ -726,7 +707,11 @@ impl EditorView {
                 Handle::InBottom | Handle::OutBottom => (lane.height - 4.0) / lane.height,
                 Handle::InCurve | Handle::OutCurve => curve_y,
             };
-            positions.push((handle, gpui::point(fraction, center_y)));
+            positions.push((
+                handle,
+                gpui::point(target_x / pixel_width, center_y),
+                knot_x - target_x,
+            ));
         }
         Some(FadeControls {
             lane,
@@ -759,7 +744,7 @@ impl EditorView {
         let width = (controls.lane.width
             * ((visible.1 - visible.0) as f32 / viewport.length as f32))
             .max(3.0);
-        controls.positions.iter().any(|(_, point)| {
+        controls.positions.iter().any(|(_, point, _)| {
             let center_x = left + point.x * width;
             let center_y = controls.lane.top + point.y * controls.lane.height;
             // Account for the clip's one-pixel border without reserving its body.
@@ -792,12 +777,12 @@ impl EditorView {
             && let Some(index) = controls
                 .positions
                 .iter()
-                .position(|(handle, _)| *handle == drag.handle)
+                .position(|(handle, _, _)| *handle == drag.handle)
         {
             let captured = controls.positions.remove(index);
             controls.positions.push(captured);
         }
-        for (handle, position) in controls.positions {
+        for (handle, position, knot_offset_x) in controls.positions {
             let clip_id = clip.id();
             let hover = Hover {
                 generation: self.project_generation,
@@ -843,10 +828,7 @@ impl EditorView {
                     .h(px(8.0))
                     .top(relative(position.y))
                     .mt(px(-4.0))
-                    .children([handle_shape(
-                        matches!(handle, Handle::InCurve | Handle::OutCurve),
-                        paint_state,
-                    )])
+                    .children([handle_shape(handle, knot_offset_x, paint_state)])
                     .cursor(gpui::CursorStyle::Arrow)
                     .on_hover(cx.listener(move |view, hovered: &bool, _, cx| {
                         if hover.generation != view.project_generation {
@@ -1011,6 +993,26 @@ impl EditorView {
 #[cfg(all(test, not(feature = "ui-test-support")))]
 mod tests {
     use super::*;
+    #[test]
+    fn endpoint_outline_touches_each_corner_inside_its_drag_target() {
+        let bounds =
+            gpui::Bounds::from_corners(point(px(10.0), px(20.0)), point(px(18.0), px(28.0)));
+        for (handle, offset, corner, vertex) in [
+            (Handle::InTop, -4.0, (10.5, 20.5), 0),
+            (Handle::OutTop, 4.0, (17.5, 20.5), 1),
+            (Handle::InBottom, -4.0, (10.5, 27.5), 3),
+            (Handle::OutBottom, 4.0, (17.5, 27.5), 2),
+        ] {
+            assert_eq!(marker_vertices(bounds, handle, offset)[vertex], corner);
+        }
+        let [left, right, ..] = marker_vertices(bounds, Handle::InTop, 0.0);
+        assert_eq!(
+            (left.0 + right.0) / 2.0,
+            14.0,
+            "interior knot stays centered"
+        );
+    }
+
     #[test]
     fn fade_control_geometry_requires_room_in_both_dimensions() {
         let height = super::super::clip_name::CLIP_NAME_HEIGHT + MIN_FADE_CONTROL_EXTENT;

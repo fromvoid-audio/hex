@@ -12,9 +12,12 @@ impl Kind {
             Self::PlayStart { .. } | Self::WarpMarker { .. } => CursorStyle::ResizeLeftRight,
             Self::RangeMove { .. }
             | Self::FreeRangeMove { .. }
-            | Self::Move(_)
-            | Self::FreeMove { .. }
-            | Self::Duplicate { .. } => CursorStyle::OpenHand,
+            | Self::Move {
+                duplicate: false, ..
+            } => CursorStyle::OpenHand,
+            Self::Move {
+                duplicate: true, ..
+            } => CursorStyle::DragCopy,
             Self::Leading(_) => CursorStyle::ResizeLeftBracket,
             Self::Trailing(_) => CursorStyle::ResizeRightBracket,
             Self::Fade(fade) => fade.pointer_cursor(),
@@ -104,10 +107,7 @@ impl EditorView {
                             );
                             cx.notify();
                         } else {
-                            view.event_update_pointer(
-                                f32::from(event.position.x),
-                                event.modifiers.platform,
-                            );
+                            view.event_update_pointer(f32::from(event.position.x), event.modifiers);
                             cx.notify();
                         }
                     } else if let Some(event) = released {
@@ -139,7 +139,7 @@ impl EditorView {
                         } else {
                             view.event_release_pointer(
                                 f32::from(event.position.x),
-                                event.modifiers.platform,
+                                event.modifiers,
                             );
                             cx.notify();
                         }

@@ -581,15 +581,6 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         let held = self.audio_detail.event.fade_key_held;
-        let held_fade = self
-            .audio_detail
-            .event
-            .gesture
-            .as_ref()
-            .and_then(|g| match g.kind {
-                Kind::Fade(f) if f.event.id == event.id => Some(f),
-                _ => None,
-            });
         let captured = self
             .audio_detail
             .event
@@ -759,19 +750,19 @@ impl EditorView {
             if !visible.contains(&frame) {
                 return None;
             }
-            let x = (((frame - visible_start) as f32
+            let knot_x = ((frame - visible_start) as f32
                 / (visible_end - visible_start).saturating_sub(1).max(1) as f32)
-                * inner_width)
-                .clamp(inset, inner_width - inset);
+                * inner_width;
+            let x = knot_x.clamp(inset, inner_width - inset);
             let adjustment = i128::from(displayed_source) - i128::from(source);
-            Some((handle, x, gain, adjustment))
+            Some((handle, x, knot_x - x, gain, adjustment))
         });
         let [in_top, _, _, out_top, _, _] = placed;
         let top_overlap = in_top
             .zip(out_top)
-            .is_some_and(|((_, in_x, _, _), (_, out_x, _, _))| (in_x - out_x).abs() < size);
+            .is_some_and(|((_, in_x, ..), (_, out_x, ..))| (in_x - out_x).abs() < size);
         let narrow = width < 16.0 || controls.span() == 1;
-        for (handle, x, gain, source_adjustment) in placed.into_iter().flatten() {
+        for (handle, x, knot_offset_x, gain, source_adjustment) in placed.into_iter().flatten() {
             let y = match handle {
                 Handle::InTop => 20.0,
                 Handle::OutTop if top_overlap => 28.0,
@@ -804,7 +795,8 @@ impl EditorView {
                     .w(px(size))
                     .h(px(size))
                     .children([fade_handles::handle_shape(
-                        matches!(handle, Handle::InCurve | Handle::OutCurve),
+                        handle,
+                        knot_offset_x,
                         paint_state,
                     )])
                     .cursor(gpui::CursorStyle::Arrow)
@@ -924,34 +916,6 @@ impl EditorView {
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .into_any_element(),
             );
-        }
-        if let Some(fade) = held_fade {
-            let label = crate::editor::fade_calculation::fade_handle_readout(
-                controls,
-                fade.handle,
-                state.project.sample_rate(),
-            );
-            let mut pill = div()
-                .id(("audio-event-fade-readout", event_id))
-                .debug_selector(move || format!("audio-event-fade-readout-{event_id}"))
-                .absolute()
-                .px(px(4.0))
-                .py(px(1.0))
-                .rounded(px(2.0))
-                .bg(rgb(theme::color(theme::PaletteRole::Surface)))
-                .border_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-                .text_xs()
-                .text_color(rgb(theme::color(theme::PaletteRole::Text)))
-                .whitespace_nowrap()
-                .child(theme::text(label));
-            pill = match fade.handle {
-                Handle::InTop | Handle::InCurve => pill.left(px(6.0)).bottom(px(4.0)),
-                Handle::OutTop | Handle::OutCurve => pill.right(px(6.0)).bottom(px(4.0)),
-                Handle::InBottom => pill.left(px(6.0)).top(px(CONTENT_TOP + 4.0)),
-                Handle::OutBottom => pill.right(px(6.0)).top(px(CONTENT_TOP + 4.0)),
-            };
-            elements.push(pill.into_any_element());
         }
         elements
     }

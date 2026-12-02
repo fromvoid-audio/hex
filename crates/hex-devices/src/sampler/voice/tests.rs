@@ -165,3 +165,57 @@ fn crossfade_reaches_the_post_wrap_source_and_is_limited_by_pre_roll_and_loop() 
         assert!(PreparedSampler::new(sample, RATE, settings(invalid, false)).is_err());
     }
 }
+
+#[test]
+fn mix_span_constant_gain_matches_per_sample_bit_exact() {
+    let clean_pcm = ramp(320);
+    let mut stereo_pcm = clean_pcm.clone();
+    // Inject one non-finite frame inside the loop to verify exact fallback parity.
+    stereo_pcm[145] = [f32::NAN, 0.25];
+    let mono_pcm: Vec<f32> = stereo_pcm.iter().map(|f| f[0]).collect();
+
+    let gain = 0.73_f64;
+    let max_f32 = f64::from(f32::MAX);
+    let seed = [0.125_f32, -0.0625_f32];
+
+    for note in [48_u8, 60, 67, 75] {
+        let v = voice(&clean_pcm, settings(0.0, false), note);
+        let coeffs = v.coefficients();
+        for start_age in [0_u64, 180] {
+            let start_position = u128::from(start_age) * u128::from(coeffs.step);
+            for pcm in [
+                DeviceResourcePcm::Stereo(&stereo_pcm),
+                DeviceResourcePcm::Mono(&mono_pcm),
+            ] {
+                let mut fast = vec![seed; 257];
+                coeffs.mix_span_constant_gain(
+                    pcm,
+                    start_age,
+                    u64::MAX,
+                    start_position,
+                    coeffs.step,
+                    gain,
+                    &mut fast,
+                );
+
+                let mut expected = vec![seed; 257];
+                for (offset, frame) in expected.iter_mut().enumerate() {
+                    let s = coeffs.sample(pcm, start_age + offset as u64, u64::MAX);
+                    frame[0] = (f64::from(frame[0]) + f64::from(s[0]) * gain)
+                        .clamp(-max_f32, max_f32) as f32;
+                    frame[1] = (f64::from(frame[1]) + f64::from(s[1]) * gain)
+                        .clamp(-max_f32, max_f32) as f32;
+                }
+
+                for (i, (got, want)) in fast.iter().zip(&expected).enumerate() {
+                    assert_eq!(
+                        got.map(f32::to_bits),
+                        want.map(f32::to_bits),
+                        "note={note} start_age={start_age} stereo={} frame={i}: got={got:?} want={want:?}",
+                        matches!(pcm, DeviceResourcePcm::Stereo(_))
+                    );
+                }
+            }
+        }
+    }
+}
