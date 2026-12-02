@@ -329,6 +329,8 @@ impl Project {
                     | Command::SetLoopRegion { .. }
                     | Command::PlaceMidiClipWithNotes { .. }
                     | Command::PlaceMidiClipWithExpressiveNotes { .. }
+                    | Command::ExtendMidiClipWithNotes { .. }
+                    | Command::ExtendMidiClipWithExpressiveNotes { .. }
                     | Command::CreateSessionMidiClip { .. }
                     | Command::ReplaceTrackGainEnvelope { .. }
                     | Command::SetTrackMixerAutomation { .. }
