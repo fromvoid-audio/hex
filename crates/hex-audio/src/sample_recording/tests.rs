@@ -749,3 +749,31 @@ fn unavailable_timing_observer_cannot_publish_a_bound_packet() {
     );
     assert_eq!(packets, 0);
 }
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn draining_stopped_audio_still_reports_a_failed_final_write() {
+    let dir = Directory(crate::test_temp::unique_path("hex-sample-stop-enospc"));
+    let (_, outputs) = two_tracks();
+    let (mut control, mut callback) = channel(48_000);
+    let reader = control.start(1, &outputs, false).unwrap();
+    assert!(reader.ready());
+    for _ in 0..2 {
+        callback.begin(64);
+        let (layout, stage) = callback.observation().unwrap();
+        stage.observe(layout, ProjectSignal::Master, 0, &[[0.0; 2]; 64]);
+        callback.finish(true);
+    }
+    control.stop();
+    callback.begin(0);
+    takes::write_fault::arm();
+    let batch = write_takes(reader, &dir.0).unwrap();
+    assert_eq!(batch.end, End::StorageFailed);
+    assert!(batch.write_error.is_some());
+    assert_eq!(batch.takes.len(), 2);
+    for take in batch.takes {
+        let wav =
+            hex_media::decode_wav_file(&take.path, hex_media::Limits::new(8192, 512)).unwrap();
+        assert_eq!(wav.audio().frames().len(), 64);
+    }
+}

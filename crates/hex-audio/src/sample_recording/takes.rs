@@ -111,12 +111,13 @@ pub fn write_takes(mut reader: Reader, directory: &Path) -> io::Result<Takes> {
             }
             written = end;
         });
-        if let Some(end) = terminal {
-            break end;
-        }
+        // A terminal confirms production, but the last queued write can still fail.
         if write_error.is_some() {
             reader.stop();
             break End::StorageFailed;
+        }
+        if let Some(end) = terminal {
+            break end;
         }
         thread::sleep(Duration::from_millis(1));
     };
