@@ -161,10 +161,27 @@ pub(crate) fn paste_into(
             .map(|&(_, dst)| (dst, target.start(), target.end())),
     );
 
-    let incoming = if can_extend_as_looped_clips(clipboard, &matched) {
-        build_looped_fill(project, clipboard, target, &matched)?
+    // Capture appends fragments in source-row order. Empty rows still cut
+    // their destinations, but need no work per repetition.
+    let mut rows = Vec::new();
+    reserve(&mut rows, matched.len())?;
+    for (row, dst) in matched {
+        let audio = &clipboard.audio;
+        let midi = &clipboard.midi;
+        let audio = &audio
+            [audio.partition_point(|(r, _)| *r < row)..audio.partition_point(|(r, _)| *r <= row)];
+        let midi =
+            &midi[midi.partition_point(|f| f.row < row)..midi.partition_point(|f| f.row <= row)];
+        if !audio.is_empty() || !midi.is_empty() {
+            rows.push(FillRow { dst, audio, midi });
+        }
+    }
+    let incoming = if rows.is_empty() {
+        Vec::new()
+    } else if rows.iter().all(|row| row.full_loop(clipboard.duration)) {
+        build_looped_fill(project, target, &rows)?
     } else {
-        build_tiled_fill(project, clipboard, target, &matched)?
+        build_tiled_fill(project, clipboard.duration, target, &rows)?
     };
 
     crate::clip_group::place_batch(project, incoming, &cuts)?;
@@ -172,54 +189,38 @@ pub(crate) fn paste_into(
     Ok(Created::None)
 }
 
-fn can_extend_as_looped_clips(clipboard: &RangeClipboard, matched: &[(usize, TrackId)]) -> bool {
-    let mut matched_clip_count = 0_usize;
-    for &(row, _) in matched {
-        let mut row_clips = 0_usize;
-        for (clip_row, clip) in &clipboard.audio {
-            if *clip_row != row {
-                continue;
+struct FillRow<'a> {
+    dst: TrackId,
+    audio: &'a [(usize, Clip)],
+    midi: &'a [super::MidiFragment],
+}
+
+impl FillRow<'_> {
+    fn full_loop(&self, duration: u64) -> bool {
+        match (self.audio, self.midi) {
+            ([(_, clip)], []) => clip.looping() && clip.start() == 0 && clip.duration() == duration,
+            ([], [fragment]) => {
+                fragment.looping_clip.is_some()
+                    && fragment.start == 0
+                    && fragment.duration == duration
             }
-            row_clips += 1;
-            if row_clips > 1
-                || !clip.looping()
-                || clip.start() != 0
-                || clip.duration() != clipboard.duration
-            {
-                return false;
-            }
+            _ => false,
         }
-        for fragment in &clipboard.midi {
-            if fragment.row != row {
-                continue;
-            }
-            row_clips += 1;
-            if row_clips > 1
-                || fragment.looping_clip.is_none()
-                || fragment.start != 0
-                || fragment.duration != clipboard.duration
-            {
-                return false;
-            }
-        }
-        matched_clip_count += row_clips;
     }
-    matched_clip_count > 0
 }
 
 fn build_looped_fill(
     project: &Project,
-    clipboard: &RangeClipboard,
     target: &TimeRange,
-    matched: &[(usize, TrackId)],
+    rows: &[FillRow<'_>],
 ) -> Result<Vec<ClipGroupPreview>, Invalid> {
     let mut incoming = Vec::new();
-    reserve(&mut incoming, matched.len())?;
+    reserve(&mut incoming, rows.len())?;
     let target_start_beat = project.tempo_map().frame_to_beat(target.start())?;
     let target_end_beat = project.tempo_map().frame_to_beat(target.end())?;
 
-    for &(row, dst) in matched {
-        if let Some((_, original)) = clipboard.audio.iter().find(|(r, _)| *r == row) {
+    for &FillRow { dst, audio, midi } in rows {
+        if let Some((_, original)) = audio.first() {
             let mut clip = original.clone();
             clip.id = ClipId(0);
             clip.start = target.start();
@@ -229,7 +230,7 @@ fn build_looped_fill(
                 track: dst,
                 content: ClipGroupContent::Audio(resized),
             });
-        } else if let Some(fragment) = clipboard.midi.iter().find(|f| f.row == row)
+        } else if let Some(fragment) = midi.first()
             && let Some(looping_clip) = &fragment.looping_clip
         {
             if target_end_beat <= target_start_beat {
@@ -250,11 +251,10 @@ fn build_looped_fill(
 
 fn build_tiled_fill(
     project: &Project,
-    clipboard: &RangeClipboard,
+    period: u64,
     target: &TimeRange,
-    matched: &[(usize, TrackId)],
+    rows: &[FillRow<'_>],
 ) -> Result<Vec<ClipGroupPreview>, Invalid> {
-    let period = clipboard.duration;
     if period == 0 {
         return Err(Invalid("time clipboard duration must be positive"));
     }
@@ -266,9 +266,9 @@ fn build_tiled_fill(
         let next_tile_start = tile_start.saturating_add(period).min(target.end());
         let tile_limit = next_tile_start - tile_start;
 
-        for &(row, dst) in matched {
-            for (clip_row, original) in &clipboard.audio {
-                if *clip_row != row || original.start() >= tile_limit {
+        for &FillRow { dst, audio, midi } in rows {
+            for (_, original) in audio {
+                if original.start() >= tile_limit {
                     continue;
                 }
                 if incoming.len() >= MAX_CLIPS {
@@ -301,8 +301,8 @@ fn build_tiled_fill(
                 });
             }
 
-            for fragment in &clipboard.midi {
-                if fragment.row != row || fragment.start >= tile_limit {
+            for fragment in midi {
+                if fragment.start >= tile_limit {
                     continue;
                 }
                 let start_frame = tile_start
@@ -497,6 +497,25 @@ mod tests {
             panic!("audio clip")
         };
         id
+    }
+
+    #[test]
+    fn only_empty_rows_match_a_long_fill() {
+        let (mut editor, first, second, _, asset) = setup_three_tracks();
+        let retained = place_audio(&mut editor, first, asset, 0, 1, false);
+        let removed = place_audio(&mut editor, second, asset, 24_000, 24_000, false);
+        let range = TimeRange::new(vec![first, second], 0, 1).unwrap();
+        let clipboard = Arc::new(editor.project().capture_time_range(&range).unwrap());
+        editor
+            .execute(Command::PasteTimeRangeInto {
+                clipboard,
+                target: TimeRange::new(vec![second], 24_000, 1_024_000).unwrap(),
+            })
+            .unwrap();
+        assert!(editor.project().clip(removed).is_none());
+        assert!(editor.project().clip(retained).is_some());
+        assert!(editor.undo());
+        assert!(editor.project().clip(removed).is_some());
     }
 
     fn place_midi(
