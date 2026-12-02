@@ -1,7 +1,16 @@
 use super::*;
+use super::{
+    envelopes::{eval_envelope, eval_gain_envelope},
+    samples::{merge_passes, thin_samples},
+};
 use hex_engine::NativeDeviceClass;
 use hex_lattice_contract::ParameterValue;
 use hex_lattice_contract::{DeviceTypeId, ParameterId};
+use hex_project::{
+    AutomationInterpolation, AutomationPoint, AutomationValue, GainInterpolation, GainPoint,
+    MAX_DEVICE_AUTOMATION_POINTS_PER_LANE, MAX_GAIN_POINTS_PER_TRACK,
+    MAX_MIXER_AUTOMATION_POINTS_PER_LANE,
+};
 use hex_project::{Created, Editor};
 
 fn make_project_with_utility_and_return() -> (Editor, TrackId, DeviceId, hex_project::ReturnId) {
