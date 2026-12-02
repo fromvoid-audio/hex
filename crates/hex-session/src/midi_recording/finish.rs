@@ -262,6 +262,7 @@ pub fn finish_take_with_expression(
     } else {
         (source_start, playback_offset, audible_end_raw)
     };
+    let latest = binding.latest_grid_onset(clip_start, clip_end_raw, effective_end_frame)?;
     let batch = project_notes(
         notes,
         expressions,
@@ -280,6 +281,7 @@ pub fn finish_take_with_expression(
                 clip_start,
                 clip_end_raw,
                 effective_end_frame,
+                latest,
             )?;
             let source_position = |beat: BeatTime| {
                 beat.raw()

@@ -471,6 +471,27 @@ impl MidiTakeBinding {
         )
     }
 
+    pub(super) fn latest_grid_onset(
+        &self,
+        clip_start: BeatTime,
+        clip_end: u64,
+        effective_end_frame: u64,
+    ) -> Result<Option<u64>, &'static str> {
+        if self.input_grid.is_off() {
+            return Ok(None);
+        }
+        // A nearest landmark at the exclusive edge must leave a valid final
+        // output frame. The clip's validated extent guarantees nonzero bounds.
+        let latest = self
+            .tempo
+            .frame_to_beat(effective_end_frame - 1)
+            .map_err(|_| "midi input grid cannot project the clip edge")?
+            .raw()
+            .max(clip_start.raw())
+            .min(clip_end - 1);
+        Ok(Some(latest))
+    }
+
     pub(super) fn quantize_span(
         &self,
         first: BeatTime,
@@ -478,10 +499,11 @@ impl MidiTakeBinding {
         clip_start: BeatTime,
         clip_end: u64,
         effective_end_frame: u64,
+        latest: Option<u64>,
     ) -> Result<(BeatTime, BeatTime), &'static str> {
-        if self.input_grid.is_off() {
+        let Some(latest) = latest else {
             return Ok((first, last));
-        }
+        };
         let first = first.raw().clamp(clip_start.raw(), clip_end);
         let last = last.raw().clamp(clip_start.raw(), clip_end);
         let duration = last
@@ -492,15 +514,6 @@ impl MidiTakeBinding {
             .input_grid
             .snap_beat(&self.tempo, BeatTime::from_raw(first))
             .map_err(|_| "midi input grid cannot project this note")?;
-        // A nearest landmark at the exclusive edge must leave a valid final
-        // output frame. The clip's validated extent guarantees nonzero bounds.
-        let latest = self
-            .tempo
-            .frame_to_beat(effective_end_frame - 1)
-            .map_err(|_| "midi input grid cannot project the clip edge")?
-            .raw()
-            .max(clip_start.raw())
-            .min(clip_end - 1);
         let start = snapped.raw().clamp(clip_start.raw(), latest);
         let mut end = start
             .checked_add(duration)
@@ -527,15 +540,15 @@ impl MidiTakeBinding {
                 .map_err(|_| "quantized midi duration cannot be projected")?
                 .raw()
                 .min(clip_end);
-        }
-        if end <= start
-            || self
-                .tempo
-                .beat_to_frame(BeatTime::from_raw(end))
-                .map_err(|_| "quantized midi end exceeds frame range")?
-                <= start_frame
-        {
-            return Err("quantized midi note has no positive output duration");
+            if end <= start
+                || self
+                    .tempo
+                    .beat_to_frame(BeatTime::from_raw(end))
+                    .map_err(|_| "quantized midi end exceeds frame range")?
+                    <= start_frame
+            {
+                return Err("quantized midi note has no positive output duration");
+            }
         }
         Ok((BeatTime::from_raw(start), BeatTime::from_raw(end)))
     }
