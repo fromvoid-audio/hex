@@ -510,16 +510,21 @@ mod tests {
                         source,
                     )
                     .unwrap();
-                h.render_once();
-                assert!(
-                    h.audio
-                        .as_ref()
-                        .unwrap()
-                        .status()
-                        .unwrap()
-                        .playing
-                        .load(Acquire)
-                );
+                // A streamed seek can require multiple callbacks to prime.
+                let deadline = Instant::now() + Duration::from_secs(1);
+                while !h
+                    .audio
+                    .as_ref()
+                    .unwrap()
+                    .status()
+                    .unwrap()
+                    .playing
+                    .load(Acquire)
+                {
+                    h.render_once();
+                    assert!(Instant::now() < deadline, "play was not acknowledged");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
             }
             let event = h.recv_event(true, Duration::from_secs(3));
             h.pump_audio_events();
