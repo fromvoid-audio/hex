@@ -1,0 +1,457 @@
+//! Audio tick polling, display option controls, peak hold, and cached layer building.
+use super::*;
+
+impl EditorView {
+    pub(super) fn project_spectrum_ids(&self) -> Vec<u64> {
+        let mut ids: Vec<_> = self
+            .selected_track_ids()
+            .iter()
+            .map(|id| id.value())
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    pub(super) fn update_max_peak_from(&mut self, master: &SpectrumFrame) {
+        if self.device_panel.project_spectrum.options.peak_mode != PeakMode::Hold {
+            return;
+        }
+        let peaks = self
+            .device_panel
+            .project_spectrum
+            .max_peak_dbfs
+            .get_or_insert([FLOOR_DBFS; SPECTRUM_BANDS]);
+        let mut changed = false;
+        for (slot, &candidate) in peaks.iter_mut().zip(master.peak_dbfs.iter()) {
+            if candidate.is_finite() && candidate > *slot {
+                *slot = candidate;
+                changed = true;
+            }
+        }
+        if changed {
+            self.device_panel.project_spectrum.max_peak_epoch = self
+                .device_panel
+                .project_spectrum
+                .max_peak_epoch
+                .wrapping_add(1);
+        }
+    }
+
+    pub(in crate::editor) fn tick_project_spectrum(&mut self, cx: &mut Context<Self>) -> bool {
+        let ids = self.project_spectrum_ids();
+        let generation = self.project_generation;
+        let floor = self.state.as_ref().and_then(|state| {
+            self.audio_pub
+                .audio_admission
+                .published_audio_revision(generation, state.revision)
+        });
+        let expanded = self.device_panel.project_spectrum.expanded
+            && !self.persistence.opening_project
+            && !self.device_panel.sample_recorder.visible;
+        let mut result = None;
+        let mut output_identity = None;
+        if let Some(audio) = self.audio.as_mut() {
+            let desired = audio.control.project_spectrum_desired();
+            let same = desired.is_some_and(|s| {
+                s.generation == generation
+                    && s.tracks() == ids
+                    && s.sample_rate_hz == audio.sample_rate
+            });
+            if !expanded {
+                let _ = audio.control.project_spectrum_clear();
+            } else {
+                if !same {
+                    // Clear old identity immediately while a new canonical
+                    // revision is still waiting for its real audio publication.
+                    let _ = audio.control.project_spectrum_clear();
+                    self.device_panel.project_spectrum.clear_max_peak();
+                    if let Some(floor) = floor {
+                        let _ = audio.control.project_spectrum_select(
+                            &ids,
+                            generation,
+                            floor,
+                            audio.sample_rate,
+                        );
+                    }
+                }
+                result = audio.control.project_spectrum_latest().filter(|r| {
+                    r.selection.generation == generation
+                        && r.selection.tracks() == ids
+                        && r.selection.sample_rate_hz == audio.sample_rate
+                });
+            }
+        }
+        if result.is_some() {
+            output_identity = self
+                .audio
+                .as_ref()
+                .and_then(|a| a.control.output_identity());
+        }
+
+        // Preserve frozen snapshot while project/output identity remain valid.
+        if self.device_panel.project_spectrum.options.frozen {
+            let context_valid = self
+                .device_panel
+                .project_spectrum
+                .result
+                .as_ref()
+                .is_some_and(|saved| {
+                    saved.selection.generation == generation
+                        && saved.selection.tracks() == ids
+                        && (output_identity.is_none()
+                            || self.device_panel.project_spectrum.output_identity
+                                == output_identity)
+                });
+            if context_valid {
+                return false;
+            }
+            self.device_panel.project_spectrum.options.frozen = false;
+        }
+
+        let same_result = match (&self.device_panel.project_spectrum.result, &result) {
+            (Some(a), Some(b)) => {
+                Arc::ptr_eq(&a.frames, &b.frames)
+                    && a.processed_at == b.processed_at
+                    && a.captured_at == b.captured_at
+                    && a.selection == b.selection
+                    && a.applied_revision == b.applied_revision
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        if !same_result || self.device_panel.project_spectrum.output_identity != output_identity {
+            self.device_panel.project_spectrum.plot_cache = None;
+            if let Some(master) = result.as_ref().and_then(|r| r.frames().first()) {
+                self.update_max_peak_from(master);
+            }
+            self.device_panel.project_spectrum.result = result;
+            self.device_panel.project_spectrum.output_identity = output_identity;
+            self.device_panel.project_spectrum.tick_activity = true;
+            // Repaint ONLY the isolated spectrum canvas when already mounted,
+            // avoiding full-window EditorView::render() at 60 Hz!
+            if self.device_panel.project_spectrum.canvas.is_some() {
+                self.sync_project_spectrum_canvas(std::time::Instant::now(), cx);
+                return false;
+            }
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(super) fn sync_project_spectrum_canvas(
+        &mut self,
+        now: std::time::Instant,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(canvas) = self.device_panel.project_spectrum.canvas.clone() else {
+            return;
+        };
+        let (layers, legend) = self.project_spectrum_layers_and_legend(now);
+        let config = self.project_spectrum_config(legend);
+        let style = theme::device_style(theme::DeviceStyleRole::Display);
+        canvas.update(cx, |view, cx| {
+            if view.sync(layers, config, style) {
+                cx.notify();
+            }
+        });
+    }
+
+    fn notify_project_spectrum_options(&mut self, cx: &mut Context<Self>) {
+        self.device_panel.project_spectrum.plot_cache = None;
+        self.sync_project_spectrum_canvas(std::time::Instant::now(), cx);
+        cx.notify();
+    }
+
+    pub(super) fn cycle_project_spectrum_slope(&mut self, cx: &mut Context<Self>) {
+        self.device_panel.project_spectrum.options.slope =
+            self.device_panel.project_spectrum.options.slope.next();
+        self.notify_project_spectrum_options(cx);
+    }
+
+    pub(super) fn cycle_project_spectrum_smoothing(&mut self, cx: &mut Context<Self>) {
+        self.device_panel.project_spectrum.options.smoothing =
+            self.device_panel.project_spectrum.options.smoothing.next();
+        self.notify_project_spectrum_options(cx);
+    }
+
+    pub(super) fn cycle_project_spectrum_range(&mut self, cx: &mut Context<Self>) {
+        self.device_panel.project_spectrum.options.range =
+            self.device_panel.project_spectrum.options.range.next();
+        self.notify_project_spectrum_options(cx);
+    }
+
+    pub(super) fn zoom_project_spectrum_range(&mut self, zoom_in: bool, cx: &mut Context<Self>) {
+        let next = if zoom_in {
+            self.device_panel.project_spectrum.options.range.zoom_in()
+        } else {
+            self.device_panel.project_spectrum.options.range.zoom_out()
+        };
+        if next != self.device_panel.project_spectrum.options.range {
+            self.device_panel.project_spectrum.options.range = next;
+            self.notify_project_spectrum_options(cx);
+        }
+    }
+
+    pub(super) fn cycle_project_spectrum_peak_mode(&mut self, cx: &mut Context<Self>) {
+        let next = self.device_panel.project_spectrum.options.peak_mode.next();
+        self.device_panel.project_spectrum.options.peak_mode = next;
+        if next == PeakMode::Hold {
+            self.device_panel.project_spectrum.max_peak_dbfs = self
+                .device_panel
+                .project_spectrum
+                .result
+                .as_ref()
+                .and_then(|r| r.frames().first())
+                .map(|m| m.peak_dbfs);
+            self.device_panel.project_spectrum.max_peak_epoch = self
+                .device_panel
+                .project_spectrum
+                .max_peak_epoch
+                .wrapping_add(1);
+        } else {
+            self.device_panel.project_spectrum.clear_max_peak();
+        }
+        self.notify_project_spectrum_options(cx);
+    }
+
+    pub(super) fn toggle_project_spectrum_freeze(&mut self, cx: &mut Context<Self>) {
+        self.device_panel.project_spectrum.options.frozen =
+            !self.device_panel.project_spectrum.options.frozen;
+        if !self.device_panel.project_spectrum.options.frozen {
+            self.tick_project_spectrum(cx);
+        }
+        self.notify_project_spectrum_options(cx);
+    }
+
+    pub(super) fn reset_project_spectrum_peaks(&mut self, cx: &mut Context<Self>) {
+        self.device_panel.project_spectrum.clear_max_peak();
+        self.notify_project_spectrum_options(cx);
+    }
+
+    pub(super) fn toggle_project_spectrum(&mut self, cx: &mut Context<Self>) {
+        self.cancel_project_spectrum_resize(cx);
+        self.device_panel.project_spectrum.expanded = !self.device_panel.project_spectrum.expanded;
+        self.device_panel.project_spectrum.result = None;
+        self.device_panel.project_spectrum.options.frozen = false;
+        self.device_panel.project_spectrum.clear_max_peak();
+        if !self.device_panel.project_spectrum.expanded
+            && let Some(audio) = self.audio.as_ref()
+        {
+            let _ = audio.control.project_spectrum_clear();
+        }
+        self.tick_project_spectrum(cx);
+        cx.notify();
+    }
+
+    fn project_spectrum_config(&self, legend: Vec<SpectrumPlotLegendItem>) -> SpectrumPlotConfig {
+        let sample_rate = self
+            .state
+            .as_ref()
+            .map_or(48_000, |s| s.project.sample_rate());
+        let max_hz = 20_000.0_f32.min(sample_rate as f32 * 0.5);
+        let (min_dbfs, max_dbfs) = self
+            .device_panel
+            .project_spectrum
+            .options
+            .range
+            .bounds_dbfs();
+        SpectrumPlotConfig {
+            min_hz: MIN_PLOT_HZ,
+            max_hz,
+            min_dbfs,
+            max_dbfs,
+            show_axes: true,
+            peak_ribbon: self.device_panel.project_spectrum.options.peak_mode != PeakMode::Off,
+            crosshair: None,
+            badge: self
+                .device_panel
+                .project_spectrum
+                .options
+                .frozen
+                .then(|| SharedString::from("frozen")),
+            legend,
+        }
+    }
+
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(super) fn project_spectrum_layers(
+        &mut self,
+        now: std::time::Instant,
+    ) -> SpectrumPlotLayers {
+        self.project_spectrum_layers_and_legend(now).0
+    }
+
+    pub(super) fn project_spectrum_layers_and_legend(
+        &mut self,
+        now: std::time::Instant,
+    ) -> (SpectrumPlotLayers, Vec<SpectrumPlotLegendItem>) {
+        if self.device_panel.project_spectrum.output_identity
+            != self
+                .audio
+                .as_ref()
+                .and_then(|a| a.control.output_identity())
+        {
+            return (SpectrumPlotLayers::default(), Vec::new());
+        }
+        if !self.device_panel.project_spectrum.expanded {
+            return (SpectrumPlotLayers::default(), Vec::new());
+        }
+        let ids = self.project_spectrum_ids();
+        let frozen = self.device_panel.project_spectrum.options.frozen;
+        let Some(result) = self
+            .device_panel
+            .project_spectrum
+            .result
+            .as_ref()
+            .filter(|r| {
+                r.selection.generation == self.project_generation
+                    && r.selection.tracks() == ids
+                    && (frozen || r.is_fresh_at(now))
+            })
+        else {
+            return (SpectrumPlotLayers::default(), Vec::new());
+        };
+        let Some(state) = self.state.as_ref() else {
+            return (SpectrumPlotLayers::default(), Vec::new());
+        };
+        if result.selection.sample_rate_hz != state.project.sample_rate() {
+            return (SpectrumPlotLayers::default(), Vec::new());
+        }
+        let source = (
+            result.captured_at,
+            result.processed_at,
+            result.applied_revision,
+            result.selection,
+        );
+        let palette = theme::preferences();
+        let options = self.device_panel.project_spectrum.options;
+        let max_peak_epoch = self.device_panel.project_spectrum.max_peak_epoch;
+        if let Some(cache) = self.device_panel.project_spectrum.plot_cache.as_ref()
+            && cache.generation == self.project_generation
+            && cache.source == source
+            && cache.revision == state.revision
+            && cache.theme == palette
+            && cache.options == options
+            && cache.max_peak_epoch == max_peak_epoch
+        {
+            return (cache.layers.clone(), cache.legend.clone());
+        }
+        // One canonical traversal per revision/theme/result change, with bounded
+        // binary lookup. Never a separate full project scan for each layer.
+        let mut track_meta: Vec<Option<(u32, SharedString)>> = vec![None; ids.len()];
+        for track in state.project.tracks() {
+            if let Ok(index) = ids.binary_search(&track.id().value()) {
+                track_meta[index] = Some((
+                    theme::element_colors(track.color()).accent,
+                    theme::text(hex_session::service::text::verbatim(track.name())),
+                ));
+            }
+        }
+        let Some(track_meta) = track_meta.into_iter().collect::<Option<Vec<_>>>() else {
+            return (SpectrumPlotLayers::default(), Vec::new());
+        };
+        let master_color = theme::device_analyzer_style().output;
+        let mut colors: Vec<u32> = track_meta.iter().map(|(c, _)| *c).collect();
+        colors.push(master_color);
+
+        let mut legend = Vec::new();
+        if !track_meta.is_empty() {
+            legend.push(SpectrumPlotLegendItem {
+                label: "master".into(),
+                color: master_color,
+            });
+            for (color, name) in track_meta.iter().take(MAX_LEGEND_TRACKS) {
+                legend.push(SpectrumPlotLegendItem {
+                    label: truncate_label(name, 12).into(),
+                    color: *color,
+                });
+            }
+            if track_meta.len() > MAX_LEGEND_TRACKS {
+                legend.push(SpectrumPlotLegendItem {
+                    label: format!("+{}", track_meta.len() - MAX_LEGEND_TRACKS).into(),
+                    color: theme::color(theme::PaletteRole::Muted),
+                });
+            }
+        }
+
+        // Unrelated edits update the lookup key without converting points again.
+        if let Some(cache) = self.device_panel.project_spectrum.plot_cache.as_mut()
+            && cache.generation == self.project_generation
+            && cache.source == source
+            && cache.options == options
+            && cache.max_peak_epoch == max_peak_epoch
+            && cache
+                .layers
+                .iter()
+                .map(|l| l.color)
+                .eq(colors.iter().copied())
+            && cache.legend == legend
+        {
+            cache.revision = state.revision;
+            cache.theme = palette;
+            return (cache.layers.clone(), cache.legend.clone());
+        }
+
+        let rate = result.selection.sample_rate_hz;
+        let mut layers = Vec::with_capacity(result.selection.layer_count());
+        for (index, &(color, _)) in track_meta.iter().enumerate() {
+            let frame = &result.frames()[index + 1];
+            let bands =
+                process_display_bands(&frame.bins_dbfs, rate, options.slope, options.smoothing);
+            layers.push(SpectrumPlotLayer {
+                points: map_bands_to_curve(&bands, rate, options.range),
+                peak: None,
+                color,
+            });
+        }
+        // Real master stays contrasting and above every independent track
+        // layer, and alone carries a held-peak line to keep dense views legible.
+        let master_frame = &result.frames()[0];
+        let master_live = process_display_bands(
+            &master_frame.bins_dbfs,
+            rate,
+            options.slope,
+            options.smoothing,
+        );
+        let master_peak = match options.peak_mode {
+            PeakMode::Off => None,
+            PeakMode::Decay => {
+                let bands = process_display_bands(
+                    &master_frame.peak_dbfs,
+                    rate,
+                    options.slope,
+                    options.smoothing,
+                );
+                Some(map_bands_to_curve(&bands, rate, options.range))
+            }
+            PeakMode::Hold => {
+                let raw_hold = self
+                    .device_panel
+                    .project_spectrum
+                    .max_peak_dbfs
+                    .as_ref()
+                    .unwrap_or(&master_frame.peak_dbfs);
+                let bands = process_display_bands(raw_hold, rate, options.slope, options.smoothing);
+                Some(map_bands_to_curve(&bands, rate, options.range))
+            }
+        };
+        layers.push(SpectrumPlotLayer {
+            points: map_bands_to_curve(&master_live, rate, options.range),
+            peak: master_peak,
+            color: master_color,
+        });
+        let layers = SpectrumPlotLayers::new(layers).unwrap_or_default();
+        self.device_panel.project_spectrum.plot_cache = Some(PlotCache {
+            generation: self.project_generation,
+            revision: state.revision,
+            theme: palette,
+            options,
+            max_peak_epoch,
+            source,
+            layers: layers.clone(),
+            legend: legend.clone(),
+        });
+        (layers, legend)
+    }
+}
