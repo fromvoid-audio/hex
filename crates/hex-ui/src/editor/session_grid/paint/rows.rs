@@ -1,0 +1,536 @@
+//! Session scene row painting: clip/stop/empty cells and scene launch column.
+
+use super::super::*;
+
+impl EditorView {
+    pub(in crate::editor::session_grid) fn session_scene_row(
+        &mut self,
+        index: usize,
+        context: SessionRowContext,
+        cx: &mut Context<Self>,
+    ) -> gpui::Stateful<Div> {
+        let SessionRowContext {
+            frame,
+            revision,
+            generation,
+            page,
+            route_snapshot,
+            routes_ready,
+            transport_playing,
+            stroke,
+            return_width,
+        } = context;
+        let Some(state) = self.state.as_ref() else {
+            return div().id(("session-scene-row-empty", index));
+        };
+        let Some(scene) = state.project.scenes().get(index) else {
+            return self.console_append_row(&page, frame, return_width, cx);
+        };
+        let scene_id = scene.id();
+        let next_scene = state
+            .project
+            .scenes()
+            .get(index + 1)
+            .map(|scene| scene.id());
+        let selected = self.session_grid.selected_scene == Some(scene_id);
+        let mut row = div()
+            .w_full()
+            .h(px(SCENE_ROW_HEIGHT))
+            .flex_shrink_0()
+            .flex()
+            .border_b_1()
+            .border_color(rgb(theme::color(theme::PaletteRole::Border)));
+        for column in page.displayed_columns() {
+            let Some(column) = column else {
+                row = row.child(pending_device_column(TRACK_COLUMN_WIDTH));
+                continue;
+            };
+            let Some(track) = state
+                .project
+                .tracks()
+                .get(column.index)
+                .filter(|track| track.id() == column.id)
+            else {
+                continue;
+            };
+            let track_id = track.id();
+            let content = state.project.session_cell(track_id, scene_id);
+            let route = self.route_entry_for_track(track_id.value(), route_snapshot, routes_ready);
+            let selected_cell = self.session_grid.selected_cell == Some((track_id, scene_id));
+            let mut cell = div()
+                .id(ElementId::Name(
+                    format!("session-cell-{}-{}", track_id.value(), scene_id.value()).into(),
+                ))
+                .debug_selector(move || {
+                    format!("console-cell-{}-{}", track_id.value(), scene_id.value())
+                })
+                .relative()
+                .w(px(TRACK_COLUMN_WIDTH))
+                .h(px(SCENE_ROW_HEIGHT))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_between()
+                .px_2()
+                .border_l_1()
+                .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                .bg(rgb(if selected_cell {
+                    theme::color(theme::PaletteRole::Raised)
+                } else {
+                    theme::color(theme::PaletteRole::Background)
+                }))
+                .text_xs()
+                .line_height(px(crate::editor::clip_name::CLIP_NAME_HEIGHT));
+            match content {
+                Some(SessionCellContent::Midi(clip)) => {
+                    let clip_id = clip.id();
+                    let title = clip.name().to_lowercase();
+                    let route_markers =
+                        cell_route_markers(route, clip_id.value(), transport_playing);
+                    cell = cell
+                        .gap(px(4.0))
+                        .px(px(6.0))
+                        .child(session_clip_backdrop(
+                            clip_id,
+                            theme::clip_activity_fill(
+                                track.color(),
+                                clip.flavor(),
+                                selected_cell,
+                                clip.active(),
+                            ),
+                            stroke,
+                        ))
+                        .text_color(rgb(if !clip.active() {
+                            theme::readable_text(
+                                theme::clip_activity_fill(
+                                    track.color(),
+                                    clip.flavor(),
+                                    selected_cell,
+                                    false,
+                                ),
+                                0x000000,
+                            )
+                        } else {
+                            match clip.flavor() {
+                                hex_project::ClipFlavor::Muted => {
+                                    theme::element_colors(track.color()).muted_text
+                                }
+                                hex_project::ClipFlavor::Accent => {
+                                    theme::element_colors(track.color()).accent_text
+                                }
+                            }
+                        }))
+                        .on_mouse_down(
+                            gpui::MouseButton::Right,
+                            cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                view.open_clip_context_menu(
+                                    event.position,
+                                    track_id,
+                                    clip_id,
+                                    window,
+                                    cx,
+                                );
+                            }),
+                        )
+                        .when(self.clip_has_alias(clip_id), |cell| cell.pr(px(15.0)))
+                        .children(
+                            self.clip_alias_indicator(
+                                clip_id,
+                                theme::clip_activity_fill(
+                                    track.color(),
+                                    clip.flavor(),
+                                    selected_cell,
+                                    clip.active(),
+                                ),
+                            )
+                            .map(|badge| badge.right(px(8.0))),
+                        )
+                        .child(
+                            self.session_icon(
+                                "▶",
+                                "launch midi clip",
+                                ElementId::Name(
+                                    format!(
+                                        "session-launch-cell-{}-{}",
+                                        track_id.value(),
+                                        scene_id.value()
+                                    )
+                                    .into(),
+                                ),
+                                cx.listener(move |view, _, window, cx| {
+                                    if view.session_callback_current(revision, generation)
+                                        && view.cell_still_contains(
+                                            track_id,
+                                            scene_id,
+                                            CellExpectation::Midi(clip_id),
+                                        )
+                                        && view.focus_clip_details(window, cx)
+                                    {
+                                        view.focus.focus(window);
+                                        view.advance_selection_intent();
+                                        view.select_session_cell(track_id, scene_id);
+                                        view.selected_track = Some(track_id);
+                                        view.selected_clip = Some(clip_id);
+                                        view.launch_clip(
+                                            track_id,
+                                            clip_id,
+                                            revision,
+                                            view.session_grid.quantization,
+                                        );
+                                    }
+                                    cx.notify();
+                                }),
+                            )
+                            .size(px(19.0))
+                            .debug_selector(move || {
+                                format!("launch-midi-{}-{}", track_id.value(), scene_id.value())
+                            }),
+                        )
+                        .child(self.clip_name_label(clip_id, &title))
+                        .children(route_markers.into_iter().flatten().map(|marker| {
+                            self.route_marker(
+                                marker.glyph,
+                                marker.label,
+                                track_id.value(),
+                                scene_id.value(),
+                            )
+                        }))
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            if view.session_callback_current(revision, generation)
+                                && view.cell_still_contains(
+                                    track_id,
+                                    scene_id,
+                                    CellExpectation::Midi(clip_id),
+                                )
+                                && view.focus_clip_details(window, cx)
+                            {
+                                view.focus.focus(window);
+                                view.advance_selection_intent();
+                                view.select_session_midi(track_id, scene_id, clip_id);
+                            }
+                            cx.notify();
+                        }));
+                }
+                Some(SessionCellContent::Audio(clip)) => {
+                    let clip_id = clip.id();
+                    let route_markers =
+                        cell_route_markers(route, clip_id.value(), transport_playing);
+                    cell = cell
+                        .gap(px(4.0))
+                        .px(px(6.0))
+                        .child(session_clip_backdrop(
+                            clip_id,
+                            theme::clip_activity_fill(
+                                track.color(),
+                                clip.flavor(),
+                                selected_cell,
+                                clip.active(),
+                            ),
+                            stroke,
+                        ))
+                        .text_color(rgb(if !clip.active() {
+                            theme::readable_text(
+                                theme::clip_activity_fill(
+                                    track.color(),
+                                    clip.flavor(),
+                                    selected_cell,
+                                    false,
+                                ),
+                                0x000000,
+                            )
+                        } else {
+                            match clip.flavor() {
+                                hex_project::ClipFlavor::Muted => {
+                                    theme::element_colors(track.color()).muted_text
+                                }
+                                hex_project::ClipFlavor::Accent => {
+                                    theme::element_colors(track.color()).accent_text
+                                }
+                            }
+                        }))
+                        .on_mouse_down(
+                            gpui::MouseButton::Right,
+                            cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
+                                cx.stop_propagation();
+                                view.open_clip_context_menu(
+                                    event.position,
+                                    track_id,
+                                    clip_id,
+                                    window,
+                                    cx,
+                                );
+                            }),
+                        )
+                        .when(self.clip_has_alias(clip_id), |cell| cell.pr(px(15.0)))
+                        .children(
+                            self.clip_alias_indicator(
+                                clip_id,
+                                theme::clip_activity_fill(
+                                    track.color(),
+                                    clip.flavor(),
+                                    selected_cell,
+                                    clip.active(),
+                                ),
+                            )
+                            .map(|badge| badge.right(px(8.0))),
+                        )
+                        .child(
+                            self.session_icon(
+                                "▶",
+                                "launch audio one-shot",
+                                ElementId::Name(
+                                    format!(
+                                        "session-launch-audio-cell-{}-{}",
+                                        track_id.value(),
+                                        scene_id.value()
+                                    )
+                                    .into(),
+                                ),
+                                cx.listener(move |view, _, window, cx| {
+                                    if view.session_callback_current(revision, generation)
+                                        && view.cell_still_contains(
+                                            track_id,
+                                            scene_id,
+                                            CellExpectation::Audio(clip_id),
+                                        )
+                                        && view.focus_clip_details(window, cx)
+                                    {
+                                        view.focus.focus(window);
+                                        view.advance_selection_intent();
+                                        view.select_session_cell(track_id, scene_id);
+                                        view.launch_clip(
+                                            track_id,
+                                            clip_id,
+                                            revision,
+                                            view.session_grid.quantization,
+                                        );
+                                    }
+                                    cx.notify();
+                                }),
+                            )
+                            .size(px(19.0))
+                            .debug_selector(move || {
+                                format!("launch-audio-{}-{}", track_id.value(), scene_id.value())
+                            }),
+                        )
+                        .child(self.clip_name_label(clip_id, clip.name()))
+                        .children(route_markers.into_iter().flatten().map(|marker| {
+                            self.route_marker(
+                                marker.glyph,
+                                marker.label,
+                                track_id.value(),
+                                scene_id.value(),
+                            )
+                        }))
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            if view.session_callback_current(revision, generation)
+                                && view.cell_still_contains(
+                                    track_id,
+                                    scene_id,
+                                    CellExpectation::Audio(clip_id),
+                                )
+                                && view.focus_clip_details(window, cx)
+                            {
+                                view.focus.focus(window);
+                                view.advance_selection_intent();
+                                view.select_session_cell(track_id, scene_id);
+                            }
+                            cx.notify();
+                        }));
+                }
+                Some(SessionCellContent::Stop) => {
+                    cell = cell
+                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .child(theme::text("stop"))
+                        .child(theme::text("■"))
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            if view.session_callback_current(revision, generation)
+                                && view.cell_still_contains(
+                                    track_id,
+                                    scene_id,
+                                    CellExpectation::Stop,
+                                )
+                            {
+                                view.focus_track_details(window);
+                                view.focus.focus(window);
+                                view.advance_selection_intent();
+                                view.select_session_cell(track_id, scene_id);
+                                view.queue_session_command(
+                                    with_quantization(
+                                        SessionPlaybackCommand::StopTrack {
+                                            track: track_id,
+                                            quantization: LaunchQuantization::Immediate,
+                                        },
+                                        view.session_grid.quantization,
+                                    ),
+                                    revision,
+                                );
+                            }
+                            cx.notify();
+                        }));
+                }
+                None => {
+                    cell = cell
+                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                        .child(theme::text("·"))
+                        .on_click(cx.listener(move |view, _, window, cx| {
+                            if view.session_callback_current(revision, generation)
+                                && view.cell_still_contains(
+                                    track_id,
+                                    scene_id,
+                                    CellExpectation::Empty,
+                                )
+                            {
+                                view.focus_track_details(window);
+                                view.focus.focus(window);
+                                view.advance_selection_intent();
+                                view.select_session_cell(track_id, scene_id);
+                            }
+                            cx.notify();
+                        }));
+                }
+            }
+            // Separate narrow edge hit surfaces select insertion, never replace
+            // the cell body. Neighboring edges carry the same stable anchor.
+            let top = self.console_insertion_strip(track_id, Some(scene_id), true, scene_id, cx);
+            let bottom = self.console_insertion_strip(track_id, next_scene, false, scene_id, cx);
+            let cell = cell.children([top, bottom]);
+            let cell = self.console_drop_surface(
+                cell,
+                hex_session::import_batch::ConsoleDestination::Cell {
+                    track: track_id,
+                    scene: scene_id,
+                },
+                cx,
+            );
+            let cell = cell.child(self.console_column_edge(
+                Some(track_id),
+                SessionSceneTarget::Existing(scene_id),
+                frame,
+                false,
+                format!(
+                    "console-column-before-{}-{}",
+                    track_id.value(),
+                    scene_id.value()
+                ),
+                cx,
+            ));
+            row = row.child(cell);
+        }
+        let scene_drag_entity = cx.entity();
+        let drag_color = hex_project::ElementColor::TRACK_CHOICES
+            [index % hex_project::ElementColor::TRACK_CHOICES.len()];
+        let scene_drag_payload = crate::editor::arrangement_sections::ConsoleSceneDrag {
+            project_generation: generation,
+            revision,
+            scene: scene_id,
+            name: scene.name().to_owned(),
+            duration: state.project.default_scene_placement_length(scene_id),
+            color: drag_color,
+        };
+        let scene_column = div()
+            .id(("session-scene", scene_id.value()))
+            .on_mouse_down(
+                gpui::MouseButton::Right,
+                cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    view.open_console_scene_context_menu(
+                        event.position,
+                        Some(scene_id),
+                        window,
+                        cx,
+                    );
+                }),
+            )
+            .w(px(SCENE_HEADER_WIDTH))
+            .flex_shrink_0()
+            .px_2()
+            .flex()
+            .items_center()
+            .gap(px(4.0))
+            .bg(rgb(if selected {
+                theme::color(theme::PaletteRole::Raised)
+            } else {
+                theme::color(theme::PaletteRole::Surface)
+            }))
+            .text_xs()
+            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+            .child(
+                self.session_icon(
+                    "▶",
+                    "launch scene",
+                    ("session-launch-scene", scene_id.value()),
+                    cx.listener(move |view, _, window, cx| {
+                        if view.session_callback_current(revision, generation)
+                            && view.focus_empty_details(window, cx)
+                        {
+                            view.focus.focus(window);
+                            view.advance_selection_intent();
+                            view.select_session_scene(scene_id);
+                            view.launch_scene(scene_id, revision, view.session_grid.quantization);
+                        }
+                        cx.notify();
+                    }),
+                )
+                .debug_selector(move || format!("console-launch-scene-{}", scene_id.value())),
+            )
+            .child(
+                div()
+                    .id(("session-scene-select", scene_id.value()))
+                    .debug_selector(move || format!("console-scene-menu-{}", scene_id.value()))
+                    .min_w_0()
+                    .flex_1()
+                    .truncate()
+                    .child(theme::text(hex_session::service::text::verbatim(
+                        scene.name(),
+                    )))
+                    .on_drag(scene_drag_payload, move |payload, _, _, cx| {
+                        let name = payload.name.clone();
+                        let color = payload.color;
+                        scene_drag_entity.update(cx, |view, cx| {
+                            view.begin_console_scene_drag(payload.clone());
+                            cx.notify();
+                        });
+                        cx.new(
+                            |_| crate::editor::arrangement_sections::ConsoleSceneDragGhost {
+                                name,
+                                color,
+                            },
+                        )
+                    })
+                    .on_click(cx.listener(move |view, _, window, cx| {
+                        if view.session_callback_current(revision, generation)
+                            && view.focus_empty_details(window, cx)
+                        {
+                            view.focus.focus(window);
+                            view.advance_selection_intent();
+                            view.select_session_scene(scene_id);
+                        }
+                        cx.notify();
+                    })),
+            );
+        #[cfg(feature = "ui-test-support")]
+        let scene_column = scene_column.debug_selector(|| "session-scene-column".into());
+        let tail = self.console_column_surface(
+            div()
+                .id(("console-column-tail", scene_id.value()))
+                .debug_selector(move || format!("console-column-tail-{}", scene_id.value()))
+                .flex_1()
+                .min_w(px(12.0))
+                .h_full(),
+            page.next,
+            SessionSceneTarget::Existing(scene_id),
+            frame,
+            false,
+            cx,
+        );
+        crate::editor::console_columns::pinned_row(
+            row.child(tail),
+            return_width,
+            scene_column,
+            SCENE_ROW_HEIGHT,
+        )
+        .id(("session-scene-row", scene_id.value()))
+    }
+}
