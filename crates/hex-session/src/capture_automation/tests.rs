@@ -608,7 +608,7 @@ fn alternating_capture_preserves_extrema_across_the_phrase() {
     let samples: Vec<_> = (0..MAX_CAPTURE_AUTOMATION_EVENTS)
         .map(|i| (BeatTime::from_raw(i as u64 * 10000), (i % 2) as f32))
         .collect();
-    let reduced = thin_continuous(&samples, 1024);
+    let reduced = thin_samples(&samples, false, 1024).unwrap();
     assert_eq!(reduced.first(), samples.first());
     assert_eq!(reduced.last(), samples.last());
     assert!(reduced.len() <= 1024);
@@ -830,4 +830,29 @@ fn matching_boundaries_leave_space_for_the_peak_on_full_lanes() {
     let captured = build_spliced_envelope(tempo, &mixer, &motion, false).unwrap();
     mixer[11].value = 1.0;
     assert_eq!(captured, mixer);
+}
+
+#[test]
+fn two_available_gain_points_accept_a_ramp_but_never_flatten_a_peak() {
+    let project = Project::new(48_000).unwrap();
+    let tempo = project.tempo_map();
+    let beat = |q: usize| BeatTime::from_quarters(q as u64).unwrap();
+    let lane: Vec<_> = (0..MAX_GAIN_POINTS_PER_TRACK)
+        .map(|i| GainPoint {
+            beat: beat(i * 2),
+            gain: 0.25,
+            incoming_gain: None,
+            outgoing: GainInterpolation::Linear,
+        })
+        .collect();
+    let peak = [(beat(10), 0.25), (beat(11), 1.0), (beat(12), 0.25)];
+    assert!(
+        build_spliced_gain_envelope(tempo, &lane, &peak, false)
+            .unwrap_err()
+            .contains("motion")
+    );
+    let ramp = [(beat(10), 0.75), (beat(11), 0.5), (beat(12), 0.25)];
+    let out = build_spliced_gain_envelope(tempo, &lane, &ramp, false).unwrap();
+    assert_eq!(out.len(), lane.len());
+    assert_eq!(eval_gain_envelope(&out, beat(11)), Some(0.5));
 }
