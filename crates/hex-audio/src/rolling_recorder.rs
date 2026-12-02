@@ -18,7 +18,7 @@ use hex_engine::{Frame, Invalid, ProjectSignal};
 use rtrb::{Consumer, Producer, PushError, RingBuffer};
 use std::{
     fs::OpenOptions,
-    io::{self, Write},
+    io::{self, BufWriter, Seek, Write},
     path::Path,
     sync::{
         Arc,
@@ -495,13 +495,25 @@ impl RollingSnapshot {
         }
     }
 
-    /// Atomically publish this kept snapshot as a 32-bit float stereo WAV inside
+    /// Write this kept snapshot as a 32-bit float stereo WAV inside
     /// a newly created `directory`, compatible with [`crate::sample_recording::Take`].
+    /// On I/O failure the new directory remains available for recovery.
     pub fn write_wav(&self, directory: &Path) -> io::Result<Take> {
+        use crate::sample_recording::takes::write_header;
         if self.frames.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "rolling audio buffer is empty",
+            ));
+        }
+        if !(MIN_ROLLING_SAMPLE_RATE..=MAX_ROLLING_SAMPLE_RATE).contains(&self.sample_rate)
+            || self.frames.len() as u64
+                > u64::from(self.sample_rate) * u64::from(ROLLING_WINDOW_SECONDS)
+            || !self.frames.as_flattened().iter().all(|s| s.is_finite())
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "invalid rolling audio snapshot",
             ));
         }
         std::fs::create_dir(directory)?;
@@ -510,11 +522,12 @@ impl RollingSnapshot {
             RollingSource::Track(id) => format!("rolling-track-{id}.wav"),
         };
         let path = directory.join(file_name);
-        let mut file = OpenOptions::new()
+        let file = OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&path)?;
-        write_f32_wav_header(&mut file, self.sample_rate, self.frames.len() as u64)?;
+        let mut file = BufWriter::with_capacity(64 * 1024, file);
+        write_header(&mut file, self.sample_rate, 0)?;
         let mut encoded = [0_u8; FRAMES * 8];
         for chunk in self.frames.chunks(FRAMES) {
             for (bytes, frame) in encoded.chunks_exact_mut(8).zip(chunk) {
@@ -523,7 +536,11 @@ impl RollingSnapshot {
             }
             file.write_all(&encoded[..chunk.len() * 8])?;
         }
-        file.sync_all()?;
+        // Rewind flushes the complete PCM before advertising its length.
+        file.rewind()?;
+        write_header(&mut file, self.sample_rate, self.frames.len() as u64)?;
+        file.flush()?;
+        file.get_ref().sync_all()?;
         let timing: Arc<[TimingSpan]> = Arc::from([]);
         Ok(Take {
             source: self.source.as_sample_source(),
@@ -533,34 +550,6 @@ impl RollingSnapshot {
             timing,
         })
     }
-}
-
-fn write_f32_wav_header(file: &mut std::fs::File, rate: u32, frames: u64) -> io::Result<()> {
-    let data_bytes = frames
-        .checked_mul(8)
-        .and_then(|n| u32::try_from(n).ok())
-        .ok_or_else(|| io::Error::other("rolling WAV size exceeds RIFF limit"))?;
-    let riff_size = data_bytes
-        .checked_add(36)
-        .ok_or_else(|| io::Error::other("rolling WAV header size overflow"))?;
-    let byte_rate = rate
-        .checked_mul(8)
-        .ok_or_else(|| io::Error::other("rolling WAV byte rate overflow"))?;
-    let mut header = [0_u8; 44];
-    header[0..4].copy_from_slice(b"RIFF");
-    header[4..8].copy_from_slice(&riff_size.to_le_bytes());
-    header[8..12].copy_from_slice(b"WAVE");
-    header[12..16].copy_from_slice(b"fmt ");
-    header[16..20].copy_from_slice(&16_u32.to_le_bytes());
-    header[20..22].copy_from_slice(&3_u16.to_le_bytes()); // IEEE 754 float
-    header[22..24].copy_from_slice(&2_u16.to_le_bytes()); // stereo
-    header[24..28].copy_from_slice(&rate.to_le_bytes());
-    header[28..32].copy_from_slice(&byte_rate.to_le_bytes());
-    header[32..34].copy_from_slice(&8_u16.to_le_bytes()); // block align
-    header[34..36].copy_from_slice(&32_u16.to_le_bytes()); // bits per sample
-    header[36..40].copy_from_slice(b"data");
-    header[40..44].copy_from_slice(&data_bytes.to_le_bytes());
-    file.write_all(&header)
 }
 
 /// Control-owned bounded RAM circular buffer retaining up to `window_seconds`
@@ -910,21 +899,34 @@ mod tests {
 
     #[test]
     fn kept_snapshot_writes_valid_f32_stereo_wav_file() {
-        let snap = RollingSnapshot {
+        let mut snap = RollingSnapshot {
             source: RollingSource::Track(42),
             project_generation: 3,
             sample_rate: 48_000,
-            frames: vec![[0.25, -0.5]; 128],
+            frames: vec![[0.25, -0.5]; 8193],
             dropped_blocks: 0,
         };
         let dir = crate::test_temp::TestTempDir::uncreated("hex-rolling-wav");
+        snap.sample_rate = 0;
+        assert!(snap.write_wav(dir.path()).is_err());
+        snap.sample_rate = 48_000;
+        snap.frames[8192] = [f32::NAN, 0.0];
+        assert!(snap.write_wav(dir.path()).is_err());
+        assert!(!dir.path().exists());
+        snap.frames[8192] = [-0.0, 1.25];
         let take = snap.write_wav(dir.path()).unwrap();
-        assert_eq!(take.frames, 128);
+        assert_eq!(take.frames, 8193);
         assert_eq!(take.sample_rate, 48_000);
         assert_eq!(take.source, Source::Track(42));
         let bytes = std::fs::read(&take.path).unwrap();
-        assert_eq!(bytes.len(), 44 + 128 * 8);
+        assert_eq!(bytes.len(), 44 + 8193 * 8);
         assert_eq!(&bytes[0..4], b"RIFF");
         assert_eq!(&bytes[8..12], b"WAVE");
+        assert_eq!(&bytes[40..44], &(8193u32 * 8).to_le_bytes());
+        for (bytes, sample) in bytes[44..].chunks_exact(4).zip(snap.frames.as_flattened()) {
+            assert_eq!(bytes, sample.to_le_bytes());
+        }
+        assert!(snap.write_wav(dir.path()).is_err());
+        assert_eq!(std::fs::read(&take.path).unwrap(), bytes);
     }
 }
