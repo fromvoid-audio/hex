@@ -278,22 +278,9 @@ fn copy_records<R: Record>(
     events
         .try_reserve_exact(batch_size)
         .map_err(|error| format!("could not allocate automation recovery buffer: {error}"))?;
-    let mut writer = match reader.capture_clock() {
-        Some(clock) => DraftWriter::create_with_clock(
-            destination,
-            reader.source(),
-            reader.target(),
-            reader.provenance(),
-            clock,
-        ),
-        None => DraftWriter::create_new(
-            destination,
-            reader.source(),
-            reader.target(),
-            reader.provenance(),
-        ),
-    }
-    .map_err(|error| error.to_string())?;
+    let mut writer = reader
+        .create_recovery_writer(destination)
+        .map_err(|error| error.to_string())?;
     let mut page = [None; EVENTS_PER_BATCH];
     let mut ordinal = 0_u64;
     let mut previous = None;
