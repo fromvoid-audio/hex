@@ -2774,6 +2774,22 @@ fn warp_preview_valid_endpoints_can_be_disconnected_by_marker_tempo_crossings() 
 }
 
 #[test]
+fn nonfinite_tail_refusal_releases_derived_pcm_and_preserves_resident_ownership() {
+    let budget = Arc::new(budget::Budget::new(1024));
+    let mut frames = vec![[0.25; 2]; 9];
+    frames[8][1] = f32::NEG_INFINITY;
+    let reservation = budget.reserve(72).unwrap();
+    assert!(Audio::from_derived(8_000, frames.clone(), reservation).is_err());
+    assert_eq!(budget.used(), 0);
+    let pointer = frames.as_ptr();
+    let refusal = crate::OwnedAudioSource::try_resident(8_000, frames)
+        .err()
+        .unwrap();
+    assert_eq!(refusal.reason, crate::AudioStorageError::InvalidSamples);
+    assert_eq!(refusal.frames.as_ptr(), pointer);
+}
+
+#[test]
 fn derived_pcm_ingress_refusal_keeps_its_actual_reservation_and_buffer() {
     let budget = Arc::new(budget::Budget::new(1024));
     let reservation = budget.reserve(32).unwrap();

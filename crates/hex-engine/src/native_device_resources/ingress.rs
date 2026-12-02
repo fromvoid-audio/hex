@@ -49,7 +49,7 @@ impl crate::OwnedAudioSource {
             }
             for chunk in audio.frames.values.chunks(256) {
                 cancellation(cancel)?;
-                if chunk.iter().flatten().any(|sample| !sample.is_finite()) {
+                if !crate::all_finite_frames(chunk) {
                     return Err(ResourcePreparationError::InvalidSource);
                 }
             }

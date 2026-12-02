@@ -50,7 +50,7 @@ impl Audio {
         frames: Vec<Frame>,
         reservation: audio_transform::Reservation,
     ) -> Result<Self, Invalid> {
-        if frames.is_empty() || frames.iter().flatten().any(|sample| !sample.is_finite()) {
+        if frames.is_empty() || !all_finite_frames(&frames) {
             return Err(Invalid("prepared audio must contain finite samples"));
         }
         Ok(Self {
