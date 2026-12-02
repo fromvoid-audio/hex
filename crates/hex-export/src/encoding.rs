@@ -42,16 +42,24 @@ pub(crate) fn write_wav(
     if frames >= wav_pipeline::MIN_PIPELINED_WAV_FRAMES {
         match wav_pipeline::PipelinedWavWriter::spawn(writer, encoding, quantiser) {
             Ok((mut pipelined, mut chunk)) => {
+                // Render a full 8,192-frame WAV chunk (32 x 256-frame blocks) per call
+                // so SessionPlayback amortizes pipeline prologue/epilogue over 32 blocks
+                // while keeping cancellation polling sub-millisecond (~0.5 ms per chunk).
+                const PIPELINED_RENDER_BATCH_FRAMES: usize = wav_pipeline::PIPELINE_CHUNK_FRAMES;
                 let mut chunk_used = 0_usize;
                 let mut chunk_start = start;
                 let mut remaining = frames;
                 while remaining > 0 {
-                    let count = remaining.min(FRAMES_PER_BLOCK as u64) as usize;
-                    if chunk_used + count > wav_pipeline::PIPELINE_CHUNK_FRAMES {
+                    let room = wav_pipeline::PIPELINE_CHUNK_FRAMES - chunk_used;
+                    if room == 0 {
                         chunk = pipelined.submit_and_recycle(chunk, chunk_used, chunk_start)?;
                         chunk_start = chunk_start.wrapping_add(chunk_used as u64);
                         chunk_used = 0;
                     }
+                    let count = remaining
+                        .min(PIPELINED_RENDER_BATCH_FRAMES as u64)
+                        .min((wav_pipeline::PIPELINE_CHUNK_FRAMES - chunk_used) as u64)
+                        as usize;
                     renderer.render_block(&mut chunk[chunk_used..chunk_used + count])?;
                     chunk_used += count;
                     remaining -= count as u64;

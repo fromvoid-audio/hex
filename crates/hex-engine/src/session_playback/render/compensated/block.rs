@@ -13,6 +13,7 @@ use super::*;
 
 mod inline_track;
 mod parallel_wave;
+mod pipelined_wave;
 mod post_fader;
 
 pub(super) struct RouteBlockContext<'a> {

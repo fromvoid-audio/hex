@@ -214,9 +214,9 @@ impl SessionPlayback {
                 .as_ref()
                 .is_some_and(|runtime| runtime.graph.needs_upstream_frame_routing());
             if upstream_frame_routing && resident_source_index == resident_source_end {
-                let mut block_count = (output.len() - output_offset).min(256);
+                let mut span_limit = output.len() - output_offset;
                 if let Some(next) = next_route.filter(|next| *next > performance_frame) {
-                    block_count = block_count
+                    span_limit = span_limit
                         .min(usize::try_from(next - performance_frame).unwrap_or(usize::MAX));
                 }
                 if let Some(region) = region {
@@ -225,12 +225,50 @@ impl SessionPlayback {
                     } else {
                         region.end() - arrangement_frame
                     };
-                    block_count =
-                        block_count.min(usize::try_from(until_wrap).unwrap_or(usize::MAX));
+                    span_limit = span_limit.min(usize::try_from(until_wrap).unwrap_or(usize::MAX));
                 }
                 if let Some(keyboard) = self.computer_keyboard.as_ref() {
-                    block_count = keyboard.source_input_span(block_count);
+                    span_limit = keyboard.source_input_span(span_limit);
                 }
+                if scalar.is_none()
+                    && span_limit >= 3 * 256
+                    && let Some(pipelined_frames) = self.try_render_pipelined_compensated_blocks(
+                        &revision,
+                        performance_frame,
+                        arrangement_frame,
+                        arrangement_loop_pass,
+                        output,
+                        output_offset,
+                        span_limit,
+                        pages.as_deref_mut(),
+                        observer,
+                        capture,
+                        wave,
+                        inputs,
+                        render_scratch,
+                    )?
+                {
+                    let chunk = u64::try_from(pipelined_frames)
+                        .map_err(|_| SessionPlaybackError::ArithmeticOverflow)?;
+                    performance_frame = performance_frame
+                        .checked_add(chunk)
+                        .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
+                    arrangement_frame = arrangement_frame
+                        .checked_add(chunk)
+                        .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
+                    if let Some(region) = region {
+                        (arrangement_frame, arrangement_loop_pass) = normalize_loop_cursor(
+                            arrangement_frame,
+                            region,
+                            arrangement_loop_pass,
+                        )?;
+                    }
+                    output_offset = output_offset
+                        .checked_add(pipelined_frames)
+                        .ok_or(SessionPlaybackError::ArithmeticOverflow)?;
+                    continue;
+                }
+                let block_count = span_limit.min(256);
                 if self.can_block_compensated_route(block_count) {
                     let chunk_end = output_offset
                         .checked_add(block_count)
