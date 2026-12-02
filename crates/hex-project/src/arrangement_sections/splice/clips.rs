@@ -193,7 +193,7 @@ pub(in crate::arrangement_sections) fn transform_midi(
     original: &crate::MidiClip,
     transform: Transform,
     next_id: &mut u64,
-    total_notes: &mut usize,
+    total_notes: &mut SectionNotes<'_>,
 ) -> Result<Vec<crate::MidiClip>, Invalid> {
     let clip_start = original.start().raw();
     let clip_end = clip_start
@@ -221,19 +221,14 @@ pub(in crate::arrangement_sections) fn transform_midi(
             let mut copy = if a == clip_start {
                 original.retained_prefix(BeatTime::from_raw(b - a))?
             } else {
-                crate::midi::materialize_section_range(
-                    original,
-                    a,
-                    b,
-                    crate::MAX_NOTES.saturating_sub(*total_notes),
-                )?
+                crate::midi::materialize_section_range(original, a, b, total_notes.remaining)?
             };
             copy.id = crate::ClipId(reorder::take_id(next_id)?);
             copy.start = BeatTime::from_raw(
                 a.checked_add(length)
                     .ok_or(Invalid("midi section copy placement overflow"))?,
             );
-            add_notes(total_notes, copy.notes().len())?;
+            total_notes.add(copy.notes().len())?;
             assign_note_ids(&mut copy, next_id)?;
             result
                 .try_reserve(1)
@@ -267,12 +262,7 @@ pub(in crate::arrangement_sections) fn transform_midi(
         let mut part = if a == clip_start {
             original.retained_prefix(BeatTime::from_raw(b - a))?
         } else {
-            crate::midi::materialize_section_range(
-                original,
-                a,
-                b,
-                crate::MAX_NOTES.saturating_sub(*total_notes),
-            )?
+            crate::midi::materialize_section_range(original, a, b, total_notes.remaining)?
         };
         if kept_original_id {
             part.id = crate::ClipId(reorder::take_id(next_id)?);
@@ -284,7 +274,11 @@ pub(in crate::arrangement_sections) fn transform_midi(
             assign_note_ids(&mut part, next_id)?;
         }
         part.start = transform.map_position(BeatTime::from_raw(a))?;
-        add_notes(total_notes, part.notes().len())?;
+        if a == clip_start {
+            total_notes.retain(part.id(), part.notes().len())?;
+        } else {
+            total_notes.add(part.notes().len())?;
+        }
         result.push(part);
     }
     Ok(result)
@@ -321,13 +315,49 @@ pub(in crate::arrangement_sections) fn assign_note_ids(
     Ok(())
 }
 
-pub(in crate::arrangement_sections) fn add_notes(
-    total: &mut usize,
-    count: usize,
-) -> Result<(), Invalid> {
-    *total = total
-        .checked_add(count)
-        .filter(|n| *n <= crate::MAX_NOTES)
-        .ok_or(Invalid("midi note limit reached"))?;
-    Ok(())
+/// Count surviving linked sources once, including links across the two
+/// placement collections. Copied or rematerialized notes are independent.
+pub(in crate::arrangement_sections) struct SectionNotes<'a> {
+    project: &'a crate::Project,
+    shared: std::collections::BTreeSet<crate::AliasSourceId>,
+    pub(in crate::arrangement_sections) remaining: usize,
+}
+
+impl<'a> SectionNotes<'a> {
+    pub(in crate::arrangement_sections) fn new(
+        project: &'a crate::Project,
+    ) -> Result<Self, Invalid> {
+        let mut budget = Self {
+            project,
+            shared: Default::default(),
+            remaining: crate::MAX_NOTES,
+        };
+        for cell in &project.session.cells {
+            if let crate::SessionCellContent::Midi(clip) = &cell.content {
+                budget.retain(clip.id, clip.source.notes.len())?;
+            }
+        }
+        Ok(budget)
+    }
+
+    pub(in crate::arrangement_sections) fn retain(
+        &mut self,
+        id: crate::ClipId,
+        count: usize,
+    ) -> Result<(), Invalid> {
+        if let Some(source) = self.project.clip_alias(id)
+            && !self.shared.insert(source)
+        {
+            return Ok(());
+        }
+        self.add(count)
+    }
+
+    pub(in crate::arrangement_sections) fn add(&mut self, count: usize) -> Result<(), Invalid> {
+        self.remaining = self
+            .remaining
+            .checked_sub(count)
+            .ok_or(Invalid("midi note limit reached"))?;
+        Ok(())
+    }
 }

@@ -307,7 +307,7 @@ fn midi_fragments(
     preview: &SectionReorderPreview,
     next_id: &mut u64,
     count: &mut usize,
-    notes: &mut usize,
+    notes: &mut super::splice::SectionNotes<'_>,
 ) -> Result<Vec<crate::MidiClip>, Invalid> {
     let end = original
         .start()
@@ -335,24 +335,15 @@ fn midi_fragments(
         .map_err(|_| Invalid("could not reserve section midi fragments"))?;
     let mut first = original.retained_prefix(BeatTime::from_raw(ranges[0].1 - ranges[0].0))?;
     first.start = preview.map_beat(first.start)?;
-    *notes = notes
-        .checked_add(first.notes().len())
-        .filter(|n| *n <= crate::MAX_NOTES)
-        .ok_or(Invalid("midi note limit reached"))?;
+    notes.retain(first.id(), first.notes().len())?;
     result.push(first);
     if ranges.len() > 1 {
         // Preserve the canonical split law, including carried gates and clip
         // volume. Whole clips retain their original source and loop metadata.
-        let fragments = crate::midi::materialize_section_ranges(
-            original,
-            &ranges[1..],
-            crate::MAX_NOTES - *notes,
-        )?;
+        let fragments =
+            crate::midi::materialize_section_ranges(original, &ranges[1..], notes.remaining)?;
         for mut fragment in fragments {
-            *notes = notes
-                .checked_add(fragment.notes().len())
-                .filter(|n| *n <= crate::MAX_NOTES)
-                .ok_or(Invalid("midi note limit reached"))?;
+            notes.add(fragment.notes().len())?;
             fragment.id = crate::ClipId(take_id(next_id)?);
             super::splice::assign_note_ids(&mut fragment, next_id)?;
             fragment.start = preview.map_beat(fragment.start)?;
@@ -451,15 +442,7 @@ fn reorder_preview(
         .iter()
         .filter(|c| !matches!(c.content, crate::SessionCellContent::Stop))
         .count();
-    let mut notes = project
-        .session
-        .cells
-        .iter()
-        .filter_map(|c| match &c.content {
-            crate::SessionCellContent::Midi(clip) => Some(clip.source().notes().len()),
-            _ => None,
-        })
-        .sum::<usize>();
+    let mut notes = super::splice::SectionNotes::new(project)?;
     let mut gain_units = 0_usize;
     let mut tracks = Vec::new();
     tracks

@@ -928,16 +928,7 @@ pub(super) fn paste(
         .iter()
         .filter(|cell| !matches!(cell.content, crate::SessionCellContent::Stop))
         .count();
-    let mut note_count = project
-        .session
-        .cells
-        .iter()
-        .filter_map(|cell| match &cell.content {
-            crate::SessionCellContent::Midi(clip) => Some(clip.source().notes().len()),
-            _ => None,
-        })
-        .try_fold(0_usize, |total, notes| total.checked_add(notes))
-        .ok_or(Invalid("session midi note count overflow"))?;
+    let mut note_count = super::splice::SectionNotes::new(project)?;
 
     let mut tracks = Vec::new();
     let mut gain_units = 0_usize;
@@ -1049,7 +1040,7 @@ pub(super) fn paste(
                         .checked_add(item.beat_offset.raw())
                         .ok_or(Invalid("pasted section midi start overflow"))?,
                 );
-                super::splice::add_notes(&mut note_count, fragment.notes().len())?;
+                note_count.add(fragment.notes().len())?;
                 clip_count = clip_count
                     .checked_add(1)
                     .filter(|&count| count <= crate::MAX_CLIPS)
