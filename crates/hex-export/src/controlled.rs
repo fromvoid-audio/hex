@@ -231,6 +231,12 @@ pub fn control_storage_allowance(signal: Option<&ExportSignal>) -> Result<usize,
     let writers = if stems.is_some() { count } else { 1 };
     let pipeline_bytes = if stems.is_some() {
         crate::wav_pipeline::max_stem_storage_bytes(count)
+            .checked_add(
+                crate::wav_pipeline::STEM_PIPELINE_CHUNK_FRAMES
+                    .checked_mul(std::mem::size_of::<Frame>())
+                    .ok_or_else(overflow)?,
+            )
+            .ok_or_else(overflow)?
     } else {
         crate::wav_pipeline::max_main_storage_bytes()
     };
@@ -1347,6 +1353,14 @@ struct ControlledRenderer<'a> {
 
 impl BlockRenderer for ControlledRenderer<'_> {
     fn render_block(&mut self, frames: &mut [Frame]) -> Result<(), ExportError> {
+        let needs_single_block_chunks =
+            self.plan.is_some() || self.pages.is_some() || self.sources.is_some();
+        if needs_single_block_chunks && frames.len() > FRAMES_PER_BLOCK {
+            for sub in frames.chunks_mut(FRAMES_PER_BLOCK) {
+                self.render_block(sub)?;
+            }
+            return Ok(());
+        }
         self.control.check()?;
         if let Some(pages) = self.pages.as_deref_mut() {
             pages.prepare_chunk(&self.playback, frames.len(), &self.control)?;

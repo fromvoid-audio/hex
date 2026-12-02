@@ -260,7 +260,7 @@ impl OfflineWaveExecutor {
         if frames < MIN_PARALLEL_EXPORT_FRAMES {
             return None;
         }
-        let max_tasks = playback.max_parallel_wave_tasks();
+        let max_tasks = playback.max_pipelined_wave_tasks();
         if max_tasks < OFFLINE_MIN_WAVE_TASKS {
             return None;
         }
@@ -588,24 +588,6 @@ impl WaveExecutor for OfflineWaveExecutor {
         let active_workers = threads - 1;
         let use_lpt = total >= PARALLEL_WAVE_MIN_TASKS;
 
-        if use_lpt && self.last_lpt_sampled {
-            for idx in 0..self.last_lpt_len {
-                let measured = self.shared.slot_last_ns[idx].load(Relaxed);
-                let owner = self.slot_owners[idx];
-                if measured > 0 && owner < MAX_WAVE_TASKS {
-                    let prev = self.owner_ewma_ns[owner];
-                    self.owner_ewma_ns[owner] = if prev == 0 {
-                        measured
-                    } else {
-                        // Clamp single-wave OS preemption spikes before updating EWMA.
-                        let clamped = measured.min(prev.saturating_mul(3));
-                        ((u64::from(prev) * 3 + u64::from(clamped)) / 4) as u32
-                    };
-                }
-            }
-            self.lpt_plan_dirty = true;
-        }
-
         for idx in 0..total {
             self.shared.slot_done[idx].store(false, Relaxed);
         }
@@ -673,6 +655,26 @@ impl WaveExecutor for OfflineWaveExecutor {
                 std::hint::spin_loop();
             }
         }
+
+        // Attribute measured durations while `self.slot_owners[..total]` matches
+        // this exact wave, so prologue/steady/epilogue waves never misattribute EWMA.
+        if sample {
+            for idx in 0..total {
+                let measured = self.shared.slot_last_ns[idx].load(Relaxed);
+                let owner = self.slot_owners[idx];
+                if measured > 0 && owner < MAX_WAVE_TASKS {
+                    let prev = self.owner_ewma_ns[owner];
+                    self.owner_ewma_ns[owner] = if prev == 0 {
+                        measured
+                    } else {
+                        // Clamp single-wave OS preemption spikes before updating EWMA.
+                        let clamped = measured.min(prev.saturating_mul(3));
+                        ((u64::from(prev) * 3 + u64::from(clamped)) / 4) as u32
+                    };
+                }
+            }
+            self.lpt_plan_dirty = true;
+        }
     }
 
     fn reclaim_task(
@@ -694,6 +696,10 @@ impl WaveExecutor for OfflineWaveExecutor {
 
     fn finish_wave(&mut self) {
         self.staged = 0;
+    }
+
+    fn slot_capacity(&self) -> usize {
+        self.shared.slots.len()
     }
 }
 

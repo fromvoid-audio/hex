@@ -446,8 +446,18 @@ fn render_stems_with_resources_and_hook(
         OutputCaptureId::Return(id) => (1, id.value()),
     });
     let ids: Vec<_> = ordered.iter().map(|stem| stem.id).collect();
+    let stem_count = ordered.len();
+
+    let use_pipelined_wav = !format.is_flac()
+        && frames >= crate::wav_pipeline::MIN_PIPELINED_WAV_FRAMES
+        && stem_count <= crate::wav_pipeline::MAX_PIPELINED_STEMS;
+    let stem_render_batch = if use_pipelined_wav && foreign.is_none() && pages.is_none() {
+        crate::wav_pipeline::STEM_PIPELINE_CHUNK_FRAMES
+    } else {
+        block_frames
+    };
     let plan = playback
-        .output_capture_plan(&ids, block_frames)
+        .output_capture_plan(&ids, stem_render_batch)
         .map_err(|_| ExportError::Invalid("invalid stem owner selection"))?;
     let mut staging = Staging::new(path)?;
     let mut wave = if foreign.is_none() {
@@ -459,15 +469,10 @@ fn render_stems_with_resources_and_hook(
         .iter()
         .map(|stem| dither::Pcm16Quantiser::stem(stem.id))
         .collect();
-    let mut main = [[0.0; 2]; FRAMES_PER_BLOCK];
+    let mut main = vec![[0.0; 2]; stem_render_batch];
     let mut clipped_samples = 0_u64;
     let mut max_flac_bytes = 0_u64;
     const STACK_STEM_SLICE_CAP: usize = 32;
-    let stem_count = ordered.len();
-
-    let use_pipelined_wav = !format.is_flac()
-        && frames >= crate::wav_pipeline::MIN_PIPELINED_WAV_FRAMES
-        && stem_count <= crate::wav_pipeline::MAX_PIPELINED_STEMS;
 
     if use_pipelined_wav {
         let mut pool = StemFilePool::new(max_open_files);
@@ -497,12 +502,18 @@ fn render_stems_with_resources_and_hook(
                 let mut remaining = frames;
                 while remaining > 0 {
                     control.check()?;
-                    let count = remaining.min(block_frames as u64) as usize;
-                    if chunk_used + count > crate::wav_pipeline::STEM_PIPELINE_CHUNK_FRAMES {
+                    let count = remaining
+                        .min(stem_render_batch as u64)
+                        .min((crate::wav_pipeline::STEM_PIPELINE_CHUNK_FRAMES - chunk_used) as u64)
+                        as usize;
+                    let count = if count == 0 {
                         chunk = pipelined.submit_and_recycle(chunk, chunk_used, chunk_start)?;
                         chunk_start = chunk_start.wrapping_add(chunk_used as u64);
                         chunk_used = 0;
-                    }
+                        remaining.min(stem_render_batch as u64) as usize
+                    } else {
+                        count
+                    };
                     let mut stack_slices: [&mut [Frame]; crate::wav_pipeline::MAX_PIPELINED_STEMS] =
                         std::array::from_fn(|_| &mut [][..]);
                     for (slot, stem_buf) in stack_slices.iter_mut().zip(

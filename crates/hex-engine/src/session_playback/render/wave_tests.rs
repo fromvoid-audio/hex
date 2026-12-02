@@ -711,3 +711,292 @@ fn capture_with_wave_matches_serial_capture_and_reports_wave_capacity() {
         }
     }
 }
+
+struct PipelinedCountingWaveExecutor {
+    inner: CountingWaveExecutor,
+    slot_cap: usize,
+}
+
+impl PipelinedCountingWaveExecutor {
+    fn new(workers: usize, slot_cap: usize) -> Self {
+        Self {
+            inner: CountingWaveExecutor::new(workers),
+            slot_cap,
+        }
+    }
+}
+
+impl WaveExecutor for PipelinedCountingWaveExecutor {
+    fn worker_count(&self) -> usize {
+        self.inner.worker_count()
+    }
+
+    fn slot_capacity(&self) -> usize {
+        self.slot_cap
+    }
+
+    fn prepare_clock(&mut self) -> Option<&mut WaveClockWindow> {
+        self.inner.prepare_clock()
+    }
+
+    fn push_task(
+        &mut self,
+        owner_index: usize,
+        chain: NativeRuntimeChain,
+        audio: &[Frame],
+        frame_offset: usize,
+        stage_start: usize,
+        stage_end: usize,
+        compensated: bool,
+        stage_arrivals: &[WaveStageArrival],
+    ) -> Result<usize, NativeRuntimeChain> {
+        self.inner.push_task(
+            owner_index,
+            chain,
+            audio,
+            frame_offset,
+            stage_start,
+            stage_end,
+            compensated,
+            stage_arrivals,
+        )
+    }
+
+    fn execute_staged(&mut self) {
+        self.inner.execute_staged();
+    }
+
+    fn reclaim_task(
+        &mut self,
+        slot: usize,
+        audio_out: &mut [Frame],
+    ) -> (usize, NativeRuntimeChain, Option<DeviceContractError>) {
+        self.inner.reclaim_task(slot, audio_out)
+    }
+
+    fn finish_wave(&mut self) {
+        self.inner.finish_wave();
+    }
+}
+
+fn build_pipelined_compensated_revision(
+    frames: usize,
+) -> (Arc<PreparedRevision>, Vec<TrackId>, ReturnId, ReturnId) {
+    let mut editor =
+        hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 32).unwrap();
+    let Created::ReturnTrack(ret_a) = editor
+        .execute(Command::AddReturnTrack {
+            name: "ret-reverb".into(),
+        })
+        .unwrap()
+    else {
+        panic!("expected return track");
+    };
+    let Created::ReturnTrack(ret_b) = editor
+        .execute(Command::AddReturnTrack {
+            name: "ret-delay".into(),
+        })
+        .unwrap()
+    else {
+        panic!("expected return track");
+    };
+    editor
+        .execute(Command::InsertReturnDevice {
+            return_track: ret_a,
+            before: None,
+            state: crate::default_native_device_state(DeviceTypeId::from_static("hex.reverb"))
+                .unwrap(),
+        })
+        .unwrap();
+    editor
+        .execute(Command::InsertReturnDevice {
+            return_track: ret_b,
+            before: None,
+            state: crate::default_native_device_state(DeviceTypeId::from_static("hex.delay"))
+                .unwrap(),
+        })
+        .unwrap();
+    for dev in ["hex.compressor", "hex.limiter"] {
+        editor
+            .execute(Command::InsertMainDevice {
+                before: None,
+                state: crate::default_native_device_state(DeviceTypeId::from_static(dev)).unwrap(),
+            })
+            .unwrap();
+    }
+    let mut media = std::collections::BTreeMap::new();
+    let mut tracks = Vec::new();
+    let chains = ["hex.overdrive", "hex.eq8", "hex.compressor", "hex.filter"];
+    for (i, dev) in chains.iter().enumerate() {
+        let Created::Imported { track, asset, .. } = editor
+            .execute(Command::ImportPreparedAudioTrack {
+                name: format!("pipe-track-{i}"),
+                path: format!("pipe-track-{i}.wav").into(),
+                source_sample_rate: 48_000,
+                source_frames: frames as u64,
+                playback_frames: frames as u64,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            })
+            .unwrap()
+        else {
+            panic!("expected imported track");
+        };
+        let samples: Vec<Frame> = (0..frames)
+            .map(|n| {
+                let v = ((n as f32) * (0.015 + i as f32 * 0.007)).sin() * 0.2;
+                [v, -v * 0.75]
+            })
+            .collect();
+        media.insert(asset, crate::Audio::new(48_000, samples).unwrap());
+        editor
+            .execute(Command::InsertDevice {
+                track,
+                before: None,
+                state: crate::default_native_device_state(DeviceTypeId::from_static(dev)).unwrap(),
+            })
+            .unwrap();
+        editor
+            .execute(Command::SetReturnSend {
+                track,
+                return_track: if i % 2 == 0 { ret_a } else { ret_b },
+                gain: 0.25,
+            })
+            .unwrap();
+        tracks.push(track);
+    }
+    let revision = Arc::new(
+        PreparedRevision::prepare(
+            editor.project(),
+            &media,
+            Arc::new(crate::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    (revision, tracks, ret_a, ret_b)
+}
+
+#[test]
+fn pipelined_compensated_blocks_match_serial_bit_exact_main_and_capture() {
+    let total_frames = 2560;
+    let (revision, tracks, ret_a, ret_b) = build_pipelined_compensated_revision(total_frames);
+    let mut serial = SessionPlayback::new_linear_arrangement_export(Arc::clone(&revision)).unwrap();
+    let mut pipelined =
+        SessionPlayback::new_linear_arrangement_export(Arc::clone(&revision)).unwrap();
+    serial.apply(SessionPlaybackCommand::Play).unwrap();
+    pipelined.apply(SessionPlaybackCommand::Play).unwrap();
+    assert_eq!(pipelined.max_pipelined_wave_tasks(), 7);
+
+    // Warm up past the full compensation horizon (Limiter lookahead + Overdrive = >256 frames)
+    // identically on both runtimes so the 6-block span starts in steady-state pipelining.
+    let mut warm_s = [[0.0; 2]; 512];
+    let mut warm_p = [[0.0; 2]; 512];
+    serial.render(&mut warm_s).unwrap();
+    pipelined.render(&mut warm_p).unwrap();
+
+    // Render 6 x 256 = 1536 frames in one call, exercising prologue, steady-state
+    // Tracks||Returns||Main waves, and epilogue drain with OutputCapture.
+    const SPAN: usize = 6 * 256;
+    let ids = [
+        crate::OutputCaptureId::Track(tracks[0]),
+        crate::OutputCaptureId::Track(tracks[2]),
+        crate::OutputCaptureId::Return(ret_a),
+        crate::OutputCaptureId::Return(ret_b),
+    ];
+    let plan_s = serial.output_capture_plan(&ids, SPAN).unwrap();
+    let plan_p = pipelined.output_capture_plan(&ids, SPAN).unwrap();
+
+    let mut main_s = vec![[0.0; 2]; SPAN];
+    let mut main_p = vec![[0.0; 2]; SPAN];
+    let mut cap_bufs_s = vec![vec![[0.0; 2]; SPAN]; ids.len()];
+    let mut cap_bufs_p = vec![vec![[0.0; 2]; SPAN]; ids.len()];
+    let mut slices_s: Vec<&mut [Frame]> = cap_bufs_s.iter_mut().map(Vec::as_mut_slice).collect();
+    let mut slices_p: Vec<&mut [Frame]> = cap_bufs_p.iter_mut().map(Vec::as_mut_slice).collect();
+    let mut cap_s = crate::OutputCapture::new(&plan_s, &mut slices_s);
+    let mut cap_p = crate::OutputCapture::new(&plan_p, &mut slices_p);
+    let mut exec = PipelinedCountingWaveExecutor::new(3, 16);
+
+    serial.render_with_capture(&mut main_s, &mut cap_s).unwrap();
+    pipelined
+        .render_with_capture_and_wave(&mut main_p, &mut cap_p, Some(&mut exec))
+        .unwrap();
+
+    // 6 blocks + 2 drain steps = 8 waves total (instead of 12 separate Track/Return waves).
+    assert_eq!(exec.inner.waves_started, 8);
+    assert_eq!(exec.inner.waves_finished, 8);
+    assert_eq!(exec.inner.tasks_pushed, exec.inner.tasks_reclaimed);
+    assert_eq!(exec.inner.tasks_pushed, 6 * 7);
+
+    for (i, (a, b)) in main_p.iter().zip(&main_s).enumerate() {
+        assert_eq!(
+            a.map(f32::to_bits),
+            b.map(f32::to_bits),
+            "main frame {i} diverged"
+        );
+    }
+    for idx in 0..ids.len() {
+        for (i, (a, b)) in cap_p
+            .output(idx)
+            .unwrap()
+            .iter()
+            .zip(cap_s.output(idx).unwrap())
+            .enumerate()
+        {
+            assert_eq!(
+                a.map(f32::to_bits),
+                b.map(f32::to_bits),
+                "capture {idx} frame {i} diverged"
+            );
+        }
+    }
+}
+
+#[test]
+fn pipelined_compensated_blocks_reclaim_chains_on_capture_error() {
+    let total_frames = 2560;
+    let (revision, tracks, _, _) = build_pipelined_compensated_revision(total_frames);
+    let mut serial = SessionPlayback::new_linear_arrangement_export(Arc::clone(&revision)).unwrap();
+    let mut pipelined =
+        SessionPlayback::new_linear_arrangement_export(Arc::clone(&revision)).unwrap();
+    serial.apply(SessionPlaybackCommand::Play).unwrap();
+    pipelined.apply(SessionPlaybackCommand::Play).unwrap();
+
+    let mut warm_s = [[0.0; 2]; 512];
+    let mut warm_p = [[0.0; 2]; 512];
+    serial.render(&mut warm_s).unwrap();
+    pipelined.render(&mut warm_p).unwrap();
+
+    let mut fail_cap = FailingTrackCapture {
+        fail_track: tracks[0],
+        failed: false,
+    };
+    let mut exec = PipelinedCountingWaveExecutor::new(3, 16);
+    let mut failed_out = vec![[1.0; 2]; 4 * 256];
+    let err = pipelined.render_internal_with_foreign_and_wave::<dyn MediaPages>(
+        &mut failed_out,
+        None,
+        None,
+        Some(&mut fail_cap),
+        None,
+        &mut hex_lattice::RefuseForeign,
+        Some(&mut exec),
+    );
+    assert!(err.is_err());
+    assert!(fail_cap.failed);
+    assert_eq!(exec.inner.waves_started, exec.inner.waves_finished);
+    assert_eq!(exec.inner.tasks_pushed, exec.inner.tasks_reclaimed);
+    assert!(failed_out.iter().all(|f| *f == [0.0; 2]));
+
+    // Every chain was reclaimed and transactional state rolled back cleanly.
+    let mut ok_s = vec![[0.0; 2]; 256];
+    let mut ok_p = vec![[0.0; 2]; 256];
+    serial.render(&mut ok_s).unwrap();
+    pipelined.render(&mut ok_p).unwrap();
+    for (i, (a, b)) in ok_p.iter().zip(&ok_s).enumerate() {
+        assert_eq!(
+            a.map(f32::to_bits),
+            b.map(f32::to_bits),
+            "post-rollback frame {i} diverged"
+        );
+    }
+}

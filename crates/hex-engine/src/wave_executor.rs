@@ -223,6 +223,30 @@ impl WaveClockWindow {
         self.high_delay_len = window_count;
     }
 
+    /// Populate from a contiguous uniform incoming run (or `None` during
+    /// pipelined drain waves where all stages read strictly from `history`)
+    /// paired with a uniform lookback run covering the full pipelined horizon.
+    pub(crate) fn fill_uniform_pipeline(
+        &mut self,
+        incoming: Option<crate::compensation::UniformStampRun>,
+        history: crate::compensation::UniformStampRun,
+    ) {
+        self.history_len = 0;
+        self.high_delay_len = 0;
+        self.uniform_history = Some(history);
+        match incoming {
+            Some(inc) => {
+                self.incoming_len = inc.len.min(WAVE_MAX_FRAMES);
+                self.uniform_incoming = Some(inc);
+            }
+            None => {
+                self.incoming_len = 0;
+                self.uniform_incoming =
+                    Some(crate::compensation::UniformStampRun { len: 0, ..history });
+            }
+        }
+    }
+
     /// Populate from any `NativeInstrumentClock` (such as `ArrangementEffectClock`)
     /// for `frames` samples with zero history lookback.
     pub(crate) fn fill_from_clock(&mut self, clock: &dyn NativeInstrumentClock, frames: usize) {
@@ -779,6 +803,13 @@ pub trait WaveExecutor {
 
     /// Reset staged counters after all slots have been reclaimed.
     fn finish_wave(&mut self);
+
+    /// Number of preallocated task slots available in a single wave.
+    /// Returns `0` by default for executors that do not advertise multi-stage
+    /// cross-block pipelining capacity.
+    fn slot_capacity(&self) -> usize {
+        0
+    }
 }
 
 /// Deterministic single-threaded `WaveExecutor` used for testing and serial fallback.
@@ -910,6 +941,10 @@ impl WaveExecutor for SerialWaveExecutor {
 
     fn finish_wave(&mut self) {
         self.staged = 0;
+    }
+
+    fn slot_capacity(&self) -> usize {
+        self.slots.len()
     }
 }
 

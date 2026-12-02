@@ -531,6 +531,45 @@ impl SessionPlayback {
         }
     }
 
+    /// Maximum number of native device chains that can execute simultaneously
+    /// in a cross-block software-pipelined wave (Tracks of block `b`, Returns of
+    /// block `b - 1`, and Main of block `b - 2`), capped at `MAX_WAVE_TASKS`.
+    pub fn max_pipelined_wave_tasks(&self) -> usize {
+        let base = self.max_parallel_wave_tasks();
+        let Some(compensation) = self.compensation.as_ref() else {
+            return base;
+        };
+        let tracks = compensation
+            .graph
+            .tracks
+            .iter()
+            .enumerate()
+            .filter(|(idx, track)| {
+                !track.devices.is_empty()
+                    && self.device_chains[*idx].foreign_bindings().next().is_none()
+            })
+            .count();
+        let returns = compensation
+            .graph
+            .returns
+            .iter()
+            .enumerate()
+            .filter(|(idx, ret)| {
+                !ret.devices.is_empty()
+                    && self.return_chains[*idx].foreign_bindings().next().is_none()
+            })
+            .count();
+        let main = usize::from(
+            !compensation.graph.main_devices.is_empty()
+                && self.main_chain.foreign_bindings().next().is_none(),
+        );
+        tracks
+            .saturating_add(returns)
+            .saturating_add(main)
+            .max(base)
+            .min(crate::wave_executor::MAX_WAVE_TASKS)
+    }
+
     /// Retain the canonical bucket even at frame zero: a source-window gate
     /// clipped there differs from an authored onset in the same frame.
     pub(super) fn interactive_note_onset_floor(

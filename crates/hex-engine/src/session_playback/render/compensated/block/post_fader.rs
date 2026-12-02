@@ -3,7 +3,7 @@
 use super::*;
 
 #[inline]
-fn apply_return_bus_mix(
+pub(super) fn apply_return_bus_mix(
     buf: &mut [Frame],
     bus: &crate::ReturnBus,
     return_fade_scratch: &mut Option<device_removal::ReturnFade>,

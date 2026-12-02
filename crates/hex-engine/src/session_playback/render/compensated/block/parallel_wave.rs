@@ -269,7 +269,7 @@ impl SessionPlayback {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn stage_parallel_track_task<P: MediaPages + ?Sized>(
+    pub(super) fn stage_parallel_track_task<P: MediaPages + ?Sized>(
         &mut self,
         index: usize,
         ctx: &RouteBlockContext<'_>,
