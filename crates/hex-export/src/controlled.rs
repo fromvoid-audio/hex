@@ -35,3 +35,30 @@ pub(super) use runtime_prep::{
     RuntimePrepSpec, prepare_bounce_runtime, prepare_bounce_runtime_with_inputs, prepare_runtime,
     prepare_runtime_with_foreign, prepare_runtime_with_pages,
 };
+
+/// Sum only complete outputs, in plan order. Fusing the first add with
+/// initialization avoids clearing a separate block and preserves +0 + -0.
+fn mix_outputs<'a>(
+    frames: &mut [Frame],
+    outputs: impl Iterator<Item = Option<&'a [Frame]>>,
+) -> Result<(), ExportError> {
+    let len = frames.len();
+    let mut outputs = outputs.map(|output| {
+        output
+            .filter(|slice| slice.len() == len)
+            .ok_or(ExportError::Invalid("export capture was not committed"))
+    });
+    let first = outputs
+        .next()
+        .ok_or(ExportError::Invalid("empty export capture"))??;
+    for (out, source) in frames.iter_mut().zip(first) {
+        *out = [0.0 + source[0], 0.0 + source[1]];
+    }
+    for output in outputs {
+        for (out, source) in frames.iter_mut().zip(output?) {
+            out[0] += source[0];
+            out[1] += source[1];
+        }
+    }
+    Ok(())
+}

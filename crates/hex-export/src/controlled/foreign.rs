@@ -223,16 +223,7 @@ impl BlockRenderer for ForeignCapturedRenderer<'_, '_, '_, '_> {
                 None,
                 &self.control,
             )?;
-            chunk.fill([0.0; 2]);
-            for index in 0..self.plan.ids().len() {
-                let output = capture
-                    .output(index)
-                    .ok_or(ExportError::Invalid("export capture was not committed"))?;
-                for (destination, source) in chunk.iter_mut().zip(output) {
-                    destination[0] += source[0];
-                    destination[1] += source[1];
-                }
-            }
+            mix_outputs(chunk, (0..self.plan.ids().len()).map(|i| capture.output(i)))?;
             self.control.advance(chunk.len());
         }
         self.control.check()
