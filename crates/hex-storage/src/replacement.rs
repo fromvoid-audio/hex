@@ -229,12 +229,16 @@ fn replace_encoded_with_hooks(
         }
     };
     let new_bytes = encode_project()?;
-    let envelope = encode_envelope(&basename, &expected.0)?;
+    let header = envelope_header(&basename, expected.0.len())?;
 
     let mut project_temp = prepare_temp(&parent, &new_bytes, Some(target_permissions.clone()))?;
     // Best effort: lost attributes are reported, never a reason to refuse the save.
     let metadata_warnings = copy_metadata(target, &project_temp.path);
-    let mut recovery_temp = prepare_temp(&parent, &envelope, Some(target_permissions.clone()))?;
+    let mut recovery_temp = prepare_temp_with(&parent, Some(target_permissions.clone()), |file| {
+        file.write_all(&header)?;
+        file.write_all(basename.as_bytes())?;
+        file.write_all(&expected.0)
+    })?;
 
     // Refresh both paths before committing the recovery copy using lightweight
     // metadata fingerprints (falling back to full read only if target metadata changed).
@@ -611,25 +615,38 @@ fn read_recovery_file(path: &Path) -> Result<Vec<u8>, StorageError> {
     read_document(path)
 }
 
-pub(crate) fn encode_envelope(basename: &str, payload: &[u8]) -> Result<Vec<u8>, StorageError> {
-    let basename_bytes = basename.as_bytes();
-    if basename_bytes.len() > MAX_COMPONENT_BYTES {
+fn envelope_header(
+    basename: &str,
+    payload_len: usize,
+) -> Result<[u8; RECOVERY_HEADER_BYTES], StorageError> {
+    if basename.len() > MAX_COMPONENT_BYTES {
         return Err(StorageError::Invalid(
             "project target filename exceeds filesystem component limit",
         ));
     }
+    let mut header = [0; RECOVERY_HEADER_BYTES];
+    header[..8].copy_from_slice(RECOVERY_MAGIC);
+    header[8..12].copy_from_slice(&RECOVERY_VERSION.to_le_bytes());
+    header[12..16].copy_from_slice(&(basename.len() as u32).to_le_bytes());
+    header[16..24].copy_from_slice(&(payload_len as u64).to_le_bytes());
+    Ok(header)
+}
+
+pub(crate) fn encode_envelope(basename: &str, payload: &[u8]) -> Result<Vec<u8>, StorageError> {
+    let header = envelope_header(basename, payload.len())?;
+    let basename_bytes = basename.as_bytes();
+    // Journal callers append a generation. Reserve it now so extending
+    // the envelope does not reallocate the entire project payload.
     let capacity = RECOVERY_HEADER_BYTES
         .checked_add(basename_bytes.len())
         .and_then(|size| size.checked_add(payload.len()))
+        .and_then(|size| size.checked_add(std::mem::size_of::<u64>()))
         .ok_or(StorageError::Invalid("recovery envelope size overflow"))?;
     let mut bytes = Vec::new();
     bytes
         .try_reserve_exact(capacity)
         .map_err(|_| StorageError::Invalid("could not reserve recovery envelope memory"))?;
-    bytes.extend_from_slice(RECOVERY_MAGIC);
-    bytes.extend_from_slice(&RECOVERY_VERSION.to_le_bytes());
-    bytes.extend_from_slice(&(basename_bytes.len() as u32).to_le_bytes());
-    bytes.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+    bytes.extend_from_slice(&header);
     bytes.extend_from_slice(basename_bytes);
     bytes.extend_from_slice(payload);
     Ok(bytes)
@@ -1479,4 +1496,16 @@ mod tests {
         assert_eq!(load_recovery(&target).expect("recovery").project, second);
         third_outcome.token.check_unchanged(&target).unwrap();
     }
+}
+
+#[test]
+fn journal_generation_fits_without_reallocating_the_envelope() {
+    let payload = vec![42; 131_073];
+    let mut bytes = encode_envelope("song.hex", &payload).unwrap();
+    let (name, body) = parse_envelope(&bytes).unwrap();
+    assert_eq!(name, "song.hex");
+    assert_eq!(body, payload);
+    let capacity = bytes.capacity();
+    bytes.extend_from_slice(&42_u64.to_le_bytes());
+    assert_eq!(capacity, bytes.capacity());
 }
