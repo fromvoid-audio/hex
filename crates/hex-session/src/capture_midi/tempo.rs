@@ -61,7 +61,9 @@ pub(super) fn estimate_from_onsets(onsets_sec: impl Iterator<Item = f64>) -> Opt
     let mut best_score = f64::NEG_INFINITY;
 
     // Evaluate 60.0..=180.0 BPM in 0.5 BPM increments (241 candidates).
-    for step in 0..=240 {
+    // A common tempo supplies a useful lower bound before scanning the
+    // remaining candidates. Equal scores still favor the lower BPM.
+    for step in std::iter::once(120).chain((0..=240).filter(|&step| step != 120)) {
         let bpm = 60.0 + 0.5 * f64::from(step);
         let beat_sec = 60.0 / bpm;
 
@@ -72,6 +74,15 @@ pub(super) fn estimate_from_onsets(onsets_sec: impl Iterator<Item = f64>) -> Opt
             grid_score += w * beat_grid_score(rel);
         }
         let norm_grid = grid_score / total_weight;
+
+        // Gentle musical octave-preference prior centered at 115 BPM.
+        let prior = 0.07 * (-((bpm - 115.0) / 42.0).powi(2)).exp();
+
+        // Every interval score is at most one. Skip the pass only
+        // when even perfect timing loses.
+        if 0.60 * norm_grid + 0.40 + prior < best_score {
+            continue;
+        }
 
         // 2. Adjacent inter-onset interval periodicity score.
         let mut ioi_score = 0.0_f64;
@@ -91,11 +102,8 @@ pub(super) fn estimate_from_onsets(onsets_sec: impl Iterator<Item = f64>) -> Opt
             0.0
         };
 
-        // 3. Gentle musical octave-preference prior centered at 115 BPM.
-        let prior = 0.07 * (-((bpm - 115.0) / 42.0).powi(2)).exp();
-
         let score = 0.60 * norm_grid + 0.40 * norm_ioi + prior;
-        if score > best_score {
+        if score > best_score || (score == best_score && bpm < best_bpm) {
             best_score = score;
             best_bpm = bpm;
         }
@@ -221,6 +229,11 @@ pub(super) fn seconds_to_beat_raw(seconds: f64, bpm: f64) -> u64 {
 #[cfg(test)]
 #[test]
 fn interval_pruning_matches_exhaustive_scores() {
+    assert!(
+        INTERVALS
+            .iter()
+            .all(|(_, weight)| (0.0..=1.0).contains(weight))
+    );
     assert!(INTERVALS.windows(2).all(|p| p[0].1 >= p[1].1));
     for step in 0..=7500 {
         let ratio = f64::from(step) / 1000.0;
