@@ -222,24 +222,30 @@ impl ExportRecoveryNotice {
             .saturating_add(self.message.len().saturating_mul(2))
     }
 
-    fn encode_line(&self) -> String {
-        let dest = encode_path_hex(&self.destination_path);
-        let stage = self
-            .staging_path
-            .as_deref()
-            .map(encode_path_hex)
-            .unwrap_or_else(|| "-".to_owned());
-        let recovery = self
-            .recovery_path
-            .as_deref()
-            .map(encode_path_hex)
-            .unwrap_or_else(|| "-".to_owned());
-        let message = encode_hex(self.message.as_bytes());
-        format!(
-            "{SCHEMA_TAG}\t{}\t{}\t{dest}\t{stage}\t{recovery}\t{message}\n",
+    fn encode_line(&self, out: &mut String) {
+        use std::fmt::Write as _;
+        write!(
+            out,
+            "{SCHEMA_TAG}\t{}\t{}",
             self.revision,
             self.kind.as_tag()
         )
+        .expect("formatting into a String is infallible");
+        for field in [
+            Some(self.destination_path.as_path()),
+            self.staging_path.as_deref(),
+            self.recovery_path.as_deref(),
+        ] {
+            out.push('\t');
+            if let Some(path) = field {
+                encode_path_hex(path, out);
+            } else {
+                out.push('-');
+            }
+        }
+        out.push('\t');
+        encode_hex(self.message.as_bytes(), out);
+        out.push('\n');
     }
 
     fn decode_line(line: &str) -> Result<Self, String> {
@@ -437,10 +443,6 @@ fn append_notice_durable(path: &Path, notice: &ExportRecoveryNotice) -> io::Resu
         return Ok(());
     }
     existing.push(notice.clone());
-    if existing.len() > MAX_RECOVERY_NOTICES {
-        let excess = existing.len() - MAX_RECOVERY_NOTICES;
-        existing.drain(..excess);
-    }
     write_notices_atomic(path, &existing)
 }
 
@@ -474,7 +476,7 @@ fn write_notices_atomic(path: &Path, notices: &[ExportRecoveryNotice]) -> io::Re
     }
     let mut encoded = String::with_capacity(bytes);
     for notice in &notices[first..] {
-        encoded.push_str(&notice.encode_line());
+        notice.encode_line(&mut encoded);
     }
     if encoded.len() != bytes {
         return Err(io::Error::other("invalid export recovery record size"));
@@ -522,15 +524,15 @@ fn write_notices_atomic(path: &Path, notices: &[ExportRecoveryNotice]) -> io::Re
     Ok(())
 }
 
-fn encode_path_hex(path: &Path) -> String {
+fn encode_path_hex(path: &Path, out: &mut String) {
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
-        encode_hex(path.as_os_str().as_bytes())
+        encode_hex(path.as_os_str().as_bytes(), out)
     }
     #[cfg(not(unix))]
     {
-        encode_hex(path.to_string_lossy().as_bytes())
+        encode_hex(path.to_string_lossy().as_bytes(), out)
     }
 }
 
@@ -548,14 +550,12 @@ fn decode_path_hex(hex: &str) -> Result<PathBuf, String> {
     }
 }
 
-fn encode_hex(bytes: &[u8]) -> String {
+fn encode_hex(bytes: &[u8], out: &mut String) {
     const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(bytes.len() * 2);
     for &byte in bytes {
         out.push(HEX[(byte >> 4) as usize] as char);
         out.push(HEX[(byte & 0x0f) as usize] as char);
     }
-    out
 }
 
 fn decode_hex(text: &str) -> Result<Vec<u8>, String> {
@@ -602,6 +602,25 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn notice_encoding_matches_v1_bytes_without_growing_scratch() {
+        let notice = ExportRecoveryNotice {
+            revision: 12,
+            kind: ExportRecoveryKind::ExportFailed,
+            destination_path: "Ab".into(),
+            staging_path: None,
+            recovery_path: Some("c".into()),
+            message: "é\n".into(),
+        };
+        let expected = "v1\t12\texport_failed\t4162\t-\t63\tc3a90a\n";
+        let mut out = String::with_capacity(notice.encoded_len());
+        let capacity = out.capacity();
+        notice.encode_line(&mut out);
+        assert_eq!(out, expected);
+        assert_eq!(notice.encoded_len(), out.len());
+        assert_eq!(out.capacity(), capacity);
     }
 
     #[test]
