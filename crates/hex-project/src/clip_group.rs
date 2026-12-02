@@ -80,7 +80,15 @@ pub(crate) fn place_linked_copy(
         BTreeSet::new()
     };
     let mode = batch::Mode::LinkedCopy(&protected);
-    Ok(batch::apply_with_cuts(project, incoming, mode, &[])?.created)
+    let placement = batch::apply_with_cuts(project, incoming, mode, &[])?;
+    if placement.overwrote {
+        validate_replacement(project)?;
+    } else {
+        // Projection checks the endpoints and the batch reserves fresh IDs.
+        // Explicit alias commands validate the shared roots and playback in staging.
+        project.validate_track_hierarchy()?;
+    }
+    Ok(placement.created)
 }
 
 /// Cold validation happens before staging reconciles links. A complete
