@@ -163,18 +163,16 @@ fn open_midi_gap(
             let new_end_frame = original_end_frame
                 .checked_add(duration)
                 .ok_or(Invalid("shifted midi clip end overflow"))?;
-            if project.tempo_map().points().len() == 1
-                && let Some(shifted) = shift_midi_source_exact(
-                    project,
-                    &original,
-                    original_start_frame,
-                    original_end_frame,
-                    new_start_frame,
-                    new_end_frame,
-                    duration,
-                    &mut expanded_notes,
-                )?
-            {
+            if let Some(shifted) = shift_midi_source_exact(
+                project,
+                &original,
+                original_start_frame,
+                original_end_frame,
+                new_start_frame,
+                new_end_frame,
+                duration,
+                &mut expanded_notes,
+            )? {
                 replacement.push(shifted);
                 continue;
             }
@@ -245,15 +243,15 @@ fn shift_midi_source_exact(
         .raw()
         .checked_sub(original.start.raw())
         .ok_or(Invalid("shifted midi beat precedes source"))?;
-    if map.beat_to_frame(BeatTime::from_raw(
-        original
-            .start
-            .raw()
-            .checked_add(original.length.raw())
-            .and_then(|raw| raw.checked_add(delta_raw))
-            .ok_or(Invalid("shifted midi end overflow"))?,
-    ))? != new_end_frame
-    {
+    let Some(end) = start
+        .raw()
+        .checked_add(original.length.raw())
+        .map(BeatTime::from_raw)
+    else {
+        return Ok(None);
+    };
+    let exact = map.exact_frame_shift(original.start..end, delta_raw, frame_delta);
+    if (!exact && map.points().len() > 1) || map.beat_to_frame(end)? != new_end_frame {
         return Ok(None);
     }
     let playback = original.source_playback()?;
@@ -262,7 +260,6 @@ fn shift_midi_source_exact(
         .raw()
         .checked_add(original.length.raw())
         .ok_or(Invalid("shifted midi end overflow"))?;
-    let exact = map.exact_frame_shift(delta_raw, frame_delta);
     let mut projected = *expanded_notes;
     for note in original.notes() {
         let occurrences = playback.note_occurrences(note.start(), note.duration())?;

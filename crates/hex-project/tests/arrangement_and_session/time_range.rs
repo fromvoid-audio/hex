@@ -880,11 +880,12 @@ fn ripple_detaches_only_a_remapped_linked_source() {
     else {
         panic!("peer")
     };
-    for remap in [false, true] {
-        if remap {
+    for marker in [None, Some(5), Some(2)] {
+        let remap = marker == Some(2);
+        if let Some(at) = marker {
             editor
                 .execute(Command::SetTempoPoint {
-                    beat: beat(2),
+                    beat: beat(at),
                     tempo: hex_project::Tempo::new(60_000_000).unwrap(),
                 })
                 .unwrap();
