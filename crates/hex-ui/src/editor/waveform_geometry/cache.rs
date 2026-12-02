@@ -29,10 +29,11 @@ impl WaveformGeometryCache {
             .map(|worker| worker.exit_observer())
     }
 
-    pub(super) fn get(
+    pub(super) fn get_with_mode(
         &mut self,
         key: &WaveformGeometryKey,
         source: &Arc<CachedWaveform>,
+        transient_fade: bool,
     ) -> Option<Arc<WaveformGeometry>> {
         // The coarse index can reject absent signatures immediately; resident
         // hits use the O(1) hash-indexed LRU and verify exact key/source identity.
@@ -42,8 +43,22 @@ impl WaveformGeometryCache {
             return None;
         }
         let slot = self.entries.find_slot(key, source)?;
+        if !transient_fade {
+            // A canonical commit hit matching the last drag preview graduates it
+            // out of the single transient fade slot so later drags do not evict it.
+            self.entries.promote_fade_preview(slot);
+        }
         self.entries.move_to_back(slot);
         self.entries.geometry_at(slot)
+    }
+
+    #[cfg(test)]
+    pub(super) fn get(
+        &mut self,
+        key: &WaveformGeometryKey,
+        source: &Arc<CachedWaveform>,
+    ) -> Option<Arc<WaveformGeometry>> {
+        self.get_with_mode(key, source, false)
     }
 
     pub(super) fn invalidate(&mut self, key: &WaveformGeometryKey, source: &Arc<CachedWaveform>) {
@@ -55,12 +70,13 @@ impl WaveformGeometryCache {
         }
     }
 
-    pub(super) fn insert(
+    pub(super) fn insert_with_mode(
         &mut self,
         key: WaveformGeometryKey,
         source: Arc<CachedWaveform>,
         geometry: Arc<WaveformGeometry>,
         columns: usize,
+        transient_fade: bool,
     ) {
         if columns == 0 || columns > MAX_CACHED_WAVEFORM_COLUMNS {
             return;
@@ -71,6 +87,12 @@ impl WaveformGeometryCache {
         if matches!(key.mapping, WaveformMappingKey::Stretch(_))
             && let Some(removed) = self.entries.remove_stretch()
         {
+            self.columns = self.columns.saturating_sub(removed.columns);
+            self.remove_coarse_entry(coarse_entry_key(&removed.key, &removed.source));
+        }
+        // Live fade drag previews replace one dedicated transient slot so dragging
+        // across hundreds of pointer steps never evicts other clips' cached paths.
+        if transient_fade && let Some(removed) = self.entries.remove_fade_preview() {
             self.columns = self.columns.saturating_sub(removed.columns);
             self.remove_coarse_entry(coarse_entry_key(&removed.key, &removed.source));
         }
@@ -88,12 +110,26 @@ impl WaveformGeometryCache {
         if let Some(coarse_key) = coarse_entry_key {
             *self.coarse_entry_counts.entry(coarse_key).or_default() += 1;
         }
-        self.entries.push_back(WaveformGeometryEntry {
-            key,
-            source,
-            geometry,
-            columns,
-        });
+        self.entries.push_back_with_mode(
+            WaveformGeometryEntry {
+                key,
+                source,
+                geometry,
+                columns,
+            },
+            transient_fade,
+        );
+    }
+
+    #[cfg(test)]
+    pub(super) fn insert(
+        &mut self,
+        key: WaveformGeometryKey,
+        source: Arc<CachedWaveform>,
+        geometry: Arc<WaveformGeometry>,
+        columns: usize,
+    ) {
+        self.insert_with_mode(key, source, geometry, columns, false);
     }
 
     pub(in crate::editor) fn clear(&mut self) {
@@ -260,6 +296,15 @@ pub(in crate::editor) fn cached_waveform_geometry(
     waveform: &Arc<CachedWaveform>,
     request: &WaveformGeometryRequest<'_>,
 ) -> Option<(Arc<WaveformGeometry>, Point<Pixels>)> {
+    cached_waveform_geometry_transient(cache, waveform, request, false)
+}
+
+pub(in crate::editor) fn cached_waveform_geometry_transient(
+    cache: &std::cell::RefCell<WaveformGeometryCache>,
+    waveform: &Arc<CachedWaveform>,
+    request: &WaveformGeometryRequest<'_>,
+    transient_fade: bool,
+) -> Option<(Arc<WaveformGeometry>, Point<Pixels>)> {
     #[cfg(all(test, feature = "ui-test-support"))]
     let _navigation_timer = super::super::navigation_metrics::Timer::start(
         super::super::navigation_metrics::Stage::WaveformLookup,
@@ -321,7 +366,7 @@ pub(in crate::editor) fn cached_waveform_geometry(
     if let Some(geometry) = cache
         .try_borrow_mut()
         .ok()
-        .and_then(|mut cache| cache.get(&key, waveform))
+        .and_then(|mut cache| cache.get_with_mode(&key, waveform, transient_fade))
     {
         if geometry.overrange_input.same_snapshot(&overrange) {
             return Some((geometry, offset));
@@ -335,11 +380,12 @@ pub(in crate::editor) fn cached_waveform_geometry(
         waveform, request, layout, pitch, overrange,
     )?);
     if let Ok(mut cache) = cache.try_borrow_mut() {
-        cache.insert(
+        cache.insert_with_mode(
             key,
             Arc::clone(waveform),
             Arc::clone(&geometry),
             geometry.columns,
+            transient_fade,
         );
     }
     Some((geometry, offset))

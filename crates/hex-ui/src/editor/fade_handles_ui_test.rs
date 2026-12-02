@@ -2149,3 +2149,224 @@ fn hover_after_splitting_faded_clip_keeps_corner_handles_visible_on_both_halves(
         }
     }
 }
+
+#[gpui::test]
+fn shift_fine_fade_drag_toggles_without_jumping_and_shows_live_readout(cx: &mut TestAppContext) {
+    let (project, _, _, clip) = super::super::clip_drag_ui_test::audio_project();
+    let (handle, editor) =
+        super::super::clip_drag_ui_test::editor_window(cx, project, Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    hover_clip(&mut visual, clip);
+    let handle_sel: &'static str =
+        Box::leak(format!("fade-in-top-{}", clip.value()).into_boxed_str());
+    let readout_sel: &'static str =
+        Box::leak(format!("fade-drag-readout-{}", clip.value()).into_boxed_str());
+    assert!(
+        visual.debug_bounds(readout_sel).is_none(),
+        "readout is hidden while idle"
+    );
+    let origin = visual.debug_bounds(handle_sel).unwrap().center();
+    visual.simulate_mouse_down(origin, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(
+        visual.debug_bounds(readout_sel).is_some(),
+        "readout appears during active fade drag"
+    );
+
+    let mid = point(origin.x + px(50.0), origin.y);
+    visual.simulate_mouse_move(mid, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    let coarse_in = editor.read_with(&visual, |v, _| {
+        v.fade_preview(clip).expect("coarse preview").fade_in()
+    });
+    assert!(coarse_in > 0);
+
+    // Engage Shift and drag another 50 px: delta must be ~0.2x without jumping.
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    };
+    let end = point(mid.x + px(50.0), origin.y);
+    visual.simulate_mouse_move(end, MouseButton::Left, shift);
+    visual.run_until_parked();
+    let fine_in = editor.read_with(&visual, |v, _| {
+        v.fade_preview(clip).expect("fine preview").fade_in()
+    });
+    let fine_delta = fine_in.saturating_sub(coarse_in);
+    let expected_fine = (coarse_in as f64 * 0.2).round() as u64;
+    assert!(
+        fine_delta.abs_diff(expected_fine) <= 2,
+        "expected ~0.2x fine step ({expected_fine}), got {fine_delta} (coarse={coarse_in}, fine={fine_in})"
+    );
+
+    // Releasing Shift at the same pointer position must not jump the preview.
+    visual.simulate_modifiers_change(Modifiers::default());
+    visual.run_until_parked();
+    let after_shift_up = editor.read_with(&visual, |v, _| {
+        v.fade_preview(clip)
+            .expect("preview after shift up")
+            .fade_in()
+    });
+    assert_eq!(after_shift_up, fine_in);
+
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(
+        visual.debug_bounds(readout_sel).is_none(),
+        "readout hides on release"
+    );
+    editor.read_with(&visual, |v, _| {
+        assert!(v.interaction.active_fade_drag.is_none());
+        assert!(matches!(
+            v.test_probes.last_enqueued_edit,
+            Some(Command::SetClipFadeEnvelope { clip: c, fade })
+                if c == clip && fade.fade_in() == fine_in
+        ));
+    });
+}
+
+#[gpui::test]
+fn double_click_straightens_bent_curve_and_resets_single_top_ramp_through_delayed_ack(
+    cx: &mut TestAppContext,
+) {
+    let (_files, editor, mut visual, clip) = real_faded_clip(cx);
+    // Author a user-bent fade-in curve (not DEFAULT_S_CURVE) alongside an S-curve fade-out.
+    let authored = editor.update(&mut visual, |v, _| {
+        let base = v.state.as_ref().unwrap().project.clip(clip).unwrap().fade();
+        let bent = edited_fade(
+            base.with_curve_laws([
+                base.straighten_ramp(false).curve_laws()[0],
+                ClipFade::DEFAULT_S_CURVE,
+            ]),
+            Handle::InCurve,
+            0.0,
+            500,
+        )
+        .unwrap();
+        assert!(bent.ramp_is_curved(false));
+        assert_ne!(bent.curve_laws()[0], ClipFade::DEFAULT_S_CURVE);
+        assert!(v.enqueue(Request::Edit(Command::SetClipFadeEnvelope {
+            clip,
+            fade: bent,
+        })));
+        bent
+    });
+    pump(&editor, &mut visual);
+    key(&mut visual, true, "f");
+
+    // 1. Double-clicking fade-in-curve straightens the user-bent curve and holds
+    // the frozen straightened preview across completed repaints until worker ACK.
+    let curve_sel: &'static str =
+        Box::leak(format!("fade-in-curve-{}", clip.value()).into_boxed_str());
+    let diamond = visual.debug_bounds(curve_sel).unwrap().center();
+    visual.simulate_event(gpui::MouseDownEvent {
+        position: diamond,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    visual.simulate_mouse_up(diamond, MouseButton::Left, Modifiers::default());
+    // Repaint BEFORE pumping worker: PendingFade must retain the straightened preview.
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(v.interaction.pending_fade.is_some());
+        let preview = v.fade_preview(clip).expect("frozen straightened preview");
+        assert!(!preview.ramp_is_curved(false));
+        assert_eq!(preview.fade_out(), authored.fade_out());
+        assert_eq!(preview.curve_laws()[1], ClipFade::DEFAULT_S_CURVE);
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert!(v.interaction.pending_fade.is_none());
+        let fade = v.state.as_ref().unwrap().project.clip(clip).unwrap().fade();
+        assert_eq!(fade.fade_in(), authored.fade_in());
+        assert!(!fade.ramp_is_curved(false));
+        assert_eq!(fade.fade_out(), authored.fade_out());
+        assert_eq!(fade.curve_laws()[1], ClipFade::DEFAULT_S_CURVE);
+    });
+
+    // 2. Double-clicking fade-in-top resets ONLY fade_in to 0, preserving fade_out,
+    // and holds the frozen preview through delayed worker ACK.
+    let top_sel: &'static str = Box::leak(format!("fade-in-top-{}", clip.value()).into_boxed_str());
+    let knob = visual.debug_bounds(top_sel).unwrap().center();
+    visual.simulate_event(gpui::MouseDownEvent {
+        position: knob,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    visual.simulate_mouse_up(knob, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(v.interaction.pending_fade.is_some());
+        let preview = v.fade_preview(clip).expect("frozen reset-in preview");
+        assert_eq!(preview.fade_in(), 0);
+        assert_eq!(preview.fade_out(), authored.fade_out());
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        assert!(v.interaction.pending_fade.is_none());
+        let fade = v.state.as_ref().unwrap().project.clip(clip).unwrap().fade();
+        assert_eq!(fade.fade_in(), 0);
+        assert_eq!(fade.fade_out(), authored.fade_out());
+        assert_eq!(fade.curve_laws()[1], ClipFade::DEFAULT_S_CURVE);
+    });
+}
+
+#[gpui::test]
+fn sticky_fade_handle_hover_keeps_handles_visible_when_body_hover_clears(cx: &mut TestAppContext) {
+    let (project, _, _, clip) = super::super::clip_drag_ui_test::audio_project();
+    let (handle, editor) =
+        super::super::clip_drag_ui_test::editor_window(cx, project, Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    hover_clip(&mut visual, clip);
+    let top_sel: &'static str = Box::leak(format!("fade-in-top-{}", clip.value()).into_boxed_str());
+    let knob = visual.debug_bounds(top_sel).unwrap().center();
+    visual.simulate_mouse_move(knob, None, Modifiers::default());
+    visual.run_until_parked();
+    // Simulate body hover clearing at the title/body seam while handle hover holds.
+    editor.update(&mut visual, |v, cx| {
+        assert!(v.interaction.hovered_fade_handle.is_some());
+        v.interaction.hovered_fade_clip = None;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(
+        visual.debug_bounds(top_sel).is_some(),
+        "fade handle must stay mounted while hovered even if body hover clears"
+    );
+}
+
+#[gpui::test]
+fn os_capture_loss_cancels_clip_fade_drag_without_committing(cx: &mut TestAppContext) {
+    let (project, _, _, clip) = super::super::clip_drag_ui_test::audio_project();
+    let (handle, editor) =
+        super::super::clip_drag_ui_test::editor_window(cx, project, Arc::default());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    hover_clip(&mut visual, clip);
+    let top_sel: &'static str = Box::leak(format!("fade-in-top-{}", clip.value()).into_boxed_str());
+    let origin = visual.debug_bounds(top_sel).unwrap().center();
+    visual.simulate_mouse_down(origin, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(
+        point(origin.x + px(40.0), origin.y),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(v.interaction.active_fade_drag.is_some());
+        assert!(v.fade_preview(clip).is_some());
+    });
+    // Simulate OS pointer capture loss.
+    visual.update(|window, cx| {
+        assert!(window.cancel_pointer_capture_for(editor.entity_id(), cx));
+    });
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(v.interaction.active_fade_drag.is_none());
+        assert!(v.fade_preview(clip).is_none());
+        assert!(v.test_probes.last_enqueued_edit.is_none());
+    });
+}

@@ -24,6 +24,7 @@ pub(in crate::editor) struct GeometryLru {
     pub(super) len: usize,
     pub(super) index: HashMap<u64, SlotBucket>,
     pub(super) stretch_slot: Option<usize>,
+    pub(super) fade_preview_slot: Option<usize>,
 }
 
 #[cfg(test)]
@@ -184,7 +185,12 @@ impl GeometryLru {
         }
     }
 
-    pub(super) fn push_back_with_hash(&mut self, entry: WaveformGeometryEntry, hash: u64) {
+    pub(super) fn push_back_with_hash_and_mode(
+        &mut self,
+        entry: WaveformGeometryEntry,
+        hash: u64,
+        transient_fade: bool,
+    ) {
         let is_stretch = matches!(entry.key.mapping, WaveformMappingKey::Stretch(_));
         let slot = if let Some(slot) = self.free.pop() {
             slot
@@ -215,11 +221,23 @@ impl GeometryLru {
         if is_stretch {
             self.stretch_slot = Some(slot);
         }
+        if transient_fade {
+            self.fade_preview_slot = Some(slot);
+        }
     }
 
-    pub(super) fn push_back(&mut self, entry: WaveformGeometryEntry) {
+    #[cfg(test)]
+    pub(super) fn push_back_with_hash(&mut self, entry: WaveformGeometryEntry, hash: u64) {
+        self.push_back_with_hash_and_mode(entry, hash, false);
+    }
+
+    pub(super) fn push_back_with_mode(
+        &mut self,
+        entry: WaveformGeometryEntry,
+        transient_fade: bool,
+    ) {
         let hash = geometry_entry_hash(&entry.key, &entry.source);
-        self.push_back_with_hash(entry, hash);
+        self.push_back_with_hash_and_mode(entry, hash, transient_fade);
     }
 
     pub(super) fn remove_slot(&mut self, slot: usize) -> Option<WaveformGeometryEntry> {
@@ -243,6 +261,9 @@ impl GeometryLru {
         if self.stretch_slot == Some(slot) {
             self.stretch_slot = None;
         }
+        if self.fade_preview_slot == Some(slot) {
+            self.fade_preview_slot = None;
+        }
         self.free.push(slot);
         Some(node.entry)
     }
@@ -257,6 +278,17 @@ impl GeometryLru {
         self.remove_slot(slot)
     }
 
+    pub(super) fn remove_fade_preview(&mut self) -> Option<WaveformGeometryEntry> {
+        let slot = self.fade_preview_slot.take()?;
+        self.remove_slot(slot)
+    }
+
+    pub(super) fn promote_fade_preview(&mut self, slot: usize) {
+        if self.fade_preview_slot == Some(slot) {
+            self.fade_preview_slot = None;
+        }
+    }
+
     pub(super) fn clear(&mut self) {
         self.nodes.clear();
         self.free.clear();
@@ -265,6 +297,7 @@ impl GeometryLru {
         self.len = 0;
         self.index.clear();
         self.stretch_slot = None;
+        self.fade_preview_slot = None;
     }
 }
 

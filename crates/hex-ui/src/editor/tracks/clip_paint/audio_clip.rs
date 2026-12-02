@@ -277,16 +277,20 @@ impl EditorView {
             .unwrap_or_else(|| div().absolute().inset_0());
         }
         let displayed = self.resolve_audio_waveform_source(state, clip, visible_start, visible_end);
+        let transient_fade = self.fade_preview(clip.id()).is_some();
         let body = match displayed {
-            Some((waveform, mapping)) => crate::editor::waveform::timeline_waveform_view_cached(
-                waveform,
-                mapping,
-                visible_start,
-                visible_end,
-                std::rc::Rc::clone(&self.timeline_caches.waveform_geometry_cache),
-                grid,
-                ink,
-            ),
+            Some((waveform, mapping)) => {
+                crate::editor::waveform::timeline_waveform_view_cached_transient(
+                    waveform,
+                    mapping,
+                    visible_start,
+                    visible_end,
+                    std::rc::Rc::clone(&self.timeline_caches.waveform_geometry_cache),
+                    grid,
+                    ink,
+                    transient_fade,
+                )
+            }
             None if clip.audio_edit().is_some() => div()
                 .absolute()
                 .inset_0()
@@ -530,7 +534,9 @@ impl EditorView {
                 let layer = div().absolute().inset_0().child(clip_fade_layer(
                     clip.id(),
                     samples,
-                    self.interaction.fade_key_held || self.fade_curve_active(clip_id),
+                    self.interaction.fade_key_held
+                        || self.fade_curve_active(clip_id)
+                        || self.is_fade_clip_hovered(track, clip_id),
                     active,
                 ));
                 if raise_fade {
@@ -664,10 +670,11 @@ impl EditorView {
                 viewport,
                 cx,
             );
+            let readout = self.fade_drag_readout(state, clip_id);
             if raise_fade {
-                foreground = foreground.children(handles);
+                foreground = foreground.children(handles).children(readout);
             } else {
-                content = content.children(handles);
+                content = content.children(handles).children(readout);
             }
         }
         let foreground = raise_fade.then(|| {
