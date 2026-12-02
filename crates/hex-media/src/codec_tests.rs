@@ -369,3 +369,69 @@ fn flac_decodes_streams_verifies_pages_and_rejects_corruption() {
         assert!(decode_audio(trunc, Limits::new(trunc.len(), total_frames)).is_err());
     }
 }
+
+#[test]
+fn simd_f32_decoders_reject_non_finite_in_every_lane_and_tail_remainder() {
+    let frames = 11_usize; // 22 samples: 16 in main SIMD block + 6 in tail remainder
+    let non_finites = [
+        f32::INFINITY,
+        f32::NEG_INFINITY,
+        f32::NAN,
+        f32::from_bits(0x7f80_0001),
+        f32::from_bits(0xffff_ffff),
+    ];
+
+    // WAV IEEE float32 LE stereo
+    let wav_fmt = crate::wav::Format {
+        encoding: 3,
+        channels: 2,
+        sample_rate: 48_000,
+        bits_per_sample: 32,
+        block_align: 8,
+        samples_per_block: 0,
+        coefficients: [(0, 0); 32],
+        coefficient_count: 0,
+    };
+    let mut valid_le = Vec::with_capacity(frames * 8);
+    for i in 0..(frames * 2) {
+        valid_le.extend_from_slice(&((i as f32) * 0.05 - 0.5).to_le_bytes());
+    }
+    let mut out = vec![[0.0_f32; 2]; frames];
+    crate::wav::decode_chunk_into(&valid_le, wav_fmt, &mut out).unwrap();
+    for i in 0..(frames * 2) {
+        assert_eq!(out[i / 2][i % 2], (i as f32) * 0.05 - 0.5);
+    }
+    for bad_idx in 0..(frames * 2) {
+        let mut bytes = valid_le.clone();
+        let bad = non_finites[bad_idx % non_finites.len()];
+        bytes[bad_idx * 4..bad_idx * 4 + 4].copy_from_slice(&bad.to_le_bytes());
+        assert!(
+            crate::wav::decode_chunk_into(&bytes, wav_fmt, &mut out).is_err(),
+            "WAV f32 failed to reject non-finite at sample {bad_idx}"
+        );
+    }
+
+    // AIFF IEEE float32 BE stereo
+    let aiff_fmt = crate::aiff::AiffFormat {
+        encoding: crate::aiff::AiffEncoding::FloatBe,
+        channels: 2,
+        sample_rate: 48_000,
+        bits_per_sample: 32,
+        block_align: 8,
+        is_aifc: true,
+    };
+    let mut valid_be = Vec::with_capacity(frames * 8);
+    for i in 0..(frames * 2) {
+        valid_be.extend_from_slice(&((i as f32) * 0.05 - 0.5).to_be_bytes());
+    }
+    crate::aiff::decode_chunk_into(&valid_be, aiff_fmt, &mut out).unwrap();
+    for bad_idx in 0..(frames * 2) {
+        let mut bytes = valid_be.clone();
+        let bad = non_finites[bad_idx % non_finites.len()];
+        bytes[bad_idx * 4..bad_idx * 4 + 4].copy_from_slice(&bad.to_be_bytes());
+        assert!(
+            crate::aiff::decode_chunk_into(&bytes, aiff_fmt, &mut out).is_err(),
+            "AIFF f32 failed to reject non-finite at sample {bad_idx}"
+        );
+    }
+}
