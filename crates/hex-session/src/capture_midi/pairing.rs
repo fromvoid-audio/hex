@@ -52,6 +52,7 @@ pub(super) fn pair_phrase_notes<'a>(
             let expected_end = pending.start_frame.saturating_add(elapsed_frames);
             let tolerance = u64::from(sample_rate) * super::MAX_INTERPOLATION_NS / 1_000_000_000;
             let inferred = if clock.playing
+                && (clock.sample_rate == 0 || clock.sample_rate == sample_rate)
                 && clock.arrangement_frame > pending.start_frame
                 && clock.arrangement_frame.abs_diff(expected_end) <= tolerance
             {
