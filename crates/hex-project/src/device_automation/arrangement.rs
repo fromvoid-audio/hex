@@ -11,6 +11,24 @@ use super::{
 use crate::{BeatTime, Device, DeviceId, Invalid, Project};
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Shared source devices require rebinding and are edited separately.
+fn direct_devices_mut(project: &mut Project) -> impl Iterator<Item = &mut Device> {
+    project
+        .tracks
+        .iter_mut()
+        .flat_map(|track| {
+            let data = &mut **track;
+            data.midi_processor.iter_mut().chain(&mut data.devices)
+        })
+        .chain(
+            project
+                .returns
+                .iter_mut()
+                .flat_map(|track| &mut track.devices),
+        )
+        .chain(&mut project.main_devices)
+}
+
 struct Placement {
     start: BeatTime,
     end: Option<BeatTime>,
@@ -85,18 +103,7 @@ fn assemble(project: &mut Project, slices: &[(BeatTime, Option<BeatTime>)]) -> R
             .retain(|lane| !lane.points.is_empty() || !lane.touch.is_empty());
         Ok(())
     };
-    for device in project
-        .tracks
-        .iter_mut()
-        .flat_map(|track| &mut track.devices)
-        .chain(
-            project
-                .returns
-                .iter_mut()
-                .flat_map(|track| &mut track.devices),
-        )
-        .chain(&mut project.main_devices)
-    {
+    for device in direct_devices_mut(project) {
         edit(device)?;
     }
     project.edit_automated_source_devices(edit)?;
@@ -334,19 +341,7 @@ pub(crate) fn capture_section(
         }
         Ok(())
     };
-    for device in project
-        .tracks
-        .iter()
-        .flat_map(|track| &track.devices)
-        .chain(project.returns.iter().flat_map(|track| &track.devices))
-        .chain(&project.main_devices)
-        .chain(
-            project
-                .native_sources
-                .iter()
-                .flat_map(|source| source.devices()),
-        )
-    {
+    for device in project.automation_devices() {
         capture_device(device)?;
     }
     Ok(CapturedDeviceAutomation { devices })
@@ -434,18 +429,7 @@ pub(crate) fn paste_section(
             .retain(|lane| !lane.points.is_empty() || !lane.touch.is_empty());
         Ok(())
     };
-    for device in project
-        .tracks
-        .iter_mut()
-        .flat_map(|track| &mut track.devices)
-        .chain(
-            project
-                .returns
-                .iter_mut()
-                .flat_map(|track| &mut track.devices),
-        )
-        .chain(&mut project.main_devices)
-    {
+    for device in direct_devices_mut(project) {
         edit(device)?;
     }
     project.edit_automated_or_captured_source_devices(&captured_ids, edit)?;
