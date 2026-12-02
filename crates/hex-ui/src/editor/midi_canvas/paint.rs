@@ -243,15 +243,14 @@ impl EditorView {
         let draw_creation = self.displayed_midi_creation();
         let draw_live_recorded: Vec<(hex_project::MidiNoteInsert, bool)> = arrangement
             .and_then(|clip_ref| {
-                let preview = self.live_midi_recording_preview()?;
-                (preview.clip == Some(clip_id)).then_some((clip_ref, preview))
+                self.live_midi_recording_preview_for_clip(clip_id)
+                    .map(|preview| (clip_ref, preview))
             })
             .map(|(clip_ref, preview)| {
                 let tempo = state.project.tempo_map();
                 let clip_start_raw = i128::from(clip_ref.start().raw());
                 preview
-                    .notes
-                    .into_iter()
+                    .notes()
                     .filter_map(|(n_start, n_end, pitch, held)| {
                         let start_beat = tempo.frame_to_beat(n_start).ok()?;
                         let end_beat = tempo.frame_to_beat(n_end).ok()?;

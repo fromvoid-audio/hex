@@ -63,7 +63,6 @@ impl TrackLaneCanvas {
             .hovered_arrangement_clip
             .filter(|h| h.generation == view.project_generation && h.track == self.track_id)
             .map(|h| h.clip);
-        let live_midi_preview = view.live_midi_recording_preview_for_track(self.track_id);
         #[cfg(feature = "ui-test-support")]
         let drag_available = view.drag_available();
         #[cfg(feature = "ui-test-support")]
@@ -1095,9 +1094,13 @@ impl TrackLaneCanvas {
             }
         }
 
-        if let Some(live) = live_midi_preview.as_ref() {
+        if let Some(live) = self
+            .editor
+            .read(cx)
+            .live_midi_recording_preview_for_track(self.track_id)
+        {
             self.paint_live_midi_recording_preview(
-                live,
+                &live,
                 track,
                 bounds,
                 viewport_end,
@@ -1113,7 +1116,7 @@ impl TrackLaneCanvas {
     #[allow(clippy::too_many_arguments)]
     fn paint_live_midi_recording_preview(
         &self,
-        live: &super::super::midi_recording::LiveMidiRecordingPreview,
+        live: &super::super::midi_recording::LiveMidiRecordingPreview<'_>,
         track: &Track,
         bounds: Bounds<Pixels>,
         viewport_end: u64,
@@ -1169,7 +1172,9 @@ impl TrackLaneCanvas {
         #[cfg(feature = "ui-test-support")]
         window.record_debug_bounds("live-midi-recording-clip", clip_bounds);
 
-        if live.notes.is_empty() || track_height <= super::super::track_layout::HEADER_ONLY_HEIGHT {
+        if live.notes().next().is_none()
+            || track_height <= super::super::track_layout::HEADER_ONLY_HEIGHT
+        {
             return;
         }
         let body_top = clip_bounds.top() + px(1.0 + super::super::clip_name::CLIP_NAME_HEIGHT);
@@ -1195,7 +1200,7 @@ impl TrackLaneCanvas {
             .into_iter()
             .flat_map(|clip| clip.notes().iter().map(hex_project::MidiNote::pitch));
         let fit = super::super::midi_thumbnail::PitchFit::from_pitches(
-            existing_pitches.chain(live.notes.iter().map(|&(_, _, pitch, _)| pitch)),
+            existing_pitches.chain(live.notes().map(|(_, _, pitch, _)| pitch)),
         );
         let completed_color = Hsla::from(rgb(theme::color(if live.clip.is_some() {
             theme::PaletteRole::ClipText
@@ -1210,7 +1215,7 @@ impl TrackLaneCanvas {
             }),
             |window| {
                 with_lane_layer(body_bounds, window, |window| {
-                    for &(n_start, n_end, pitch, held) in &live.notes {
+                    for (n_start, n_end, pitch, held) in live.notes() {
                         if let Some((x, w, pitch)) = super::super::midi_thumbnail::note_shape(
                             n_start, n_end, pitch, vis_start, vis_end,
                         ) && let Some(rect) = super::super::midi_thumbnail::paint_bounds(
