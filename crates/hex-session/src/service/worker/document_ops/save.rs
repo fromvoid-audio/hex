@@ -1,0 +1,480 @@
+//! Project document handle, Save/Save As/Export persistence helpers, and worker save/export handlers.
+
+use super::*;
+use std::ops::ControlFlow;
+
+pub(crate) struct DocumentHandle {
+    pub(crate) path: PathBuf,
+    pub(crate) token: FileToken,
+}
+
+pub(crate) struct SaveCurrentCommit {
+    pub(crate) dirty: bool,
+    pub(crate) status: String,
+    pub(crate) error: Option<String>,
+}
+
+/// Save As onto the open document would skip Save's format-upgrade and
+/// older-reader consent checks, so it is refused; Save owns that replacement.
+pub(crate) fn is_open_document(document: &DocumentHandle, destination: &Path) -> bool {
+    document.path == destination || same_existing_file(&document.path, destination)
+}
+
+/// Save As can collect distinct copies while the live session retains its
+/// original sources for playback and history. Protect the actual saved paths.
+fn check_saved_export_destination(
+    document: &DocumentHandle,
+    destination: &Path,
+) -> Result<(), String> {
+    let saved = hex_storage::load(&document.path).map_err(|error| {
+        format!(
+            "could not check saved project media · {}",
+            project_save::display(error)
+        )
+    })?;
+    if export_destination_is_original_media(&saved, destination, document.path.parent()) {
+        return Err("export destination is saved project media; choose another path".into());
+    }
+    Ok(())
+}
+
+/// Save As: create `path`, or replace it when it already exists. The UI only
+/// sends an existing path after the OS replace prompt for that exact path.
+/// Both outcomes bind the document, including a published file whose
+/// durability could not be confirmed, so the next Save replaces it in place.
+pub(crate) fn save_document_as(
+    path: PathBuf,
+    project: &hex_project::Project,
+) -> Result<(DocumentHandle, SaveCurrentCommit), String> {
+    let lower = |error: hex_storage::StorageError| {
+        hex_storage::text::lowercase_outside_verbatim(&error.to_string())
+    };
+    match std::fs::symlink_metadata(&path) {
+        Ok(_) => {
+            let outcome = hex_storage::replace_confirmed(&path, project).map_err(lower)?;
+            let mut handle = DocumentHandle {
+                path,
+                token: outcome.token.clone(),
+            };
+            let commit = apply_current_save_outcome(&mut handle, outcome);
+            Ok((handle, commit))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let outcome = hex_storage::save_new_with_outcome(&path, project).map_err(lower)?;
+            Ok(bind_new_save(outcome))
+        }
+        Err(error) => Err(hex_storage::text::lowercase_outside_verbatim(
+            &error.to_string(),
+        )),
+    }
+}
+
+pub(crate) fn bind_new_save(
+    outcome: hex_storage::SaveNewOutcome,
+) -> (DocumentHandle, SaveCurrentCommit) {
+    let retained_note = outcome.retained_stage.as_ref().map(|stage| {
+        format!(
+            "staging path {} was retained; inspect it before removing it",
+            hex_storage::text::verbatim(stage.display())
+        )
+    });
+    let commit = match outcome.warning {
+        Some(warning) => {
+            let mut message = format!(
+                "complete project was published at {}, but could not {}: {}",
+                hex_storage::text::verbatim(outcome.path.display()),
+                warning.operation,
+                warning.source
+            );
+            if let Some(note) = retained_note {
+                message.push_str("; ");
+                message.push_str(&note);
+            }
+            SaveCurrentCommit {
+                dirty: true,
+                status: "project was published, but durability could not be confirmed".into(),
+                error: Some(message),
+            }
+        }
+        None => SaveCurrentCommit {
+            dirty: false,
+            status: match retained_note {
+                Some(note) => format!("{} · {note}", save_status::SAVED),
+                None => save_status::SAVED.into(),
+            },
+            error: None,
+        },
+    };
+    (
+        DocumentHandle {
+            path: outcome.path,
+            token: outcome.token,
+        },
+        commit,
+    )
+}
+
+/// Binds the replaced document and reports the save. A durability warning
+/// keeps the document dirty with an error; lost file attributes only extend the
+/// success status, because the project itself was saved.
+pub(crate) fn apply_current_save_outcome(
+    document: &mut DocumentHandle,
+    outcome: hex_storage::ReplaceOutcome,
+) -> SaveCurrentCommit {
+    document.path = outcome.path.clone();
+    document.token = outcome.token;
+    match outcome.warning {
+        Some(warning) => SaveCurrentCommit {
+            dirty: true,
+            status: "project was published, but durability could not be confirmed".into(),
+            error: Some(format!(
+                "complete project was published at {}, but could not {}: {}; recovery copy is at {}",
+                hex_storage::text::verbatim(outcome.path.display()),
+                warning.operation,
+                warning.source,
+                hex_storage::text::verbatim(outcome.recovery_path.display())
+            )),
+        },
+        // Lost file attributes are non-fatal: the project is saved and clean.
+        None => SaveCurrentCommit {
+            dirty: false,
+            status: save_status::saved_status(&outcome.metadata_warnings),
+            error: None,
+        },
+    }
+}
+
+pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlFlow<()> {
+    match request {
+        Request::SaveCommittedParameterCopy {
+            path,
+            revision,
+            key,
+            sequence,
+            reply,
+        } => {
+            let result = committed_copy::save(ctx, path, revision, key, sequence);
+            if let Err(reason) = &result {
+                ctx.outcome.error = Some(reason.clone());
+            }
+            let _ = reply.try_send(result);
+        }
+        request @ (Request::SaveNew(_) | Request::SaveProjectAs { .. }) => {
+            ctx.outcome.save_complete = true;
+            let (path, folder_layout) = match request {
+                Request::SaveNew(path) => (path, None),
+                Request::SaveProjectAs {
+                    path,
+                    extension_added,
+                } => (path, Some(extension_added)),
+                _ => {
+                    return ControlFlow::Break(());
+                }
+            };
+            // Earlier source intent may cancel the edit ahead of Save,
+            // but FIFO still saves its resulting canonical project.
+            // Only a new intent during this capture cancels this Save.
+            let save_cancellation = RequestCancellation::new(
+                Arc::clone(&ctx.worker.session.shutdown),
+                Arc::clone(&ctx.worker.document_intent),
+                ctx.worker.document_intent.load(Ordering::Acquire),
+            );
+            let save_context = hex_engine::AudioSourceContext {
+                project_generation: ctx.worker.project_generation,
+                editor_revision: ctx.worker.revision,
+            };
+            let mut save_committed = false;
+            match plugin_state_save::project_for_save_with_capture(
+                &ctx.worker.session,
+                ctx.worker.media_base.as_deref(),
+                save_context,
+                &save_cancellation,
+                ctx.worker.events.sampler_edit_audio(),
+            ) {
+                Ok(project) => match absolute_document_path(&path) {
+                    Ok(path)
+                        if ctx
+                            .worker
+                            .document
+                            .as_ref()
+                            .is_some_and(|handle| is_open_document(handle, &path)) =>
+                    {
+                        ctx.outcome.error = Some(
+                            "save as chose the open project · use save to update it, or choose a new name"
+                                .into(),
+                        );
+                    }
+                    Ok(path) => match if let Some(extension_added) = folder_layout {
+                        project_save::save_as(
+                            path,
+                            extension_added,
+                            project,
+                            ctx.worker.recovery.as_deref(),
+                            &save_cancellation,
+                        )
+                    } else {
+                        save_document_as(path, &project)
+                    } {
+                        Ok((handle, commit)) => {
+                            ctx.worker.document = Some(handle);
+                            ctx.worker.unsaved = commit.dirty;
+                            save_committed = !commit.dirty;
+                            ctx.outcome.error = commit.error;
+                            ctx.worker.state =
+                                view_state_bound(
+                                    &ctx.worker.session,
+                                    Arc::clone(&ctx.worker.midi_preview),
+                                    ctx.worker.revision,
+                                    ctx.worker.project_generation,
+                                    ctx.worker.unsaved,
+                                    ctx.worker
+                                        .document
+                                        .as_ref()
+                                        .map(|handle| handle.path.as_path()),
+                                    ctx.worker.state.canonical_audio_source.as_ref().map(
+                                        |source| {
+                                            (
+                                                Arc::clone(source),
+                                                ctx.worker.state.comparison_audio.clone(),
+                                            )
+                                        },
+                                    ),
+                                );
+                            ctx.outcome.status = Some(commit.status);
+                        }
+                        Err(reason) => ctx.outcome.error = Some(reason),
+                    },
+                    Err(reason) => ctx.outcome.error = Some(reason),
+                },
+                Err(reason) => ctx.outcome.error = Some(reason),
+            }
+            if let Some(audio) = ctx.worker.events.sampler_edit_audio() {
+                audio.finish_plugin_state_save(save_context, save_committed);
+            }
+        }
+
+        request @ (Request::SaveCurrent | Request::SaveCurrentWithFormatUpgrade { .. }) => {
+            ctx.outcome.save_complete = true;
+            // Earlier source intent may cancel the edit ahead of Save,
+            // but FIFO still saves its resulting canonical project.
+            // Only a new intent during this capture cancels this Save.
+            let save_cancellation = RequestCancellation::new(
+                Arc::clone(&ctx.worker.session.shutdown),
+                Arc::clone(&ctx.worker.document_intent),
+                ctx.worker.document_intent.load(Ordering::Acquire),
+            );
+            let consent = match &request {
+                Request::SaveCurrentWithFormatUpgrade {
+                    project_generation: expected,
+                    path,
+                } => {
+                    *expected == ctx.worker.project_generation
+                        && ctx
+                            .worker
+                            .document
+                            .as_ref()
+                            .is_some_and(|handle| handle.path == *path)
+                }
+                _ => false,
+            };
+            let stale_consent =
+                matches!(request, Request::SaveCurrentWithFormatUpgrade { .. }) && !consent;
+            let save_context = hex_engine::AudioSourceContext {
+                project_generation: ctx.worker.project_generation,
+                editor_revision: ctx.worker.revision,
+            };
+            let mut save_committed = false;
+            let save_project = if stale_consent {
+                Err("project changed · format upgrade cancelled".to_owned())
+            } else if ctx.worker.document.is_none() {
+                Err("cannot save current project before it has a file path".to_owned())
+            } else {
+                plugin_state_save::project_for_save_with_capture(
+                    &ctx.worker.session,
+                    ctx.worker.media_base.as_deref(),
+                    save_context,
+                    &save_cancellation,
+                    ctx.worker.events.sampler_edit_audio(),
+                )
+            };
+            let image = save_project.and_then(|project| {
+                let handle = ctx
+                    .worker
+                    .document
+                    .as_ref()
+                    .ok_or("project has no file path")?;
+                project_save::Image::for_document(
+                    project,
+                    &handle.path,
+                    ctx.worker.recovery.as_deref(),
+                )
+            });
+            match (ctx.worker.document.as_mut(), image) {
+                (None, _) => {
+                    ctx.outcome.error =
+                        Some("cannot save current project before it has a file path".into())
+                }
+                (_, Err(reason)) => ctx.outcome.error = Some(reason),
+                (Some(_), Ok(_)) if stale_consent => {
+                    ctx.outcome.error = Some("project changed · format upgrade cancelled".into());
+                }
+                (Some(handle), Ok(image))
+                    if !consent
+                        && (handle.token.requires_schema_upgrade_for(&image.project)
+                            || (hex_engine::project_has_operator_quality_upgrade(
+                                &image.project,
+                            ) && !handle.token.contains_bytes(b"\"state_version\":26"))) =>
+                {
+                    ctx.outcome.save_confirmation_required = true;
+                    ctx.outcome.error = Some(
+                        if hex_engine::project_has_operator_quality_upgrade(&image.project) {
+                            "saving makes this file incompatible with older hex readers and enables vector interpolation and antialiasing (higher quality); use save as to preserve it, or explicitly confirm overwrite"
+                        } else {
+                            "saving makes this file incompatible with older hex readers; use save as to preserve it, or explicitly confirm overwrite"
+                        }
+                        .into(),
+                    );
+                }
+                (Some(handle), Ok(image)) => {
+                    match hex_storage::prepare_replacement_within(
+                        &handle.path,
+                        &handle.token,
+                        &image.project,
+                        ctx.worker.events.legacy_reader_limit(),
+                    ) {
+                        Ok(prepared) if !consent && prepared.requires_confirmation() => {
+                            ctx.outcome.save_confirmation_required = true;
+                            ctx.outcome.error = Some("saving makes this file incompatible with older hex readers; use save as to preserve it, or explicitly confirm overwrite".into());
+                        }
+                        Ok(prepared) => {
+                            match image
+                                .collect(&save_cancellation)
+                                .and_then(|()| prepared.publish().map_err(project_save::display))
+                            {
+                                Ok(outcome) => {
+                                    let commit = apply_current_save_outcome(handle, outcome);
+                                    ctx.worker.unsaved = commit.dirty;
+                                    save_committed = !commit.dirty;
+                                    ctx.outcome.status = Some(commit.status);
+                                    ctx.outcome.error = commit.error;
+                                    ctx.worker.state = view_state_bound(
+                                        &ctx.worker.session,
+                                        Arc::clone(&ctx.worker.midi_preview),
+                                        ctx.worker.revision,
+                                        ctx.worker.project_generation,
+                                        ctx.worker.unsaved,
+                                        ctx.worker
+                                            .document
+                                            .as_ref()
+                                            .map(|current| current.path.as_path()),
+                                        ctx.worker.state.canonical_audio_source.as_ref().map(
+                                            |source| {
+                                                (
+                                                    Arc::clone(source),
+                                                    ctx.worker.state.comparison_audio.clone(),
+                                                )
+                                            },
+                                        ),
+                                    );
+                                }
+                                Err(reason) => ctx.outcome.error = Some(reason),
+                            }
+                        }
+                        Err(reason) => {
+                            ctx.outcome.error = Some(hex_storage::text::lowercase_outside_verbatim(
+                                &reason.to_string(),
+                            ))
+                        }
+                    }
+                }
+            }
+            if let Some(audio) = ctx.worker.events.sampler_edit_audio() {
+                audio.finish_plugin_state_save(save_context, save_committed);
+            }
+        }
+
+        request @ (Request::Export(_) | Request::ExportRange { .. }) => {
+            // Both spellings are export requests, so their parts always exist.
+            if let Some((path, frames, controlled)) = request.into_export_range() {
+                let job = if ctx
+                    .worker
+                    .document
+                    .as_ref()
+                    .is_some_and(|document| is_open_document(document, &path))
+                {
+                    Err("export destination is the open project; choose another path".to_owned())
+                } else if export_destination_is_original_media(
+                    ctx.worker.session.project(),
+                    &path,
+                    ctx.worker.media_base.as_deref(),
+                ) {
+                    Err("export destination is original media; choose another path".to_owned())
+                } else if let Some(document) = ctx.worker.document.as_ref()
+                    && matches!(controlled.publication, hex_export::Publication::Replace(_))
+                    && let Err(error) = check_saved_export_destination(document, &path)
+                {
+                    Err(error)
+                } else {
+                    match ctx.worker.compiled.as_ref() {
+                        Some((compiled_revision, prepared))
+                            if *compiled_revision == ctx.worker.revision =>
+                        {
+                            hex_export::controlled_frame_count(
+                                prepared.arrangement(),
+                                controlled.start,
+                                frames,
+                                &controlled.signal,
+                            )
+                            .map_err(|error| error.to_string())
+                            .map(|frames| ExportJob {
+                                job_id: 0,
+                                streamed: None,
+                                foreign: None,
+                                sources: None,
+                                resources: None,
+                                revision: ctx.worker.revision,
+                                path: path.clone(),
+                                prepared: Arc::clone(prepared),
+                                frames,
+                                controlled: Some(controlled),
+                            })
+                        }
+                        _ => Err("latest project revision has not compiled".to_owned()),
+                    }
+                }
+                .and_then(|mut job| {
+                    if ctx.worker.session.audio_mode() == DocumentAudioMode::VerifiedStreaming
+                        || job.prepared.arrangement().contains_streamed_sources()
+                    {
+                        job.streamed = Some(streamed_export::StreamedExportJob::capture(
+                            &ctx.worker.session,
+                            &ctx.worker.state.project,
+                            ctx.worker.project_generation,
+                            ctx.worker.revision,
+                            ctx.worker.events.streamed_exporter(),
+                        )?);
+                    }
+                    Ok(job)
+                });
+                match job {
+                    Ok(job) => {
+                        ctx.outcome.status = Some("export queued".into());
+                        ctx.outcome.export_job = Some(job);
+                    }
+                    Err(reason) => {
+                        ctx.outcome.export_completion = Some(ExportEvent {
+                            revision: ctx.worker.revision,
+                            path,
+                            result: Err(reason.into()),
+                        })
+                    }
+                }
+            }
+        }
+
+        _ => {
+            ctx.outcome.error = Some("unexpected worker dispatch route".into());
+        }
+    }
+    ControlFlow::Continue(())
+}
