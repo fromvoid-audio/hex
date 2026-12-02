@@ -381,9 +381,11 @@ fn project_notes(
             CapturedNoteBatch::Expressive(insert) => {
                 // Nonempty expression slices have been validated as index-aligned.
                 let expr = &expressions[i];
-                let points = project_expression_points(&expr.points, duration, |frame| {
-                    Ok(position(frame)?.saturating_sub(raw_start))
-                })?;
+                let samples = expr.points.iter().map(|sample| {
+                    let offset = position(sample.frame)?.saturating_sub(raw_start);
+                    Ok((offset, sample.expression()))
+                });
+                let points = crate::capture_history::expression_points(duration, samples)?;
                 insert.push(hex_project::MidiExpressiveNoteInsert {
                     active: true,
                     start: BeatTime::from_raw(start),
