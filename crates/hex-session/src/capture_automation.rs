@@ -836,12 +836,11 @@ fn eval_envelope<P: CapturePoint>(points: &[P], beat: BeatTime) -> Option<f32> {
 
 // Several beat ticks can quantize to one audio frame. Keep splice
 // boundaries distinct from the endpoints and reuse adjacent authored points.
-fn guard_beat(
+fn boundary_frames(
     tempo: &hex_project::TempoMap,
     endpoint: BeatTime,
     neighbor: Option<BeatTime>,
-    before: bool,
-) -> Result<Option<BeatTime>, &'static str> {
+) -> Result<(u64, Option<u64>), &'static str> {
     let frame = tempo
         .beat_to_frame(endpoint)
         .map_err(|_| CAPTURE_TIME_ERROR)?;
@@ -852,6 +851,16 @@ fn guard_beat(
     if neighbor == Some(frame) {
         return Err("capture boundary shares an audio frame with existing automation");
     }
+    Ok((frame, neighbor))
+}
+
+fn guard_beat(
+    tempo: &hex_project::TempoMap,
+    endpoint: BeatTime,
+    neighbor: Option<BeatTime>,
+    before: bool,
+) -> Result<Option<BeatTime>, &'static str> {
+    let (frame, neighbor) = boundary_frames(tempo, endpoint, neighbor)?;
     let adjacent = if before {
         frame.checked_sub(1)
     } else if endpoint.raw() == u64::MAX {
@@ -876,6 +885,16 @@ fn build_spliced_gain_envelope(
     let span_end = samples[samples.len() - 1].0;
     let prefix = &existing[..existing.partition_point(|p| p.beat < span_start)];
     let (before, suffix) = existing.split_at(existing.partition_point(|p| p.beat <= span_end));
+
+    // The engine keeps the final knot on each audio frame. A new start
+    // could otherwise replace the previous knot's distinct incoming value.
+    if let Some(previous) = prefix.last()
+        && existing
+            .get(prefix.len())
+            .is_none_or(|p| p.beat != span_start)
+    {
+        boundary_frames(tempo, span_start, Some(previous.beat))?;
+    }
 
     // Playback holds the first point's gain before its frame. Its incoming
     // value only affects a preceding linear segment.
