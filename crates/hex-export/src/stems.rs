@@ -11,12 +11,17 @@ use std::{cell::RefCell, io::Seek, rc::Rc, sync::OnceLock};
 const MAX_OPEN_STEM_FILES: usize = 64;
 
 fn writer_limit(format: ExportFormat, frames: u64) -> usize {
-    if format.is_flac() {
-        return IO_BUFFER_BYTES;
-    }
+    // Short FLAC streams have a few block headers and seek offsets on
+    // top of verbatim PCM. This is an I/O hint only. Any excess flushes
+    // or bypasses the bounded buffer through the normal write path.
+    let overhead = if format.is_flac() {
+        1024
+    } else {
+        format.header_bytes()
+    };
     let file_bytes = frames
         .saturating_mul(u64::from(format.frame_bytes()))
-        .saturating_add(format.header_bytes());
+        .saturating_add(overhead);
     file_bytes.min(IO_BUFFER_BYTES as u64) as usize
 }
 
