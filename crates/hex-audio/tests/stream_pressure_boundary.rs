@@ -262,6 +262,7 @@ fn held_successor_preserves_current_pcm_until_the_next_missing_page() {
     // boundary the current and successor windows fit the three-page pool.
     let missing_page_start = 2 * hex_engine::STREAM_PAGE_FRAMES as u64;
     let mut held = false;
+    let mut faded = 0usize;
     loop {
         let before = client.status().unwrap().performance_frame.load(Acquire);
         render(&mut backend, &mut block);
@@ -279,7 +280,15 @@ fn held_successor_preserves_current_pcm_until_the_next_missing_page() {
         assert_eq!(status.applied_revision.load(Acquire), first);
         assert!(status.rejected_revision().is_none());
         for (i, frame) in block.iter().enumerate() {
-            assert_eq!(*frame, [if i < committed { 0.25 } else { 0.0 }; 2]);
+            // Only committed frames advance transport. Output bridges the
+            // missing page from its last sample down to silence in 64 frames.
+            let expected = if i < committed {
+                0.25
+            } else {
+                faded = (faded + 1).min(64);
+                0.25 * (64 - faded) as f32 / 64.0
+            };
+            assert_eq!(*frame, [expected; 2]);
         }
         held |= entered.try_recv().is_ok();
         if held && position == missing_page_start && committed == 0 {
@@ -299,6 +308,9 @@ fn held_successor_preserves_current_pcm_until_the_next_missing_page() {
         assert!(status.stream_buffering.load(Acquire));
         assert_eq!(block, [[0.0; 2]; 256]);
     }
+    assert_eq!(faded, 64);
+    let mut resumed = 0usize;
+    let mut replacing = false;
     release.send(()).unwrap();
     while client.status().unwrap().applied_revision.load(Acquire) != second {
         let before = client.status().unwrap().performance_frame.load(Acquire);
@@ -316,9 +328,30 @@ fn held_successor_preserves_current_pcm_until_the_next_missing_page() {
         let revision = status.applied_revision.load(Acquire);
         assert!(revision == first || revision == second);
         assert!(status.rejected_revision().is_none());
-        let sample = if revision == first { 0.25 } else { 0.5 };
+        // Page recovery takes 64 committed frames. Independently, the
+        // replacement ramps each revision over 5 ms (240 frames at 48 kHz).
+        // Worker scheduling determines which block starts the outgoing ramp.
+        if revision == first && committed == block.len() && block[255] == [0.0; 2] {
+            assert!(!replacing);
+            replacing = true;
+        }
         for (i, frame) in block.iter().enumerate() {
-            assert_eq!(*frame, [if i < committed { sample } else { 0.0 }; 2]);
+            let ramp = ((i + 1) as f32 / 240.0).min(1.0);
+            let expected = if i >= committed {
+                0.0
+            } else if revision == second {
+                assert!(replacing);
+                0.5 * ramp
+            } else {
+                resumed = (resumed + 1).min(64);
+                let gain = if replacing { 1.0 - ramp } else { 1.0 };
+                0.25 * resumed as f32 / 64.0 * gain
+            };
+            assert_eq!(frame[0], frame[1]);
+            assert!(
+                (frame[0] - expected).abs() < 1e-6,
+                "{revision} frame {i}: {frame:?} vs {expected}"
+            );
         }
         assert!(
             Instant::now() < deadline,
@@ -326,7 +359,9 @@ fn held_successor_preserves_current_pcm_until_the_next_missing_page() {
         );
         std::thread::sleep(Duration::from_millis(1));
     }
-    assert_eq!(block, [[0.5; 2]; 256]);
+    assert_eq!(resumed, 64);
+    assert_eq!(block[240..], [[0.5; 2]; 16]);
+
     let control = output.publication.control().unwrap();
     assert!(control.retire_audio_candidate_domain(domain));
     control.request_shutdown();
