@@ -109,8 +109,14 @@ pub(crate) fn preparation_data_bound(
         }) {
             kernel_count = kernel_count.checked_add(1)?;
             if pair.0 != pair.1 {
-                table_reservation =
-                    table_reservation.checked_add(ResampleKernel::max_table_payload_bytes())?;
+                table_reservation = table_reservation.checked_add(
+                    ResampleKernel::table_reservation_bytes(
+                        pair.0,
+                        pair.1,
+                        ResampleVersion::for_conversion(pair.2).ok()?,
+                    )
+                    .ok()?,
+                )?;
             }
         }
     }
@@ -528,15 +534,17 @@ pub(super) fn build_catalog_with_progress(
         let kernel = if let Some(index) = kernel_index {
             kernels[index].2.clone()
         } else {
-            // The media kernel constructor caps one immutable table at 13 MiB.
-            // Reserve that full possible payload before construction so the
-            // aggregate peak, not only the retained actual capacities, is bounded.
-            const MAX_KERNEL_BYTES: usize = 13 * 1024 * 1024;
-            if source_rate != definition.metadata.project_rate() {
-                kernel_budget_reserved = kernel_budget_reserved
-                    .checked_add(MAX_KERNEL_BYTES)
-                    .ok_or(StreamFailureKind::CapacityExhausted)?;
-            }
+            // Reserve the same shape as preflight before constructing this
+            // distinct rate/law pair. Retain the actual-capacity guard below.
+            let reserved = ResampleKernel::table_reservation_bytes(
+                source_rate,
+                definition.metadata.project_rate(),
+                version,
+            )
+            .map_err(map_import_error)?;
+            kernel_budget_reserved = kernel_budget_reserved
+                .checked_add(reserved)
+                .ok_or(StreamFailureKind::CapacityExhausted)?;
             if kernel_budget_reserved > config.max_kernel_table_bytes {
                 return Err(StreamFailureKind::CapacityExhausted);
             }

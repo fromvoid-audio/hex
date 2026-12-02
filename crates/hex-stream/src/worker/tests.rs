@@ -110,8 +110,41 @@ fn reservation_counts_distinct_conversion_laws_at_the_same_rates() {
     })
     .collect();
     let mut config = StreamConfig::initial();
-    config.max_kernel_table_bytes = 2 * ResampleKernel::max_table_payload_bytes() - 1;
+    let required = [
+        hex_media::ResampleVersion::V1,
+        hex_media::ResampleVersion::V2,
+    ]
+    .into_iter()
+    .map(|law| {
+        ResampleKernel::with_version(44100, 48000, law)
+            .unwrap()
+            .table_payload_bytes()
+    })
+    .sum();
+    config.max_kernel_table_bytes = required;
+    assert!(preparation_data_bound(config, &definitions, definitions.capacity()).is_some());
+    config.max_kernel_table_bytes -= 1;
     assert!(preparation_data_bound(config, &definitions, definitions.capacity()).is_none());
+    // Three distinct conversions fit the default budget. Quoting 13 MiB
+    // for each used to refuse this before the worker opened any media.
+    let mixed: Vec<_> = [32000, 88200, 192000]
+        .into_iter()
+        .enumerate()
+        .map(|(index, rate)| {
+            let metadata = StreamedSourceMetadata::new(
+                StreamSourceKey::new(index as u64 + 1, asset),
+                rate,
+                44100,
+                4096,
+                hex_project::converted_frame_count(4096, rate, 44100).unwrap(),
+                hex_project::SINC_CONVERSION_V2,
+                [0; 32],
+            )
+            .unwrap();
+            SourceDefinition::new("rates.wav".into(), metadata, limits)
+        })
+        .collect();
+    assert!(preparation_data_bound(StreamConfig::initial(), &mixed, mixed.capacity()).is_some());
 }
 
 #[test]
