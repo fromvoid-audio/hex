@@ -162,63 +162,43 @@ pub(in crate::arrangement_sections) fn transform_gain_lane(
     }
     let mut spans = Vec::new();
     for span in lane.spans() {
-        let mut cuts = vec![span.start, span.end];
-        let splice_cuts = if matches!(transform, Transform::Insert { .. }) {
-            vec![s]
+        let end_cut = if matches!(transform, Transform::Insert { .. }) {
+            s
         } else {
-            vec![s, e]
+            e
         };
-        cuts.extend(
-            splice_cuts
-                .into_iter()
-                .filter(|beat| span.start < *beat && *beat < span.end),
-        );
-        cuts.sort();
-        cuts.dedup();
+        let cuts = [
+            span.start,
+            s.clamp(span.start, span.end),
+            end_cut.clamp(span.start, span.end),
+            span.end,
+        ];
         for pair in cuts.windows(2) {
-            let a = pair[0];
-            let b = pair[1];
+            let (a, b) = (pair[0], pair[1]);
             let inside = s <= a && b <= e;
-            if matches!(transform, Transform::Delete { .. }) && inside {
+            if a == b || (inside && matches!(transform, Transform::Delete { .. })) {
                 continue;
             }
-            let fragment = span.fragment(a, b)?;
-            let destinations = if matches!(transform, Transform::Duplicate { .. }) && inside {
-                vec![
-                    a,
-                    BeatTime::from_raw(
-                        a.raw()
-                            .checked_add(len)
-                            .ok_or(Invalid("touch duplicate start overflow"))?,
-                    ),
-                ]
-            } else {
-                vec![transform.map_position(a)?]
-            };
-            for destination in destinations {
-                let delta = i128::from(destination.raw()) - i128::from(fragment.start.raw());
-                let mut moved = fragment.clone();
-                moved.start = destination;
-                moved.end = BeatTime::from_raw(
-                    destination
-                        .raw()
-                        .checked_add(b.raw() - a.raw())
-                        .ok_or(Invalid("touch span placement overflow"))?,
-                );
-                for step in &mut moved.steps {
-                    step.beat = BeatTime::from_raw(
-                        u64::try_from(i128::from(step.beat.raw()) + delta)
-                            .map_err(|_| Invalid("touch step placement overflow"))?,
-                    );
-                }
-                spans
-                    .try_reserve(1)
-                    .map_err(|_| Invalid("could not reserve section gain touch spans"))?;
-                spans.push(moved);
-                if spans.len() > crate::MAX_GAIN_TOUCH_SPANS_PER_TRACK {
-                    return Err(Invalid("gain touch span limit reached"));
-                }
+            let duplicate = inside && matches!(transform, Transform::Duplicate { .. });
+            let count = if duplicate { 2 } else { 1 };
+            if spans.len() + count > crate::MAX_GAIN_TOUCH_SPANS_PER_TRACK {
+                return Err(Invalid("gain touch span limit reached"));
             }
+            spans
+                .try_reserve(count)
+                .map_err(|_| Invalid("could not reserve section gain touch spans"))?;
+            let fragment = span.fragment(a, b)?;
+            let destination = if duplicate {
+                spans.push(fragment.clone());
+                BeatTime::from_raw(
+                    a.raw()
+                        .checked_add(len)
+                        .ok_or(Invalid("touch duplicate start overflow"))?,
+                )
+            } else {
+                transform.map_position(a)?
+            };
+            spans.push(fragment.placed(destination)?);
         }
     }
     spans.sort_by_key(|span| span.start);

@@ -159,7 +159,6 @@ impl Project {
                 if span.context.sample_rate != self.sample_rate {
                     return Err(Invalid("gain touch sample rate differs from project"));
                 }
-                let proposed_units = owner.gain_lane.touch_units(expected_epoch, &span)?;
                 let other = self
                     .tracks()
                     .iter()
@@ -169,13 +168,13 @@ impl Project {
                             .checked_add(owner.gain_lane.units()?)
                             .ok_or(Invalid("gain lane count overflow"))
                     })?;
-                if other
-                    .checked_add(proposed_units)
-                    .is_none_or(|count| count > crate::MAX_GAIN_POINTS)
-                {
-                    return Err(Invalid("project gain lane limit reached"));
-                }
-                let proposed = owner.gain_lane.with_touch(expected_epoch, span)?;
+                let available = crate::MAX_GAIN_POINTS
+                    .checked_sub(other)
+                    .ok_or(Invalid("project gain lane limit reached"))?;
+                let proposed =
+                    owner
+                        .gain_lane
+                        .with_touch_budget(expected_epoch, span, available)?;
                 self.track_mut(track)?.gain_lane = proposed;
                 Ok(Created::None)
             }

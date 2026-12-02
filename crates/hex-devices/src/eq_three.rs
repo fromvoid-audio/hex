@@ -19,7 +19,7 @@
 //! - Newer (`> 1`), zero, or malformed payloads are refused explicitly without
 //!   mutating or discarding project data.
 
-use hex_dsp::{BiquadCoefficients, Decibels, OnePoleSmoother, flush_quiet};
+use hex_dsp::{BiquadCoefficients, Decibels, OnePoleSmoother, QUIET_FLOOR, flush_quiet};
 use hex_lattice::{
     DevicePreparationContext, NativeDeviceDefinition, NativeProcessorRuntime, OutputTail,
     PreparedNativeProcessor, PreparedProcessorFactory, PreparedRuntimeDevice,
@@ -420,25 +420,147 @@ struct CrossoverPair {
     eff_high_hz: f64,
 }
 
+#[inline(always)]
+fn validate_crossover_trig(frequency_hz: f64, sample_rate: f64) -> Option<(f64, f64)> {
+    if !sample_rate.is_finite()
+        || sample_rate <= 0.0
+        || !frequency_hz.is_finite()
+        || frequency_hz <= 0.0
+        || frequency_hz >= sample_rate * 0.5
+    {
+        return None;
+    }
+    let omega = std::f64::consts::TAU * frequency_hz / sample_rate;
+    let (sine, cosine) = omega.sin_cos();
+    Some((cosine, sine))
+}
+
+#[inline(always)]
+fn design_lp_hp_from_trig(
+    cosine: f64,
+    sine: f64,
+    q: f64,
+) -> (BiquadCoefficients, BiquadCoefficients) {
+    let unity = BiquadCoefficients::IDENTITY;
+    if !q.is_finite() || q <= 0.0 {
+        return (unity, unity);
+    }
+    let alpha = sine / (2.0 * q);
+    let a0 = 1.0 + alpha;
+    if !a0.is_finite() || a0.abs() < f64::MIN_POSITIVE {
+        return (unity, unity);
+    }
+    let a1 = (-2.0 * cosine) / a0;
+    let a2 = (1.0 - alpha) / a0;
+    let one_minus_cos = 1.0 - cosine;
+    let lp_b1 = one_minus_cos / a0;
+    let lp_b0 = lp_b1 * 0.5;
+    let one_plus_cos = 1.0 + cosine;
+    let hp_b1 = (-one_plus_cos) / a0;
+    let hp_b0 = (-hp_b1) * 0.5;
+    let lp = if lp_b0.is_finite() && lp_b1.is_finite() && a1.is_finite() && a2.is_finite() {
+        BiquadCoefficients {
+            b0: lp_b0,
+            b1: lp_b1,
+            b2: lp_b0,
+            a1,
+            a2,
+        }
+    } else {
+        unity
+    };
+    let hp = if hp_b0.is_finite() && hp_b1.is_finite() && a1.is_finite() && a2.is_finite() {
+        BiquadCoefficients {
+            b0: hp_b0,
+            b1: hp_b1,
+            b2: hp_b0,
+            a1,
+            a2,
+        }
+    } else {
+        unity
+    };
+    (lp, hp)
+}
+
+#[inline(always)]
+fn design_lp_hp_ap_from_trig(
+    cosine: f64,
+    sine: f64,
+    q: f64,
+) -> (BiquadCoefficients, BiquadCoefficients, BiquadCoefficients) {
+    let unity = BiquadCoefficients::IDENTITY;
+    if !q.is_finite() || q <= 0.0 {
+        return (unity, unity, unity);
+    }
+    let alpha = sine / (2.0 * q);
+    let a0 = 1.0 + alpha;
+    if !a0.is_finite() || a0.abs() < f64::MIN_POSITIVE {
+        return (unity, unity, unity);
+    }
+    let a1 = (-2.0 * cosine) / a0;
+    let a2 = (1.0 - alpha) / a0;
+    let one_minus_cos = 1.0 - cosine;
+    let lp_b1 = one_minus_cos / a0;
+    let lp_b0 = lp_b1 * 0.5;
+    let one_plus_cos = 1.0 + cosine;
+    let hp_b1 = (-one_plus_cos) / a0;
+    let hp_b0 = (-hp_b1) * 0.5;
+    let finite_den = a1.is_finite() && a2.is_finite();
+    let lp = if finite_den && lp_b0.is_finite() && lp_b1.is_finite() {
+        BiquadCoefficients {
+            b0: lp_b0,
+            b1: lp_b1,
+            b2: lp_b0,
+            a1,
+            a2,
+        }
+    } else {
+        unity
+    };
+    let hp = if finite_den && hp_b0.is_finite() && hp_b1.is_finite() {
+        BiquadCoefficients {
+            b0: hp_b0,
+            b1: hp_b1,
+            b2: hp_b0,
+            a1,
+            a2,
+        }
+    } else {
+        unity
+    };
+    let ap = if finite_den {
+        BiquadCoefficients {
+            b0: a2,
+            b1: a1,
+            b2: 1.0,
+            a1,
+            a2,
+        }
+    } else {
+        unity
+    };
+    (lp, hp, ap)
+}
+
 impl CrossoverPair {
     fn compute_low_side(
         fl: f64,
         rate: f64,
         slope_48: bool,
+        q_48: [f64; 2],
     ) -> ([BiquadCoefficients; 4], [BiquadCoefficients; 4]) {
         let unity = BiquadCoefficients::IDENTITY;
+        let Some((cosine, sine)) = validate_crossover_trig(fl, rate) else {
+            return ([unity; 4], [unity; 4]);
+        };
         if !slope_48 {
-            let q = std::f64::consts::FRAC_1_SQRT_2;
-            let lp_l = BiquadCoefficients::low_pass(fl, rate, q).unwrap_or(unity);
-            let hp_l = BiquadCoefficients::high_pass(fl, rate, q).unwrap_or(unity);
+            let (lp_l, hp_l) =
+                design_lp_hp_from_trig(cosine, sine, std::f64::consts::FRAC_1_SQRT_2);
             ([lp_l, lp_l, unity, unity], [hp_l, hp_l, unity, unity])
         } else {
-            let q1 = BiquadCoefficients::butterworth_section_q(2, 0).unwrap_or(0.541_196_100_146);
-            let q2 = BiquadCoefficients::butterworth_section_q(2, 1).unwrap_or(1.306_562_964_876);
-            let lp_l1 = BiquadCoefficients::low_pass(fl, rate, q1).unwrap_or(unity);
-            let lp_l2 = BiquadCoefficients::low_pass(fl, rate, q2).unwrap_or(unity);
-            let hp_l1 = BiquadCoefficients::high_pass(fl, rate, q1).unwrap_or(unity);
-            let hp_l2 = BiquadCoefficients::high_pass(fl, rate, q2).unwrap_or(unity);
+            let (lp_l1, hp_l1) = design_lp_hp_from_trig(cosine, sine, q_48[0]);
+            let (lp_l2, hp_l2) = design_lp_hp_from_trig(cosine, sine, q_48[1]);
             ([lp_l1, lp_l2, lp_l1, lp_l2], [hp_l1, hp_l2, hp_l1, hp_l2])
         }
     }
@@ -447,31 +569,27 @@ impl CrossoverPair {
         fh: f64,
         rate: f64,
         slope_48: bool,
+        q_48: [f64; 2],
     ) -> (
         [BiquadCoefficients; 4],
         [BiquadCoefficients; 4],
         [BiquadCoefficients; 2],
     ) {
         let unity = BiquadCoefficients::IDENTITY;
+        let Some((cosine, sine)) = validate_crossover_trig(fh, rate) else {
+            return ([unity; 4], [unity; 4], [unity; 2]);
+        };
         if !slope_48 {
-            let q = std::f64::consts::FRAC_1_SQRT_2;
-            let lp_h = BiquadCoefficients::low_pass(fh, rate, q).unwrap_or(unity);
-            let hp_h = BiquadCoefficients::high_pass(fh, rate, q).unwrap_or(unity);
-            let ap_h = BiquadCoefficients::all_pass(fh, rate, q).unwrap_or(unity);
+            let (lp_h, hp_h, ap_h) =
+                design_lp_hp_ap_from_trig(cosine, sine, std::f64::consts::FRAC_1_SQRT_2);
             (
                 [lp_h, lp_h, unity, unity],
                 [hp_h, hp_h, unity, unity],
                 [ap_h, unity],
             )
         } else {
-            let q1 = BiquadCoefficients::butterworth_section_q(2, 0).unwrap_or(0.541_196_100_146);
-            let q2 = BiquadCoefficients::butterworth_section_q(2, 1).unwrap_or(1.306_562_964_876);
-            let lp_h1 = BiquadCoefficients::low_pass(fh, rate, q1).unwrap_or(unity);
-            let lp_h2 = BiquadCoefficients::low_pass(fh, rate, q2).unwrap_or(unity);
-            let hp_h1 = BiquadCoefficients::high_pass(fh, rate, q1).unwrap_or(unity);
-            let hp_h2 = BiquadCoefficients::high_pass(fh, rate, q2).unwrap_or(unity);
-            let ap_h1 = BiquadCoefficients::all_pass(fh, rate, q1).unwrap_or(unity);
-            let ap_h2 = BiquadCoefficients::all_pass(fh, rate, q2).unwrap_or(unity);
+            let (lp_h1, hp_h1, ap_h1) = design_lp_hp_ap_from_trig(cosine, sine, q_48[0]);
+            let (lp_h2, hp_h2, ap_h2) = design_lp_hp_ap_from_trig(cosine, sine, q_48[1]);
             (
                 [lp_h1, lp_h2, lp_h1, lp_h2],
                 [hp_h1, hp_h2, hp_h1, hp_h2],
@@ -480,11 +598,17 @@ impl CrossoverPair {
         }
     }
 
-    fn compute(freq_low: f64, freq_high: f64, slope_48: bool, sample_rate: u32) -> Self {
+    fn compute(
+        freq_low: f64,
+        freq_high: f64,
+        slope_48: bool,
+        sample_rate: u32,
+        q_48: [f64; 2],
+    ) -> Self {
         let rate = f64::from(sample_rate);
         let (fl, fh) = effective_frequencies(freq_low, freq_high, sample_rate);
-        let (low_lp, low_hp) = Self::compute_low_side(fl, rate, slope_48);
-        let (high_lp, high_hp, low_phase_ap) = Self::compute_high_side(fh, rate, slope_48);
+        let (low_lp, low_hp) = Self::compute_low_side(fl, rate, slope_48, q_48);
+        let (high_lp, high_hp, low_phase_ap) = Self::compute_high_side(fh, rate, slope_48, q_48);
         Self {
             low_lp,
             low_hp,
@@ -503,17 +627,19 @@ impl CrossoverPair {
         freq_high: f64,
         slope_48: bool,
         sample_rate: u32,
+        q_48: [f64; 2],
     ) {
         let (fl, fh) = effective_frequencies(freq_low, freq_high, sample_rate);
         let rate = f64::from(sample_rate);
         if fl != self.eff_low_hz {
-            let (low_lp, low_hp) = Self::compute_low_side(fl, rate, slope_48);
+            let (low_lp, low_hp) = Self::compute_low_side(fl, rate, slope_48, q_48);
             self.low_lp = low_lp;
             self.low_hp = low_hp;
             self.eff_low_hz = fl;
         }
         if fh != self.eff_high_hz {
-            let (high_lp, high_hp, low_phase_ap) = Self::compute_high_side(fh, rate, slope_48);
+            let (high_lp, high_hp, low_phase_ap) =
+                Self::compute_high_side(fh, rate, slope_48, q_48);
             self.high_lp = high_lp;
             self.high_hp = high_hp;
             self.low_phase_ap = low_phase_ap;
@@ -560,11 +686,16 @@ impl EqThreeDefinition {
         ];
         let freq_low_smoother = make_smoother(f64::from(settings.freq_low_hz))?;
         let freq_high_smoother = make_smoother(f64::from(settings.freq_high_hz))?;
+        let q_48 = [
+            BiquadCoefficients::butterworth_section_q(2, 0).unwrap_or(0.541_196_100_146),
+            BiquadCoefficients::butterworth_section_q(2, 1).unwrap_or(1.306_562_964_876),
+        ];
         let crossover = CrossoverPair::compute(
             f64::from(settings.freq_low_hz),
             f64::from(settings.freq_high_hz),
             settings.slope != 0,
             sample_rate,
+            q_48,
         );
         Ok(PreparedEqThree {
             settings,
@@ -573,6 +704,7 @@ impl EqThreeDefinition {
             gain_smoothers,
             freq_low_smoother,
             freq_high_smoother,
+            q_48,
             crossover,
             silence_frames: sample_rate / 2,
         })
@@ -647,6 +779,7 @@ pub struct PreparedEqThree {
     gain_smoothers: [OnePoleSmoother; 3],
     freq_low_smoother: OnePoleSmoother,
     freq_high_smoother: OnePoleSmoother,
+    q_48: [f64; 2],
     crossover: CrossoverPair,
     silence_frames: u32,
 }
@@ -737,37 +870,461 @@ struct ChannelState {
     low_ap: [[f64; 2]; 2],
 }
 
+const STEADY_CHUNK_FRAMES: usize = 64;
+
+#[inline(always)]
+fn frames_all_safe_nonzero(frames: &[StereoFrame]) -> bool {
+    const LIMIT_BITS: u32 = 1.0e10_f32.to_bits();
+    for &[l, r] in frames {
+        let lb = l.to_bits() & 0x7fff_ffff;
+        let rb = r.to_bits() & 0x7fff_ffff;
+        if lb >= LIMIT_BITS || rb >= LIMIT_BITS || (lb | rb) == 0 {
+            return false;
+        }
+    }
+    true
+}
+
+#[inline(always)]
+fn tdf2_paired_flush_stereo(
+    c: BiquadCoefficients,
+    x: [f64; 2],
+    z0: &mut [f64; 2],
+    z1: &mut [f64; 2],
+) -> [f64; 2] {
+    let y = [c.b0 * x[0] + z0[0], c.b0 * x[1] + z0[1]];
+    let n0 = [
+        c.b1 * x[0] - c.a1 * y[0] + z1[0],
+        c.b1 * x[1] - c.a1 * y[1] + z1[1],
+    ];
+    let n1 = [c.b2 * x[0] - c.a2 * y[0], c.b2 * x[1] - c.a2 * y[1]];
+    let flush_l = n0[0].abs() < QUIET_FLOOR && n1[0].abs() < QUIET_FLOOR;
+    let flush_r = n0[1].abs() < QUIET_FLOOR && n1[1].abs() < QUIET_FLOOR;
+    *z0 = [
+        if flush_l { 0.0 } else { n0[0] },
+        if flush_r { 0.0 } else { n0[1] },
+    ];
+    *z1 = [
+        if flush_l { 0.0 } else { n1[0] },
+        if flush_r { 0.0 } else { n1[1] },
+    ];
+    y
+}
+
+#[inline(always)]
+fn tdf2_unflushed_stereo(
+    c: BiquadCoefficients,
+    x: [f64; 2],
+    z0: &mut [f64; 2],
+    z1: &mut [f64; 2],
+    min_pair: &mut [f64; 2],
+) -> [f64; 2] {
+    let y = [c.b0 * x[0] + z0[0], c.b0 * x[1] + z0[1]];
+    let n0 = [
+        c.b1 * x[0] - c.a1 * y[0] + z1[0],
+        c.b1 * x[1] - c.a1 * y[1] + z1[1],
+    ];
+    let n1 = [c.b2 * x[0] - c.a2 * y[0], c.b2 * x[1] - c.a2 * y[1]];
+    *z0 = n0;
+    *z1 = n1;
+    let pm = [n0[0].abs().max(n1[0].abs()), n0[1].abs().max(n1[1].abs())];
+    *min_pair = [min_pair[0].min(pm[0]), min_pair[1].min(pm[1])];
+    y
+}
+
+#[inline(always)]
+fn tdf2_unflushed_stereo_init(
+    c: BiquadCoefficients,
+    x: [f64; 2],
+    z0: &mut [f64; 2],
+    z1: &mut [f64; 2],
+) -> ([f64; 2], [f64; 2]) {
+    let y = [c.b0 * x[0] + z0[0], c.b0 * x[1] + z0[1]];
+    let n0 = [
+        c.b1 * x[0] - c.a1 * y[0] + z1[0],
+        c.b1 * x[1] - c.a1 * y[1] + z1[1],
+    ];
+    let n1 = [c.b2 * x[0] - c.a2 * y[0], c.b2 * x[1] - c.a2 * y[1]];
+    *z0 = n0;
+    *z1 = n1;
+    let pm = [n0[0].abs().max(n1[0].abs()), n0[1].abs().max(n1[1].abs())];
+    (y, pm)
+}
+
+#[inline(never)]
+fn run_stereo_cascade_1_spec(
+    buf: &mut [[f64; 2]],
+    c0: BiquadCoefficients,
+    hl: &mut [f64; 2],
+    hr: &mut [f64; 2],
+) -> bool {
+    let Some((first, rest)) = buf.split_first_mut() else {
+        return true;
+    };
+    let mut z0 = [hl[0], hr[0]];
+    let mut z1 = [hl[1], hr[1]];
+    let (y0, mut m0) = tdf2_unflushed_stereo_init(c0, *first, &mut z0, &mut z1);
+    *first = y0;
+    for sample in rest.iter_mut() {
+        *sample = tdf2_unflushed_stereo(c0, *sample, &mut z0, &mut z1, &mut m0);
+    }
+    *hl = [z0[0], z1[0]];
+    *hr = [z0[1], z1[1]];
+    m0[0] >= QUIET_FLOOR
+        && m0[1] >= QUIET_FLOOR
+        && z0[0].is_finite()
+        && z0[1].is_finite()
+        && z1[0].is_finite()
+        && z1[1].is_finite()
+}
+
+#[inline(never)]
+fn run_stereo_cascade_2_spec(
+    buf: &mut [[f64; 2]],
+    c0: BiquadCoefficients,
+    c1: BiquadCoefficients,
+    hl: &mut [[f64; 2]; 2],
+    hr: &mut [[f64; 2]; 2],
+) -> bool {
+    let n = buf.len();
+    if n == 0 {
+        return true;
+    }
+    let mut s0_z0 = [hl[0][0], hr[0][0]];
+    let mut s0_z1 = [hl[0][1], hr[0][1]];
+    let mut s1_z0 = [hl[1][0], hr[1][0]];
+    let mut s1_z1 = [hl[1][1], hr[1][1]];
+    let (mut prev_y0, mut m0) = tdf2_unflushed_stereo_init(c0, buf[0], &mut s0_z0, &mut s0_z1);
+    let mut m1 = if n == 1 {
+        let (y1, m1) = tdf2_unflushed_stereo_init(c1, prev_y0, &mut s1_z0, &mut s1_z1);
+        buf[0] = y1;
+        m1
+    } else {
+        let cur_y0 = tdf2_unflushed_stereo(c0, buf[1], &mut s0_z0, &mut s0_z1, &mut m0);
+        let (y1, mut m1) = tdf2_unflushed_stereo_init(c1, prev_y0, &mut s1_z0, &mut s1_z1);
+        buf[0] = y1;
+        prev_y0 = cur_y0;
+        for i in 2..n {
+            let cur_y0 = tdf2_unflushed_stereo(c0, buf[i], &mut s0_z0, &mut s0_z1, &mut m0);
+            buf[i - 1] = tdf2_unflushed_stereo(c1, prev_y0, &mut s1_z0, &mut s1_z1, &mut m1);
+            prev_y0 = cur_y0;
+        }
+        buf[n - 1] = tdf2_unflushed_stereo(c1, prev_y0, &mut s1_z0, &mut s1_z1, &mut m1);
+        m1
+    };
+    let _ = &mut m1;
+    hl[0] = [s0_z0[0], s0_z1[0]];
+    hr[0] = [s0_z0[1], s0_z1[1]];
+    hl[1] = [s1_z0[0], s1_z1[0]];
+    hr[1] = [s1_z0[1], s1_z1[1]];
+    m0[0].min(m1[0]) >= QUIET_FLOOR
+        && m0[1].min(m1[1]) >= QUIET_FLOOR
+        && s0_z0[0].is_finite()
+        && s0_z0[1].is_finite()
+        && s0_z1[0].is_finite()
+        && s0_z1[1].is_finite()
+        && s1_z0[0].is_finite()
+        && s1_z0[1].is_finite()
+        && s1_z1[0].is_finite()
+        && s1_z1[1].is_finite()
+}
+
+#[inline(never)]
+fn run_stereo_cascade_2_out_spec(
+    src: &[[f64; 2]],
+    dst: &mut [[f64; 2]],
+    c0: BiquadCoefficients,
+    c1: BiquadCoefficients,
+    hl: &mut [[f64; 2]; 2],
+    hr: &mut [[f64; 2]; 2],
+) -> bool {
+    let n = src.len().min(dst.len());
+    if n == 0 {
+        return true;
+    }
+    let mut s0_z0 = [hl[0][0], hr[0][0]];
+    let mut s0_z1 = [hl[0][1], hr[0][1]];
+    let mut s1_z0 = [hl[1][0], hr[1][0]];
+    let mut s1_z1 = [hl[1][1], hr[1][1]];
+    let (mut prev_y0, mut m0) = tdf2_unflushed_stereo_init(c0, src[0], &mut s0_z0, &mut s0_z1);
+    let m1 = if n == 1 {
+        let (y1, m1) = tdf2_unflushed_stereo_init(c1, prev_y0, &mut s1_z0, &mut s1_z1);
+        dst[0] = y1;
+        m1
+    } else {
+        let cur_y0 = tdf2_unflushed_stereo(c0, src[1], &mut s0_z0, &mut s0_z1, &mut m0);
+        let (y1, mut m1) = tdf2_unflushed_stereo_init(c1, prev_y0, &mut s1_z0, &mut s1_z1);
+        dst[0] = y1;
+        prev_y0 = cur_y0;
+        for i in 2..n {
+            let cur_y0 = tdf2_unflushed_stereo(c0, src[i], &mut s0_z0, &mut s0_z1, &mut m0);
+            dst[i - 1] = tdf2_unflushed_stereo(c1, prev_y0, &mut s1_z0, &mut s1_z1, &mut m1);
+            prev_y0 = cur_y0;
+        }
+        dst[n - 1] = tdf2_unflushed_stereo(c1, prev_y0, &mut s1_z0, &mut s1_z1, &mut m1);
+        m1
+    };
+    hl[0] = [s0_z0[0], s0_z1[0]];
+    hr[0] = [s0_z0[1], s0_z1[1]];
+    hl[1] = [s1_z0[0], s1_z1[0]];
+    hr[1] = [s1_z0[1], s1_z1[1]];
+    m0[0].min(m1[0]) >= QUIET_FLOOR
+        && m0[1].min(m1[1]) >= QUIET_FLOOR
+        && s0_z0[0].is_finite()
+        && s0_z0[1].is_finite()
+        && s0_z1[0].is_finite()
+        && s0_z1[1].is_finite()
+        && s1_z0[0].is_finite()
+        && s1_z0[1].is_finite()
+        && s1_z1[0].is_finite()
+        && s1_z1[1].is_finite()
+}
+
+#[inline(always)]
+fn run_stereo_cascade_4_spec(
+    buf: &mut [[f64; 2]],
+    c: &[BiquadCoefficients; 4],
+    hl: &mut [[f64; 2]; 4],
+    hr: &mut [[f64; 2]; 4],
+) -> bool {
+    let mut l0 = [hl[0], hl[1]];
+    let mut r0 = [hr[0], hr[1]];
+    let ok0 = run_stereo_cascade_2_spec(buf, c[0], c[1], &mut l0, &mut r0);
+    hl[0] = l0[0];
+    hl[1] = l0[1];
+    hr[0] = r0[0];
+    hr[1] = r0[1];
+
+    let mut l1 = [hl[2], hl[3]];
+    let mut r1 = [hr[2], hr[3]];
+    let ok1 = run_stereo_cascade_2_spec(buf, c[2], c[3], &mut l1, &mut r1);
+    hl[2] = l1[0];
+    hl[3] = l1[1];
+    hr[2] = r1[0];
+    hr[3] = r1[1];
+    ok0 & ok1
+}
+
+#[inline(always)]
+fn run_stereo_cascade_4_out_spec(
+    src: &[[f64; 2]],
+    dst: &mut [[f64; 2]],
+    c: &[BiquadCoefficients; 4],
+    hl: &mut [[f64; 2]; 4],
+    hr: &mut [[f64; 2]; 4],
+) -> bool {
+    let mut l0 = [hl[0], hl[1]];
+    let mut r0 = [hr[0], hr[1]];
+    let ok0 = run_stereo_cascade_2_out_spec(src, dst, c[0], c[1], &mut l0, &mut r0);
+    hl[0] = l0[0];
+    hl[1] = l0[1];
+    hr[0] = r0[0];
+    hr[1] = r0[1];
+
+    let mut l1 = [hl[2], hl[3]];
+    let mut r1 = [hr[2], hr[3]];
+    let ok1 = run_stereo_cascade_2_spec(dst, c[2], c[3], &mut l1, &mut r1);
+    hl[2] = l1[0];
+    hl[3] = l1[1];
+    hr[2] = r1[0];
+    hr[3] = r1[1];
+    ok0 & ok1
+}
+
+#[inline(always)]
+fn run_chunk_crossover_spec<const SLOPE_48: bool>(
+    chunk: &[StereoFrame],
+    low_buf: &mut [[f64; 2]; STEADY_CHUNK_FRAMES],
+    upper_buf: &mut [[f64; 2]; STEADY_CHUNK_FRAMES],
+    mid_buf: &mut [[f64; 2]; STEADY_CHUNK_FRAMES],
+    channels: &mut [ChannelState; 2],
+    c: &CrossoverPair,
+) -> bool {
+    let n = chunk.len();
+    let low = &mut low_buf[..n];
+    let upper = &mut upper_buf[..n];
+    let mid = &mut mid_buf[..n];
+    for i in 0..n {
+        let s = [f64::from(chunk[i][0]), f64::from(chunk[i][1])];
+        low[i] = s;
+        upper[i] = s;
+    }
+    let mut ch = *channels;
+    let [ch_l, ch_r] = &mut ch;
+    let ok = if SLOPE_48 {
+        run_stereo_cascade_4_spec(low, &c.low_lp, &mut ch_l.low_lp, &mut ch_r.low_lp)
+            & run_stereo_cascade_2_spec(
+                low,
+                c.low_phase_ap[0],
+                c.low_phase_ap[1],
+                &mut ch_l.low_ap,
+                &mut ch_r.low_ap,
+            )
+            & run_stereo_cascade_4_spec(upper, &c.low_hp, &mut ch_l.low_hp, &mut ch_r.low_hp)
+            & run_stereo_cascade_4_out_spec(
+                upper,
+                mid,
+                &c.high_lp,
+                &mut ch_l.high_lp,
+                &mut ch_r.high_lp,
+            )
+            & run_stereo_cascade_4_spec(upper, &c.high_hp, &mut ch_l.high_hp, &mut ch_r.high_hp)
+    } else {
+        let mut l_lp = [ch_l.low_lp[0], ch_l.low_lp[1]];
+        let mut r_lp = [ch_r.low_lp[0], ch_r.low_lp[1]];
+        let ok0 = run_stereo_cascade_2_spec(low, c.low_lp[0], c.low_lp[1], &mut l_lp, &mut r_lp);
+        ch_l.low_lp[0] = l_lp[0];
+        ch_l.low_lp[1] = l_lp[1];
+        ch_r.low_lp[0] = r_lp[0];
+        ch_r.low_lp[1] = r_lp[1];
+
+        let ok1 = run_stereo_cascade_1_spec(
+            low,
+            c.low_phase_ap[0],
+            &mut ch_l.low_ap[0],
+            &mut ch_r.low_ap[0],
+        );
+
+        let mut l_hp = [ch_l.low_hp[0], ch_l.low_hp[1]];
+        let mut r_hp = [ch_r.low_hp[0], ch_r.low_hp[1]];
+        let ok2 = run_stereo_cascade_2_spec(upper, c.low_hp[0], c.low_hp[1], &mut l_hp, &mut r_hp);
+        ch_l.low_hp[0] = l_hp[0];
+        ch_l.low_hp[1] = l_hp[1];
+        ch_r.low_hp[0] = r_hp[0];
+        ch_r.low_hp[1] = r_hp[1];
+
+        let mut l_hlp = [ch_l.high_lp[0], ch_l.high_lp[1]];
+        let mut r_hlp = [ch_r.high_lp[0], ch_r.high_lp[1]];
+        let ok3 = run_stereo_cascade_2_out_spec(
+            upper,
+            mid,
+            c.high_lp[0],
+            c.high_lp[1],
+            &mut l_hlp,
+            &mut r_hlp,
+        );
+        ch_l.high_lp[0] = l_hlp[0];
+        ch_l.high_lp[1] = l_hlp[1];
+        ch_r.high_lp[0] = r_hlp[0];
+        ch_r.high_lp[1] = r_hlp[1];
+
+        let mut l_hhp = [ch_l.high_hp[0], ch_l.high_hp[1]];
+        let mut r_hhp = [ch_r.high_hp[0], ch_r.high_hp[1]];
+        let ok4 =
+            run_stereo_cascade_2_spec(upper, c.high_hp[0], c.high_hp[1], &mut l_hhp, &mut r_hhp);
+        ch_l.high_hp[0] = l_hhp[0];
+        ch_l.high_hp[1] = l_hhp[1];
+        ch_r.high_hp[0] = r_hhp[0];
+        ch_r.high_hp[1] = r_hhp[1];
+
+        ok0 & ok1 & ok2 & ok3 & ok4
+    };
+    if ok {
+        *channels = ch;
+        true
+    } else {
+        false
+    }
+}
+
+#[inline(always)]
+fn process_stereo_frame_channels<const SLOPE_48: bool>(
+    channels: &mut [ChannelState; 2],
+    input: [f64; 2],
+    c: &CrossoverPair,
+    gains: [f64; 3],
+) -> [f64; 2] {
+    let stages = if SLOPE_48 { 4 } else { 2 };
+    let ap_stages = if SLOPE_48 { 2 } else { 1 };
+    let [ch_l, ch_r] = channels;
+    let mut low_raw = input;
+    let mut upper = input;
+    for i in 0..stages {
+        let mut z0 = [ch_l.low_lp[i][0], ch_r.low_lp[i][0]];
+        let mut z1 = [ch_l.low_lp[i][1], ch_r.low_lp[i][1]];
+        low_raw = tdf2_paired_flush_stereo(c.low_lp[i], low_raw, &mut z0, &mut z1);
+        ch_l.low_lp[i] = [z0[0], z1[0]];
+        ch_r.low_lp[i] = [z0[1], z1[1]];
+
+        let mut hz0 = [ch_l.low_hp[i][0], ch_r.low_hp[i][0]];
+        let mut hz1 = [ch_l.low_hp[i][1], ch_r.low_hp[i][1]];
+        upper = tdf2_paired_flush_stereo(c.low_hp[i], upper, &mut hz0, &mut hz1);
+        ch_l.low_hp[i] = [hz0[0], hz1[0]];
+        ch_r.low_hp[i] = [hz0[1], hz1[1]];
+    }
+    let mut mid = upper;
+    let mut high = upper;
+    for i in 0..stages {
+        let mut z0 = [ch_l.high_lp[i][0], ch_r.high_lp[i][0]];
+        let mut z1 = [ch_l.high_lp[i][1], ch_r.high_lp[i][1]];
+        mid = tdf2_paired_flush_stereo(c.high_lp[i], mid, &mut z0, &mut z1);
+        ch_l.high_lp[i] = [z0[0], z1[0]];
+        ch_r.high_lp[i] = [z0[1], z1[1]];
+
+        let mut hz0 = [ch_l.high_hp[i][0], ch_r.high_hp[i][0]];
+        let mut hz1 = [ch_l.high_hp[i][1], ch_r.high_hp[i][1]];
+        high = tdf2_paired_flush_stereo(c.high_hp[i], high, &mut hz0, &mut hz1);
+        ch_l.high_hp[i] = [hz0[0], hz1[0]];
+        ch_r.high_hp[i] = [hz0[1], hz1[1]];
+    }
+    let mut low = low_raw;
+    for i in 0..ap_stages {
+        let mut z0 = [ch_l.low_ap[i][0], ch_r.low_ap[i][0]];
+        let mut z1 = [ch_l.low_ap[i][1], ch_r.low_ap[i][1]];
+        low = tdf2_paired_flush_stereo(c.low_phase_ap[i], low, &mut z0, &mut z1);
+        ch_l.low_ap[i] = [z0[0], z1[0]];
+        ch_r.low_ap[i] = [z0[1], z1[1]];
+    }
+    [
+        flush_quiet(low[0] * gains[0] + mid[0] * gains[1] + high[0] * gains[2]),
+        flush_quiet(low[1] * gains[0] + mid[1] * gains[1] + high[1] * gains[2]),
+    ]
+}
+
+#[inline(always)]
+fn process_frame_split<const SLOPE_48: bool, const BYPASSED: bool>(
+    channels: &mut [ChannelState; 2],
+    silent_frames: &mut u32,
+    history_clear: &mut bool,
+    silence_limit: u32,
+    crossover: &CrossoverPair,
+    gains: [f64; 3],
+    frame: &mut StereoFrame,
+) {
+    let mut sample = *frame;
+    if !sample[0].is_finite() || !sample[1].is_finite() {
+        sample = [0.0; 2];
+    }
+    if sample == [0.0; 2] {
+        *silent_frames = silent_frames.saturating_add(1).min(silence_limit);
+        if *silent_frames == silence_limit {
+            if !*history_clear {
+                *channels = [ChannelState::default(); 2];
+                *history_clear = true;
+            }
+            if !BYPASSED {
+                *frame = sample;
+            }
+            return;
+        }
+    } else {
+        *silent_frames = 0;
+    }
+    *history_clear = false;
+    let out = process_stereo_frame_channels::<SLOPE_48>(
+        channels,
+        [f64::from(sample[0]), f64::from(sample[1])],
+        crossover,
+        gains,
+    );
+    if !BYPASSED {
+        *frame = [out[0] as f32, out[1] as f32];
+    }
+}
+
 impl ChannelState {
     fn is_clear(&self) -> bool {
         *self == Self::default()
-    }
-
-    #[inline(always)]
-    fn process<const SLOPE_48: bool>(
-        &mut self,
-        input: f64,
-        c: &CrossoverPair,
-        gains: [f64; 3],
-    ) -> f64 {
-        let stages = if SLOPE_48 { 4 } else { 2 };
-        let ap_stages = if SLOPE_48 { 2 } else { 1 };
-        let mut low_raw = input;
-        let mut upper = input;
-        for i in 0..stages {
-            low_raw = c.low_lp[i].process_tdf2_paired_flush(low_raw, &mut self.low_lp[i]);
-            upper = c.low_hp[i].process_tdf2_paired_flush(upper, &mut self.low_hp[i]);
-        }
-        let mut mid = upper;
-        let mut high = upper;
-        for i in 0..stages {
-            mid = c.high_lp[i].process_tdf2_paired_flush(mid, &mut self.high_lp[i]);
-            high = c.high_hp[i].process_tdf2_paired_flush(high, &mut self.high_hp[i]);
-        }
-        let mut low = low_raw;
-        for i in 0..ap_stages {
-            low = c.low_phase_ap[i].process_tdf2_paired_flush(low, &mut self.low_ap[i]);
-        }
-        flush_quiet(low * gains[0] + mid * gains[1] + high * gains[2])
     }
 }
 
@@ -800,6 +1357,7 @@ impl EqThreeRuntime {
                 self.freq_high.value(),
                 self.slope_48,
                 self.base.sample_rate,
+                self.base.q_48,
             );
         }
     }
@@ -825,6 +1383,7 @@ impl EqThreeRuntime {
                         self.freq_high.value(),
                         self.slope_48,
                         self.base.sample_rate,
+                        self.base.q_48,
                     );
                 }
             }
@@ -849,59 +1408,501 @@ impl EqThreeRuntime {
         if !self.freq_low.is_settled() || !self.freq_high.is_settled() {
             let fl = self.freq_low.advance();
             let fh = self.freq_high.advance();
-            self.crossover
-                .update_frequencies(fl, fh, self.slope_48, self.base.sample_rate);
+            self.crossover.update_frequencies(
+                fl,
+                fh,
+                self.slope_48,
+                self.base.sample_rate,
+                self.base.q_48,
+            );
         }
         gains
-    }
-
-    #[inline(always)]
-    fn process_frame_params<const SLOPE_48: bool, const BYPASSED: bool>(
-        &mut self,
-        frame: &mut StereoFrame,
-        crossover: &CrossoverPair,
-        gains: [f64; 3],
-    ) {
-        let mut sample = *frame;
-        if !sample[0].is_finite() || !sample[1].is_finite() {
-            sample = [0.0; 2];
-        }
-        if sample == [0.0; 2] {
-            let limit = self.base.silence_frames;
-            self.silent_frames = self.silent_frames.saturating_add(1).min(limit);
-            if self.silent_frames == limit {
-                if !self.history_clear {
-                    self.channels = [ChannelState::default(); 2];
-                    self.history_clear = true;
-                }
-                if !BYPASSED {
-                    *frame = sample;
-                }
-                return;
-            }
-        } else {
-            self.silent_frames = 0;
-        }
-        self.history_clear = false;
-        let out0 =
-            self.channels[0].process::<SLOPE_48>(f64::from(sample[0]), crossover, gains) as f32;
-        let out1 =
-            self.channels[1].process::<SLOPE_48>(f64::from(sample[1]), crossover, gains) as f32;
-        if !BYPASSED {
-            *frame = [out0, out1];
-        }
     }
 
     #[inline]
     fn process_frame(&mut self, frame: &mut StereoFrame, bypassed: bool) {
         let gains = self.advance_parameters();
-        let crossover = self.crossover;
+        let silence_limit = self.base.silence_frames;
         match (self.slope_48, bypassed) {
-            (false, false) => self.process_frame_params::<false, false>(frame, &crossover, gains),
-            (true, false) => self.process_frame_params::<true, false>(frame, &crossover, gains),
-            (false, true) => self.process_frame_params::<false, true>(frame, &crossover, gains),
-            (true, true) => self.process_frame_params::<true, true>(frame, &crossover, gains),
+            (false, false) => process_frame_split::<false, false>(
+                &mut self.channels,
+                &mut self.silent_frames,
+                &mut self.history_clear,
+                silence_limit,
+                &self.crossover,
+                gains,
+                frame,
+            ),
+            (true, false) => process_frame_split::<true, false>(
+                &mut self.channels,
+                &mut self.silent_frames,
+                &mut self.history_clear,
+                silence_limit,
+                &self.crossover,
+                gains,
+                frame,
+            ),
+            (false, true) => process_frame_split::<false, true>(
+                &mut self.channels,
+                &mut self.silent_frames,
+                &mut self.history_clear,
+                silence_limit,
+                &self.crossover,
+                gains,
+                frame,
+            ),
+            (true, true) => process_frame_split::<true, true>(
+                &mut self.channels,
+                &mut self.silent_frames,
+                &mut self.history_clear,
+                silence_limit,
+                &self.crossover,
+                gains,
+                frame,
+            ),
         }
+    }
+
+    fn process_steady_finite_nonzero<const SLOPE_48: bool, const BYPASSED: bool>(
+        &mut self,
+        frames: &mut [StereoFrame],
+        gains: [f64; 3],
+    ) {
+        let silence_limit = self.base.silence_frames;
+        let mut low_buf = [[0.0_f64; 2]; STEADY_CHUNK_FRAMES];
+        let mut upper_buf = [[0.0_f64; 2]; STEADY_CHUNK_FRAMES];
+        let mut mid_buf = [[0.0_f64; 2]; STEADY_CHUNK_FRAMES];
+        let g0 = gains[0];
+        let g1 = gains[1];
+        let g2 = gains[2];
+        for chunk in frames.chunks_mut(STEADY_CHUNK_FRAMES) {
+            let n = chunk.len();
+            if run_chunk_crossover_spec::<SLOPE_48>(
+                chunk,
+                &mut low_buf,
+                &mut upper_buf,
+                &mut mid_buf,
+                &mut self.channels,
+                &self.crossover,
+            ) {
+                self.silent_frames = 0;
+                self.history_clear = false;
+                if !BYPASSED {
+                    for i in 0..n {
+                        let l = flush_quiet(
+                            low_buf[i][0] * g0 + mid_buf[i][0] * g1 + upper_buf[i][0] * g2,
+                        );
+                        let r = flush_quiet(
+                            low_buf[i][1] * g0 + mid_buf[i][1] * g1 + upper_buf[i][1] * g2,
+                        );
+                        chunk[i] = [l as f32, r as f32];
+                    }
+                }
+            } else {
+                for frame in chunk.iter_mut() {
+                    process_frame_split::<SLOPE_48, BYPASSED>(
+                        &mut self.channels,
+                        &mut self.silent_frames,
+                        &mut self.history_clear,
+                        silence_limit,
+                        &self.crossover,
+                        gains,
+                        frame,
+                    );
+                }
+            }
+        }
+    }
+
+    #[inline(never)]
+    fn process_automated_gains_fast<const SLOPE_48: bool, const BYPASSED: bool>(
+        &mut self,
+        frames: &mut [StereoFrame],
+        resolved: &mut crate::parameter_binding::Resolved<STATE_WORDS>,
+        varying_slot: usize,
+        lane_values: &[Option<ParameterValue>],
+    ) -> Result<(), DeviceContractError> {
+        let silence_limit = self.base.silence_frames;
+        let mut low_buf = [[0.0_f64; 2]; STEADY_CHUNK_FRAMES];
+        let mut upper_buf = [[0.0_f64; 2]; STEADY_CHUNK_FRAMES];
+        let mut mid_buf = [[0.0_f64; 2]; STEADY_CHUNK_FRAMES];
+        let mut chunk_gains = [[0.0_f64; 3]; STEADY_CHUNK_FRAMES];
+        let mut base_offset = 0_usize;
+        for chunk in frames.chunks_mut(STEADY_CHUNK_FRAMES) {
+            let n = chunk.len();
+            for (i, slot) in chunk_gains[..n].iter_mut().enumerate() {
+                let offset = base_offset + i;
+                if offset > 0
+                    && let Some(slot_idx) = self.controls.update_initialized_single_varying(
+                        &BINDINGS,
+                        resolved,
+                        varying_slot,
+                        lane_values[offset],
+                    )?
+                {
+                    let effective = *self.controls.effective_ref();
+                    self.apply_single_target(slot_idx, effective);
+                }
+                *slot = [
+                    self.gains[0].advance(),
+                    self.gains[1].advance(),
+                    self.gains[2].advance(),
+                ];
+            }
+            base_offset += n;
+            if run_chunk_crossover_spec::<SLOPE_48>(
+                chunk,
+                &mut low_buf,
+                &mut upper_buf,
+                &mut mid_buf,
+                &mut self.channels,
+                &self.crossover,
+            ) {
+                self.silent_frames = 0;
+                self.history_clear = false;
+                if !BYPASSED {
+                    for i in 0..n {
+                        let [g0, g1, g2] = chunk_gains[i];
+                        let l = flush_quiet(
+                            low_buf[i][0] * g0 + mid_buf[i][0] * g1 + upper_buf[i][0] * g2,
+                        );
+                        let r = flush_quiet(
+                            low_buf[i][1] * g0 + mid_buf[i][1] * g1 + upper_buf[i][1] * g2,
+                        );
+                        chunk[i] = [l as f32, r as f32];
+                    }
+                }
+            } else {
+                for (frame, &g) in chunk.iter_mut().zip(chunk_gains[..n].iter()) {
+                    process_frame_split::<SLOPE_48, BYPASSED>(
+                        &mut self.channels,
+                        &mut self.silent_frames,
+                        &mut self.history_clear,
+                        silence_limit,
+                        &self.crossover,
+                        g,
+                        frame,
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn process_automated_freq_low_fast<const SLOPE_48: bool, const BYPASSED: bool>(
+        &mut self,
+        frames: &mut [StereoFrame],
+        resolved: &mut crate::parameter_binding::Resolved<STATE_WORDS>,
+        varying_slot: usize,
+        lane_values: &[Option<ParameterValue>],
+        fh_raw: f64,
+        gains: [f64; 3],
+    ) -> Result<(), DeviceContractError> {
+        let rate = f64::from(self.base.sample_rate);
+        let q_48 = self.base.q_48;
+        let silence_limit = self.base.silence_frames;
+        let mut low_buf = [[0.0_f64; 2]; STEADY_CHUNK_FRAMES];
+        let mut upper_buf = [[0.0_f64; 2]; STEADY_CHUNK_FRAMES];
+        let mut mid_buf = [[0.0_f64; 2]; STEADY_CHUNK_FRAMES];
+        let mut chunk_fl = [0.0_f64; STEADY_CHUNK_FRAMES];
+        let g0 = gains[0];
+        let g1 = gains[1];
+        let g2 = gains[2];
+        let mut base_offset = 0_usize;
+        for chunk in frames.chunks_mut(STEADY_CHUNK_FRAMES) {
+            let n = chunk.len();
+            for (i, slot) in chunk_fl[..n].iter_mut().enumerate() {
+                let offset = base_offset + i;
+                if offset > 0
+                    && self
+                        .controls
+                        .update_initialized_single_varying(
+                            &BINDINGS,
+                            resolved,
+                            varying_slot,
+                            lane_values[offset],
+                        )?
+                        .is_some()
+                {
+                    let hz = self.controls.effective_ref().freq_low_hz;
+                    self.freq_low.set_target(f64::from(hz));
+                }
+                let fl = self.freq_low.advance();
+                *slot = effective_frequencies(fl, fh_raw, self.base.sample_rate).0;
+            }
+            base_offset += n;
+            let start_fl = self.crossover.eff_low_hz;
+            let start_lp = self.crossover.low_lp;
+            let start_hp = self.crossover.low_hp;
+            let mut prev_fl = start_fl;
+            let mut cur_lp = start_lp;
+            let mut cur_hp = start_hp;
+            let mut ch = self.channels;
+            let [ch_l, ch_r] = &mut ch;
+            let c = &self.crossover;
+            let ok = if SLOPE_48 {
+                let mut lp0_z0 = [ch_l.low_lp[0][0], ch_r.low_lp[0][0]];
+                let mut lp0_z1 = [ch_l.low_lp[0][1], ch_r.low_lp[0][1]];
+                let mut lp1_z0 = [ch_l.low_lp[1][0], ch_r.low_lp[1][0]];
+                let mut lp1_z1 = [ch_l.low_lp[1][1], ch_r.low_lp[1][1]];
+                let mut lp2_z0 = [ch_l.low_lp[2][0], ch_r.low_lp[2][0]];
+                let mut lp2_z1 = [ch_l.low_lp[2][1], ch_r.low_lp[2][1]];
+                let mut lp3_z0 = [ch_l.low_lp[3][0], ch_r.low_lp[3][0]];
+                let mut lp3_z1 = [ch_l.low_lp[3][1], ch_r.low_lp[3][1]];
+                let mut hp0_z0 = [ch_l.low_hp[0][0], ch_r.low_hp[0][0]];
+                let mut hp0_z1 = [ch_l.low_hp[0][1], ch_r.low_hp[0][1]];
+                let mut hp1_z0 = [ch_l.low_hp[1][0], ch_r.low_hp[1][0]];
+                let mut hp1_z1 = [ch_l.low_hp[1][1], ch_r.low_hp[1][1]];
+                let mut hp2_z0 = [ch_l.low_hp[2][0], ch_r.low_hp[2][0]];
+                let mut hp2_z1 = [ch_l.low_hp[2][1], ch_r.low_hp[2][1]];
+                let mut hp3_z0 = [ch_l.low_hp[3][0], ch_r.low_hp[3][0]];
+                let mut hp3_z1 = [ch_l.low_hp[3][1], ch_r.low_hp[3][1]];
+                let mut ml0 = [f64::INFINITY; 2];
+                let mut ml1 = [f64::INFINITY; 2];
+                let mut ml2 = [f64::INFINITY; 2];
+                let mut ml3 = [f64::INFINITY; 2];
+                let mut mh0 = [f64::INFINITY; 2];
+                let mut mh1 = [f64::INFINITY; 2];
+                let mut mh2 = [f64::INFINITY; 2];
+                let mut mh3 = [f64::INFINITY; 2];
+                for i in 0..n {
+                    let fl = chunk_fl[i];
+                    if fl != prev_fl {
+                        let (lp, hp) = CrossoverPair::compute_low_side(fl, rate, true, q_48);
+                        cur_lp = lp;
+                        cur_hp = hp;
+                        prev_fl = fl;
+                    }
+                    let s = [f64::from(chunk[i][0]), f64::from(chunk[i][1])];
+                    let ly0 =
+                        tdf2_unflushed_stereo(cur_lp[0], s, &mut lp0_z0, &mut lp0_z1, &mut ml0);
+                    let ly1 =
+                        tdf2_unflushed_stereo(cur_lp[1], ly0, &mut lp1_z0, &mut lp1_z1, &mut ml1);
+                    let ly2 =
+                        tdf2_unflushed_stereo(cur_lp[2], ly1, &mut lp2_z0, &mut lp2_z1, &mut ml2);
+                    low_buf[i] =
+                        tdf2_unflushed_stereo(cur_lp[3], ly2, &mut lp3_z0, &mut lp3_z1, &mut ml3);
+
+                    let hy0 =
+                        tdf2_unflushed_stereo(cur_hp[0], s, &mut hp0_z0, &mut hp0_z1, &mut mh0);
+                    let hy1 =
+                        tdf2_unflushed_stereo(cur_hp[1], hy0, &mut hp1_z0, &mut hp1_z1, &mut mh1);
+                    let hy2 =
+                        tdf2_unflushed_stereo(cur_hp[2], hy1, &mut hp2_z0, &mut hp2_z1, &mut mh2);
+                    upper_buf[i] =
+                        tdf2_unflushed_stereo(cur_hp[3], hy2, &mut hp3_z0, &mut hp3_z1, &mut mh3);
+                }
+                ch_l.low_lp = [
+                    [lp0_z0[0], lp0_z1[0]],
+                    [lp1_z0[0], lp1_z1[0]],
+                    [lp2_z0[0], lp2_z1[0]],
+                    [lp3_z0[0], lp3_z1[0]],
+                ];
+                ch_r.low_lp = [
+                    [lp0_z0[1], lp0_z1[1]],
+                    [lp1_z0[1], lp1_z1[1]],
+                    [lp2_z0[1], lp2_z1[1]],
+                    [lp3_z0[1], lp3_z1[1]],
+                ];
+                ch_l.low_hp = [
+                    [hp0_z0[0], hp0_z1[0]],
+                    [hp1_z0[0], hp1_z1[0]],
+                    [hp2_z0[0], hp2_z1[0]],
+                    [hp3_z0[0], hp3_z1[0]],
+                ];
+                ch_r.low_hp = [
+                    [hp0_z0[1], hp0_z1[1]],
+                    [hp1_z0[1], hp1_z1[1]],
+                    [hp2_z0[1], hp2_z1[1]],
+                    [hp3_z0[1], hp3_z1[1]],
+                ];
+                let min_l = ml0[0]
+                    .min(ml1[0])
+                    .min(ml2[0])
+                    .min(ml3[0])
+                    .min(mh0[0])
+                    .min(mh1[0])
+                    .min(mh2[0])
+                    .min(mh3[0]);
+                let min_r = ml0[1]
+                    .min(ml1[1])
+                    .min(ml2[1])
+                    .min(ml3[1])
+                    .min(mh0[1])
+                    .min(mh1[1])
+                    .min(mh2[1])
+                    .min(mh3[1]);
+                let low_ok = min_l >= QUIET_FLOOR
+                    && min_r >= QUIET_FLOOR
+                    && ch_l.low_lp.iter().flatten().all(|v| v.is_finite())
+                    && ch_r.low_lp.iter().flatten().all(|v| v.is_finite())
+                    && ch_l.low_hp.iter().flatten().all(|v| v.is_finite())
+                    && ch_r.low_hp.iter().flatten().all(|v| v.is_finite());
+                low_ok
+                    & run_stereo_cascade_2_spec(
+                        &mut low_buf[..n],
+                        c.low_phase_ap[0],
+                        c.low_phase_ap[1],
+                        &mut ch_l.low_ap,
+                        &mut ch_r.low_ap,
+                    )
+                    & run_stereo_cascade_4_out_spec(
+                        &upper_buf[..n],
+                        &mut mid_buf[..n],
+                        &c.high_lp,
+                        &mut ch_l.high_lp,
+                        &mut ch_r.high_lp,
+                    )
+                    & run_stereo_cascade_4_spec(
+                        &mut upper_buf[..n],
+                        &c.high_hp,
+                        &mut ch_l.high_hp,
+                        &mut ch_r.high_hp,
+                    )
+            } else {
+                let mut lp0_z0 = [ch_l.low_lp[0][0], ch_r.low_lp[0][0]];
+                let mut lp0_z1 = [ch_l.low_lp[0][1], ch_r.low_lp[0][1]];
+                let mut lp1_z0 = [ch_l.low_lp[1][0], ch_r.low_lp[1][0]];
+                let mut lp1_z1 = [ch_l.low_lp[1][1], ch_r.low_lp[1][1]];
+                let mut hp0_z0 = [ch_l.low_hp[0][0], ch_r.low_hp[0][0]];
+                let mut hp0_z1 = [ch_l.low_hp[0][1], ch_r.low_hp[0][1]];
+                let mut hp1_z0 = [ch_l.low_hp[1][0], ch_r.low_hp[1][0]];
+                let mut hp1_z1 = [ch_l.low_hp[1][1], ch_r.low_hp[1][1]];
+                let mut ml0 = [f64::INFINITY; 2];
+                let mut ml1 = [f64::INFINITY; 2];
+                let mut mh0 = [f64::INFINITY; 2];
+                let mut mh1 = [f64::INFINITY; 2];
+                for i in 0..n {
+                    let fl = chunk_fl[i];
+                    if fl != prev_fl {
+                        let (lp, hp) = CrossoverPair::compute_low_side(fl, rate, false, q_48);
+                        cur_lp = lp;
+                        cur_hp = hp;
+                        prev_fl = fl;
+                    }
+                    let s = [f64::from(chunk[i][0]), f64::from(chunk[i][1])];
+                    let ly0 =
+                        tdf2_unflushed_stereo(cur_lp[0], s, &mut lp0_z0, &mut lp0_z1, &mut ml0);
+                    low_buf[i] =
+                        tdf2_unflushed_stereo(cur_lp[1], ly0, &mut lp1_z0, &mut lp1_z1, &mut ml1);
+                    let hy0 =
+                        tdf2_unflushed_stereo(cur_hp[0], s, &mut hp0_z0, &mut hp0_z1, &mut mh0);
+                    upper_buf[i] =
+                        tdf2_unflushed_stereo(cur_hp[1], hy0, &mut hp1_z0, &mut hp1_z1, &mut mh1);
+                }
+                ch_l.low_lp[0] = [lp0_z0[0], lp0_z1[0]];
+                ch_r.low_lp[0] = [lp0_z0[1], lp0_z1[1]];
+                ch_l.low_lp[1] = [lp1_z0[0], lp1_z1[0]];
+                ch_r.low_lp[1] = [lp1_z0[1], lp1_z1[1]];
+                ch_l.low_hp[0] = [hp0_z0[0], hp0_z1[0]];
+                ch_r.low_hp[0] = [hp0_z0[1], hp0_z1[1]];
+                ch_l.low_hp[1] = [hp1_z0[0], hp1_z1[0]];
+                ch_r.low_hp[1] = [hp1_z0[1], hp1_z1[1]];
+
+                let min_l = ml0[0].min(ml1[0]).min(mh0[0]).min(mh1[0]);
+                let min_r = ml0[1].min(ml1[1]).min(mh0[1]).min(mh1[1]);
+                let low_ok = min_l >= QUIET_FLOOR
+                    && min_r >= QUIET_FLOOR
+                    && lp0_z0[0].is_finite()
+                    && lp0_z0[1].is_finite()
+                    && lp0_z1[0].is_finite()
+                    && lp0_z1[1].is_finite()
+                    && lp1_z0[0].is_finite()
+                    && lp1_z0[1].is_finite()
+                    && lp1_z1[0].is_finite()
+                    && lp1_z1[1].is_finite()
+                    && hp0_z0[0].is_finite()
+                    && hp0_z0[1].is_finite()
+                    && hp0_z1[0].is_finite()
+                    && hp0_z1[1].is_finite()
+                    && hp1_z0[0].is_finite()
+                    && hp1_z0[1].is_finite()
+                    && hp1_z1[0].is_finite()
+                    && hp1_z1[1].is_finite();
+
+                let ok1 = run_stereo_cascade_1_spec(
+                    &mut low_buf[..n],
+                    c.low_phase_ap[0],
+                    &mut ch_l.low_ap[0],
+                    &mut ch_r.low_ap[0],
+                );
+                let mut l_hlp = [ch_l.high_lp[0], ch_l.high_lp[1]];
+                let mut r_hlp = [ch_r.high_lp[0], ch_r.high_lp[1]];
+                let ok2 = run_stereo_cascade_2_out_spec(
+                    &upper_buf[..n],
+                    &mut mid_buf[..n],
+                    c.high_lp[0],
+                    c.high_lp[1],
+                    &mut l_hlp,
+                    &mut r_hlp,
+                );
+                ch_l.high_lp[0] = l_hlp[0];
+                ch_l.high_lp[1] = l_hlp[1];
+                ch_r.high_lp[0] = r_hlp[0];
+                ch_r.high_lp[1] = r_hlp[1];
+
+                let mut l_hhp = [ch_l.high_hp[0], ch_l.high_hp[1]];
+                let mut r_hhp = [ch_r.high_hp[0], ch_r.high_hp[1]];
+                let ok3 = run_stereo_cascade_2_spec(
+                    &mut upper_buf[..n],
+                    c.high_hp[0],
+                    c.high_hp[1],
+                    &mut l_hhp,
+                    &mut r_hhp,
+                );
+                ch_l.high_hp[0] = l_hhp[0];
+                ch_l.high_hp[1] = l_hhp[1];
+                ch_r.high_hp[0] = r_hhp[0];
+                ch_r.high_hp[1] = r_hhp[1];
+
+                low_ok & ok1 & ok2 & ok3
+            };
+            if ok {
+                self.channels = ch;
+                self.silent_frames = 0;
+                self.history_clear = false;
+                if !BYPASSED {
+                    for i in 0..n {
+                        let l = flush_quiet(
+                            low_buf[i][0] * g0 + mid_buf[i][0] * g1 + upper_buf[i][0] * g2,
+                        );
+                        let r = flush_quiet(
+                            low_buf[i][1] * g0 + mid_buf[i][1] * g1 + upper_buf[i][1] * g2,
+                        );
+                        chunk[i] = [l as f32, r as f32];
+                    }
+                }
+            } else {
+                let mut cx = self.crossover;
+                cx.eff_low_hz = start_fl;
+                cx.low_lp = start_lp;
+                cx.low_hp = start_hp;
+                for i in 0..n {
+                    let fl = chunk_fl[i];
+                    if fl != cx.eff_low_hz {
+                        let (lp, hp) = CrossoverPair::compute_low_side(fl, rate, SLOPE_48, q_48);
+                        cx.low_lp = lp;
+                        cx.low_hp = hp;
+                        cx.eff_low_hz = fl;
+                    }
+                    process_frame_split::<SLOPE_48, BYPASSED>(
+                        &mut self.channels,
+                        &mut self.silent_frames,
+                        &mut self.history_clear,
+                        silence_limit,
+                        &cx,
+                        gains,
+                        &mut chunk[i],
+                    );
+                }
+            }
+            self.crossover.low_lp = cur_lp;
+            self.crossover.low_hp = cur_hp;
+            self.crossover.eff_low_hz = prev_fl;
+        }
+        Ok(())
     }
 
     fn process_frames(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
@@ -920,31 +1921,72 @@ impl EqThreeRuntime {
         {
             return;
         }
-        let crossover = self.crossover;
         let gains = [
             self.gains[0].value(),
             self.gains[1].value(),
             self.gains[2].value(),
         ];
+        if frames_all_safe_nonzero(frames) {
+            match (self.slope_48, bypassed) {
+                (false, false) => self.process_steady_finite_nonzero::<false, false>(frames, gains),
+                (true, false) => self.process_steady_finite_nonzero::<true, false>(frames, gains),
+                (false, true) => self.process_steady_finite_nonzero::<false, true>(frames, gains),
+                (true, true) => self.process_steady_finite_nonzero::<true, true>(frames, gains),
+            }
+            return;
+        }
+        let silence_limit = self.base.silence_frames;
         match (self.slope_48, bypassed) {
             (false, false) => {
                 for frame in frames {
-                    self.process_frame_params::<false, false>(frame, &crossover, gains);
+                    process_frame_split::<false, false>(
+                        &mut self.channels,
+                        &mut self.silent_frames,
+                        &mut self.history_clear,
+                        silence_limit,
+                        &self.crossover,
+                        gains,
+                        frame,
+                    );
                 }
             }
             (true, false) => {
                 for frame in frames {
-                    self.process_frame_params::<true, false>(frame, &crossover, gains);
+                    process_frame_split::<true, false>(
+                        &mut self.channels,
+                        &mut self.silent_frames,
+                        &mut self.history_clear,
+                        silence_limit,
+                        &self.crossover,
+                        gains,
+                        frame,
+                    );
                 }
             }
             (false, true) => {
                 for frame in frames {
-                    self.process_frame_params::<false, true>(frame, &crossover, gains);
+                    process_frame_split::<false, true>(
+                        &mut self.channels,
+                        &mut self.silent_frames,
+                        &mut self.history_clear,
+                        silence_limit,
+                        &self.crossover,
+                        gains,
+                        frame,
+                    );
                 }
             }
             (true, true) => {
                 for frame in frames {
-                    self.process_frame_params::<true, true>(frame, &crossover, gains);
+                    process_frame_split::<true, true>(
+                        &mut self.channels,
+                        &mut self.silent_frames,
+                        &mut self.history_clear,
+                        silence_limit,
+                        &self.crossover,
+                        gains,
+                        frame,
+                    );
                 }
             }
         }
@@ -997,6 +2039,99 @@ impl EqThreeRuntime {
             )? {
                 self.apply_targets(next.effective());
                 self.controls.install(next);
+            }
+            if matches!(
+                varying_id,
+                parameter::GAIN_LOW
+                    | parameter::GAIN_MID
+                    | parameter::GAIN_HIGH
+                    | parameter::KILL_LOW
+                    | parameter::KILL_MID
+                    | parameter::KILL_HIGH
+            ) && self.freq_low.is_settled()
+                && self.freq_high.is_settled()
+                && frames_all_safe_nonzero(frames)
+            {
+                let lane = &lane_values[..frames.len()];
+                return match (self.slope_48, bypassed) {
+                    (false, false) => self.process_automated_gains_fast::<false, false>(
+                        frames,
+                        &mut resolved,
+                        varying_slot,
+                        lane,
+                    ),
+                    (true, false) => self.process_automated_gains_fast::<true, false>(
+                        frames,
+                        &mut resolved,
+                        varying_slot,
+                        lane,
+                    ),
+                    (false, true) => self.process_automated_gains_fast::<false, true>(
+                        frames,
+                        &mut resolved,
+                        varying_slot,
+                        lane,
+                    ),
+                    (true, true) => self.process_automated_gains_fast::<true, true>(
+                        frames,
+                        &mut resolved,
+                        varying_slot,
+                        lane,
+                    ),
+                };
+            }
+            if varying_id == parameter::FREQ_LOW
+                && self.gains[0].is_settled()
+                && self.gains[1].is_settled()
+                && self.gains[2].is_settled()
+                && self.freq_high.is_settled()
+                && frames_all_safe_nonzero(frames)
+            {
+                let fh_raw = self.freq_high.value();
+                let (_, eff_high) =
+                    effective_frequencies(self.freq_low.value(), fh_raw, self.base.sample_rate);
+                if eff_high == self.crossover.eff_high_hz {
+                    let gains = [
+                        self.gains[0].value(),
+                        self.gains[1].value(),
+                        self.gains[2].value(),
+                    ];
+                    let lane = &lane_values[..frames.len()];
+                    return match (self.slope_48, bypassed) {
+                        (false, false) => self.process_automated_freq_low_fast::<false, false>(
+                            frames,
+                            &mut resolved,
+                            varying_slot,
+                            lane,
+                            fh_raw,
+                            gains,
+                        ),
+                        (true, false) => self.process_automated_freq_low_fast::<true, false>(
+                            frames,
+                            &mut resolved,
+                            varying_slot,
+                            lane,
+                            fh_raw,
+                            gains,
+                        ),
+                        (false, true) => self.process_automated_freq_low_fast::<false, true>(
+                            frames,
+                            &mut resolved,
+                            varying_slot,
+                            lane,
+                            fh_raw,
+                            gains,
+                        ),
+                        (true, true) => self.process_automated_freq_low_fast::<true, true>(
+                            frames,
+                            &mut resolved,
+                            varying_slot,
+                            lane,
+                            fh_raw,
+                            gains,
+                        ),
+                    };
+                }
             }
             self.process_frame(&mut frames[0], bypassed);
             for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
@@ -1084,6 +2219,7 @@ impl NativeProcessorRuntime for EqThreeRuntime {
             self.freq_high.value(),
             self.slope_48,
             self.base.sample_rate,
+            self.base.q_48,
         );
         if self.base.admitted == previous.base.admitted && self.base.admitted.iter().any(|&a| a) {
             self.controls.inherit(&previous.controls);
@@ -1432,5 +2568,154 @@ mod tests {
         rt_fast.process_block(&mut a, &hex_lattice::EMPTY_DEVICE_RESOURCES);
         copied.process_block(&mut b, &hex_lattice::EMPTY_DEVICE_RESOURCES);
         assert_eq!(a, b);
+    }
+
+    #[test]
+    fn optimized_crossover_design_and_stereo_paths_match_scalar_oracle_bit_exact() {
+        let assert_coeff_bits_eq = |a: BiquadCoefficients, b: BiquadCoefficients| {
+            assert_eq!(a.b0.to_bits(), b.b0.to_bits());
+            assert_eq!(a.b1.to_bits(), b.b1.to_bits());
+            assert_eq!(a.b2.to_bits(), b.b2.to_bits());
+            assert_eq!(a.a1.to_bits(), b.a1.to_bits());
+            assert_eq!(a.a2.to_bits(), b.a2.to_bits());
+        };
+        let q_48 = [
+            BiquadCoefficients::butterworth_section_q(2, 0).unwrap(),
+            BiquadCoefficients::butterworth_section_q(2, 1).unwrap(),
+        ];
+        for rate in [44_100_u32, 48_000, 96_000] {
+            for slope_48 in [false, true] {
+                for (fl, fh) in [(80.0, 1_200.0), (250.0, 2_500.0), (1_500.0, 8_000.0)] {
+                    let cx = CrossoverPair::compute(fl, fh, slope_48, rate, q_48);
+                    let r = f64::from(rate);
+                    if !slope_48 {
+                        let q = std::f64::consts::FRAC_1_SQRT_2;
+                        assert_coeff_bits_eq(
+                            cx.low_lp[0],
+                            BiquadCoefficients::low_pass(fl, r, q).unwrap(),
+                        );
+                        assert_coeff_bits_eq(
+                            cx.low_hp[0],
+                            BiquadCoefficients::high_pass(fl, r, q).unwrap(),
+                        );
+                        assert_coeff_bits_eq(
+                            cx.high_lp[0],
+                            BiquadCoefficients::low_pass(fh, r, q).unwrap(),
+                        );
+                        assert_coeff_bits_eq(
+                            cx.high_hp[0],
+                            BiquadCoefficients::high_pass(fh, r, q).unwrap(),
+                        );
+                        assert_coeff_bits_eq(
+                            cx.low_phase_ap[0],
+                            BiquadCoefficients::all_pass(fh, r, q).unwrap(),
+                        );
+                    } else {
+                        for (idx, &q) in q_48.iter().enumerate() {
+                            assert_coeff_bits_eq(
+                                cx.low_lp[idx],
+                                BiquadCoefficients::low_pass(fl, r, q).unwrap(),
+                            );
+                            assert_coeff_bits_eq(
+                                cx.low_hp[idx],
+                                BiquadCoefficients::high_pass(fl, r, q).unwrap(),
+                            );
+                            assert_coeff_bits_eq(
+                                cx.high_lp[idx],
+                                BiquadCoefficients::low_pass(fh, r, q).unwrap(),
+                            );
+                            assert_coeff_bits_eq(
+                                cx.high_hp[idx],
+                                BiquadCoefficients::high_pass(fh, r, q).unwrap(),
+                            );
+                            assert_coeff_bits_eq(
+                                cx.low_phase_ap[idx],
+                                BiquadCoefficients::all_pass(fh, r, q).unwrap(),
+                            );
+                        }
+                    }
+                }
+            }
+        }
+
+        // Compare chunked steady, quiet-floor fallback, non-finite, zero, and bypassed blocks
+        // against 1-frame processing bit-for-bit across both 24 dB/oct and 48 dB/oct slopes.
+        let base = EQ_THREE_DEFINITION.default_state().unwrap();
+        for slope in [0_u32, 1] {
+            let state = EQ_THREE_DEFINITION
+                .patch_parameter(&base, parameter::SLOPE, ParameterValue::Choice(slope))
+                .and_then(|s| {
+                    EQ_THREE_DEFINITION.patch_parameter(
+                        &s,
+                        parameter::GAIN_LOW,
+                        ParameterValue::Float(2.5),
+                    )
+                })
+                .and_then(|s| {
+                    EQ_THREE_DEFINITION.patch_parameter(
+                        &s,
+                        parameter::GAIN_MID,
+                        ParameterValue::Float(-4.0),
+                    )
+                })
+                .and_then(|s| {
+                    EQ_THREE_DEFINITION.patch_parameter(
+                        &s,
+                        parameter::GAIN_HIGH,
+                        ParameterValue::Float(1.5),
+                    )
+                })
+                .unwrap();
+            let prep = EqThreeDefinition::prepare_owned(&state, 48_000, &[]).unwrap();
+            let mut block_rt =
+                crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+            let mut scalar_rt =
+                crate::inline_owned::InlinePreparedProcessor::create_inline_runtime(&prep);
+
+            let blocks: Vec<Vec<StereoFrame>> = vec![
+                // Active block triggering speculative stereo path.
+                (0..131)
+                    .map(|i| {
+                        [
+                            (i as f32 * 0.11).sin() * 0.4,
+                            (i as f32 * 0.17).cos() * 0.35,
+                        ]
+                    })
+                    .collect(),
+                // Ultra-quiet input triggering speculative quiet-floor fallback.
+                vec![[1.0e-34_f32, -1.0e-34_f32]; 70],
+                // Mixed non-finite and zero frames.
+                vec![
+                    [0.2, -0.1],
+                    [f32::NAN, 0.3],
+                    [0.0, 0.0],
+                    [f32::INFINITY, -0.2],
+                    [-0.15, 0.25],
+                ],
+            ];
+            for src in blocks {
+                let mut a = src.clone();
+                let mut b = src;
+                block_rt.process_block(&mut a, &hex_lattice::EMPTY_DEVICE_RESOURCES);
+                for frame in &mut b {
+                    scalar_rt.process_block(
+                        std::slice::from_mut(frame),
+                        &hex_lattice::EMPTY_DEVICE_RESOURCES,
+                    );
+                }
+                for (idx, (&fa, &fb)) in a.iter().zip(b.iter()).enumerate() {
+                    assert_eq!(
+                        fa[0].to_bits(),
+                        fb[0].to_bits(),
+                        "slope={slope} idx={idx} L"
+                    );
+                    assert_eq!(
+                        fa[1].to_bits(),
+                        fb[1].to_bits(),
+                        "slope={slope} idx={idx} R"
+                    );
+                }
+            }
+        }
     }
 }

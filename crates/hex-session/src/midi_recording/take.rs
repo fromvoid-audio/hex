@@ -128,6 +128,10 @@ impl MidiTake {
         .ok_or("midi take delivery clock is invalid")
     }
 
+    fn can_clamp_preroll(&self, frame: u64, pass: u64) -> bool {
+        self.latency_frames != 0 && frame == self.first && (self.loop_region.is_none() || pass == 0)
+    }
+
     fn push_inner(&mut self, event: AcceptedMidiNote, frame: u64) -> Result<(), &'static str> {
         let (expected_frame, expected_pass) = self.position_at(event.performance_frame)?;
         if expected_frame != frame
@@ -204,7 +208,7 @@ impl MidiTake {
                     // Accepted onsets are strictly inside the take and pass,
                     // so a one-frame gate fits. Keep omitting pairs collapsed
                     // onto the first frame by preroll compensation.
-                    if close_frame == start && (self.latency_frames == 0 || start != self.first) {
+                    if close_frame == start && !self.can_clamp_preroll(start, expected_pass) {
                         close_frame += 1;
                     }
                     let mut held = self.held.swap_remove(index);
@@ -308,7 +312,7 @@ impl MidiTake {
             .is_some_and(|(prev_pass, prev_frame, prev_perf)| {
                 (final_pass, compensated_end) < (prev_pass, prev_frame)
                     || ((final_pass, compensated_end) == (prev_pass, prev_frame)
-                        && (self.latency_frames == 0 || prev_frame != self.first))
+                        && !self.can_clamp_preroll(prev_frame, prev_pass))
                     || clock.performance_frame <= prev_perf
             })
         {
@@ -607,6 +611,44 @@ mod preview_tests {
             assert_eq!(take.finish(stop), Ok(expected));
             assert_eq!(take.notes()[0].end_frame, expected);
         }
+    }
+
+    #[test]
+    fn compensated_downbeat_ties_survive_after_the_initial_pass() {
+        let (source, origin) = hardware_origin();
+        let mut take =
+            MidiTake::new_with_latency_and_loop(0, 100, origin, 10, Some((0, 100))).unwrap();
+        for (occurrence_id, performance_frame) in [(1, 5), (2, 110)] {
+            for event in [
+                MidiCaptureEvent::On {
+                    pitch: 60,
+                    velocity: 100,
+                },
+                MidiCaptureEvent::Off,
+            ] {
+                take.push(
+                    AcceptedMidiNote {
+                        source,
+                        occurrence_id,
+                        performance_frame,
+                        event,
+                    },
+                    0,
+                )
+                .unwrap();
+            }
+        }
+        let stop = MidiCaptureClock {
+            content_frame: 11,
+            performance_frame: 111,
+            loop_pass: 1,
+        };
+        assert_eq!(take.finish(stop), Ok(100));
+        assert_eq!(take.notes().len(), 1);
+        assert_eq!(
+            (take.notes()[0].start_frame, take.notes()[0].end_frame),
+            (0, 1)
+        );
     }
 
     #[test]

@@ -123,6 +123,25 @@ impl GainTouchSpan {
             .checked_sub(1)?;
         self.steps.get(index).map(|step| step.gain)
     }
+    /// Move playback anchors while retaining the original event provenance.
+    pub(crate) fn placed(mut self, destination: BeatTime) -> Result<Self, Invalid> {
+        if destination == self.start {
+            return Ok(self);
+        }
+        let translate = |beat: BeatTime| {
+            beat.raw()
+                .checked_sub(self.start.raw())
+                .and_then(|offset| destination.raw().checked_add(offset))
+                .map(BeatTime::from_raw)
+                .ok_or(Invalid("gain touch placement overflow"))
+        };
+        self.end = translate(self.end)?;
+        for step in &mut self.steps {
+            step.beat = translate(step.beat)?;
+        }
+        self.start = destination;
+        Ok(self)
+    }
     /// The first retained event owns the value at the cut, even when
     /// its original beat precedes it. The closing edge is exclusive.
     fn fragment_steps(&self, start: BeatTime, end: BeatTime) -> Result<&[GainTouchStep], Invalid> {
@@ -222,7 +241,19 @@ impl GainLane {
         expected_epoch: u64,
         proposed: GainTouchSpan,
     ) -> Result<Self, Invalid> {
-        let (_, span_count) = self.touch_shape(expected_epoch, &proposed)?;
+        self.with_touch_budget(expected_epoch, proposed, usize::MAX)
+    }
+
+    pub(crate) fn with_touch_budget(
+        &self,
+        expected_epoch: u64,
+        proposed: GainTouchSpan,
+        available: usize,
+    ) -> Result<Self, Invalid> {
+        let (units, span_count) = self.touch_shape(expected_epoch, &proposed)?;
+        if units > available {
+            return Err(Invalid("project gain lane limit reached"));
+        }
         // Reserve only the already checked normalized result.
         let mut spans = Vec::new();
         spans
@@ -244,15 +275,6 @@ impl GainLane {
         let at = spans.partition_point(|span| span.start < proposed.start);
         spans.insert(at, proposed);
         Self::new(self.base.clone(), spans, epoch)
-    }
-    /// Preflight the normalized weighted result before a Project allocates it.
-    pub(crate) fn touch_units(
-        &self,
-        expected_epoch: u64,
-        proposed: &GainTouchSpan,
-    ) -> Result<usize, Invalid> {
-        self.touch_shape(expected_epoch, proposed)
-            .map(|(units, _)| units)
     }
     fn touch_shape(
         &self,

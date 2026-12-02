@@ -313,17 +313,9 @@ pub(super) fn capture_interval(
             if a >= b {
                 continue;
             }
-            let mut fragment = span.fragment(a, b)?;
-            fragment.start = BeatTime::from_raw(a.raw() - start.raw());
-            fragment.end = BeatTime::from_raw(b.raw() - start.raw());
-            for step in &mut fragment.steps {
-                step.beat = BeatTime::from_raw(
-                    step.beat
-                        .raw()
-                        .checked_sub(start.raw())
-                        .ok_or(Invalid("section gain touch capture underflow"))?,
-                );
-            }
+            let fragment = span
+                .fragment(a, b)?
+                .placed(BeatTime::from_raw(a.raw() - start.raw()))?;
             gain_spans
                 .try_reserve(1)
                 .map_err(|_| Invalid("could not reserve section gain touch capture"))?;
@@ -852,50 +844,22 @@ fn splice_gain_lane(
         }
     }
     for span in &cap.gain_spans {
-        let mut shifted = span.clone();
-        shifted.start = BeatTime::from_raw(
+        let destination = BeatTime::from_raw(
             at.raw()
                 .checked_add(span.start.raw())
                 .ok_or(Invalid("pasted gain touch start overflow"))?,
         );
-        shifted.end = BeatTime::from_raw(
-            at.raw()
-                .checked_add(span.end.raw())
-                .ok_or(Invalid("pasted gain touch end overflow"))?,
-        );
-        for step in &mut shifted.steps {
-            step.beat = BeatTime::from_raw(
-                at.raw()
-                    .checked_add(step.beat.raw())
-                    .ok_or(Invalid("pasted gain touch step overflow"))?,
-            );
-        }
-        push_span(&mut spans, shifted)?;
+        push_span(&mut spans, span.clone().placed(destination)?)?;
     }
     for span in lane.spans() {
         let a = span.start.max(at);
         if a < span.end {
-            let mut shifted = span.fragment(a, span.end)?;
-            shifted.start = BeatTime::from_raw(
+            let destination = BeatTime::from_raw(
                 a.raw()
                     .checked_add(length)
                     .ok_or(Invalid("shifted gain touch start overflow"))?,
             );
-            shifted.end = BeatTime::from_raw(
-                span.end
-                    .raw()
-                    .checked_add(length)
-                    .ok_or(Invalid("shifted gain touch end overflow"))?,
-            );
-            for step in &mut shifted.steps {
-                step.beat = BeatTime::from_raw(
-                    step.beat
-                        .raw()
-                        .checked_add(length)
-                        .ok_or(Invalid("shifted gain touch step overflow"))?,
-                );
-            }
-            push_span(&mut spans, shifted)?;
+            push_span(&mut spans, span.fragment(a, span.end)?.placed(destination)?)?;
         }
     }
     spans.sort_by_key(|span| span.start);
