@@ -472,6 +472,22 @@ impl SessionPlayback {
         }
     }
 
+    /// Opt this offline export runtime's native effect chains into single-pass
+    /// direct-commit mode, skipping per-block transactional shadow-twin copies.
+    /// Intended exclusively for single-pass offline exports where any render
+    /// error aborts and drops the playback runtime rather than rolling back.
+    pub fn enable_offline_direct_commit(&mut self) {
+        for chain in self
+            .device_chains
+            .iter_mut()
+            .chain(self.source_effects.chains_mut())
+            .chain(self.return_chains.iter_mut())
+            .chain(std::iter::once(&mut self.main_chain))
+        {
+            chain.set_direct_commit(true);
+        }
+    }
+
     /// Retain the canonical bucket even at frame zero: a source-window gate
     /// clipped there differs from an authored onset in the same frame.
     pub(super) fn interactive_note_onset_floor(

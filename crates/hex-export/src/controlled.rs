@@ -1055,6 +1055,7 @@ pub fn render_control_sampler_with_policy(
         playback
             .apply(SessionPlaybackCommand::Play)
             .map_err(ExportError::SessionRender)?;
+        playback.enable_offline_direct_commit();
         let mut renderer = Box::new(ControlledRenderer {
             playback: Box::new(playback),
             sources: Some(sources),
@@ -1285,6 +1286,7 @@ fn prepare_runtime_with_inputs(
     playback
         .apply(SessionPlaybackCommand::Play)
         .map_err(ExportError::SessionRender)?;
+    playback.enable_offline_direct_commit();
     let mut remaining = if replay { start } else { 0 };
     let mut block = [[0.0; 2]; FRAMES_PER_BLOCK];
     while remaining > 0 {
