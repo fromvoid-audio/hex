@@ -579,14 +579,7 @@ fn thin_samples(
             }
         }
         let last = samples[samples.len() - 1];
-        if collapsed.last().is_none_or(|&(prev_beat, prev_val)| {
-            prev_beat != last.0 && (prev_val - last.1).abs() > VALUE_EPSILON
-        }) {
-            collapsed.push(last);
-        } else if collapsed.len() == 1 && samples.len() > 1 && last.0 != collapsed[0].0 {
-            // Preserve the end beat of a held span so splice range stays intact.
-            collapsed.push(last);
-        }
+        collapsed.push(last);
         if collapsed.len() <= max_points {
             return collapsed;
         }
@@ -777,22 +770,36 @@ fn build_spliced_gain_envelope(
         .filter(|p| p.beat > span_end)
         .collect();
 
-    let need_right_guard = !suffix.is_empty()
-        && eval_gain_envelope(existing, span_end)
-            .is_some_and(|after| (after - samples[samples.len() - 1].1).abs() > VALUE_EPSILON);
-    let reserved = prefix.len() + suffix.len() + usize::from(need_right_guard);
-    if reserved >= MAX_GAIN_POINTS_PER_TRACK {
+    let right_guard = span_end
+        .raw()
+        .checked_add(1)
+        .map(BeatTime::from_raw)
+        .filter(|beat| suffix.first().is_none_or(|next| next.beat > *beat))
+        .and_then(|beat| {
+            Some(GainPoint {
+                beat,
+                gain: eval_gain_envelope(existing, beat)?,
+                incoming_gain: None,
+                outgoing: existing
+                    .iter()
+                    .rev()
+                    .find(|p| p.beat <= span_end)
+                    .map_or(GainInterpolation::Step, |p| p.outgoing),
+            })
+        });
+    let reserved = prefix.len() + suffix.len() + usize::from(right_guard.is_some());
+    if reserved + samples.len().min(2) > MAX_GAIN_POINTS_PER_TRACK {
         return Err("track gain automation point limit reached");
     }
     let budget = MAX_GAIN_POINTS_PER_TRACK - reserved;
     let thinned = thin_samples(samples, discrete, budget);
 
-    let incoming_at_start = if !prefix.is_empty() {
-        eval_gain_envelope(existing, span_start)
-            .filter(|&prev| (prev - thinned[0].1).abs() > VALUE_EPSILON)
-    } else {
-        None
-    };
+    let incoming_at_start = existing
+        .get(prefix.len())
+        .filter(|p| p.beat == span_start)
+        .and_then(|p| p.incoming_gain)
+        .or_else(|| eval_gain_envelope(existing, span_start))
+        .filter(|&prev| prev != thinned[0].1);
 
     let interp = if discrete {
         GainInterpolation::Step
@@ -810,19 +817,7 @@ fn build_spliced_gain_envelope(
             outgoing: interp,
         });
     }
-    if need_right_guard
-        && let Some(after) = eval_gain_envelope(existing, span_end)
-        && let Some(next_beat) = suffix.first().map(|p| p.beat)
-        && let Some(guard_raw) = span_end.raw().checked_add(1)
-        && guard_raw < next_beat.raw()
-    {
-        out.push(GainPoint {
-            incoming_gain: None,
-            beat: BeatTime::from_raw(guard_raw),
-            gain: after.clamp(0.0, 2.0),
-            outgoing: GainInterpolation::Linear,
-        });
-    }
+    out.extend(right_guard);
     out.extend(suffix);
     Ok(out)
 }
@@ -845,39 +840,41 @@ fn build_spliced_mixer_envelope(
         .filter(|p| p.beat > span_end)
         .collect();
 
-    let left_guard = if let Some(prev) = prefix.last()
-        && let Some(prev_val) = eval_mixer_envelope(existing, span_start)
-        && (prev_val - samples[0].1).abs() > VALUE_EPSILON
-        && span_start.raw() > prev.beat.raw().saturating_add(1)
-    {
+    let guard = |beat, outgoing| {
+        let value = eval_mixer_envelope(existing, beat)?;
         Some(MixerAutomationPoint {
-            beat: BeatTime::from_raw(span_start.raw() - 1),
-            value: prev_val,
-            outgoing: AutomationInterpolation::Linear,
+            beat,
+            value,
+            outgoing,
         })
-    } else {
-        None
     };
-
-    let right_guard = if let Some(next) = suffix.first()
-        && let Some(after_val) = eval_mixer_envelope(existing, span_end)
-        && (after_val - samples[samples.len() - 1].1).abs() > VALUE_EPSILON
-        && next.beat.raw() > span_end.raw().saturating_add(1)
+    let left_guard = span_start
+        .raw()
+        .checked_sub(1)
+        .map(BeatTime::from_raw)
+        .filter(|beat| prefix.last().is_none_or(|prev| prev.beat < *beat))
+        .and_then(|beat| guard(beat, AutomationInterpolation::Step));
+    let previous = existing.iter().rev().find(|p| p.beat <= span_end);
+    let outgoing = previous.map_or(AutomationInterpolation::Step, |p| p.outgoing);
+    // A truncated power curve cannot be represented by reusing its tension.
+    if outgoing.curve_tension_millis() != 0
+        && !suffix.is_empty()
+        && previous.is_some_and(|p| p.beat < span_end && p.value != suffix[0].value)
     {
-        Some(MixerAutomationPoint {
-            beat: BeatTime::from_raw(span_end.raw() + 1),
-            value: after_val,
-            outgoing: AutomationInterpolation::Linear,
-        })
-    } else {
-        None
-    };
+        return Err("end capture at a curve breakpoint to preserve the existing automation");
+    }
+    let right_guard = span_end
+        .raw()
+        .checked_add(1)
+        .map(BeatTime::from_raw)
+        .filter(|beat| suffix.first().is_none_or(|next| next.beat > *beat))
+        .and_then(|beat| guard(beat, outgoing));
 
     let reserved = prefix.len()
         + suffix.len()
         + usize::from(left_guard.is_some())
         + usize::from(right_guard.is_some());
-    if reserved >= MAX_MIXER_AUTOMATION_POINTS_PER_LANE {
+    if reserved + samples.len().min(2) > MAX_MIXER_AUTOMATION_POINTS_PER_LANE {
         return Err("mixer automation lane point limit reached");
     }
     let budget = MAX_MIXER_AUTOMATION_POINTS_PER_LANE - reserved;
@@ -925,43 +922,41 @@ fn build_spliced_device_envelope(
         .filter(|p| p.beat > span_end)
         .collect();
 
-    let left_guard = if !prefix.is_empty()
-        && let Some(prev_val) = eval_device_envelope(existing, span_start)
-        && (prev_val - samples[0].1).abs() > VALUE_EPSILON
-    {
-        AutomationValue::new(prev_val.clamp(0.0, 1.0))
-            .ok()
-            .map(|value| AutomationPoint {
-                beat: span_start,
-                value,
-                outgoing: AutomationInterpolation::Linear,
-            })
-    } else {
-        None
+    let guard = |beat, outgoing| {
+        let value = eval_device_envelope(existing, beat)?;
+        Some(AutomationPoint {
+            beat,
+            value: AutomationValue::new(value).ok()?,
+            outgoing,
+        })
     };
-
-    let right_guard = if !suffix.is_empty()
-        && let Some(after_val) = eval_device_envelope(existing, span_end)
-        && (after_val - samples[samples.len() - 1].1).abs() > VALUE_EPSILON
-        // Avoid three points at the exact same beat if span_start == span_end and left_guard is present.
-        && !(span_start == span_end && left_guard.is_some())
+    let left_guard = span_start
+        .raw()
+        .checked_sub(1)
+        .map(BeatTime::from_raw)
+        .filter(|beat| prefix.last().is_none_or(|prev| prev.beat < *beat))
+        .and_then(|beat| guard(beat, AutomationInterpolation::Step));
+    let previous = existing.iter().rev().find(|p| p.beat <= span_end);
+    let outgoing = previous.map_or(AutomationInterpolation::Step, |p| p.outgoing);
+    // A truncated power curve cannot be represented by reusing its tension.
+    if outgoing.curve_tension_millis() != 0
+        && !suffix.is_empty()
+        && previous.is_some_and(|p| p.beat < span_end && p.value != suffix[0].value)
     {
-        AutomationValue::new(after_val.clamp(0.0, 1.0))
-            .ok()
-            .map(|value| AutomationPoint {
-                beat: span_end,
-                value,
-                outgoing: AutomationInterpolation::Linear,
-            })
-    } else {
-        None
-    };
+        return Err("end capture at a curve breakpoint to preserve the existing automation");
+    }
+    let right_guard = span_end
+        .raw()
+        .checked_add(1)
+        .map(BeatTime::from_raw)
+        .filter(|beat| suffix.first().is_none_or(|next| next.beat > *beat))
+        .and_then(|beat| guard(beat, outgoing));
 
     let reserved = prefix.len()
         + suffix.len()
         + usize::from(left_guard.is_some())
         + usize::from(right_guard.is_some());
-    if reserved >= MAX_DEVICE_AUTOMATION_POINTS_PER_LANE {
+    if reserved + samples.len().min(2) > MAX_DEVICE_AUTOMATION_POINTS_PER_LANE {
         return Err("device automation lane point limit reached");
     }
     let budget = MAX_DEVICE_AUTOMATION_POINTS_PER_LANE - reserved;
@@ -1396,6 +1391,38 @@ mod tests {
         assert!((lane.value_at(q(1)).unwrap().get() - 0.2).abs() < 1e-4);
         assert!((lane.value_at(q(3)).unwrap().get() - 0.9).abs() < 1e-4);
         assert!((lane.value_at(q(6)).unwrap().get() - 0.2).abs() < 1e-4);
+    }
+
+    #[test]
+    fn splicing_preserves_exterior_steps_and_refuses_one_slot_for_two_endpoints() {
+        let b = |n| BeatTime::from_raw(n);
+        let p = |n, gain| GainPoint {
+            beat: b(n),
+            gain,
+            incoming_gain: None,
+            outgoing: GainInterpolation::Step,
+        };
+        let samples = [(b(20), 0.5), (b(40), 0.75)];
+        let existing = [p(0, 0.25), p(80, 1.25)];
+        let out = build_spliced_gain_envelope(&existing, &samples, false).unwrap();
+        for tick in [0, 19, 41, 60, 80, 90] {
+            assert_eq!(
+                eval_gain_envelope(&out, b(tick)),
+                eval_gain_envelope(&existing, b(tick))
+            );
+        }
+        let many: Vec<_> = (0..MAX_GAIN_POINTS_PER_TRACK - 2)
+            .map(|i| p(100 + i as u64, 0.25))
+            .collect();
+        assert!(build_spliced_gain_envelope(&many, &samples, false).is_err());
+        let mixer = [MixerAutomationPoint {
+            beat: b(80),
+            value: 0.25,
+            outgoing: AutomationInterpolation::Step,
+        }];
+        let out = build_spliced_mixer_envelope(&mixer, &samples, false).unwrap();
+        assert_eq!(eval_mixer_envelope(&out, b(19)), Some(0.25));
+        assert_eq!(eval_mixer_envelope(&out, b(41)), Some(0.25));
     }
 
     #[test]
