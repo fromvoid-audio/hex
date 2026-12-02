@@ -10,7 +10,7 @@ mod midi_expression;
 mod midi_volume;
 pub(crate) use fill::{
     match_target_tracks, paste_into, resize_looping_audio_clip, resize_looping_midi_clip,
-    trim_midi_clip_edge,
+    tile_capacity, trim_midi_clip_edge,
 };
 pub(crate) use insert::insert;
 pub(crate) use insert::insert_on_source_tracks;

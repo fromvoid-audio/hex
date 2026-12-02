@@ -460,7 +460,18 @@ fn build_tiled_clip_fill(
         .filter(|n| *n > 0)
         .ok_or(Invalid("pasted clip span collapsed"))?;
     let min_base_beat = project.tempo_map().frame_to_beat(min_base_start)?;
+    // In a mixed fill the tempo map can move MIDI onsets out of a
+    // frame tile. Only audio placements are guaranteed in advance.
+    let offsets = base_entries
+        .iter()
+        .filter(|(_, captured, _, _)| matches!(captured.content, Content::Audio(_)))
+        .map(|(_, _, start, _)| start - min_base_start);
+    let count =
+        crate::time_range::tile_capacity(target.end() - target.start(), period_frames, offsets)?;
     let mut incoming = Vec::new();
+    incoming
+        .try_reserve_exact(count)
+        .map_err(|_| Invalid("could not reserve tiled clip paste"))?;
     let mut tile_start = target.start();
 
     while tile_start < target.end() {
@@ -581,7 +592,17 @@ fn build_tiled_midi_clip_fill(
         return Err(Invalid("pasted midi interval collapsed"));
     }
 
+    let count = crate::time_range::tile_capacity(
+        target_end_beat.raw() - target_start_beat.raw(),
+        period_beats,
+        matched_clips
+            .iter()
+            .map(|(_, clip)| clip.offset - min_offset),
+    )?;
     let mut incoming = Vec::new();
+    incoming
+        .try_reserve_exact(count)
+        .map_err(|_| Invalid("could not reserve tiled clip paste"))?;
     let mut tile_offset = 0_u64;
     while let Some(tile_start_raw) = target_start_beat.raw().checked_add(tile_offset)
         && tile_start_raw < target_end_beat.raw()
