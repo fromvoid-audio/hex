@@ -7,6 +7,7 @@ use super::{
 use hex_project::{MAX_NOTE_EXPRESSION_POINTS, MAX_NOTES, NoteExpression};
 
 struct PendingCaptureNote {
+    onset: usize,
     start_ns: u64,
     start_frame: u64,
     pitch: u8,
@@ -33,12 +34,12 @@ pub(super) fn pair_phrase_notes<'a>(
     // 128 entries. No independent polyphony cap may drop recorded onsets.
     let mut channels: [Vec<PendingCaptureNote>; 16] = Default::default();
     let mut keyboard = Vec::new();
-    let mut completed: Vec<CapturedPhraseNote> = Vec::new();
+    let mut completed = Vec::new();
 
     let finalize_note = |pending: PendingCaptureNote,
                          end_ns: u64,
                          clock: CaptureTransportClock,
-                         out: &mut Vec<CapturedPhraseNote>| {
+                         out: &mut Vec<(usize, CapturedPhraseNote)>| {
         if out.len() >= MAX_NOTES {
             return;
         }
@@ -64,7 +65,7 @@ pub(super) fn pair_phrase_notes<'a>(
         } else {
             pending.start_frame.saturating_add(min_dur_frames)
         };
-        out.push(CapturedPhraseNote {
+        let note = CapturedPhraseNote {
             start_ns: pending.start_ns,
             end_ns,
             start_frame: pending.start_frame,
@@ -79,11 +80,12 @@ pub(super) fn pair_phrase_notes<'a>(
                 .map(|(_, expr)| *expr)
                 .unwrap_or_default(),
             expression_samples: pending.expression_samples,
-        });
+        };
+        out.push((pending.onset, note));
     };
 
     let mut last_release_ns = None;
-    for &ev in events {
+    for (onset, &ev) in events.enumerate() {
         let completed_before = completed.len();
         match ev.kind {
             CaptureMidiEventKind::NoteOff { pitch, .. }
@@ -136,6 +138,7 @@ pub(super) fn pair_phrase_notes<'a>(
                     finalize_note(old, ev.timestamp_ns, ev.transport, &mut completed);
                 }
                 active.push(PendingCaptureNote {
+                    onset,
                     start_ns: ev.timestamp_ns,
                     start_frame: ev.transport.arrangement_frame,
                     pitch,
@@ -212,8 +215,9 @@ pub(super) fn pair_phrase_notes<'a>(
         finalize_note(pending, close_ns, now_transport, &mut completed);
     }
 
-    completed.sort_by_key(|n| (n.start_ns, n.pitch, n.channel));
-    completed
+    // Later onsets win same-pitch collisions across channels.
+    completed.sort_unstable_by_key(|(onset, note)| (note.start_ns, note.pitch, *onset));
+    completed.into_iter().map(|(_, note)| note).collect()
 }
 
 fn push_expr_sample(note: &mut PendingCaptureNote, timestamp_ns: u64) {

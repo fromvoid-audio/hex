@@ -516,3 +516,77 @@ fn overdub_does_not_flatten_muted_clips_or_drop_cropped_source_notes() {
         .unwrap();
     assert!(plan(editor.project()).unwrap_err().contains("retrigger"));
 }
+
+#[test]
+fn tied_capture_uses_the_last_onset_across_channels() {
+    use CaptureMidiEventKind::{NoteOff, NoteOn, PolyPressure};
+    let (mut editor, track) = instrument_project();
+    let mut buffer = CaptureMidiBuffer::new();
+    let clock = CaptureTransportClock {
+        playing: false,
+        arrangement_frame: 0,
+        sample_rate: 48000,
+    };
+    let pitch = 60;
+    for (ms, kind) in [
+        (
+            0,
+            NoteOn {
+                channel: 8,
+                pitch,
+                velocity: 75,
+            },
+        ),
+        (
+            0,
+            NoteOn {
+                channel: 1,
+                pitch,
+                velocity: 104,
+            },
+        ),
+        (
+            0,
+            PolyPressure {
+                channel: 1,
+                pitch,
+                value: 56,
+            },
+        ),
+        (100, NoteOff { channel: 1, pitch }),
+        (200, NoteOff { channel: 8, pitch }),
+    ] {
+        buffer.push(CaptureMidiEvent {
+            generation: 0,
+            track,
+            timestamp_ns: ms * 1_000_000,
+            transport: clock,
+            kind,
+        });
+    }
+    let phrase = buffer
+        .extract_latest_phrase(0, track, 200_000_000, clock)
+        .unwrap();
+    let CaptureMidiPlan::Arrangement { commands, .. } = build_capture_midi(
+        editor.project(),
+        &phrase,
+        CaptureTarget::Arrangement {
+            cursor_frame: 0,
+            overdub: true,
+        },
+    )
+    .unwrap() else {
+        panic!("arrangement")
+    };
+    editor
+        .execute(Command::RetrospectiveCapture {
+            commands,
+            session_notes: None,
+        })
+        .unwrap();
+    let notes = editor.project().track(track).unwrap().midi_clips()[0].notes();
+    assert_eq!(notes.len(), 1);
+    assert_eq!(notes[0].channel(), 1);
+    assert_eq!(notes[0].velocity(), 104);
+    assert_eq!(notes[0].expression().pressure, 56);
+}
