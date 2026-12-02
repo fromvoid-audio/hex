@@ -42,6 +42,56 @@ pub(super) fn advance_release_range(
     })
 }
 
+/// Run `f` with a zero-initialized stack frame buffer tightly sized to `len`
+/// (up to 256 frames) so 64/128-frame callbacks avoid zeroing unused tail frames.
+#[inline]
+pub(super) fn with_zeroed_track_buffer<R>(len: usize, f: impl FnOnce(&mut [Frame]) -> R) -> R {
+    if len <= 64 {
+        let mut buffer = [[0.0; 2]; 64];
+        f(&mut buffer[..len])
+    } else if len <= 128 {
+        let mut buffer = [[0.0; 2]; 128];
+        f(&mut buffer[..len])
+    } else {
+        let mut buffer = [[0.0; 2]; 256];
+        f(&mut buffer[..len])
+    }
+}
+
+#[inline]
+fn accumulate_frames(output: &mut [Frame], source: &[Frame]) {
+    for (out, src) in output.iter_mut().zip(source.iter()) {
+        out[0] += src[0];
+        out[1] += src[1];
+    }
+}
+
+#[inline]
+fn accumulate_scaled_frames(
+    output: &mut [Frame],
+    source: &mut [Frame],
+    gain: [f32; 2],
+    write_back: bool,
+) {
+    let [gl, gr] = gain;
+    if gl == 1.0 && gr == 1.0 {
+        accumulate_frames(output, source);
+    } else if write_back {
+        for (out, src) in output.iter_mut().zip(source.iter_mut()) {
+            let c0 = src[0] * gl;
+            let c1 = src[1] * gr;
+            out[0] += c0;
+            out[1] += c1;
+            *src = [c0, c1];
+        }
+    } else {
+        for (out, src) in output.iter_mut().zip(source.iter()) {
+            out[0] += src[0] * gl;
+            out[1] += src[1] * gr;
+        }
+    }
+}
+
 impl SessionPlayback {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn mix_rendered_track_chunk(
@@ -56,10 +106,60 @@ impl SessionPlayback {
         capture: &mut Option<&mut dyn CaptureSink>,
         options: TrackMixOptions,
     ) -> Result<(), SessionPlaybackError> {
+        let len = render_output.len();
+        if len > 0 && arrangement_frame.checked_add((len - 1) as u64).is_none() {
+            return Err(SessionPlaybackError::ArithmeticOverflow);
+        }
+        let Some(output) = output.get_mut(..len) else {
+            return Err(SessionPlaybackError::DeviceRuntime);
+        };
         let capture_id = OutputCaptureId::Track(self.route_scratch[index].id);
         let recording_track =
             self.revision.gain_recording_track() == Some(self.route_scratch[index].id);
         let recording_override = self.gain_recording_override.filter(|_| recording_track);
+        let write_back = capture.is_some() || self.device_metering;
+        let static_mix = !recording_track
+            && !track.has_gain_automation()
+            && !options.smoothing
+            && !self.track_fader_scratch[index].mute_active()
+            && track.sends().is_empty();
+
+        if static_mix {
+            if options.already_mixed {
+                accumulate_frames(output, render_output);
+            } else {
+                let mix = if options.live_target {
+                    track.mix().without_effects()
+                } else {
+                    track.mix()
+                };
+                if mix.muted() {
+                    for out in output.iter_mut() {
+                        out[0] += 0.0;
+                        out[1] += 0.0;
+                    }
+                    if write_back {
+                        render_output.fill([0.0; 2]);
+                    }
+                } else if let Some(gain) = mix.direct_channel_gains() {
+                    accumulate_scaled_frames(output, render_output, gain, write_back);
+                } else {
+                    for (out, src) in output.iter_mut().zip(render_output.iter_mut()) {
+                        let contribution = mix.apply_frame(*src);
+                        out[0] += contribution[0];
+                        out[1] += contribution[1];
+                        if write_back {
+                            *src = contribution;
+                        }
+                    }
+                }
+            }
+            if let Some(capture) = capture.as_mut() {
+                capture.add(capture_id, frame_offset, render_output)?;
+            }
+            return Ok(());
+        }
+
         for (frame_index, source) in render_output.iter_mut().enumerate() {
             let content_frame = arrangement_frame
                 .checked_add(frame_index as u64)
@@ -108,8 +208,10 @@ impl SessionPlayback {
                 output[frame_index][1] += scaled[1];
                 scaled
             } else if track.sends().is_empty() {
-                mix.add_frame(&mut output[frame_index], *source);
-                mix.apply_frame(*source)
+                let contribution = mix.apply_frame(*source);
+                output[frame_index][0] += contribution[0];
+                output[frame_index][1] += contribution[1];
+                contribution
             } else {
                 let contribution = mix.apply_frame(*source);
                 output[frame_index][0] += contribution[0];
@@ -125,7 +227,7 @@ impl SessionPlayback {
                 }
                 contribution
             };
-            if capture.is_some() || self.device_metering {
+            if write_back {
                 *source = contribution;
             }
         }
@@ -133,5 +235,62 @@ impl SessionPlayback {
             capture.add(capture_id, frame_offset, render_output)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::PreparedTrackMix;
+
+    #[test]
+    fn static_mix_helpers_match_scalar_oracle_bit_for_bit() {
+        let input: Vec<Frame> = (0..128)
+            .map(|i| {
+                let x = (i as f32 - 64.0) * 0.013_7;
+                [x, -x * 0.75]
+            })
+            .collect();
+        let base_out: Vec<Frame> = (0..128)
+            .map(|i| [(i as f32) * 0.001, -(i as f32) * 0.002])
+            .collect();
+
+        for gain in [[1.0, 1.0], [0.5, 0.25], [0.0, 0.0], [1.25, 0.8]] {
+            let mix = PreparedTrackMix::identity().with_channel_gain(gain);
+            for write_back in [false, true] {
+                let mut fast_out = base_out.clone();
+                let mut fast_src = input.clone();
+                accumulate_scaled_frames(&mut fast_out, &mut fast_src, gain, write_back);
+
+                let mut oracle_out = base_out.clone();
+                let mut oracle_src = input.clone();
+                for (out, src) in oracle_out.iter_mut().zip(oracle_src.iter_mut()) {
+                    let c = mix.apply_frame(*src);
+                    out[0] += c[0];
+                    out[1] += c[1];
+                    if write_back {
+                        *src = c;
+                    }
+                }
+                for i in 0..128 {
+                    assert_eq!(fast_out[i][0].to_bits(), oracle_out[i][0].to_bits());
+                    assert_eq!(fast_out[i][1].to_bits(), oracle_out[i][1].to_bits());
+                    assert_eq!(fast_src[i][0].to_bits(), oracle_src[i][0].to_bits());
+                    assert_eq!(fast_src[i][1].to_bits(), oracle_src[i][1].to_bits());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn with_zeroed_track_buffer_provides_exact_zeroed_slice_across_block_sizes() {
+        for len in [0, 1, 63, 64, 65, 128, 129, 256] {
+            let observed = with_zeroed_track_buffer(len, |buf| {
+                assert_eq!(buf.len(), len);
+                assert!(buf.iter().all(|f| *f == [0.0, 0.0]));
+                buf.len()
+            });
+            assert_eq!(observed, len);
+        }
     }
 }
