@@ -147,9 +147,13 @@ impl EditorView {
     #[allow(clippy::result_large_err)] // The refused request returns intact for retry.
     pub(super) fn submit_to_service(&mut self, request: Request) -> Result<(), Refused> {
         let submission = self.classify_submission(&request);
+        let capture = self.prepare_direct_capture(&request);
         match self.service.submit(request) {
             Ok(()) => {
                 self.on_request_submitted(submission);
+                if let Some(capture) = capture {
+                    self.queue_direct_capture(capture);
+                }
                 Ok(())
             }
             Err(error) => Err(Refused {

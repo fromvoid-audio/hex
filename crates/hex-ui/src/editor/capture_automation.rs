@@ -22,6 +22,7 @@ use hex_session::{
 };
 use std::time::Instant;
 
+mod direct;
 mod gestures;
 use gestures::ActiveGestureContext;
 
@@ -29,6 +30,7 @@ pub(super) struct CaptureAutomationState {
     epoch: Instant,
     normalizer: DeviceCaptureNormalizer,
     buffer: super::capture_history::CaptureHistory<CaptureAutomationBuffer>,
+    direct: direct::DirectQueue,
     active_gesture: Option<ActiveGestureContext>,
     submitted: Vec<CaptureAutomationEvent>,
     submitted_project: Option<std::sync::Arc<hex_project::Project>>,
@@ -53,6 +55,7 @@ impl CaptureAutomationState {
             buffer: super::capture_history::CaptureHistory::new(
                 CaptureAutomationBuffer::has_capturable_automation,
             ),
+            direct: Default::default(),
             active_gesture: None,
             submitted: Vec::new(),
             submitted_project: None,
@@ -71,6 +74,7 @@ impl CaptureAutomationState {
     pub(super) fn reset(&mut self) {
         self.planning = false;
         self.buffer.clear();
+        self.direct = Default::default();
         self.normalizer = DeviceCaptureNormalizer::default();
         self.submitted.clear();
         self.submitted_project = None;
@@ -179,135 +183,6 @@ impl EditorView {
         });
         self.push_capture_samples(gesture, samples);
         self.capture_automation.normalizer = normalizer;
-    }
-
-    /// Observe admitted non-gesture parameter commands (discrete toggles,
-    /// direct device parameter steps, mixer nudges, sends).
-    pub(super) fn record_capture_automation_request(&mut self, request: &Request) {
-        if self.automation_capture_suppressed() {
-            return;
-        }
-        match request {
-            Request::SetDeviceParameter {
-                device,
-                parameter,
-                value,
-            } => {
-                self.push_capture_device_params(None, *device, [(*parameter, *value)]);
-            }
-            Request::Edit(Command::Gain { track, gain }) => {
-                self.push_capture_automation_sample(
-                    None,
-                    CaptureAutomationTarget::TrackGain { track: *track },
-                    *gain,
-                    false,
-                );
-            }
-            Request::Edit(Command::SetTrackGains { gains }) => {
-                self.push_capture_gains(None, gains.iter().copied());
-            }
-            Request::Edit(Command::Balance { track, balance }) => {
-                self.push_capture_automation_sample(
-                    None,
-                    CaptureAutomationTarget::TrackMixer {
-                        track: *track,
-                        target: MixerLaneTarget::Balance,
-                    },
-                    *balance,
-                    false,
-                );
-            }
-            Request::Edit(Command::BalanceBy { track, amount }) => {
-                if let Some(current) = self
-                    .state
-                    .as_ref()
-                    .and_then(|s| s.project.track(*track))
-                    .map(|t| t.balance())
-                {
-                    let next = (current + *amount).clamp(-1.0, 1.0);
-                    self.push_capture_automation_sample(
-                        None,
-                        CaptureAutomationTarget::TrackMixer {
-                            track: *track,
-                            target: MixerLaneTarget::Balance,
-                        },
-                        next,
-                        false,
-                    );
-                }
-            }
-            Request::Edit(Command::Mute { track, muted }) => {
-                self.push_capture_automation_sample(
-                    None,
-                    CaptureAutomationTarget::TrackMixer {
-                        track: *track,
-                        target: MixerLaneTarget::Mute,
-                    },
-                    if *muted { 1.0 } else { 0.0 },
-                    true,
-                );
-            }
-            Request::Edit(Command::ToggleMute(track)) => {
-                if let Some(currently_muted) = self
-                    .state
-                    .as_ref()
-                    .and_then(|s| s.project.track(*track))
-                    .map(|t| t.muted())
-                {
-                    self.push_capture_automation_sample(
-                        None,
-                        CaptureAutomationTarget::TrackMixer {
-                            track: *track,
-                            target: MixerLaneTarget::Mute,
-                        },
-                        if currently_muted { 0.0 } else { 1.0 },
-                        true,
-                    );
-                }
-            }
-            Request::Edit(Command::ToggleTracksMute(tracks)) => {
-                let Some(state) = &self.state else { return };
-                // ToggleTracksMute assigns one shared state, even when
-                // the selected tracks start with different mute values.
-                let mut muted = false;
-                for &id in tracks.ids() {
-                    let Some(track) = state.project.track(id) else {
-                        return;
-                    };
-                    muted |= !track.muted();
-                }
-                let value = if muted { 1.0 } else { 0.0 };
-                self.push_capture_samples(
-                    None,
-                    tracks.ids().iter().map(|&track| {
-                        (
-                            CaptureAutomationTarget::TrackMixer {
-                                track,
-                                target: MixerLaneTarget::Mute,
-                            },
-                            value,
-                            true,
-                        )
-                    }),
-                );
-            }
-            Request::Edit(Command::SetReturnSend {
-                track,
-                return_track,
-                gain,
-            }) => {
-                self.push_capture_automation_sample(
-                    None,
-                    CaptureAutomationTarget::TrackMixer {
-                        track: *track,
-                        target: MixerLaneTarget::Send(*return_track),
-                    },
-                    *gain,
-                    false,
-                );
-            }
-            _ => {}
-        }
     }
 
     /// Observe live VST3 plugin parameter movements emitted directly from a

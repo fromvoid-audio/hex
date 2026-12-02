@@ -12,10 +12,15 @@ use hex_session::service::Service;
 use std::sync::Arc;
 
 fn next_service_event(service: &Service) -> hex_session::service::Event {
+    let event = next_worker_receipt(service);
+    assert!(event.error.is_none(), "{:?}", event.error);
+    event
+}
+
+fn next_worker_receipt(service: &Service) -> hex_session::service::Event {
     let until = crate::test_wait::hang_deadline();
     loop {
         if let Ok(event) = service.try_event() {
-            assert!(event.error.is_none(), "{:?}", event.error);
             return event;
         }
         assert!(
@@ -422,9 +427,14 @@ fn grouped_gain_samples_share_one_clock_per_step(cx: &mut TestAppContext) {
             manual_edit: true,
             value: ParameterValue::Float(0.5),
         });
-        view.record_capture_automation_request(&Request::Edit(Command::SetTrackGains {
+        let command = Command::SetTrackGains {
             gains: vec![(track, 0.9), (second, 0.8)],
-        }));
+        };
+        let capture = view
+            .prepare_direct_capture(&Request::Edit(command.clone()))
+            .unwrap();
+        project.execute(command).unwrap();
+        view.apply_direct_capture(capture, &std::sync::Arc::new(project.project().clone()));
         let phrase = view
             .capture_automation
             .buffer
@@ -468,14 +478,15 @@ fn mixed_group_mute_capture_matches_applied_state_on_both_tracks(cx: &mut TestAp
         view.receive(muted);
         for expected in [true, false] {
             let request = Request::Edit(Command::ToggleTracksMute(tracks.clone()));
-            view.record_capture_automation_request(&request);
-            view.service.submit(request).unwrap();
+            assert!(view.enqueue(request));
             let event = next_service_event(&view.service);
             assert!(event.error.is_none());
+            let applied = event.state.project.clone();
+            view.receive(event);
             let phrase = view
                 .capture_automation
                 .buffer
-                .extract_latest_phrase(view.project_generation, &event.state.project)
+                .extract_latest_phrase(view.project_generation, &applied)
                 .unwrap();
             assert_eq!(phrase.lanes.len(), 2);
             for lane in &phrase.lanes {
@@ -486,14 +497,13 @@ fn mixed_group_mute_capture_matches_applied_state_on_both_tracks(cx: &mut TestAp
                 else {
                     panic!("mute")
                 };
-                let actual = event.state.project.track(track).unwrap().muted();
+                let actual = applied.track(track).unwrap().muted();
                 assert_eq!(actual, expected);
                 let sample = lane.events.last().unwrap();
                 assert_eq!(sample.value, if actual { 1.0 } else { 0.0 });
                 assert_eq!(sample.timestamp_ns, phrase.latest_event_ns);
                 assert!(sample.discrete);
             }
-            view.receive(event);
         }
     });
 }
@@ -739,6 +749,76 @@ fn scalar_and_plugin_staging_preserves_targets_and_suppresses_recording(cx: &mut
                 );
             }
             view.discard_capture_gesture(key);
+        }
+    });
+}
+
+impl EditorView {
+    fn record_capture_automation_request(&mut self, request: &Request) {
+        let Request::Edit(command) = request else {
+            panic!("test mixer command")
+        };
+        let mut editor =
+            hex_project::Editor::new((*self.state.as_ref().unwrap().project).clone(), 1).unwrap();
+        if let Some(capture) = self.prepare_direct_capture(request)
+            && editor.execute(command.clone()).is_ok()
+        {
+            self.apply_direct_capture(capture, &std::sync::Arc::new(editor.project().clone()));
+        }
+    }
+}
+
+#[gpui::test]
+fn queued_toggles_capture_worker_values_and_refused_batches_leave_no_samples(
+    cx: &mut TestAppContext,
+) {
+    let (mut visual, editor, _env, track, _) = live_utility_window(cx);
+    editor.update(&mut visual, |view, _| {
+        for command in [
+            Command::ToggleMute(track),
+            Command::RenameTrack {
+                track,
+                name: "renamed".into(),
+            },
+            Command::SetTrackGains {
+                gains: vec![(track, 0.25), (track, 1.5)],
+            },
+            Command::ToggleMute(track),
+            Command::BalanceBy {
+                track,
+                amount: 0.25,
+            },
+            Command::BalanceBy {
+                track,
+                amount: 0.25,
+            },
+        ] {
+            assert!(view.enqueue(Request::Edit(command)));
+        }
+        let submitted = view.capture_automation.now_ns();
+        assert!(!view.has_capturable_automation());
+        for i in 0..6 {
+            let event = next_worker_receipt(&view.service);
+            assert_eq!(event.error.is_some(), i == 2);
+            view.receive(event);
+        }
+        let phrase = view
+            .capture_automation
+            .buffer
+            .extract_latest_phrase(
+                view.project_generation,
+                &view.state.as_ref().unwrap().project,
+            )
+            .unwrap();
+        assert_eq!(phrase.lanes.len(), 2);
+        assert!(phrase.latest_event_ns <= submitted);
+        for lane in phrase.lanes {
+            let values: Vec<_> = lane.events.iter().map(|e| e.value).collect();
+            if lane.discrete {
+                assert_eq!(values, [1.0, 0.0]);
+            } else {
+                assert_eq!(values, [0.25, 0.5]);
+            }
         }
     });
 }
