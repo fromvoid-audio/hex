@@ -802,3 +802,32 @@ fn capture_ending_at_a_curved_breakpoint_preserves_the_exact_tail() {
         }
     }
 }
+
+#[test]
+fn matching_boundaries_leave_space_for_the_peak_on_full_lanes() {
+    let project = Project::new(48_000).unwrap();
+    let tempo = project.tempo_map();
+    let beat = |q: usize| BeatTime::from_quarters(q as u64).unwrap();
+    let motion = [(beat(10), 0.25), (beat(11), 1.0), (beat(12), 0.25)];
+    let mut gain: Vec<_> = (0..MAX_GAIN_POINTS_PER_TRACK)
+        .map(|i| GainPoint {
+            beat: beat(i),
+            gain: 0.25,
+            incoming_gain: None,
+            outgoing: GainInterpolation::Linear,
+        })
+        .collect();
+    let captured = build_spliced_gain_envelope(tempo, &gain, &motion, false).unwrap();
+    gain[11].gain = 1.0;
+    assert_eq!(captured, gain);
+    let mut mixer: Vec<_> = (0..MAX_MIXER_AUTOMATION_POINTS_PER_LANE)
+        .map(|i| MixerAutomationPoint {
+            beat: beat(i),
+            value: 0.25,
+            outgoing: AutomationInterpolation::Linear,
+        })
+        .collect();
+    let captured = build_spliced_envelope(tempo, &mixer, &motion, false).unwrap();
+    mixer[11].value = 1.0;
+    assert_eq!(captured, mixer);
+}
