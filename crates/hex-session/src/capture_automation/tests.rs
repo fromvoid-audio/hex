@@ -765,3 +765,40 @@ fn removed_targets_are_checked_once_and_restored_targets_are_reconsidered() {
     assert!(buf.has_capturable_automation(1, editor.project()));
     assert!(!buf.has_capturable_automation(2, editor.project()));
 }
+
+#[test]
+fn capture_ending_at_a_curved_breakpoint_preserves_the_exact_tail() {
+    let project = Project::new(48_000).unwrap();
+    let tempo = project.tempo_map();
+    let beat = |frame| tempo.frame_to_beat(frame).unwrap();
+    for tension in [-1000, 1000] {
+        let outgoing = AutomationInterpolation::Curve(
+            hex_project::CurveTension::from_millis(tension).unwrap(),
+        );
+        let lane = [
+            MixerAutomationPoint {
+                beat: beat(48_000),
+                value: 0.0,
+                outgoing,
+            },
+            MixerAutomationPoint {
+                beat: beat(144_000),
+                value: 1.0,
+                outgoing: AutomationInterpolation::Step,
+            },
+        ];
+        let samples = [(beat(24_000), 0.5), (beat(48_000), 0.0)];
+        let captured = build_spliced_envelope(tempo, &lane, &samples, false).unwrap();
+        assert_eq!(&captured[captured.len() - 2..], &lane);
+        for f in [48_001, 48_002, 72_000, 96_000, 143_999] {
+            assert_eq!(
+                eval_envelope(&captured, beat(f)),
+                eval_envelope(&lane, beat(f))
+            );
+        }
+        for end in [48_000, 72_000] {
+            let mismatch = [samples[0], (beat(end), 0.25)];
+            assert!(build_spliced_envelope(tempo, &lane, &mismatch, false).is_err());
+        }
+    }
+}
