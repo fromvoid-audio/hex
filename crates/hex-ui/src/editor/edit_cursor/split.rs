@@ -1,0 +1,154 @@
+//! Scoped canonical split dispatch for Arrangement clips and time selections.
+
+use crate::editor::{EditorMode, EditorView};
+use gpui::{Context, Window};
+use hex_project::{ClipId, Command};
+use hex_session::service::Request;
+
+impl EditorView {
+    pub(in crate::editor) fn split_arrangement_clips(
+        &mut self,
+        window: &Window,
+        cx: &Context<Self>,
+    ) {
+        if self.mode != EditorMode::Arrangement {
+            self.error = Some("split is available in arrangement".into());
+            return;
+        }
+        // Ordinary track headers belong to the same arranger editing scope.
+        let arranger_focused = self.focus.is_focused(window) || self.track_header_focused(window);
+        if (!arranger_focused && !self.midi_editor.focus.is_focused(window))
+            || !self.arrangement_view_change_available(cx)
+            || self.device_panel.has_pending_draft(cx)
+            || (arranger_focused && self.automation_view.enabled)
+        {
+            return;
+        }
+        if arranger_focused
+            && self
+                .interaction
+                .time_selection
+                .is_some_and(|s| s.anchor_frame != s.end_frame)
+        {
+            let Some(range) = self.normalized_time_selection() else {
+                self.error = Some("time selection is no longer available".into());
+                return;
+            };
+            self.cancel_duplicate_chain();
+            self.enqueue(Request::Edit(Command::SplitTimeRange { range }));
+            return;
+        }
+        let Some(cursor) = self
+            .interaction
+            .edit_cursor
+            .filter(|cursor| cursor.generation == self.project_generation)
+        else {
+            self.error = Some("click a track to place the edit cursor".into());
+            return;
+        };
+        let Some(state) = &self.state else {
+            return;
+        };
+        if self.interaction.time_selection_project_scope {
+            let tracks: Vec<_> = state
+                .project
+                .tracks()
+                .iter()
+                .map(|track| track.id())
+                .collect();
+            let beat = state.project.tempo_map().frame_to_beat(cursor.frame).ok();
+            let has_crossing_clip = state.project.tracks().iter().any(|track| {
+                track.clips().iter().any(|clip| {
+                    cursor.frame > clip.start()
+                        && clip
+                            .start()
+                            .checked_add(clip.duration())
+                            .is_some_and(|end| cursor.frame < end)
+                }) || beat.is_some_and(|beat| {
+                    track.midi_clips().iter().any(|clip| {
+                        beat > clip.start()
+                            && clip
+                                .start()
+                                .raw()
+                                .checked_add(clip.length().raw())
+                                .is_some_and(|end| beat.raw() < end)
+                    })
+                })
+            });
+            if !has_crossing_clip {
+                self.error = Some("edit cursor must be inside a clip to split".into());
+                return;
+            }
+            self.cancel_duplicate_chain();
+            if self.enqueue(Request::Edit(Command::SplitTracksAtFrame {
+                tracks,
+                frame: cursor.frame,
+            })) {
+                self.selected_clip = None;
+            }
+            return;
+        }
+        let Some(cursor_track) = cursor.track else {
+            self.error = Some("click a track to place the edit cursor for splitting".into());
+            return;
+        };
+        let Some(track) = state.project.track(cursor_track) else {
+            self.error = Some("edit cursor track no longer exists".into());
+            return;
+        };
+        let audio = track.clips().iter().filter(|clip| {
+            cursor.frame > clip.start()
+                && clip
+                    .start()
+                    .checked_add(clip.duration())
+                    .is_some_and(|end| cursor.frame < end)
+        });
+        let beat = state.project.tempo_map().frame_to_beat(cursor.frame).ok();
+        let midi = track.midi_clips().iter().filter(|clip| {
+            beat.is_some_and(|beat| {
+                beat > clip.start()
+                    && clip
+                        .start()
+                        .raw()
+                        .checked_add(clip.length().raw())
+                        .is_some_and(|end| beat.raw() < end)
+            })
+        });
+        let mut commands: Vec<(ClipId, Command)> = audio
+            .map(|clip| {
+                (
+                    clip.id(),
+                    Command::SplitClip {
+                        clip: clip.id(),
+                        frame: cursor.frame,
+                    },
+                )
+            })
+            .chain(midi.filter_map(|clip| {
+                beat.map(|beat| {
+                    (
+                        clip.id(),
+                        Command::SplitMidiClip {
+                            clip: clip.id(),
+                            beat,
+                        },
+                    )
+                })
+            }))
+            .collect();
+        let selected = self
+            .selected_clip
+            .and_then(|id| commands.iter().position(|(clip, _)| *clip == id))
+            .unwrap_or(0);
+        if commands.is_empty() {
+            self.error = Some("edit cursor must be inside a clip to split".into());
+            return;
+        }
+        let (clip, command) = commands.swap_remove(selected);
+        self.cancel_duplicate_chain();
+        if self.enqueue(Request::Edit(command)) {
+            self.selected_clip = Some(clip);
+            self.selected_track = Some(cursor_track);
+        }
+    }
+}

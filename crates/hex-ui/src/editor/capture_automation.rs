@@ -19,7 +19,8 @@ use hex_session::{
     },
     capture_midi::CaptureTransportClock,
     device_gesture::{
-        GestureKey, GestureRequest, GestureTarget, PluginParameterOrigin, PluginParameterValue,
+        GestureAck, GestureKey, GesturePhase, GestureRequest, GestureTarget, PluginParameterOrigin,
+        PluginParameterValue,
     },
     service::Request,
 };
@@ -40,6 +41,7 @@ enum ActiveGestureContext {
         key: GestureKey,
         origin: PluginParameterOrigin,
         recording: bool,
+        discrete: bool,
     },
     Snapshot {
         key: GestureKey,
@@ -63,6 +65,7 @@ pub(super) struct CaptureAutomationState {
     normalizer: DeviceCaptureNormalizer,
     buffer: super::capture_history::CaptureHistory<CaptureAutomationBuffer>,
     active_gesture: Option<ActiveGestureContext>,
+    submitted: Vec<CaptureAutomationEvent>,
     planning: bool,
     pending_cutoff: Option<u64>,
     pending_reveal_targets: Vec<CaptureAutomationTarget>,
@@ -85,6 +88,7 @@ impl CaptureAutomationState {
                 CaptureAutomationBuffer::has_capturable_automation,
             ),
             active_gesture: None,
+            submitted: Vec::new(),
             planning: false,
             pending_cutoff: None,
             pending_reveal_targets: Vec::new(),
@@ -101,6 +105,7 @@ impl CaptureAutomationState {
         self.planning = false;
         self.buffer.clear();
         self.normalizer = DeviceCaptureNormalizer::default();
+        self.submitted.clear();
         self.active_gesture = None;
         self.pending_cutoff = None;
         self.pending_reveal_targets.clear();
@@ -179,17 +184,19 @@ impl EditorView {
         let timestamp_ns = self.capture_automation.now_ns();
         let transport = self.current_automation_capture_transport();
         for (target, value, discrete) in samples {
-            self.capture_automation.buffer.push_with_gesture(
-                CaptureAutomationEvent {
-                    generation: self.project_generation,
-                    target,
-                    timestamp_ns,
-                    transport,
-                    value,
-                    discrete,
-                },
-                gesture,
-            );
+            let event = CaptureAutomationEvent {
+                generation: self.project_generation,
+                target,
+                timestamp_ns,
+                transport,
+                value,
+                discrete,
+            };
+            if gesture.is_some() {
+                self.capture_automation.submitted.push(event);
+            } else {
+                self.capture_automation.buffer.push(event);
+            }
         }
     }
 
@@ -216,22 +223,53 @@ impl EditorView {
         self.capture_automation.normalizer = normalizer;
     }
 
-    /// Observe a submitted continuous gesture step from `pump_device_gesture`.
-    pub(super) fn record_capture_automation_gesture(&mut self, request: &GestureRequest) {
-        let current = self
-            .capture_automation
+    pub(super) fn discard_capture_gesture(&mut self, key: GestureKey) {
+        let capture = &mut self.capture_automation;
+        if capture
             .active_gesture
             .as_ref()
-            .map(ActiveGestureContext::key);
-        if let GestureRequest::Cancel { key } = *request {
-            if current == Some(key) {
-                self.capture_automation.buffer.cancel_gesture(key);
-                self.capture_automation.active_gesture = None;
-            }
+            .map(ActiveGestureContext::key)
+            == Some(key)
+        {
+            capture.submitted.clear();
+            capture.buffer.cancel_gesture(key);
+            capture.active_gesture = None;
+        }
+    }
+
+    /// GestureClient matches the in-flight key, phase and sequence before this
+    /// call. A retained terminal keeps the last accepted preview for retry.
+    pub(super) fn settle_capture_gesture(&mut self, ack: &GestureAck) {
+        let capture = &mut self.capture_automation;
+        if capture
+            .active_gesture
+            .as_ref()
+            .map(ActiveGestureContext::key)
+            != Some(ack.key)
+        {
             return;
         }
+        if ack.preview_retained
+            || (!ack.accepted && ack.phase == GesturePhase::Change && !ack.source_lost)
+        {
+            capture.submitted.clear();
+        } else if !ack.accepted || ack.phase == GesturePhase::Cancel || ack.source_lost {
+            self.discard_capture_gesture(ack.key);
+        } else {
+            for event in capture.submitted.drain(..) {
+                capture.buffer.push_with_gesture(event, Some(ack.key));
+            }
+            if ack.phase == GesturePhase::Commit {
+                capture.active_gesture = None;
+            }
+        }
+    }
+
+    /// Stage one in-flight update at submission time, before worker latency
+    /// can shift its transport position or cross a loop boundary.
+    pub(super) fn stage_capture_gesture(&mut self, request: &GestureRequest) {
+        self.capture_automation.submitted.clear();
         if self.automation_capture_suppressed() {
-            self.capture_automation.active_gesture = None;
             return;
         }
         match *request {
@@ -251,6 +289,10 @@ impl EditorView {
                 origin,
                 recording,
             } => {
+                let discrete = !recording
+                    && super::device_panel::vst3_parameters::hosted_control_is_discrete(
+                        self, origin,
+                    );
                 if !recording {
                     self.push_capture_automation_sample(
                         Some(key),
@@ -261,13 +303,14 @@ impl EditorView {
                             },
                         },
                         origin.initial.normalized() as f32,
-                        false,
+                        discrete,
                     );
                 }
                 self.capture_automation.active_gesture = Some(ActiveGestureContext::Plugin {
                     key,
                     origin,
                     recording,
+                    discrete,
                 });
             }
             GestureRequest::BeginSnapshot { key, device, .. } => {
@@ -276,7 +319,6 @@ impl EditorView {
             }
             GestureRequest::Change { key, value, .. }
             | GestureRequest::Commit { key, value, .. } => {
-                let is_commit = matches!(request, GestureRequest::Commit { .. });
                 let active = self.capture_automation.active_gesture.as_ref();
                 match active {
                     Some(ActiveGestureContext::Single {
@@ -343,13 +385,9 @@ impl EditorView {
                     }
                     _ => {}
                 }
-                if is_commit && current == Some(key) {
-                    self.capture_automation.active_gesture = None;
-                }
             }
             GestureRequest::ChangePair { key, value, .. }
             | GestureRequest::CommitPair { key, value, .. } => {
-                let is_commit = matches!(request, GestureRequest::CommitPair { .. });
                 if let Some(ActiveGestureContext::Single {
                     key: active_key,
                     target:
@@ -367,17 +405,14 @@ impl EditorView {
                         [(first, value.first), (second, value.second)],
                     );
                 }
-                if is_commit && current == Some(key) {
-                    self.capture_automation.active_gesture = None;
-                }
             }
             GestureRequest::ChangePlugin { key, value, .. }
             | GestureRequest::CommitPlugin { key, value, .. } => {
-                let is_commit = matches!(request, GestureRequest::CommitPlugin { .. });
                 if let Some(ActiveGestureContext::Plugin {
                     key: active_key,
                     origin,
                     recording,
+                    discrete,
                 }) = self.capture_automation.active_gesture
                     && active_key == key
                     && !recording
@@ -391,11 +426,8 @@ impl EditorView {
                             },
                         },
                         value.normalized() as f32,
-                        false,
+                        discrete,
                     );
-                }
-                if is_commit && current == Some(key) {
-                    self.capture_automation.active_gesture = None;
                 }
             }
             GestureRequest::ChangeSnapshot {
@@ -410,7 +442,6 @@ impl EditorView {
                 snapshot,
                 ..
             } => {
-                let is_commit = matches!(request, GestureRequest::CommitSnapshot { .. });
                 if let Some(ActiveGestureContext::Snapshot {
                     key: active_key,
                     device,
@@ -423,9 +454,6 @@ impl EditorView {
                     let updates =
                         ids.filter_map(|id| entries.find(|(parameter, _)| *parameter == id));
                     self.push_capture_device_params(Some(key), device, updates);
-                }
-                if is_commit && current == Some(key) {
-                    self.capture_automation.active_gesture = None;
                 }
             }
             GestureRequest::BeginEqCreation { .. } => {
@@ -571,6 +599,7 @@ impl EditorView {
         device_id: u64,
         parameter: u32,
         value: Option<PluginParameterValue>,
+        discrete: bool,
     ) {
         if self.automation_capture_suppressed() {
             return;
@@ -593,7 +622,7 @@ impl EditorView {
                 target: DeviceAutomationTarget::Vst3 { parameter },
             },
             value.normalized() as f32,
-            false,
+            discrete,
         );
     }
 

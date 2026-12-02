@@ -180,3 +180,47 @@ fn maximum_cohort_stays_bounded_and_looks_up_each_stable_identity() {
         .unwrap();
     assert!(project.tracks().iter().all(|track| track.gain() == 0.25));
 }
+
+#[test]
+fn unordered_gain_batch_follows_identity_after_tracks_move() {
+    let (editor, ids) = fixture(&[0.2, 0.4, 0.6, 0.8]);
+    let mut project = editor.project().clone();
+    project.tracks.reverse();
+    project
+        .apply(Command::SetTrackGains {
+            gains: vec![(ids[2], 1.2), (ids[0], 1.0), (ids[3], 1.3)],
+        })
+        .unwrap();
+    for (&id, gain) in ids.iter().zip([1.0, 0.4, 1.2, 1.3]) {
+        assert_eq!(project.track(id).unwrap().gain(), gain);
+    }
+    let before = project.clone();
+    assert!(
+        project
+            .apply(Command::SetTrackGains {
+                gains: vec![(ids[2], 0.1), (ids[0], 0.2), (ids[2], 0.3)]
+            })
+            .is_err()
+    );
+    assert_eq!(project, before);
+}
+
+#[test]
+fn reordered_preview_matches_only_the_frozen_projection() {
+    let (editor, ids) = fixture(&[0.5, 1.5, 0.7, f32::from_bits(1)]);
+    let mut project = editor.project().clone();
+    let group = RelativeTrackGains::capture(&project, ids[0], &[ids[3], ids[1], ids[0]]).unwrap();
+    project.tracks.reverse();
+    assert!(group.validate_current(&project).is_ok());
+    project
+        .apply(group.command(&project, 1.0).unwrap())
+        .unwrap();
+    assert!(group.matches_preview(&project, 1.0));
+    assert!(!group.matches_preview(&project, f32::NAN));
+    project.track_mut(ids[2]).unwrap().gain = 0.2;
+    assert!(group.matches_preview(&project, 1.0));
+    project.track_mut(ids[3]).unwrap().gain = 0.0;
+    assert!(!group.matches_preview(&project, 1.0));
+    project.tracks.retain(|track| track.id() != ids[3]);
+    assert!(!group.matches_preview(&project, 1.0));
+}

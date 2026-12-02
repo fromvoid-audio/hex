@@ -1795,3 +1795,54 @@ fn last_touched_vst3_device_refreshes_ahead_of_earlier_chain_devices(
         assert_eq!(fallback_next, Some((dev_a, Some(0))));
     });
 }
+
+#[gpui::test]
+fn capture_uses_held_steps_only_from_current_plugin_metadata(cx: &mut gpui::TestAppContext) {
+    let (project, track, device) = parameter_project();
+    let (_, editor) = crate::editor::clip_drag_ui_test::editor_window(cx, project, Arc::default());
+    editor.update(cx, |view, cx| {
+        view.device_panel.owner = Some(DevicePanelOwner::Track(track));
+        ensure_panel(view, device, cx);
+        let binding = hex_lattice_contract::ForeignProcessorBinding {
+            root: 1,
+            instance: device.value(),
+            graph: 3,
+            epoch: 4,
+        };
+        for steps in [0, 1, 7] {
+            let panel = view
+                .device_panel
+                .vst3_parameters
+                .panels
+                .get_mut(&device)
+                .unwrap();
+            panel.source = Some(binding);
+            let row = PluginParameterRow {
+                steps,
+                ..layout_row(0.0, true, 1)
+            };
+            let origin = parameter_origin(panel.query, &row).unwrap();
+            let mut touch = TouchObservation {
+                parameter: row.id,
+                binding,
+                source: AppliedAudioSource {
+                    context: panel.query.context,
+                    output_identity: panel.query.output_identity,
+                    audio_revision: 1,
+                },
+            };
+            panel.result = Some(Arc::new(vec![row]));
+            assert_eq!(hosted_control_is_discrete(view, origin), steps > 0);
+            assert_eq!(native_control_is_discrete(view, device, touch), steps > 0);
+            assert!(!hosted_control_is_discrete(
+                view,
+                PluginParameterOrigin {
+                    metadata_revision: 2,
+                    ..origin
+                }
+            ));
+            touch.source.output_identity += 1;
+            assert!(!native_control_is_discrete(view, device, touch));
+        }
+    });
+}

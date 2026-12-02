@@ -110,19 +110,59 @@ pub(in crate::editor) fn touched(
         return false;
     }
     // Native editor windows may be active without a visible parameter panel.
-    view.record_capture_automation_vst3_touch(device_id, parameter, value);
-    if let Some(device) = view
+    let device = view
         .device_panel
         .vst3_parameters
         .panels
         .keys()
         .copied()
         .find(|device| device.value() == device_id)
-        && panel_is_current(view, device, touch)
-    {
+        .filter(|&device| panel_is_current(view, device, touch));
+    let discrete = value.is_some()
+        && device.is_some_and(|device| native_control_is_discrete(view, device, touch));
+    view.record_capture_automation_vst3_touch(device_id, parameter, value, discrete);
+    if let Some(device) = device {
         record_native_touch(view, device, touch, sequence, value);
     }
     true
+}
+
+/// A retained row from another endpoint must not change interpolation.
+pub(super) fn native_control_is_discrete(
+    view: &EditorView,
+    device: DeviceId,
+    touch: TouchObservation,
+) -> bool {
+    let Some(panel) = view.device_panel.vst3_parameters.panels.get(&device) else {
+        return false;
+    };
+    panel.source == Some(touch.binding)
+        && panel.query.context == touch.source.context
+        && panel.query.output_identity == touch.source.output_identity
+        && panel.rows().is_some_and(|rows| {
+            rows.iter().any(|row| {
+                row.id == touch.parameter && row.metadata_revision != 0 && row.steps != 0
+            })
+        })
+}
+
+pub(in crate::editor) fn hosted_control_is_discrete(
+    view: &EditorView,
+    origin: PluginParameterOrigin,
+) -> bool {
+    let Some(panel) = view.device_panel.vst3_parameters.panels.get(&origin.device) else {
+        return false;
+    };
+    origin.metadata_revision != 0
+        && panel.query.context == origin.context
+        && panel.rows().is_some_and(|rows| {
+            rows.iter().any(|row| {
+                row.id == origin.parameter
+                    && row.page_first == origin.page_first
+                    && row.metadata_revision == origin.metadata_revision
+                    && row.steps != 0
+            })
+        })
 }
 
 pub(super) fn record_native_touch(
