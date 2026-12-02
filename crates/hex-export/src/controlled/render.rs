@@ -233,10 +233,17 @@ pub fn render_prepared_with_options(
 
     // Perform deterministic windowed-sinc target SRC if requested, polling live cancellation.
     let (processed, precomputed_peak) = if let Some(plan) = conversion {
-        (
-            crate::post::resample_export_frames(plan, rendered, control)?,
-            None,
-        )
+        // Conversion can change the peak. Reduce freshly written samples
+        // while the window is hot, avoiding a later full scan.
+        let mut peak =
+            (!matches!(options.normalization, crate::ExportNormalization::Off)).then_some(0.0_f32);
+        let processed = crate::post::resample_export_frames(plan, rendered, control, |window| {
+            if let Some(value) = peak.as_mut() {
+                *value = value.max(crate::post::scan_finite_peak(window)?);
+            }
+            Ok(())
+        })?;
+        (processed, peak)
     } else {
         (rendered, Some(rendered_peak))
     };
