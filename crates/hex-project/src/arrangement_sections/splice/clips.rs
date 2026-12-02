@@ -14,13 +14,38 @@ pub(in crate::arrangement_sections) struct FrameSplice {
 }
 
 pub(in crate::arrangement_sections) fn transform_audio(
+    originals: &[crate::Clip],
+    transform: Transform,
+    frames: &FrameSplice,
+    old: &std::sync::Arc<TempoMap>,
+    new: &TempoMap,
+    next_id: &mut u64,
+    clip_count: &mut usize,
+) -> Result<Vec<crate::Clip>, Invalid> {
+    let mut row = Vec::new();
+    if !matches!(transform, Transform::Delete { .. }) {
+        row.try_reserve_exact(originals.len())
+            .map_err(|_| Invalid("could not reserve section audio row"))?;
+    }
+    for original in originals {
+        append_audio(original, transform, frames, old, new, next_id, &mut row)?;
+        if row.len() > crate::MAX_CLIPS.saturating_sub(*clip_count) {
+            return Err(Invalid("clip limit reached"));
+        }
+    }
+    *clip_count += row.len();
+    Ok(row)
+}
+
+fn append_audio(
     original: &crate::Clip,
     transform: Transform,
     frames: &FrameSplice,
     old: &std::sync::Arc<TempoMap>,
     new: &TempoMap,
     next_id: &mut u64,
-) -> Result<Vec<crate::Clip>, Invalid> {
+    row: &mut Vec<crate::Clip>,
+) -> Result<(), Invalid> {
     let clip_end = original
         .start()
         .checked_add(original.duration())
@@ -51,27 +76,22 @@ pub(in crate::arrangement_sections) fn transform_audio(
     };
     let (start_frame, end_frame, frame_length) =
         (fence(frames.start), fence(frames.end), frames.length);
-    let mut cuts = vec![original.start(), clip_end];
-    let splice_frames = if matches!(transform, Transform::Insert { .. }) {
-        vec![start_frame]
+    let second_fence = if matches!(transform, Transform::Insert { .. }) {
+        start_frame
     } else {
-        vec![start_frame, end_frame]
+        end_frame
     };
-    cuts.extend(
-        splice_frames
-            .into_iter()
-            .filter(|frame| original.start() < *frame && *frame < clip_end),
-    );
+    let mut cuts = [
+        original.start(),
+        start_frame.clamp(original.start(), clip_end),
+        second_fence.clamp(original.start(), clip_end),
+        clip_end,
+    ];
     cuts.sort_unstable();
-    cuts.dedup();
     let mut root = original.clone();
     root.freeze_processing(old)?;
-    let mut fragments = Vec::new();
-    fragments
-        .try_reserve_exact(cuts.len())
-        .map_err(|_| Invalid("could not reserve section audio fragments"))?;
     let mut kept_original_id = false;
-    for pair in cuts.windows(2) {
+    for pair in cuts.windows(2).filter(|pair| pair[0] < pair[1]) {
         let source_start = pair[0];
         let source_end = pair[1];
         let duplicate_length = frames
@@ -100,7 +120,7 @@ pub(in crate::arrangement_sections) fn transform_audio(
                 .ok_or(Invalid("section audio copy end overflow"))?;
             // Adjacent occurrences of the same beat interval can differ by
             // one frame. Limit the new copy to its actual destination span.
-            vec![
+            [
                 (Some(source_start), source_end),
                 (Some(shifted), source_end.min(copy_source_end)),
             ]
@@ -122,7 +142,7 @@ pub(in crate::arrangement_sections) fn transform_audio(
                 ),
                 _ => transform.frame_map(authored, frames.start, frames.end)?,
             };
-            vec![(destination, source_end)]
+            [(destination, source_end), (None, source_end)]
         };
         for (destination_index, (destination, end)) in destinations.into_iter().enumerate() {
             let Some(destination) = destination.filter(|_| source_start < end) else {
@@ -179,13 +199,12 @@ pub(in crate::arrangement_sections) fn transform_audio(
             if fragment.start() != destination || fragment.duration() != duration {
                 return Err(Invalid("section splice changed retained audio sample span"));
             }
-            fragments.push(fragment);
-            if fragments.len() > crate::MAX_CLIPS {
-                return Err(Invalid("clip limit reached"));
-            }
+            row.try_reserve(1)
+                .map_err(|_| Invalid("could not reserve section audio row"))?;
+            row.push(fragment);
         }
     }
-    Ok(fragments)
+    Ok(())
 }
 
 /// Assemble a whole row in source order. The caller sorts once after

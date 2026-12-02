@@ -959,25 +959,15 @@ pub(super) fn paste(
             .filter(|&units| units <= crate::MAX_GAIN_POINTS)
             .ok_or(Invalid("project gain envelope point limit reached"))?;
 
-        let mut audio = Vec::new();
-        for clip in source.clips() {
-            let fragments = super::splice::transform_audio(
-                clip,
-                transform,
-                &frame_splice,
-                &old_tempo,
-                &new_tempo,
-                &mut next_id,
-            )?;
-            clip_count = clip_count
-                .checked_add(fragments.len())
-                .filter(|&count| count <= crate::MAX_CLIPS)
-                .ok_or(Invalid("clip limit reached"))?;
-            audio
-                .try_reserve(fragments.len())
-                .map_err(|_| Invalid("could not reserve pasted section audio"))?;
-            audio.extend(fragments);
-        }
+        let mut audio = super::splice::transform_audio(
+            source.clips(),
+            transform,
+            &frame_splice,
+            &old_tempo,
+            &new_tempo,
+            &mut next_id,
+            &mut clip_count,
+        )?;
         if let Some(cap) = captured {
             for item in &cap.audio {
                 let id = ClipId(super::reorder::take_id(&mut next_id)?);
