@@ -152,7 +152,13 @@ fn thin_by_range(samples: &[(BeatTime, f32)], max_points: usize) -> Vec<(BeatTim
             out.push(*point);
         }
     } else {
-        for bucket in interior.chunks(interior.len().div_ceil(buckets)) {
+        // A uniform rounded-up width can waste a third of the slots
+        // when a curve barely exceeds the budget. Distribute the excess
+        // evenly; an odd slot preserves the final approach to the endpoint.
+        let (interior, tail) = interior.split_at(interior.len() - (max_points % 2));
+        for i in 0..buckets {
+            let bucket =
+                &interior[i * interior.len() / buckets..(i + 1) * interior.len() / buckets];
             let (mut low, mut high) = (0, 0);
             for (i, &(_, v)) in bucket.iter().enumerate() {
                 if v < bucket[low].1 {
@@ -167,6 +173,7 @@ fn thin_by_range(samples: &[(BeatTime, f32)], max_points: usize) -> Vec<(BeatTim
                 out.push(bucket[low.max(high)]);
             }
         }
+        out.extend_from_slice(tail);
     }
     out.push(samples[samples.len() - 1]);
     out

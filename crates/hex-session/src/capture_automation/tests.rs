@@ -1228,3 +1228,21 @@ fn captured_movements_follow_the_original_provider_across_replacement_and_undo()
         );
     }
 }
+
+#[test]
+fn one_point_over_budget_preserves_all_but_one_alternating_sample() {
+    for budget in [4, 5, 513, 1023, 1024] {
+        let samples: Vec<_> = (0..=budget)
+            .map(|i| (BeatTime::from_raw(i as u64 * 10000), (i % 2) as f32))
+            .collect();
+        let reduced = thin_samples(&samples, false, budget).unwrap();
+        assert_eq!(reduced.len(), budget);
+        assert_eq!(reduced.first(), samples.first());
+        assert_eq!(reduced.last(), samples.last());
+        assert!(reduced.windows(2).all(|p| p[0].0 < p[1].0));
+        assert_eq!(
+            reduced.windows(2).filter(|p| p[0].1 != p[1].1).count(),
+            budget - 2
+        );
+    }
+}
