@@ -940,7 +940,7 @@ fn delayed_automation_preserves_playback_order_and_consumption() {
         buf.push(event(i as u64 + 100, 0.1));
     }
     buf.push(event(99, 0.9));
-    assert_eq!(buf.events.front().unwrap().0.timestamp_ns, 100);
+    assert_eq!(buf.events.front().unwrap().event.timestamp_ns, 100);
     assert_eq!(buf.events.len(), MAX_CAPTURE_AUTOMATION_EVENTS);
 }
 
