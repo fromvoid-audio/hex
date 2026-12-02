@@ -307,7 +307,7 @@ fn midi_fragments(
     preview: &SectionReorderPreview,
     next_id: &mut u64,
     count: &mut usize,
-    notes: &mut super::splice::SectionNotes<'_>,
+    notes: &mut crate::midi::NoteBudget<'_>,
 ) -> Result<Vec<crate::MidiClip>, Invalid> {
     let end = original
         .start()
@@ -442,7 +442,7 @@ fn reorder_preview(
         .iter()
         .filter(|c| !matches!(c.content, crate::SessionCellContent::Stop))
         .count();
-    let mut notes = super::splice::SectionNotes::new(project)?;
+    let mut notes = crate::midi::NoteBudget::with_session(project)?;
     let mut gain_units = 0_usize;
     let mut tracks = Vec::new();
     tracks

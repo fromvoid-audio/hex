@@ -193,6 +193,52 @@ pub(crate) fn clip_count(project: &Project) -> usize {
             })
             .count()
 }
+
+/// Count surviving linked sources once, including links across the two
+/// placement collections. Copied or rematerialized notes are independent.
+pub(crate) struct NoteBudget<'a> {
+    project: &'a Project,
+    shared: std::collections::BTreeSet<crate::AliasSourceId>,
+    pub(crate) remaining: usize,
+}
+
+impl<'a> NoteBudget<'a> {
+    pub(crate) fn new(project: &'a Project) -> Self {
+        Self {
+            project,
+            shared: Default::default(),
+            remaining: MAX_NOTES,
+        }
+    }
+
+    pub(crate) fn with_session(project: &'a Project) -> Result<Self, Invalid> {
+        let mut budget = Self::new(project);
+        for cell in &project.session.cells {
+            if let crate::SessionCellContent::Midi(clip) = &cell.content {
+                budget.retain(clip.id, clip.source.notes.len())?;
+            }
+        }
+        Ok(budget)
+    }
+
+    pub(crate) fn retain(&mut self, id: ClipId, count: usize) -> Result<(), Invalid> {
+        if let Some(source) = self.project.clip_alias(id)
+            && !self.shared.insert(source)
+        {
+            return Ok(());
+        }
+        self.add(count)
+    }
+
+    pub(crate) fn add(&mut self, count: usize) -> Result<(), Invalid> {
+        self.remaining = self
+            .remaining
+            .checked_sub(count)
+            .ok_or(Invalid("midi note limit reached"))?;
+        Ok(())
+    }
+}
+
 pub(crate) fn note_count(project: &Project) -> usize {
     let shared: usize = project
         .aliases
