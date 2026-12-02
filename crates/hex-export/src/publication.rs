@@ -35,7 +35,7 @@ pub enum Publication {
 
 // Use change time only before the exchange. Renaming the displaced file
 // can itself update ctime, so recovery uses identity and digest instead.
-fn unchanged_metadata(before: &fs::Metadata, current: &fs::Metadata) -> bool {
+pub(super) fn unchanged_metadata(before: &fs::Metadata, current: &fs::Metadata) -> bool {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
