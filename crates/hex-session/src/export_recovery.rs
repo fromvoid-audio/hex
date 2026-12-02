@@ -202,6 +202,23 @@ impl ExportRecoveryNotice {
         }
     }
 
+    fn encoded_len(&self) -> usize {
+        fn path_len(path: &Path) -> usize {
+            #[cfg(unix)]
+            let len = path.as_os_str().len();
+            #[cfg(not(unix))]
+            let len = path.to_string_lossy().len();
+            len.saturating_mul(2)
+        }
+        // Six separators and a newline. Missing paths use one dash.
+        let digits = self.revision.checked_ilog10().unwrap_or(0) as usize + 1;
+        (SCHEMA_TAG.len() + digits + self.kind.as_tag().len() + 7)
+            .saturating_add(path_len(&self.destination_path))
+            .saturating_add(self.staging_path.as_deref().map_or(1, path_len))
+            .saturating_add(self.recovery_path.as_deref().map_or(1, path_len))
+            .saturating_add(self.message.len().saturating_mul(2))
+    }
+
     fn encode_line(&self) -> String {
         let dest = encode_path_hex(&self.destination_path);
         let stage = self
@@ -369,6 +386,9 @@ impl ExportRecoveryJournal {
             if line.trim().is_empty() {
                 continue;
             }
+            if notices.len() == MAX_RECOVERY_NOTICES {
+                return Err("too many export recovery notices".into());
+            }
             notices.push(ExportRecoveryNotice::decode_line(line)?);
         }
         Ok(notices)
@@ -423,11 +443,29 @@ fn write_notices_atomic(path: &Path, notices: &[ExportRecoveryNotice]) -> io::Re
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or_else(|| Path::new("."));
-    fs::create_dir_all(parent)?;
-    let mut encoded = String::new();
-    for notice in notices {
+    let mut bytes = 0;
+    let mut first = notices.len();
+    for notice in notices.iter().rev().take(MAX_RECOVERY_NOTICES) {
+        let len = notice.encoded_len();
+        if len > MAX_JOURNAL_BYTES - bytes {
+            if first == notices.len() {
+                return Err(io::Error::other(
+                    "export recovery notice exceeds the journal byte limit",
+                ));
+            }
+            break;
+        }
+        bytes += len;
+        first -= 1;
+    }
+    let mut encoded = String::with_capacity(bytes);
+    for notice in &notices[first..] {
         encoded.push_str(&notice.encode_line());
     }
+    if encoded.len() != bytes {
+        return Err(io::Error::other("invalid export recovery record size"));
+    }
+    fs::create_dir_all(parent)?;
     let mut temp = None;
     for _ in 0..32 {
         let id = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
@@ -550,6 +588,31 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn byte_limit_keeps_whole_newest_notices_and_rejects_an_oversized_append() {
+        let dir = Dir::new();
+        let path = dir.0.join("notices");
+        let mut notice = ExportRecoveryNotice {
+            revision: 0,
+            kind: ExportRecoveryKind::StagingRetained,
+            destination_path: "out".into(),
+            staging_path: Some("stage".into()),
+            recovery_path: None,
+            message: "a".repeat(MAX_JOURNAL_BYTES / 5),
+        };
+        for revision in [0, 9, u64::MAX] {
+            notice.revision = revision;
+            append_notice_durable(&path, &notice).unwrap();
+        }
+        let entries = ExportRecoveryJournal::load_notices(&path).unwrap();
+        assert_eq!(entries.len(), 2);
+        assert_eq!(entries[0].revision, 9);
+        assert_eq!(entries[1], notice);
+        notice.message = "z".repeat(MAX_JOURNAL_BYTES / 2);
+        assert!(append_notice_durable(&path, &notice).is_err());
+        assert_eq!(ExportRecoveryJournal::load_notices(&path).unwrap(), entries);
     }
 
     #[test]
