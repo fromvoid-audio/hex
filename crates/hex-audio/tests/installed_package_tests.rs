@@ -2535,8 +2535,9 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
     use hex_storage::device_packages::PackageOrigin;
     use hex_storage::factory_library::{
         FACTORY_LIBRARY_DEVICE_COUNT, FACTORY_LIBRARY_SPECS, FactoryBootstrapMode,
-        FactoryItemOutcome, bootstrap_factory_library,
+        bootstrap_factory_library,
     };
+    #[cfg(unix)]
     use std::os::unix::fs::PermissionsExt;
     use std::sync::atomic::AtomicBool;
 
@@ -2739,25 +2740,29 @@ fn factory_library_offline_bootstrap_precedence_upgrade_restore_and_generic_load
         FACTORY_LIBRARY_DEVICE_COUNT
     );
 
-    let ro_dir = tmp.path().join("readonly-lib");
-    std::fs::create_dir_all(&ro_dir).unwrap();
-    std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
-    let report_ro = bootstrap_factory_library(
-        &ro_dir,
-        &bundle_v1,
-        &policy,
-        FactoryBootstrapMode::StartupOrUpgrade,
-        None,
-    );
-    assert!(
-        report_ro.catalog_error.is_some()
-            || report_ro
-                .items
-                .iter()
-                .all(|i| matches!(i, FactoryItemOutcome::Failed { .. })),
-        "read-only library must refuse cleanly without panicking"
-    );
-    std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    #[cfg(unix)]
+    {
+        use hex_storage::factory_library::FactoryItemOutcome;
+        let ro_dir = tmp.path().join("readonly-lib");
+        std::fs::create_dir_all(&ro_dir).unwrap();
+        std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+        let report_ro = bootstrap_factory_library(
+            &ro_dir,
+            &bundle_v1,
+            &policy,
+            FactoryBootstrapMode::StartupOrUpgrade,
+            None,
+        );
+        assert!(
+            report_ro.catalog_error.is_some()
+                || report_ro
+                    .items
+                    .iter()
+                    .all(|i| matches!(i, FactoryItemOutcome::Failed { .. })),
+            "read-only library must refuse cleanly without panicking"
+        );
+        std::fs::set_permissions(&ro_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
 
     // 7. Generic catalog loader loads all 11 default factory devices purely from disk (zero hardcoded switches!).
     let mut load_entries = Vec::new();
