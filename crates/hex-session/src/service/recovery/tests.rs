@@ -484,3 +484,34 @@ fn untitled_recovery_path_uses_portable_app_support_dir() {
         home.join("Library/Application Support/hex/recovery/untitled.hex-journal")
     );
 }
+
+#[cfg(unix)]
+#[test]
+fn stale_recovery_offer_refuses_replacement_with_restored_modified_time() {
+    let root = scratch();
+    let slot = claim_untitled_slot_in(&root).unwrap();
+    let path = slot.path();
+    leave(path, 48_000);
+    let offer = super::leftover_recovery(path, None).unwrap();
+    let before = std::fs::metadata(path).unwrap();
+    std::fs::rename(path, root.join("old")).unwrap();
+    leave(path, 44_100);
+    std::fs::File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_modified(before.modified().unwrap())
+        .unwrap();
+    assert_eq!(std::fs::metadata(path).unwrap().len(), before.len());
+    assert!(!offer.unchanged());
+    assert!(offer.recover_source().is_err());
+    assert!(offer.discard().is_err());
+    let fresh = super::leftover_recovery(path, None).unwrap();
+    assert!(fresh.recover_source().is_ok());
+    assert_eq!(
+        hex_storage::load_journal(path).unwrap().sample_rate(),
+        44_100
+    );
+    drop(slot);
+    std::fs::remove_dir_all(root).unwrap();
+}

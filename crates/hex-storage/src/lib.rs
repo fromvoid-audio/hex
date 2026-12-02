@@ -25,8 +25,8 @@ mod publication;
 pub use hex_text as text;
 pub mod tuning_library;
 pub use journal::{
-    Journal, JournalRestartOutcome, JournalRestartToken, MAX_UNTITLED_SLOTS, UntitledSlotClaim,
-    journal_path, load_journal, restart_journal, untitled_slot_path,
+    Journal, JournalFingerprint, JournalRestartOutcome, JournalRestartToken, MAX_UNTITLED_SLOTS,
+    UntitledSlotClaim, journal_path, load_journal, restart_journal, untitled_slot_path,
 };
 mod audio_edit;
 mod extended_attributes;
