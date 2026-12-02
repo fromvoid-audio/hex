@@ -27,7 +27,9 @@ pub(super) fn pair_phrase_notes(
 ) -> Vec<CapturedPhraseNote> {
     let min_dur_ns = (MIN_NOTE_DURATION_SEC * 1_000_000_000.0) as u64;
     let min_dur_frames = ((MIN_NOTE_DURATION_SEC * f64::from(sample_rate)).round() as u64).max(1);
-    let mut active: Vec<PendingCaptureNote> = Vec::new();
+    // Repeated keys replace the prior note, so each channel holds at most
+    // 128 entries. No independent polyphony cap may drop recorded onsets.
+    let mut channels: [Vec<PendingCaptureNote>; 16] = Default::default();
     let mut completed: Vec<CapturedPhraseNote> = Vec::new();
 
     let finalize_note = |pending: PendingCaptureNote,
@@ -77,9 +79,10 @@ pub(super) fn pair_phrase_notes(
                 pitch,
                 velocity: 0,
             } => {
+                let active = &mut channels[usize::from(channel)];
                 if let Some(pos) = active
                     .iter()
-                    .position(|n| n.channel == channel && n.pitch == pitch && !n.key_released)
+                    .position(|n| n.pitch == pitch && !n.key_released)
                 {
                     if sustain_down[usize::from(channel)] {
                         active[pos].key_released = true;
@@ -99,11 +102,9 @@ pub(super) fn pair_phrase_notes(
                 pitch,
                 velocity,
             } => {
+                let active = &mut channels[usize::from(channel)];
                 // Close any previous still-active note on the same channel+pitch.
-                if let Some(pos) = active
-                    .iter()
-                    .position(|n| n.channel == channel && n.pitch == pitch)
-                {
+                if let Some(pos) = active.iter().position(|n| n.pitch == pitch) {
                     let old = active.swap_remove(pos);
                     finalize_note(
                         old,
@@ -112,25 +113,24 @@ pub(super) fn pair_phrase_notes(
                         &mut completed,
                     );
                 }
-                if active.len() < 320 {
-                    active.push(PendingCaptureNote {
-                        start_ns: ev.timestamp_ns,
-                        start_frame: ev.transport.arrangement_frame,
-                        pitch,
-                        channel,
-                        velocity,
-                        key_released: false,
-                        expression: NoteExpression::default(),
-                        expression_samples: Vec::new(),
-                    });
-                }
+                active.push(PendingCaptureNote {
+                    start_ns: ev.timestamp_ns,
+                    start_frame: ev.transport.arrangement_frame,
+                    pitch,
+                    channel,
+                    velocity,
+                    key_released: false,
+                    expression: NoteExpression::default(),
+                    expression_samples: Vec::new(),
+                });
             }
             CaptureMidiEventKind::Sustain { channel, down } => {
+                let active = &mut channels[usize::from(channel)];
                 sustain_down[usize::from(channel)] = down;
                 if !down {
                     let mut i = 0;
                     while i < active.len() {
-                        if active[i].channel == channel && active[i].key_released {
+                        if active[i].key_released {
                             let done = active.swap_remove(i);
                             finalize_note(
                                 done,
@@ -149,10 +149,8 @@ pub(super) fn pair_phrase_notes(
                 pitch,
                 value,
             } => {
-                if let Some(note) = active
-                    .iter_mut()
-                    .find(|n| n.channel == channel && n.pitch == pitch)
-                {
+                let active = &mut channels[usize::from(channel)];
+                if let Some(note) = active.iter_mut().find(|n| n.pitch == pitch) {
                     note.expression.pressure = value;
                     push_expr_sample(note, ev.timestamp_ns);
                 }
@@ -162,10 +160,8 @@ pub(super) fn pair_phrase_notes(
                 pitch,
                 cents,
             } => {
-                if let Some(note) = active
-                    .iter_mut()
-                    .find(|n| n.channel == channel && n.pitch == pitch)
-                {
+                let active = &mut channels[usize::from(channel)];
+                if let Some(note) = active.iter_mut().find(|n| n.pitch == pitch) {
                     note.expression.pitch_offset_cents = cents;
                     push_expr_sample(note, ev.timestamp_ns);
                 }
@@ -175,16 +171,14 @@ pub(super) fn pair_phrase_notes(
                 pitch,
                 value,
             } => {
-                if let Some(note) = active
-                    .iter_mut()
-                    .find(|n| n.channel == channel && n.pitch == pitch)
-                {
+                let active = &mut channels[usize::from(channel)];
+                if let Some(note) = active.iter_mut().find(|n| n.pitch == pitch) {
                     note.expression.timbre = value;
                     push_expr_sample(note, ev.timestamp_ns);
                 }
             }
             CaptureMidiEventKind::AllNotesOff => {
-                for pending in active.drain(..) {
+                for pending in channels.iter_mut().flat_map(|notes| notes.drain(..)) {
                     finalize_note(
                         pending,
                         ev.timestamp_ns,
@@ -204,7 +198,7 @@ pub(super) fn pair_phrase_notes(
             e.transport.arrangement_frame
         })
     };
-    for pending in active.drain(..) {
+    for pending in channels.into_iter().flatten() {
         finalize_note(pending, close_ns, close_frame, &mut completed);
     }
 
