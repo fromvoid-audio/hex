@@ -623,7 +623,16 @@ fn later_missing_chunk_keeps_committed_pcm_and_clocks_then_pause_passes_pending_
     assert_eq!(control.status.position.load(Acquire), 4096);
     assert_eq!(control.status.performance_frame.load(Acquire), 4096);
     assert_eq!(&output[..4096], &vec![[0.25; 2]; 4096]);
-    assert_eq!(&output[4096..], &vec![[0.0; 2]; 4096]);
+    // A held page stops both clocks but bridges the last audible sample to
+    // silence over 64 output frames. Check every frame of the held suffix.
+    for (offset, frame) in output[4096..].iter().enumerate() {
+        let remaining = 63_usize.saturating_sub(offset);
+        assert_eq!(
+            *frame,
+            [0.25 * remaining as f32 / 64.0; 2],
+            "held frame {offset}"
+        );
+    }
     entered
         .recv_timeout(std::time::Duration::from_secs(2))
         .unwrap();
