@@ -397,3 +397,112 @@ fn contiguous_slice_fast_path_is_bit_exact_to_sample_with() {
         }
     }
 }
+
+#[test]
+fn f64_to_q32_matches_direct_i128_cast_across_normal_and_large_positions() {
+    for position in [
+        0.0,
+        -0.0,
+        0.5,
+        -0.5,
+        1.25,
+        -1.25,
+        12_345.678_9,
+        -12_345.678_9,
+        (1_u64 << 21) as f64 + 0.375,
+        -((1_u64 << 21) as f64) - 0.625,
+        (1_u64 << 31) as f64 + 0.25,
+        -((1_u64 << 31) as f64) - 0.75,
+    ] {
+        let fast = super::f64_to_q32(position);
+        let oracle = (position * Q32 as f64).round() as i128;
+        assert_eq!(fast, oracle, "position={position}");
+    }
+}
+
+#[test]
+fn sample_batch4_interval_and_unit_step_window_match_scalar_bit_for_bit() {
+    let frames: Vec<_> = (0..1_500)
+        .map(|i| {
+            [
+                (i as f32 * 0.041).sin() * 0.65,
+                (i as f32 * 0.067).cos() * 0.55,
+            ]
+        })
+        .collect();
+    let input = Input {
+        frames: &frames,
+        sample_rate: 48_000,
+        region_start: 13,
+        region_length: 1_200,
+        phase: 0,
+        looping: false,
+        envelope: &[],
+    };
+    let n = 512_usize;
+    let half = n / 2;
+    let window: Vec<f64> = (0..n)
+        .map(|i| 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / (n - 1) as f64).cos())
+        .collect();
+    for resampler in [Resampler::V1, Resampler::V2] {
+        for rate in [0.75, 1.0, 1.5] {
+            let mut cancel = || false;
+            let mut work = Work {
+                cancel: &mut cancel,
+                used: 0,
+                limit: MAX_WORK_UNITS,
+                scratch: 0,
+                base_scratch: 0,
+                resampler,
+            };
+            let bank = Bandlimited::new(rate, &mut work).unwrap();
+            let interval = (120_i128, 820_i128);
+            for positions in [
+                [200.0, 201.0, 202.0, 203.0],
+                [200.25, 201.5, 202.75, 204.0],
+                [118.5, 120.0, 150.33, 819.75],
+                [400.375, 401.375, 402.375, 403.375],
+            ] {
+                let q32 = positions.map(super::f64_to_q32);
+                let batch = bank.sample_batch4_interval(input, q32, Some(interval));
+                for k in 0..4 {
+                    let scalar = bank.sample_segment(input, positions[k], interval.0, interval.1);
+                    assert_eq!(
+                        batch[k].map(f64::to_bits),
+                        scalar.map(f64::to_bits),
+                        "interval batch4 mismatch law={resampler:?} rate={rate} k={k}"
+                    );
+                }
+            }
+            for source_center in [0.0, 256.0, 500.0, 500.375, 682.666_666_666_666_6, 1180.25] {
+                let mut fast_l = vec![fft::Complex::default(); n];
+                let mut fast_r = vec![fft::Complex::default(); n];
+                bank.sample_unit_step_window(
+                    input,
+                    source_center,
+                    half,
+                    &window,
+                    &mut fast_l,
+                    &mut fast_r,
+                );
+                for idx in 0..n {
+                    let pos = source_center + idx as f64 - half as f64;
+                    let expected = bank.sample_float(input, pos);
+                    let w = window[idx];
+                    assert_eq!(
+                        fast_l[idx].re.to_bits(),
+                        (expected[0] * w).to_bits(),
+                        "unit_step L mismatch law={resampler:?} rate={rate} center={source_center} idx={idx}"
+                    );
+                    assert_eq!(
+                        fast_r[idx].re.to_bits(),
+                        (expected[1] * w).to_bits(),
+                        "unit_step R mismatch law={resampler:?} rate={rate} center={source_center} idx={idx}"
+                    );
+                    assert_eq!(fast_l[idx].im.to_bits(), 0.0_f64.to_bits());
+                    assert_eq!(fast_r[idx].im.to_bits(), 0.0_f64.to_bits());
+                }
+            }
+        }
+    }
+}

@@ -38,35 +38,128 @@ fn period<E: From<Error>>(
         let at = center + (index as i128 - maximum as i128 - width as i128 / 2) * step;
         *sample = read(at)?[channel];
     }
-    let x_slice = &samples[maximum..maximum + width];
+    let x_slice: &[f64; PERIOD_WIDTH] = match samples[maximum..maximum + width].try_into() {
+        Ok(arr) => arr,
+        Err(_) => return Ok(None),
+    };
     let mut xx = 0.0;
     for &x in x_slice {
         xx += x * x;
     }
-    for (lag, correlation) in correlations
-        .iter_mut()
-        .enumerate()
-        .take(maximum + 1)
-        .skip(minimum)
-    {
-        let y_slice = &samples[maximum - lag..maximum - lag + width];
-        let mut xy = 0.0;
-        let mut yy = 0.0;
-        for (&x, &y) in x_slice.iter().zip(y_slice) {
-            xy += x * y;
-            yy += y * y;
-        }
-        *correlation = if xx * yy > 1e-20 {
-            xy / (xx * yy).sqrt()
+    let mut selected = None;
+    let mut lag = minimum;
+    let mut next_check = minimum + 1;
+    while lag <= maximum {
+        if lag + 3 <= maximum {
+            let y0: &[f64; PERIOD_WIDTH] =
+                match samples[maximum - lag..maximum - lag + PERIOD_WIDTH].try_into() {
+                    Ok(arr) => arr,
+                    Err(_) => break,
+                };
+            let y1: &[f64; PERIOD_WIDTH] =
+                match samples[maximum - (lag + 1)..maximum - (lag + 1) + PERIOD_WIDTH].try_into() {
+                    Ok(arr) => arr,
+                    Err(_) => break,
+                };
+            let y2: &[f64; PERIOD_WIDTH] =
+                match samples[maximum - (lag + 2)..maximum - (lag + 2) + PERIOD_WIDTH].try_into() {
+                    Ok(arr) => arr,
+                    Err(_) => break,
+                };
+            let y3: &[f64; PERIOD_WIDTH] =
+                match samples[maximum - (lag + 3)..maximum - (lag + 3) + PERIOD_WIDTH].try_into() {
+                    Ok(arr) => arr,
+                    Err(_) => break,
+                };
+            let mut xy0 = 0.0;
+            let mut yy0 = 0.0;
+            let mut xy1 = 0.0;
+            let mut yy1 = 0.0;
+            let mut xy2 = 0.0;
+            let mut yy2 = 0.0;
+            let mut xy3 = 0.0;
+            let mut yy3 = 0.0;
+            for k in 0..PERIOD_WIDTH {
+                let x = x_slice[k];
+                let v0 = y0[k];
+                xy0 += x * v0;
+                yy0 += v0 * v0;
+                let v1 = y1[k];
+                xy1 += x * v1;
+                yy1 += v1 * v1;
+                let v2 = y2[k];
+                xy2 += x * v2;
+                yy2 += v2 * v2;
+                let v3 = y3[k];
+                xy3 += x * v3;
+                yy3 += v3 * v3;
+            }
+            for (offset, (xy, yy)) in [(xy0, yy0), (xy1, yy1), (xy2, yy2), (xy3, yy3)]
+                .into_iter()
+                .enumerate()
+            {
+                correlations[lag + offset] = if xx * yy > 1e-20 {
+                    xy / (xx * yy).sqrt()
+                } else {
+                    0.0
+                };
+            }
+            let computed_max = lag + 3;
+            while next_check < computed_max && next_check < maximum {
+                if correlations[next_check] > 0.75
+                    && correlations[next_check] >= correlations[next_check - 1]
+                    && correlations[next_check] > correlations[next_check + 1]
+                {
+                    selected = Some(next_check);
+                    break;
+                }
+                next_check += 1;
+            }
+            if selected.is_some() {
+                break;
+            }
+            lag += 4;
         } else {
-            0.0
-        };
+            let y_slice = &samples[maximum - lag..maximum - lag + width];
+            let mut xy = 0.0;
+            let mut yy = 0.0;
+            for (&x, &y) in x_slice.iter().zip(y_slice) {
+                xy += x * y;
+                yy += y * y;
+            }
+            correlations[lag] = if xx * yy > 1e-20 {
+                xy / (xx * yy).sqrt()
+            } else {
+                0.0
+            };
+            while next_check < lag && next_check < maximum {
+                if correlations[next_check] > 0.75
+                    && correlations[next_check] >= correlations[next_check - 1]
+                    && correlations[next_check] > correlations[next_check + 1]
+                {
+                    selected = Some(next_check);
+                    break;
+                }
+                next_check += 1;
+            }
+            if selected.is_some() {
+                break;
+            }
+            lag += 1;
+        }
     }
-    let selected = (minimum + 1..maximum).find(|&lag| {
-        correlations[lag] > 0.75
-            && correlations[lag] >= correlations[lag - 1]
-            && correlations[lag] > correlations[lag + 1]
-    });
+    if selected.is_none() {
+        while next_check < maximum {
+            if correlations[next_check] > 0.75
+                && correlations[next_check] >= correlations[next_check - 1]
+                && correlations[next_check] > correlations[next_check + 1]
+            {
+                selected = Some(next_check);
+                break;
+            }
+            next_check += 1;
+        }
+    }
     let Some(lag) = selected else { return Ok(None) };
     let left = correlations[lag - 1];
     let middle = correlations[lag];
@@ -118,7 +211,68 @@ fn similarity_anchor<E: From<Error>>(
             let at = base + (idx as i128 - 32) * i128::from(step);
             *slot = read(at)?[channel];
         }
-        for step_idx in 0..steps {
+        let mut step_idx = 0_usize;
+        while step_idx + 4 <= steps {
+            let x0: &[f64; 64] = match x_samples[step_idx..step_idx + 64].try_into() {
+                Ok(arr) => arr,
+                Err(_) => break,
+            };
+            let x1: &[f64; 64] = match x_samples[step_idx + 1..step_idx + 65].try_into() {
+                Ok(arr) => arr,
+                Err(_) => break,
+            };
+            let x2: &[f64; 64] = match x_samples[step_idx + 2..step_idx + 66].try_into() {
+                Ok(arr) => arr,
+                Err(_) => break,
+            };
+            let x3: &[f64; 64] = match x_samples[step_idx + 3..step_idx + 67].try_into() {
+                Ok(arr) => arr,
+                Err(_) => break,
+            };
+            let mut xy0 = 0.0;
+            let mut xx0 = 0.0;
+            let mut xy1 = 0.0;
+            let mut xx1 = 0.0;
+            let mut xy2 = 0.0;
+            let mut xx2 = 0.0;
+            let mut xy3 = 0.0;
+            let mut xx3 = 0.0;
+            for k in 0..64 {
+                let y = expected_samples[k];
+                let v0 = x0[k];
+                xy0 += v0 * y;
+                xx0 += v0 * v0;
+                let v1 = x1[k];
+                xy1 += v1 * y;
+                xx1 += v1 * v1;
+                let v2 = x2[k];
+                xy2 += v2 * y;
+                xx2 += v2 * v2;
+                let v3 = x3[k];
+                xy3 += v3 * y;
+                xx3 += v3 * v3;
+            }
+            for (k, (xy, xx)) in [(xy0, xx0), (xy1, xx1), (xy2, xx2), (xy3, xx3)]
+                .into_iter()
+                .enumerate()
+            {
+                let idx = step_idx + k;
+                let offset = -range + idx as i64 * step;
+                let candidate = desired + offset as f64;
+                let correlation = if xx * yy > 1e-20 {
+                    xy / (xx * yy).sqrt()
+                } else {
+                    -1.0
+                };
+                let penalty = offset.unsigned_abs() as f64 * 1e-7;
+                if correlation - penalty > score {
+                    score = correlation - penalty;
+                    best = candidate;
+                }
+            }
+            step_idx += 4;
+        }
+        while step_idx < steps {
             let offset = -range + step_idx as i64 * step;
             let candidate = desired + offset as f64;
             let mut xy = 0.0;
@@ -140,6 +294,7 @@ fn similarity_anchor<E: From<Error>>(
                 score = correlation - penalty;
                 best = candidate;
             }
+            step_idx += 1;
         }
         return Ok(best);
     }
@@ -542,12 +697,31 @@ pub(super) fn grains(
     let mut accumulator = GranularOverlap::new(request.output_frames as u64, ring)?;
     let bank = Bandlimited::new(pitch, work)?;
     let channel = request.input.reference_channel()?;
+    let fast_region = if request.input.envelope.is_empty() && !request.input.looping {
+        request.input.frames.get(
+            request.input.region_start as usize
+                ..(request.input.region_start + request.input.region_length) as usize,
+        )
+    } else {
+        None
+    };
     let mut center = -(half_limit as i128);
     let mut grain_index = 0_u64;
     let mut previous = None;
     while center < (request.output_frames + half_limit) as i128 {
         let desired = request.map.position(center)?;
-        let mut read = |position| Ok::<_, Error>(request.input.frame(position));
+        let mut read = |position: i128| {
+            if let Some(region) = fast_region {
+                if position < 0 || position >= region.len() as i128 {
+                    Ok::<_, Error>([0.0; 2])
+                } else {
+                    let f = region[position as usize];
+                    Ok([f64::from(f[0]), f64::from(f[1])])
+                }
+            } else {
+                Ok::<_, Error>(request.input.frame(position))
+            }
+        };
         let (anchor, length) = analyze(
             request.input.sample_rate,
             nominal,
@@ -590,22 +764,23 @@ pub(super) fn grains(
                 },
             )?;
         } else {
-            let rel_base = first - center;
+            let rel_base = (first - center) as i64;
             accumulator.add_contiguous_batch4(
                 first,
                 length,
                 cached_window,
                 |offset| {
+                    let off = rel_base + offset as i64;
                     let positions = [
-                        anchor + (rel_base + offset as i128) as f64 * pitch,
-                        anchor + (rel_base + (offset + 1) as i128) as f64 * pitch,
-                        anchor + (rel_base + (offset + 2) as i128) as f64 * pitch,
-                        anchor + (rel_base + (offset + 3) as i128) as f64 * pitch,
+                        anchor + off as f64 * pitch,
+                        anchor + (off + 1) as f64 * pitch,
+                        anchor + (off + 2) as f64 * pitch,
+                        anchor + (off + 3) as f64 * pitch,
                     ];
                     bank.sample_batch4_float(request.input, positions)
                 },
                 |offset| {
-                    let position = anchor + (rel_base + offset as i128) as f64 * pitch;
+                    let position = anchor + (rel_base + offset as i64) as f64 * pitch;
                     bank.sample_float(request.input, position)
                 },
             )?;

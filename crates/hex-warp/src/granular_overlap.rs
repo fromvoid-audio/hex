@@ -247,17 +247,29 @@ impl GranularOverlap {
                 "audio overlap exceeds bounded normalization ring",
             ));
         }
-        let mut ring_idx = (start_frame % ring_len as u64) as usize;
-        for i in skip..skip + count {
+        let ring_idx = (start_frame % ring_len as u64) as usize;
+        let first_chunk = count.min(ring_len - ring_idx);
+        for k in 0..first_chunk {
+            let i = skip + k;
             let w = window[i];
             let denom = w.max(1e-12);
             let weight = w * w;
-            self.samples[ring_idx][0] += (left[i].re / denom) * weight;
-            self.samples[ring_idx][1] += (right[i].re / denom) * weight;
-            self.weights[ring_idx] += weight;
-            ring_idx += 1;
-            if ring_idx == ring_len {
-                ring_idx = 0;
+            let dst = ring_idx + k;
+            self.samples[dst][0] += (left[i].re / denom) * weight;
+            self.samples[dst][1] += (right[i].re / denom) * weight;
+            self.weights[dst] += weight;
+        }
+        if first_chunk < count {
+            let rem = count - first_chunk;
+            let base = skip + first_chunk;
+            for k in 0..rem {
+                let i = base + k;
+                let w = window[i];
+                let denom = w.max(1e-12);
+                let weight = w * w;
+                self.samples[k][0] += (left[i].re / denom) * weight;
+                self.samples[k][1] += (right[i].re / denom) * weight;
+                self.weights[k] += weight;
             }
         }
         Ok(())
