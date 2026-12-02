@@ -136,45 +136,53 @@ impl AppliedGain {
     }
 }
 
-/// Resample rendered stereo PCM to `target_rate` using `hex-media`'s
-/// deterministic windowed-sinc V2 kernel, polling live cooperative cancellation
-/// per chunk, allocating the output buffer fallibly, and dropping the input
-/// buffer immediately after conversion (avoiding a 3x RAM `.to_vec()` copy).
-pub(crate) fn resample_export_frames(
-    source_rate: u32,
-    target_rate: u32,
-    frames: Vec<Frame>,
-    control: &ExportControl,
-) -> Result<Vec<Frame>, ExportError> {
-    resample_export_frames_with_hook(source_rate, target_rate, frames, control, |_| {})
-}
-
-fn resample_export_frames_with_hook(
-    source_rate: u32,
-    target_rate: u32,
-    frames: Vec<Frame>,
-    control: &ExportControl,
-    mut after_chunk: impl FnMut(usize),
-) -> Result<Vec<Frame>, ExportError> {
-    control.check()?;
-    if source_rate == target_rate || frames.is_empty() {
-        return Ok(frames);
-    }
-    let source_frames = u64::try_from(frames.len())
-        .map_err(|_| ExportError::Invalid("rendered export frame count exceeds range"))?;
-    let max_frames = u64::try_from(MAX_POST_PROCESSED_FRAMES)
-        .map_err(|_| ExportError::Invalid("post-processed export frame limit exceeds range"))?;
-    let map_media = |err: hex_media::ImportError| match err {
+fn map_conversion_error(err: hex_media::ImportError) -> ExportError {
+    match err {
         hex_media::ImportError::Cancelled => ExportError::Cancelled,
         hex_media::ImportError::AllocationFailed => {
             ExportError::Invalid("could not allocate resampled export buffer")
         }
         other => ExportError::Media(format!("target sample-rate conversion failed: {other}")),
-    };
+    }
+}
+
+/// Validate the output size before rendering or reserving source PCM.
+pub(crate) fn plan_export_conversion(
+    source_rate: u32,
+    target_rate: u32,
+    source_frames: u64,
+) -> Result<Option<ResamplePlan>, ExportError> {
+    if source_rate == target_rate || source_frames == 0 {
+        return Ok(None);
+    }
+    let limit = MAX_POST_PROCESSED_FRAMES as u64;
     let kernel = ResampleKernel::with_version(source_rate, target_rate, ResampleVersion::V2)
-        .map_err(map_media)?;
-    let plan = ResamplePlan::with_kernel(kernel, source_frames, max_frames, max_frames, usize::MAX)
-        .map_err(map_media)?;
+        .map_err(map_conversion_error)?;
+    ResamplePlan::with_kernel(kernel, source_frames, limit, limit, SRC_CANCEL_CHUNK_FRAMES)
+        .map(Some)
+        .map_err(map_conversion_error)
+}
+
+/// Reuse the preflight plan and poll live cancellation between windows.
+pub(crate) fn resample_export_frames(
+    plan: ResamplePlan,
+    frames: Vec<Frame>,
+    control: &ExportControl,
+) -> Result<Vec<Frame>, ExportError> {
+    resample_export_frames_with_hook(plan, frames, control, |_| {})
+}
+
+fn resample_export_frames_with_hook(
+    plan: ResamplePlan,
+    frames: Vec<Frame>,
+    control: &ExportControl,
+    mut after_chunk: impl FnMut(usize),
+) -> Result<Vec<Frame>, ExportError> {
+    if frames.len() as u64 != plan.source_frames() {
+        return Err(ExportError::Invalid(
+            "render length differs from conversion plan",
+        ));
+    }
     let output_capacity = usize::try_from(plan.output_frames())
         .map_err(|_| ExportError::Invalid("resampled export frame count exceeds range"))?;
     control.check()?;
@@ -188,7 +196,7 @@ fn resample_export_frames_with_hook(
     for (chunk_index, window) in output.chunks_mut(SRC_CANCEL_CHUNK_FRAMES).enumerate() {
         control.check()?;
         plan.render_window(0, &frames, window_start, window)
-            .map_err(map_media)?;
+            .map_err(map_conversion_error)?;
         let count = u64::try_from(window.len())
             .map_err(|_| ExportError::Invalid("resampled export window range overflows"))?;
         window_start = window_start.checked_add(count).ok_or(ExportError::Invalid(
@@ -1136,17 +1144,36 @@ mod tests {
     }
 
     #[test]
+    fn conversion_budget_projects_output_before_rendering() {
+        let limit = MAX_POST_PROCESSED_FRAMES as u64;
+        assert!(plan_export_conversion(48000, 96000, limit / 2 + 1).is_err());
+        let plan = plan_export_conversion(48000, 96000, limit / 2)
+            .unwrap()
+            .unwrap();
+        assert_eq!(plan.output_frames(), limit);
+        assert_eq!(plan.version(), ResampleVersion::V2);
+        assert!(
+            plan_export_conversion(48000, 48000, limit)
+                .unwrap()
+                .is_none()
+        );
+        assert!(plan_export_conversion(48000, 96000, 0).unwrap().is_none());
+    }
+
+    #[test]
     fn resample_export_frames_honors_live_cancellation_mid_conversion() {
         let frames = sine_stereo(48_000, 40_000, 440.0, 0.25);
         let control = ExportControl::default();
         let mut chunks_completed = 0_usize;
-        let result =
-            resample_export_frames_with_hook(48_000, 44_100, frames, &control, |chunk_index| {
-                chunks_completed += 1;
-                if chunk_index == 0 {
-                    control.cancel();
-                }
-            });
+        let plan = plan_export_conversion(48_000, 44_100, frames.len() as u64)
+            .unwrap()
+            .unwrap();
+        let result = resample_export_frames_with_hook(plan, frames, &control, |chunk_index| {
+            chunks_completed += 1;
+            if chunk_index == 0 {
+                control.cancel();
+            }
+        });
         assert!(matches!(result, Err(ExportError::Cancelled)));
         assert_eq!(chunks_completed, 1);
     }
