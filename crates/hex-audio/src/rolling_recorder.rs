@@ -407,7 +407,16 @@ impl Callback {
                     dst[0] += src[0];
                     dst[1] += src[1];
                 }
-                active.stage.seen_frames = active.stage.seen_frames.saturating_add(frames.len());
+            }
+            // Track slices are additive, with possible silence and tails.
+            // Only the tap's Master notifications cover each rendered span
+            // once. Their samples must never enter the isolated recording.
+            ProjectSignal::Master => {
+                if offset != active.stage.seen_frames || frames.len() > packet.frames - offset {
+                    active.stage.valid = false;
+                    return;
+                }
+                active.stage.seen_frames += frames.len();
             }
             ProjectSignal::Unavailable => {
                 active.stage.valid = false;
@@ -452,7 +461,7 @@ impl Callback {
         };
         let complete = valid_output
             && active.stage.valid
-            && active.stage.seen_frames >= packet.frames
+            && active.stage.seen_frames == packet.frames
             && packet.pcm[..packet.frames]
                 .as_flattened()
                 .iter()
@@ -790,6 +799,32 @@ mod tests {
     }
 
     #[test]
+    fn isolated_history_keeps_silence_and_sums_overlaps_only_on_completed_spans() {
+        let rate = 48_000;
+        let (mut control, mut callback) = channel(rate);
+        let mut reader = control.start(1, RollingSource::Track(7)).unwrap();
+        let mut history = RollingHistory::new(rate, 1).unwrap();
+        for second in [None, Some(0), Some(2)] {
+            callback.begin(4, Some(1), rate);
+            callback.observe_track(ProjectSignal::Track(7), 0, &[[0.25; 2]; 2]);
+            callback.observe_track(ProjectSignal::Track(7), 0, &[[0.5; 2]; 2]);
+            callback.observe_track(ProjectSignal::Master, 0, &[[9.0; 2]; 2]);
+            if let Some(offset) = second {
+                callback.observe_track(ProjectSignal::Master, offset, &[[9.0; 2]; 2]);
+            }
+            callback.finish(true);
+        }
+        callback.begin(2, Some(1), rate);
+        callback.observe_track(ProjectSignal::Master, 0, &[[9.0; 2]; 2]);
+        callback.finish(true);
+        assert_eq!(history.drain(&mut reader), 6);
+        let kept = history.snapshot();
+        assert_eq!(kept.frames[..2], [[0.75; 2]; 2]);
+        assert_eq!(kept.frames[2..], [[0.0; 2]; 4]);
+        assert_eq!(kept.dropped_blocks, 2);
+    }
+
+    #[test]
     fn losses_before_first_drain_belong_to_their_source_epoch() {
         let rate = 48_000;
         let (mut control, mut callback) = channel(rate);
@@ -891,6 +926,7 @@ mod tests {
         // Unrelated track 9 is ignored; track 7 is captured.
         callback.observe_track(ProjectSignal::Track(9), 0, &[[9.0, 9.0]; 64]);
         callback.observe_track(ProjectSignal::Track(7), 0, &[[0.25, -0.25]; 64]);
+        callback.observe_track(ProjectSignal::Master, 0, &[[9.25, 8.75]; 64]);
         callback.finish(true);
         history.drain(&mut reader);
         assert_eq!(history.epoch(), next_epoch);
