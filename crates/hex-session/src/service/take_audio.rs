@@ -33,29 +33,46 @@ fn open(take: TakeSource<'_>, window: usize) -> Result<WavFrameReader, String> {
 }
 
 pub fn peaks(take: TakeSource<'_>, cancel: &AtomicBool) -> Result<Vec<f32>, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("take overview canceled".into());
+    }
     let mut source = open(take, READ_BLOCK)?;
     let bins = BINS.min(take.frames);
     let mut peak = vec![0.0_f32; bins as usize];
     let mut buffer = [[0.0; 2]; READ_BLOCK];
-    for (i, peak) in peak.iter_mut().enumerate() {
-        let mut start = i as u64 * take.frames / bins;
-        let end = (i as u64 + 1) * take.frames / bins;
-        while start < end {
-            if cancel.load(Ordering::Relaxed) {
-                return Err("take overview canceled".into());
-            }
-            let count = (end - start).min(READ_BLOCK as u64) as usize;
-            let got = source
-                .read_frames_into(start, &mut buffer[..count])
-                .map_err(|error| error.to_string())?;
-            if got != count {
-                return Err("the retained take changed".into());
-            }
-            for sample in buffer[..count].iter().flatten() {
-                *peak = peak.max(sample.abs());
-            }
-            start += count as u64;
+    let mut cursor = 0;
+    let mut index = 0;
+    while cursor < take.frames {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("take overview canceled".into());
         }
+        let count = (take.frames - cursor).min(READ_BLOCK as u64) as usize;
+        let got = source
+            .read_frames_into(cursor, &mut buffer[..count])
+            .map_err(|error| error.to_string())?;
+        if got != count {
+            return Err("the retained take changed".into());
+        }
+        // The scalar overview uses equal horizontal intervals. A single
+        // read can span hundreds of bins on a short take.
+        let mut samples = &buffer[..count];
+        while !samples.is_empty() {
+            let end = (index as u64 + 1) * take.frames / bins;
+            let n = (end - cursor).min(samples.len() as u64) as usize;
+            let (part, rest) = samples.split_at(n);
+            peak[index] = part
+                .iter()
+                .flatten()
+                .fold(peak[index], |max, s| max.max(s.abs()));
+            cursor += n as u64;
+            if cursor == end {
+                index += 1;
+            }
+            samples = rest;
+        }
+    }
+    if cancel.load(Ordering::Relaxed) {
+        return Err("take overview canceled".into());
     }
     Ok(peak)
 }
@@ -405,6 +422,32 @@ mod tests {
                     .max,
                 0.
             );
+        }
+    }
+
+    #[test]
+    fn overview_reads_preserve_uniform_bins_across_block_edges() {
+        let dir = TestDir::new();
+        let path = dir.0.join("overview.wav");
+        for n in [7, 8195] {
+            let pcm: Vec<_> = (0..n).map(|i| (i * 7919) as i16).collect();
+            std::fs::write(&path, wav_mono(&pcm)).unwrap();
+            let take = TakeSource {
+                path: &path,
+                frames: n as u64,
+                sample_rate: 48_000,
+            };
+            assert!(super::peaks(take, &AtomicBool::new(true)).is_err());
+            let peaks = super::peaks(take, &AtomicBool::new(false)).unwrap();
+            let bins = n.min(1024);
+            assert_eq!(peaks.len(), bins);
+            for (i, &actual) in peaks.iter().enumerate() {
+                let expected = pcm[i * n / bins..(i + 1) * n / bins]
+                    .iter()
+                    .map(|v| f32::from(*v).abs() / 32768.0)
+                    .fold(0.0_f32, f32::max);
+                assert_eq!(actual, expected);
+            }
         }
     }
 
