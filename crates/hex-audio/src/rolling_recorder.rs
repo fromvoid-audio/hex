@@ -69,6 +69,7 @@ struct SourceCommand {
 }
 
 struct Packet {
+    dropped_baseline: u64,
     frames: usize,
     source: RollingSource,
     generation: u64,
@@ -84,6 +85,7 @@ struct Stage {
 }
 
 struct Session {
+    dropped_baseline: u64,
     source: RollingSource,
     generation: u64,
     epoch: u64,
@@ -185,6 +187,7 @@ impl Control {
             pcm.resize(FRAMES, [0.0; 2]);
             recycle
                 .push(Packet {
+                    dropped_baseline: 0,
                     frames: 0,
                     source,
                     generation,
@@ -197,6 +200,7 @@ impl Control {
         let dropped_blocks = Arc::new(AtomicU64::new(0));
         self.incoming
             .push(Session {
+                dropped_baseline: 0,
                 source,
                 generation,
                 epoch,
@@ -317,6 +321,7 @@ impl Callback {
             self.retire();
             return;
         }
+        active.discard_stage();
         // The producer may refill the queue concurrently. Bound the work.
         for _ in 0..SOURCE_COMMANDS {
             let Ok(command) = active.commands.pop() else {
@@ -325,8 +330,8 @@ impl Callback {
             active.generation = command.generation;
             active.source = command.source;
             active.epoch = command.epoch;
+            active.dropped_baseline = active.dropped_blocks.load(Relaxed);
         }
-        active.discard_stage();
         if frames == 0 || frames > FRAMES {
             return;
         }
@@ -346,6 +351,7 @@ impl Callback {
         packet.source = active.source;
         packet.generation = active.generation;
         packet.epoch = active.epoch;
+        packet.dropped_baseline = active.dropped_baseline;
         packet.rate = active.rate;
         // Main overwrites the entire slice. Only track contributions sum.
         if matches!(active.source, RollingSource::Track(_)) {
@@ -631,34 +637,25 @@ impl RollingHistory {
     /// source, project generation, capture epoch, or sample rate changes.
     pub fn drain(&mut self, reader: &mut Reader) -> usize {
         let mut drained = 0_usize;
-        let current_dropped = reader.dropped_blocks();
         while let Ok(packet) = reader.full.pop() {
-            let frames = packet.frames.min(packet.pcm.len());
-            if frames > 0 {
-                if packet.rate != self.sample_rate {
-                    self.clear();
-                    self.epoch = packet.epoch;
-                    self.source = packet.source;
-                    self.project_generation = packet.generation;
-                    self.dropped_baseline = current_dropped;
-                } else {
-                    if self.epoch != packet.epoch
-                        || self.source != packet.source
-                        || self.project_generation != packet.generation
-                    {
-                        self.clear();
-                        self.epoch = packet.epoch;
-                        self.source = packet.source;
-                        self.project_generation = packet.generation;
-                        self.dropped_baseline = current_dropped;
-                    }
-                    self.push_frames(&packet.pcm[..frames]);
-                    drained += frames;
-                }
+            if self.epoch != packet.epoch
+                || self.source != packet.source
+                || self.project_generation != packet.generation
+                || self.sample_rate != packet.rate
+            {
+                self.clear();
+                self.epoch = packet.epoch;
+                self.source = packet.source;
+                self.project_generation = packet.generation;
+                self.dropped_baseline = packet.dropped_baseline;
+            }
+            if self.sample_rate == packet.rate {
+                self.push_frames(&packet.pcm[..packet.frames]);
+                drained += packet.frames;
             }
             let _ = reader.recycle.push(packet);
         }
-        self.dropped_latest = current_dropped;
+        self.dropped_latest = reader.dropped_blocks();
         drained
     }
 
@@ -790,6 +787,29 @@ mod tests {
         history.push_frames(&frames);
         assert_eq!(history.snapshot().frames, frames[10..]);
         assert_eq!(history.ring.as_ptr(), storage);
+    }
+
+    #[test]
+    fn losses_before_first_drain_belong_to_their_source_epoch() {
+        let rate = 48_000;
+        let (mut control, mut callback) = channel(rate);
+        let mut reader = control.start(1, RollingSource::Main).unwrap();
+        let mut history = RollingHistory::new(rate, 1).unwrap();
+        for generation in 1..=2 {
+            if generation > 1 {
+                control.set_source(generation, RollingSource::Main).unwrap();
+            }
+            callback.begin(1, Some(generation), rate);
+            callback.observe_main(&[[0.25; 2]]);
+            callback.finish(true);
+            for _ in 0..generation {
+                callback.begin(1, Some(generation), rate);
+                callback.discard_stage();
+            }
+            assert_eq!(history.drain(&mut reader), 1);
+            assert_eq!(history.snapshot().dropped_blocks, generation);
+        }
+        assert_eq!(reader.dropped_blocks(), 3);
     }
 
     #[test]
