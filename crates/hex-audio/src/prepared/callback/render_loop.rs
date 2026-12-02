@@ -169,7 +169,8 @@ impl Callback {
             self.reject_paused_monitors(input_monitor::MonitorStatus::OutputFault);
             self.sample_recording
                 .end(crate::sample_recording::End::OutputFailed);
-            self.rolling_recorder.discard_stage();
+            // Service retirement even though this block cannot supply PCM.
+            self.rolling_recorder.begin(0, None, self.rate);
             if !output.is_empty() {
                 self.prepare_gain_recording_quantum();
                 self.prepare_native_parameter_quantum();
@@ -189,7 +190,8 @@ impl Callback {
             self.reject_paused_monitors(input_monitor::MonitorStatus::Unsupported);
             self.sample_recording
                 .end(crate::sample_recording::End::UnsupportedOutput);
-            self.rolling_recorder.discard_stage();
+            // Service retirement even though this block cannot supply PCM.
+            self.rolling_recorder.begin(0, None, self.rate);
         } else {
             self.sample_recording.begin(output.len());
             self.rolling_recorder

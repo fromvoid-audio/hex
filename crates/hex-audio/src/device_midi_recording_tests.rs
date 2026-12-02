@@ -722,11 +722,19 @@ fn assert_delayed_output_rejected(target: Target) {
     let (_transport, _worker) = callback
         .prepare_output_transport_on_control(1, 1, 1, 64)
         .unwrap();
+    let reader = control
+        .rolling_recorder
+        .start(1, crate::rolling_recorder::RollingSource::Main)
+        .unwrap();
+    control.rolling_recorder.stop();
     control.midi_recording.begin(target).unwrap();
     counted(|| {
         callback.begin_block();
         callback.render(&mut [[0.0; 2]; 8]).unwrap();
     });
+    control.rolling_recorder.reclaim();
+    assert!(!control.rolling_recorder.is_active());
+    assert!(reader.is_disconnected());
     assert!(matches!(
         receipts(&mut control).as_slice(),
         [Receipt::Aborted {
