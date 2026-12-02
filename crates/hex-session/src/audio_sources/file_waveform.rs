@@ -4,7 +4,7 @@
 use super::*;
 use hex_media::{
     ResampleKernel, ResamplePlan, ResampleVersion,
-    waveform::{Peak, Waveform},
+    waveform::{PeakBuilder, Waveform},
 };
 const MAX_BINS: usize = 1024;
 const WINDOW: usize = 4096;
@@ -99,20 +99,12 @@ impl VerifiedAudioFile {
             .map_err(|_| SessionError::Allocation)?;
         scratch.resize(scratch_count, [0.0; 2]);
         let mut output = [[0.0; 2]; WINDOW];
-        let mut bins = Vec::new();
-        bins.try_reserve_exact(count)
-            .map_err(|_| SessionError::Allocation)?;
-        let width = frames / count;
-        let extra = frames % count;
-        let mut cursor = 0usize;
-        let mut index = 0usize;
-        let mut end = width + usize::from(extra != 0);
-        let mut peaks: Option<[Peak; 2]> = None;
-        let mut identical_channels = true;
+        let mut peaks = PeakBuilder::new(frames, frames, count)?;
         // Decode contiguous bounded windows across peak-bin boundaries. Opening
         // a fresh verified read for each tiny bin repeatedly hashes the same raw
         // header/data pages; bin aggregation does not require that extra I/O.
-        while cursor < frames {
+        while peaks.processed() < frames {
+            let cursor = peaks.processed();
             if cancelled() {
                 return Err(SessionError::Invalid("file waveform preparation cancelled"));
             }
@@ -138,62 +130,15 @@ impl VerifiedAudioFile {
                 &mut output[..take],
                 &mut scratch,
             )?;
-            let mut offset = 0;
-            while offset < take {
-                let len = (end - cursor).min(take - offset);
-                let segment = &output[offset..offset + len];
-                let rest = if peaks.is_none() {
-                    let Some((first, rest)) = segment.split_first() else {
-                        return Err(SessionError::Invalid("empty file waveform bin"));
-                    };
-                    identical_channels &= first[0].to_bits() == first[1].to_bits();
-                    peaks = Some(first.map(|value| Peak {
-                        min: value,
-                        max: value,
-                    }));
-                    rest
-                } else {
-                    segment
-                };
-                if let Some(peaks) = peaks.as_mut() {
-                    for frame in rest {
-                        identical_channels &= frame[0].to_bits() == frame[1].to_bits();
-                        for (peak, value) in peaks.iter_mut().zip(frame) {
-                            peak.min = peak.min.min(*value);
-                            peak.max = peak.max.max(*value);
-                        }
-                    }
-                }
-                cursor += len;
-                offset += len;
-                if cursor == end {
-                    bins.push(
-                        peaks
-                            .take()
-                            .ok_or(SessionError::Invalid("empty file waveform bin"))?,
-                    );
-                    index += 1;
-                    if index < count {
-                        end = end
-                            .checked_add(width)
-                            .and_then(|n| n.checked_add(usize::from(index < extra)))
-                            .ok_or(SessionError::Invalid("file waveform range overflow"))?;
-                    }
-                }
-            }
+            peaks
+                .observe(&output[..take])
+                .map_err(SessionError::Invalid)?;
         }
-        if cursor != frames || index != count || peaks.is_some() || cancelled() {
-            return Err(SessionError::Invalid(
-                "file waveform preparation cancelled or incomplete",
-            ));
+        if cancelled() {
+            return Err(SessionError::Invalid("file waveform preparation cancelled"));
         }
         coverage.finish(&mut cancelled)?;
-        let waveform = Waveform::from_peaks(frames, bins)?;
-        let waveform = if identical_channels {
-            waveform.with_identical_channels()?
-        } else {
-            waveform
-        };
+        let waveform = peaks.finish()?;
         self.waveform = Some(Arc::new(waveform));
         Ok(())
     }
