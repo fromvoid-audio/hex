@@ -139,7 +139,7 @@ impl EditorView {
                     .bg(rgb(theme::color(PaletteRole::Raised)))
                     .text_color(rgb(theme::color(PaletteRole::Text)))
                     .child(theme::text(
-                        "track limit reached · release option or choose fewer files",
+                        "track limit reached · drop on an existing track without option",
                     )),
             );
         }
