@@ -49,6 +49,11 @@ pub struct CaptureTransportClock {
 /// Live MIDI event payload stored in the retrospective Capture MIDI buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CaptureMidiEventKind {
+    /// Independent of controller channels. Zero velocity releases the key.
+    ComputerKey {
+        pitch: u8,
+        velocity: u8,
+    },
     NoteOn {
         channel: u8,
         pitch: u8,

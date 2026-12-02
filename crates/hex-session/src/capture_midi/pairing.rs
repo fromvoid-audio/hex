@@ -30,6 +30,7 @@ pub(super) fn pair_phrase_notes(
     // Repeated keys replace the prior note, so each channel holds at most
     // 128 entries. No independent polyphony cap may drop recorded onsets.
     let mut channels: [Vec<PendingCaptureNote>; 16] = Default::default();
+    let mut keyboard = Vec::new();
     let mut completed: Vec<CapturedPhraseNote> = Vec::new();
 
     let finalize_note = |pending: PendingCaptureNote,
@@ -73,18 +74,24 @@ pub(super) fn pair_phrase_notes(
 
     for &ev in events {
         match ev.kind {
-            CaptureMidiEventKind::NoteOff { channel, pitch }
+            CaptureMidiEventKind::NoteOff { pitch, .. }
             | CaptureMidiEventKind::NoteOn {
-                channel,
-                pitch,
-                velocity: 0,
-            } => {
-                let active = &mut channels[usize::from(channel)];
+                pitch, velocity: 0, ..
+            }
+            | CaptureMidiEventKind::ComputerKey { pitch, velocity: 0 } => {
+                let (active, sustained) = match ev.kind {
+                    CaptureMidiEventKind::NoteOn { channel, .. }
+                    | CaptureMidiEventKind::NoteOff { channel, .. } => (
+                        &mut channels[usize::from(channel)],
+                        sustain_down[usize::from(channel)],
+                    ),
+                    _ => (&mut keyboard, false),
+                };
                 if let Some(pos) = active
                     .iter()
                     .position(|n| n.pitch == pitch && !n.key_released)
                 {
-                    if sustain_down[usize::from(channel)] {
+                    if sustained {
                         active[pos].key_released = true;
                     } else {
                         let done = active.swap_remove(pos);
@@ -98,11 +105,15 @@ pub(super) fn pair_phrase_notes(
                 }
             }
             CaptureMidiEventKind::NoteOn {
-                channel,
-                pitch,
-                velocity,
-            } => {
-                let active = &mut channels[usize::from(channel)];
+                pitch, velocity, ..
+            }
+            | CaptureMidiEventKind::ComputerKey { pitch, velocity } => {
+                let (active, channel) = match ev.kind {
+                    CaptureMidiEventKind::NoteOn { channel, .. } => {
+                        (&mut channels[usize::from(channel)], channel)
+                    }
+                    _ => (&mut keyboard, 0),
+                };
                 // Close any previous still-active note on the same channel+pitch.
                 if let Some(pos) = active.iter().position(|n| n.pitch == pitch) {
                     let old = active.swap_remove(pos);
@@ -199,7 +210,7 @@ pub(super) fn pair_phrase_notes(
             e.transport.arrangement_frame
         })
     };
-    for pending in channels.into_iter().flatten() {
+    for pending in channels.into_iter().flatten().chain(keyboard) {
         finalize_note(pending, close_ns, close_frame, &mut completed);
     }
 

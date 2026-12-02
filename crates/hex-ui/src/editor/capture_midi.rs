@@ -377,11 +377,7 @@ impl EditorView {
         self.capture_midi.keyboard_notes.push((pitch, track));
         self.capture_midi
             .ingress
-            .push_live_event(CaptureMidiEventKind::NoteOn {
-                channel: 0,
-                pitch,
-                velocity,
-            });
+            .push_live_event(CaptureMidiEventKind::ComputerKey { pitch, velocity });
     }
 
     pub(super) fn capture_key_up(&mut self, pitch: u8) {
@@ -401,7 +397,7 @@ impl EditorView {
             track,
             timestamp_ns: self.capture_midi.ingress.now_ns(),
             transport: self.current_capture_transport(),
-            kind: CaptureMidiEventKind::NoteOff { channel: 0, pitch },
+            kind: CaptureMidiEventKind::ComputerKey { pitch, velocity: 0 },
         });
     }
 
