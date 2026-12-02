@@ -175,6 +175,7 @@ pub fn render_prepared_with_options(
         control,
         pages.as_deref_mut(),
     )?;
+    let mut storage = Vec::new();
     let (plan, buffers) = match signal {
         ExportSignal::Main => (None, Vec::new()),
         ExportSignal::CapturedMix(ids) => {
@@ -184,13 +185,7 @@ pub fn render_prepared_with_options(
             let plan = playback
                 .output_capture_plan(&ids, FRAMES_PER_BLOCK)
                 .map_err(|_| ExportError::Invalid("invalid export output selection"))?;
-            let mut buffers = Vec::new();
-            buffers
-                .try_reserve_exact(ids.len())
-                .map_err(|_| ExportError::Invalid("could not reserve export capture buffers"))?;
-            for _ in &ids {
-                buffers.push([[0.0; 2]; FRAMES_PER_BLOCK]);
-            }
+            let buffers = super::runtime_prep::capture_views(&mut storage, &plan)?;
             (Some(plan), buffers)
         }
         ExportSignal::Stems(_) => {
@@ -229,6 +224,7 @@ pub fn render_prepared_with_options(
     }
     // Release the playback graph and join its workers before reserving converted PCM.
     drop(renderer);
+    drop(storage);
     control.check()?;
 
     // Perform deterministic windowed-sinc target SRC if requested, polling live cancellation.

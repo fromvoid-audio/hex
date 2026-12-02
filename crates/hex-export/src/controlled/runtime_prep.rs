@@ -253,17 +253,35 @@ fn resource_linear_runtime(
     SessionPlayback::new_linear_arrangement_export_with_device_resources(revision, resources)
 }
 
-pub(super) struct ControlledRenderer<'a> {
+/// Only the committed prefix of a block is exposed by OutputCapture, so
+/// short and full renders can share the same borrowed views for the whole job.
+pub(super) fn capture_views<'pcm>(
+    storage: &'pcm mut Vec<[Frame; FRAMES_PER_BLOCK]>,
+    plan: &OutputCapturePlan,
+) -> Result<Vec<&'pcm mut [Frame]>, ExportError> {
+    let len = plan.ids().len();
+    let reserve_error = |_| ExportError::Invalid("could not reserve export capture buffers");
+    storage.try_reserve_exact(len).map_err(reserve_error)?;
+    let mut views = Vec::new();
+    views.try_reserve_exact(len).map_err(reserve_error)?;
+    storage.resize(len, [[0.0; 2]; FRAMES_PER_BLOCK]);
+    for buffer in storage {
+        views.push(&mut buffer[..plan.frame_capacity()]);
+    }
+    Ok(views)
+}
+
+pub(super) struct ControlledRenderer<'a, 'pcm> {
     pub(super) playback: Box<SessionPlayback>,
     pub(super) wave: Option<crate::wave_pool::OfflineWaveExecutor>,
     pub(super) sources: Option<hex_engine::native_device_resources::ControlSamplerSources>,
     pub(super) pages: Option<&'a mut dyn PreparedExportPages>,
     pub(super) plan: Option<OutputCapturePlan>,
-    pub(super) buffers: Vec<[Frame; FRAMES_PER_BLOCK]>,
+    pub(super) buffers: Vec<&'pcm mut [Frame]>,
     pub(super) control: ExportControl,
 }
 
-impl BlockRenderer for ControlledRenderer<'_> {
+impl BlockRenderer for ControlledRenderer<'_, '_> {
     fn render_block(&mut self, frames: &mut [Frame]) -> Result<(), ExportError> {
         let needs_single_block_chunks =
             self.plan.is_some() || self.pages.is_some() || self.sources.is_some();
@@ -282,12 +300,7 @@ impl BlockRenderer for ControlledRenderer<'_> {
             .as_mut()
             .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
         if let Some(plan) = &self.plan {
-            let mut slices: Vec<&mut [Frame]> = self
-                .buffers
-                .iter_mut()
-                .map(|buffer| &mut buffer[..frames.len()])
-                .collect();
-            let mut capture = OutputCapture::new(plan, &mut slices);
+            let mut capture = OutputCapture::new(plan, &mut self.buffers);
             if let Some(pages) = self.pages.as_deref_mut() {
                 self.playback
                     .render_with_pages_capture_and_wave(
