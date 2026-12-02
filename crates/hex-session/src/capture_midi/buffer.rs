@@ -210,7 +210,8 @@ impl CaptureMidiBuffer {
             .clone()
             .rev()
             .find_map(|e| (e.transport.sample_rate > 0).then_some(e.transport.sample_rate))
-            .unwrap_or(now_transport.sample_rate.max(44_100));
+            .or((now_transport.sample_rate != 0).then_some(now_transport.sample_rate))
+            .unwrap_or(44_100);
 
         let notes = pair_phrase_notes(
             phrase,

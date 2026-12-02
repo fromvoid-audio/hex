@@ -40,7 +40,6 @@ pub const PHRASE_GAP_NS: u64 = 4_000_000_000;
 
 /// Minimum audible note duration when closing a zero-length or held note (30 ms).
 const MIN_NOTE_DURATION_NS: u64 = 30_000_000;
-const MIN_NOTE_DURATION_SEC: f64 = MIN_NOTE_DURATION_NS as f64 / 1e9;
 
 /// Atomic transport snapshot captured alongside each live MIDI event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

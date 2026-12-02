@@ -415,3 +415,34 @@ fn played_lengths_survive_forward_seeks_and_multiple_wraps() {
         assert_eq!(phrase.notes[0].end_frame, expected);
     }
 }
+
+#[test]
+fn missing_history_rate_uses_even_a_low_transport_rate() {
+    let (_, track) = instrument_project();
+    let mut buf = CaptureMidiBuffer::new();
+    let mut clock = CaptureTransportClock {
+        playing: true,
+        arrangement_frame: 100,
+        sample_rate: 0,
+    };
+    buf.push(CaptureMidiEvent {
+        generation: 0,
+        track,
+        timestamp_ns: 0,
+        transport: clock,
+        kind: CaptureMidiEventKind::NoteOn {
+            channel: 0,
+            pitch: 60,
+            velocity: 90,
+        },
+    });
+    clock.arrangement_frame = 0;
+    for (rate, expected) in [(22_050, 22_050), (0, 44_100)] {
+        clock.sample_rate = rate;
+        let phrase = buf
+            .extract_latest_phrase(0, track, 1_000_000_000, clock)
+            .unwrap();
+        assert_eq!(phrase.sample_rate, expected);
+        assert_eq!(phrase.notes[0].end_frame, 100 + u64::from(expected));
+    }
+}

@@ -1,6 +1,12 @@
 //! Common control-thread history operations for capture and recording.
 use std::collections::VecDeque;
 
+/// Round elapsed performance time to the nearest content frame. Keep it
+/// wide until the caller applies its timeline overflow policy.
+pub(crate) fn elapsed_frames(ns: u64, sample_rate: u32) -> u128 {
+    (u128::from(ns) * u128::from(sample_rate) + 500_000_000) / 1_000_000_000
+}
+
 /// Keep the newest events, preserving delivery order at equal timestamps.
 /// Return the evicted event so MIDI can carry pedal state past the window.
 pub(crate) fn insert<T>(
