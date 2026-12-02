@@ -887,7 +887,7 @@ impl<'a> Iterator for OrderedDeviceChain<'a> {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Project {
-    pub(crate) aliases: clip_alias::ClipAliases,
+    pub(crate) aliases: Arc<clip_alias::ClipAliases>,
     pub(crate) native_sources: Vec<NativeSource>,
     pub(crate) arrangement_sections: Vec<ArrangementSection>,
     pub(crate) auto_first_section: AutoFirstSection,
@@ -923,7 +923,7 @@ impl Project {
             return Err(Invalid("project sample rate must be 8000..192000 hz"));
         }
         Ok(Self {
-            aliases: clip_alias::ClipAliases::default(),
+            aliases: Arc::default(),
             native_sources: Vec::new(),
             arrangement_sections: Vec::new(),
             auto_first_section: AutoFirstSection::Manual,

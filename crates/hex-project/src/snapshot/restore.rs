@@ -173,7 +173,7 @@ impl Project {
         let mut max_id = 0_u64;
         let (aliases, alias_note_count) =
             crate::clip_alias::ClipAliases::from_snapshot(snapshot.aliases, &mut ids, &mut max_id)?;
-        project.aliases = aliases;
+        project.aliases = std::sync::Arc::new(aliases);
         if snapshot.arrangement_sections.len() > crate::MAX_ARRANGEMENT_SECTIONS {
             return Err(Invalid("arrangement section limit reached"));
         }
@@ -384,9 +384,7 @@ impl Project {
                 comparison.validate(device.state())?;
             }
         }
-        let aliases = std::mem::take(&mut project.aliases);
-        aliases.validate_and_bind(&mut project)?;
-        project.aliases = aliases;
+        std::sync::Arc::clone(&project.aliases).validate_and_bind(&mut project)?;
         project.validate_retained_audio_roots()?;
         project.validate_device_asset_references()?;
         project.validate_device_automation()?;

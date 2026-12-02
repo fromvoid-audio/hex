@@ -43,8 +43,9 @@ pub(crate) fn source(project: &mut Project, clip: ClipId) -> Result<AliasSourceI
         Content::ConsoleAudio(audio.asset)
     };
     let id = AliasSourceId(project.allocate_id()?);
-    project.aliases.sources.insert(id, content);
-    project.aliases.members.insert(clip, id);
+    let aliases = Arc::make_mut(&mut project.aliases);
+    aliases.sources.insert(id, content);
+    aliases.members.insert(clip, id);
     Ok(id)
 }
 pub(crate) fn bind_copy(
@@ -75,12 +76,16 @@ pub(crate) fn bind_copy(
         }
         Content::ConsoleAudio(_) => (),
     }
-    project.aliases.members.insert(copied, id);
+    Arc::make_mut(&mut project.aliases)
+        .members
+        .insert(copied, id);
     Ok(())
 }
 pub(crate) fn prune(project: &mut Project) {
     if project.aliases.members.is_empty() {
-        project.aliases.sources.clear();
+        if !project.aliases.sources.is_empty() {
+            project.aliases = Arc::default();
+        }
         return;
     }
     let live: BTreeSet<_> = project
@@ -105,12 +110,22 @@ pub(crate) fn prune(project: &mut Project) {
                 }),
         )
         .collect();
-    project
-        .aliases
-        .members
-        .retain(|clip, _| live.contains(clip));
+    if project.aliases.members.keys().any(|id| !live.contains(id)) {
+        Arc::make_mut(&mut project.aliases)
+            .members
+            .retain(|clip, _| live.contains(clip));
+    }
     let used: BTreeSet<_> = project.aliases.members.values().copied().collect();
-    project.aliases.sources.retain(|id, _| used.contains(id));
+    if project
+        .aliases
+        .sources
+        .keys()
+        .any(|source| !used.contains(source))
+    {
+        Arc::make_mut(&mut project.aliases)
+            .sources
+            .retain(|id, _| used.contains(id));
+    }
 }
 /// Count the actual replacement payloads, including edits that staging
 /// detached because their content no longer matches the old shared source.
@@ -185,7 +200,7 @@ pub(crate) fn unique(project: &mut Project, clips: Vec<ClipId>) -> Result<Create
             }
             project.midi_source_mut(clip)?.content = copy.content;
         }
-        project.aliases.members.remove(&clip);
+        Arc::make_mut(&mut project.aliases).members.remove(&clip);
     }
     debug_assert_eq!(next, project.next_id);
     prune(project);

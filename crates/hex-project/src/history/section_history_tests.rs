@@ -364,7 +364,9 @@ fn track_cow_shares_untouched_tracks_and_m9_commands_use_scoped_validation() {
 
     // 4. Direct validate_aliases() still rejects orphan/corrupt alias sources.
     let mut corrupt = (*editor.project_arc()).clone();
-    corrupt.aliases.members.clear();
+    std::sync::Arc::make_mut(&mut corrupt.aliases)
+        .members
+        .clear();
     assert!(corrupt.validate_aliases().is_err());
 }
 
