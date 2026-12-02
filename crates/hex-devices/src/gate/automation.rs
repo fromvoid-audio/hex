@@ -217,8 +217,9 @@ impl GateRuntime {
             }
         }
         if settings != self.settings {
-            validate(settings)?;
-            // Stage every fallible conversion before installing the candidate.
+            // Every mutated parameter has already been validated against its
+            // descriptor by `Controls`, and `return_db <= threshold_db` is
+            // enforced above. Stage every fallible conversion before installing.
             let threshold = if settings.threshold_db == self.settings.threshold_db {
                 self.threshold
             } else {
@@ -328,21 +329,123 @@ impl GateRuntime {
         modulates_threshold: bool,
         modulates_return: bool,
     ) -> Result<(), DeviceContractError> {
-        let prev_controls = self.controls;
-        if self
-            .controls
-            .update_initialized_single_varying(&BINDINGS, resolved, varying_slot, value)?
-            .is_some()
-        {
-            let settings = *self.controls.effective_ref();
-            if let Err(err) =
-                self.apply_effective_settings(settings, modulates_threshold, modulates_return)
+        let may_couple_fail = resolved
+            .single_varying_lane()
+            .is_some_and(|(_, id)| id == parameter::THRESHOLD || id == parameter::RETURN);
+        if may_couple_fail {
+            let prev_controls = self.controls;
+            if self
+                .controls
+                .update_initialized_single_varying(&BINDINGS, resolved, varying_slot, value)?
+                .is_some()
             {
-                self.controls = prev_controls;
-                return Err(err);
+                let settings = *self.controls.effective_ref();
+                if let Err(err) =
+                    self.apply_effective_settings(settings, modulates_threshold, modulates_return)
+                {
+                    self.controls = prev_controls;
+                    return Err(err);
+                }
+            }
+            return Ok(());
+        }
+        if let Some(slot_idx) = self.controls.update_initialized_single_varying(
+            &BINDINGS,
+            resolved,
+            varying_slot,
+            value,
+        )? {
+            let settings = *self.controls.effective_ref();
+            let previous = self.settings;
+            match slot_idx {
+                2 => {
+                    self.floor_gain = db_to_gain(settings.floor_db)?;
+                    self.settings.floor_db = settings.floor_db;
+                    self.retarget_envelope(previous);
+                }
+                3 => {
+                    self.attack_frames = checked_frames(settings.attack_ms, self.sample_rate)?;
+                    self.settings.attack_ms = settings.attack_ms;
+                    self.retarget_envelope(previous);
+                }
+                4 => {
+                    self.hold_frames =
+                        checked_frames(settings.hold_ms.max(MIN_HOLD_MS), self.sample_rate)?;
+                    self.settings.hold_ms = settings.hold_ms;
+                }
+                5 => {
+                    self.release_frames = checked_frames(settings.release_ms, self.sample_rate)?;
+                    self.settings.release_ms = settings.release_ms;
+                    self.retarget_envelope(previous);
+                }
+                6 => {
+                    self.settings.flip = settings.flip;
+                    self.retarget_envelope(previous);
+                }
+                8 => {
+                    self.sidechain_gain_linear = if settings.sidechain_gain_db == 0.0 {
+                        1.0
+                    } else {
+                        db_to_gain(settings.sidechain_gain_db)?
+                    };
+                    self.settings.sidechain_gain_db = settings.sidechain_gain_db;
+                }
+                9 => {
+                    self.settings.sidechain_mix = settings.sidechain_mix;
+                }
+                10..=12 => {
+                    self.sidechain_eq.update(
+                        settings.sidechain_eq_mode,
+                        settings.sidechain_eq_freq_hz,
+                        settings.sidechain_eq_q,
+                        self.sample_rate,
+                    );
+                    self.settings.sidechain_eq_mode = settings.sidechain_eq_mode;
+                    self.settings.sidechain_eq_freq_hz = settings.sidechain_eq_freq_hz;
+                    self.settings.sidechain_eq_q = settings.sidechain_eq_q;
+                }
+                _ => {
+                    self.install_settings(settings);
+                }
             }
         }
         Ok(())
+    }
+
+    #[inline(never)]
+    fn try_process_varying_floor_open_settled(
+        &mut self,
+        tail: &mut [StereoFrame],
+        resolved: &mut crate::parameter_binding::Resolved<PARAM_COUNT>,
+        varying_slot: usize,
+        tail_values: &[Option<ParameterValue>],
+        bypassed: bool,
+        meter: &mut super::GateBlockMeter,
+    ) -> Result<bool, DeviceContractError> {
+        let sc_mix = f64::from(self.settings.sidechain_mix);
+        let simple_key = self.lookahead_frames == 0
+            && self.settings.sidechain_eq_mode == SidechainEqMode::Off
+            && self.sidechain_gain_linear == 1.0
+            && (sc_mix == 1.0 || sc_mix == 0.0);
+        if !simple_key || !self.open || self.settings.flip || !self.gain_ramp.is_settled() {
+            return Ok(false);
+        }
+        // Only take the fast path when every remaining lane sample is valid so
+        // mid-block invalid values preserve exact frame-by-frame error semantics.
+        let floor_desc = BINDINGS[2].descriptor;
+        if !tail_values
+            .iter()
+            .all(|v| v.is_none_or(|val| floor_desc.validate(val).is_ok()))
+        {
+            return Ok(false);
+        }
+        if !self.try_process_settled_chunk(tail, bypassed, meter) {
+            return Ok(false);
+        }
+        if let Some(&last_val) = tail_values.last() {
+            self.apply_single_varying_next(resolved, varying_slot, last_val, false, false)?;
+        }
+        Ok(true)
     }
 
     pub(super) fn process_automated(
@@ -397,6 +500,20 @@ impl GateRuntime {
             )?;
             let key0 = frames[0];
             self.process_frame_metered(&mut frames[0], key0, bypassed, &mut meter);
+            let frame_count = frames.len();
+            if varying_id == parameter::FLOOR
+                && self.try_process_varying_floor_open_settled(
+                    &mut frames[1..],
+                    &mut resolved,
+                    varying_slot,
+                    &lane_values[1..frame_count],
+                    bypassed,
+                    &mut meter,
+                )?
+            {
+                meter.finish(&mut self.meter, bypassed);
+                return Ok(());
+            }
             for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
                 self.apply_single_varying_next(
                     &mut resolved,
@@ -738,6 +855,93 @@ mod tests {
         assert_eq!(
             rt_single.take_dynamics_meter(),
             rt_ref.take_dynamics_meter()
+        );
+    }
+
+    #[test]
+    fn single_varying_fast_paths_and_invalid_refusal_match_scalar_bit_exact() {
+        let state = GATE_DEFINITION.default_state().unwrap();
+        let input: Vec<StereoFrame> = (0..128)
+            .map(|i| {
+                [
+                    (i as f32 * 0.13).sin() * 0.45,
+                    (i as f32 * 0.17).cos() * 0.4,
+                ]
+            })
+            .collect();
+        // 1. Varying FLOOR while gate stays open (triggers settled fast path), then closed.
+        for (amp, flip) in [(1.0_f32, false), (0.01_f32, false), (1.0_f32, true)] {
+            let st = GATE_DEFINITION
+                .patch_parameter(&state, parameter::FLIP, ParameterValue::Bool(flip))
+                .unwrap();
+            let prep = PreparedGate::new(&st, 48_000, &[parameter::FLOOR]).unwrap();
+            let mut rt_fast = prep.create_runtime();
+            let mut rt_ref = prep.create_runtime();
+            let warm = vec![[0.5 * amp, -0.5 * amp]; 64];
+            let mut w1 = warm.clone();
+            let mut w2 = warm;
+            rt_fast.process_block(&mut w1, &R);
+            rt_ref.process_block(&mut w2, &R);
+            let lane = LaneAutomation {
+                ids: vec![parameter::FLOOR],
+                values: vec![
+                    (0..input.len())
+                        .map(|i| {
+                            if i == 63 {
+                                None
+                            } else {
+                                Some(ParameterValue::Float(-60.0 + 40.0 * i as f32 / 128.0))
+                            }
+                        })
+                        .collect(),
+                ],
+                advertise_constant: false,
+            };
+            let scaled: Vec<StereoFrame> = input.iter().map(|&[l, r]| [l * amp, r * amp]).collect();
+            let mut out_fast = scaled.clone();
+            let mut out_ref = scaled;
+            rt_fast
+                .process_block_with_automation(&mut out_fast, None, &lane, &R)
+                .unwrap();
+            for (i, frame) in out_ref.iter_mut().enumerate() {
+                let one = LaneAutomation {
+                    ids: vec![parameter::FLOOR],
+                    values: vec![vec![lane.values[0][i]]],
+                    advertise_constant: false,
+                };
+                rt_ref
+                    .process_block_with_automation(std::slice::from_mut(frame), None, &one, &R)
+                    .unwrap();
+            }
+            assert_eq!(out_fast, out_ref, "amp={amp} flip={flip}");
+            assert_eq!(
+                rt_fast.take_dynamics_meter(),
+                rt_ref.take_dynamics_meter(),
+                "meter amp={amp} flip={flip}"
+            );
+            // Follow-up block verifies final floor_gain & controls state match bit-for-bit.
+            let mut tail_a = vec![[0.001_f32, -0.001]; 32];
+            let mut tail_b = tail_a.clone();
+            rt_fast.process_block(&mut tail_a, &R);
+            rt_ref.process_block(&mut tail_b, &R);
+            assert_eq!(tail_a, tail_b, "tail amp={amp} flip={flip}");
+        }
+
+        // 2. Varying THRESHOLD crossing below RETURN refuses atomically without mutating controls.
+        let prep = PreparedGate::new(&state, 48_000, &[parameter::THRESHOLD]).unwrap();
+        let mut rt = prep.create_runtime();
+        let bad = LaneAutomation {
+            ids: vec![parameter::THRESHOLD],
+            values: vec![vec![
+                Some(ParameterValue::Float(-20.0)),
+                Some(ParameterValue::Float(-70.0)),
+            ]],
+            advertise_constant: false,
+        };
+        let mut buf = [[0.5_f32; 2]; 2];
+        assert_eq!(
+            rt.process_block_with_automation(&mut buf, None, &bad, &R),
+            Err(DeviceContractError::InvalidParameterValue)
         );
     }
 }

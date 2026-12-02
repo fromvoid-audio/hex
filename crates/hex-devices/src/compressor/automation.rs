@@ -1,5 +1,6 @@
 //! Shared typed controls supply canonical targets; the existing compressor
 //! alone owns detector, gain and mix smoothing. No authored curves are retained.
+use super::settled::process_settled_peak_compress_varying_threshold;
 use super::*;
 
 fn time_alpha(milliseconds: f32, sample_rate: u32) -> f64 {
@@ -305,6 +306,151 @@ impl CompressorRuntime {
         Ok(())
     }
 
+    #[inline(never)]
+    fn try_process_varying_threshold_peak_compress(
+        &mut self,
+        frames: &mut [StereoFrame],
+        resolved: &mut crate::parameter_binding::Resolved<PARAM_COUNT>,
+        varying_slot: usize,
+        lane_values: &[Option<ParameterValue>],
+        bypassed: bool,
+        meter: &mut super::CompressorBlockMeter,
+    ) -> Result<bool, DeviceContractError> {
+        if bypassed
+            || self.lookahead_frames != 0
+            || !self.detector_ramp.is_settled()
+            || !self.mix_ramp.is_settled()
+            || self.settings.sidechain_eq_mode != SidechainEqMode::Off
+            || self.settings.auto_release
+            || self.settings.auto_makeup
+            || (self.settings.sidechain_mix != 0.0 && self.settings.sidechain_mix != 1.0)
+            || self.detector_ramp.value() != 0.0
+            || self.sidechain_gain_linear != 1.0
+            || self.mix_ramp.value() != 1.0
+            || self.settings.mode != CompressorMode::Compress
+        {
+            return Ok(false);
+        }
+        let thresh_desc = BINDINGS[0].descriptor;
+        let base_threshold = f64::from(self.base.settings.threshold_db);
+        let mut thresholds = [0.0_f64; 256];
+        thresholds[0] = f64::from(self.settings.threshold_db);
+        for (dst, &val) in thresholds[1..frames.len()]
+            .iter_mut()
+            .zip(&lane_values[1..frames.len()])
+        {
+            match val {
+                Some(v) => {
+                    if thresh_desc.validate(v).is_err() {
+                        return Ok(false);
+                    }
+                    let ParameterValue::Float(f) = v else {
+                        return Ok(false);
+                    };
+                    *dst = f64::from(f);
+                }
+                None => *dst = base_threshold,
+            }
+        }
+        let ratio_slope = 1.0 / f64::from(self.settings.ratio) - 1.0;
+        let knee_db = f64::from(self.settings.knee_db);
+        let effective_makeup_db = f64::from(self.settings.makeup_db);
+        let rms_alpha = self.rms_alpha;
+        let one_minus_rms = 1.0 - rms_alpha;
+        let attack_alpha = self.attack_alpha;
+        let one_minus_attack = 1.0 - attack_alpha;
+        let release_alpha = self.release_alpha;
+        let one_minus_release = 1.0 - release_alpha;
+        let auto_release_alpha = self.auto_release_alpha;
+        let one_minus_auto_release = 1.0 - auto_release_alpha;
+        let gain_alpha = self.gain_alpha;
+        let one_minus_gain = 1.0 - gain_alpha;
+        let mut energy0 = self.energy[0];
+        let mut energy1 = self.energy[1];
+        let mut envelope = self.envelope;
+        let mut log_envelope_db = self.log_envelope_db;
+        let mut auto_release_env_db = self.auto_release_env_db;
+        let mut gain_db = self.gain_db;
+        let mut reduction_db = self.reduction_db;
+        let mut max_neg_reduction_db = f64::NEG_INFINITY;
+        let mut max_envelope = f64::NEG_INFINITY;
+        let mut max_log_envelope_db = meter.max_log_envelope_db;
+        let mut scratch = CompressorBlockScratch::default();
+        meter.has_frames = true;
+        if self.settings.envelope == EnvelopeMode::Logarithmic {
+            process_settled_peak_compress_varying_threshold::<true>(
+                frames,
+                &thresholds[..frames.len()],
+                rms_alpha,
+                one_minus_rms,
+                attack_alpha,
+                one_minus_attack,
+                release_alpha,
+                one_minus_release,
+                auto_release_alpha,
+                one_minus_auto_release,
+                gain_alpha,
+                one_minus_gain,
+                ratio_slope,
+                knee_db,
+                effective_makeup_db,
+                &mut energy0,
+                &mut energy1,
+                &mut envelope,
+                &mut log_envelope_db,
+                &mut auto_release_env_db,
+                &mut gain_db,
+                &mut reduction_db,
+                &mut max_neg_reduction_db,
+                &mut max_envelope,
+                &mut max_log_envelope_db,
+                &mut scratch,
+            );
+            meter.max_log_envelope_db = max_log_envelope_db;
+        } else {
+            process_settled_peak_compress_varying_threshold::<false>(
+                frames,
+                &thresholds[..frames.len()],
+                rms_alpha,
+                one_minus_rms,
+                attack_alpha,
+                one_minus_attack,
+                release_alpha,
+                one_minus_release,
+                auto_release_alpha,
+                one_minus_auto_release,
+                gain_alpha,
+                one_minus_gain,
+                ratio_slope,
+                knee_db,
+                effective_makeup_db,
+                &mut energy0,
+                &mut energy1,
+                &mut envelope,
+                &mut log_envelope_db,
+                &mut auto_release_env_db,
+                &mut gain_db,
+                &mut reduction_db,
+                &mut max_neg_reduction_db,
+                &mut max_envelope,
+                &mut max_log_envelope_db,
+                &mut scratch,
+            );
+            meter.post_input_peak = meter.post_input_peak.max(max_envelope as f32);
+        }
+        meter.peak_reduction_db = meter.peak_reduction_db.max(max_neg_reduction_db as f32);
+        self.energy = [energy0, energy1];
+        self.envelope = envelope;
+        self.log_envelope_db = log_envelope_db;
+        self.auto_release_env_db = auto_release_env_db;
+        self.gain_db = gain_db;
+        self.reduction_db = reduction_db;
+        if let Some(&last_val) = lane_values[1..frames.len()].last() {
+            self.apply_single_varying_next(resolved, varying_slot, last_val)?;
+        }
+        Ok(true)
+    }
+
     pub(super) fn process_automated(
         &mut self,
         frames: &mut [StereoFrame],
@@ -335,6 +481,20 @@ impl CompressorRuntime {
                 return Ok(());
             }
             self.apply_single_varying_first(&mut resolved, varying_slot, first)?;
+            let frame_count = frames.len();
+            if varying_id == parameter::THRESHOLD
+                && self.try_process_varying_threshold_peak_compress(
+                    frames,
+                    &mut resolved,
+                    varying_slot,
+                    &lane_values[..frame_count],
+                    bypassed,
+                    &mut meter,
+                )?
+            {
+                meter.finish(&mut self.meter, bypassed);
+                return Ok(());
+            }
             let key0 = frames[0];
             self.process_frame_metered(&mut frames[0], key0, bypassed, &mut meter);
             for (offset, frame) in frames.iter_mut().enumerate().skip(1) {
@@ -955,5 +1115,97 @@ mod tests {
             rt_s_fast.take_dynamics_meter(),
             rt_s_scalar.take_dynamics_meter()
         );
+    }
+
+    #[test]
+    fn varying_threshold_chunked_peak_compress_matches_scalar_oracle_bit_exact() {
+        let base = COMPRESSOR_DEFINITION.default_state().unwrap();
+        let input: Vec<StereoFrame> = (0..131)
+            .map(|i| {
+                let amp = if i < 30 {
+                    0.000_05
+                } else if i < 70 {
+                    0.65
+                } else {
+                    0.18
+                };
+                [(i as f32 * 0.13).sin() * amp, (i as f32 * 0.19).cos() * amp]
+            })
+            .collect();
+        for env_choice in [0_u32, 1] {
+            for knee in [0.0_f32, 6.0] {
+                let state = COMPRESSOR_DEFINITION
+                    .patch_parameter(
+                        &base,
+                        parameter::ENVELOPE,
+                        ParameterValue::Choice(env_choice),
+                    )
+                    .and_then(|s| {
+                        COMPRESSOR_DEFINITION.patch_parameter(
+                            &s,
+                            parameter::KNEE,
+                            ParameterValue::Float(knee),
+                        )
+                    })
+                    .unwrap();
+                let prep =
+                    PreparedCompressor::new(&state, 48_000, &[parameter::THRESHOLD]).unwrap();
+                let mut rt_fast = prep.create_runtime();
+                let mut rt_ref = prep.create_runtime();
+                let lane = LaneAutomation {
+                    ids: vec![parameter::THRESHOLD],
+                    values: vec![
+                        (0..input.len())
+                            .map(|i| {
+                                if i == 64 {
+                                    None
+                                } else {
+                                    Some(ParameterValue::Float(-36.0 + 30.0 * i as f32 / 131.0))
+                                }
+                            })
+                            .collect(),
+                    ],
+                    advertise_constant: false,
+                };
+                let mut out_fast = input.clone();
+                let mut out_ref = input.clone();
+                rt_fast
+                    .process_block_with_automation(&mut out_fast, None, &lane, &R)
+                    .unwrap();
+                for (i, frame) in out_ref.iter_mut().enumerate() {
+                    let one = LaneAutomation {
+                        ids: vec![parameter::THRESHOLD],
+                        values: vec![vec![lane.values[0][i]]],
+                        advertise_constant: false,
+                    };
+                    rt_ref
+                        .process_block_with_automation(std::slice::from_mut(frame), None, &one, &R)
+                        .unwrap();
+                }
+                for (idx, (&fa, &fb)) in out_fast.iter().zip(out_ref.iter()).enumerate() {
+                    assert_eq!(
+                        fa[0].to_bits(),
+                        fb[0].to_bits(),
+                        "env={env_choice} knee={knee} idx={idx} L"
+                    );
+                    assert_eq!(
+                        fa[1].to_bits(),
+                        fb[1].to_bits(),
+                        "env={env_choice} knee={knee} idx={idx} R"
+                    );
+                }
+                assert_eq!(
+                    rt_fast.take_dynamics_meter(),
+                    rt_ref.take_dynamics_meter(),
+                    "meter env={env_choice} knee={knee}"
+                );
+                // Follow-up block verifies final threshold & controls state match bit-for-bit.
+                let mut tail_a = input[..32].to_vec();
+                let mut tail_b = tail_a.clone();
+                rt_fast.process_block(&mut tail_a, &R);
+                rt_ref.process_block(&mut tail_b, &R);
+                assert_eq!(tail_a, tail_b, "tail env={env_choice} knee={knee}");
+            }
+        }
     }
 }
