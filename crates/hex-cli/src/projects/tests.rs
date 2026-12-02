@@ -1,0 +1,284 @@
+use super::export::{ParsedExportArgs, listen_for_stdin_cancel, parse_export_args, parse_format};
+use super::pages::{CliExportPages, CliStreamSource};
+use super::paths::{refuse_protected_destination, stream_reader_limits};
+use crate::test_temp::TestTempDir;
+use hex_engine::{MediaPages, STREAM_PAGE_FRAMES, StreamSourceKey};
+use hex_export::{
+    ExportControl, ExportFormat, ExportNormalization, ExportOptions, PreparedExportPages,
+};
+use hex_media::VerifiedWavReader;
+use hex_project::{Command, Editor, Project};
+use std::{ffi::OsString, fs, path::PathBuf};
+
+fn os_args(items: &[&str]) -> Vec<OsString> {
+    items.iter().map(OsString::from).collect()
+}
+
+fn temp_dir(tag: &str) -> TestTempDir {
+    TestTempDir::new(&format!("hex-cli-unit-{tag}"))
+}
+
+fn mono_wav_bytes(samples: &[i16], rate: u32) -> Vec<u8> {
+    let data_bytes = (samples.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + data_bytes as usize);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16_u32.to_le_bytes());
+    out.extend_from_slice(&1_u16.to_le_bytes());
+    out.extend_from_slice(&1_u16.to_le_bytes());
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&(rate * 2).to_le_bytes());
+    out.extend_from_slice(&2_u16.to_le_bytes());
+    out.extend_from_slice(&16_u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data_bytes.to_le_bytes());
+    for &sample in samples {
+        out.extend_from_slice(&sample.to_le_bytes());
+    }
+    out
+}
+
+#[test]
+fn format_option_names_map_to_export_formats_and_refuse_unknown_names() {
+    assert_eq!(parse_format("pcm16").unwrap(), ExportFormat::Pcm16);
+    assert_eq!(parse_format("pcm24").unwrap(), ExportFormat::Pcm24);
+    assert_eq!(parse_format("float32").unwrap(), ExportFormat::Float32);
+    assert_eq!(parse_format("flac16").unwrap(), ExportFormat::Flac16);
+    assert_eq!(parse_format("flac24").unwrap(), ExportFormat::Flac24);
+    assert_eq!(parse_format("flac").unwrap(), ExportFormat::Flac24);
+    for name in ["", "PCM24", "pcm32", "float64", "FLAC", "mp3"] {
+        assert!(parse_format(name).is_err(), "{name}");
+    }
+}
+
+#[test]
+fn export_flag_parsing_accepts_valid_options_and_rejects_conflicts() {
+    let args = os_args(&[
+        "export-project",
+        "song.hex",
+        "out.flac",
+        "100",
+        "500",
+        "--tracks=1,2",
+        "--format=flac24",
+        "--sample-rate=44100",
+        "--normalize-lufs=-14.0",
+        "--true-peak-ceiling=-1.0",
+        "--overwrite",
+    ]);
+    let parsed = parse_export_args(&args).unwrap();
+    assert_eq!(
+        parsed,
+        ParsedExportArgs {
+            start: 100,
+            end: 500,
+            frames: 400,
+            scope: Some("--tracks=1,2"),
+            overwrite: true,
+            format: ExportFormat::Flac24,
+            options: ExportOptions {
+                target_sample_rate: Some(44_100),
+                normalization: ExportNormalization::Loudness {
+                    target_lufs: -14.0,
+                    true_peak_ceiling_dbfs: Some(-1.0),
+                },
+            },
+        }
+    );
+
+    // Peak + loudness are mutually exclusive; ceiling requires loudness; range must be ordered.
+    for bad in [
+        vec!["export-project", "a.hex", "b.wav", "50", "50"],
+        vec!["export-project", "a.hex", "b.wav", "60", "50"],
+        vec![
+            "export-project",
+            "a.hex",
+            "b.wav",
+            "0",
+            "10",
+            "--true-peak-ceiling=-1.0",
+        ],
+        vec![
+            "export-project",
+            "a.hex",
+            "b.wav",
+            "0",
+            "10",
+            "--normalize-peak=-1.0",
+            "--normalize-lufs=-14.0",
+        ],
+        vec![
+            "export-project",
+            "a.hex",
+            "b.wav",
+            "0",
+            "10",
+            "--overwrite",
+            "--overwrite",
+        ],
+        vec![
+            "export-project",
+            "a.hex",
+            "b.wav",
+            "0",
+            "10",
+            "--sample-rate=1000",
+        ],
+        vec!["export-project", "a.hex", "b.wav", "0", "10", "--bogus"],
+    ] {
+        assert!(parse_export_args(&os_args(&bad)).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn cli_export_pages_enforces_lru_eviction_pinning_and_miss_detection() {
+    let dir = temp_dir("pages");
+    let wav_path = dir.join("three-pages.wav");
+    let total_frames = STREAM_PAGE_FRAMES * 3;
+    let mut samples = vec![0_i16; total_frames];
+    samples[0] = 4_096;
+    samples[STREAM_PAGE_FRAMES] = 8_192;
+    samples[STREAM_PAGE_FRAMES * 2] = 16_384;
+    fs::write(&wav_path, mono_wav_bytes(&samples, 48_000)).unwrap();
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
+    let hex_project::Created::Imported { asset, .. } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "pages".into(),
+            path: wav_path.clone(),
+            sample_rate: 48_000,
+            frames: total_frames as u64,
+        })
+        .unwrap()
+    else {
+        panic!("imported fixture");
+    };
+    let key = StreamSourceKey::new(1, asset);
+    let reader = VerifiedWavReader::open(&wav_path, stream_reader_limits()).unwrap();
+    let source = CliStreamSource {
+        key,
+        reader,
+        plan: None,
+        playback_frames: total_frames as u64,
+        source_scratch: Vec::new(),
+    };
+    let mut pages = CliExportPages::with_capacity(vec![source], 2);
+
+    // Pin two pages to fill capacity; a third simultaneous pin must fail cleanly.
+    pages.load_and_pin(key, 0).unwrap();
+    pages.load_and_pin(key, 1).unwrap();
+    assert!(pages.load_and_pin(key, 2).is_err());
+    assert_eq!(pages.page(key, 0).unwrap().frames[0][0], 4_096.0 / 32_768.0);
+    assert_eq!(pages.page(key, 1).unwrap().frames[0][0], 8_192.0 / 32_768.0);
+
+    // Unpin via complete_chunk, touch page 0 (making page 1 LRU), then load page 2 -> evicts page 1.
+    pages.complete_chunk().unwrap();
+    pages.load_and_pin(key, 0).unwrap();
+    pages.load_and_pin(key, 2).unwrap();
+    assert_eq!(pages.page(key, 0).unwrap().frames[0][0], 4_096.0 / 32_768.0);
+    assert_eq!(
+        pages.page(key, 2).unwrap().frames[0][0],
+        16_384.0 / 32_768.0
+    );
+    assert!(pages.page(key, 1).is_none());
+    // The page miss above must fail complete_chunk so partial output is never published.
+    assert!(pages.complete_chunk().is_err());
+}
+
+#[test]
+fn refuse_protected_destination_blocks_project_and_source_media() {
+    let dir = temp_dir("protected");
+    let media = dir.join("source.wav");
+    let project_path = dir.join("song.hex");
+    fs::write(&media, mono_wav_bytes(&[1000; 16], 48_000)).unwrap();
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+    editor
+        .execute(Command::ImportAudioTrack {
+            name: "a".into(),
+            path: PathBuf::from("source.wav"),
+            sample_rate: 48_000,
+            frames: 16,
+        })
+        .unwrap();
+    hex_storage::save_new(&project_path, editor.project()).unwrap();
+
+    assert!(refuse_protected_destination(&project_path, editor.project(), &project_path).is_err());
+    assert!(refuse_protected_destination(&project_path, editor.project(), &media).is_err());
+    let alias = dir.join(".").join("source.wav");
+    assert!(refuse_protected_destination(&project_path, editor.project(), &alias).is_err());
+    let safe_output = dir.join("export.wav");
+    assert!(refuse_protected_destination(&project_path, editor.project(), &safe_output).is_ok());
+}
+
+#[test]
+fn stdin_cancel_listener_continues_across_blank_and_stray_lines() {
+    let control = ExportControl::default();
+    let input = std::io::Cursor::new(b"\n   \nhello\ntypo\ncancel\nignored\n");
+    listen_for_stdin_cancel(input, &control);
+    assert!(control.is_cancelled());
+
+    let no_cancel = ExportControl::default();
+    listen_for_stdin_cancel(std::io::Cursor::new(b"\nfoo\nbar\n"), &no_cancel);
+    assert!(!no_cancel.is_cancelled());
+
+    // Overlong stray line (> 256 bytes) must not split into a fake cancel,
+    // and a real cancel on the following line still cancels cleanly.
+    let mut long_input = vec![b'a'; 300];
+    long_input.extend_from_slice(b"cancel\n");
+    let split_guard = ExportControl::default();
+    listen_for_stdin_cancel(std::io::Cursor::new(long_input.clone()), &split_guard);
+    assert!(!split_guard.is_cancelled());
+
+    long_input.extend_from_slice(b"cancel\n");
+    let after_long = ExportControl::default();
+    listen_for_stdin_cancel(std::io::Cursor::new(long_input), &after_long);
+    assert!(after_long.is_cancelled());
+}
+
+#[test]
+fn cli_export_pages_scales_past_64_simultaneous_pages_for_dense_projects() {
+    let dir = temp_dir("dense-pages");
+    let wav_path = dir.join("dense.wav");
+    let samples = vec![4_096_i16; STREAM_PAGE_FRAMES];
+    fs::write(&wav_path, mono_wav_bytes(&samples, 48_000)).unwrap();
+
+    let track_count = 80_usize;
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), track_count + 1).unwrap();
+    let mut sources = Vec::with_capacity(track_count);
+    let mut keys = Vec::with_capacity(track_count);
+    for index in 0..track_count {
+        let hex_project::Created::Imported { asset, .. } = editor
+            .execute(Command::ImportAudioTrack {
+                name: format!("track-{index}"),
+                path: wav_path.clone(),
+                sample_rate: 48_000,
+                frames: STREAM_PAGE_FRAMES as u64,
+            })
+            .unwrap()
+        else {
+            panic!("imported fixture");
+        };
+        let key = StreamSourceKey::new(1, asset);
+        let reader = VerifiedWavReader::open(&wav_path, stream_reader_limits()).unwrap();
+        sources.push(CliStreamSource {
+            key,
+            reader,
+            plan: None,
+            playback_frames: STREAM_PAGE_FRAMES as u64,
+            source_scratch: Vec::new(),
+        });
+        keys.push(key);
+    }
+    let mut pages = CliExportPages::new(sources);
+    for &key in &keys {
+        pages.load_and_pin(key, 0).unwrap();
+    }
+    for &key in &keys {
+        let page = pages
+            .page(key, 0)
+            .expect("pinned dense page must be present");
+        assert_eq!(page.frames[0][0], 4_096.0 / 32_768.0);
+    }
+    pages.complete_chunk().unwrap();
+}
