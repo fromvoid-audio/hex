@@ -2,7 +2,7 @@
 
 use super::{
     CaptureMidiEvent, CaptureMidiEventKind, CaptureTransportClock, CapturedPhraseNote,
-    MIN_NOTE_DURATION_SEC, PHRASE_GAP_NS,
+    MIN_NOTE_DURATION_NS, PHRASE_GAP_NS,
 };
 use hex_project::{MAX_NOTE_EXPRESSION_POINTS, MAX_NOTES, NoteExpression};
 
@@ -25,7 +25,10 @@ pub(super) fn pair_phrase_notes<'a>(
     now_transport: CaptureTransportClock,
     sample_rate: u32,
 ) -> Vec<CapturedPhraseNote> {
-    let min_dur_frames = ((MIN_NOTE_DURATION_SEC * f64::from(sample_rate)).round() as u64).max(1);
+    let to_frames = |ns| {
+        u64::try_from(crate::capture_history::elapsed_frames(ns, sample_rate)).unwrap_or(u64::MAX)
+    };
+    let min_dur_frames = to_frames(MIN_NOTE_DURATION_NS).max(1);
     // Repeated keys replace the prior note, so each channel holds at most
     // 128 entries. No independent polyphony cap may drop recorded onsets.
     let mut channels: [Vec<PendingCaptureNote>; 16] = Default::default();
@@ -39,13 +42,13 @@ pub(super) fn pair_phrase_notes<'a>(
         if out.len() >= MAX_NOTES {
             return;
         }
-        let end_ns = end_ns.max(pending.start_ns.saturating_add(super::MIN_NOTE_DURATION_NS));
+        let end_ns = end_ns.max(pending.start_ns.saturating_add(MIN_NOTE_DURATION_NS));
         let end_frame = if was_playing {
             // A forward seek or multiple loop passes can leave the cursor
             // ahead of the onset despite a discontinuity. Keep frame timing
             // within the interpolation window and elapsed timing outside it.
             let elapsed_ns = end_ns.saturating_sub(pending.start_ns);
-            let elapsed_frames = (elapsed_ns as f64 * f64::from(sample_rate) / 1e9).round() as u64;
+            let elapsed_frames = to_frames(elapsed_ns);
             let expected_end = pending.start_frame.saturating_add(elapsed_frames);
             let tolerance = u64::from(sample_rate) * super::MAX_INTERPOLATION_NS / 1_000_000_000;
             let inferred = if clock.playing

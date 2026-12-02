@@ -562,8 +562,7 @@ fn map_lane_events_to_samples(
             event.transport.arrangement_frame
         } else {
             let ns = event.timestamp_ns.saturating_sub(phrase_start_ns);
-            let elapsed =
-                (u128::from(ns) * u128::from(project.sample_rate()) + 500_000_000) / 1_000_000_000;
+            let elapsed = crate::capture_history::elapsed_frames(ns, project.sample_rate());
             let elapsed = u64::try_from(elapsed).map_err(|_| CAPTURE_TIME_ERROR)?;
             cursor_frame
                 .checked_add(elapsed)

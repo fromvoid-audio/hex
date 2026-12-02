@@ -95,8 +95,7 @@ pub fn build_capture_midi(
             let Some(anchor) = anchor else {
                 return Ok(seconds_to_beat_raw(elapsed as f64 / 1e9, effective_bpm));
             };
-            let frames =
-                (u128::from(elapsed) * u128::from(map.sample_rate()) + 500_000_000) / 1_000_000_000;
+            let frames = crate::capture_history::elapsed_frames(elapsed, map.sample_rate());
             let frame = u64::try_from(u128::from(anchor) + frames)
                 .map_err(|_| "captured midi time overflow")?;
             map.frame_to_beat(frame)
