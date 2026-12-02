@@ -239,3 +239,51 @@ pub(super) fn materialize_expression_lanes(
     validate_expression_lanes(&materialized, length)?;
     Ok(materialized)
 }
+
+pub(super) fn materialize_note_expression(
+    note: &super::MidiNote,
+    playback: crate::MidiSourcePlayback,
+    start: BeatTime,
+    duration: BeatTime,
+) -> Result<Vec<NoteExpressionPoint>, Invalid> {
+    let mut retained = note.expression_points();
+    if retained.is_empty() {
+        return Ok(Vec::new());
+    }
+    // The first authored tick is at the far edge of a reversed gate.
+    let reversed = playback.playback_reversed();
+    let first = if reversed {
+        BeatTime::from_raw(start.raw() + duration.raw() - 1)
+    } else {
+        start
+    };
+    let lead_trim = playback
+        .source_phase_at_elapsed(first)
+        .and_then(|phase| phase.raw().checked_sub(note.start.raw()))
+        .ok_or(Invalid("retained midi gate has no source phase"))?;
+    if lead_trim != 0 {
+        retained = &retained[retained.partition_point(|p| p.offset.raw() < lead_trim)..];
+    }
+    if duration < note.duration {
+        let end = retained.partition_point(|p| p.offset.raw() - lead_trim <= duration.raw());
+        retained = &retained[..end];
+    }
+    let mut points = Vec::new();
+    points
+        .try_reserve_exact(retained.len())
+        .map_err(|_| Invalid("could not reserve split note expression"))?;
+    points.extend_from_slice(retained);
+    if lead_trim != 0 {
+        for point in &mut points {
+            point.offset = BeatTime::from_raw(point.offset.raw() - lead_trim);
+        }
+    }
+    if reversed {
+        // Expression offsets include both endpoints of a gate.
+        points.reverse();
+        for point in &mut points {
+            point.offset = BeatTime::from_raw(duration.raw() - point.offset.raw());
+        }
+    }
+    Ok(points)
+}

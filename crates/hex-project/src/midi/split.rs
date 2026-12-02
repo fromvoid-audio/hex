@@ -1,7 +1,8 @@
 //! Bounded materialization of the right-hand MIDI clip and its expression.
 use super::{
-    MidiClip, MidiNote, MidiSource, NoteExpressionPoint, clip_count,
-    expression::materialize_expression_lanes, note_count, validate_clip, validate_note,
+    MidiClip, MidiNote, MidiSource, clip_count,
+    expression::{materialize_expression_lanes, materialize_note_expression},
+    note_count, validate_clip, validate_note,
 };
 use crate::{BeatTime, ClipId, Created, Invalid, MAX_CLIPS, MAX_NOTES, NoteId, Project};
 use std::sync::Arc;
@@ -165,14 +166,6 @@ fn split_halves(
                 let window = crate::ContentWindow::new(start, end, false)?;
                 return directed_halves(original.clone(), window, beat, left_length, right_length);
             }
-            let lead_trim = if occurrence.starts_inside_gate() {
-                playback
-                    .source_phase_at_elapsed(BeatTime::ZERO)
-                    .and_then(|phase| phase.raw().checked_sub(note.start.raw()))
-                    .ok_or(Invalid("midi split carry has no source phase"))?
-            } else {
-                0
-            };
             let new_duration = occurrence.gate_duration();
             validate_note(
                 occurrence.timeline_start(),
@@ -182,7 +175,12 @@ fn split_halves(
                 note.channel,
                 note.velocity,
             )?;
-            let expression_points = copy_expression(note, lead_trim, new_duration)?;
+            let expression_points = materialize_note_expression(
+                note,
+                playback,
+                occurrence.timeline_start(),
+                new_duration,
+            )?;
             notes.push(MidiNote {
                 id: NoteId(0),
                 active: note.active,
@@ -227,30 +225,4 @@ fn split_halves(
         }),
     };
     Ok((left, right))
-}
-
-fn copy_expression(
-    note: &MidiNote,
-    lead_trim: u64,
-    duration: BeatTime,
-) -> Result<Vec<NoteExpressionPoint>, Invalid> {
-    let mut retained = note.expression_points();
-    if lead_trim != 0 {
-        retained = &retained[retained.partition_point(|p| p.offset.raw() < lead_trim)..];
-    }
-    if duration < note.duration {
-        let end = retained.partition_point(|p| p.offset.raw() - lead_trim <= duration.raw());
-        retained = &retained[..end];
-    }
-    let mut points = Vec::new();
-    points
-        .try_reserve_exact(retained.len())
-        .map_err(|_| Invalid("could not reserve split note expression"))?;
-    points.extend_from_slice(retained);
-    if lead_trim != 0 {
-        for point in &mut points {
-            point.offset = BeatTime::from_raw(point.offset.raw() - lead_trim);
-        }
-    }
-    Ok(points)
 }
