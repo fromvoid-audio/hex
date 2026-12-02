@@ -1083,3 +1083,115 @@ fn delay_pair_direct_commit_matches_transactional_and_resyncs_on_disable() {
         );
     }
 }
+
+#[test]
+fn latency_plan_forward_dense_fast_path_matches_general_fallback_and_rejects_errors() {
+    let limits = CompensationLimits::default();
+    // Dense 1..=N sorted forward-grouped DAG (hits all fast paths).
+    let dense_nodes = vec![
+        LatencyNode { key: 1, latency_frames: Some(12) },
+        LatencyNode { key: 2, latency_frames: Some(5) },
+        LatencyNode { key: 3, latency_frames: Some(20) },
+        LatencyNode { key: 4, latency_frames: Some(0) },
+        LatencyNode { key: 5, latency_frames: Some(7) },
+    ];
+    let dense_edges = vec![
+        LatencyEdge { key: 1, from: 1, to: 3 },
+        LatencyEdge { key: 2, from: 1, to: 4 },
+        LatencyEdge { key: 3, from: 2, to: 4 },
+        LatencyEdge { key: 4, from: 3, to: 5 },
+        LatencyEdge { key: 5, from: 4, to: 5 },
+    ];
+    let fast = LatencyPlan::build(&dense_nodes, &dense_edges, limits).unwrap();
+
+    // Same DAG with shuffled/sparse keys (forces full sort + binary search + CSR/BinaryHeap).
+    let sparse_nodes = vec![
+        LatencyNode { key: 50, latency_frames: Some(7) },
+        LatencyNode { key: 20, latency_frames: Some(5) },
+        LatencyNode { key: 40, latency_frames: Some(0) },
+        LatencyNode { key: 10, latency_frames: Some(12) },
+        LatencyNode { key: 30, latency_frames: Some(20) },
+    ];
+    let sparse_edges = vec![
+        LatencyEdge { key: 500, from: 40, to: 50 },
+        LatencyEdge { key: 200, from: 10, to: 40 },
+        LatencyEdge { key: 400, from: 30, to: 50 },
+        LatencyEdge { key: 100, from: 10, to: 30 },
+        LatencyEdge { key: 300, from: 20, to: 40 },
+    ];
+    let general = LatencyPlan::build(&sparse_nodes, &sparse_edges, limits).unwrap();
+    assert_eq!(fast.topological_order(), general.topological_order());
+    assert_eq!(fast.max_latency_frames(), general.max_latency_frames());
+    assert_eq!(
+        fast.nodes()
+            .iter()
+            .map(|n| (n.latency_frames, n.input_arrival_frames, n.output_arrival_frames))
+            .collect::<Vec<_>>(),
+        general
+            .nodes()
+            .iter()
+            .map(|n| (n.latency_frames, n.input_arrival_frames, n.output_arrival_frames))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        fast.edges()
+            .iter()
+            .map(|e| (e.from_index, e.to_index, e.delay_frames))
+            .collect::<Vec<_>>(),
+        general
+            .edges()
+            .iter()
+            .map(|e| (e.from_index, e.to_index, e.delay_frames))
+            .collect::<Vec<_>>()
+    );
+
+    // Dense 1..=N keys with a backward edge falls back to general Kahn and preserves exact order.
+    let backward_edges = vec![
+        LatencyEdge { key: 1, from: 4, to: 2 },
+        LatencyEdge { key: 2, from: 2, to: 5 },
+    ];
+    let backward = LatencyPlan::build(&dense_nodes, &backward_edges, limits).unwrap();
+    assert_eq!(backward.topological_order(), &[0, 2, 3, 1, 4]);
+    assert_eq!(backward.nodes()[1].input_arrival_frames, 0);
+    assert_eq!(backward.nodes()[4].input_arrival_frames, 5);
+
+    // Error paths on dense 1..=N node inputs remain strictly enforced.
+    assert_eq!(
+        LatencyPlan::build(
+            &dense_nodes,
+            &[LatencyEdge { key: 1, from: 1, to: 99 }],
+            limits,
+        ),
+        Err(CompensationError::MissingNode)
+    );
+    assert_eq!(
+        LatencyPlan::build(
+            &dense_nodes,
+            &[LatencyEdge { key: 1, from: 0, to: 1 }],
+            limits,
+        ),
+        Err(CompensationError::MissingNode)
+    );
+    assert_eq!(
+        LatencyPlan::build(
+            &dense_nodes,
+            &[
+                LatencyEdge { key: 1, from: 1, to: 2 },
+                LatencyEdge { key: 1, from: 2, to: 3 },
+            ],
+            limits,
+        ),
+        Err(CompensationError::DuplicateEdge)
+    );
+    assert_eq!(
+        LatencyPlan::build(
+            &dense_nodes,
+            &[
+                LatencyEdge { key: 1, from: 1, to: 2 },
+                LatencyEdge { key: 2, from: 2, to: 1 },
+            ],
+            limits,
+        ),
+        Err(CompensationError::Cycle)
+    );
+}

@@ -24,16 +24,24 @@ impl ProjectTrackIds {
             count: 0,
             valid: true,
         };
+        let mut strictly_increasing = true;
+        let mut prev = 0_u64;
         for id in ids {
             if table.count == table.ids.len() || id == 0 {
                 table.valid = false;
                 return table;
             }
+            if table.count > 0 && id <= prev {
+                strictly_increasing = false;
+            }
+            prev = id;
             table.ids[table.count] = id;
             table.count += 1;
         }
-        table.ids[..table.count].sort_unstable();
-        table.valid = table.ids[..table.count].windows(2).all(|p| p[0] < p[1]);
+        if !strictly_increasing {
+            table.ids[..table.count].sort_unstable();
+            table.valid = table.ids[..table.count].windows(2).all(|p| p[0] < p[1]);
+        }
         table
     }
     pub(crate) fn contains(&self, tracks: &[u64], mut compared: impl FnMut()) -> bool {
