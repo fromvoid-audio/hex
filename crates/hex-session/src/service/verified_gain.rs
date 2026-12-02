@@ -38,15 +38,7 @@ impl VerifiedTrackGainSource {
                 ) => {
                     group.anchor() == track
                         && group.validate_current(&event.state.project).is_ok()
-                        && group.values(value).is_ok_and(|values| {
-                            values.into_iter().all(|(id, gain)| {
-                                preview
-                                    .state
-                                    .project
-                                    .track(id)
-                                    .is_some_and(|track| track.gain() == gain)
-                            })
-                        })
+                        && group.matches_preview(&preview.state.project, value)
                 }
                 (GestureTarget::TrackGain { .. }, None, _) => true,
                 _ => false,

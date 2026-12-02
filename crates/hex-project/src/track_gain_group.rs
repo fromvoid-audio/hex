@@ -113,16 +113,51 @@ impl RelativeTrackGains {
     /// Reject stale or newly automated members together. Unrelated names/order
     /// and other tracks' edits do not change the captured gain identities.
     pub fn validate_current(&self, project: &Project) -> Result<(), Invalid> {
-        for (id, gain) in self.entries() {
-            let track = project
-                .track(id)
-                .ok_or(Invalid("selected gain track no longer exists"))?;
-            if !eligible(track) || track.gain() != gain {
+        self.check_members(project, |track, start| {
+            eligible(track) && track.gain() == start
+        })
+    }
+
+    /// Compare every frozen member against the projection without materializing
+    /// a command or traversing the project once per member.
+    pub fn matches_preview(&self, project: &Project, anchor_gain: f32) -> bool {
+        validate_gain(anchor_gain).is_ok()
+            && self
+                .check_members(project, |track, start| {
+                    eligible(track) && track.gain() == self.scale(start, anchor_gain)
+                })
+                .is_ok()
+    }
+
+    fn check_members(
+        &self,
+        project: &Project,
+        accepts: impl Fn(&Track, f32) -> bool,
+    ) -> Result<(), Invalid> {
+        let ids = self
+            .ids
+            .get(..self.len())
+            .ok_or(Invalid("selected gain cohort is too large"))?;
+        let mut matched = 0;
+        for track in project.tracks() {
+            let Some(index) = member_index(ids, matched, track.id, |id| *id) else {
+                continue;
+            };
+            if !self
+                .starts
+                .get(index)
+                .is_some_and(|&start| accepts(track, start))
+            {
                 return Err(Invalid("selected track gains changed during the gesture"));
             }
+            matched += 1;
+            if matched == ids.len() {
+                return Ok(());
+            }
         }
-        Ok(())
+        Err(Invalid("selected gain track no longer exists"))
     }
+
     pub fn gain_for(&self, track: TrackId, anchor_gain: f32) -> Result<Option<f32>, Invalid> {
         validate_gain(anchor_gain)?;
         Ok(self
@@ -159,6 +194,24 @@ fn validate_gain(gain: f32) -> Result<(), Invalid> {
     }
     Ok(())
 }
+/// Track order often follows identity order. Keep that case linear while
+/// retaining logarithmic lookup after arbitrary track moves.
+fn member_index<T>(
+    members: &[T],
+    next: usize,
+    track: TrackId,
+    id: impl Fn(&T) -> u64,
+) -> Option<usize> {
+    if members
+        .get(next)
+        .is_some_and(|member| id(member) == track.value())
+    {
+        Some(next)
+    } else {
+        members.binary_search_by_key(&track.value(), id).ok()
+    }
+}
+
 /// Validate every destination before any write. After validation the write pass
 /// cannot fail and never allocates. Same seam serves ordinary single-track gain.
 pub(crate) fn apply(
@@ -193,15 +246,8 @@ pub(crate) fn apply(
     let mut planned = [None; MAX_TRACKS];
     let mut matched = 0;
     for (track, slot) in project.tracks.iter().zip(&mut planned) {
-        let Some((_, gain)) = gains
-            .get(matched)
-            .filter(|(id, _)| *id == track.id)
-            .or_else(|| {
-                gains
-                    .binary_search_by_key(&track.id, |(id, _)| *id)
-                    .ok()
-                    .and_then(|index| gains.get(index))
-            })
+        let Some((_, gain)) = member_index(gains, matched, track.id, |(id, _)| id.value())
+            .and_then(|index| gains.get(index))
         else {
             continue;
         };
