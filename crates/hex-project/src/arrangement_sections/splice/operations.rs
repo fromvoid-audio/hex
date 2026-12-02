@@ -306,16 +306,7 @@ fn apply_transform(
         .iter()
         .filter(|cell| !matches!(cell.content, crate::SessionCellContent::Stop))
         .count();
-    let mut note_count = project
-        .session
-        .cells
-        .iter()
-        .filter_map(|cell| match &cell.content {
-            crate::SessionCellContent::Midi(clip) => Some(clip.source().notes().len()),
-            _ => None,
-        })
-        .try_fold(0_usize, |total, notes| total.checked_add(notes))
-        .ok_or(Invalid("session midi note count overflow"))?;
+    let mut note_count = super::SectionNotes::new(project)?;
     let mut tracks = Vec::new();
     let mut gain_units = 0_usize;
     tracks

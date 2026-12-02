@@ -17,7 +17,7 @@ mod operations;
 mod preview;
 
 pub(super) use self::clips::{
-    FrameSplice, add_notes, assign_note_ids, transform_audio, transform_midi,
+    FrameSplice, SectionNotes, assign_note_ids, transform_audio, transform_midi,
 };
 pub(super) use self::gain_lane::transform_gain_lane;
 pub(super) use self::maps::{seam, transformed_loop};

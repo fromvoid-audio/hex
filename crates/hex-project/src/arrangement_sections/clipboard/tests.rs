@@ -528,3 +528,68 @@ fn section_tail_copies_budget_only_retained_repeats() {
         assert!(editor.undo());
     }
 }
+
+#[test]
+fn inserting_time_counts_retained_linked_sources_once() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::AddTrack {
+            name: "midi".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let count = crate::MAX_NOTES / 128 + 1;
+    let notes = (0..count)
+        .map(|i| crate::MidiNoteInsert {
+            start: beat(i as u64),
+            duration: beat(1),
+            pitch: 60,
+            channel: 0,
+            velocity: 100,
+            active: true,
+        })
+        .collect();
+    let Created::Clip(original) = editor
+        .execute(Command::PlaceMidiClipWithNotes {
+            track,
+            start: beat(0),
+            length: beat(count as u64),
+            notes,
+        })
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+    for _ in 0..7 {
+        let ids = editor
+            .project()
+            .track(track)
+            .unwrap()
+            .midi_clips()
+            .iter()
+            .map(MidiClip::id)
+            .collect();
+        editor.execute(Command::DuplicateAliasClips(ids)).unwrap();
+    }
+    editor
+        .execute(Command::InsertArrangementTime {
+            start: beat(0),
+            length: beat(1),
+            name: "time".into(),
+            color: ElementColor::Amber,
+            gap_name: "gap".into(),
+            gap_color: ElementColor::Rose,
+        })
+        .unwrap();
+    let project = editor.project();
+    assert_eq!(project.midi_clip(original).unwrap().start(), beat(1));
+    assert_eq!(project.aliases.members.len(), 128);
+    assert_eq!(project.aliases.sources.len(), 1);
+    assert_eq!(
+        Project::from_snapshot(project.snapshot()).unwrap(),
+        *project
+    );
+    assert!(editor.undo());
+}
