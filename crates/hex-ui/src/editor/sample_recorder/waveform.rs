@@ -25,6 +25,7 @@ pub(super) struct Waveform {
     pub(super) name: String,
     peaks: Option<Rc<[f32]>>,
     cancel: Arc<AtomicBool>,
+    cancel_audition: Arc<AtomicBool>,
     bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
     overview: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub(super) range: Range,
@@ -39,6 +40,7 @@ pub(super) struct Waveform {
 impl Drop for Waveform {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
+        self.cancel_audition.store(true, Ordering::Relaxed);
     }
 }
 
@@ -71,6 +73,7 @@ impl EditorView {
             name: row.name,
             peaks: None,
             cancel: cancel.clone(),
+            cancel_audition: Arc::default(),
             bounds: Default::default(),
             overview: Default::default(),
             range,
@@ -111,7 +114,10 @@ impl EditorView {
             .sample_recorder
             .waveform
             .as_mut()
-            .and_then(|wave| wave.preview.take());
+            .and_then(|wave| {
+                wave.cancel_audition.store(true, Ordering::Relaxed);
+                wave.preview.take()
+            });
         if let Some((output, generation)) = preview
             && let Some(audio) = self.audio.as_mut()
             && audio.control.output_identity() == Some(output)
@@ -174,6 +180,9 @@ impl EditorView {
         };
         let _ = audio.control.preview_set_gain(1.0);
         wave.preview = Some((output, generation));
+        // The single-job guard above prevents resetting a live worker's flag.
+        let cancel = Arc::clone(&wave.cancel_audition);
+        cancel.store(false, Ordering::Relaxed);
         self.device_panel.sample_recorder.audition_job = true;
         let rate = audio.sample_rate;
         let (take, range, repeat) = (wave.take.clone(), wave.range, wave.repeat);
@@ -182,7 +191,12 @@ impl EditorView {
             let pcm = cx
                 .background_executor()
                 .spawn(async move {
-                    take_audio::decode(take_source(&take), range.start..range.end, rate)
+                    take_audio::decode_cancellable(
+                        take_source(&take),
+                        range.start..range.end,
+                        rate,
+                        &cancel,
+                    )
                 })
                 .await;
             let _ = this.update(cx, |view, cx| {
@@ -679,6 +693,7 @@ mod tests {
                 name: "take".into(),
                 peaks: Some(vec![0.5; 8].into()),
                 cancel: Arc::default(),
+                cancel_audition: Arc::default(),
                 bounds: Default::default(),
                 overview: Default::default(),
                 range: full,
@@ -702,6 +717,8 @@ mod tests {
         visual.run_until_parked();
         editor.read_with(cx, |view, _| {
             let wave = view.device_panel.sample_recorder.waveform.as_ref().unwrap();
+            assert!(wave.cancel_audition.load(Ordering::Relaxed));
+            assert!(!wave.cancel.load(Ordering::Relaxed));
             assert_eq!(
                 wave.range,
                 Range {

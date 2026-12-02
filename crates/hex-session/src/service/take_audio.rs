@@ -82,6 +82,19 @@ pub fn decode(
     range: std::ops::Range<u64>,
     output_rate: u32,
 ) -> Result<Audio, String> {
+    decode_cancellable(take, range, output_rate, &AtomicBool::new(false))
+}
+
+/// Read and convert one audition, releasing its reservation promptly on Stop.
+pub fn decode_cancellable(
+    take: TakeSource<'_>,
+    range: std::ops::Range<u64>,
+    output_rate: u32,
+    cancel: &AtomicBool,
+) -> Result<Audio, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("take audition canceled".into());
+    }
     let count = usize::try_from(range.end.saturating_sub(range.start))
         .ok()
         .filter(|count| (1..=MAX_PREVIEW_FRAMES).contains(count))
@@ -89,18 +102,38 @@ pub fn decode(
     if range.end > take.frames {
         return Err("take range is no longer available".into());
     }
-    let mut source = open(take, count)?;
-    let pcm = source
-        .read_frames(range.start, count)
-        .map_err(|error| error.to_string())?;
+    let converted = hex_project::converted_frame_count(count as u64, take.sample_rate, output_rate)
+        .map_err(|e| e.to_string())?;
+    if converted > MAX_PREVIEW_FRAMES as u64 {
+        return Err("select a shorter range to audition".into());
+    }
+    let mut source = open(take, READ_BLOCK)?;
+    let mut pcm = Vec::new();
+    pcm.try_reserve_exact(count).map_err(|e| e.to_string())?;
+    while pcm.len() < count {
+        if cancel.load(Ordering::Relaxed) {
+            return Err("take audition canceled".into());
+        }
+        let start = pcm.len();
+        let length = (count - start).min(READ_BLOCK);
+        pcm.resize(start + length, [0.; 2]);
+        let got = source
+            .read_frames_into(range.start + start as u64, &mut pcm[start..])
+            .map_err(|e| e.to_string())?;
+        if got != length {
+            return Err("the retained take changed".into());
+        }
+    }
     let audio = Audio::new(take.sample_rate, pcm).map_err(|error| error.to_string())?;
-    hex_media::resample(
+    hex_media::resample_cancellable(
         &audio,
         output_rate,
         ResampleLimits {
             max_source_frames: MAX_PREVIEW_FRAMES,
             max_output_frames: MAX_PREVIEW_FRAMES,
         },
+        hex_media::ResampleVersion::V1,
+        cancel,
     )
     .map_err(|error| error.to_string())
 }
@@ -449,6 +482,42 @@ mod tests {
                 assert_eq!(actual, expected);
             }
         }
+    }
+
+    #[test]
+    fn audition_checks_cancellation_and_output_budget_before_opening_and_keeps_block_edges() {
+        let dir = TestDir::new();
+        let path = dir.0.join("audition.wav");
+        let take = TakeSource {
+            path: &path,
+            sample_rate: 48_000,
+            frames: super::MAX_PREVIEW_FRAMES as u64,
+        };
+        assert!(
+            super::decode_cancellable(take, 0..1, 48_000, &AtomicBool::new(true))
+                .unwrap_err()
+                .contains("canceled")
+        );
+        assert!(
+            decode(take, 0..take.frames, 96_000)
+                .unwrap_err()
+                .contains("shorter")
+        );
+        let pcm: Vec<i16> = (0..8200).collect();
+        std::fs::write(&path, wav_mono(&pcm)).unwrap();
+        let actual = decode(
+            TakeSource {
+                frames: 8200,
+                ..take
+            },
+            3..8199,
+            48_000,
+        )
+        .unwrap();
+        for (i, frame) in actual.frames().iter().enumerate() {
+            assert_eq!(*frame, [f32::from(pcm[3 + i]) / 32768.0; 2]);
+        }
+        assert_eq!(actual.frames().len(), 8196);
     }
 
     #[test]
