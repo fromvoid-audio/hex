@@ -35,7 +35,6 @@ pub(in crate::editor) struct ImportDisplay {
 enum BackgroundStage {
     Plan(std::sync::mpsc::Receiver<hex_session::import_batch_decode::BackgroundAudioRead>),
     Reading(std::sync::mpsc::Receiver<Request>),
-    Ready(Request),
 }
 
 struct Parts {
@@ -229,27 +228,28 @@ impl EditorView {
                 // Refused admission delivers its exact error through the regular receipt.
                 Err(_) => return false,
             },
-            BackgroundStage::Reading(receive) => match receive.try_recv() {
-                Ok(request) => *stage = BackgroundStage::Ready(request),
-                Err(TryRecvError::Empty) => return false,
-                Err(TryRecvError::Disconnected) => {
-                    self.error =
-                        Some("audio import worker ended before completing the read".into());
-                    self.persistence.import_display = None;
-                    self.persistence.audio_batch = None;
-                    self.persistence.audio_batch_progress = None;
-                }
-            },
-            BackgroundStage::Ready(_) => {
+            BackgroundStage::Reading(receive) => {
+                // The bounded mailbox retains ownership during an active
+                // gesture. Submit on the first eligible tick after the read.
                 if self.device_panel.gesture.snapshot().is_some()
                     || self.device_panel.gesture.has_pending_terminal()
                     || !self.device_panel.gesture_barriers.is_empty()
                 {
                     return false;
                 }
-                let Some(BackgroundStage::Ready(request)) = display.background.take() else {
-                    return false;
+                let request = match receive.try_recv() {
+                    Ok(request) => request,
+                    Err(TryRecvError::Empty) => return false,
+                    Err(TryRecvError::Disconnected) => {
+                        self.error =
+                            Some("audio import worker ended before completing the read".into());
+                        self.persistence.import_display = None;
+                        self.persistence.audio_batch = None;
+                        self.persistence.audio_batch_progress = None;
+                        return true;
+                    }
                 };
+                display.background = None;
                 let original = self.persistence.import_display.take();
                 if self.enqueue_captured_audio_import(request) {
                     self.persistence.import_display = original;
