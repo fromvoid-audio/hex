@@ -16,6 +16,11 @@ use std::{
 
 pub const VERIFIED_WAV_PAGE_BYTES: usize = 64 * 1024;
 const PAGE_BYTES: usize = VERIFIED_WAV_PAGE_BYTES;
+/// Chunk size (in 64 KiB pages) read per `read()`/`fstat()` cycle during initial
+/// sequential verification (1 MiB). Keeps exact 64 KiB page digests and per-page
+/// cancellation while cutting syscall overhead 16x on external/USB volumes.
+const OPEN_READ_CHUNK_PAGES: usize = 16;
+const FRAME_VISITOR_BATCH: usize = 4096;
 const DIGEST_BYTES: usize = 32;
 // Control-worker stack staging only; no retained reader/page/manifest growth.
 const DECODE_BATCH_BYTES: usize = 8 * 1024;
@@ -216,7 +221,16 @@ impl VerifiedWavReader {
         cancelled: impl FnMut() -> bool,
         progress: impl FnMut(usize, usize),
     ) -> Result<Self, ImportError> {
-        Self::open_with_progress_inner(path, limits, cancelled, progress, false)
+        let (reader, _, _) = Self::open_with_progress_inner::<()>(
+            path,
+            limits,
+            cancelled,
+            progress,
+            false,
+            |_, _| Ok(None),
+            |_, _| Ok(()),
+        )?;
+        Ok(reader)
     }
 
     /// Control-side verification that also checks IEEE float WAV payload
@@ -231,16 +245,55 @@ impl VerifiedWavReader {
         cancelled: impl FnMut() -> bool,
         progress: impl FnMut(usize, usize),
     ) -> Result<Self, ImportError> {
-        Self::open_with_progress_inner(path, limits, cancelled, progress, true)
+        let (reader, _, _) = Self::open_with_progress_inner::<()>(
+            path,
+            limits,
+            cancelled,
+            progress,
+            true,
+            |_, _| Ok(None),
+            |_, _| Ok(()),
+        )?;
+        Ok(reader)
     }
 
-    fn open_with_progress_inner(
+    /// Control-side verification that checks IEEE float payload finiteness and
+    /// streams decoded stereo `f32` source frames (`<= 4096` frames per call)
+    /// to a caller-created visitor during the single initial SHA-256 pass on
+    /// fixed-frame WAV files.
+    ///
+    /// `init_visitor` receives `(sample_rate, source_frames)` for WAV layouts
+    /// before page reading begins; returning `Ok(None)` skips frame decoding.
+    /// The returned boolean is `true` iff every source frame in the verified
+    /// layout was visited in order and (for float WAVs) verified finite.
+    pub fn open_verifying_finite_with_wav_frames<V>(
+        path: impl AsRef<Path>,
+        limits: VerifiedWavReaderLimits,
+        cancelled: impl FnMut() -> bool,
+        progress: impl FnMut(usize, usize),
+        init_visitor: impl FnOnce(u32, u64) -> Result<Option<V>, ImportError>,
+        visit_frames: impl FnMut(&mut V, &[Frame]) -> Result<(), ImportError>,
+    ) -> Result<(Self, Option<V>, bool), ImportError> {
+        Self::open_with_progress_inner(
+            path,
+            limits,
+            cancelled,
+            progress,
+            true,
+            init_visitor,
+            visit_frames,
+        )
+    }
+
+    fn open_with_progress_inner<V>(
         path: impl AsRef<Path>,
         limits: VerifiedWavReaderLimits,
         mut cancelled: impl FnMut() -> bool,
         mut progress: impl FnMut(usize, usize),
         check_finite: bool,
-    ) -> Result<Self, ImportError> {
+        init_visitor: impl FnOnce(u32, u64) -> Result<Option<V>, ImportError>,
+        mut visit_frames: impl FnMut(&mut V, &[Frame]) -> Result<(), ImportError>,
+    ) -> Result<(Self, Option<V>, bool), ImportError> {
         let path = path.as_ref().to_path_buf();
         if cancelled() {
             return Err(ImportError::Cancelled);
@@ -292,54 +345,117 @@ impl VerifiedWavReader {
             None
         };
 
+        let (mut visitor, mut frame_scanner, mut frame_buf) =
+            if let media::MediaLayout::Wav(wav_layout) = preliminary_layout {
+                let visitor = init_visitor(wav_layout.format.sample_rate, wav_layout.frames)?;
+                if visitor.is_some() {
+                    let scanner = WavFrameScanner::new(wav_layout);
+                    let mut buf = Vec::new();
+                    if scanner.is_some() && buf.try_reserve_exact(FRAME_VISITOR_BATCH).is_ok() {
+                        buf.resize(FRAME_VISITOR_BATCH, [0.0; 2]);
+                        (visitor, scanner, buf)
+                    } else {
+                        (None, None, Vec::new())
+                    }
+                } else {
+                    (None, None, Vec::new())
+                }
+            } else {
+                (None, None, Vec::new())
+            };
+
         let mut scratch = [0_u8; PAGE_BYTES];
+        let mut chunk_buf = Vec::new();
+        let max_chunk_pages = if page_count > 1 {
+            let target = page_count.min(OPEN_READ_CHUNK_PAGES);
+            if chunk_buf.try_reserve_exact(target * PAGE_BYTES).is_ok() {
+                chunk_buf.resize(target * PAGE_BYTES, 0);
+                target
+            } else {
+                1
+            }
+        } else {
+            1
+        };
+
         let mut raw_page_reads = 0_u64;
         let mut verified_page0_layout: Option<media::MediaLayout> = None;
         file.seek(SeekFrom::Start(0))?;
         let mut file_pos = Some(0_u64);
-        for page in 0..page_count {
+        let mut page = 0_usize;
+        while page < page_count {
             if cancelled() {
                 return Err(ImportError::Cancelled);
             }
-            let page_start = page_start(page)?;
-            let page_len = page_len(captured_len, page_start)?;
-            if file_pos != Some(page_start) {
-                file.seek(SeekFrom::Start(page_start))?;
+            let pages_in_chunk = (page_count - page).min(max_chunk_pages);
+            let chunk_start = page_start(page)?;
+            let chunk_len = usize::try_from(
+                (captured_len - chunk_start)
+                    .min(u64::try_from(pages_in_chunk * PAGE_BYTES).unwrap_or(u64::MAX)),
+            )
+            .map_err(|_| ImportError::Invalid("verified chunk length overflow"))?;
+            let read_slice = if max_chunk_pages > 1 {
+                &mut chunk_buf[..chunk_len]
+            } else {
+                &mut scratch[..chunk_len]
+            };
+            if file_pos != Some(chunk_start) {
+                file.seek(SeekFrom::Start(chunk_start))?;
             }
-            if let Err(error) = file.read_exact(&mut scratch[..page_len]) {
+            if let Err(error) = file.read_exact(read_slice) {
                 return Err(if error.kind() == io::ErrorKind::UnexpectedEof {
                     ImportError::SourceChanged
                 } else {
                     ImportError::Io(error)
                 });
             }
-            file_pos = page_start.checked_add(page_len as u64);
-            raw_page_reads += 1;
+            file_pos = chunk_start.checked_add(chunk_len as u64);
             check_metadata(&file, captured_len, captured_modified)?;
-            let page_digest: [u8; DIGEST_BYTES] = Sha256::digest(&scratch[..page_len]).into();
-            if page == 0 {
-                // Fast path: when all container headers fit in the first 64 KiB
-                // page (the overwhelming majority of audio files), verify the
-                // layout directly from the already-hashed page 0 bytes so
-                // `open_with_cancel` never re-reads or re-hashes page 0.
-                let mut cursor = io::Cursor::new(&scratch[..page_len]);
-                if let Ok(layout) =
-                    media::scan(&mut cursor, captured_len, limits.reader.max_header_count)
-                {
-                    verified_page0_layout = Some(layout);
+
+            for local in 0..pages_in_chunk {
+                if local > 0 && cancelled() {
+                    return Err(ImportError::Cancelled);
                 }
+                let p = page + local;
+                let p_start = page_start(p)?;
+                let p_len = page_len(captured_len, p_start)?;
+                let offset = local * PAGE_BYTES;
+                let page_bytes = &read_slice[offset..offset + p_len];
+                raw_page_reads += 1;
+                let page_digest: [u8; DIGEST_BYTES] = Sha256::digest(page_bytes).into();
+                if p == 0 {
+                    // Fast path: when all container headers fit in the first 64 KiB
+                    // page (the overwhelming majority of audio files), verify the
+                    // layout directly from the already-hashed page 0 bytes so
+                    // `open_with_cancel` never re-reads or re-hashes page 0.
+                    let mut cursor = io::Cursor::new(page_bytes);
+                    if let Ok(layout) =
+                        media::scan(&mut cursor, captured_len, limits.reader.max_header_count)
+                    {
+                        verified_page0_layout = Some(layout);
+                    }
+                }
+                if let Some(scanner) = float_scanner.as_mut() {
+                    scanner.observe_page(p_start, page_bytes);
+                }
+                if let (Some(scanner), Some(state)) = (frame_scanner.as_mut(), visitor.as_mut()) {
+                    scanner.observe_page(p_start, page_bytes, &mut frame_buf, |frames| {
+                        visit_frames(state, frames)
+                    })?;
+                }
+                page_digests.push(page_digest);
+                progress(p + 1, page_count);
             }
-            if let Some(scanner) = float_scanner.as_mut() {
-                scanner.observe_page(page_start, &scratch[..page_len]);
-            }
-            page_digests.push(page_digest);
-            progress(page + 1, page_count);
+            page += pages_in_chunk;
         }
         check_metadata(&file, captured_len, captured_modified)?;
         let fingerprint = manifest_fingerprint(&page_digests);
         let finite_verified = float_scanner
             .as_ref()
             .is_some_and(FloatFiniteScanner::is_complete_and_finite);
+        let frames_visited_complete = frame_scanner.as_ref().is_some_and(|scanner| {
+            scanner.is_complete() && (scanner.encoding() != 3 || finite_verified)
+        });
         let manifest = VerifiedWavManifest {
             facts: Arc::new(SharedManifest {
                 finite: AtomicBool::new(false),
@@ -362,20 +478,24 @@ impl VerifiedWavReader {
             if finite_verified {
                 manifest.facts.finite.store(true, Ordering::Relaxed);
             }
-            return Ok(Self {
-                file,
-                file_pos,
-                path,
-                layout,
-                flac_cursor: flac::FlacStreamCursor::default(),
-                max_window_frames: limits.reader.max_window_frames,
-                manifest,
-                raw_page_reads,
-                #[cfg(feature = "test-support")]
-                page_read_failure_after: None,
-                cached_page: None,
-                scratch,
-            });
+            return Ok((
+                Self {
+                    file,
+                    file_pos,
+                    path,
+                    layout,
+                    flac_cursor: flac::FlacStreamCursor::default(),
+                    max_window_frames: limits.reader.max_window_frames,
+                    manifest,
+                    raw_page_reads,
+                    #[cfg(feature = "test-support")]
+                    page_read_failure_after: None,
+                    cached_page: None,
+                    scratch,
+                },
+                visitor,
+                frames_visited_complete,
+            ));
         }
         let mut reader = Self::scan_verified(file, path, limits, manifest, cancelled)?;
         reader.raw_page_reads += raw_page_reads;
@@ -385,7 +505,7 @@ impl VerifiedWavReader {
         if finite_verified {
             reader.manifest.facts.finite.store(true, Ordering::Relaxed);
         }
-        Ok(reader)
+        Ok((reader, visitor, frames_visited_complete))
     }
 
     /// Reopen a file under a manifest captured by an earlier complete open,
@@ -1040,6 +1160,132 @@ impl FloatFiniteScanner {
         self.all_finite
             && self.carry_len == 0
             && self.checked_bytes == self.data_end.saturating_sub(self.data_start)
+    }
+}
+
+/// Single-pass fixed-frame WAV decoder paired with the initial SHA-256 page
+/// pass. Decodes contiguous frames directly via [`wav::decode_chunk_into`] in
+/// bounded batches (`<= FRAME_VISITOR_BATCH`) and handles frames straddling
+/// 64 KiB page boundaries via a 32-byte carry buffer.
+struct WavFrameScanner {
+    format: wav::Format,
+    data_start: u64,
+    data_end: u64,
+    expected_frames: u64,
+    consumed_bytes: u64,
+    frames_visited: u64,
+    carry: [u8; 32],
+    carry_len: usize,
+    contiguous: bool,
+}
+
+impl WavFrameScanner {
+    fn new(layout: wav::Layout) -> Option<Self> {
+        let block_align = layout.format.block_align;
+        if block_align == 0 || block_align > 32 {
+            return None;
+        }
+        let expected_bytes = layout.frames.checked_mul(block_align as u64)?;
+        if expected_bytes != layout.data_bytes {
+            return None;
+        }
+        let data_end = layout.data_offset.checked_add(layout.data_bytes)?;
+        Some(Self {
+            format: layout.format,
+            data_start: layout.data_offset,
+            data_end,
+            expected_frames: layout.frames,
+            consumed_bytes: 0,
+            frames_visited: 0,
+            carry: [0; 32],
+            carry_len: 0,
+            contiguous: true,
+        })
+    }
+
+    fn encoding(&self) -> u16 {
+        self.format.encoding
+    }
+
+    fn observe_page(
+        &mut self,
+        page_start: u64,
+        page: &[u8],
+        frame_buf: &mut [Frame],
+        mut visit_frames: impl FnMut(&[Frame]) -> Result<(), ImportError>,
+    ) -> Result<(), ImportError> {
+        if !self.contiguous || frame_buf.is_empty() {
+            return Ok(());
+        }
+        let Some(page_end) = page_start.checked_add(page.len() as u64) else {
+            self.contiguous = false;
+            return Ok(());
+        };
+        let overlap_start = page_start.max(self.data_start);
+        let overlap_end = page_end.min(self.data_end);
+        if overlap_start >= overlap_end {
+            return Ok(());
+        }
+        let Some(expected_pos) = self.data_start.checked_add(self.consumed_bytes) else {
+            self.contiguous = false;
+            return Ok(());
+        };
+        if overlap_start != expected_pos {
+            self.contiguous = false;
+            return Ok(());
+        }
+        let start_idx = (overlap_start - page_start) as usize;
+        let end_idx = (overlap_end - page_start) as usize;
+        let mut slice = &page[start_idx..end_idx];
+        self.consumed_bytes = self.consumed_bytes.saturating_add(slice.len() as u64);
+
+        let block_align = self.format.block_align;
+        if self.carry_len > 0 {
+            let need = block_align - self.carry_len;
+            if slice.len() < need {
+                self.carry[self.carry_len..self.carry_len + slice.len()].copy_from_slice(slice);
+                self.carry_len += slice.len();
+                return Ok(());
+            }
+            self.carry[self.carry_len..block_align].copy_from_slice(&slice[..need]);
+            self.carry_len = 0;
+            slice = &slice[need..];
+            if wav::decode_chunk_into(&self.carry[..block_align], self.format, &mut frame_buf[..1])
+                .is_err()
+            {
+                self.contiguous = false;
+                return Ok(());
+            }
+            visit_frames(&frame_buf[..1])?;
+            self.frames_visited = self.frames_visited.saturating_add(1);
+        }
+
+        while slice.len() >= block_align {
+            let batch_frames = (slice.len() / block_align).min(frame_buf.len());
+            let byte_len = batch_frames * block_align;
+            if wav::decode_chunk_into(
+                &slice[..byte_len],
+                self.format,
+                &mut frame_buf[..batch_frames],
+            )
+            .is_err()
+            {
+                self.contiguous = false;
+                return Ok(());
+            }
+            visit_frames(&frame_buf[..batch_frames])?;
+            self.frames_visited = self.frames_visited.saturating_add(batch_frames as u64);
+            slice = &slice[byte_len..];
+        }
+        if !slice.is_empty() {
+            self.carry[..slice.len()].copy_from_slice(slice);
+            self.carry_len = slice.len();
+        }
+        Ok(())
+    }
+
+    fn is_complete(&self) -> bool {
+        self.contiguous && self.carry_len == 0 && self.frames_visited == self.expected_frames
     }
 }
 
