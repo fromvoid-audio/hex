@@ -324,39 +324,37 @@ impl Plan {
                     asset,
                     content: payload,
                 } => {
-                    let peers: Vec<_> = project
-                        .aliases
-                        .members
-                        .iter()
-                        .filter_map(|(clip, source)| {
-                            (*source == write.source && *clip != write.clip).then_some(*clip)
-                        })
-                        .collect();
-                    for peer in peers {
-                        let current =
-                            content(project, peer).ok_or(Invalid("alias member disappeared"))?;
-                        if current != previous && current != next {
-                            return Err(Invalid("conflicting edits to one alias source"));
+                    let before = write
+                        .before_audio
+                        .as_ref()
+                        .ok_or(Invalid("alias audio origin missing"))?;
+                    let links = &project.aliases.members;
+                    for row in &mut project.tracks {
+                        for index in 0..row.clips().len() {
+                            let target = &row.clips()[index];
+                            if target.id == write.clip
+                                || links.get(&target.id) != Some(&write.source)
+                            {
+                                continue;
+                            }
+                            let placement = crate::clip_alias::Placement::Audio(target);
+                            if placement.needs_binding(&previous).is_err()
+                                && placement.needs_binding(&next).is_err()
+                            {
+                                return Err(Invalid("conflicting edits to one alias source"));
+                            }
+                            let replacement = crate::audio_edit::rebase_alias_content(
+                                target,
+                                before,
+                                payload,
+                                &write.command,
+                                &project.tempo_map,
+                            )?;
+                            if replacement.asset != *asset {
+                                return Err(Invalid("alias audio media changed unexpectedly"));
+                            }
+                            row.content.audio_clips[index] = replacement;
                         }
-                        let before = write
-                            .before_audio
-                            .as_ref()
-                            .ok_or(Invalid("alias audio origin missing"))?;
-                        let target = project
-                            .clip(peer)
-                            .cloned()
-                            .ok_or(Invalid("alias audio member missing"))?;
-                        let replacement = crate::audio_edit::rebase_alias_content(
-                            &target,
-                            before,
-                            payload,
-                            &write.command,
-                            project.tempo_map(),
-                        )?;
-                        if replacement.asset != *asset {
-                            return Err(Invalid("alias audio media changed unexpectedly"));
-                        }
-                        *project.clip_mut(peer)? = replacement;
                     }
                 }
                 Content::ConsoleAudio(_) => {
