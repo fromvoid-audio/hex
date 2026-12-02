@@ -586,10 +586,36 @@ impl WaveTaskSlot {
         compensated: bool,
         stage_arrivals: &[WaveStageArrival],
     ) {
+        self.buffer[..audio.len()].copy_from_slice(audio);
+        self.load_in_place(
+            owner_index,
+            chain,
+            audio.len(),
+            frame_offset,
+            stage_start,
+            stage_end,
+            compensated,
+            stage_arrivals,
+        );
+    }
+
+    /// Populate this preallocated slot's metadata after the caller has already
+    /// written `frames` stereo samples directly into `self.buffer[..frames]`.
+    #[allow(clippy::too_many_arguments)]
+    pub fn load_in_place(
+        &mut self,
+        owner_index: usize,
+        chain: NativeRuntimeChain,
+        frames: usize,
+        frame_offset: usize,
+        stage_start: usize,
+        stage_end: usize,
+        compensated: bool,
+        stage_arrivals: &[WaveStageArrival],
+    ) {
         self.owner_index = owner_index;
         self.chain = chain;
-        self.frames = audio.len();
-        self.buffer[..audio.len()].copy_from_slice(audio);
+        self.frames = frames;
         self.frame_offset = frame_offset;
         self.stage_start = stage_start;
         self.stage_end = stage_end;
@@ -705,6 +731,41 @@ pub trait WaveExecutor {
         stage_arrivals: &[WaveStageArrival],
     ) -> Result<usize, NativeRuntimeChain>;
 
+    /// Stage one independent native chain task by rendering its input audio
+    /// directly into the preallocated slot buffer via `fill`, avoiding an
+    /// intermediate scratch-to-slot copy when supported by the executor.
+    ///
+    /// Returning `false` from `fill` aborts staging and returns `Err(chain)`
+    /// without consuming a slot. Executors that do not override this method
+    /// fall back cleanly to `fallback` + `push_task`.
+    #[allow(clippy::too_many_arguments)]
+    fn stage_task_in_place(
+        &mut self,
+        owner_index: usize,
+        chain: NativeRuntimeChain,
+        fallback: &mut [Frame],
+        frame_offset: usize,
+        stage_start: usize,
+        stage_end: usize,
+        compensated: bool,
+        stage_arrivals: &[WaveStageArrival],
+        fill: &mut dyn FnMut(&mut [Frame]) -> bool,
+    ) -> Result<usize, NativeRuntimeChain> {
+        if !fill(fallback) {
+            return Err(chain);
+        }
+        self.push_task(
+            owner_index,
+            chain,
+            fallback,
+            frame_offset,
+            stage_start,
+            stage_end,
+            compensated,
+            stage_arrivals,
+        )
+    }
+
     /// Execute all staged tasks (fanning out across workers when eligible) and wait
     /// for every task to complete before returning.
     fn execute_staged(&mut self);
@@ -784,6 +845,44 @@ impl WaveExecutor for SerialWaveExecutor {
             owner_index,
             chain,
             audio,
+            frame_offset,
+            stage_start,
+            stage_end,
+            compensated,
+            stage_arrivals,
+        );
+        self.staged += 1;
+        Ok(slot)
+    }
+
+    fn stage_task_in_place(
+        &mut self,
+        owner_index: usize,
+        chain: NativeRuntimeChain,
+        fallback: &mut [Frame],
+        frame_offset: usize,
+        stage_start: usize,
+        stage_end: usize,
+        compensated: bool,
+        stage_arrivals: &[WaveStageArrival],
+        fill: &mut dyn FnMut(&mut [Frame]) -> bool,
+    ) -> Result<usize, NativeRuntimeChain> {
+        let frames = fallback.len();
+        if self.staged >= self.slots.len()
+            || frames > WAVE_MAX_FRAMES
+            || stage_end.saturating_sub(stage_start) > MAX_WAVE_STAGES
+            || (compensated && stage_arrivals.len() < stage_end.saturating_sub(stage_start))
+        {
+            return Err(chain);
+        }
+        let slot = self.staged;
+        if !fill(&mut self.slots[slot].buffer[..frames]) {
+            return Err(chain);
+        }
+        self.slots[slot].load_in_place(
+            owner_index,
+            chain,
+            frames,
             frame_offset,
             stage_start,
             stage_end,
@@ -1162,5 +1261,56 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn stage_task_in_place_matches_push_and_preserves_slot_on_abort() {
+        let mut exec = SerialWaveExecutor::new(2);
+        let mut fallback = [[0.0_f32; 2]; 4];
+        // Aborted fill must return Err(chain) without consuming a slot.
+        let aborted = exec.stage_task_in_place(
+            7,
+            NativeRuntimeChain::empty(),
+            &mut fallback,
+            0,
+            0,
+            0,
+            false,
+            &[],
+            &mut |_| false,
+        );
+        assert!(aborted.is_err());
+
+        // Subsequent in-place stage takes slot 0 and writes directly into the slot buffer.
+        let slot = exec
+            .stage_task_in_place(
+                7,
+                NativeRuntimeChain::empty(),
+                &mut fallback,
+                0,
+                0,
+                0,
+                false,
+                &[],
+                &mut |buf| {
+                    for (i, frame) in buf.iter_mut().enumerate() {
+                        *frame = [i as f32 * 0.25, -(i as f32) * 0.5];
+                    }
+                    true
+                },
+            )
+            .ok()
+            .expect("slot 0 available after aborted fill");
+        assert_eq!(slot, 0);
+        // `SerialWaveExecutor::stage_task_in_place` bypassed `fallback`.
+        assert_eq!(fallback, [[0.0; 2]; 4]);
+
+        exec.execute_staged();
+        let mut out = [[0.0_f32; 2]; 4];
+        let (owner, _chain, err) = exec.reclaim_task(slot, &mut out);
+        assert_eq!(owner, 7);
+        assert!(err.is_none());
+        assert_eq!(out, [[0.0, 0.0], [0.25, -0.5], [0.5, -1.0], [0.75, -1.5]]);
+        exec.finish_wave();
     }
 }

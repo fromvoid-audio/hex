@@ -228,6 +228,17 @@ pub(crate) struct OfflineWaveExecutor {
     last_lpt_sampled: bool,
     coord_plan_len: usize,
     coord_plan_slots: [u8; MAX_WAVE_TASKS],
+    // Cached LPT partition for Track waves so steady-state waves skip sorting
+    // and only update channels whose assigned slots changed since the last wave.
+    lpt_plan_dirty: bool,
+    lpt_cached_total: usize,
+    lpt_cached_threads: usize,
+    lpt_cached_owners: [usize; MAX_WAVE_TASKS],
+    lpt_cached_coord_len: usize,
+    lpt_cached_coord_slots: [u8; MAX_WAVE_TASKS],
+    lpt_cached_worker_lens: [usize; MAX_WORKERS],
+    lpt_cached_worker_slots: [[u8; MAX_WAVE_TASKS]; MAX_WORKERS],
+    last_dispatched_lpt: bool,
 }
 
 impl OfflineWaveExecutor {
@@ -322,6 +333,15 @@ impl OfflineWaveExecutor {
             last_lpt_sampled: false,
             coord_plan_len: 0,
             coord_plan_slots: [0; MAX_WAVE_TASKS],
+            lpt_plan_dirty: true,
+            lpt_cached_total: 0,
+            lpt_cached_threads: 0,
+            lpt_cached_owners: [0; MAX_WAVE_TASKS],
+            lpt_cached_coord_len: 0,
+            lpt_cached_coord_slots: [0; MAX_WAVE_TASKS],
+            lpt_cached_worker_lens: [0; MAX_WORKERS],
+            lpt_cached_worker_slots: [[0; MAX_WAVE_TASKS]; MAX_WORKERS],
+            last_dispatched_lpt: false,
         })
     }
 
@@ -329,6 +349,64 @@ impl OfflineWaveExecutor {
         for cell in &self.shared.slots[..self.staged] {
             let mut task = lock_unpoison(&cell.slot);
             task.run(&self.clock);
+        }
+    }
+
+    fn apply_plan_for_wave(&mut self, total: usize, threads: usize, use_lpt: bool) {
+        if !use_lpt {
+            if total == 2 && threads == 2 {
+                self.coord_plan_len = 1;
+                self.coord_plan_slots[0] = 0;
+                let ch0 = &self.shared.channels[0];
+                ch0.plan_slots[0].store(1, Relaxed);
+                ch0.plan_len.store(1, Relaxed);
+            } else {
+                self.build_affinity_plans(total, threads, false);
+            }
+            self.last_dispatched_lpt = false;
+            return;
+        }
+
+        let cache_hit = !self.lpt_plan_dirty
+            && self.lpt_cached_total == total
+            && self.lpt_cached_threads == threads
+            && self.lpt_cached_owners[..total] == self.slot_owners[..total];
+        if !cache_hit {
+            self.build_affinity_plans(total, threads, true);
+            self.lpt_plan_dirty = false;
+            self.lpt_cached_total = total;
+            self.lpt_cached_threads = threads;
+            self.lpt_cached_owners[..total].copy_from_slice(&self.slot_owners[..total]);
+            self.lpt_cached_coord_len = self.coord_plan_len;
+            self.lpt_cached_coord_slots[..self.coord_plan_len]
+                .copy_from_slice(&self.coord_plan_slots[..self.coord_plan_len]);
+            for w in 0..(threads - 1) {
+                let len = self.shared.channels[w].plan_len.load(Relaxed);
+                self.lpt_cached_worker_lens[w] = len;
+                for k in 0..len {
+                    self.lpt_cached_worker_slots[w][k] =
+                        self.shared.channels[w].plan_slots[k].load(Relaxed);
+                }
+            }
+            self.last_dispatched_lpt = true;
+            return;
+        }
+
+        if !self.last_dispatched_lpt {
+            self.coord_plan_len = self.lpt_cached_coord_len;
+            self.coord_plan_slots[..self.coord_plan_len]
+                .copy_from_slice(&self.lpt_cached_coord_slots[..self.coord_plan_len]);
+            // Non-LPT Return waves may overwrite worker 0..N-1 plans; restore
+            // cached LPT plans without re-sorting.
+            for w in 0..(threads - 1) {
+                let len = self.lpt_cached_worker_lens[w];
+                let ch = &self.shared.channels[w];
+                for k in 0..len {
+                    ch.plan_slots[k].store(self.lpt_cached_worker_slots[w][k], Relaxed);
+                }
+                ch.plan_len.store(len, Relaxed);
+            }
+            self.last_dispatched_lpt = true;
         }
     }
 
@@ -455,6 +533,47 @@ impl WaveExecutor for OfflineWaveExecutor {
         Ok(slot_index)
     }
 
+    fn stage_task_in_place(
+        &mut self,
+        owner_index: usize,
+        chain: NativeRuntimeChain,
+        fallback: &mut [Frame],
+        frame_offset: usize,
+        stage_start: usize,
+        stage_end: usize,
+        compensated: bool,
+        stage_arrivals: &[WaveStageArrival],
+        fill: &mut dyn FnMut(&mut [Frame]) -> bool,
+    ) -> Result<usize, NativeRuntimeChain> {
+        let frames = fallback.len();
+        if self.staged >= self.shared.slots.len()
+            || frames > WAVE_MAX_FRAMES
+            || stage_end.saturating_sub(stage_start) > MAX_WAVE_STAGES
+            || (compensated && stage_arrivals.len() < stage_end.saturating_sub(stage_start))
+        {
+            return Err(chain);
+        }
+        let slot_index = self.staged;
+        let mut task = lock_unpoison(&self.shared.slots[slot_index].slot);
+        if !fill(&mut task.buffer[..frames]) {
+            return Err(chain);
+        }
+        task.load_in_place(
+            owner_index,
+            chain,
+            frames,
+            frame_offset,
+            stage_start,
+            stage_end,
+            compensated,
+            stage_arrivals,
+        );
+        drop(task);
+        self.slot_owners[slot_index] = owner_index;
+        self.staged += 1;
+        Ok(slot_index)
+    }
+
     fn execute_staged(&mut self) {
         let total = self.staged;
         if total < OFFLINE_MIN_WAVE_TASKS
@@ -484,12 +603,13 @@ impl WaveExecutor for OfflineWaveExecutor {
                     };
                 }
             }
+            self.lpt_plan_dirty = true;
         }
 
         for idx in 0..total {
             self.shared.slot_done[idx].store(false, Relaxed);
         }
-        self.build_affinity_plans(total, threads, use_lpt);
+        self.apply_plan_for_wave(total, threads, use_lpt);
 
         let sample = use_lpt && (self.lpt_wave_count < 8 || (self.lpt_wave_count & 127) == 0);
         if use_lpt {

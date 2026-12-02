@@ -263,6 +263,32 @@ impl SessionPlayback {
         Ok(())
     }
 
+    /// Finish a feed-free Return bus whose post-effect audio already lives in
+    /// `self.return_scratch[index][..count]`, avoiding a scratch round-trip copy.
+    pub(super) fn finish_compensated_return_in_place(
+        &mut self,
+        index: usize,
+        ctx: &RouteBlockContext<'_>,
+        capture: &mut Option<&mut dyn CaptureSink>,
+    ) -> Result<(), SessionPlaybackError> {
+        let count = ctx.count;
+        let compensation = self
+            .compensation
+            .as_mut()
+            .ok_or(SessionPlaybackError::DeviceRuntime)?;
+        let bus = &self.revision.arrangement().return_buses()[index];
+        let buf = &mut self.return_scratch[index][..count];
+        apply_return_bus_mix(buf, bus, &mut self.return_fade_scratch);
+        let main_edge = compensation.graph.returns[index].main;
+        compensation
+            .edge_block(main_edge, buf)
+            .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+        if let Some(capture) = capture.as_mut() {
+            capture.add(OutputCaptureId::Return(bus.id), ctx.frame_offset, buf)?;
+        }
+        Ok(())
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(super) fn render_compensated_return_inline(
         &mut self,
