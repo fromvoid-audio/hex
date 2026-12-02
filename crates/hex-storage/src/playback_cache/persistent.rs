@@ -85,11 +85,7 @@ impl PlaybackCache {
             return None;
         }
         let copy = regular(&path).ok()?;
-        RESERVED
-            .fetch_update(Relaxed, Relaxed, |used| {
-                used.checked_add(size).filter(|n| *n <= LIMIT)
-            })
-            .ok()?;
+        reserve_bytes(size)?;
         Some(Self {
             segment: Arc::new(Segment {
                 file: Mutex::new(copy),
@@ -175,9 +171,6 @@ impl PlaybackCache {
             let _ = fs::remove_file(old.with_extension("seal"));
             used -= bytes;
         }
-        if fs2::available_space(dir)? < size + 8 * GIB {
-            return Err(io::ErrorKind::StorageFull.into());
-        }
         // One predictable scratch name under the writer lock bounds abandoned
         // partial data after a crash. Never open an existing pathname for writing.
         let pending = dir.join("writer.partial");
@@ -185,6 +178,9 @@ impl PlaybackCache {
             Ok(()) => {}
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
             Err(e) => return Err(e),
+        }
+        if fs2::available_space(dir)? < size + 8 * GIB {
+            return Err(io::ErrorKind::StorageFull.into());
         }
         let stage = tempfile::NamedTempFile::new_in(dir)?
             .persist_noclobber(&pending)
