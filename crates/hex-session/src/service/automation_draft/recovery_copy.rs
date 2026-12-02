@@ -273,6 +273,11 @@ fn copy_records<R: Record>(
         .filter_map(R::retained)
         .flatten()
         .copied();
+    let mut events = Vec::new();
+    let batch_size = outcome.admitted_events.min(EVENTS_PER_BATCH as u64) as usize;
+    events
+        .try_reserve_exact(batch_size)
+        .map_err(|error| format!("could not allocate automation recovery buffer: {error}"))?;
     let mut writer = match reader.capture_clock() {
         Some(clock) => DraftWriter::create_with_clock(
             destination,
@@ -297,7 +302,7 @@ fn copy_records<R: Record>(
         if count == 0 {
             return Err("automation draft prefix ended unexpectedly".into());
         }
-        let mut events = Vec::with_capacity(count);
+        events.clear();
         for event in page.iter().take(count) {
             let event = event.ok_or("automation draft prefix is incomplete")?;
             if ordinal >= acknowledged && retained.next() != Some(event) {
@@ -310,7 +315,8 @@ fn copy_records<R: Record>(
         R::append(&mut writer, &events).map_err(|error| error.to_string())?;
     }
     loop {
-        let events: Vec<_> = retained.by_ref().take(EVENTS_PER_BATCH).collect();
+        events.clear();
+        events.extend(retained.by_ref().take(EVENTS_PER_BATCH));
         if events.is_empty() {
             break;
         }
