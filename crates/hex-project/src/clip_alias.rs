@@ -140,78 +140,47 @@ impl Project {
                 }
             }
         }
-        let mut total_notes = alias_note_count;
-        for track in &self.tracks {
-            for clip in track.midi_clips() {
-                if !aliases.members.contains_key(&clip.id()) {
-                    total_notes = total_notes
-                        .checked_add(clip.notes().len())
-                        .filter(|count| *count <= crate::MAX_NOTES)
+        let mut remaining = crate::MAX_NOTES - alias_note_count;
+        let mut referenced_sources = BTreeSet::new();
+        let mut found = 0;
+        for (id, placement) in placements(self) {
+            let Some(source_id) = aliases.members.get(&id) else {
+                if let Placement::Midi { source, .. } = placement {
+                    remaining = remaining
+                        .checked_sub(source.notes().len())
                         .ok_or(Invalid("project note limit reached"))?;
                 }
-            }
-        }
-        for cell in &self.session.cells {
-            if let crate::SessionCellContent::Midi(clip) = &cell.content
-                && !aliases.members.contains_key(&clip.id())
-            {
-                total_notes = total_notes
-                    .checked_add(clip.source.notes().len())
-                    .filter(|count| *count <= crate::MAX_NOTES)
-                    .ok_or(Invalid("project note limit reached"))?;
-            }
-        }
-        let mut referenced_sources = BTreeSet::new();
-        for (clip, source_id) in &aliases.members {
-            if clip.value() == 0 {
+                continue;
+            };
+            if id.value() == 0 {
                 return Err(Invalid("invalid or duplicate alias member reference"));
             }
-            let source = aliases
+            found += 1;
+            referenced_sources.insert(*source_id);
+            let stored = aliases
                 .sources
                 .get(source_id)
                 .ok_or(Invalid("alias source missing"))?;
-            referenced_sources.insert(*source_id);
-            match source {
-                Content::Midi(content) => {
-                    let current = self
-                        .midi_source(*clip)
-                        .ok_or(Invalid("alias midi member missing"))?;
-                    if current.content.as_ref() != content.as_ref() {
-                        return Err(Invalid("alias midi member contradicts source"));
-                    }
-                    if let Some(arr) = self.midi_clip(*clip) {
-                        arr.source_playback()?;
-                    } else {
-                        current.playback_for_duration(current.source_length())?;
-                    }
+            placement.needs_binding(stored)?;
+            match placement {
+                Placement::Midi {
+                    arrangement: Some(clip),
+                    ..
+                } => {
+                    clip.source_playback()?;
                 }
-                Content::Audio { asset, content } => {
-                    let target = self
-                        .clip(*clip)
-                        .ok_or(Invalid("alias audio member missing"))?;
-                    if target.asset != *asset {
-                        return Err(Invalid("alias audio media differs from source"));
-                    }
-                    let edit = target
-                        .audio_edit()
-                        .ok_or(Invalid("alias audio member has no processing root"))?;
-                    if edit.domain.content.as_ref() != content.as_ref() {
-                        return Err(Invalid("alias audio member contradicts source"));
-                    }
-                    crate::audio_edit::validate_clip(self, target)?;
+                Placement::Midi {
+                    source,
+                    arrangement: None,
+                } => {
+                    source.playback_for_duration(source.source_length())?;
                 }
-                Content::ConsoleAudio(asset) => {
-                    if self.session.cells.iter().all(|cell| {
-                        !matches!(
-                            &cell.content,
-                            crate::SessionCellContent::Audio(audio)
-                                if audio.id == *clip && audio.asset == *asset
-                        )
-                    }) {
-                        return Err(Invalid("alias console audio member differs from source"));
-                    }
-                }
+                Placement::Audio(clip) => crate::audio_edit::validate_clip(self, clip)?,
+                Placement::ConsoleAudio(_) => {}
             }
+        }
+        if found != aliases.members.len() {
+            return Err(Invalid("alias member missing"));
         }
         if referenced_sources.len() != aliases.sources.len() {
             return Err(Invalid("orphan alias source"));
@@ -448,6 +417,58 @@ impl ClipAliases {
         }
         Ok(())
     }
+}
+
+pub(crate) enum Placement<'a> {
+    Midi {
+        source: &'a crate::MidiSource,
+        arrangement: Option<&'a crate::MidiClip>,
+    },
+    Audio(&'a crate::Clip),
+    ConsoleAudio(AssetId),
+}
+
+impl Placement<'_> {
+    pub(crate) fn needs_binding(&self, stored: &Content) -> Result<bool, Invalid> {
+        match self {
+            Self::Midi { source, .. } => Ok(stored.midi_binding(source)?.is_some()),
+            Self::Audio(clip) => Ok(stored.audio_binding(clip)?.is_some()),
+            Self::ConsoleAudio(asset) if *stored == Content::ConsoleAudio(*asset) => Ok(false),
+            Self::ConsoleAudio(_) => Err(Invalid("alias console audio member differs from source")),
+        }
+    }
+}
+
+pub(crate) fn placements(project: &Project) -> impl Iterator<Item = (ClipId, Placement<'_>)> {
+    let arrangement = project.tracks.iter().flat_map(|row| {
+        let audio = row.clips().iter().map(|c| (c.id, Placement::Audio(c)));
+        let midi = row.midi_clips().iter().map(|c| {
+            (
+                c.id,
+                Placement::Midi {
+                    source: &c.source,
+                    arrangement: Some(c),
+                },
+            )
+        });
+        audio.chain(midi)
+    });
+    let session = project
+        .session
+        .cells
+        .iter()
+        .filter_map(|cell| match &cell.content {
+            crate::SessionCellContent::Midi(c) => Some((
+                c.id,
+                Placement::Midi {
+                    source: &c.source,
+                    arrangement: None,
+                },
+            )),
+            crate::SessionCellContent::Audio(c) => Some((c.id, Placement::ConsoleAudio(c.asset))),
+            crate::SessionCellContent::Stop => None,
+        });
+    arrangement.chain(session)
 }
 
 impl Content {

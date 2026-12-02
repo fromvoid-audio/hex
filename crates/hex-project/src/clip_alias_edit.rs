@@ -35,67 +35,26 @@ struct MemberCheck {
     rebind: bool,
 }
 
-impl MemberCheck {
-    fn matches<T: PartialEq>(&mut self, current: &Arc<T>, stored: &Arc<T>) -> bool {
-        if Arc::ptr_eq(current, stored) {
-            return true;
-        }
-        self.rebind = true;
-        current == stored
-    }
-}
-
 /// Visit live placements once. Missing IDs are handled by pruning; a live
 /// placement that changed kind or lost its editable audio root must detach.
 fn inspect_members(project: &Project, allowed: &BTreeSet<AliasSourceId>) -> MemberCheck {
-    enum Placement<'a> {
-        Midi(&'a crate::MidiSource),
-        Audio(&'a Clip),
-        ConsoleAudio(crate::AssetId),
-    }
     let mut members = MemberCheck::default();
-    let mut check = |id, placement: Placement<'_>| {
+    for (id, placement) in crate::clip_alias::placements(project) {
         let Some(source) = project.clip_alias(id) else {
-            return;
+            continue;
         };
         if allowed.contains(&source) {
-            return;
+            continue;
         }
-        let matches = match (placement, project.aliases.sources.get(&source)) {
-            (Placement::Midi(current), Some(Content::Midi(stored))) => {
-                members.matches(&current.content, stored)
-            }
-            (Placement::Audio(clip), Some(Content::Audio { asset, content })) => {
-                clip.asset == *asset
-                    && clip
-                        .edit
-                        .as_ref()
-                        .is_some_and(|edit| members.matches(&edit.domain.content, content))
-            }
-            (Placement::ConsoleAudio(asset), Some(Content::ConsoleAudio(stored))) => {
-                asset == *stored
-            }
-            _ => false,
-        };
-        if !matches {
-            members.detached.push(id);
-        }
-    };
-    for row in &project.tracks {
-        for clip in row.clips() {
-            check(clip.id, Placement::Audio(clip));
-        }
-        for clip in row.midi_clips() {
-            check(clip.id, Placement::Midi(&clip.source));
-        }
-    }
-    for cell in &project.session.cells {
-        match &cell.content {
-            crate::SessionCellContent::Midi(clip) => check(clip.id, Placement::Midi(&clip.source)),
-            crate::SessionCellContent::Audio(clip) => {
-                check(clip.id, Placement::ConsoleAudio(clip.asset))
-            }
-            crate::SessionCellContent::Stop => {}
+        let binding = project
+            .aliases
+            .sources
+            .get(&source)
+            .ok_or(Invalid("alias source missing"))
+            .and_then(|stored| placement.needs_binding(stored));
+        match binding {
+            Ok(rebind) => members.rebind |= rebind,
+            Err(_) => members.detached.push(id),
         }
     }
     // Preserve the registry's original allocation order for fresh note IDs.
