@@ -522,6 +522,7 @@ fn full_disk_mid_packet_preserves_the_common_recorded_prefix() {
     assert_eq!(std::fs::read(media_path).unwrap(), b"original media");
 }
 
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 #[test]
 fn persistent_full_disk_header_or_sync_failure_preserves_existing_project_and_recovery_dir() {
     for mode in [

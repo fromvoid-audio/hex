@@ -101,71 +101,85 @@ impl NativeAudioSink {
         }))
     }
 
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) fn sink_running_resident_main_power_on(
         &mut self,
         context: AudioSourceContext,
         device: u64,
     ) -> Option<hex_session::service::ResidentGraphSubmission> {
-        let (off_source, stop_generation) = self.resident.running_powered_off?;
-        let control = self.output.as_mut()?.publication.control()?;
-        let actual = control.status.recording_source()?;
-        let fence = control.capture_fresh_runtime_fence()?;
-        if actual != off_source
-            || actual.context != context
-            || fence.expected_active_revision() != actual.audio_revision
-            || fence.consumed_stop_generation() != stop_generation
-            || self.resident.powered_off_main(actual) != Some(device)
-            || !control
-                .status
-                .playing
-                .load(std::sync::atomic::Ordering::Acquire)
-            || control.status.native_effect_source().is_some()
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         {
-            return None;
+            let (off_source, stop_generation) = self.resident.running_powered_off?;
+            let control = self.output.as_mut()?.publication.control()?;
+            let actual = control.status.recording_source()?;
+            let fence = control.capture_fresh_runtime_fence()?;
+            if actual != off_source
+                || actual.context != context
+                || fence.expected_active_revision() != actual.audio_revision
+                || fence.consumed_stop_generation() != stop_generation
+                || self.resident.powered_off_main(actual) != Some(device)
+                || !control
+                    .status
+                    .playing
+                    .load(std::sync::atomic::Ordering::Acquire)
+                || control.status.native_effect_source().is_some()
+            {
+                return None;
+            }
+            Some(hex_session::service::ResidentGraphSubmission {
+                context,
+                audio_revision: actual.audio_revision,
+                output_identity: actual.output_identity,
+            })
         }
-        Some(hex_session::service::ResidentGraphSubmission {
-            context,
-            audio_revision: actual.audio_revision,
-            output_identity: actual.output_identity,
-        })
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+        {
+            let _ = (context, device);
+            None
+        }
     }
 
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) fn sink_running_resident_return_power_on(
         &mut self,
         context: AudioSourceContext,
         owner: hex_engine::ProcessorChainOwner,
         device: u64,
     ) -> Option<hex_session::service::ResidentGraphSubmission> {
-        if !matches!(owner, hex_engine::ProcessorChainOwner::Return(_))
-            || self.resident.running_powered_off.is_some()
-            || self
-                .plugins
-                .has_accepted_effect_source(context, owner, device)
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         {
-            return None;
+            if !matches!(owner, hex_engine::ProcessorChainOwner::Return(_))
+                || self.resident.running_powered_off.is_some()
+                || self
+                    .plugins
+                    .has_accepted_effect_source(context, owner, device)
+            {
+                return None;
+            }
+            let expected = hex_audio::prepared::NativeProcessorIdentity::new(owner, device).ok()?;
+            if self.applied_powered_off(context) != Some(expected) {
+                return None;
+            }
+            let control = self.output.as_mut()?.publication.control()?;
+            let actual = control.status.recording_source()?;
+            if actual.context != context
+                || !control
+                    .status
+                    .playing
+                    .load(std::sync::atomic::Ordering::Acquire)
+                || control.status.native_effect_source().is_some()
+            {
+                return None;
+            }
+            Some(hex_session::service::ResidentGraphSubmission {
+                context,
+                audio_revision: actual.audio_revision,
+                output_identity: actual.output_identity,
+            })
         }
-        let expected = hex_audio::prepared::NativeProcessorIdentity::new(owner, device).ok()?;
-        if self.applied_powered_off(context) != Some(expected) {
-            return None;
-        }
-        let control = self.output.as_mut()?.publication.control()?;
-        let actual = control.status.recording_source()?;
-        if actual.context != context
-            || !control
-                .status
-                .playing
-                .load(std::sync::atomic::Ordering::Acquire)
-            || control.status.native_effect_source().is_some()
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
         {
-            return None;
+            let _ = (context, owner, device);
+            None
         }
-        Some(hex_session::service::ResidentGraphSubmission {
-            context,
-            audio_revision: actual.audio_revision,
-            output_identity: actual.output_identity,
-        })
     }
 
     pub(super) fn sink_resident_playing(&mut self) -> bool {
@@ -213,39 +227,46 @@ impl NativeAudioSink {
         }
     }
 
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
     pub(super) fn sink_stopped_resident_return_power_on_fence(
         &mut self,
         context: AudioSourceContext,
         owner: hex_engine::ProcessorChainOwner,
         device: u64,
     ) -> Result<Option<hex_session::service::ResidentFreshRuntimeFence>, String> {
-        if !matches!(owner, hex_engine::ProcessorChainOwner::Return(_))
-            || self
-                .plugins
-                .has_accepted_effect_source(context, owner, device)
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
         {
-            return Ok(None);
+            if !matches!(owner, hex_engine::ProcessorChainOwner::Return(_))
+                || self
+                    .plugins
+                    .has_accepted_effect_source(context, owner, device)
+            {
+                return Ok(None);
+            }
+            if self.output.is_none() {
+                return Ok(None);
+            }
+            let expected = hex_audio::prepared::NativeProcessorIdentity::new(owner, device)
+                .map_err(|error| error.to_string())?;
+            if self.applied_powered_off(context) != Some(expected) {
+                return Err("return power on requires the original applied off source".into());
+            }
+            let control = self
+                .output
+                .as_mut()
+                .and_then(|output| output.publication.control())
+                .ok_or("native output closed")?;
+            let resident = &self.resident;
+            let fence = settled_resident_effect_fence(control, context, |source| {
+                resident.powered_off(source) == Some(expected)
+            })
+            .ok_or("return power on requires the original settled off source")?;
+            Ok(Some(fence))
         }
-        if self.output.is_none() {
-            return Ok(None);
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+        {
+            let _ = (context, owner, device);
+            Ok(None)
         }
-        let expected = hex_audio::prepared::NativeProcessorIdentity::new(owner, device)
-            .map_err(|error| error.to_string())?;
-        if self.applied_powered_off(context) != Some(expected) {
-            return Err("return power on requires the original applied off source".into());
-        }
-        let control = self
-            .output
-            .as_mut()
-            .and_then(|output| output.publication.control())
-            .ok_or("native output closed")?;
-        let resident = &self.resident;
-        let fence = settled_resident_effect_fence(control, context, |source| {
-            resident.powered_off(source) == Some(expected)
-        })
-        .ok_or("return power on requires the original settled off source")?;
-        Ok(Some(fence))
     }
 
     #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
