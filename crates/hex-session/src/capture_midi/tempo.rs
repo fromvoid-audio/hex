@@ -19,15 +19,15 @@ pub fn project_is_empty(project: &Project) -> bool {
 /// Clusters simultaneous chord notes (`<= 35 ms`), scores beat-grid alignment plus
 /// adjacent IOI periodicity, and breaks exact octave ties gently toward `85..=145 BPM`.
 pub fn estimate_tempo_bpm(onsets_sec: &[f64]) -> Option<f64> {
-    let mut sorted: Vec<f64> = onsets_sec
-        .iter()
-        .copied()
-        .filter(|t| t.is_finite())
-        .collect();
+    estimate_from_onsets(onsets_sec.iter().copied())
+}
+
+pub(super) fn estimate_from_onsets(onsets_sec: impl Iterator<Item = f64>) -> Option<f64> {
+    let mut sorted: Vec<f64> = onsets_sec.filter(|t| t.is_finite()).collect();
     if sorted.len() < 2 {
         return None;
     }
-    sorted.sort_by(|a, b| a.total_cmp(b));
+    sorted.sort_unstable_by(f64::total_cmp);
 
     // Cluster simultaneous chord notes within 35 ms into weighted rhythmic onsets.
     let mut clusters: Vec<(f64, f64)> = Vec::new();
@@ -69,13 +69,7 @@ pub fn estimate_tempo_bpm(onsets_sec: &[f64]) -> Option<f64> {
         let mut grid_score = 0.0_f64;
         for &(t, w) in &clusters {
             let rel = (t - t0) / beat_sec;
-            let d_whole = (rel - rel.round()).abs();
-            let d_eighth = (rel * 2.0 - (rel * 2.0).round()).abs() * 0.5;
-            let d_sixteenth = (rel * 4.0 - (rel * 4.0).round()).abs() * 0.25;
-            let s_whole = (-(d_whole / 0.085).powi(2)).exp();
-            let s_eighth = 0.62 * (-(d_eighth / 0.060).powi(2)).exp();
-            let s_sixteenth = 0.30 * (-(d_sixteenth / 0.045).powi(2)).exp();
-            grid_score += w * s_whole.max(s_eighth).max(s_sixteenth);
+            grid_score += w * beat_grid_score(rel);
         }
         let norm_grid = grid_score / total_weight;
 
@@ -108,6 +102,25 @@ pub fn estimate_tempo_bpm(onsets_sec: &[f64]) -> Option<f64> {
     }
 
     Some(best_bpm)
+}
+
+fn beat_grid_score(rel: f64) -> f64 {
+    let d = (rel - rel.round()).abs();
+    let whole = || (-(d / 0.085).powi(2)).exp();
+    let eighth = || 0.62 * (-((0.5 - d) / 0.060).powi(2)).exp();
+    // When several grids round to the same beat, the coarser grid
+    // has both the larger weight and the wider tolerance.
+    if d <= 0.125 {
+        return whole();
+    }
+    if d >= 0.375 {
+        // The eighth is within 1/8 beat and the whole is at least 3/8
+        // away, so even the minimum eighth score beats the whole.
+        return eighth();
+    }
+    let sixteenth = 0.30 * (-((d - 0.25) / 0.045).powi(2)).exp();
+    let best = whole().max(sixteenth);
+    if d <= 0.25 { best } else { best.max(eighth()) }
 }
 
 const INTERVALS: &[(f64, f64)] = &[
@@ -213,5 +226,24 @@ fn interval_pruning_matches_exhaustive_scores() {
             })
             .fold(0.0, f64::max);
         assert_eq!(interval_score(ratio), exhaustive);
+    }
+}
+
+#[test]
+fn beat_grid_pruning_matches_exhaustive_subdivisions() {
+    for step in 0..=8192 {
+        let at = f64::from(step) / 1024.0;
+        for rel in [at.next_down(), at, at.next_up()] {
+            let exhaustive = {
+                let d_whole = (rel - rel.round()).abs();
+                let d_eighth = (rel * 2.0 - (rel * 2.0).round()).abs() * 0.5;
+                let d_sixteenth = (rel * 4.0 - (rel * 4.0).round()).abs() * 0.25;
+                let s_whole = (-(d_whole / 0.085).powi(2)).exp();
+                let s_eighth = 0.62 * (-(d_eighth / 0.060).powi(2)).exp();
+                let s_sixteenth = 0.30 * (-(d_sixteenth / 0.045).powi(2)).exp();
+                s_whole.max(s_eighth).max(s_sixteenth)
+            };
+            assert_eq!(beat_grid_score(rel), exhaustive, "beat {rel}");
+        }
     }
 }

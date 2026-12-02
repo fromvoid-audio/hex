@@ -4,7 +4,7 @@ use super::{
     CaptureMidiPlan, CaptureTarget, CapturedNoteBatch, CapturedPhrase, CapturedPhraseNote,
     MIN_NOTE_DURATION_SEC,
     overdub::build_overdub_or_place_command,
-    tempo::{capture_length, estimate_tempo_bpm, project_is_empty, seconds_to_beat_raw},
+    tempo::{capture_length, estimate_from_onsets, project_is_empty, seconds_to_beat_raw},
 };
 use hex_project::{
     BeatTime, Command, MAX_NOTE_EXPRESSION_POINTS, MidiExpressiveNoteInsert, MidiNoteInsert,
@@ -54,12 +54,12 @@ pub fn build_capture_midi(
             .min()
             .ok_or("no recent midi notes to capture")?;
         let detected_tempo_bpm = if empty_project && !phrase.was_playing {
-            let onsets_sec: Vec<_> = phrase
-                .notes
-                .iter()
-                .map(|n| (n.start_ns - t0_ns) as f64 / 1e9)
-                .collect();
-            estimate_tempo_bpm(&onsets_sec)
+            estimate_from_onsets(
+                phrase
+                    .notes
+                    .iter()
+                    .map(|n| (n.start_ns - t0_ns) as f64 / 1e9),
+            )
         } else {
             None
         };
