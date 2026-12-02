@@ -292,7 +292,8 @@ impl BitSource for SliceBitReader<'_> {
 pub(super) struct StreamBitReader<'a, R: Read> {
     reader: &'a mut R,
     remaining: u64,
-    consumed_before_chunk: u64,
+    // Exclusive per-frame byte limit, relative to the current buffered chunk.
+    frame_limit: usize,
     chunk: [u8; 4096],
     chunk_pos: usize,
     chunk_len: usize,
@@ -311,7 +312,7 @@ impl<'a, R: Read> StreamBitReader<'a, R> {
         Self {
             reader,
             remaining,
-            consumed_before_chunk: 0,
+            frame_limit: MAX_FLAC_FRAME_BYTES,
             chunk: [0_u8; 4096],
             chunk_pos: 0,
             chunk_len: 0,
@@ -325,19 +326,27 @@ impl<'a, R: Read> StreamBitReader<'a, R> {
 
     pub(super) fn bytes_consumed(&self) -> u64 {
         debug_assert_eq!(self.bits, 0);
-        self.consumed_before_chunk + self.chunk_pos as u64
+        (MAX_FLAC_FRAME_BYTES - (self.frame_limit - self.chunk_pos)) as u64
+    }
+
+    /// The footer was consumed and all buffered bits returned to the chunk.
+    /// Preserve read-ahead but start fresh frame limits and checksums.
+    pub(super) fn next_frame(&mut self) {
+        debug_assert_eq!(self.bits, 0);
+        self.frame_limit = self.chunk_pos + MAX_FLAC_FRAME_BYTES;
+        self.chunk_crc_start = self.chunk_pos;
+        self.crc8 = 0;
+        self.crc16 = 0;
     }
 
     #[inline]
     fn chunk_limit(&self) -> usize {
-        let cap = (MAX_FLAC_FRAME_BYTES as u64).saturating_sub(self.consumed_before_chunk);
-        self.chunk_len
-            .min(usize::try_from(cap).unwrap_or(self.chunk_len))
+        self.chunk_len.min(self.frame_limit)
     }
 
     fn refill_chunk(&mut self) -> Result<(), ImportError> {
         debug_assert_eq!(self.bits, 0);
-        if self.consumed_before_chunk + self.chunk_pos as u64 >= MAX_FLAC_FRAME_BYTES as u64 {
+        if self.chunk_pos >= self.frame_limit {
             return Err(ImportError::LimitExceeded("FLAC frame bytes"));
         }
         if self.chunk_crc_start < self.chunk_pos {
@@ -346,7 +355,7 @@ impl<'a, R: Read> StreamBitReader<'a, R> {
                 &self.chunk[self.chunk_crc_start..self.chunk_pos],
             );
         }
-        self.consumed_before_chunk += self.chunk_pos as u64;
+        self.frame_limit -= self.chunk_pos;
         self.chunk_pos = 0;
         self.chunk_crc_start = 0;
         self.chunk_len = 0;
@@ -437,7 +446,7 @@ impl<R: Read> BitSource for StreamBitReader<'_, R> {
     #[inline]
     fn read_byte_raw(&mut self) -> Result<u8, ImportError> {
         debug_assert_eq!(self.bits, 0);
-        if self.consumed_before_chunk + self.chunk_pos as u64 >= MAX_FLAC_FRAME_BYTES as u64 {
+        if self.chunk_pos >= self.frame_limit {
             return Err(ImportError::LimitExceeded("FLAC frame bytes"));
         }
         if self.chunk_pos == self.chunk_len {
