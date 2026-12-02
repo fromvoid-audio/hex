@@ -67,17 +67,12 @@ impl Project {
                     .iter()
                     .flat_map(|clip| clip.referenced_assets()),
             );
-            for device in track
-                .midi_processor()
-                .into_iter()
-                .chain(track.devices())
-                .chain(
-                    track
-                        .instrument
-                        .iter()
-                        .flat_map(|binding| binding.devices()),
-                )
-            {
+            for device in track.owned_devices().chain(
+                track
+                    .instrument
+                    .iter()
+                    .flat_map(|binding| binding.devices()),
+            ) {
                 asset_ids.extend(
                     device
                         .authored_states()

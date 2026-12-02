@@ -192,6 +192,18 @@ fn cut_and_paste_preserves_tempo_meter_gain_locators_and_device_automation() {
             .unwrap();
     }
 
+    // Partial-track range edits cannot carry this processor envelope.
+    let row = editor.project().tracks()[1].id();
+    let range = crate::TimeRange::new(vec![row], 0, 8_000).unwrap();
+    assert_eq!(
+        editor.project().capture_time_range(&range).unwrap_err(),
+        Invalid(crate::AUTOMATION_EDIT_UNSUPPORTED)
+    );
+    assert_eq!(
+        editor.execute(Command::DeleteTimeRange { range }),
+        Err(Invalid(crate::AUTOMATION_EDIT_UNSUPPORTED))
+    );
+
     // Capture, then Cut (DeleteArrangementSection) both sections so the lane is empty.
     let clipboard = Arc::new(
         editor
