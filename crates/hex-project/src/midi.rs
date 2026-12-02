@@ -28,6 +28,7 @@ mod expression;
 mod overwrite;
 #[cfg(test)]
 mod retained_metadata_tests;
+mod split;
 #[path = "midi_source_weak_identity.rs"]
 mod view_identity;
 
