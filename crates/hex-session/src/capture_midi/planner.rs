@@ -71,28 +71,45 @@ pub fn build_capture_midi(
                 .map(|tempo| Command::SetProjectTempo { tempo })
         });
 
-        let last_end_sec = phrase
-            .notes
-            .iter()
-            .map(|n| n.end_ns.saturating_sub(t0_ns) as f64 / 1_000_000_000.0)
-            .fold(0.0_f64, f64::max);
-        let last_ns = phrase
+        let arrangement = matches!(target, CaptureTarget::Arrangement { .. });
+        let map = project.tempo_map();
+        let anchor = if arrangement && map.points().len() > 1 {
+            Some(map.beat_to_frame(clip_start).map_err(|e| e.0)?)
+        } else {
+            None
+        };
+        let tick_at = |ns: u64| {
+            let elapsed = ns.saturating_sub(t0_ns);
+            if elapsed == 0 {
+                return Ok(0);
+            }
+            let Some(anchor) = anchor else {
+                return Ok(seconds_to_beat_raw(elapsed as f64 / 1e9, effective_bpm));
+            };
+            let frames =
+                (u128::from(elapsed) * u128::from(map.sample_rate()) + 500_000_000) / 1_000_000_000;
+            let frame = u64::try_from(u128::from(anchor) + frames)
+                .map_err(|_| "captured midi time overflow")?;
+            map.frame_to_beat(frame)
+                .map(|b| b.raw().saturating_sub(clip_start.raw()))
+                .map_err(|e| e.0)
+        };
+        let last_start = phrase
             .notes
             .iter()
             .map(|n| n.start_ns)
             .max()
             .unwrap_or(t0_ns);
-        let last_tick = seconds_to_beat_raw((last_ns - t0_ns) as f64 / 1e9, effective_bpm);
+        let last_end = phrase.notes.iter().map(|n| n.end_ns).max().unwrap_or(t0_ns);
         let (bars, clip_length_raw) = capture_length(
             project,
             clip_start,
-            matches!(target, CaptureTarget::Arrangement { .. }),
-            last_tick,
-            seconds_to_beat_raw(last_end_sec, effective_bpm),
+            arrangement,
+            tick_at(last_start)?,
+            tick_at(last_end)?,
         )?;
         let clip_length = BeatTime::from_raw(clip_length_raw);
-
-        let batch = build_free_time_notes(&phrase.notes, t0_ns, effective_bpm, clip_length_raw)?;
+        let batch = build_free_time_notes(&phrase.notes, tick_at, clip_length_raw)?;
         let note_count = phrase.notes.len();
 
         return match target {
@@ -231,26 +248,24 @@ fn note_has_expression(note: &CapturedPhraseNote) -> bool {
 
 fn build_free_time_notes(
     notes: &[CapturedPhraseNote],
-    t0_ns: u64,
-    bpm: f64,
+    tick_at: impl Fn(u64) -> Result<u64, &'static str>,
     clip_length_raw: u64,
 ) -> Result<CapturedNoteBatch, &'static str> {
     let any_expr = notes.iter().any(note_has_expression);
-    let min_dur_raw = seconds_to_beat_raw(MIN_NOTE_DURATION_SEC, bpm).max(1);
+    let min_duration = (MIN_NOTE_DURATION_SEC * 1e9) as u64;
+    let timing = |n: &CapturedPhraseNote| -> Result<_, &'static str> {
+        let start = tick_at(n.start_ns)?.min(clip_length_raw - 1);
+        let end =
+            tick_at(n.end_ns.max(n.start_ns.saturating_add(min_duration)))?.min(clip_length_raw);
+        Ok((start, end.saturating_sub(start).max(1)))
+    };
 
     if !any_expr {
         let mut out = Vec::new();
         out.try_reserve_exact(notes.len())
             .map_err(|_| "could not reserve captured midi notes")?;
         for n in notes {
-            let start_sec = n.start_ns.saturating_sub(t0_ns) as f64 / 1_000_000_000.0;
-            let end_sec = n.end_ns.saturating_sub(t0_ns) as f64 / 1_000_000_000.0;
-            let start_raw =
-                seconds_to_beat_raw(start_sec, bpm).min(clip_length_raw.saturating_sub(1));
-            let end_raw = seconds_to_beat_raw(end_sec, bpm)
-                .max(start_raw.saturating_add(min_dur_raw))
-                .min(clip_length_raw);
-            let dur_raw = end_raw.saturating_sub(start_raw).max(1);
+            let (start_raw, dur_raw) = timing(n)?;
             out.push(MidiNoteInsert {
                 active: true,
                 start: BeatTime::from_raw(start_raw),
@@ -267,17 +282,9 @@ fn build_free_time_notes(
     out.try_reserve_exact(notes.len())
         .map_err(|_| "could not reserve captured midi notes")?;
     for n in notes {
-        let start_sec = n.start_ns.saturating_sub(t0_ns) as f64 / 1_000_000_000.0;
-        let end_sec = n.end_ns.saturating_sub(t0_ns) as f64 / 1_000_000_000.0;
-        let start_raw = seconds_to_beat_raw(start_sec, bpm).min(clip_length_raw.saturating_sub(1));
-        let end_raw = seconds_to_beat_raw(end_sec, bpm)
-            .max(start_raw.saturating_add(min_dur_raw))
-            .min(clip_length_raw);
-        let dur_raw = end_raw.saturating_sub(start_raw).max(1);
-        let points = build_expr_points(n, dur_raw, |ts| {
-            let dt = ts.saturating_sub(n.start_ns) as f64 / 1_000_000_000.0;
-            Ok(seconds_to_beat_raw(dt, bpm))
-        })?;
+        let (start_raw, dur_raw) = timing(n)?;
+        let points =
+            build_expr_points(n, dur_raw, |ts| Ok(tick_at(ts)?.saturating_sub(start_raw)))?;
         out.push(MidiExpressiveNoteInsert {
             active: true,
             start: BeatTime::from_raw(start_raw),
