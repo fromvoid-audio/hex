@@ -246,6 +246,56 @@ fn note_has_expression(note: &CapturedPhraseNote) -> bool {
     note.expression != NoteExpression::default() || !note.expression_samples.is_empty()
 }
 
+fn reserve_notes(len: usize, expressive: bool) -> Result<CapturedNoteBatch, &'static str> {
+    let mut batch = if expressive {
+        CapturedNoteBatch::Expressive(Vec::new())
+    } else {
+        CapturedNoteBatch::Plain(Vec::new())
+    };
+    match &mut batch {
+        CapturedNoteBatch::Plain(notes) => notes.try_reserve_exact(len),
+        CapturedNoteBatch::Expressive(notes) => notes.try_reserve_exact(len),
+    }
+    .map_err(|_| "could not reserve captured midi notes")?;
+    Ok(batch)
+}
+
+fn push_note(
+    out: &mut CapturedNoteBatch,
+    n: &CapturedPhraseNote,
+    start: u64,
+    duration: u64,
+    points: impl FnOnce() -> Result<Vec<NoteExpressionPoint>, &'static str>,
+) -> Result<(), &'static str> {
+    let start = BeatTime::from_raw(start);
+    let duration = BeatTime::from_raw(duration);
+    match out {
+        CapturedNoteBatch::Plain(notes) => notes.push(MidiNoteInsert {
+            active: true,
+            start,
+            duration,
+            pitch: n.pitch,
+            channel: n.channel,
+            velocity: n.velocity,
+        }),
+        CapturedNoteBatch::Expressive(notes) => notes.push(MidiExpressiveNoteInsert {
+            active: true,
+            start,
+            duration,
+            pitch: n.pitch,
+            channel: n.channel,
+            velocity: n.velocity,
+            expression: n.expression,
+            expression_points: if n.expression_samples.is_empty() {
+                Vec::new()
+            } else {
+                points()?
+            },
+        }),
+    }
+    Ok(())
+}
+
 fn build_free_time_notes(
     notes: &[CapturedPhraseNote],
     tick_at: impl Fn(u64) -> Result<u64, &'static str>,
@@ -253,50 +303,17 @@ fn build_free_time_notes(
 ) -> Result<CapturedNoteBatch, &'static str> {
     let any_expr = notes.iter().any(note_has_expression);
     let min_duration = (MIN_NOTE_DURATION_SEC * 1e9) as u64;
-    let timing = |n: &CapturedPhraseNote| -> Result<_, &'static str> {
+    let mut out = reserve_notes(notes.len(), any_expr)?;
+    for n in notes {
         let start = tick_at(n.start_ns)?.min(clip_length_raw - 1);
         let end =
             tick_at(n.end_ns.max(n.start_ns.saturating_add(min_duration)))?.min(clip_length_raw);
-        Ok((start, end.saturating_sub(start).max(1)))
-    };
-
-    if !any_expr {
-        let mut out = Vec::new();
-        out.try_reserve_exact(notes.len())
-            .map_err(|_| "could not reserve captured midi notes")?;
-        for n in notes {
-            let (start_raw, dur_raw) = timing(n)?;
-            out.push(MidiNoteInsert {
-                active: true,
-                start: BeatTime::from_raw(start_raw),
-                duration: BeatTime::from_raw(dur_raw),
-                pitch: n.pitch,
-                channel: n.channel,
-                velocity: n.velocity,
-            });
-        }
-        return Ok(CapturedNoteBatch::Plain(out));
+        let duration = end.saturating_sub(start).max(1);
+        push_note(&mut out, n, start, duration, || {
+            build_expr_points(n, duration, |ts| Ok(tick_at(ts)?.saturating_sub(start)))
+        })?;
     }
-
-    let mut out = Vec::new();
-    out.try_reserve_exact(notes.len())
-        .map_err(|_| "could not reserve captured midi notes")?;
-    for n in notes {
-        let (start_raw, dur_raw) = timing(n)?;
-        let points =
-            build_expr_points(n, dur_raw, |ts| Ok(tick_at(ts)?.saturating_sub(start_raw)))?;
-        out.push(MidiExpressiveNoteInsert {
-            active: true,
-            start: BeatTime::from_raw(start_raw),
-            duration: BeatTime::from_raw(dur_raw),
-            pitch: n.pitch,
-            channel: n.channel,
-            velocity: n.velocity,
-            expression: n.expression,
-            expression_points: points,
-        });
-    }
-    Ok(CapturedNoteBatch::Expressive(out))
+    Ok(out)
 }
 
 fn build_timeline_notes(
@@ -308,35 +325,7 @@ fn build_timeline_notes(
     let any_expr = projected.iter().any(|(_, _, n)| note_has_expression(n));
     let clip_len_raw = clip_end_raw.saturating_sub(clip_start_raw).max(1);
 
-    if !any_expr {
-        let mut out = Vec::new();
-        out.try_reserve_exact(projected.len())
-            .map_err(|_| "could not reserve captured midi notes")?;
-        for &(start_b, end_b, n) in projected {
-            let rel_start = start_b
-                .raw()
-                .saturating_sub(clip_start_raw)
-                .min(clip_len_raw.saturating_sub(1));
-            let rel_end = end_b
-                .raw()
-                .saturating_sub(clip_start_raw)
-                .max(rel_start.saturating_add(1))
-                .min(clip_len_raw);
-            out.push(MidiNoteInsert {
-                active: true,
-                start: BeatTime::from_raw(rel_start),
-                duration: BeatTime::from_raw(rel_end.saturating_sub(rel_start).max(1)),
-                pitch: n.pitch,
-                channel: n.channel,
-                velocity: n.velocity,
-            });
-        }
-        return Ok(CapturedNoteBatch::Plain(out));
-    }
-
-    let mut out = Vec::new();
-    out.try_reserve_exact(projected.len())
-        .map_err(|_| "could not reserve captured midi notes")?;
+    let mut out = reserve_notes(projected.len(), any_expr)?;
     for &(start_b, end_b, n) in projected {
         let rel_start = start_b
             .raw()
@@ -348,37 +337,39 @@ fn build_timeline_notes(
             .max(rel_start.saturating_add(1))
             .min(clip_len_raw);
         let dur_raw = rel_end.saturating_sub(rel_start).max(1);
-        let note_span_ns = n.end_ns.saturating_sub(n.start_ns).max(1);
-        // Across tempo changes a fraction of elapsed time is not the
-        // same fraction of the note's beat length.
-        let crosses_tempo = tempo.points().partition_point(|p| p.beat() <= start_b)
-            < tempo.points().partition_point(|p| p.beat() < end_b);
-        let points = build_expr_points(n, dur_raw, |ts| {
-            let elapsed = ts.saturating_sub(n.start_ns).min(note_span_ns);
-            if !crosses_tempo {
-                let frac = elapsed as f64 / note_span_ns as f64;
-                return Ok((frac * dur_raw as f64).round() as u64);
-            }
-            let frames = n.end_frame.saturating_sub(n.start_frame);
-            let delta = (u128::from(frames) * u128::from(elapsed) + u128::from(note_span_ns / 2))
-                / u128::from(note_span_ns);
-            tempo
-                .frame_to_beat(n.start_frame + delta as u64)
-                .map(|beat| beat.raw().saturating_sub(start_b.raw()))
-                .map_err(|e| e.0)
+        push_note(&mut out, n, rel_start, dur_raw, || {
+            timeline_expression(tempo, start_b, end_b, n, dur_raw)
         })?;
-        out.push(MidiExpressiveNoteInsert {
-            active: true,
-            start: BeatTime::from_raw(rel_start),
-            duration: BeatTime::from_raw(dur_raw),
-            pitch: n.pitch,
-            channel: n.channel,
-            velocity: n.velocity,
-            expression: n.expression,
-            expression_points: points,
-        });
     }
-    Ok(CapturedNoteBatch::Expressive(out))
+    Ok(out)
+}
+
+fn timeline_expression(
+    tempo: &TempoMap,
+    start_b: BeatTime,
+    end_b: BeatTime,
+    n: &CapturedPhraseNote,
+    dur_raw: u64,
+) -> Result<Vec<NoteExpressionPoint>, &'static str> {
+    let note_span_ns = n.end_ns.saturating_sub(n.start_ns).max(1);
+    // Across tempo changes a fraction of elapsed time is not the
+    // same fraction of the note's beat length.
+    let crosses_tempo = tempo.points().partition_point(|p| p.beat() <= start_b)
+        < tempo.points().partition_point(|p| p.beat() < end_b);
+    build_expr_points(n, dur_raw, |ts| {
+        let elapsed = ts.saturating_sub(n.start_ns).min(note_span_ns);
+        if !crosses_tempo {
+            let frac = elapsed as f64 / note_span_ns as f64;
+            return Ok((frac * dur_raw as f64).round() as u64);
+        }
+        let frames = n.end_frame.saturating_sub(n.start_frame);
+        let delta = (u128::from(frames) * u128::from(elapsed) + u128::from(note_span_ns / 2))
+            / u128::from(note_span_ns);
+        tempo
+            .frame_to_beat(n.start_frame + delta as u64)
+            .map(|beat| beat.raw().saturating_sub(start_b.raw()))
+            .map_err(|e| e.0)
+    })
 }
 
 fn build_expr_points(
