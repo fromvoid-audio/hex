@@ -128,6 +128,13 @@ impl PlaybackWriter {
     pub fn finish(self) -> Option<PlaybackCache> {
         (self.written == self.cache.key.frames).then_some(self.cache)
     }
+
+    /// Finalize after single-pass verification once the whole-file fingerprint
+    /// is known. Caller must confirm complete verification of the source.
+    pub fn finish_with_fingerprint(mut self, fingerprint: [u8; 32]) -> Option<PlaybackCache> {
+        self.cache.key.fingerprint = fingerprint;
+        self.finish()
+    }
 }
 
 impl PlaybackCache {

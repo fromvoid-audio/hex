@@ -277,15 +277,23 @@ impl Session {
         let rate = self.project().sample_rate();
         let cancel = || self.shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled();
         use crate::import_batch_decode::AudioBatchPhase;
-        let mut source = VerifiedAudioFile::inspect_inner(
+        let want_waveform = self.audio_mode() == DocumentAudioMode::Resident;
+        // Keep ordinary direct readers below the worker's 64-handle
+        // ceiling, with headroom for transformed sources. Count both
+        // committed files and earlier members of an atomic batch.
+        let dense = self.verified_sources.len().saturating_add(pending.len()) >= 48;
+        let single_pass_waveform = want_waveform && previous.is_none();
+        let mut source = VerifiedAudioFile::inspect_with_waveform_inner(
             path,
             rate,
             conversion,
             limits,
+            single_pass_waveform,
+            dense,
             cancel,
             |done, total| progress(AudioBatchPhase::Verifying, done, total),
         )?;
-        if self.audio_mode() == DocumentAudioMode::Resident {
+        if want_waveform {
             let reused = if let Some(previous) = previous {
                 source.reuse_waveform_on_control(previous, || {
                     self.shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled()
@@ -293,17 +301,25 @@ impl Session {
             } else {
                 false
             };
-            if !reused {
-                // Keep ordinary direct readers below the worker's 64-handle
-                // ceiling, with headroom for transformed sources. Count both
-                // committed files and earlier members of an atomic batch.
-                let dense = self.verified_sources.len().saturating_add(pending.len()) >= 48;
+            if !reused && source.cached_waveform().is_none() {
+                source.prepare_waveform_with_progress(
+                    dense,
+                    || self.shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled(),
+                    |done, total| progress(AudioBatchPhase::Waveform, done, total),
+                )?;
+            } else if !reused && source.playback_cache().is_none() && source.was_analysis_restored()
+            {
                 source.prepare_waveform_with_progress(
                     dense,
                     || self.shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled(),
                     |done, total| progress(AudioBatchPhase::Waveform, done, total),
                 )?;
             }
+        }
+        if let Some(dir) = hex_storage::wav_analysis::cache_directory() {
+            let _ = source.publish_analysis(&dir, || {
+                self.shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled()
+            });
         }
         Ok(source)
     }
