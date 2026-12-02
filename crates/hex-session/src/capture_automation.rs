@@ -6,7 +6,7 @@
 //! automation recording is off. When the user invokes Capture Automation:
 //! - Isolates the most recent jamming phrase (either playing on the Arrangement
 //!   timeline, or stopped using a 4-second idle gap mapped onto the Arrangement
-//!   cursor at the current project tempo).
+//!   cursor through the project tempo map).
 //! - Resolves loop-wrap passes on each lane so later passes overwrite earlier
 //!   passes on overlapping beat ranges while keeping non-overlapping material.
 //! - Thins redundant collinear samples within `hex-project` lane point budgets
@@ -309,7 +309,6 @@ pub fn build_capture_automation(
             .frame_to_beat(cursor_frame)
             .map_err(|_| CAPTURE_TIME_ERROR)?
     };
-    let stopped_bpm = project.tempo_map().tempo_at(anchor_beat).micro_bpm() as f64 / 1_000_000.0;
 
     let mut commands = Vec::new();
     let mut captured_targets = Vec::new();
@@ -325,8 +324,7 @@ pub fn build_capture_automation(
             project,
             phrase.playing,
             phrase.earliest_event_ns,
-            anchor_beat,
-            stopped_bpm,
+            cursor_frame,
             &lane.events,
         )?;
         if samples.is_empty() {
@@ -512,32 +510,28 @@ fn map_lane_events_to_samples(
     project: &Project,
     playing: bool,
     phrase_start_ns: u64,
-    anchor_beat: BeatTime,
-    stopped_bpm: f64,
+    cursor_frame: u64,
     events: &[CaptureAutomationEvent],
 ) -> Result<Vec<(BeatTime, f32)>, &'static str> {
     let mut passes: Vec<Vec<(BeatTime, f32)>> = Vec::new();
     let mut current: Vec<(BeatTime, f32)> = Vec::new();
 
     for &event in events {
-        let beat = if playing {
-            project
-                .tempo_map()
-                .frame_to_beat(event.transport.arrangement_frame)
-                .map_err(|_| CAPTURE_TIME_ERROR)?
+        let frame = if playing {
+            event.transport.arrangement_frame
         } else {
-            let delta_sec = event.timestamp_ns.saturating_sub(phrase_start_ns) as f64 / 1e9;
-            let delta_quarters = delta_sec * (stopped_bpm / 60.0);
-            let delta_raw = (delta_quarters * BeatTime::ONE.raw() as f64).round();
-            if delta_raw >= u64::MAX as f64 {
-                return Err(CAPTURE_TIME_ERROR);
-            }
-            let raw = anchor_beat
-                .raw()
-                .checked_add(delta_raw as u64)
-                .ok_or(CAPTURE_TIME_ERROR)?;
-            BeatTime::from_raw(raw)
+            let ns = event.timestamp_ns.saturating_sub(phrase_start_ns);
+            let elapsed =
+                (u128::from(ns) * u128::from(project.sample_rate()) + 500_000_000) / 1_000_000_000;
+            let elapsed = u64::try_from(elapsed).map_err(|_| CAPTURE_TIME_ERROR)?;
+            cursor_frame
+                .checked_add(elapsed)
+                .ok_or(CAPTURE_TIME_ERROR)?
         };
+        let beat = project
+            .tempo_map()
+            .frame_to_beat(frame)
+            .map_err(|_| CAPTURE_TIME_ERROR)?;
 
         if let Some(&(prev_beat, _)) = current.last() {
             if beat < prev_beat {
