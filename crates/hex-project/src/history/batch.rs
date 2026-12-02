@@ -56,10 +56,10 @@ impl Editor {
         self.execute_grouped_audio_imports_prepared(commands, warp, new_track_gain, None, prepare)
     }
 
-    /// Consecutive parts of a progressive Arrangement import share one undo edge.
-    /// New-track imports have one history edge. Later independent edits keep
-    /// their chronological position as more tracks join the drop. Imports
-    /// that can overwrite existing clips group only across consecutive parts.
+    /// The parts of a Finder drop share one undo edge at the original drop.
+    /// Later independent edits keep their chronological position. Imports that
+    /// overwrite existing clips can cross an edit only when the Finder reader
+    /// has checked that its destination stayed unchanged during preparation.
     pub fn execute_grouped_audio_imports_prepared<T, E: From<Invalid>>(
         &mut self,
         commands: Vec<Command>,
