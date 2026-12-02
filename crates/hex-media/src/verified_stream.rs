@@ -71,6 +71,46 @@ impl PartialEq for VerifiedWavManifest {
 impl Eq for VerifiedWavManifest {}
 
 impl VerifiedWavManifest {
+    /// Restore a prior, locally authenticated complete verification. The
+    /// caller must establish the packet digest from a trusted local receipt and
+    /// match the opened source's full metadata observation. A foreign sidecar
+    /// alone is never sufficient. Served pages still check their SHA-256.
+    pub fn from_local_analysis(
+        identity: crate::SourceFileIdentity,
+        fingerprint: [u8; DIGEST_BYTES],
+        digests: &[u8],
+        finite: bool,
+        limits: VerifiedWavReaderLimits,
+    ) -> Result<Self, ImportError> {
+        let pages = page_count(identity.len())?;
+        if identity.len() > limits.reader.max_file_bytes
+            || digests.len() > limits.max_manifest_bytes
+            || pages.checked_mul(DIGEST_BYTES) != Some(digests.len())
+        {
+            return Err(ImportError::LimitExceeded("invalid analysis page manifest"));
+        }
+        let mut page_digests = Vec::new();
+        page_digests
+            .try_reserve_exact(pages)
+            .map_err(|_| ImportError::AllocationFailed)?;
+        for digest in digests.chunks_exact(DIGEST_BYTES) {
+            let mut item = [0; DIGEST_BYTES];
+            item.copy_from_slice(digest);
+            page_digests.push(item);
+        }
+        Ok(Self {
+            facts: Arc::new(SharedManifest {
+                identity: ManifestFacts {
+                    file_len: identity.len(),
+                    modified: identity.modified(),
+                    fingerprint,
+                    page_digests,
+                },
+                finite: AtomicBool::new(finite),
+            }),
+        })
+    }
+
     /// True only after a complete digest-checked finite float decode.
     pub fn has_finite_samples(&self) -> bool {
         self.facts.finite.load(Ordering::Relaxed)

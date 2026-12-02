@@ -32,6 +32,7 @@ pub use journal::{
 mod audio_edit;
 mod extended_attributes;
 pub mod playback_cache;
+pub mod wav_analysis;
 mod replacement;
 mod schema;
 pub mod temporaries;

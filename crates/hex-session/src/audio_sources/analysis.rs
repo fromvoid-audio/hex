@@ -1,0 +1,261 @@
+//! Version-one Finder WAV analysis. The source verifier owns all audio facts.
+//! The packet contains a verified page manifest and its project-rate peak bins.
+//! Invalid, changed or unauthenticated data is simply prepared again.
+use super::*;
+use hex_media::waveform::{Peak, Waveform};
+use hex_storage::wav_analysis;
+
+const MAX_BINS: usize = 1024;
+const HEADER: usize = 32 + 1 + 4 + 4 + 4 + 8 + 1 + 4;
+
+fn take<const N: usize>(bytes: &mut &[u8]) -> Option<[u8; N]> {
+    let (a, b) = bytes.split_at_checked(N)?;
+    *bytes = b;
+    a.try_into().ok()
+}
+
+impl VerifiedAudioFile {
+    pub(crate) fn load_analysis(
+        dir: &Path,
+        path: &Path,
+        project_rate: u32,
+        conversion: Option<u32>,
+        limits: VerifiedWavReaderLimits,
+        mut cancel: impl FnMut() -> bool,
+    ) -> Option<Self> {
+        if cancel() {
+            return None;
+        }
+        let identity = hex_media::SourceFileIdentity::observe(path).ok()??;
+        let stamp = identity.analysis_stamp()?;
+        let limit = limits
+            .max_manifest_bytes
+            .checked_add(HEADER + MAX_BINS * 16)?;
+        let bytes = wav_analysis::load(dir, path, &stamp, limit)?;
+        let mut input = bytes.as_slice();
+        let fingerprint = take(&mut input)?;
+        let finite = match take(&mut input)? {
+            [0] => false,
+            [1] => true,
+            _ => return None,
+        };
+        let pages = u32::from_le_bytes(take(&mut input)?) as usize;
+        let (digests, tail) = input.split_at_checked(pages.checked_mul(32)?)?;
+        input = tail;
+        let manifest = hex_media::VerifiedWavManifest::from_local_analysis(
+            identity,
+            fingerprint,
+            digests,
+            finite,
+            limits,
+        )
+        .ok()?;
+        let reader =
+            VerifiedWavReader::open_verified_with_cancel(path, limits, manifest, &mut cancel)
+                .ok()?;
+        let mut source = Self::from_reader(
+            path.to_owned(),
+            project_rate,
+            conversion,
+            limits,
+            Some(identity),
+            reader,
+        )
+        .ok()?;
+        let rate = u32::from_le_bytes(take(&mut input)?);
+        let law = u32::from_le_bytes(take(&mut input)?);
+        let frames = u64::from_le_bytes(take(&mut input)?);
+        let identical = match take(&mut input)? {
+            [0] => false,
+            [1] => true,
+            _ => return None,
+        };
+        let count = u32::from_le_bytes(take(&mut input)?) as usize;
+        if count > MAX_BINS || count.checked_mul(16)? != input.len() {
+            return None;
+        }
+        if rate == project_rate
+            && law == source.conversion_version()
+            && frames == source.playback_frames()
+            && count != 0
+        {
+            let mut bins = Vec::new();
+            bins.try_reserve_exact(count).ok()?;
+            for _ in 0..count {
+                let mut peak = || -> Option<Peak> {
+                    Some(Peak {
+                        min: f32::from_le_bytes(take(&mut input)?),
+                        max: f32::from_le_bytes(take(&mut input)?),
+                    })
+                };
+                bins.push([peak()?, peak()?]);
+            }
+            let mut wf = Waveform::from_peaks(usize::try_from(frames).ok()?, bins).ok()?;
+            if identical {
+                wf = wf.with_identical_channels().ok()?;
+            }
+            source.waveform = Some(Arc::new(wf));
+        }
+        Some(source)
+    }
+
+    pub(crate) fn publish_analysis(&self, dir: &Path) -> Option<()> {
+        let identity = self.analysis_identity?;
+        if hex_media::SourceFileIdentity::observe(self.path()).ok()? != Some(identity) {
+            return None;
+        }
+        let stamp = identity.analysis_stamp()?;
+        let manifest = self.verified_manifest();
+        let pages = manifest.page_digests();
+        let bins = self.waveform.as_ref().map_or(&[][..], |w| w.bins());
+        if bins.len() > MAX_BINS {
+            return None;
+        }
+        let capacity = HEADER
+            .checked_add(pages.len().checked_mul(32)?)?
+            .checked_add(bins.len() * 16)?;
+        let mut out = Vec::new();
+        out.try_reserve_exact(capacity).ok()?;
+        out.extend(manifest.fingerprint());
+        out.push(u8::from(manifest.has_finite_samples()));
+        out.extend(u32::try_from(pages.len()).ok()?.to_le_bytes());
+        for page in pages {
+            out.extend(page);
+        }
+        out.extend(self.project_rate().to_le_bytes());
+        out.extend(self.conversion_version().to_le_bytes());
+        out.extend(self.playback_frames().to_le_bytes());
+        out.push(u8::from(
+            self.waveform
+                .as_ref()
+                .is_some_and(|w| w.has_identical_channels()),
+        ));
+        out.extend(u32::try_from(bins.len()).ok()?.to_le_bytes());
+        for bin in bins {
+            for p in bin {
+                out.extend(p.min.to_le_bytes());
+                out.extend(p.max.to_le_bytes());
+            }
+        }
+        wav_analysis::publish(dir, self.path(), &stamp, &out).ok()
+    }
+}
+
+impl crate::PreparedImport {
+    // Resident audio keeps its full-resolution display and editable source PCM.
+    // Publish a compact project-rate preview and manifest for future file-backed imports.
+    pub(crate) fn publish_finder_analysis(
+        &self,
+        dir: &Path,
+        rate: u32,
+        limits: VerifiedWavReaderLimits,
+        mut cancel: impl FnMut() -> bool,
+    ) -> Option<()> {
+        let identity = self.file_identity?;
+        if hex_media::SourceFileIdentity::observe(&self.path).ok()? != Some(identity) {
+            return None;
+        }
+        if VerifiedAudioFile::load_analysis(dir, &self.path, rate, None, limits, &mut cancel)
+            .is_some_and(|s| s.cached_waveform().is_some())
+        {
+            return Some(());
+        }
+        let mut source = VerifiedAudioFile::inspect_inner(
+            self.path.clone(),
+            rate,
+            Some(self.conversion_version),
+            limits,
+            &mut cancel,
+            |_, _| {},
+        )
+        .ok()?;
+        if source.analysis_identity != Some(identity) || cancel() {
+            return None;
+        }
+        let count = self.audio.frames().len().min(MAX_BINS);
+        let mut peaks = hex_media::waveform::PeakBuilder::new(
+            self.audio.frames().len(),
+            self.audio.frames().len(),
+            count,
+        )
+        .ok()?;
+        for chunk in self.audio.frames().chunks(4096) {
+            if cancel() {
+                return None;
+            }
+            peaks.observe(chunk).ok()?;
+        }
+        source.waveform = Some(Arc::new(peaks.finish().ok()?));
+        source.publish_analysis(dir)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    #[test]
+    fn unchanged_analysis_restores_verified_pages_and_exact_peaks_after_reopen() {
+        let temp = crate::test_temp::TempFile::new("analysis-reopen", "wav");
+        let cache = crate::test_temp::TempDir::new("analysis-reopen");
+        let mut bytes = Vec::new();
+        let data = 16_384u32;
+        bytes.extend(b"RIFF");
+        bytes.extend((36 + data).to_le_bytes());
+        bytes.extend(b"WAVEfmt ");
+        bytes.extend(16u32.to_le_bytes());
+        bytes.extend(1u16.to_le_bytes());
+        bytes.extend(1u16.to_le_bytes());
+        bytes.extend(44_100u32.to_le_bytes());
+        bytes.extend(88_200u32.to_le_bytes());
+        bytes.extend(2u16.to_le_bytes());
+        bytes.extend(16u16.to_le_bytes());
+        bytes.extend(b"data");
+        bytes.extend(data.to_le_bytes());
+        for i in 0..data / 2 {
+            bytes.extend((i as i16).to_le_bytes());
+        }
+        std::fs::write(&temp, &bytes).unwrap();
+        let path: &Path = temp.as_ref();
+        let limits = VerifiedWavReaderLimits::new(
+            hex_media::WavReaderLimits::new(1 << 20, 100_000, 20, 4096),
+            4096,
+        );
+        let mut first =
+            VerifiedAudioFile::inspect(path.to_owned(), 44_100, limits, || false).unwrap();
+        first.prepare_waveform_on_control(|| false).unwrap();
+        first.publish_analysis(&cache).unwrap();
+        let reopened =
+            VerifiedAudioFile::load_analysis(&cache, path, 44_100, None, limits, || false).unwrap();
+        assert_eq!(reopened.fingerprint(), first.fingerprint());
+        assert_eq!(
+            reopened.cached_waveform().unwrap().bins(),
+            first.cached_waveform().unwrap().bins()
+        );
+        assert_eq!(
+            reopened.cached_waveform().unwrap().has_identical_channels(),
+            first.cached_waveform().unwrap().has_identical_channels()
+        );
+        let other_rate =
+            VerifiedAudioFile::load_analysis(&cache, path, 48_000, None, limits, || false).unwrap();
+        assert!(other_rate.cached_waveform().is_none());
+        let mut dest = [[0.; 2]; 4];
+        let mut reader = VerifiedWavReader::open_verified_with_cancel(
+            path,
+            limits,
+            reopened.verified_manifest().clone(),
+            || false,
+        )
+        .unwrap();
+        reader.read_frames_into(64, &mut dest).unwrap();
+        assert!(dest[0][0] > 0.);
+        bytes[44..46].copy_from_slice(&(-8i16).to_le_bytes());
+        std::fs::write(path, bytes).unwrap();
+        assert!(
+            VerifiedAudioFile::load_analysis(&cache, path, 44_100, None, limits, || false)
+                .is_none()
+        );
+        let mut side = path.as_os_str().to_os_string();
+        side.push(".hex-analysis");
+        std::fs::remove_file(side).unwrap();
+    }
+}

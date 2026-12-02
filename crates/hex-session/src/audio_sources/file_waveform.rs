@@ -84,7 +84,9 @@ impl VerifiedAudioFile {
         mut cancelled: impl FnMut() -> bool,
         mut progress: impl FnMut(usize, usize),
     ) -> Result<(), SessionError> {
-        if self.waveform.is_some() {
+        let needs_cache =
+            dense || self.source_rate() != self.project_rate() || separate_volume(self.path());
+        if self.waveform.is_some() && (!needs_cache || self.playback_cache.is_some()) {
             return Ok(());
         }
         let identity = hex_media::SourceFileIdentity::observe(self.path())?;
@@ -118,20 +120,15 @@ impl VerifiedAudioFile {
         let mut output = [[0.0; 2]; WINDOW];
         // Reuse the exact converted frames instead of doing sinc conversion
         // or scattered external-volume reads on a playback deadline.
-        let mut cache = identity
-            .filter(|_| {
-                dense || self.source_rate() != self.project_rate() || separate_volume(self.path())
-            })
-            .and_then(|identity| {
-                let key = hex_storage::playback_cache::PlaybackKey {
-                    fingerprint: *self.fingerprint(),
-                    frames: self.playback_frames(),
-                    rate: self.project_rate(),
-                    conversion: self.conversion_version(),
-                };
-                hex_storage::playback_cache::PlaybackWriter::new(key)
-                    .map(|writer| (identity, writer))
-            });
+        let mut cache = identity.filter(|_| needs_cache).and_then(|identity| {
+            let key = hex_storage::playback_cache::PlaybackKey {
+                fingerprint: *self.fingerprint(),
+                frames: self.playback_frames(),
+                rate: self.project_rate(),
+                conversion: self.conversion_version(),
+            };
+            hex_storage::playback_cache::PlaybackWriter::new(key).map(|writer| (identity, writer))
+        });
         let mut peaks = PeakBuilder::new(frames, frames, count)?;
         // Decode contiguous bounded windows across peak-bin boundaries. Opening
         // a fresh verified read for each tiny bin repeatedly hashes the same raw

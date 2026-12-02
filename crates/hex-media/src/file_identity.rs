@@ -58,6 +58,33 @@ pub struct SourceFileIdentity {
 }
 
 impl SourceFileIdentity {
+    /// Local cache observation only. Disable persistent fast reuse on platforms
+    /// lacking inode and change time. The observation never replaces a digest.
+    pub fn analysis_stamp(self) -> Option<[u8; 56]> {
+        #[cfg(unix)]
+        {
+            let time = self.modified.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+            let fields = [
+                self.len,
+                time.as_secs(),
+                u64::from(time.subsec_nanos()),
+                self.stamp.device,
+                self.stamp.inode,
+                self.stamp.ctime as u64,
+                self.stamp.ctime_nsec as u64,
+            ];
+            let mut out = [0; 56];
+            for (dst, value) in out.chunks_exact_mut(8).zip(fields) {
+                dst.copy_from_slice(&value.to_le_bytes());
+            }
+            Some(out)
+        }
+        #[cfg(not(unix))]
+        {
+            None
+        }
+    }
+
     /// File length in bytes.
     pub const fn len(&self) -> u64 {
         self.len
