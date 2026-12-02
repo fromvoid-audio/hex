@@ -68,23 +68,21 @@ impl<'a> SliceBitReader<'a> {
 
     #[inline]
     fn refill(&mut self) {
-        if self.bits <= 32 && self.limit - self.pos >= 4 {
-            let word = u32::from_be_bytes([
-                self.data[self.pos],
-                self.data[self.pos + 1],
-                self.data[self.pos + 2],
-                self.data[self.pos + 3],
-            ]);
+        if self.bits <= 32
+            && let Some(chunk) = self.data[..self.limit]
+                .get(self.pos..)
+                .and_then(|s| s.first_chunk::<4>())
+        {
+            let word = u32::from_be_bytes(*chunk);
             self.buf |= u64::from(word) << (32 - self.bits);
             self.bits += 32;
             self.pos += 4;
-            if self.bits <= 32 && self.limit - self.pos >= 4 {
-                let word2 = u32::from_be_bytes([
-                    self.data[self.pos],
-                    self.data[self.pos + 1],
-                    self.data[self.pos + 2],
-                    self.data[self.pos + 3],
-                ]);
+            if self.bits <= 32
+                && let Some(chunk2) = self.data[..self.limit]
+                    .get(self.pos..)
+                    .and_then(|s| s.first_chunk::<4>())
+            {
+                let word2 = u32::from_be_bytes(*chunk2);
                 self.buf |= u64::from(word2) << (32 - self.bits);
                 self.bits += 32;
                 self.pos += 4;
@@ -198,25 +196,20 @@ impl BitSource for SliceBitReader<'_> {
         let mut bits = self.bits;
         let mut pos = self.pos;
         let data = &self.data[..self.limit];
-        let limit = data.len();
 
         if param == 0 {
             for slot in dst {
-                if bits <= 32 && pos + 4 <= limit {
-                    let word = u32::from_be_bytes([
-                        data[pos],
-                        data[pos + 1],
-                        data[pos + 2],
-                        data[pos + 3],
-                    ]);
-                    buf |= u64::from(word) << (32 - bits);
+                if bits <= 32
+                    && let Some(chunk) = data.get(pos..).and_then(|s| s.first_chunk::<4>())
+                {
+                    buf |= u64::from(u32::from_be_bytes(*chunk)) << (32 - bits);
                     bits += 32;
                     pos += 4;
                 }
                 let z = buf.leading_zeros();
                 let total = z + 1;
-                if total <= bits {
-                    buf = if total == 64 { 0 } else { buf << total };
+                if total < bits {
+                    buf <<= total;
                     bits -= total;
                     let folded = u64::from(z);
                     *slot = ((folded >> 1) as i64) ^ -((folded & 1) as i64);
@@ -234,22 +227,19 @@ impl BitSource for SliceBitReader<'_> {
         } else {
             let rem_shift = 64 - param;
             for slot in dst {
-                if bits <= 32 && pos + 4 <= limit {
-                    let word = u32::from_be_bytes([
-                        data[pos],
-                        data[pos + 1],
-                        data[pos + 2],
-                        data[pos + 3],
-                    ]);
-                    buf |= u64::from(word) << (32 - bits);
+                if bits <= 32
+                    && let Some(chunk) = data.get(pos..).and_then(|s| s.first_chunk::<4>())
+                {
+                    buf |= u64::from(u32::from_be_bytes(*chunk)) << (32 - bits);
                     bits += 32;
                     pos += 4;
                 }
                 let z = buf.leading_zeros();
                 let total = z + 1 + param;
-                if total <= bits {
-                    let r = (buf << (z + 1)) >> rem_shift;
-                    buf = if total == 64 { 0 } else { buf << total };
+                if total < bits {
+                    let after_z = buf << (z + 1);
+                    let r = after_z >> rem_shift;
+                    buf = after_z << param;
                     bits -= total;
                     let folded = (u64::from(z) << param) | r;
                     *slot = ((folded >> 1) as i64) ^ -((folded & 1) as i64);
@@ -377,23 +367,21 @@ impl<'a, R: Read> StreamBitReader<'a, R> {
     #[inline]
     fn refill_from_chunk(&mut self) {
         let limit = self.chunk_limit();
-        if self.bits <= 32 && limit - self.chunk_pos >= 4 {
-            let word = u32::from_be_bytes([
-                self.chunk[self.chunk_pos],
-                self.chunk[self.chunk_pos + 1],
-                self.chunk[self.chunk_pos + 2],
-                self.chunk[self.chunk_pos + 3],
-            ]);
+        if self.bits <= 32
+            && let Some(chunk) = self.chunk[..limit]
+                .get(self.chunk_pos..)
+                .and_then(|s| s.first_chunk::<4>())
+        {
+            let word = u32::from_be_bytes(*chunk);
             self.buf |= u64::from(word) << (32 - self.bits);
             self.bits += 32;
             self.chunk_pos += 4;
-            if self.bits <= 32 && limit - self.chunk_pos >= 4 {
-                let word2 = u32::from_be_bytes([
-                    self.chunk[self.chunk_pos],
-                    self.chunk[self.chunk_pos + 1],
-                    self.chunk[self.chunk_pos + 2],
-                    self.chunk[self.chunk_pos + 3],
-                ]);
+            if self.bits <= 32
+                && let Some(chunk2) = self.chunk[..limit]
+                    .get(self.chunk_pos..)
+                    .and_then(|s| s.first_chunk::<4>())
+            {
+                let word2 = u32::from_be_bytes(*chunk2);
                 self.buf |= u64::from(word2) << (32 - self.bits);
                 self.bits += 32;
                 self.chunk_pos += 4;
@@ -518,21 +506,19 @@ impl<R: Read> BitSource for StreamBitReader<'_, R> {
 
         if param == 0 {
             for slot in dst {
-                if bits <= 32 && pos + 4 <= limit {
-                    let word = u32::from_be_bytes([
-                        self.chunk[pos],
-                        self.chunk[pos + 1],
-                        self.chunk[pos + 2],
-                        self.chunk[pos + 3],
-                    ]);
-                    buf |= u64::from(word) << (32 - bits);
+                if bits <= 32
+                    && let Some(chunk) = self.chunk[..limit]
+                        .get(pos..)
+                        .and_then(|s| s.first_chunk::<4>())
+                {
+                    buf |= u64::from(u32::from_be_bytes(*chunk)) << (32 - bits);
                     bits += 32;
                     pos += 4;
                 }
                 let z = buf.leading_zeros();
                 let total = z + 1;
-                if total <= bits {
-                    buf = if total == 64 { 0 } else { buf << total };
+                if total < bits {
+                    buf <<= total;
                     bits -= total;
                     let folded = u64::from(z);
                     *slot = ((folded >> 1) as i64) ^ -((folded & 1) as i64);
@@ -551,22 +537,21 @@ impl<R: Read> BitSource for StreamBitReader<'_, R> {
         } else {
             let rem_shift = 64 - param;
             for slot in dst {
-                if bits <= 32 && pos + 4 <= limit {
-                    let word = u32::from_be_bytes([
-                        self.chunk[pos],
-                        self.chunk[pos + 1],
-                        self.chunk[pos + 2],
-                        self.chunk[pos + 3],
-                    ]);
-                    buf |= u64::from(word) << (32 - bits);
+                if bits <= 32
+                    && let Some(chunk) = self.chunk[..limit]
+                        .get(pos..)
+                        .and_then(|s| s.first_chunk::<4>())
+                {
+                    buf |= u64::from(u32::from_be_bytes(*chunk)) << (32 - bits);
                     bits += 32;
                     pos += 4;
                 }
                 let z = buf.leading_zeros();
                 let total = z + 1 + param;
-                if total <= bits {
-                    let r = (buf << (z + 1)) >> rem_shift;
-                    buf = if total == 64 { 0 } else { buf << total };
+                if total < bits {
+                    let after_z = buf << (z + 1);
+                    let r = after_z >> rem_shift;
+                    buf = after_z << param;
                     bits -= total;
                     let folded = (u64::from(z) << param) | r;
                     *slot = ((folded >> 1) as i64) ^ -((folded & 1) as i64);
@@ -670,10 +655,10 @@ const CRC8_TABLE: [u8; 256] = {
     table
 };
 
-/// 4-way slicing-by-4 lookup tables for CRC-16/UMTS (polynomial `0x8005`, MSB-first).
+/// 8-way slicing-by-8 lookup tables for CRC-16/UMTS (polynomial `0x8005`, MSB-first).
 /// `CRC16_TABLES[0]` is the standard 1-byte table; `CRC16_TABLES[k]` advances by `k` zero bytes.
-const CRC16_TABLES: [[u16; 256]; 4] = {
-    let mut tables = [[0_u16; 256]; 4];
+const CRC16_TABLES: [[u16; 256]; 8] = {
+    let mut tables = [[0_u16; 256]; 8];
     let mut i = 0;
     while i < 256 {
         let mut crc = (i as u16) << 8;
@@ -690,7 +675,7 @@ const CRC16_TABLES: [[u16; 256]; 4] = {
         i += 1;
     }
     let mut t = 1;
-    while t < 4 {
+    while t < 8 {
         let mut idx = 0;
         while idx < 256 {
             let prev = tables[t - 1][idx];
@@ -714,9 +699,22 @@ pub(super) fn update_crc16(crc: u16, byte: u8) -> u16 {
 
 #[inline]
 pub(super) fn crc16_slice(mut crc: u16, bytes: &[u8]) -> u16 {
-    let chunks = bytes.chunks_exact(4);
-    let rem = chunks.remainder();
-    for chunk in chunks {
+    let chunks8 = bytes.chunks_exact(8);
+    let rem8 = chunks8.remainder();
+    for chunk in chunks8 {
+        let lo = CRC16_TABLES[3][usize::from(chunk[4])]
+            ^ CRC16_TABLES[2][usize::from(chunk[5])]
+            ^ CRC16_TABLES[1][usize::from(chunk[6])]
+            ^ CRC16_TABLES[0][usize::from(chunk[7])];
+        let hi = CRC16_TABLES[7][usize::from(((crc >> 8) as u8) ^ chunk[0])]
+            ^ CRC16_TABLES[6][usize::from((crc as u8) ^ chunk[1])]
+            ^ CRC16_TABLES[5][usize::from(chunk[2])]
+            ^ CRC16_TABLES[4][usize::from(chunk[3])];
+        crc = hi ^ lo;
+    }
+    let chunks4 = rem8.chunks_exact(4);
+    let rem = chunks4.remainder();
+    for chunk in chunks4 {
         crc = CRC16_TABLES[3][usize::from(((crc >> 8) as u8) ^ chunk[0])]
             ^ CRC16_TABLES[2][usize::from((crc as u8) ^ chunk[1])]
             ^ CRC16_TABLES[1][usize::from(chunk[2])]

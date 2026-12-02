@@ -940,4 +940,79 @@ mod writer_tests {
             assert_eq!(got, expected, "lpc order={order}");
         }
     }
+
+    #[test]
+    fn push_rice_slice_fast_matches_scalar_and_round_trips_both_bit_readers() {
+        for param in [0_u32, 1, 5, 14, 24] {
+            let max_q = 63 - param;
+            let max_folded = ((u64::from(max_q) + 1) << param) - 1;
+            let mut folded: Vec<u64> = (0..137_u64)
+                .map(|i| {
+                    if i == 17 {
+                        // Exercise the exact `q + 1 + param == 64` boundary.
+                        max_folded
+                    } else {
+                        (i * 97 + 13) % (max_folded + 1)
+                    }
+                })
+                .collect();
+            folded[0] = 0;
+            let samples: Vec<i64> = folded
+                .iter()
+                .map(|&f| ((f >> 1) as i64) ^ -((f & 1) as i64))
+                .collect();
+            let rem_mask = if param == 0 { 0 } else { (1_u64 << param) - 1 };
+            let total_rice_bits: u64 = folded
+                .iter()
+                .map(|&f| (f >> param) + 1 + u64::from(param))
+                .sum();
+            for prefix_bits in [0_u32, 1, 7, 13, 31, 32, 57, 63] {
+                let prefix_val = if prefix_bits == 0 {
+                    0
+                } else {
+                    0xA5A5_5A5A_1234_5678_u64 & ((1_u64 << prefix_bits) - 1)
+                };
+                let mut fast_bytes = Vec::new();
+                {
+                    let mut w = FlacBitWriter::new(&mut fast_bytes);
+                    w.push_bits(prefix_val, prefix_bits);
+                    w.push_rice_slice_fast(&folded, param, total_rice_bits);
+                    w.align();
+                }
+                let mut ref_bytes = Vec::new();
+                {
+                    let mut w = FlacBitWriter::new(&mut ref_bytes);
+                    w.push_bits(prefix_val, prefix_bits);
+                    for &f in &folded {
+                        w.push_rice((f >> param) as u32, f & rem_mask, param);
+                    }
+                    w.align();
+                }
+                assert_eq!(
+                    fast_bytes, ref_bytes,
+                    "param={param} prefix_bits={prefix_bits}"
+                );
+
+                // Round-trip through both SliceBitReader and StreamBitReader.
+                let mut slice_reader = SliceBitReader::new(&fast_bytes);
+                assert_eq!(slice_reader.read_bits(prefix_bits).unwrap(), prefix_val);
+                let mut out_slice = vec![0_i64; samples.len()];
+                slice_reader
+                    .decode_rice_samples(param, &mut out_slice)
+                    .unwrap();
+                slice_reader.align_to_byte().unwrap();
+                assert_eq!(out_slice, samples, "slice decode param={param}");
+
+                let mut cursor = std::io::Cursor::new(&fast_bytes);
+                let mut stream_reader = StreamBitReader::new(&mut cursor, fast_bytes.len() as u64);
+                assert_eq!(stream_reader.read_bits(prefix_bits).unwrap(), prefix_val);
+                let mut out_stream = vec![0_i64; samples.len()];
+                stream_reader
+                    .decode_rice_samples(param, &mut out_stream)
+                    .unwrap();
+                stream_reader.align_to_byte().unwrap();
+                assert_eq!(out_stream, samples, "stream decode param={param}");
+            }
+        }
+    }
 }
