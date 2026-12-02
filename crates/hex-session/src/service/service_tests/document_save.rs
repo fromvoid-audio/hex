@@ -661,11 +661,7 @@ fn committed_save_warning_adopts_published_token_and_keeps_next_save_valid() {
         operation: "synchronize the project directory",
         source: io::Error::other("injected durability failure"),
     });
-    let mut document = DocumentHandle {
-        path: path.clone(),
-        token,
-        saved_quality: Default::default(),
-    };
+    let mut document = DocumentHandle::bound(path.clone(), token, editor.project());
     let commit = apply_current_save_outcome(&mut document, outcome, editor.project());
 
     assert!(commit.dirty);
@@ -703,11 +699,7 @@ fn lost_file_attributes_keep_a_clean_save_and_name_the_loss_in_its_status() {
     let mut outcome =
         hex_storage::replace_existing(&path, &token, &project).expect("replace project");
     outcome.metadata_warnings = vec![metadata_warning("com.apple.metadata:_kMDItemUserTags")];
-    let mut document = DocumentHandle {
-        path: path.clone(),
-        token,
-        saved_quality: Default::default(),
-    };
+    let mut document = DocumentHandle::bound(path.clone(), token, &project);
     let commit = apply_current_save_outcome(&mut document, outcome, &project);
     assert!(!commit.dirty);
     assert!(commit.error.is_none(), "{:?}", commit.error);
