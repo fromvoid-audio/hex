@@ -56,13 +56,12 @@ pub fn build_capture_midi(
             .map(|n| n.start_ns)
             .min()
             .ok_or("no recent midi notes to capture")?;
-        let onsets_sec: Vec<f64> = phrase
-            .notes
-            .iter()
-            .map(|n| n.start_ns.saturating_sub(t0_ns) as f64 / 1_000_000_000.0)
-            .collect();
-
         let detected_tempo_bpm = if empty_project && !phrase.was_playing {
+            let onsets_sec: Vec<_> = phrase
+                .notes
+                .iter()
+                .map(|n| (n.start_ns - t0_ns) as f64 / 1e9)
+                .collect();
             estimate_tempo_bpm(&onsets_sec)
         } else {
             None
@@ -83,7 +82,20 @@ pub fn build_capture_midi(
         let phrase_beats = last_end_sec * effective_bpm / 60.0;
         let bar_len = bar_length_beats(project, clip_start);
         let bar_beats = bar_len.raw() as f64 / BeatTime::ONE.raw() as f64;
-        let bars = musical_bar_count(phrase_beats, bar_beats);
+        // Bar rounding can shorten a release just beyond the bar line,
+        // but it must never pull a new onset back onto the preceding tick.
+        let last_ns = phrase
+            .notes
+            .iter()
+            .map(|n| n.start_ns)
+            .max()
+            .unwrap_or(t0_ns);
+        let last_tick = seconds_to_beat_raw((last_ns - t0_ns) as f64 / 1e9, effective_bpm);
+        let onset_bar = (last_tick / bar_len.raw()).saturating_add(1);
+        if onset_bar > super::tempo::MAX_CAPTURE_BARS {
+            return Err("captured midi onsets exceed the 64-bar clip limit");
+        }
+        let bars = musical_bar_count(phrase_beats, bar_beats).max(onset_bar);
         let clip_length_raw = bar_len
             .raw()
             .checked_mul(bars)

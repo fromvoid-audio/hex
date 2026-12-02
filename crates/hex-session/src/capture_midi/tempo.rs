@@ -133,6 +133,8 @@ pub(super) fn bar_length_beats(project: &Project, beat: BeatTime) -> BeatTime {
         .unwrap_or_else(|_| BeatTime::from_quarters(4).unwrap_or(BeatTime::ONE))
 }
 
+pub(super) const MAX_CAPTURE_BARS: u64 = 64;
+
 pub(super) fn musical_bar_count(phrase_beats: f64, bar_beats: f64) -> u64 {
     if !phrase_beats.is_finite() || !bar_beats.is_finite() || bar_beats <= 0.0 {
         return 1;
@@ -147,7 +149,7 @@ pub(super) fn musical_bar_count(phrase_beats: f64, bar_beats: f64) -> u64 {
     } else {
         raw_bars.ceil() as u64
     };
-    bars.clamp(1, 64)
+    bars.clamp(1, MAX_CAPTURE_BARS)
 }
 
 pub(super) fn seconds_to_beat_raw(seconds: f64, bpm: f64) -> u64 {

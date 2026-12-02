@@ -653,3 +653,52 @@ fn dense_expression_keeps_onset_late_bend_and_final_value() {
         editor.execute(cmd).unwrap();
     }
 }
+
+#[test]
+fn rounded_bars_trim_only_tails_and_never_collapse_new_onsets() {
+    let (mut editor, track) = instrument_project();
+    let Created::Scene(scene) = editor
+        .execute(Command::AddScene {
+            name: "scene".into(),
+        })
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    let target = CaptureTarget::Session { scene };
+    let mut buf = CaptureMidiBuffer::new();
+    push_note(&mut buf, track, 60, 0, 2100, true, 0, 100800);
+    let clock = CaptureTransportClock {
+        playing: true,
+        arrangement_frame: 100800,
+        sample_rate: 48000,
+    };
+    let mut phrase = buf
+        .extract_latest_phrase(0, track, 2_100_000_000, clock)
+        .unwrap();
+    assert!(matches!(
+        build_capture_midi(editor.project(), &phrase, target).unwrap(),
+        CaptureMidiPlan::Session { bar_count: 1, .. }
+    ));
+    let mut late = phrase.notes[0].clone();
+    late.start_ns = 2_000_000_000;
+    phrase.notes.push(late);
+    for cents in [0, 100] {
+        phrase.notes[1].expression.pitch_offset_cents = cents;
+        let CaptureMidiPlan::Session {
+            bar_count, notes, ..
+        } = build_capture_midi(editor.project(), &phrase, target).unwrap()
+        else {
+            panic!("scene")
+        };
+        assert_eq!(bar_count, 2);
+        let start = match notes {
+            CapturedNoteBatch::Plain(v) => v[1].start,
+            CapturedNoteBatch::Expressive(v) => v[1].start,
+        };
+        assert_eq!(start, BeatTime::from_quarters(4).unwrap());
+    }
+    phrase.notes[1].start_ns = 128_000_000_000;
+    phrase.notes[1].end_ns = 128_100_000_000;
+    assert!(build_capture_midi(editor.project(), &phrase, target).is_err());
+}
