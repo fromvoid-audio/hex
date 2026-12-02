@@ -243,3 +243,31 @@ fn extension_added_collision_refuses_in_worker_and_preserves_verbatim_filename()
         Some(target.as_path())
     );
 }
+
+#[test]
+fn sample_classification_rechecks_markers_for_each_save_image() {
+    let files = Files::new();
+    let nested = files.0.join("samples/nested");
+    fs::create_dir_all(&nested).unwrap();
+    let media = nested.join("samples/take.wav");
+    let classify = || super::GeneratedRoots::new(None).relative(&media);
+    assert_eq!(classify().unwrap(), None);
+    fs::write(files.0.join(".hex-project"), []).unwrap();
+    assert_eq!(
+        classify().unwrap(),
+        Some(PathBuf::from("nested/samples/take.wav"))
+    );
+    let marker = nested.join(".hex-project");
+    fs::write(&marker, []).unwrap();
+    let mut roots = super::GeneratedRoots::new(None);
+    for i in 0..32 {
+        let name = format!("take-{i}.wav");
+        assert_eq!(
+            roots.relative(&media.with_file_name(&name)).unwrap(),
+            Some(name.into())
+        );
+    }
+    assert_eq!(roots.markers.len(), 1);
+    fs::write(marker, b"invalid").unwrap();
+    assert!(classify().is_err());
+}
