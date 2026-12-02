@@ -68,6 +68,14 @@ pub(crate) fn place_batch(
     Ok(batch::apply_with_cuts(project, incoming, &BTreeSet::new(), true, cuts)?.created)
 }
 
+/// Cold validation happens before staging reconciles links. A complete
+/// overwrite can already have removed a linked placement from the rows.
+pub(crate) fn validate_replacement(project: &mut Project) -> Result<(), Invalid> {
+    crate::clip_alias_commands::prune(project);
+    Project::from_snapshot(project.snapshot())?;
+    Ok(())
+}
+
 /// Scalar/source edits retain collection order and never run overwrite work.
 /// A prepared extent change uses the same final-row admission as a move.
 pub(crate) fn replace_audio(project: &mut Project, incoming: Clip) -> Result<Created, Invalid> {
@@ -337,7 +345,7 @@ pub(crate) fn apply(
     }
     let placement = batch::apply(project, planned, &selected, copy)?;
     if copy || placement.overwrote {
-        Project::from_snapshot(project.snapshot())?;
+        validate_replacement(project)?;
     } else {
         // Projection checked placement bounds and preserved IDs and sources.
         // Staging checks occupancy and retained roots on the changed rows.

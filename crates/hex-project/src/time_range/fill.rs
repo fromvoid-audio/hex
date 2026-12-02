@@ -194,7 +194,7 @@ pub(crate) fn paste_into(
     };
 
     crate::clip_group::place_batch(project, incoming, &cuts)?;
-    Project::from_snapshot(project.snapshot())?;
+    crate::clip_group::validate_replacement(project)?;
     Ok(Created::None)
 }
 

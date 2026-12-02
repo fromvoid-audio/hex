@@ -537,7 +537,7 @@ fn paste_rows_with_source(
     }
     crate::clip_group::place_batch(project, incoming, &cuts)?;
     // Global note/ID/source validation includes the independent Session inventory.
-    Project::from_snapshot(project.snapshot())?;
+    crate::clip_group::validate_replacement(project)?;
     Ok(Created::None)
 }
 
