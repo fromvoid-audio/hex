@@ -476,7 +476,7 @@ pub(super) fn build_catalog_with_progress(
             {
                 return Err(StreamFailureKind::SourceChanged);
             }
-            if reader.encoding() == 3 {
+            if reader.encoding() == 3 && !reader.manifest().has_finite_samples() {
                 validate_finite_with_progress(&mut reader, source_scratch, stop, &mut checked)?;
             }
             reader_pool.insert_open(definition.path.clone(), definition.reader_limits, reader)?

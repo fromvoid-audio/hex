@@ -200,6 +200,11 @@ impl EditorView {
         if let Request::ImportAudioBatch { options, .. } = &mut request {
             options.sequence_on_new_track = target.new_lane() && !target.stacked;
         }
+        if target.stacked && paths.len() > 1 {
+            self.start_import_parts(request);
+            cx.notify();
+            return;
+        }
         // Only path metadata crosses the UI queue; PCM stays on the worker.
         if self.enqueue(request) {
             self.persistence.audio_batch = Some(control);
@@ -213,7 +218,12 @@ impl EditorView {
         let Some(control) = &self.persistence.audio_batch else {
             return false;
         };
-        let progress = control.progress();
+        let local = control.progress();
+        let progress = self
+            .persistence
+            .import_display
+            .as_ref()
+            .map_or(local, |d| d.whole_progress(local));
         let elapsed_changed = self
             .persistence
             .import_display
@@ -245,6 +255,9 @@ impl EditorView {
             cx.notify();
             return true;
         };
+        if let Some(display) = &mut self.persistence.import_display {
+            display.stop_parts();
+        }
         self.status = match control.request_cancel() {
             AudioBatchCancel::Requested | AudioBatchCancel::AlreadyRequested => {
                 "audio import cancellation requested · waiting for worker"

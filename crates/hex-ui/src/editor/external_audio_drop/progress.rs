@@ -22,11 +22,19 @@ pub(in crate::editor) struct ImportDisplay {
     weights: Vec<f64>,
     destination: AudioBatchDestination,
     rows: usize,
+    installed: usize,
+    parts: Option<Parts>,
     began: Instant,
     preparing: Option<Instant>,
     last_change: Instant,
     fraction: f64,
     elapsed: u64,
+}
+
+struct Parts {
+    paths: std::vec::IntoIter<PathBuf>,
+    options: hex_session::import_batch::AudioImportOptions,
+    stopped: bool,
 }
 
 pub(super) fn phase_name(phase: Phase) -> &'static str {
@@ -58,6 +66,22 @@ fn remaining(fraction: f64, active: Duration, stalled: Duration) -> Option<u64> 
 }
 
 impl ImportDisplay {
+    pub(super) fn whole_progress(&self, mut p: AudioBatchProgress) -> AudioBatchProgress {
+        if let Some(parts) = &self.parts {
+            p.member = self.installed + 1;
+            p.completed_members += self.installed;
+            p.total_members = self.rows;
+            p.cancellation_requested |= parts.stopped;
+        }
+        p
+    }
+
+    pub(super) fn stop_parts(&mut self) {
+        if let Some(parts) = &mut self.parts {
+            parts.stopped = true;
+        }
+    }
+
     pub(super) fn observe(&mut self, p: AudioBatchProgress) -> bool {
         let now = Instant::now();
         let elapsed = now.duration_since(self.began).as_secs();
@@ -83,6 +107,100 @@ impl ImportDisplay {
 }
 
 impl EditorView {
+    /// Separate tracks can be admitted independently. Freeze policy and all
+    /// placeholders at drop; only one native publication may be in flight.
+    pub(super) fn start_import_parts(&mut self, request: Request) {
+        let request = match self.capture_audio_import_policy(request) {
+            Ok(request) => request,
+            Err(error) => {
+                self.error = Some(error.into());
+                return;
+            }
+        };
+        let Some(mut display) = self.capture_import_display(&request) else {
+            return;
+        };
+        let Request::ImportAudioBatch {
+            paths,
+            mut options,
+            context,
+            ..
+        } = request
+        else {
+            return;
+        };
+        options.history_group = Some(context.revision);
+        display.parts = Some(Parts {
+            paths: paths.into_iter(),
+            options,
+            stopped: false,
+        });
+        self.submit_import_part(display, context);
+    }
+
+    fn submit_import_part(&mut self, mut display: ImportDisplay, context: AudioBatchContext) {
+        let Some(parts) = display.parts.as_mut() else {
+            return;
+        };
+        let Some(path) = parts.paths.next() else {
+            return;
+        };
+        let (mut request, control) =
+            match Request::audio_batch(vec![path], display.destination, context) {
+                Ok(pair) => pair,
+                Err(error) => {
+                    self.error = Some(error.into());
+                    return;
+                }
+            };
+        if let Request::ImportAudioBatch { options, .. } = &mut request {
+            *options = parts.options;
+        }
+        if self.enqueue_captured_audio_import(request) {
+            display.control = control.clone();
+            self.persistence.import_display = Some(display);
+            self.persistence.audio_batch = Some(control);
+            self.persistence.audio_batch_progress = None;
+            self.error = None;
+            self.poll_audio_batch();
+        }
+    }
+
+    pub(in crate::editor) fn continue_import(&mut self, mut display: ImportDisplay, success: bool) {
+        let Some(parts) = &display.parts else { return };
+        if self.project_generation != display.generation {
+            return;
+        }
+        display.installed += usize::from(success);
+        if !success
+            || parts.stopped
+            || self.persistence.opening_project
+            || self.persistence.close_prompt_open
+        {
+            self.status = format!(
+                "import stopped · {}/{} tracks kept",
+                display.installed, display.rows
+            );
+            if let Some(error) = self.error.take() {
+                self.error = Some(error.with_context(&self.status));
+            }
+            return;
+        }
+        if display.installed == display.rows {
+            self.status = format!("{} tracks imported · one undo", display.rows);
+            return;
+        }
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let context = AudioBatchContext {
+            project_generation: self.project_generation,
+            revision: state.revision,
+            active_gesture: false,
+        };
+        self.submit_import_part(display, context);
+    }
+
     pub(in crate::editor) fn capture_import_display(
         &self,
         request: &Request,
@@ -98,6 +216,11 @@ impl EditorView {
         else {
             return None;
         };
+        // Each part inherits the complete frozen selection and progress display.
+        if options.history_group.is_some() {
+            return None;
+        }
+
         let rows = if matches!(destination, AudioBatchDestination::NewTracks { .. }) {
             if options.sequence_on_new_track {
                 1
@@ -135,6 +258,8 @@ impl EditorView {
             generation: context.project_generation,
             destination: *destination,
             rows,
+            installed: 0,
+            parts: None,
             names: paths
                 .iter()
                 .map(|p| {
@@ -167,7 +292,7 @@ impl EditorView {
                 AudioBatchDestination::NewTracks { before_track, .. } => before_track,
                 _ => None,
             };
-            (0..d.rows).map(move |row| (anchor, TrackProposal::AudioImport(row)))
+            (d.installed..d.rows).map(move |row| (anchor, TrackProposal::AudioImport(row)))
         })
     }
 
@@ -176,7 +301,7 @@ impl EditorView {
         let label = match (display, self.persistence.audio_batch_progress) {
             (_, Some(p)) if p.cancellation_requested => "canceling…",
             (_, Some(p)) if p.completed_members == p.total_members => "activating…",
-            (Some(d), Some(p)) if d.rows > 1 && row < p.completed_members => "prepared",
+            (Some(d), Some(p)) if d.rows > 1 && row < p.completed_members => "activating…",
             (Some(d), Some(p)) if d.rows > 1 && row + 1 > p.member => "queued",
             _ => "importing…",
         };
@@ -286,7 +411,13 @@ impl EditorView {
             .items_center()
             .child(theme::text(format!("audio import · {phase}")));
         let accent = rgb(theme::color(Color::Primary));
-        if !cancel && !terminal && p.phase != Phase::Committing {
+        let more = d.is_some_and(|display| {
+            display
+                .parts
+                .as_ref()
+                .is_some_and(|parts| parts.paths.len() > 0)
+        });
+        if !cancel && (more || (!terminal && p.phase != Phase::Committing)) {
             title = title.child(
                 div()
                     .id("cancel-audio-import")
@@ -314,7 +445,9 @@ impl EditorView {
                 (fraction * 100.).floor() as u32
             )
         };
-        let detail = if finishing {
+        let detail = if let Some(display) = d.filter(|display| display.parts.is_some()) {
+            format!("{}/{} ready · {name}", display.installed, p.total_members)
+        } else if finishing {
             format!("{}/{} files prepared", p.completed_members, p.total_members)
         } else {
             format!("{}/{} · {name}", index + 1, p.total_members)

@@ -191,6 +191,7 @@ impl EditorView {
         {
             self.gain_recorder.arm_failed();
         }
+        let mut import_receipt = None;
         let mut recorded_audio_failed_path = None;
         if event
             .audio_batch_complete
@@ -207,7 +208,11 @@ impl EditorView {
             } else {
                 self.audio_recorder.pending_commit_path = None;
             }
-            self.persistence.import_display = None;
+            import_receipt = self
+                .persistence
+                .import_display
+                .take()
+                .map(|display| (display, event.error.is_none()));
             self.persistence.audio_batch = None;
             self.persistence.audio_batch_progress = None;
         }
@@ -1257,6 +1262,9 @@ impl EditorView {
                 .any(|request| matches!(request, Request::ReloadPlugin { .. }))
         {
             self.device_panel.reloading_plugins.clear();
+        }
+        if let Some((display, success)) = import_receipt {
+            self.continue_import(display, success);
         }
         self.start_ahead_time_duplicate();
         self.continue_time_duplicate(time_duplicate_repeats);

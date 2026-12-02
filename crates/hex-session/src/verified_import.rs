@@ -473,10 +473,11 @@ impl Session {
         let limits = self.native_reservation;
         let max_frames = self.max_resident_frames;
         let shutdown = &self.shutdown;
-        let (_, (created, prepared)) = self.editor.execute_audio_imports_with_track_gain_prepared(
+        let (_, (created, prepared)) = self.editor.execute_grouped_audio_imports_prepared(
             commands,
             hex_project::AudioImportWarp::Off,
             options.new_track_gain,
+            options.history_group,
             |candidate, results| {
                 let created = crate::import_batch::normalize_imports(
                     candidate,

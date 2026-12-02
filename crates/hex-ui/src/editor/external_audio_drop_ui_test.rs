@@ -224,6 +224,28 @@ fn receive_worker(
     }
 }
 
+// Hold the next acknowledgement so one intermediate repaint is deterministic.
+fn first_part(editor: &gpui::Entity<super::EditorView>, cx: &mut TestAppContext, cancel: bool) {
+    let deadline = crate::test_wait::hang_deadline();
+    loop {
+        if let Ok(event) = editor.read_with(cx, |v, _| v.service.try_event()) {
+            let done = event.audio_batch_complete.is_some();
+            editor.update(cx, |view, cx| {
+                if cancel && done {
+                    view.cancel_audio_batch(cx);
+                }
+                view.receive(event);
+                cx.notify();
+            });
+            if done {
+                break;
+            }
+        }
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+}
+
 #[gpui::test]
 fn external_audio_batch_ui_to_real_service_orders_media_and_whole_undo_redo(
     cx: &mut TestAppContext,
@@ -304,6 +326,15 @@ fn external_audio_batch_ui_to_real_service_orders_media_and_whole_undo_redo(
             assert_eq!(view.arrangement_list_track_index(1), None);
         });
     }
+    first_part(&editor, cx, false);
+    visual.run_until_parked();
+    assert!(visual.debug_bounds("import-track-0").is_none());
+    assert!(visual.debug_bounds("import-track-1").is_some());
+    editor.read_with(cx, |view, _| {
+        assert_eq!(view.arrangement_list_track_index(0), Some(0));
+        assert_eq!(view.arrangement_list_track_index(1), None);
+        assert_eq!(view.state.as_ref().unwrap().waveforms.len(), 1);
+    });
     receive_worker(&editor, cx, false);
     visual.run_until_parked();
     assert!(visual.debug_bounds("audio-import-progress").is_none());
@@ -314,7 +345,7 @@ fn external_audio_batch_ui_to_real_service_orders_media_and_whole_undo_redo(
 
     editor.read_with(cx, |view, _| {
         let state = view.state.as_ref().unwrap();
-        assert_eq!(state.revision, 1);
+        assert_eq!(state.revision, 2);
         assert!(state.unsaved);
         assert_eq!(state.waveforms.len(), 2);
         assert!(view.persistence.audio_batch.is_none());
@@ -626,6 +657,55 @@ fn finder_revalidates_after_hover_and_recovers_from_missing_member(cx: &mut Test
             assert_eq!(state.project.tracks().len(), usize::from(retry));
             assert_eq!(state.project.assets().count(), usize::from(retry));
             assert_eq!(view.error.is_none(), retry);
+        });
+    }
+}
+
+#[gpui::test]
+fn interrupted_stem_import_keeps_only_acknowledged_tracks_and_one_undo(cx: &mut TestAppContext) {
+    let files = BatchFiles::new();
+    let paths = vec![
+        files.wav("a.wav", 48000, 32),
+        files.wav("b.wav", 48000, 32),
+        files.0.join("missing.wav"),
+    ];
+    for cancel in [false, true] {
+        let (handle, editor) = editor_window(
+            cx,
+            hex_project::Project::new(48000).unwrap(),
+            Arc::default(),
+        );
+        receive_worker(&editor, cx, true);
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.run_until_parked();
+        let position = visual.debug_bounds("arrangement-content").unwrap().center();
+        visual.simulate_mouse_move(
+            position,
+            None,
+            Modifiers {
+                alt: true,
+                ..Default::default()
+            },
+        );
+        visual.update(|w, cx| {
+            editor.update(cx, |view, cx| view.drop_external_audio_paths(&paths, w, cx))
+        });
+        first_part(&editor, cx, cancel);
+        receive_worker(&editor, cx, false);
+        visual.run_until_parked();
+        assert!(visual.debug_bounds("import-track-2").is_none());
+        editor.update(cx, |view, _| {
+            assert_eq!(
+                view.state.as_ref().unwrap().project.tracks().len(),
+                if cancel { 1 } else { 2 }
+            );
+            assert!(view.status.contains("tracks kept"), "{}", view.status);
+            assert_eq!(view.error.is_some(), !cancel);
+            assert!(view.enqueue(hex_session::service::Request::Undo));
+        });
+        receive_worker(&editor, cx, false);
+        editor.read_with(cx, |view, _| {
+            assert!(view.state.as_ref().unwrap().project.tracks().is_empty())
         });
     }
 }

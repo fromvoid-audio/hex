@@ -7,7 +7,10 @@ use std::{
     fs::File,
     io::{self, Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
     time::SystemTime,
 };
 
@@ -41,7 +44,15 @@ impl VerifiedWavReaderLimits {
 /// a second copy.
 #[derive(Clone, Debug)]
 pub struct VerifiedWavManifest {
-    facts: Arc<ManifestFacts>,
+    facts: Arc<SharedManifest>,
+}
+
+// The proof describes the hashed content, never a pathname. Keep it out
+// of identity comparisons. Later reads still verify every served page.
+#[derive(Debug)]
+struct SharedManifest {
+    identity: ManifestFacts,
+    finite: AtomicBool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -54,34 +65,39 @@ struct ManifestFacts {
 
 impl PartialEq for VerifiedWavManifest {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.facts, &other.facts) || self.facts == other.facts
+        Arc::ptr_eq(&self.facts, &other.facts) || self.facts.identity == other.facts.identity
     }
 }
 impl Eq for VerifiedWavManifest {}
 
 impl VerifiedWavManifest {
+    /// True only after a complete digest-checked finite float decode.
+    pub fn has_finite_samples(&self) -> bool {
+        self.facts.finite.load(Ordering::Relaxed)
+    }
+
     /// Sized DATA in the shared manifest owner, excluding its digest backing
     /// and opaque Arc/allocator metadata. Count each actual owner or charge a
     /// conservative reservation per retained reader handle.
     pub const fn owner_payload_bytes() -> usize {
-        std::mem::size_of::<ManifestFacts>()
+        std::mem::size_of::<SharedManifest>()
     }
 
     pub fn fingerprint(&self) -> &[u8; DIGEST_BYTES] {
-        &self.facts.fingerprint
+        &self.facts.identity.fingerprint
     }
     pub fn file_len(&self) -> u64 {
-        self.facts.file_len
+        self.facts.identity.file_len
     }
     pub fn modified(&self) -> SystemTime {
-        self.facts.modified
+        self.facts.identity.modified
     }
     pub fn page_digests(&self) -> &[[u8; DIGEST_BYTES]] {
-        &self.facts.page_digests
+        &self.facts.identity.page_digests
     }
     /// Allocated digest-vector payload, excluding allocator metadata.
     pub fn manifest_bytes(&self) -> usize {
-        self.facts.page_digests.capacity() * DIGEST_BYTES
+        self.facts.identity.page_digests.capacity() * DIGEST_BYTES
     }
 }
 
@@ -118,6 +134,7 @@ pub struct VerifiedWavReader {
 /// A control-side verification pass borrowing its reader. Dropping this value
 /// does not certify coverage; `finish` must verify every remaining page.
 pub struct VerifiedWavCoverage<'a> {
+    decoded_prefix: u64,
     reader: &'a mut VerifiedWavReader,
     covered: Vec<u8>,
     failed: bool,
@@ -222,11 +239,14 @@ impl VerifiedWavReader {
         check_metadata(&file, captured_len, captured_modified)?;
         let fingerprint = manifest_fingerprint(&page_digests);
         let manifest = VerifiedWavManifest {
-            facts: Arc::new(ManifestFacts {
-                file_len: captured_len,
-                modified: captured_modified,
-                fingerprint,
-                page_digests,
+            facts: Arc::new(SharedManifest {
+                finite: AtomicBool::new(false),
+                identity: ManifestFacts {
+                    file_len: captured_len,
+                    modified: captured_modified,
+                    fingerprint,
+                    page_digests,
+                },
             }),
         };
         if let Some(layout) = verified_page0_layout {
@@ -399,6 +419,7 @@ impl VerifiedWavReader {
         // is verified from disk during this pass.
         self.cached_page = None;
         Ok(VerifiedWavCoverage {
+            decoded_prefix: 0,
             reader: self,
             covered,
             failed: false,
@@ -695,6 +716,13 @@ impl VerifiedWavCoverage<'_> {
             &mut cancelled,
             Some(&mut self.covered),
         );
+        if let Ok(count) = result
+            && start_frame <= self.decoded_prefix
+        {
+            self.decoded_prefix = self
+                .decoded_prefix
+                .max(start_frame.saturating_add(count as u64));
+        }
         if result.is_err() {
             output.fill([0.0; 2]);
             self.failed = true;
@@ -747,7 +775,13 @@ impl VerifiedWavCoverage<'_> {
         if cancelled() {
             return Err(ImportError::Cancelled);
         }
-        check_metadata(&reader.file, len, modified)
+        check_metadata(&reader.file, len, modified)?;
+        // Float decoders refuse non-finite samples. Digest coverage alone
+        // does not establish this: every audio frame must have been decoded.
+        if reader.encoding() == 3 && self.decoded_prefix == reader.source_frames() {
+            reader.manifest.facts.finite.store(true, Ordering::Relaxed);
+        }
+        Ok(())
     }
 }
 
