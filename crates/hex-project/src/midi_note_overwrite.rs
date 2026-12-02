@@ -226,8 +226,7 @@ impl MidiNoteOverwriteGeometry {
             let intervals = union
                 .get_mut(usize::from(note.pitch))
                 .ok_or(Invalid("midi note pitch must be 0..127"))?;
-            *gate = prefix(intervals, note.start.raw(), end);
-            cover(intervals, note.start.raw(), end);
+            *gate = cover(intervals, note.start.raw(), end);
         }
         Ok(Self {
             union,
@@ -396,19 +395,31 @@ fn prefix(intervals: &BTreeMap<u64, u64>, start: u64, end: u64) -> Option<BeatTi
         .map(BeatTime::from_raw)
 }
 
-fn cover(intervals: &mut BTreeMap<u64, u64>, mut start: u64, mut end: u64) {
+/// Add the complete authored interval, returning its prefix still audible
+/// before the first already-covered beat. Adjacent coverage coalesces
+/// without shortening the prefix.
+fn cover(intervals: &mut BTreeMap<u64, u64>, start: u64, mut end: u64) -> Option<BeatTime> {
+    let mut cut = end;
+    let mut left_edge = start;
     if let Some((&left, &right)) = intervals.range(..=start).next_back()
         && right >= start
     {
-        start = left;
-        end = end.max(right);
+        if right >= end {
+            return None;
+        }
+        if right > start {
+            cut = start;
+        }
+        left_edge = left;
         intervals.remove(&left);
     }
     while let Some((&left, &right)) = intervals.range(start..=end).next() {
+        cut = cut.min(left);
         end = end.max(right);
         intervals.remove(&left);
     }
-    intervals.insert(start, end);
+    intervals.insert(left_edge, end);
+    (cut > start).then(|| BeatTime::from_raw(cut - start))
 }
 
 /// Apply an already validated source-sized plan without allocation or ID changes.
