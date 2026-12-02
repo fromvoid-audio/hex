@@ -335,3 +335,12 @@ pub(in crate::editor) fn test_tap_loop_key(visual: &mut gpui::VisualTestContext)
     test_section_loop_key(visual, false);
     visual.run_until_parked();
 }
+
+#[cfg(all(test, feature = "ui-test-support"))]
+pub(in crate::editor) fn test_tap_loop_shortcut(visual: &mut gpui::VisualTestContext, key: &str) {
+    if key == "l" {
+        test_tap_loop_key(visual);
+    } else {
+        visual.simulate_keystrokes(key);
+    }
+}

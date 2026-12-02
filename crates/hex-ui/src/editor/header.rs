@@ -9,7 +9,7 @@ pub(super) const WINDOW_CONTROL_HEIGHT: f32 = TOOLBAR_HEIGHT;
 // Keep every transport action, full view name and useful output status at the
 // minimum window width. Reserve the wide single-row bar for the three-zone
 // layout with the longest input policy, position readout and status indicators.
-pub(super) const WIDE_TOOLBAR_MIN_WIDTH: f32 = 1_264.0;
+pub(super) const WIDE_TOOLBAR_MIN_WIDTH: f32 = 1_288.0;
 pub(super) fn toolbar_height(width: f32) -> f32 {
     if width < WIDE_TOOLBAR_MIN_WIDTH {
         // Two full rows plus the existing bottom divider.
