@@ -39,6 +39,30 @@ struct CaptureContext {
     anchor_ns: u64,
     sample_rate: u32,
     recording_midi: bool,
+    loop_region: Option<hex_project::LoopRegion>,
+}
+
+impl CaptureContext {
+    fn frame_at(&self, now_ns: u64) -> u64 {
+        if !self.playing {
+            return self.anchor_frame;
+        }
+        let elapsed = now_ns
+            .saturating_sub(self.anchor_ns)
+            .min(MAX_INTERPOLATION_NS);
+        let frames = (u128::from(elapsed) * u128::from(self.sample_rate) / 1_000_000_000) as u64;
+        // Playback advances linearly if the user sought to or past the loop end.
+        if let Some(region) = self.loop_region
+            && region.enabled()
+            && self.anchor_frame < region.end()
+        {
+            let remaining = region.end() - self.anchor_frame;
+            if frames >= remaining {
+                return region.start() + (frames - remaining) % (region.end() - region.start());
+            }
+        }
+        self.anchor_frame.saturating_add(frames)
+    }
 }
 
 /// The UI publishes to the inactive slot. A producer only tries a read
@@ -56,7 +80,17 @@ impl CaptureMidiIngress {
     #[cfg(test)]
     pub(super) fn for_test_track(track: TrackId) -> (Arc<Self>, Receiver<CaptureMidiEvent>) {
         let (input, rx) = Self::new();
-        input.update_snapshot(1, Some(track), false, 0, 48_000, false);
+        input.update_snapshot(
+            1,
+            Some(track),
+            CaptureTransportClock {
+                playing: false,
+                arrangement_frame: 0,
+                sample_rate: 48_000,
+            },
+            false,
+            None,
+        );
         (input, rx)
     }
 
@@ -77,15 +111,13 @@ impl CaptureMidiIngress {
         self.epoch.elapsed().as_nanos().min(u128::from(u64::MAX)) as u64
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn update_snapshot(
         &self,
         generation: u64,
         track: Option<TrackId>,
-        playing: bool,
-        arrangement_frame: u64,
-        sample_rate: u32,
+        transport: CaptureTransportClock,
         recording_midi: bool,
+        loop_region: Option<hex_project::LoopRegion>,
     ) {
         let next = 1 - self.current.load(Relaxed);
         *self.snapshots[next]
@@ -93,10 +125,11 @@ impl CaptureMidiIngress {
             .unwrap_or_else(|e| e.into_inner()) = CaptureContext {
             generation,
             track,
-            playing,
-            anchor_frame: arrangement_frame,
+            playing: transport.playing,
+            anchor_frame: transport.arrangement_frame,
             anchor_ns: self.now_ns(),
-            sample_rate: sample_rate.max(1),
+            sample_rate: transport.sample_rate.max(1),
+            loop_region,
             recording_midi,
         };
         self.current.store(next, Release);
@@ -129,22 +162,14 @@ impl CaptureMidiIngress {
             track: Some(track),
             recording_midi: false,
             playing,
-            anchor_frame,
-            anchor_ns,
             sample_rate,
+            ..
         } = context
         else {
             return;
         };
         let now_ns = self.now_ns();
-        let arrangement_frame = if playing {
-            let delta_ns = now_ns.saturating_sub(anchor_ns).min(MAX_INTERPOLATION_NS);
-            let delta_frames =
-                (u128::from(delta_ns) * u128::from(sample_rate) / 1_000_000_000) as u64;
-            anchor_frame.saturating_add(delta_frames)
-        } else {
-            anchor_frame
-        };
+        let arrangement_frame = context.frame_at(now_ns);
         let event = CaptureMidiEvent {
             generation,
             track,
@@ -297,10 +322,13 @@ impl EditorView {
         self.capture_midi.ingress.update_snapshot(
             self.project_generation,
             target_track,
-            transport.playing,
-            transport.arrangement_frame,
-            transport.sample_rate,
+            transport,
             recording_midi,
+            self.audio_pub
+                .audible_playback
+                .as_ref()
+                .filter(|audible| audible.project_generation == self.project_generation)
+                .and_then(|audible| audible.state.project.loop_region()),
         );
     }
 
