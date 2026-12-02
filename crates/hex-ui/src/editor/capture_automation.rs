@@ -621,11 +621,7 @@ impl EditorView {
     }
 
     pub(super) fn capture_automation(&mut self, cx: &mut Context<Self>) {
-        if self.gain_recorder.blocks_edits()
-            || self.native_automation_recorder.busy()
-            || self.audio_recorder.blocks_edits()
-            || self.midi_editor.recorder.blocks_edits()
-        {
+        if self.recording_blocks_capture() {
             self.error = Some("finish active recording before capturing automation".into());
             return;
         }
@@ -667,6 +663,7 @@ impl EditorView {
                     }
                     view.capture_automation.planning = false;
                     if view.edit_pending()
+                        || view.recording_blocks_capture()
                         || view.state.as_ref().is_none_or(|s| s.revision != revision)
                     {
                         view.error = Some(

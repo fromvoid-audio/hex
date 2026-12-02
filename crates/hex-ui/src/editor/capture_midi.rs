@@ -215,6 +215,7 @@ pub(super) struct CaptureMidiState {
     rx: Receiver<CaptureMidiEvent>,
     buffer: CaptureMidiBuffer,
     pending: Option<(u64, TrackId, u64, String)>,
+    planning: bool,
     pending_auto_play: bool,
     last_has_capturable: bool,
 }
@@ -233,6 +234,7 @@ impl CaptureMidiState {
             rx,
             buffer: CaptureMidiBuffer::new(),
             pending: None,
+            planning: false,
             pending_auto_play: false,
             last_has_capturable: false,
         }
@@ -243,6 +245,7 @@ impl CaptureMidiState {
     }
 
     pub(super) fn reset(&mut self) {
+        self.planning = false;
         self.buffer.clear();
         self.ingress.incomplete.store(false, Release);
         self.ingress.has_pending.store(false, Release);
@@ -385,7 +388,14 @@ impl EditorView {
         }
     }
 
-    pub(super) fn capture_midi(&mut self) {
+    pub(super) fn recording_blocks_capture(&self) -> bool {
+        self.gain_recorder.blocks_edits()
+            || self.native_automation_recorder.busy()
+            || self.audio_recorder.blocks_edits()
+            || self.midi_editor.recorder.blocks_edits()
+    }
+
+    pub(super) fn capture_midi(&mut self, cx: &mut gpui::Context<Self>) {
         self.sync_capture_midi_snapshot();
         if let Err(reason) = self
             .capture_midi
@@ -394,14 +404,12 @@ impl EditorView {
             self.error = Some(reason.into());
             return;
         }
-        if self.midi_editor.recorder.blocks_edits()
-            || self.audio_recorder.blocks_edits()
-            || self.gain_recorder.blocks_edits()
-        {
+        if self.recording_blocks_capture() {
             self.error = Some("finish active recording before capturing midi".into());
             return;
         }
-        if self.edit_pending() || self.capture_midi.pending.is_some() {
+        if self.edit_pending() || self.capture_midi.planning || self.capture_midi.pending.is_some()
+        {
             self.error = Some("wait for pending edits before capturing midi".into());
             return;
         }
@@ -446,7 +454,49 @@ impl EditorView {
             }
         };
 
-        let plan = match build_capture_midi(&state.project, &phrase, target) {
+        let through = phrase.latest_event_ns;
+        if phrase.notes.len() > 512 {
+            let generation = self.project_generation;
+            let revision = state.revision;
+            let project = state.project.clone();
+            self.capture_midi.planning = true;
+            self.status = "preparing midi capture".into();
+            cx.spawn(async move |this, cx| {
+                let plan = cx
+                    .background_executor()
+                    .spawn(async move { build_capture_midi(&project, &phrase, target) })
+                    .await;
+                let _ = this.update(cx, |view, cx| {
+                    if view.project_generation != generation {
+                        return;
+                    }
+                    view.capture_midi.planning = false;
+                    if view.edit_pending()
+                        || view.recording_blocks_capture()
+                        || view.state.as_ref().is_none_or(|s| s.revision != revision)
+                    {
+                        view.error =
+                            Some("project changed during midi capture · retry capture".into());
+                    } else {
+                        view.submit_midi_capture(plan, target_track, through);
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            return;
+        }
+        let plan = build_capture_midi(&state.project, &phrase, target);
+        self.submit_midi_capture(plan, target_track, through);
+    }
+
+    fn submit_midi_capture(
+        &mut self,
+        plan: Result<CaptureMidiPlan, &'static str>,
+        track: TrackId,
+        through: u64,
+    ) {
+        let plan = match plan {
             Ok(plan) => plan,
             Err(reason) => {
                 self.error = Some(reason.into());
@@ -502,12 +552,7 @@ impl EditorView {
         })) {
             return;
         }
-        self.capture_midi.pending = Some((
-            self.project_generation,
-            phrase.track,
-            phrase.latest_event_ns,
-            status,
-        ));
+        self.capture_midi.pending = Some((self.project_generation, track, through, status));
         self.capture_midi.pending_auto_play = auto_play;
         self.status = "capturing midi".into();
         self.wake_poll();
@@ -694,6 +739,66 @@ mod tests {
     }
 
     #[gpui::test]
+    fn dense_capture_retries_after_concurrent_edit(cx: &mut TestAppContext) {
+        let (mut visual, editor, _env, track) = live_instrument_window(cx, None);
+        editor.update(&mut visual, |view, cx| {
+            view.selected_track = Some(track);
+            for i in 0..600 {
+                view.capture_midi.buffer.push(CaptureMidiEvent {
+                    generation: view.project_generation,
+                    track,
+                    timestamp_ns: i * 125_000_000,
+                    transport: CaptureTransportClock {
+                        playing: false,
+                        arrangement_frame: 0,
+                        sample_rate: 48_000,
+                    },
+                    kind: CaptureMidiEventKind::NoteOn {
+                        channel: 0,
+                        pitch: 60,
+                        velocity: 100,
+                    },
+                });
+            }
+            view.capture_midi(cx);
+            assert!(view.capture_midi.planning);
+            assert!(view.enqueue(Request::Edit(Command::ToggleMute(track))));
+        });
+        visual.run_until_parked();
+        pump(&editor, &mut visual);
+        editor.update(&mut visual, |view, cx| {
+            assert!(!view.capture_midi.planning);
+            assert!(view.has_capturable_midi());
+            assert!(
+                view.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .track(track)
+                    .unwrap()
+                    .midi_clips()
+                    .is_empty()
+            );
+            view.capture_midi(cx);
+        });
+        visual.run_until_parked();
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert!(!view.has_capturable_midi());
+            let clips = view
+                .state
+                .as_ref()
+                .unwrap()
+                .project
+                .track(track)
+                .unwrap()
+                .midi_clips();
+            assert_eq!(clips.len(), 1);
+            assert_eq!(clips[0].notes().len(), 600);
+        });
+    }
+
+    #[gpui::test]
     fn stopped_empty_project_capture_detects_tempo_creates_loop_and_starts_playback(
         cx: &mut TestAppContext,
     ) {
@@ -868,7 +973,7 @@ mod tests {
                     pitch: 67,
                 },
             });
-            view.capture_midi();
+            view.capture_midi(cx);
             cx.notify();
         });
 
@@ -941,7 +1046,7 @@ mod tests {
                     pitch: 72,
                 },
             });
-            view.capture_midi();
+            view.capture_midi(cx);
             cx.notify();
         });
         for _ in 0..4 {
