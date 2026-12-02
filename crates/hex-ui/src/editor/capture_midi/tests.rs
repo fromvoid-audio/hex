@@ -309,6 +309,44 @@ fn dense_capture_retries_after_concurrent_edit(cx: &mut TestAppContext) {
         assert_eq!(clips.len(), 1);
         assert_eq!(clips[0].notes().len(), 600);
     });
+    // A one-note overdub still has a dense destination.
+    editor.update(&mut visual, |view, cx| {
+        if !view.midi_overdub_enabled() {
+            view.toggle_midi_overdub();
+        }
+        view.capture_midi.buffer.push(CaptureMidiEvent {
+            generation: view.project_generation,
+            track,
+            timestamp_ns: 80_000_000_000,
+            transport: CaptureTransportClock {
+                playing: true,
+                arrangement_frame: 0,
+                sample_rate: 48_000,
+            },
+            kind: CaptureMidiEventKind::NoteOn {
+                channel: 0,
+                pitch: 67,
+                velocity: 80,
+            },
+        });
+        view.capture_midi(cx);
+        assert!(view.capture_midi.planning);
+    });
+    visual.run_until_parked();
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.has_capturable_midi());
+        let clips = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(track)
+            .unwrap()
+            .midi_clips();
+        assert_eq!(clips.len(), 1);
+        assert_eq!(clips[0].notes().len(), 601);
+    });
 }
 
 #[gpui::test]

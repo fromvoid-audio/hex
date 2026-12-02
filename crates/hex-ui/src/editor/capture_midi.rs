@@ -27,6 +27,7 @@ use std::{
 };
 
 const MAX_DRAIN_PER_TICK: usize = 512;
+const MAX_INLINE_NOTES: usize = 512;
 const MAX_INTERPOLATION_NS: u64 = 250_000_000;
 
 #[derive(Clone, Copy, Default)]
@@ -478,7 +479,18 @@ impl EditorView {
 
         self.capture_midi.stopped_during_planning = false;
         let through = phrase.latest_event_ns;
-        if phrase.notes.len() > 512 {
+        // Flattening an overdub may project far more existing notes than
+        // the incoming phrase. Bound inline work without expanding loops.
+        let mut count = phrase.notes.len();
+        let dense_overdub = matches!(target, CaptureTarget::Arrangement { overdub: true, .. })
+            && state.project.track(target_track).is_some_and(|track| {
+                track.midi_clips().len() > MAX_INLINE_NOTES
+                    || track.midi_clips().iter().any(|clip| {
+                        count = count.saturating_add(clip.notes().len());
+                        count > MAX_INLINE_NOTES || clip.first_repeat_boundary().is_some()
+                    })
+            });
+        if phrase.notes.len() > MAX_INLINE_NOTES || dense_overdub {
             let generation = self.project_generation;
             let revision = state.revision;
             let project = state.project.clone();
