@@ -118,6 +118,7 @@ pub(super) fn retime(
         old_fade.out_curve(),
     )?
     .with_curve_positions(old_fade.in_position(), old_fade.out_position())?
+    .with_endpoint_floors(old_fade.in_floor(), old_fade.out_floor())?
     .with_curve_laws(old_fade.curve_laws());
     domain.fade_projection = Some(AudioFadeProjection {
         tempo: tempo.clone(),

@@ -268,7 +268,8 @@ impl ProjectedOuterAudioFade<'_> {
                 fade.in_curve(),
                 fade.out_curve(),
             )?
-            .with_curve_positions(fade.in_position(), fade.out_position())
+            .with_curve_positions(fade.in_position(), fade.out_position())?
+            .with_endpoint_floors(fade.in_floor(), fade.out_floor())
             .map(|placed| placed.with_curve_laws(fade.curve_laws()))
     }
 

@@ -92,6 +92,7 @@ impl AudioEventFade {
                 self.shape.out_curve(),
             )?
             .with_curve_positions(self.shape.in_position(), self.shape.out_position())?
+            .with_endpoint_floors(self.shape.in_floor(), self.shape.out_floor())?
             .with_curve_laws(self.shape.curve_laws()),
         )
     }

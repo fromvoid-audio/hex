@@ -260,6 +260,7 @@ impl AudioClipEdit {
             domain.fade.out_curve(),
         )?
         .with_curve_positions(domain.fade.in_position(), domain.fade.out_position())?
+        .with_endpoint_floors(domain.fade.in_floor(), domain.fade.out_floor())?
         .with_curve_laws(domain.fade.curve_laws());
         domain.fade_start = 0;
         domain.fade_projection = None;

@@ -29,6 +29,10 @@ impl From<ClipFlavorDto> for ClipFlavor {
     }
 }
 
+fn is_default_floors(floors: &[u16; 2]) -> bool {
+    *floors == [0, 0]
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(in super::super) struct FadeDto {
@@ -41,6 +45,8 @@ pub(in super::super) struct FadeDto {
     bends: [i16; 2],
     positions: [u16; 2],
     smooth: [bool; 2],
+    #[serde(default, skip_serializing_if = "is_default_floors")]
+    floors: [u16; 2],
 }
 
 impl From<ClipFade> for FadeDto {
@@ -55,6 +61,7 @@ impl From<ClipFade> for FadeDto {
             bends: [f.in_curve(), f.out_curve()],
             positions: [f.in_position(), f.out_position()],
             smooth: f.curve_laws().map(|law| law == FadeCurveLaw::SmoothStep),
+            floors: f.endpoint_floors(),
         }
     }
 }
@@ -66,6 +73,7 @@ impl TryFrom<FadeDto> for ClipFade {
         let shaped = base
             .with_shape(f.in_start, f.out_end, f.bends[0], f.bends[1])
             .and_then(|fade| fade.with_curve_positions(f.positions[0], f.positions[1]))
+            .and_then(|fade| fade.with_endpoint_floors(f.floors[0], f.floors[1]))
             .map_err(invalid)?;
         Ok(shaped.with_curve_laws(f.smooth.map(|smooth| {
             if smooth {
