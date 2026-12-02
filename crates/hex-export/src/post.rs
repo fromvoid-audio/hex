@@ -19,7 +19,7 @@ const MAX_TARGET_SAMPLE_RATE: u32 = 192_000;
 /// Covers > 2 hours at 48 kHz while preventing runaway allocations.
 pub(crate) const MAX_POST_PROCESSED_FRAMES: usize = 360_000_000;
 /// Converted frames rendered between cooperative cancellation polls during SRC.
-const SRC_CANCEL_CHUNK_FRAMES: usize = 16_384;
+const SRC_CANCEL_CHUNK_FRAMES: usize = crate::wav_pipeline::PIPELINE_CHUNK_FRAMES;
 /// Frames processed between cooperative cancellation polls and progress updates
 /// during normalization, integrated loudness, and 4x true-peak measurement.
 const POST_CANCEL_CHUNK_FRAMES: usize = 4_096;
@@ -185,29 +185,38 @@ fn resample_export_frames_with_hook(
     }
     let output_capacity = usize::try_from(plan.output_frames())
         .map_err(|_| ExportError::Invalid("resampled export frame count exceeds range"))?;
-    control.check()?;
-    let mut output = Vec::new();
-    output
-        .try_reserve_exact(output_capacity)
-        .map_err(|_| ExportError::Invalid("could not allocate resampled export buffer"))?;
-    output.resize(output_capacity, [0.0; 2]);
     control.add_total(output_capacity as u64);
-    let mut window_start = 0_u64;
-    for (chunk_index, window) in output.chunks_mut(SRC_CANCEL_CHUNK_FRAMES).enumerate() {
-        control.check()?;
-        plan.render_window(0, &frames, window_start, window)
+    fill_pcm(output_capacity, control, |start, window| {
+        plan.render_window(0, &frames, start as u64, window)
             .map_err(map_conversion_error)?;
-        let count = u64::try_from(window.len())
-            .map_err(|_| ExportError::Invalid("resampled export window range overflows"))?;
-        window_start = window_start.checked_add(count).ok_or(ExportError::Invalid(
-            "resampled export window range overflows",
-        ))?;
         control.advance(window.len());
-        after_chunk(chunk_index);
-    }
-    drop(frames);
+        after_chunk(start / SRC_CANCEL_CHUNK_FRAMES);
+        Ok(())
+    })
+}
+
+/// Reserve once, but touch memory only as rendering or conversion advances.
+/// Cancellation never needs to wait for initialization of the remaining PCM.
+pub(crate) fn fill_pcm(
+    count: usize,
+    control: &ExportControl,
+    mut fill: impl FnMut(usize, &mut [Frame]) -> Result<(), ExportError>,
+) -> Result<Vec<Frame>, ExportError> {
     control.check()?;
-    Ok(output)
+    let mut pcm = Vec::new();
+    pcm.try_reserve_exact(count)
+        .map_err(|_| ExportError::Invalid("could not allocate post-processed export buffer"))?;
+    while pcm.len() < count {
+        control.check()?;
+        let start = pcm.len();
+        pcm.resize(
+            start + (count - start).min(crate::wav_pipeline::PIPELINE_CHUNK_FRAMES),
+            [0.0; 2],
+        );
+        fill(start, &mut pcm[start..])?;
+    }
+    control.check()?;
+    Ok(pcm)
 }
 
 /// Measure 4x oversampled inter-sample true peak using a 4-phase, 12-tap-per-phase
@@ -1141,6 +1150,27 @@ mod tests {
             .validate()
             .is_err()
         );
+    }
+
+    #[test]
+    fn source_and_converted_pcm_fill_only_complete_requested_windows() {
+        let n = SRC_CANCEL_CHUNK_FRAMES;
+        let control = ExportControl::default();
+        let mut windows = Vec::new();
+        let out = fill_pcm(n + 3, &control, |start, frames| {
+            windows.push((start, frames.len()));
+            frames.fill([start as f32; 2]);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(windows, [(0, n), (n, 3)]);
+        assert_eq!(out[n..], [[n as f32; 2]; 3]);
+        let result = fill_pcm(n * 8, &control, |start, frames| {
+            assert_eq!((start, frames.len()), (0, n));
+            control.cancel();
+            Ok(())
+        });
+        assert!(matches!(result, Err(ExportError::Cancelled)));
     }
 
     #[test]
