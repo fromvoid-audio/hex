@@ -330,9 +330,24 @@ pub struct CompensationRuntime {
     /// Transactional uniform-run stamp history overlay: `(committed, speculative)`.
     stamp_history: (StampHistoryState, StampHistoryState),
     transaction_active: bool,
+    direct_commit: bool,
 }
 
 impl CompensationRuntime {
+    /// Enable or disable direct-commit mode on all compensation delay edges
+    /// and transport stamp history for non-rolling-back offline export renders.
+    /// Disabling while no transaction is active resynchronizes shadow banks
+    /// from `scratch` so transactional rollback remains exact.
+    pub fn set_direct_commit(&mut self, enabled: bool) {
+        if self.direct_commit && !enabled && !self.transaction_active {
+            self.stamps.sync_committed_from_scratch();
+        }
+        self.direct_commit = enabled;
+        for edge in &mut self.edges {
+            edge.set_direct_commit(enabled);
+        }
+    }
+
     pub(crate) fn visit_owned_candidate_storage<'a>(
         &'a self,
         ledger: &mut crate::AudioRootStorageLedger<'a>,
@@ -346,6 +361,7 @@ impl CompensationRuntime {
             stamp_streak: _,
             stamp_history: _,
             transaction_active,
+            direct_commit: _,
         } = self;
         if *transaction_active {
             return Err(crate::AudioStorageError::SourceMismatch);
@@ -421,6 +437,7 @@ impl CompensationRuntime {
             stamp_streak: (StampStreak::default(), StampStreak::default()),
             stamp_history: (StampHistoryState::default(), StampHistoryState::default()),
             transaction_active: false,
+            direct_commit: false,
         })
     }
 
@@ -946,7 +963,11 @@ impl CompensationRuntime {
         for edge in &mut self.edges {
             edge.commit_transaction()?;
         }
-        self.stamps.commit();
+        if self.direct_commit {
+            self.stamps.commit_direct();
+        } else {
+            self.stamps.commit();
+        }
         self.stamp_streak.0 = self.stamp_streak.1;
         self.stamp_history.0 = self.stamp_history.1;
         self.transaction_active = false;
@@ -1057,7 +1078,8 @@ impl CompensationRuntime {
         let source_cap = source.stamps.capacity();
         match source.stamp_history.0.mode {
             StampStorageMode::Ring => {
-                self.stamps.copy_history_from(&source.stamps);
+                self.stamps
+                    .copy_history_from_bank(&source.stamps, source.direct_commit);
                 self.stamp_history = source.stamp_history;
             }
             StampStorageMode::PureUniform(run) => {
@@ -1076,7 +1098,8 @@ impl CompensationRuntime {
                 self.stamp_history = (state, state);
             }
             StampStorageMode::RingWithBg(bg) => {
-                self.stamps.copy_history_from(&source.stamps);
+                self.stamps
+                    .copy_history_from_bank(&source.stamps, source.direct_commit);
                 let keep = source_cap.saturating_sub(source.stamps.valid_len());
                 let trimmed = bg.tail(keep);
                 let mode = if trimmed.len == 0 {

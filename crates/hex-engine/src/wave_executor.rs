@@ -296,6 +296,21 @@ impl WaveClockWindow {
         }
     }
 
+    /// Extract a compact `Copy` uniform-tempo snapshot when this window uses
+    /// the pure uniform fast path (`history_len == 0 && high_delay_len == 0`).
+    #[inline]
+    pub fn uniform_clock(&self) -> Option<WaveUniformClock> {
+        let uniform_incoming = self.uniform_incoming?;
+        if self.history_len != 0 || self.high_delay_len != 0 {
+            return None;
+        }
+        Some(WaveUniformClock {
+            incoming_len: self.incoming_len,
+            uniform_incoming,
+            uniform_history: self.uniform_history,
+        })
+    }
+
     #[inline]
     fn stamp_ref(&self, delay: u32, offset: usize) -> Option<&WaveStamp> {
         let delay_usize = delay as usize;
@@ -329,6 +344,225 @@ impl WaveClockWindow {
             }
         };
         stamp.present.then_some(stamp)
+    }
+}
+
+/// Compact `Copy` snapshot of a pure uniform-tempo [`WaveClockWindow`].
+///
+/// Allows offline worker pools to advance a cached uniform clock across
+/// consecutive blocks with a single atomic frame delta (zero mutex locks,
+/// zero `Arc` refcount bounces, zero heap allocations) while executing the
+/// exact same beat/frame queries as [`WaveClockWindow`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WaveUniformClock {
+    incoming_len: usize,
+    uniform_incoming: crate::compensation::UniformStampRun,
+    uniform_history: Option<crate::compensation::UniformStampRun>,
+}
+
+impl WaveUniformClock {
+    #[inline]
+    fn uniform_lookup(
+        &self,
+        delay: u32,
+        offset: usize,
+    ) -> Option<(&crate::compensation::UniformStampRun, usize)> {
+        let delay_usize = delay as usize;
+        if let Some(upcoming) = offset.checked_sub(delay_usize) {
+            (upcoming < self.incoming_len && upcoming < self.uniform_incoming.len)
+                .then_some((&self.uniform_incoming, upcoming))
+        } else {
+            let hist_index = delay_usize - offset - 1;
+            let hist = self.uniform_history.as_ref()?;
+            (hist_index < hist.len).then_some((hist, hist.len - 1 - hist_index))
+        }
+    }
+
+    #[inline]
+    fn run_advanced(
+        run: &crate::compensation::UniformStampRun,
+        delta: usize,
+    ) -> Option<crate::compensation::UniformStampRun> {
+        let start_frame = run.start_frame.checked_add(delta as u64)?;
+        Some(crate::compensation::UniformStampRun {
+            start_frame,
+            beats: run.beats.shifted(delta),
+            ..*run
+        })
+    }
+
+    #[inline]
+    fn runs_match_at_delta(
+        curr: &crate::compensation::UniformStampRun,
+        base: &crate::compensation::UniformStampRun,
+        delta: usize,
+    ) -> bool {
+        curr.len == base.len
+            && curr.authored_clock_epoch == base.authored_clock_epoch
+            && curr.tempo_micro_bpm == base.tempo_micro_bpm
+            && curr.transport_is_running == base.transport_is_running
+            && curr.meter == base.meter
+            && curr.cycle_beats_raw == base.cycle_beats_raw
+            && curr.loop_pass == base.loop_pass
+            && curr.beats.factor_u64 == base.beats.factor_u64
+            && curr.beats.step_q == base.beats.step_q
+            && curr.beats.step_r == base.beats.step_r
+            && base.start_frame.checked_add(delta as u64) == Some(curr.start_frame)
+            && base.beats.advance_qr(delta) == (curr.beats.base_q, curr.beats.base_r)
+    }
+
+    /// If `self` is bitwise-identical to `base` advanced forward by `delta`
+    /// frames on both its incoming and history runs, returns `Some(delta)`.
+    #[inline]
+    pub fn frame_delta_from(&self, base: &Self) -> Option<u64> {
+        if self.incoming_len != base.incoming_len {
+            return None;
+        }
+        let delta_u64 = self
+            .uniform_incoming
+            .start_frame
+            .checked_sub(base.uniform_incoming.start_frame)?;
+        let delta = usize::try_from(delta_u64).ok()?;
+        if !Self::runs_match_at_delta(&self.uniform_incoming, &base.uniform_incoming, delta) {
+            return None;
+        }
+        match (&self.uniform_history, &base.uniform_history) {
+            (Some(curr_h), Some(base_h)) => {
+                Self::runs_match_at_delta(curr_h, base_h, delta).then_some(delta_u64)
+            }
+            (None, None) => Some(delta_u64),
+            _ => None,
+        }
+    }
+
+    /// Return a copy of `self` advanced forward by `delta` frames.
+    #[inline]
+    pub fn advanced(&self, delta: u64) -> Option<Self> {
+        let delta = usize::try_from(delta).ok()?;
+        let uniform_incoming = Self::run_advanced(&self.uniform_incoming, delta)?;
+        let uniform_history = match &self.uniform_history {
+            Some(hist) => Some(Self::run_advanced(hist, delta)?),
+            None => None,
+        };
+        Some(Self {
+            incoming_len: self.incoming_len,
+            uniform_incoming,
+            uniform_history,
+        })
+    }
+}
+
+/// Borrowed view of a [`WaveUniformClock`] at one stage's arrival delay.
+struct WaveUniformStageClock<'a> {
+    uniform: &'a WaveUniformClock,
+    delay: u32,
+}
+
+impl NativeInstrumentClock for WaveUniformStageClock<'_> {
+    fn arrangement_meter_at_offset(&self, offset: usize) -> Option<(u8, u8)> {
+        let (run, _) = self.uniform.uniform_lookup(self.delay, offset)?;
+        Some((run.meter.numerator(), run.meter.denominator()))
+    }
+    fn arrangement_cycle_at_offset(&self, offset: usize) -> Option<(u64, u64)> {
+        let (run, _) = self.uniform.uniform_lookup(self.delay, offset)?;
+        run.cycle_beats_raw
+    }
+    fn beat_at_offset(&self, offset: usize) -> Option<u64> {
+        let (run, idx) = self.uniform.uniform_lookup(self.delay, offset)?;
+        Some(run.beats.beat_raw_at(idx))
+    }
+    fn tempo_micro_bpm_at_offset(&self, offset: usize) -> Option<u32> {
+        let (run, _) = self.uniform.uniform_lookup(self.delay, offset)?;
+        Some(run.tempo_micro_bpm)
+    }
+    fn arrangement_beat_at_offset(&self, offset: usize) -> Option<u64> {
+        let (run, idx) = self.uniform.uniform_lookup(self.delay, offset)?;
+        Some(run.beats.beat_raw_at(idx))
+    }
+    fn arrangement_frame_at_offset(&self, offset: usize) -> Option<u64> {
+        let (run, idx) = self.uniform.uniform_lookup(self.delay, offset)?;
+        Some(run.start_frame + idx as u64)
+    }
+    fn authored_clock_epoch_at_offset(&self, offset: usize) -> Option<NonZeroU64> {
+        let (run, _) = self.uniform.uniform_lookup(self.delay, offset)?;
+        run.authored_clock_epoch
+    }
+    fn authored_arrangement_frame_at_offset(&self, offset: usize) -> Option<u64> {
+        let (run, idx) = self.uniform.uniform_lookup(self.delay, offset)?;
+        run.transport_is_running
+            .then_some(run.start_frame + idx as u64)
+    }
+    fn loop_pass_at_offset(&self, offset: usize) -> Option<u64> {
+        let (run, _) = self.uniform.uniform_lookup(self.delay, offset)?;
+        Some(run.loop_pass)
+    }
+    fn performance_frame_at_offset(&self, offset: usize) -> Option<u64> {
+        let (run, idx) = self.uniform.uniform_lookup(self.delay, offset)?;
+        run.transport_is_running
+            .then_some(run.start_frame + idx as u64)
+    }
+    fn transport_is_running(&self) -> Option<bool> {
+        let (run, _) = self.uniform.uniform_lookup(self.delay, 0)?;
+        Some(run.transport_is_running)
+    }
+    fn contiguous_running_frames(&self, first_offset: usize, len: usize) -> Option<(u64, u64)> {
+        if len == 0 {
+            return None;
+        }
+        let inc = &self.uniform.uniform_incoming;
+        let (run0, _) = self.uniform.uniform_lookup(self.delay, 0)?;
+        if !run0.transport_is_running {
+            return None;
+        }
+        let end = first_offset.checked_add(len)?;
+        let last_offset = end - 1;
+        let (first_run, first_idx) = self.uniform.uniform_lookup(self.delay, first_offset)?;
+        let (last_run, last_idx) = self.uniform.uniform_lookup(self.delay, last_offset)?;
+        if !first_run.transport_is_running || !last_run.transport_is_running {
+            return None;
+        }
+        let f0 = first_run.start_frame.checked_add(first_idx as u64)?;
+        let expected_last = f0.checked_add((len - 1) as u64)?;
+        let delay_usize = self.delay as usize;
+        if first_offset >= delay_usize || last_offset < delay_usize {
+            return Some((f0, f0));
+        }
+        let hist = self.uniform.uniform_history.as_ref()?;
+        if hist.transport_is_running
+            && inc.transport_is_running
+            && hist.start_frame.checked_add(hist.len as u64) == Some(inc.start_frame)
+            && last_run.start_frame.checked_add(last_idx as u64) == Some(expected_last)
+        {
+            return Some((f0, f0));
+        }
+        None
+    }
+    fn constant_tempo_micro_bpm(&self, first_offset: usize, len: usize) -> Option<u32> {
+        if len == 0 {
+            return None;
+        }
+        let end = first_offset.checked_add(len)?;
+        let (first_run, _) = self.uniform.uniform_lookup(self.delay, first_offset)?;
+        let (last_run, _) = self.uniform.uniform_lookup(self.delay, end - 1)?;
+        (first_run.tempo_micro_bpm == last_run.tempo_micro_bpm).then_some(first_run.tempo_micro_bpm)
+    }
+    fn arrangement_beat_range(&self, first_offset: usize, len: usize) -> Option<(u64, u64)> {
+        if len == 0 {
+            return None;
+        }
+        let end = first_offset.checked_add(len)?;
+        let last_offset = end - 1;
+        let (first_run, first_idx) = self.uniform.uniform_lookup(self.delay, first_offset)?;
+        let (last_run, last_idx) = self.uniform.uniform_lookup(self.delay, last_offset)?;
+        let first_beat = first_run.beats.beat_raw_at(first_idx);
+        let last_beat = last_run.beats.beat_raw_at(last_idx);
+        let delay_usize = self.delay as usize;
+        if first_offset >= delay_usize || last_offset < delay_usize {
+            return Some((first_beat, last_beat));
+        }
+        let hist_last = first_run.beats.beat_raw_at(first_run.len - 1);
+        let inc_first = last_run.beats.beat_raw_at(0);
+        (inc_first >= hist_last).then_some((first_beat, last_beat))
     }
 }
 
@@ -651,8 +885,68 @@ impl WaveTaskSlot {
         self.error = None;
     }
 
+    /// Execute this task's native processor stages against a compact uniform clock.
+    pub fn run_uniform(&mut self, clock: &WaveUniformClock) {
+        if self.stage_start >= self.stage_end || self.frames == 0 {
+            return;
+        }
+        let frames = &mut self.buffer[..self.frames];
+        let mut ignore_observer = |_, _, _, _, _, _: &[Frame]| {};
+        if !self.compensated {
+            let stage_clock = WaveUniformStageClock {
+                uniform: clock,
+                delay: 0,
+            };
+            let result = self.chain.process_range_tapped_with_context(
+                self.stage_start..self.stage_end,
+                frames,
+                hex_lattice::StageProcessContext::new(
+                    self.frame_offset,
+                    Some(&stage_clock),
+                    Some(&stage_clock),
+                )
+                .with_foreign(&mut hex_lattice::RefuseForeign),
+                &mut ignore_observer,
+            );
+            if let Err(err) = result {
+                self.error = Some(err);
+            }
+            return;
+        }
+        for (offset, stage) in (self.stage_start..self.stage_end).enumerate() {
+            let arrival = self.stage_arrivals[offset];
+            let input_clock = WaveUniformStageClock {
+                uniform: clock,
+                delay: arrival.input_delay,
+            };
+            let output_clock = WaveUniformStageClock {
+                uniform: clock,
+                delay: arrival.output_delay,
+            };
+            let result = self.chain.process_range_tapped_with_context(
+                stage..stage + 1,
+                frames,
+                hex_lattice::StageProcessContext::new(
+                    self.frame_offset,
+                    Some(&input_clock),
+                    Some(&output_clock),
+                )
+                .with_foreign(&mut hex_lattice::RefuseForeign),
+                &mut ignore_observer,
+            );
+            if let Err(err) = result {
+                self.error = Some(err);
+                return;
+            }
+        }
+    }
+
     /// Execute this task's native processor stages against the shared wave clock.
     pub fn run(&mut self, clock: &WaveClockWindow) {
+        if let Some(uniform) = clock.uniform_clock() {
+            self.run_uniform(&uniform);
+            return;
+        }
         if self.stage_start >= self.stage_end || self.frames == 0 {
             return;
         }
@@ -1430,5 +1724,158 @@ mod tests {
         assert!(err.is_none());
         assert_eq!(out, [[0.0, 0.0], [0.25, -0.5], [0.5, -1.0], [0.75, -1.5]]);
         exec.finish_wave();
+    }
+
+    #[test]
+    fn wave_uniform_clock_delta_and_stage_queries_match_full_window() {
+        use crate::compensation::{
+            CompensationLimits, CompensationRuntime, IncomingStamps, LatencyEdge, LatencyNode,
+            LatencyPlan, UniformBeatFormula, UniformStampRun,
+        };
+
+        let plan = LatencyPlan::build(
+            &[
+                LatencyNode {
+                    key: 0,
+                    latency_frames: Some(128),
+                },
+                LatencyNode {
+                    key: 1,
+                    latency_frames: Some(0),
+                },
+            ],
+            &[LatencyEdge {
+                key: 0,
+                from: 0,
+                to: 1,
+            }],
+            CompensationLimits::default(),
+        )
+        .unwrap();
+        let mut runtime = CompensationRuntime::new(plan, CompensationLimits::default()).unwrap();
+        runtime.set_direct_commit(true);
+        runtime.begin_transaction().unwrap();
+
+        let beats = UniformBeatFormula {
+            factor_u64: 48_000,
+            step_q: 2,
+            step_r: 7,
+            base_q: 10,
+            base_r: 3,
+        };
+        let hist_run = UniformStampRun {
+            len: 129,
+            authored_clock_epoch: NonZeroU64::new(3),
+            tempo_micro_bpm: 120_000_000,
+            transport_is_running: true,
+            meter: hex_project::Meter::new(4, 4).unwrap(),
+            cycle_beats_raw: Some((0, 4_000)),
+            loop_pass: 1,
+            start_frame: 0,
+            beats,
+        };
+        runtime
+            .push_incoming_stamps(IncomingStamps::Uniform(hist_run), Some(hist_run.summary()))
+            .unwrap();
+        runtime.commit_transaction().unwrap();
+
+        let inc0 = UniformStampRun {
+            len: 64,
+            start_frame: 129,
+            beats: beats.shifted(129),
+            ..hist_run
+        };
+        let mut w0 = WaveClockWindow::default();
+        w0.fill_from_compensated_delays(&runtime, IncomingStamps::Uniform(inc0), 128, &mut []);
+        let u0 = w0.uniform_clock().expect("pure uniform clock");
+
+        // Advance one block of 64 frames in compensation history + incoming.
+        runtime.begin_transaction().unwrap();
+        runtime
+            .push_incoming_stamps(IncomingStamps::Uniform(inc0), Some(inc0.summary()))
+            .unwrap();
+        runtime.commit_transaction().unwrap();
+        let inc1 = UniformStampRun {
+            len: 64,
+            start_frame: 193,
+            beats: beats.shifted(193),
+            ..hist_run
+        };
+        let mut w1 = WaveClockWindow::default();
+        w1.fill_from_compensated_delays(&runtime, IncomingStamps::Uniform(inc1), 128, &mut []);
+        let u1 = w1.uniform_clock().expect("advanced uniform clock");
+
+        assert_eq!(u1.frame_delta_from(&u0), Some(64));
+        let advanced = u0.advanced(64).expect("advance by 64");
+        assert_eq!(advanced, u1);
+
+        // Non-matching tempo or length must reject delta reuse.
+        let mut diff_tempo = u1;
+        diff_tempo.uniform_incoming.tempo_micro_bpm = 128_000_000;
+        assert_eq!(diff_tempo.frame_delta_from(&u0), None);
+        let mut diff_len = u1;
+        diff_len.incoming_len = 32;
+        assert_eq!(diff_len.frame_delta_from(&u0), None);
+
+        // Every NativeInstrumentClock query on WaveUniformStageClock must match WaveStageClock.
+        for delay in [0u32, 32, 64, 128] {
+            let cu = WaveUniformStageClock {
+                uniform: &advanced,
+                delay,
+            };
+            let cw = WaveStageClock { window: &w1, delay };
+            assert_eq!(cu.transport_is_running(), cw.transport_is_running());
+            assert_eq!(
+                cu.contiguous_running_frames(0, inc1.len),
+                cw.contiguous_running_frames(0, inc1.len)
+            );
+            assert_eq!(
+                cu.constant_tempo_micro_bpm(0, inc1.len),
+                cw.constant_tempo_micro_bpm(0, inc1.len)
+            );
+            assert_eq!(
+                cu.arrangement_beat_range(0, inc1.len),
+                cw.arrangement_beat_range(0, inc1.len)
+            );
+            for offset in 0..inc1.len {
+                assert_eq!(
+                    cu.arrangement_frame_at_offset(offset),
+                    cw.arrangement_frame_at_offset(offset)
+                );
+                assert_eq!(
+                    cu.performance_frame_at_offset(offset),
+                    cw.performance_frame_at_offset(offset)
+                );
+                assert_eq!(
+                    cu.authored_arrangement_frame_at_offset(offset),
+                    cw.authored_arrangement_frame_at_offset(offset)
+                );
+                assert_eq!(
+                    cu.arrangement_beat_at_offset(offset),
+                    cw.arrangement_beat_at_offset(offset)
+                );
+                assert_eq!(cu.beat_at_offset(offset), cw.beat_at_offset(offset));
+                assert_eq!(
+                    cu.tempo_micro_bpm_at_offset(offset),
+                    cw.tempo_micro_bpm_at_offset(offset)
+                );
+                assert_eq!(
+                    cu.arrangement_meter_at_offset(offset),
+                    cw.arrangement_meter_at_offset(offset)
+                );
+                assert_eq!(
+                    cu.arrangement_cycle_at_offset(offset),
+                    cw.arrangement_cycle_at_offset(offset)
+                );
+                assert_eq!(
+                    cu.loop_pass_at_offset(offset),
+                    cw.loop_pass_at_offset(offset)
+                );
+                assert_eq!(
+                    cu.authored_clock_epoch_at_offset(offset),
+                    cw.authored_clock_epoch_at_offset(offset)
+                );
+            }
+        }
     }
 }

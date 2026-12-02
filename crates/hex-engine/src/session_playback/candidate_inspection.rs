@@ -486,6 +486,9 @@ impl SessionPlayback {
         {
             chain.set_direct_commit(true);
         }
+        if let Some(compensation) = self.compensation.as_mut() {
+            compensation.delays.set_direct_commit(true);
+        }
     }
 
     /// Maximum number of independent native device chains eligible to execute
