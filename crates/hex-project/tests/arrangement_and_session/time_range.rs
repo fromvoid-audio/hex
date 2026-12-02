@@ -703,3 +703,81 @@ fn bounded_loop_capture_refuses_excessive_occurrences_without_editing() {
     );
     assert_eq!(editor.project().snapshot(), before);
 }
+
+#[test]
+fn frame_edits_keep_static_expression_and_crop_curve_offsets() {
+    let (mut editor, _, track) = fixture();
+    let clip = &editor.project().track(track).unwrap().midi_clips()[0];
+    let expression = hex_project::NoteExpression {
+        pressure: 21,
+        timbre: 34,
+        pitch_offset_cents: 56,
+    };
+    let point = |at, pressure| hex_project::NoteExpressionPoint {
+        offset: beat(at),
+        pressure,
+        timbre: 45,
+        pitch_offset_cents: -17,
+    };
+    editor
+        .execute(Command::SetMidiNoteExpression {
+            clip: clip.id(),
+            note: clip.notes()[0].id(),
+            expression,
+            points: vec![point(1, 10), point(2, 20), point(3, 30)],
+        })
+        .unwrap();
+    let range = TimeRange::new(vec![track], 24_000, 96_000).unwrap();
+    let clipboard = Arc::new(editor.project().capture_time_range(&range).unwrap());
+    let full = vec![point(0, 10), point(1, 20), point(2, 30)];
+    for (command, at, expected) in [
+        (
+            Command::PasteTimeRange {
+                clipboard: clipboard.clone(),
+                track,
+                frame: 120_000,
+            },
+            5,
+            full.clone(),
+        ),
+        (
+            Command::PasteTimeRangeInto {
+                clipboard: clipboard.clone(),
+                target: TimeRange::new(vec![track], 120_000, 144_000).unwrap(),
+            },
+            5,
+            vec![point(0, 10), point(1, 20)],
+        ),
+        (
+            Command::InsertTimeRange {
+                clipboard,
+                track,
+                frame: 24_000,
+            },
+            4,
+            full,
+        ),
+    ] {
+        let mut before = editor.project().snapshot();
+        editor.execute(command).unwrap();
+        let clip = editor
+            .project()
+            .track(track)
+            .unwrap()
+            .midi_clips()
+            .iter()
+            .find(|c| c.start() == beat(at))
+            .unwrap();
+        let note = &clip.notes()[0];
+        assert_eq!(note.expression(), expression);
+        assert_eq!(note.expression_points(), expected);
+        let after = editor.project().snapshot();
+        before.next_id = after.next_id;
+        assert_eq!(
+            Project::from_snapshot(after.clone()).unwrap().snapshot(),
+            after
+        );
+        assert!(editor.undo());
+        assert_eq!(editor.project().snapshot(), before);
+    }
+}
