@@ -570,6 +570,14 @@ fn render_stems_with_resources_and_hook(
             });
         }
     }
+    let mut ordered: Vec<_> = stems.iter().collect();
+    ordered.sort_unstable_by_key(|stem| match stem.id {
+        OutputCaptureId::Track(id) => (0, id.value()),
+        OutputCaptureId::Return(id) => (1, id.value()),
+    });
+    if ordered.windows(2).any(|pair| pair[0].id == pair[1].id) {
+        return Err(ExportError::Invalid("invalid stem owner selection"));
+    }
     let mut playback = if let Some(provider) = foreign.as_deref_mut() {
         controlled::prepare_runtime_with_foreign(
             controlled::RuntimePrepSpec {
@@ -593,11 +601,6 @@ fn render_stems_with_resources_and_hook(
             pages.as_deref_mut(),
         )?
     };
-    let mut ordered = stems.to_vec();
-    ordered.sort_by_key(|stem| match stem.id {
-        OutputCaptureId::Track(id) => (0, id.value()),
-        OutputCaptureId::Return(id) => (1, id.value()),
-    });
     let ids: Vec<_> = ordered.iter().map(|stem| stem.id).collect();
     let stem_count = ordered.len();
 
@@ -1100,6 +1103,29 @@ mod tests {
                 },
             ],
         )
+    }
+
+    #[test]
+    fn conflicting_stem_labels_for_one_owner_are_rejected_before_preroll() {
+        let dir = crate::test_temp::TempDir::new("hex-stem-duplicate");
+        let (revision, mut stems) = fixture();
+        stems[1].id = stems[0].id;
+        let control = ExportControl::default();
+        let result = render_stems_with_hook(
+            &dir.join("batch"),
+            revision,
+            48_000,
+            257,
+            &stems,
+            &control,
+            || panic!("unexpected staging"),
+        );
+        assert!(matches!(
+            result,
+            Err(ExportError::Invalid("invalid stem owner selection"))
+        ));
+        assert_eq!(control.progress().processed_frames, 0);
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
     }
 
     #[test]

@@ -158,7 +158,7 @@ pub enum ExportSignal {
 
 /// Conservative control-worker export scratch, separate from the engine's checked linear
 /// runtime allowance. Includes exporter block/IO buffers, bounded capture-plan/selection backing,
-/// and actual caller-owned selection/name capacities plus the bounded stem working copy. Engine
+/// and actual caller-owned selection/name capacities plus the ordered stem references. Engine
 /// runtime/source/factory payloads, paths, filesystem/platform storage and the control stack are
 /// excluded: this is neither whole-graph allocation provenance nor a source-frame reservation.
 /// Invalid counts/names and byte overflow refuse before the job captures/distributes resources.
@@ -276,7 +276,7 @@ fn storage_allowance(
     if stems.is_some() {
         let ordered = count
             .checked_mul(
-                std::mem::size_of::<super::Stem>() + 4096 + std::mem::size_of::<OutputCaptureId>(),
+                std::mem::size_of::<&super::Stem>() + std::mem::size_of::<OutputCaptureId>(),
             )
             .ok_or_else(overflow)?;
         // The encoded block budget above is reused for each stem.
