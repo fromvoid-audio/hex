@@ -27,12 +27,11 @@ pub struct ClipClipboard {
     clips: Vec<Captured>,
     assets: Vec<(AssetId, Asset)>,
 }
-struct Prepared {
+struct Prepared<'a> {
     track: TrackId,
     frame: u64,
-    end: u64,
     beat: BeatTime,
-    content: Content,
+    content: &'a Content,
 }
 impl Project {
     /// Keep first-seen order while looking up each distinct media source once.
@@ -126,7 +125,7 @@ impl ClipClipboard {
         project: &Project,
         target: TrackId,
         frame: u64,
-    ) -> Result<Vec<Prepared>, Invalid> {
+    ) -> Result<Vec<Prepared<'_>>, Invalid> {
         if self.sample_rate != project.sample_rate() {
             return Err(Invalid("clip clipboard belongs to another sample rate"));
         }
@@ -141,49 +140,43 @@ impl ClipClipboard {
         prepared
             .try_reserve(self.clips.len())
             .map_err(|_| Invalid("could not reserve clip paste"))?;
+        let tracks = if self.tracks.len() == 1 {
+            std::slice::from_ref(&target)
+        } else {
+            &self.tracks
+        };
+        for track in tracks {
+            project
+                .track(*track)
+                .ok_or(Invalid("paste track no longer exists"))?;
+        }
         for original in &self.clips {
             let track = if self.tracks.len() == 1 {
                 target
             } else {
                 original.track
             };
-            project
-                .track(track)
-                .ok_or(Invalid("paste track no longer exists"))?;
-            let (beat, start, end) = match &original.content {
-                Content::Audio(clip) => {
+            let (beat, start) = match &original.content {
+                Content::Audio(_) => {
                     let start = frame
                         .checked_add(original.offset)
                         .ok_or(Invalid("paste clip start overflow"))?;
-                    let mut projected = clip.clone();
-                    crate::audio_edit::move_clip(&mut projected, start, project.tempo_map())?;
-                    let end = start
-                        .checked_add(projected.duration())
-                        .ok_or(Invalid("paste clip end overflow"))?;
-                    (BeatTime::ZERO, start, end)
+                    (BeatTime::ZERO, start)
                 }
-                Content::Midi(clip) => {
-                    let beat = anchor_beat
+                Content::Midi(_) => {
+                    let raw = anchor_beat
                         .raw()
                         .checked_add(original.offset)
                         .ok_or(Invalid("paste clip start overflow"))?;
-                    let end = beat
-                        .checked_add(clip.length().raw())
-                        .ok_or(Invalid("paste midi end overflow"))?;
-                    let beat = BeatTime::from_raw(beat);
-                    (
-                        beat,
-                        project.tempo_map().beat_to_frame(beat)?,
-                        project.tempo_map().beat_to_frame(BeatTime::from_raw(end))?,
-                    )
+                    let beat = BeatTime::from_raw(raw);
+                    (beat, project.tempo_map().beat_to_frame(beat)?)
                 }
             };
             prepared.push(Prepared {
                 track,
                 frame: start,
-                end,
                 beat,
-                content: original.content.clone(),
+                content: &original.content,
             });
         }
         prepared.sort_by_key(|copy| (copy.track, copy.frame));
@@ -198,12 +191,46 @@ pub(crate) fn paste(
     insert: bool,
 ) -> Result<Created, Invalid> {
     let prepared = clipboard.prepare(project, target, frame)?;
+    // Plan all members together; gaps do not replace destination content.
+    let mut incoming = Vec::new();
+    incoming
+        .try_reserve_exact(prepared.len())
+        .map_err(|_| Invalid("could not reserve clipboard placement"))?;
+    let mut end = frame;
+    for copy in prepared {
+        let content = match copy.content.clone() {
+            Content::Audio(mut clip) => {
+                crate::audio_edit::move_clip(&mut clip, copy.frame, project.tempo_map())?;
+                end = end.max(
+                    clip.start()
+                        .checked_add(clip.duration())
+                        .ok_or(Invalid("paste clip end overflow"))?,
+                );
+                crate::ClipGroupContent::Audio(clip)
+            }
+            Content::Midi(mut clip) => {
+                clip.start = copy.beat;
+                let last = copy
+                    .beat
+                    .raw()
+                    .checked_add(clip.length().raw())
+                    .ok_or(Invalid("paste midi end overflow"))?;
+                end = end.max(
+                    project
+                        .tempo_map()
+                        .beat_to_frame(BeatTime::from_raw(last))?,
+                );
+                crate::ClipGroupContent::Midi(clip)
+            }
+        };
+        incoming.push(crate::ClipGroupPreview {
+            track: copy.track,
+            content,
+        });
+    }
+    // Ripple moves placements only, so the destination tempo and projections
+    // computed above remain valid.
     if insert {
-        let end = prepared
-            .iter()
-            .map(|c| c.end)
-            .max()
-            .ok_or(Invalid("clip clipboard is empty"))?;
         let duration = end
             .checked_sub(frame)
             .filter(|n| *n > 0)
@@ -214,27 +241,6 @@ pub(crate) fn paste(
             clipboard.tracks.clone()
         };
         crate::time_range::insert_empty(project, tracks, frame, duration)?;
-    }
-    // Plan all members together; gaps do not replace destination content.
-    let mut incoming = Vec::new();
-    incoming
-        .try_reserve_exact(prepared.len())
-        .map_err(|_| Invalid("could not reserve clipboard placement"))?;
-    for copy in prepared {
-        let content = match copy.content {
-            Content::Audio(mut clip) => {
-                crate::audio_edit::move_clip(&mut clip, copy.frame, project.tempo_map())?;
-                crate::ClipGroupContent::Audio(clip)
-            }
-            Content::Midi(mut clip) => {
-                clip.start = copy.beat;
-                crate::ClipGroupContent::Midi(clip)
-            }
-        };
-        incoming.push(crate::ClipGroupPreview {
-            track: copy.track,
-            content,
-        });
     }
     let created = crate::clip_group::place_batch(project, incoming, &[])?;
     crate::clip_group::validate_replacement(project)?;
