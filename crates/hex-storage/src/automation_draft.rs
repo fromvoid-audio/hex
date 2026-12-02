@@ -280,6 +280,7 @@ impl DraftWriter {
             target,
             provenance,
             Some(clock),
+            None,
             files::finish_publication,
         )
     }
@@ -291,7 +292,7 @@ impl DraftWriter {
         provenance: DraftProvenance,
         finish: impl FnOnce(&Path, &Path) -> Result<(), (&'static str, io::Error)>,
     ) -> Result<Self, DraftError> {
-        Self::create_with_clock_and_finish(path, source, target, provenance, None, finish)
+        Self::create_with_clock_and_finish(path, source, target, provenance, None, None, finish)
     }
 
     fn create_with_clock_and_finish(
@@ -300,6 +301,7 @@ impl DraftWriter {
         target: DraftTarget,
         provenance: DraftProvenance,
         capture_clock: Option<CaptureClock>,
+        canonical_source: Option<&FileToken>,
         finish: impl FnOnce(&Path, &Path) -> Result<(), (&'static str, io::Error)>,
     ) -> Result<Self, DraftError> {
         let mut published = false;
@@ -356,7 +358,10 @@ impl DraftWriter {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error.into()),
             }
-            let source = encode(source)?;
+            let source = match canonical_source {
+                Some(token) => std::borrow::Cow::Borrowed(token.bytes()),
+                None => std::borrow::Cow::Owned(encode(source)?),
+            };
             let mut prefix = [0; PREFIX_BYTES];
             prefix[..8].copy_from_slice(MAGIC);
             prefix[8..12].copy_from_slice(&version.to_le_bytes());
@@ -879,6 +884,19 @@ impl DraftReader {
     }
     pub fn path(&self) -> &Path {
         &self.records.path
+    }
+    /// Publish a fresh header using this immutable source's canonical bytes.
+    /// The token includes any migration performed when opening the draft.
+    pub fn create_recovery_writer(&self, destination: &Path) -> Result<DraftWriter, DraftError> {
+        DraftWriter::create_with_clock_and_finish(
+            destination,
+            &self.source,
+            self.target,
+            self.provenance,
+            self.capture_clock,
+            Some(&self.token),
+            files::finish_publication,
+        )
     }
     /// Revalidate and compare the writer's acknowledged prefix under the reader lock.
     /// Work is proportional to the identity's event count and bounded by the opened prefix.
