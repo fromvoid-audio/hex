@@ -655,6 +655,7 @@ fn clip_waveform_palette_uses_a_contrasting_hue(cx: &mut TestAppContext) {
             })));
         });
         pump(&editor, &mut visual);
+        let body_bounds = visual.debug_bounds("clip-waveform-body");
         editor.read_with(&visual, |view, _| {
             let state = view.state.as_ref().unwrap();
             let model = state.project.clip(clip).unwrap();
@@ -667,10 +668,18 @@ fn clip_waveform_palette_uses_a_contrasting_hue(cx: &mut TestAppContext) {
                 true,
             );
             let cache = view.timeline_caches.waveform_geometry_cache.borrow();
-            let paint = cache
-                .painted_waveforms()
-                .back()
-                .expect("actual completed Arrangement paint");
+            let paint = cache.painted_waveforms().back().unwrap_or_else(|| {
+                panic!(
+                    "actual completed Arrangement paint: identity={identity:?} track_color={:?} rev={} render_count={} pending={} err={:?} vp={:?} has_wf={} body_bounds={body_bounds:?}",
+                    state.project.track(track).map(|t| t.color()),
+                    state.revision,
+                    view.render_count,
+                    view.worker_requests_pending,
+                    view.error,
+                    view.viewport,
+                    state.waveforms.contains_key(&model.asset()),
+                )
+            });
             assert_eq!(
                 paint.colors.waveform, expected,
                 "latest Arrangement paint follows canonical hue without clearing geometry"

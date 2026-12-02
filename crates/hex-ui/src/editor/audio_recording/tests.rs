@@ -306,7 +306,7 @@ fn monitor_callback_acknowledgment_gates_recording_and_stop_reclaims(cx: &mut Te
         });
         assert!(!observer.started());
     }
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = crate::test_wait::hang_deadline();
     // Continue output history while the editor withholds its permit.
     let mut offset = prime_recording_fixture(&mut fixture, &observer, cx, deadline);
     editor.update(cx, |view, _| {
@@ -322,9 +322,29 @@ fn monitor_callback_acknowledgment_gates_recording_and_stop_reclaims(cx: &mut Te
         );
         view.tick_audio_recording();
     });
+    // Wait for the input capture worker to enter Capturing and for the editor
+    // to observe `started == true` before pumping the finite 1,024-sample
+    // monitor fixture, so heavy CPU contention cannot drain the monitor ring to
+    // Underrun while `started` is still false.
+    loop {
+        let capture_started = editor.update(cx, |view, _| {
+            view.tick_audio_recording();
+            matches!(
+                view.audio_recorder.stage,
+                Stage::Capturing { started: true, .. }
+            )
+        });
+        if observer.started() && capture_started {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "recording did not start"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     let mut heard = false;
-    let mut capture_started = false;
-    while !capture_started || !heard {
+    while !heard {
         let mut output = [[0.0; 2]; 64];
         fixture
             .backend
@@ -332,16 +352,12 @@ fn monitor_callback_acknowledgment_gates_recording_and_stop_reclaims(cx: &mut Te
             .unwrap();
         heard |= output.iter().any(|frame| *frame != [0.0; 2]);
         offset += 64;
-        capture_started = editor.update(cx, |view, _| {
+        editor.update(cx, |view, _| {
             view.tick_audio_recording();
-            matches!(
-                view.audio_recorder.stage,
-                Stage::Capturing { started: true, .. }
-            )
         });
         assert!(
             std::time::Instant::now() < deadline,
-            "recording did not start"
+            "monitored input did not reach output"
         );
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
@@ -383,7 +399,7 @@ fn cancel_before_monitor_ack_never_starts_input_and_retires_owner(cx: &mut TestA
     let (mut fixture, observer, path) = monitored_fixture(cx);
     let editor = fixture.editor.clone();
     editor.update(cx, |view, _| view.toggle_audio_recording());
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = crate::test_wait::hang_deadline();
     let mut offset = 0;
     loop {
         fixture
@@ -416,7 +432,7 @@ fn output_fault_before_monitor_ack_stops_preparation_and_returns_owner(cx: &mut 
     let (mut fixture, observer, path) = monitored_fixture(cx);
     let editor = fixture.editor.clone();
     fixture.backend.report_device_error().unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = crate::test_wait::hang_deadline();
     let mut offset = 0;
     loop {
         let _ = fixture
@@ -449,11 +465,31 @@ fn output_fault_before_monitor_ack_stops_preparation_and_returns_owner(cx: &mut 
 fn monitor_underrun_reports_error_without_discarding_input_take(cx: &mut TestAppContext) {
     let (mut fixture, observer, path) = monitored_fixture(cx);
     let editor = fixture.editor.clone();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    let deadline = crate::test_wait::hang_deadline();
     let mut offset = prime_recording_fixture(&mut fixture, &observer, cx, deadline);
     editor.update(cx, |view, _| {
         view.tick_audio_recording();
     });
+    // Observe `started == true` before pumping the finite 1,024-sample monitor
+    // fixture to underrun so under-load scheduling cannot trigger underrun while
+    // `started` is still false (which aborts pre-start setup).
+    loop {
+        let capture_started = editor.update(cx, |view, _| {
+            view.tick_audio_recording();
+            matches!(
+                view.audio_recorder.stage,
+                Stage::Capturing { started: true, .. }
+            )
+        });
+        if observer.started() && capture_started {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "recording did not start before monitor underrun test"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
     loop {
         fixture
             .backend
