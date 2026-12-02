@@ -555,8 +555,7 @@ fn map_lane_events_to_samples(
     cursor_frame: u64,
     events: &[CaptureAutomationEvent],
 ) -> Result<Vec<(BeatTime, f32)>, &'static str> {
-    let mut passes: Vec<Vec<(BeatTime, f32)>> = Vec::new();
-    let mut current: Vec<(BeatTime, f32)> = Vec::new();
+    let mut samples: Vec<(BeatTime, f32)> = Vec::with_capacity(events.len());
 
     for &event in events {
         let frame = if playing {
@@ -575,45 +574,47 @@ fn map_lane_events_to_samples(
             .frame_to_beat(frame)
             .map_err(|_| CAPTURE_TIME_ERROR)?;
 
-        if let Some(&(prev_beat, _)) = current.last() {
-            if beat < prev_beat {
-                // Loop wrap: finalize previous pass and start a new pass.
-                passes.push(std::mem::take(&mut current));
-            } else if beat == prev_beat {
-                // Same exact beat tick: keep the latest value.
-                if let Some(last) = current.last_mut() {
-                    last.1 = event.value;
-                }
-                continue;
-            }
+        if let Some(last) = samples.last_mut()
+            && last.0 == beat
+        {
+            last.1 = event.value;
+        } else {
+            samples.push((beat, event.value));
         }
-        current.push((beat, event.value));
     }
-    if !current.is_empty() {
-        passes.push(current);
-    }
-
-    Ok(merge_passes(passes))
+    Ok(merge_passes(samples))
 }
 
-fn merge_passes(passes: Vec<Vec<(BeatTime, f32)>>) -> Vec<(BeatTime, f32)> {
-    let mut passes = passes.into_iter();
-    let first = passes.next().unwrap_or_default();
-    if passes.len() == 0 {
-        return first;
+fn merge_passes(mut samples: Vec<(BeatTime, f32)>) -> Vec<(BeatTime, f32)> {
+    let mut passes = samples.chunk_by(|a, b| a.0 < b.0);
+    let Some(first) = passes.next() else {
+        return samples;
+    };
+    if first.len() == samples.len() {
+        return samples;
+    }
+    if first.len() == 1 && samples.is_sorted_by(|a, b| a.0 > b.0) {
+        samples.reverse();
+        return samples;
     }
     // Only erase the ticks covered by a later pass. Each inserted tick
     // can be erased at most once, bounding total work to O(n log n).
-    let mut merged: BTreeMap<_, _> = first.into_iter().collect();
+    let mut merged: BTreeMap<_, _> = first.iter().copied().collect();
     for pass in passes {
+        if let &[(beat, value)] = pass {
+            merged.insert(beat, value);
+            continue;
+        }
         let start = pass[0].0;
         let end = pass[pass.len() - 1].0;
         while let Some((&beat, _)) = merged.range(start..=end).next() {
             merged.remove(&beat);
         }
-        merged.extend(pass);
+        merged.extend(pass.iter().copied());
     }
-    merged.into_iter().collect()
+    samples.clear();
+    samples.extend(merged);
+    samples
 }
 
 /// Held values cannot be approximated by a line between their neighbors.

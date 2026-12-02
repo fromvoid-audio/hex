@@ -209,17 +209,14 @@ fn mixed_capture_rejects_blocked_gain_and_invalid_timing_without_losing_the_phra
 fn repeated_backwards_jumps_keep_every_uncovered_tick() {
     let sample = |n: usize| (BeatTime::from_raw(n as u64), n as f32);
     let count = MAX_CAPTURE_AUTOMATION_EVENTS;
-    let passes = (0..count).rev().map(|i| vec![sample(i)]).collect();
-    assert_eq!(
-        merge_passes(passes),
-        (0..count).map(sample).collect::<Vec<_>>()
-    );
+    let input: Vec<_> = (0..count).rev().map(sample).collect();
+    let allocation = input.as_ptr();
+    let merged = merge_passes(input);
+    assert_eq!(allocation, merged.as_ptr());
+    assert_eq!(merged, (0..count).map(sample).collect::<Vec<_>>());
     let replacement = (sample(1).0, 0.75);
     assert_eq!(
-        merge_passes(vec![
-            (0..5).map(sample).collect(),
-            vec![replacement, sample(3)]
-        ]),
+        merge_passes((0..5).map(sample).chain([replacement, sample(3)]).collect()),
         vec![sample(0), replacement, sample(3), sample(4)]
     );
 }
@@ -934,4 +931,26 @@ fn delayed_automation_preserves_playback_order_and_consumption() {
     buf.push(event(99, 0.9));
     assert_eq!(buf.events.front().unwrap().0.timestamp_ns, 100);
     assert_eq!(buf.events.len(), MAX_CAPTURE_AUTOMATION_EVENTS);
+}
+
+#[test]
+fn mixed_loop_passes_match_incremental_range_replacement() {
+    let mut input = Vec::new();
+    let mut expected = BTreeMap::new();
+    let mut previous = None;
+    for i in 0_u64..2048 {
+        let beat = BeatTime::from_raw((i * i + 7 * i) % 113);
+        if let Some(from) = previous
+            && from < beat
+        {
+            expected.retain(|&b, _| b <= from || b >= beat);
+        }
+        previous = Some(beat);
+        expected.insert(beat, i as f32);
+        input.push((beat, i as f32));
+    }
+    assert_eq!(
+        merge_passes(input),
+        expected.into_iter().collect::<Vec<_>>()
+    );
 }
