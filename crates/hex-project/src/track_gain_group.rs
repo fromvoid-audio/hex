@@ -164,12 +164,19 @@ impl RelativeTrackGains {
             .starting_gain(track)
             .map(|start| self.scale(start, anchor_gain)))
     }
-    pub fn values(&self, anchor_gain: f32) -> Result<Vec<(TrackId, f32)>, Invalid> {
+    /// Project the entire cohort into a caller-owned buffer or command.
+    pub fn scaled_entries(
+        &self,
+        anchor_gain: f32,
+    ) -> Result<impl Iterator<Item = (TrackId, f32)> + '_, Invalid> {
         validate_gain(anchor_gain)?;
         Ok(self
             .entries()
-            .map(|(id, start)| (id, self.scale(start, anchor_gain)))
-            .collect())
+            .map(move |(id, start)| (id, self.scale(start, anchor_gain))))
+    }
+
+    pub fn values(&self, anchor_gain: f32) -> Result<Vec<(TrackId, f32)>, Invalid> {
+        Ok(self.scaled_entries(anchor_gain)?.collect())
     }
     pub fn command(&self, project: &Project, anchor_gain: f32) -> Result<Command, Invalid> {
         self.validate_current(project)?;
