@@ -856,3 +856,33 @@ fn two_available_gain_points_accept_a_ramp_but_never_flatten_a_peak() {
     assert_eq!(out.len(), lane.len());
     assert_eq!(eval_gain_envelope(&out, beat(11)), Some(0.5));
 }
+
+#[test]
+fn a_single_move_on_a_dense_authored_lane_exceeds_the_inline_budget() {
+    let (mut editor, track, ..) = make_project_with_utility_and_return();
+    let mut buf = CaptureAutomationBuffer::new();
+    buf.push(CaptureAutomationEvent {
+        target: CaptureAutomationTarget::TrackGain { track },
+        generation: 1,
+        timestamp_ns: 1,
+        transport: playing_clock(48_000),
+        value: 0.5,
+        discrete: false,
+    });
+    let phrase = buf.extract_latest_phrase(1, editor.project()).unwrap();
+    assert!(!phrase.exceeds_inline_budget(editor.project(), 512));
+    let points = (0..512)
+        .map(|i| GainPoint {
+            beat: BeatTime::from_quarters(i).unwrap(),
+            gain: 0.25,
+            incoming_gain: None,
+            outgoing: GainInterpolation::Linear,
+        })
+        .collect();
+    editor
+        .execute(Command::ReplaceTrackGainEnvelope { track, points })
+        .unwrap();
+    assert!(phrase.exceeds_inline_budget(editor.project(), 512));
+    assert!(!phrase.exceeds_inline_budget(editor.project(), 513));
+    assert!(build_capture_automation(editor.project(), &phrase, 0).is_ok());
+}

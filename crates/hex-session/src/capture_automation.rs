@@ -229,6 +229,48 @@ pub struct CapturedAutomationPhrase {
     pub lanes: Vec<CapturedAutomationLane>,
 }
 
+fn mixer_points(owner: &hex_project::Track, target: MixerLaneTarget) -> &[MixerAutomationPoint] {
+    match target {
+        MixerLaneTarget::Balance => owner.balance_lane().points(),
+        MixerLaneTarget::Mute => owner.mute_lane().points(),
+        MixerLaneTarget::Send(return_id) => owner
+            .send_lane(return_id)
+            .map_or(&[][..], |lane| lane.points()),
+    }
+}
+
+impl CapturedAutomationPhrase {
+    /// Include the authored points the planner may copy to preserve the
+    /// exterior of each splice. Touch lanes plan only the incoming span.
+    pub fn exceeds_inline_budget(&self, project: &Project, budget: usize) -> bool {
+        let mut count = 0usize;
+        for lane in &self.lanes {
+            count = count.saturating_add(lane.events.len());
+            if count > budget {
+                return true;
+            }
+            let existing = match lane.target {
+                CaptureAutomationTarget::TrackGain { track } => {
+                    project.track(track).map_or(0, |t| t.gain_envelope().len())
+                }
+                CaptureAutomationTarget::TrackMixer { track, target } => project
+                    .track(track)
+                    .map_or(0, |t| mixer_points(t, target).len()),
+                CaptureAutomationTarget::Device { device, target } => project
+                    .device(device)
+                    .and_then(|d| d.automation_target(target))
+                    .filter(|l| l.touch.is_empty())
+                    .map_or(0, |l| l.points.len()),
+            };
+            count = count.saturating_add(existing);
+            if count > budget {
+                return true;
+            }
+        }
+        false
+    }
+}
+
 /// Raw chronological events for one automation lane within a captured phrase.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CapturedAutomationLane {
@@ -363,13 +405,7 @@ pub fn build_capture_automation(
                 let Some(owner) = project.track(track) else {
                     continue;
                 };
-                let existing = match target {
-                    MixerLaneTarget::Balance => owner.balance_lane().points(),
-                    MixerLaneTarget::Mute => owner.mute_lane().points(),
-                    MixerLaneTarget::Send(return_id) => owner
-                        .send_lane(return_id)
-                        .map_or(&[][..], |lane| lane.points()),
-                };
+                let existing = mixer_points(owner, target);
                 let discrete = lane.discrete || matches!(target, MixerLaneTarget::Mute);
                 let points =
                     build_spliced_envelope(project.tempo_map(), existing, &samples, discrete)?;
