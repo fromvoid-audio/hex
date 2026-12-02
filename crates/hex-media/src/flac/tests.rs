@@ -59,7 +59,7 @@ pub(crate) fn encode_test_flac(
     let si_flag = if include_seektable { 0x00_u8 } else { 0x80_u8 };
     out.push(si_flag);
     out.extend_from_slice(&[0, 0, 34]);
-    let min_bs = (block_size.min(total_samples)) as u16;
+    let min_bs = block_size.min(total_samples).max(16) as u16;
     let max_bs = block_size as u16;
     out.extend_from_slice(&min_bs.to_be_bytes());
     out.extend_from_slice(&max_bs.to_be_bytes());
@@ -1194,4 +1194,53 @@ fn short_mono_flac_allocates_only_actual_samples_and_rejects_larger_blocks() {
         ),
         Err(ImportError::Invalid("FLAC block size exceeds STREAMINFO"))
     ));
+}
+
+#[test]
+fn restored_samples_must_fit_before_playback_or_import() {
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    for bps in [4, 16, 24, 32] {
+        let max = ((1_i64 << (bps - 1)) - 1) as i32;
+        let min = -max - 1;
+        let bytes = encode_test_flac(
+            48_000,
+            2,
+            bps,
+            16,
+            &[vec![min, min + 1], vec![max, max - 1]],
+            false,
+            true,
+        );
+        super::decode(&bytes, 2, &cancel).unwrap();
+    }
+    for samples in [
+        vec![vec![32767, 32768]],
+        vec![vec![-32768, -32769], vec![0, 0]],
+        vec![vec![0, 0], vec![32767, 32768]],
+    ] {
+        let bytes = encode_test_flac(48_000, samples.len() as u16, 16, 16, &samples, false, true);
+        assert!(matches!(
+            super::decode(&bytes, 2, &cancel),
+            Err(ImportError::Invalid(
+                "FLAC sample exceeds declared bit depth"
+            ))
+        ));
+        let mut reader = Cursor::new(&bytes);
+        let len = bytes.len() as u64;
+        let layout = scan(&mut reader, len, crate::MAX_RESIDENT_HEADER_COUNT).unwrap();
+        let mut output = [[0.0; 2]; 2];
+        assert!(
+            read_window(
+                &mut reader,
+                &layout,
+                &mut FlacStreamCursor::default(),
+                len,
+                0,
+                &mut output,
+                || false
+            )
+            .is_err()
+        );
+        assert_eq!(output, [[0.0; 2]; 2]);
+    }
 }

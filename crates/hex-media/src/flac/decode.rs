@@ -250,6 +250,15 @@ pub(super) fn decode_frame_into(
         }
     }
 
+    // Decorrelation can exceed the original width even when both
+    // encoded channels fit. Only recheck channels that were reconstructed.
+    if matches!(ch_assign, 9 | 10) {
+        check_sample_width(&scratch.ch0[..block_size], frame_bps)?;
+    }
+    if matches!(ch_assign, 8 | 10) {
+        check_sample_width(&scratch.ch1[..block_size], frame_bps)?;
+    }
+
     bits.align_to_byte()?;
     let expected_crc16 = bits.crc16();
     let crc_hi = u16::from(bits.read_byte_raw()?);
@@ -362,10 +371,25 @@ fn decode_subframe(
         _ => return Err(ImportError::Invalid("reserved FLAC subframe type")),
     }
 
+    // Constant and verbatim values already came from signed bps-bit reads.
+    // Check predictors before restoring wasted bits can discard high bits.
+    if subframe_type > 1 {
+        check_sample_width(&out[..block_size], bps)?;
+    }
     if wasted > 0 {
         for sample in &mut out[..block_size] {
             *sample <<= wasted;
         }
+    }
+    Ok(())
+}
+
+fn check_sample_width(samples: &[i64], bps: u16) -> Result<(), ImportError> {
+    let bound = 1_i64 << (bps - 1);
+    if samples.iter().any(|s| !(-bound..bound).contains(s)) {
+        return Err(ImportError::Invalid(
+            "FLAC sample exceeds declared bit depth",
+        ));
     }
     Ok(())
 }
