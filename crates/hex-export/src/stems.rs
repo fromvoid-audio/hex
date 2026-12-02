@@ -13,6 +13,7 @@ pub(super) fn pool_storage_bound(count: usize) -> usize {
     count.min(MAX_OPEN_STEM_FILES) * IO_BUFFER_BYTES
         + count
             * (std::mem::size_of::<StemFileSlot>()
+                + std::mem::size_of::<StagedStem>()
                 + std::mem::size_of::<Vec<u8>>()
                 + std::mem::size_of::<PooledStemWriter>())
 }
@@ -139,6 +140,23 @@ impl StemFilePool {
         });
         self.open_count += 1;
         self.peak_open = self.peak_open.max(self.open_count);
+        Ok(index)
+    }
+
+    fn stage_slot(
+        &mut self,
+        staging: &mut Staging,
+        path: PathBuf,
+        expected_len: u64,
+    ) -> io::Result<usize> {
+        let index = self.create_slot(path.clone())?;
+        let writer = self.slots[index].writer.as_ref().expect("new stem is open");
+        let metadata = writer.get_ref().metadata()?;
+        staging.files.push(StagedStem {
+            path,
+            identity: StemIdentity::of(&metadata),
+            expected_len,
+        });
         Ok(index)
     }
 
@@ -544,6 +562,8 @@ fn render_stems_with_resources_and_hook(
         .output_capture_plan(&ids, stem_render_batch)
         .map_err(|_| ExportError::Invalid("invalid stem owner selection"))?;
     let mut staging = Staging::new(path)?;
+    staging.files.reserve_exact(ordered.len());
+    let wav_len = format.header_bytes() + u64::from(bytes);
     let mut wave = if foreign.is_none() {
         crate::wave_pool::OfflineWaveExecutor::for_playback(&playback, frames)
     } else {
@@ -565,13 +585,12 @@ fn render_stems_with_resources_and_hook(
             control.check()?;
             let filename = filename(stem, format);
             let target = staging.path.join(filename);
-            let slot_index =
-                pool.create_slot(target.clone())
-                    .map_err(|source| ExportError::Io {
-                        operation: "create a staged stem",
-                        source,
-                    })?;
-            staging.files.push(target);
+            let slot_index = pool
+                .stage_slot(&mut staging, target, wav_len)
+                .map_err(|source| ExportError::Io {
+                    operation: "create a staged stem",
+                    source,
+                })?;
             pool.write_all_slot(slot_index, &header_bytes)
                 .map_err(|source| ExportError::Io {
                     operation: "write a staged stem header",
@@ -772,12 +791,11 @@ fn render_stems_with_resources_and_hook(
             let slot_index = file_pool
                 .try_borrow_mut()
                 .map_err(|_| ExportError::Invalid("stem file pool already borrowed"))?
-                .create_slot(target.clone())
+                .stage_slot(&mut staging, target, wav_len)
                 .map_err(|source| ExportError::Io {
                     operation: "create a staged stem",
                     source,
                 })?;
-            staging.files.push(target);
             let mut writer = PooledStemWriter {
                 pool: Rc::clone(&file_pool),
                 index: slot_index,
@@ -908,6 +926,7 @@ fn render_stems_with_resources_and_hook(
                 StemWriter::Wav(w) => w,
                 StemWriter::Flac(f) => {
                     let (w, bytes_written) = f.finish().map_err(map_flac_encode_error)?;
+                    staging.files[w.index].expected_len = bytes_written;
                     max_flac_bytes = max_flac_bytes.max(bytes_written);
                     w
                 }
@@ -935,6 +954,11 @@ fn render_stems_with_resources_and_hook(
     if let Some(provider) = foreign {
         provider.finish(control)?;
     }
+    control.check()?;
+    staging.verify().map_err(|source| ExportError::Io {
+        operation: "verify the staged stem batch",
+        source,
+    })?;
     control.begin_publication()?;
     publication::rename_directory_exclusive(&staging.path, path).map_err(|source| {
         ExportError::Io {
@@ -985,12 +1009,73 @@ fn filename(stem: &Stem, format: ExportFormat) -> String {
     format!("{kind}-{id}-{label}.{}", format.extension())
 }
 
+#[derive(PartialEq, Eq)]
+struct StemIdentity {
+    #[cfg(unix)]
+    inode: (u64, u64),
+    created: Option<std::time::SystemTime>,
+}
+impl StemIdentity {
+    fn of(metadata: &fs::Metadata) -> Self {
+        #[cfg(unix)]
+        use std::os::unix::fs::MetadataExt;
+        Self {
+            #[cfg(unix)]
+            inode: (metadata.dev(), metadata.ino()),
+            created: metadata.created().ok(),
+        }
+    }
+}
+
+struct StagedStem {
+    path: PathBuf,
+    identity: StemIdentity,
+    expected_len: u64,
+}
+impl StagedStem {
+    fn metadata(&self) -> io::Result<fs::Metadata> {
+        let current = fs::symlink_metadata(&self.path)?;
+        if !current.is_file() || StemIdentity::of(&current) != self.identity {
+            return Err(io::Error::other("staged stem replaced"));
+        }
+        Ok(current)
+    }
+}
+
 struct Staging {
     path: PathBuf,
-    files: Vec<PathBuf>,
+    directory: StemIdentity,
+    files: Vec<StagedStem>,
     published: bool,
 }
 impl Staging {
+    fn owns_directory(&self) -> bool {
+        fs::symlink_metadata(&self.path)
+            .is_ok_and(|m| m.is_dir() && StemIdentity::of(&m) == self.directory)
+    }
+    fn verify(&self) -> io::Result<()> {
+        if !self.owns_directory() {
+            return Err(io::Error::other("staged stem directory replaced"));
+        }
+        for file in &self.files {
+            if file.metadata()?.len() != file.expected_len {
+                return Err(io::Error::other("staged stem length changed"));
+            }
+        }
+        // The directory rename would publish unexpected entries as well.
+        let mut entries = fs::read_dir(&self.path)?;
+        for _ in &self.files {
+            entries
+                .next()
+                .transpose()?
+                .ok_or_else(|| io::Error::other("staged stem missing"))?;
+        }
+        if entries.next().transpose()?.is_some() {
+            return Err(io::Error::other("unexpected file in stem directory"));
+        }
+        Ok(())
+    }
+
     fn new(destination: &Path) -> Result<Self, ExportError> {
         let parent = destination
             .parent()
@@ -1001,7 +1086,13 @@ impl Staging {
             let path = parent.join(format!(".hex-stems-{}-{id}.tmp", std::process::id()));
             match fs::create_dir(&path) {
                 Ok(()) => {
+                    let metadata =
+                        fs::symlink_metadata(&path).map_err(|source| ExportError::Io {
+                            operation: "inspect stem staging directory",
+                            source,
+                        })?;
                     return Ok(Self {
+                        directory: StemIdentity::of(&metadata),
                         path,
                         files: Vec::new(),
                         published: false,
@@ -1021,9 +1112,11 @@ impl Staging {
 }
 impl Drop for Staging {
     fn drop(&mut self) {
-        if !self.published {
-            for path in &self.files {
-                let _ = fs::remove_file(path);
+        if !self.published && self.owns_directory() {
+            for file in &self.files {
+                if file.metadata().is_ok() {
+                    let _ = fs::remove_file(&file.path);
+                }
             }
             // Never recursively remove unexpected data or an existing batch.
             let _ = fs::remove_dir(&self.path);
@@ -1112,6 +1205,57 @@ mod tests {
                     bytes[header..].iter().all(|byte| *byte == 0),
                     "silent stems"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn changed_staged_batch_never_publishes_or_removes_foreign_files() {
+        let (revision, stems) = fixture();
+        for change in ["missing", "short", "extra", "replace"] {
+            let dir = crate::test_temp::TempDir::new("hex-stems-change");
+            let path = dir.path().join("out");
+            let mut foreign = None;
+            let result = render_stems_with_hook(
+                &path,
+                Arc::clone(&revision),
+                0,
+                257,
+                &stems,
+                &ExportControl::default(),
+                || {
+                    let stage = fs::read_dir(dir.path())
+                        .unwrap()
+                        .next()
+                        .unwrap()
+                        .unwrap()
+                        .path();
+                    let stem = fs::read_dir(&stage)
+                        .unwrap()
+                        .next()
+                        .unwrap()
+                        .unwrap()
+                        .path();
+                    match change {
+                        "missing" => fs::remove_file(stem).unwrap(),
+                        "short" => fs::write(stem, b"short").unwrap(),
+                        "extra" => {
+                            let other = stage.join("other");
+                            fs::write(&other, b"keep").unwrap();
+                            foreign = Some(other);
+                        }
+                        _ => {
+                            fs::rename(&stem, dir.path().join("moved")).unwrap();
+                            fs::write(&stem, b"keep").unwrap();
+                            foreign = Some(stem);
+                        }
+                    }
+                },
+            );
+            assert!(result.is_err());
+            assert!(!path.exists());
+            if let Some(other) = foreign {
+                assert_eq!(fs::read(other).unwrap(), b"keep");
             }
         }
     }
