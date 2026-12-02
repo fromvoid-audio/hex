@@ -26,6 +26,13 @@ use overdub::{project_expression_points, project_session_note};
 /// The caller keeps its original spans until the canonical edit acknowledges.
 pub const MAX_MIDI_TAKE_NOTES: usize = 16_384;
 
+/// Validated, transferable notes. Plain takes omit the empty curves.
+pub struct CompletedMidiTake {
+    pub stop_frame: u64,
+    pub notes: Vec<RecordedMidiNote>,
+    pub expressions: Vec<RecordedNoteExpression>,
+}
+
 /// One time-varying per-note expression sample in the audible content-frame clock.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecordedExpressionSample {

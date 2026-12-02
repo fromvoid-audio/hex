@@ -215,30 +215,25 @@ impl EditorView {
                         self.midi_editor.recorder.clear();
                         continue;
                     }
-                    let result = clock
-                        .zip(self.midi_editor.recorder.take.as_mut())
-                        .ok_or("midi take completion is missing delivered notes")
-                        .and_then(|(clock, take)| take.finish(clock));
-                    match result {
-                        Ok(end) => {
-                            self.midi_editor.recorder.stop_frame = Some(end);
-                            self.midi_editor.recorder.notes = self
-                                .midi_editor
-                                .recorder
-                                .take
-                                .as_ref()
-                                .map(|take| Arc::from(take.notes()));
-                            self.midi_editor.recorder.expressions = self
-                                .midi_editor
-                                .recorder
-                                .take
-                                .as_ref()
-                                .map(|take| Arc::from(take.note_expressions()));
-                            self.midi_editor.recorder.mode = Mode::Ready;
+                    let recorder = &mut self.midi_editor.recorder;
+                    let Some((clock, take)) =
+                        clock.and_then(|c| recorder.take.take().map(|t| (c, t)))
+                    else {
+                        recorder.mode = Mode::Interrupted;
+                        self.error = Some("midi take completion is missing delivered notes".into());
+                        continue;
+                    };
+                    match take.finish_for_commit(clock) {
+                        Ok(payload) => {
+                            recorder.stop_frame = Some(payload.stop_frame);
+                            recorder.notes = Some(payload.notes.into());
+                            recorder.expressions = Some(payload.expressions.into());
+                            recorder.mode = Mode::Ready;
                             self.commit_midi_take();
                         }
-                        Err(reason) => {
-                            self.midi_editor.recorder.mode = Mode::Interrupted;
+                        Err((take, reason)) => {
+                            recorder.take = Some(take);
+                            recorder.mode = Mode::Interrupted;
                             self.error = Some(reason.into());
                         }
                     }
