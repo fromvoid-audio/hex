@@ -1282,11 +1282,12 @@ impl Project {
         edit(device)
     }
     pub(crate) fn clip_mut(&mut self, id: ClipId) -> Result<&mut Clip, Invalid> {
-        self.tracks
-            .iter_mut()
-            .flat_map(|t| t.content.audio_clips.as_mut_slice())
-            .find(|c| c.id == id)
-            .ok_or(Invalid("clip no longer exists"))
+        for track in &mut self.tracks {
+            if let Some(index) = track.clips().iter().position(|clip| clip.id == id) {
+                return Ok(&mut track.content.audio_clips[index]);
+            }
+        }
+        Err(Invalid("clip no longer exists"))
     }
     pub(crate) fn audio_clips_mut(&mut self, id: TrackId) -> Result<&mut Vec<Clip>, Invalid> {
         Ok(&mut self.track_mut(id)?.content.audio_clips)
@@ -1300,13 +1301,12 @@ impl Project {
         Ok(&mut self.tracks[index].content.midi_clips)
     }
     pub(crate) fn midi_source_mut(&mut self, id: ClipId) -> Result<&mut MidiSource, Invalid> {
-        if self.midi_clip(id).is_some() {
-            let clips = self.midi_clips_mut(id)?;
-            return clips
-                .iter_mut()
-                .find(|clip| clip.id == id)
-                .map(|clip| std::sync::Arc::make_mut(&mut clip.source))
-                .ok_or(Invalid("midi clip no longer exists"));
+        for track in &mut self.tracks {
+            if let Some(index) = track.midi_clips().iter().position(|clip| clip.id == id) {
+                return Ok(std::sync::Arc::make_mut(
+                    &mut track.content.midi_clips[index].source,
+                ));
+            }
         }
         self.session
             .cells
