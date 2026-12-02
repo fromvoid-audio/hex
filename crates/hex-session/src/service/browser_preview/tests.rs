@@ -276,33 +276,44 @@ fn cancellation_after_decode_refuses_waveform_and_preserves_cached_source() {
 }
 
 #[test]
-fn a_waiting_job_receives_the_in_flight_decode() {
+fn a_waiting_job_reuses_the_decode_only_if_the_file_still_matches() {
     let directory = TestDir::new();
     let path = directory.0.join("single-flight.wav");
-    fs::write(&path, wav_mono(&[100; 64])).unwrap();
-    let sources = PreviewSources::default();
-    sources.lock().loading.push(path.clone());
-    let waiter = {
-        let (sources, path) = (sources.clone(), path.clone());
-        thread::spawn(move || sources.prepare_waveform(&path, 48_000, &RUNNING))
-    };
-    // Complete the simulated in-flight decode the way `source` does.
-    let (audio, identity) = decode_preview_source(&path, &RUNNING).unwrap();
-    {
-        let mut cache = sources.lock();
-        cache.loading.clear();
-        cache.insert(
-            Entry {
-                path: path.clone(),
-                identity: identity.unwrap(),
-                audio,
-            },
-            SOURCE_CACHE_BYTES,
+    for changed in [false, true] {
+        fs::write(&path, wav_mono(&[100; 64])).unwrap();
+        let sources = PreviewSources::default();
+        sources.lock().loading.push(path.clone());
+        let (send, recv) = std::sync::mpsc::channel();
+        sources.lock().waiting = Some(send);
+        let waiter = {
+            let (sources, path) = (sources.clone(), path.clone());
+            thread::spawn(move || sources.prepare_waveform(&path, 48_000, &RUNNING))
+        };
+        recv.recv_timeout(Duration::from_secs(1)).unwrap();
+        // Complete the simulated in-flight decode the way `source` does.
+        let (audio, identity) = decode_preview_source(&path, &RUNNING).unwrap();
+        if changed {
+            fs::write(&path, wav_mono(&[200; 96])).unwrap();
+        }
+        {
+            let mut cache = sources.lock();
+            cache.loading.clear();
+            cache.insert(
+                Entry {
+                    path: path.clone(),
+                    identity: identity.unwrap(),
+                    audio,
+                },
+                SOURCE_CACHE_BYTES,
+            );
+        }
+        sources.shared.loaded.notify_all();
+        assert_eq!(
+            waiter.join().unwrap().unwrap().playback_frames,
+            if changed { 96 } else { 64 }
         );
+        assert_eq!(decodes(&sources), usize::from(changed));
     }
-    sources.shared.loaded.notify_all();
-    assert_eq!(waiter.join().unwrap().unwrap().playback_frames, 64);
-    assert_eq!(decodes(&sources), 0, "the waiter did not decode again");
 }
 
 #[test]

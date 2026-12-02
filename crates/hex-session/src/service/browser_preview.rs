@@ -121,6 +121,8 @@ struct Cache {
     loading: Vec<PathBuf>,
     #[cfg(test)]
     decodes: usize,
+    #[cfg(test)]
+    waiting: Option<std::sync::mpsc::Sender<()>>,
 }
 
 struct Entry {
@@ -190,10 +192,14 @@ impl PreviewSources {
 
     /// Decoded source PCM, from the cache when the file is unchanged.
     fn source(&self, path: &Path, cancel: &AtomicBool) -> Result<Audio, PreviewFailure> {
-        // A stat failure is not final: the decode reports the actual error.
-        let identity = SourceFileIdentity::observe(path).ok().flatten();
-        let mut cache = self.lock();
         loop {
+            if cancel.load(Ordering::Relaxed) {
+                return Err(PreviewFailure::Cancelled);
+            }
+            // Never stat under the shared lock. A failed stat leaves the
+            // actual error to the decoder.
+            let identity = SourceFileIdentity::observe(path).ok().flatten();
+            let mut cache = self.lock();
             if cancel.load(Ordering::Relaxed) {
                 return Err(PreviewFailure::Cancelled);
             }
@@ -208,14 +214,24 @@ impl PreviewSources {
                 }
                 break;
             }
-            cache = self
-                .shared
-                .loaded
-                .wait_timeout(cache, LOADING_POLL)
-                .unwrap_or_else(PoisonError::into_inner)
-                .0;
+            #[cfg(test)]
+            if let Some(signal) = cache.waiting.take() {
+                let _ = signal.send(());
+            }
+            // Poll cancellation while loading, then observe the path afresh.
+            // A newly cached decode can already belong to a replaced file.
+            while cache.loading.iter().any(|loading| loading == path) {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(PreviewFailure::Cancelled);
+                }
+                cache = self
+                    .shared
+                    .loaded
+                    .wait_timeout(cache, LOADING_POLL)
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .0;
+            }
         }
-        drop(cache);
         let decoded = decode_preview_source(path, cancel);
         let mut cache = self.lock();
         cache.loading.retain(|loading| loading != path);
