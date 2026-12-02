@@ -642,52 +642,20 @@ fn scan_tile_max_stereo(window: &[Frame]) -> (f32, f32) {
     (max_l, max_r)
 }
 
-/// Branchless 16-lane exponent-carry finiteness check and exact sample-peak
-/// magnitude scan over stereo frames.
-///
-/// For any finite IEEE-754 `f32`, `bits & 0x7fff_ffff` is strictly monotonic
-/// with `sample.abs()`, so `u32::max` over magnitude bits computes the bit-exact
-/// peak while reusing the bit extraction already required for finiteness.
+/// Finite nonnegative IEEE values sort by their magnitude bits. All infinity
+/// and NaN encodings sort above them, so checking the maximum validates
+/// every sample without a second reduction.
 #[inline]
 pub(crate) fn scan_finite_peak(frames: &[Frame]) -> Result<f32, ExportError> {
-    const EXP_MASK: u32 = 0x7f80_0000;
-    const EXP_LSB: u32 = 0x0080_0000;
-    const SIGN_BIT: u32 = 0x8000_0000;
-    const MAG_MASK: u32 = 0x7fff_ffff;
-    let samples = frames.as_flattened();
-    let (chunks, rem) = samples.as_chunks::<16>();
-    let mut bad = [0_u32; 16];
-    let mut max_mag = [0_u32; 16];
-    for chunk in chunks {
-        for i in 0..16 {
-            let bits = chunk[i].to_bits();
-            bad[i] |= (bits & EXP_MASK).wrapping_add(EXP_LSB);
-            let mag = bits & MAG_MASK;
-            if mag > max_mag[i] {
-                max_mag[i] = mag;
-            }
-        }
-    }
-    let mut bad_acc = 0_u32;
-    let mut peak_bits = 0_u32;
-    for i in 0..16 {
-        bad_acc |= bad[i];
-        if max_mag[i] > peak_bits {
-            peak_bits = max_mag[i];
-        }
-    }
-    for &sample in rem {
-        let bits = sample.to_bits();
-        bad_acc |= (bits & EXP_MASK).wrapping_add(EXP_LSB);
-        let mag = bits & MAG_MASK;
-        if mag > peak_bits {
-            peak_bits = mag;
-        }
-    }
-    if (bad_acc & SIGN_BIT) != 0 {
+    let bits = frames
+        .as_flattened()
+        .iter()
+        .fold(0, |peak, sample| peak.max(sample.to_bits() & 0x7fff_ffff));
+    let peak = f32::from_bits(bits);
+    if !peak.is_finite() {
         return Err(ExportError::Invalid("render produced a non-finite sample"));
     }
-    Ok(f32::from_bits(peak_bits))
+    Ok(peak)
 }
 
 /// Apply exact `f64` linear gain from `src` into `dst` (same length), preserving
@@ -1433,10 +1401,17 @@ mod tests {
             }
         }
 
-        // Non-finite samples must be rejected in both 16-wide chunks and remainder lanes.
-        for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        // Both NaN signs and payloads must outrank even the largest finite magnitude.
+        assert_eq!(scan_finite_peak(&[[-f32::MAX, -0.0]]).unwrap(), f32::MAX);
+        for bad in [
+            f32::NAN,
+            f32::from_bits(0xff80_0001),
+            f32::from_bits(0x7fff_ffff),
+            f32::INFINITY,
+            f32::NEG_INFINITY,
+        ] {
             for pos in [0usize, 7, 8, 17] {
-                let mut frames = vec![[0.25_f32, -0.25_f32]; 19];
+                let mut frames = vec![[f32::MAX, -f32::MAX]; 19];
                 frames[pos][pos % 2] = bad;
                 assert!(
                     scan_finite_peak(&frames).is_err(),
