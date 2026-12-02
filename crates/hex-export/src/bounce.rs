@@ -195,6 +195,47 @@ pub fn render_arrangement_bounce_with_foreign(
     )
 }
 
+/// Page preparation and completion enclose the same capture for every writer.
+pub(super) fn render_capture(
+    playback: &mut SessionPlayback,
+    output: &mut [hex_engine::Frame],
+    capture: &mut hex_engine::OutputCapture<'_, '_>,
+    pages: Option<&mut (dyn PreparedExportPages + '_)>,
+    foreign: Option<&mut (dyn crate::ForeignBounceRenderer + '_)>,
+    wave: Option<&mut dyn hex_engine::WaveExecutor>,
+    control: &ExportControl,
+) -> Result<(), ExportError> {
+    if let Some(pages) = pages {
+        pages.prepare_chunk(playback, output.len(), control)?;
+        let mut view = crate::pages::PageView(pages);
+        if let Some(provider) = foreign {
+            provider.render_block_with_capture(
+                playback,
+                output,
+                Some(&mut view),
+                capture,
+                control,
+            )?;
+        } else {
+            playback
+                .render_with_pages_capture_and_wave(output, &mut view, capture, wave)
+                .map_err(ExportError::SessionRender)?;
+        }
+        pages.complete_chunk()?;
+    } else if let Some(provider) = foreign {
+        provider.render_block_with_capture(playback, output, None, capture, control)?;
+    } else {
+        playback
+            .render_with_capture_and_wave(output, capture, wave)
+            .map_err(ExportError::SessionRender)?;
+    }
+    // output(index) can return Some(empty) for an uncommitted block.
+    if capture.valid_frames() != output.len() {
+        return Err(ExportError::Invalid("incomplete export capture"));
+    }
+    Ok(())
+}
+
 pub(super) struct RenderInputs<'p, 'pages, 'f> {
     pub(super) pages: Option<&'p mut (dyn PreparedExportPages + 'pages)>,
     pub(super) foreign: Option<&'f mut dyn ForeignBounceRenderer>,

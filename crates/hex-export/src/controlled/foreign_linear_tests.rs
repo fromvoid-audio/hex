@@ -231,6 +231,7 @@ fn linear_foreign_export_verifies_pages_and_provider_before_publication() {
 
 struct CapturedForeignProvider {
     quantum: usize,
+    short_capture: bool,
     realtime_only: bool,
     fail_block: bool,
     cancel_block: bool,
@@ -304,6 +305,11 @@ impl crate::ForeignBounceRenderer for CapturedForeignProvider {
             control.cancel();
             return Err(ExportError::Cancelled);
         }
+        let output = if self.short_capture {
+            &mut output[..1]
+        } else {
+            output
+        };
         let mut fx = GainForeignProcessors(0.5);
         playback
             .render_with_foreign_processors_and_capture(output, pages, capture, &mut fx)
@@ -404,6 +410,7 @@ fn foreign_export_supports_captured_mix_stems_and_realtime_fallback_refusal() {
     std::fs::write(&rt_path, b"untouched").unwrap();
     let mut rt_provider = CapturedForeignProvider {
         quantum: 8,
+        short_capture: false,
         realtime_only: true,
         fail_block: false,
         cancel_block: false,
@@ -439,6 +446,7 @@ fn foreign_export_supports_captured_mix_stems_and_realtime_fallback_refusal() {
     let solo_path = dir.join("solo-a.wav");
     let mut provider = CapturedForeignProvider {
         quantum: 8,
+        short_capture: false,
         realtime_only: false,
         fail_block: false,
         cancel_block: false,
@@ -484,6 +492,7 @@ fn foreign_export_supports_captured_mix_stems_and_realtime_fallback_refusal() {
     let stems_dir = dir.join("stems-batch");
     let mut stem_provider = CapturedForeignProvider {
         quantum: 8,
+        short_capture: false,
         realtime_only: false,
         fail_block: false,
         cancel_block: false,
@@ -505,6 +514,47 @@ fn foreign_export_supports_captured_mix_stems_and_realtime_fallback_refusal() {
             name: "verb".into(),
         },
     ];
+    // A successful short block must never leak silence or stale PCM.
+    for (name, signal, frames) in [
+        (
+            "short.wav",
+            ExportSignal::CapturedMix(vec![OutputCaptureId::Track(track_a)]),
+            16,
+        ),
+        ("short-stems", ExportSignal::Stems(stems.clone()), 16),
+        (
+            "short-pipeline",
+            ExportSignal::Stems(stems.clone()),
+            crate::wav_pipeline::MIN_PIPELINED_WAV_FRAMES,
+        ),
+    ] {
+        let path = dir.join(name);
+        let mut short = CapturedForeignProvider {
+            short_capture: true,
+            ..stem_provider
+        };
+        let err = render_prepared_with_foreign(
+            ExportJobSpec {
+                path: &path,
+                revision: Arc::clone(&revision),
+                resources: None,
+                start: 0,
+                frames,
+                signal,
+                format: ExportFormat::Float32,
+                control: &ExportControl::default(),
+                publication: &Publication::CreateNew,
+            },
+            None,
+            &mut short,
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("incomplete export capture"),
+            "{err}"
+        );
+        assert!(!path.exists());
+    }
     let stem_report = render_prepared_with_foreign(
         ExportJobSpec {
             path: &stems_dir,
@@ -535,6 +585,7 @@ fn foreign_export_supports_captured_mix_stems_and_realtime_fallback_refusal() {
     let failed_stems_dir = dir.join("stems-failed");
     let mut failing_provider = CapturedForeignProvider {
         quantum: 8,
+        short_capture: false,
         realtime_only: false,
         fail_block: false,
         cancel_block: false,
