@@ -1845,6 +1845,52 @@ fn overdub_starting_outside_or_extending_across_existing_clips_merges_into_one_c
             .unwrap()
     };
 
+    let take = [RecordedMidiNote {
+        start_frame: 0,
+        end_frame: beat_frame(1),
+        pitch: 67,
+        channel: 0,
+        velocity: 110,
+    }];
+    editor
+        .execute(Command::SetClipActive {
+            clip: clip1,
+            active: false,
+        })
+        .unwrap();
+    let binding =
+        MidiTakeBinding::capture_track_with_overdub(editor.project(), track, 0, grid.clone(), true)
+            .unwrap();
+    assert!(
+        finish_take(editor.project(), &binding, &take, beat_frame(2))
+            .unwrap_err()
+            .contains("inactive clip")
+    );
+    editor
+        .execute(Command::SetClipActive {
+            clip: clip1,
+            active: true,
+        })
+        .unwrap();
+    let binding =
+        MidiTakeBinding::capture_track_with_overdub(editor.project(), track, 0, grid.clone(), true)
+            .unwrap();
+    let expr = RecordedNoteExpression {
+        initial: hex_project::NoteExpression {
+            pressure: 41,
+            ..Default::default()
+        },
+        points: vec![],
+    };
+    let Some(Command::PlaceMidiClipWithExpressiveNotes { notes, .. }) =
+        finish_take_with_expression(editor.project(), &binding, &take, &[expr], beat_frame(2))
+            .unwrap()
+    else {
+        panic!("expressive merge")
+    };
+    assert_eq!(notes.len(), 2);
+    assert_eq!(notes[1].expression.pressure, 41);
+
     // Case 1: Overdub ON starting BEFORE Clip 1 (at beat 0) and stopping inside Clip 1 (beat 2)
     // must merge Clip 1 (beat 1..3, pitch 60) + new note (beat 0..1, pitch 67) into ONE clip
     // spanning beat 0..3, leaving Clip 2 and Clip 3 untouched.

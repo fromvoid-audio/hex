@@ -284,18 +284,43 @@ pub fn finish_take_with_expression(
         }
     };
 
-    if let Some(merged_command) = build_overdub_merged_clip_command(
-        project,
-        binding,
-        notes,
-        expressions,
-        has_expression,
-        clip_start,
-        clip_end_raw,
-        effective_end_frame,
-    )? {
-        return Ok(Some(merged_command));
-    }
+    let merge = match &binding.target {
+        MidiTakeTarget::AutoCreateClip { overdub, .. } => *overdub,
+        MidiTakeTarget::ExistingClip {
+            clip, extend: true, ..
+        } => project
+            .track(binding.track)
+            .ok_or("recording track no longer exists")?
+            .midi_clips()
+            .iter()
+            .any(|other| {
+                other.id() != *clip
+                    && other.start().raw() < clip_end_raw
+                    && other.start().raw().saturating_add(other.length().raw()) > clip_start.raw()
+            }),
+        _ => false,
+    };
+    // A replacement projects the take onto its own timeline first. The
+    // shared overdub planner offsets it against existing placements once.
+    let (source_start, playback_offset, audible_end_raw) = if merge {
+        (
+            BeatTime::ZERO,
+            BeatTime::ZERO,
+            clip_end_raw - clip_start.raw(),
+        )
+    } else {
+        (source_start, playback_offset, audible_end_raw)
+    };
+    let merge_batch = |batch| {
+        crate::midi_overdub::build_overdub_or_place_command(
+            project,
+            binding.track,
+            clip_start,
+            clip_end_raw,
+            batch,
+        )
+        .map(Some)
+    };
 
     if !has_expression {
         let mut insert = Vec::new();
@@ -345,6 +370,9 @@ pub fn finish_take_with_expression(
                 channel: note.channel,
                 velocity: note.velocity,
             });
+        }
+        if merge {
+            return merge_batch(hex_project::CapturedNoteBatch::Plain(insert));
         }
         return match auto_create_or_extend {
             None => {
@@ -432,6 +460,9 @@ pub fn finish_take_with_expression(
             expression: initial,
             expression_points: points,
         });
+    }
+    if merge {
+        return merge_batch(hex_project::CapturedNoteBatch::Expressive(insert));
     }
     match auto_create_or_extend {
         None => {
