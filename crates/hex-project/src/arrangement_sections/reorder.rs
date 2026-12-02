@@ -231,8 +231,27 @@ impl FramePermutation {
         }
     }
 }
-fn audio_fragments(
-    original: &crate::Clip,
+/// Three ordered permutation edges split a placement into at most four spans.
+fn clip_ranges(
+    mut start: u64,
+    end: u64,
+    edges: [u64; 3],
+    ranges: &mut [(u64, u64); 4],
+) -> &[(u64, u64)] {
+    let mut index = 0;
+    for edge in edges {
+        if start < edge && edge < end {
+            ranges[index] = (start, edge);
+            start = edge;
+            index += 1;
+        }
+    }
+    ranges[index] = (start, end);
+    &ranges[..=index]
+}
+
+fn reorder_audio(
+    originals: &[crate::Clip],
     preview: &SectionReorderPreview,
     frames: &FramePermutation,
     old: &std::sync::Arc<TempoMap>,
@@ -240,115 +259,111 @@ fn audio_fragments(
     next_id: &mut u64,
     count: &mut usize,
 ) -> Result<Vec<crate::Clip>, Invalid> {
-    let end = original
-        .start()
-        .checked_add(original.duration())
-        .ok_or(Invalid("audio section end overflow"))?;
-    let mut cuts = vec![original.start(), end];
-    cuts.extend(
-        [frames.start, frames.end, frames.target]
-            .into_iter()
-            .filter(|f| original.start() < *f && *f < end),
-    );
-    cuts.sort();
-    cuts.dedup();
-    *count = count
-        .checked_add(cuts.len() - 1)
-        .filter(|n| *n <= crate::MAX_CLIPS)
-        .ok_or(Invalid("clip limit reached"))?;
-    let mut root = original.clone();
-    root.freeze_processing(old)?;
+    let mut edges = [frames.start, frames.end, frames.target];
+    edges.sort_unstable();
     let mut fragments = Vec::new();
+    let capacity = originals.len() + edges.len() * originals.len().min(2);
     fragments
-        .try_reserve_exact(cuts.len() - 1)
-        .map_err(|_| Invalid("could not reserve section audio fragments"))?;
-    for (index, pair) in cuts.windows(2).enumerate() {
-        let id = if index == 0 {
-            original.id()
-        } else {
-            crate::ClipId(take_id(next_id)?)
-        };
-        let mut fragment = crate::edit::retained_audio_fragment(&root, pair[0], pair[1], id, old)?;
-        let mut destination = frames.map(pair[0])?;
-        if let Some(edit) = &mut fragment.edit
-            && let Some(start) = edit.live_musical_start()
-        {
-            // The checked frame inverse may lie one raw beat unit before a
-            // structural fence. Retain its exact authored fence identity so
-            // half-open permutation never chooses the neighboring interval.
-            let start = if pair[0] == frames.start {
-                preview.source_start
-            } else if pair[0] == frames.end {
-                preview.source_end
-            } else if pair[0] == frames.target {
-                preview.insertion_beat
+        .try_reserve_exact(capacity.min(crate::MAX_CLIPS))
+        .map_err(|_| Invalid("could not reserve section audio plan"))?;
+    let mut spans = [(0, 0); 4];
+    for original in originals {
+        let end = original
+            .start()
+            .checked_add(original.duration())
+            .ok_or(Invalid("audio section end overflow"))?;
+        let ranges = clip_ranges(original.start(), end, edges, &mut spans);
+        *count = count
+            .checked_add(ranges.len())
+            .filter(|n| *n <= crate::MAX_CLIPS)
+            .ok_or(Invalid("clip limit reached"))?;
+        let mut root = original.clone();
+        root.freeze_processing(old)?;
+        for (index, &(from, to)) in ranges.iter().enumerate() {
+            let id = if index == 0 {
+                original.id()
             } else {
-                start
+                crate::ClipId(take_id(next_id)?)
             };
-            let edit = std::sync::Arc::make_mut(edit);
-            edit.timing = crate::AudioClipTiming::Musical(preview.map_beat(start)?);
-            destination = edit.retain_moved_frame_span(destination, pair[1] - pair[0], new)?;
+            let mut fragment = crate::edit::retained_audio_fragment(&root, from, to, id, old)?;
+            let mut destination = frames.map(from)?;
+            if let Some(edit) = &mut fragment.edit
+                && let Some(start) = edit.live_musical_start()
+            {
+                // The checked frame inverse may lie one raw beat unit before a
+                // structural fence. Retain its exact authored fence identity so
+                // half-open permutation never chooses the neighboring interval.
+                let start = if from == frames.start {
+                    preview.source_start
+                } else if from == frames.end {
+                    preview.source_end
+                } else if from == frames.target {
+                    preview.insertion_beat
+                } else {
+                    start
+                };
+                let edit = std::sync::Arc::make_mut(edit);
+                edit.timing = crate::AudioClipTiming::Musical(preview.map_beat(start)?);
+                destination = edit.retain_moved_frame_span(destination, to - from, new)?;
+            }
+            fragment.start = destination;
+            crate::audio_edit::project_clip(&mut fragment, new)?;
+            if fragment.start() != destination || fragment.duration() != to - from {
+                return Err(Invalid(
+                    "audio section permutation changed retained sample span",
+                ));
+            }
+            fragments.push(fragment);
         }
-        fragment.start = destination;
-        crate::audio_edit::project_clip(&mut fragment, new)?;
-        if fragment.start() != destination || fragment.duration() != pair[1] - pair[0] {
-            return Err(Invalid(
-                "audio section permutation changed retained sample span",
-            ));
-        }
-        fragments.push(fragment);
     }
+    fragments.sort_by_key(|c| c.start());
     Ok(fragments)
 }
 
-fn midi_fragments(
-    original: &crate::MidiClip,
+fn reorder_midi(
+    originals: &[crate::MidiClip],
     preview: &SectionReorderPreview,
     next_id: &mut u64,
     count: &mut usize,
     notes: &mut crate::midi::NoteBudget<'_>,
 ) -> Result<Vec<crate::MidiClip>, Invalid> {
-    let end = original
-        .start()
-        .raw()
-        .checked_add(original.length().raw())
-        .ok_or(Invalid("midi section end overflow"))?;
-    let mut cuts = vec![original.start().raw(), end];
-    cuts.extend(
-        preview
-            .cuts()
-            .into_iter()
-            .map(BeatTime::raw)
-            .filter(|b| original.start().raw() < *b && *b < end),
-    );
-    cuts.sort();
-    cuts.dedup();
-    let ranges = cuts.windows(2).map(|p| (p[0], p[1])).collect::<Vec<_>>();
-    *count = count
-        .checked_add(ranges.len())
-        .filter(|n| *n <= crate::MAX_CLIPS)
-        .ok_or(Invalid("clip limit reached"))?;
+    let edges = preview.cuts().map(BeatTime::raw);
     let mut result = Vec::new();
+    let capacity = originals.len() + edges.len() * originals.len().min(1);
     result
-        .try_reserve_exact(ranges.len())
-        .map_err(|_| Invalid("could not reserve section midi fragments"))?;
-    let mut first = original.retained_prefix(BeatTime::from_raw(ranges[0].1 - ranges[0].0))?;
-    first.start = preview.map_beat(first.start)?;
-    notes.retain(first.id(), first.notes().len())?;
-    result.push(first);
-    if ranges.len() > 1 {
-        // Preserve the canonical split law, including carried gates and clip
-        // volume. Whole clips retain their original source and loop metadata.
-        let fragments =
-            crate::midi::materialize_section_ranges(original, &ranges[1..], notes.remaining)?;
-        for mut fragment in fragments {
-            notes.add(fragment.notes().len())?;
-            fragment.id = crate::ClipId(take_id(next_id)?);
-            super::splice::assign_note_ids(&mut fragment, next_id)?;
-            fragment.start = preview.map_beat(fragment.start)?;
-            result.push(fragment);
+        .try_reserve_exact(capacity.min(crate::MAX_CLIPS))
+        .map_err(|_| Invalid("could not reserve section midi plan"))?;
+    let mut spans = [(0, 0); 4];
+    for original in originals {
+        let end = original
+            .start()
+            .raw()
+            .checked_add(original.length().raw())
+            .ok_or(Invalid("midi section end overflow"))?;
+        let ranges = clip_ranges(original.start().raw(), end, edges, &mut spans);
+        *count = count
+            .checked_add(ranges.len())
+            .filter(|n| *n <= crate::MAX_CLIPS)
+            .ok_or(Invalid("clip limit reached"))?;
+        let mut first = original.retained_prefix(BeatTime::from_raw(ranges[0].1 - ranges[0].0))?;
+        first.start = preview.map_beat(first.start)?;
+        notes.retain(first.id(), first.notes().len())?;
+        result.push(first);
+        if ranges.len() > 1 {
+            // Preserve the canonical split law, including carried gates and clip
+            // volume. Whole clips retain their original source and loop metadata.
+            let fragments =
+                crate::midi::materialize_section_ranges(original, &ranges[1..], notes.remaining)?;
+            for mut fragment in fragments {
+                notes.add(fragment.notes().len())?;
+                fragment.id = crate::ClipId(take_id(next_id)?);
+                super::splice::assign_note_ids(&mut fragment, next_id)?;
+                fragment.start = preview.map_beat(fragment.start)?;
+                result.push(fragment);
+            }
         }
     }
+    result.sort_by_key(|c| c.start());
     Ok(result)
 }
 pub(super) fn take_id(next: &mut u64) -> Result<u64, Invalid> {
@@ -459,31 +474,22 @@ fn reorder_preview(
             .checked_add(track.gain_lane.units()?)
             .filter(|n| *n <= crate::MAX_GAIN_POINTS)
             .ok_or(Invalid("project gain envelope point limit reached"))?;
-        let mut audio = Vec::new();
-        for clip in track.clips() {
-            let fragments = audio_fragments(
-                clip,
-                &preview,
-                &frame_permutation,
-                &old_tempo,
-                &new_tempo,
-                &mut next_id,
-                &mut clips,
-            )?;
-            audio
-                .try_reserve(fragments.len())
-                .map_err(|_| Invalid("could not reserve section audio plan"))?;
-            audio.extend(fragments);
-        }
-        audio.sort_by_key(|c| c.start());
-        let mut midi = Vec::new();
-        for clip in track.midi_clips() {
-            let fragments = midi_fragments(clip, &preview, &mut next_id, &mut clips, &mut notes)?;
-            midi.try_reserve(fragments.len())
-                .map_err(|_| Invalid("could not reserve section midi plan"))?;
-            midi.extend(fragments);
-        }
-        midi.sort_by_key(|c| c.start());
+        let audio = reorder_audio(
+            track.clips(),
+            &preview,
+            &frame_permutation,
+            &old_tempo,
+            &new_tempo,
+            &mut next_id,
+            &mut clips,
+        )?;
+        let midi = reorder_midi(
+            track.midi_clips(),
+            &preview,
+            &mut next_id,
+            &mut clips,
+            &mut notes,
+        )?;
         track.content = crate::midi::TrackContent {
             audio_clips: audio,
             midi_clips: midi,
