@@ -1,6 +1,6 @@
 //! Shared UI-side clock and availability cache for retrospective capture.
 use hex_audio::prepared::TransportObservation;
-use hex_engine::session_playback::ArrangementLoopState;
+
 use hex_project::Project;
 use hex_session::capture_midi::CaptureTransportClock;
 use std::sync::atomic::Ordering::Acquire;
@@ -12,13 +12,11 @@ use std::{
 
 /// Playback and frame must come from the same callback when available.
 /// Older runtimes and a conflicting bounded read can lack an observation.
-fn observed_position(
+fn applied_observation(
     observation: Option<TransportObservation>,
     revision: u64,
-) -> Option<(bool, u64, Option<ArrangementLoopState>)> {
-    observation
-        .filter(|clock| clock.audio_revision == revision)
-        .map(|clock| (clock.playing, clock.arrangement_frame, clock.loop_state))
+) -> Option<TransportObservation> {
+    observation.filter(|clock| clock.audio_revision == revision)
 }
 
 impl super::EditorView {
@@ -28,18 +26,19 @@ impl super::EditorView {
 
     pub(super) fn capture_transport_snapshot(
         &self,
-    ) -> (CaptureTransportClock, Option<ArrangementLoopState>) {
+    ) -> (CaptureTransportClock, Option<TransportObservation>) {
         let sample_rate = self
             .state
             .as_ref()
             .map_or(48_000, |s| s.project.sample_rate());
-        let (playing, arrangement_frame, loop_state) = self
+        let (playing, arrangement_frame, observation) = self
             .audio_status()
             .map(|status| {
-                observed_position(
+                applied_observation(
                     status.transport_observation(),
                     status.applied_revision.load(Acquire),
                 )
+                .map(|clock| (clock.playing, clock.arrangement_frame, Some(clock)))
                 .unwrap_or_else(|| {
                     (
                         status.playing.load(Acquire),
@@ -55,7 +54,7 @@ impl super::EditorView {
                 arrangement_frame,
                 sample_rate,
             },
-            loop_state,
+            observation,
         )
     }
 }
@@ -142,7 +141,7 @@ fn unchanged_frames_scan_once_until_history_or_project_changes() {
 
 #[test]
 fn capture_reads_one_arrangement_clock_only_from_the_applied_revision() {
-    let region = Some(ArrangementLoopState {
+    let region = Some(hex_engine::session_playback::ArrangementLoopState {
         pass: 2,
         active_region: Some((12, 50)),
     });
@@ -155,9 +154,9 @@ fn capture_reads_one_arrangement_clock_only_from_the_applied_revision() {
         consumed_command_ticket: 7,
         loop_state: region,
     };
-    assert_eq!(observed_position(Some(clock), 3), Some((true, 48, region)));
-    assert_eq!(observed_position(Some(clock), 4), None);
+    assert_eq!(applied_observation(Some(clock), 3), Some(clock));
+    assert_eq!(applied_observation(Some(clock), 4), None);
     clock.playing = false;
-    assert_eq!(observed_position(Some(clock), 3), Some((false, 48, region)));
-    assert_eq!(observed_position(None, 3), None);
+    assert_eq!(applied_observation(Some(clock), 3), Some(clock));
+    assert_eq!(applied_observation(None, 3), None);
 }
