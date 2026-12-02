@@ -178,7 +178,7 @@ impl EditorView {
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &CaptureMidi, _, cx| {
-            view.capture_midi();
+            view.capture_midi(cx);
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &CaptureAutomation, _, cx| {

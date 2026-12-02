@@ -237,7 +237,7 @@ impl EditorView {
                     self.capture_midi_label().into(),
                     theme::action_style(),
                     |view, _, cx| {
-                        view.capture_midi();
+                        view.capture_midi(cx);
                         cx.notify();
                     },
                     cx,
