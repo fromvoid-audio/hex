@@ -6,43 +6,26 @@ use crate::{
 };
 use std::{collections::BTreeSet, sync::Arc};
 
-fn source(project: &mut Project, clip: ClipId) -> Result<AliasSourceId, Invalid> {
-    if let Some(id) = project.clip_alias(clip) {
-        return Ok(id);
+fn capture_audio(project: &mut Project, id: ClipId) -> Result<Arc<AudioClipEdit>, Invalid> {
+    let audio = project.clip_mut(id)?;
+    let edit = audio
+        .edit
+        .clone()
+        .unwrap_or_else(|| Arc::new(AudioClipEdit::capture(audio)));
+    if matches!(edit.domain.clock, crate::AudioDomainClock::Frames(length)
+        if length > crate::MAX_AUDIO_DOMAIN_FRAMES)
+    {
+        return Err(Invalid(
+            "linked audio exceeds the supported frame event extent",
+        ));
     }
-    let content = if let Some(midi) = project.midi_source(clip) {
-        Content::Midi(Arc::clone(&midi.content))
-    } else if let Some(audio) = project.clip(clip).cloned() {
-        let edit = audio
-            .edit
-            .clone()
-            .unwrap_or_else(|| Arc::new(AudioClipEdit::capture(&audio)));
-        if matches!(edit.domain.clock, crate::AudioDomainClock::Frames(length)
-            if length > crate::MAX_AUDIO_DOMAIN_FRAMES)
-        {
-            return Err(Invalid(
-                "linked audio exceeds the supported frame event extent",
-            ));
-        }
-        let content = Content::Audio {
-            asset: audio.asset,
-            content: Arc::clone(&edit.domain.content),
-        };
-        project.clip_mut(clip)?.edit = Some(edit);
-        content
-    } else {
-        let audio = project
-            .session
-            .cells
-            .iter()
-            .find_map(|cell| match &cell.content {
-                SessionCellContent::Audio(audio) if audio.id == clip => Some(audio),
-                _ => None,
-            })
-            .ok_or(Invalid("alias clip no longer exists"))?;
-        Content::ConsoleAudio(audio.asset)
+    let content = Content::Audio {
+        asset: audio.asset,
+        content: Arc::clone(&edit.domain.content),
     };
-    register_source(project, clip, content)
+    audio.edit = Some(Arc::clone(&edit));
+    register_source(project, id, content)?;
+    Ok(edit)
 }
 
 pub(crate) fn prepare_link(
@@ -62,10 +45,10 @@ pub(crate) fn prepare_link(
             )?;
         }
         crate::ClipGroupContent::Audio(clip) => {
-            source(project, original)?;
+            let edit = capture_audio(project, original)?;
             // First admission of plain audio installs an editable source.
             if clip.edit.is_none() {
-                clip.edit = project.clip(original).and_then(|clip| clip.edit.clone());
+                clip.edit = Some(edit);
             }
         }
     }
@@ -83,39 +66,7 @@ fn register_source(
     aliases.members.insert(clip, id);
     Ok(id)
 }
-pub(crate) fn bind_copy(
-    project: &mut Project,
-    original: ClipId,
-    copied: ClipId,
-) -> Result<(), Invalid> {
-    let id = project
-        .clip_alias(original)
-        .ok_or(Invalid("alias source was not captured"))?;
-    let content = project
-        .aliases
-        .sources
-        .get(&id)
-        .cloned()
-        .ok_or(Invalid("alias source missing"))?;
-    match content {
-        Content::Midi(content) => project.midi_source_mut(copied)?.content = content,
-        Content::Audio { asset, content } => {
-            let clip = project.clip_mut(copied)?;
-            if clip.asset != asset {
-                return Err(Invalid("alias copied media differs"));
-            }
-            let edit = clip
-                .audio_edit_mut()
-                .ok_or(Invalid("alias copied root missing"))?;
-            Arc::make_mut(&mut edit.domain).content = content;
-        }
-        Content::ConsoleAudio(_) => (),
-    }
-    Arc::make_mut(&mut project.aliases)
-        .members
-        .insert(copied, id);
-    Ok(())
-}
+
 pub(crate) fn prune(project: &mut Project) {
     if project.aliases.members.is_empty() {
         if !project.aliases.sources.is_empty() {
@@ -319,7 +270,6 @@ pub(crate) fn duplicate_console(
             SessionCellContent::Stop => return Err(Invalid("cannot duplicate a stop cell")),
         });
     }
-    source(project, clip)?;
     if crate::midi::clip_count(project) >= crate::MAX_CLIPS
         || project.session.cells.len() >= crate::MAX_SESSION_CELLS
     {
@@ -330,6 +280,17 @@ pub(crate) fn duplicate_console(
         .cells
         .try_reserve(1)
         .map_err(|_| Invalid("could not reserve alias cell"))?;
+    let source = match project.clip_alias(clip) {
+        Some(source) => source,
+        None => {
+            let content = match &original {
+                SessionCellContent::Midi(midi) => Content::Midi(Arc::clone(&midi.source.content)),
+                SessionCellContent::Audio(audio) => Content::ConsoleAudio(audio.asset),
+                SessionCellContent::Stop => return Err(Invalid("cannot duplicate a stop cell")),
+            };
+            register_source(project, clip, content)?
+        }
+    };
     let id = ClipId(project.allocate_id()?);
     let content = match original {
         SessionCellContent::Midi(mut clip) => {
@@ -347,7 +308,9 @@ pub(crate) fn duplicate_console(
         scene: destination,
         content,
     });
-    bind_copy(project, clip, id)?;
+    Arc::make_mut(&mut project.aliases)
+        .members
+        .insert(id, source);
     Ok(Created::SessionClip(id))
 }
 pub(crate) fn apply_settings(project: &mut Project, picked: ClipId) -> Result<Created, Invalid> {
@@ -498,7 +461,7 @@ mod tests {
     #[test]
     fn alias_commands_reject_empty_duplicate_and_missing_clip_ids() {
         let mut project = Project::new(48_000).unwrap();
-        assert!(source(&mut project, ClipId(999)).is_err());
+        assert!(capture_audio(&mut project, ClipId(999)).is_err());
         assert!(unique(&mut project, Vec::new()).is_err());
         assert!(unique(&mut project, vec![ClipId(1), ClipId(1)]).is_err());
     }
