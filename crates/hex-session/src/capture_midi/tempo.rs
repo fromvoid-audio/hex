@@ -88,20 +88,7 @@ pub fn estimate_tempo_bpm(onsets_sec: &[f64]) -> Option<f64> {
                 continue;
             }
             let ratio = dt / beat_sec;
-            let mut best_mult = 0.0_f64;
-            for &(target, mult_w) in &[
-                (1.0_f64, 1.0_f64),
-                (0.5, 0.72),
-                (2.0, 0.85),
-                (0.25, 0.35),
-                (4.0, 0.50),
-                (1.5, 0.40),
-            ] {
-                let err = (ratio - target).abs() / target.max(0.5);
-                let s = mult_w * (-(err / 0.10).powi(2)).exp();
-                best_mult = best_mult.max(s);
-            }
-            ioi_score += best_mult;
+            ioi_score += interval_score(ratio);
             ioi_count += 1.0;
         }
         let norm_ioi = if ioi_count > 0.0 {
@@ -120,8 +107,33 @@ pub fn estimate_tempo_bpm(onsets_sec: &[f64]) -> Option<f64> {
         }
     }
 
-    // Snap to integer BPM if within 0.5 BPM of a clean whole BPM and score is tied.
     Some(best_bpm)
+}
+
+const INTERVALS: &[(f64, f64)] = &[
+    (1.0_f64, 1.0_f64),
+    (2.0, 0.85),
+    (0.5, 0.72),
+    (4.0, 0.50),
+    (1.5, 0.40),
+    (0.25, 0.35),
+];
+
+fn interval_score(ratio: f64) -> f64 {
+    // Weights descend, so a candidate with no smaller timing
+    // error cannot beat an earlier one. Avoid its exponential.
+    let mut best_mult = 0.0_f64;
+    let mut least_error = f64::INFINITY;
+    for &(target, mult_w) in INTERVALS {
+        let err = (ratio - target).abs() / target.max(0.5);
+        if err >= least_error || mult_w <= best_mult {
+            continue;
+        }
+        least_error = err;
+        let s = mult_w * (-(err / 0.10).powi(2)).exp();
+        best_mult = best_mult.max(s);
+    }
+    best_mult
 }
 
 pub(super) fn bar_length_beats(project: &Project, beat: BeatTime) -> BeatTime {
@@ -184,5 +196,22 @@ pub(super) fn seconds_to_beat_raw(seconds: f64, bpm: f64) -> u64 {
         0
     } else {
         raw.min(u64::MAX as f64) as u64
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn interval_pruning_matches_exhaustive_scores() {
+    assert!(INTERVALS.windows(2).all(|p| p[0].1 >= p[1].1));
+    for step in 0..=7500 {
+        let ratio = f64::from(step) / 1000.0;
+        let exhaustive = INTERVALS
+            .iter()
+            .map(|&(target, w)| {
+                let err = (ratio - target).abs() / target.max(0.5);
+                w * (-(err / 0.10).powi(2)).exp()
+            })
+            .fold(0.0, f64::max);
+        assert_eq!(interval_score(ratio), exhaustive);
     }
 }
