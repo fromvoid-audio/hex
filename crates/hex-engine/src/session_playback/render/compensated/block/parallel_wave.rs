@@ -34,10 +34,13 @@ impl SessionPlayback {
         return_written_mask: &mut u64,
     ) -> Result<StagedWave, SessionPlaybackError> {
         let mut staged = StagedWave::none();
+        let min_tasks = wave
+            .as_deref()
+            .map_or(crate::wave_executor::PARALLEL_WAVE_MIN_TASKS, |exec| {
+                exec.min_parallel_tasks().max(2)
+            });
         let wave_len = owner_wave.end - owner_wave.start;
-        if !(crate::wave_executor::PARALLEL_WAVE_MIN_TASKS..=crate::wave_executor::MAX_WAVE_TASKS)
-            .contains(&wave_len)
-        {
+        if !(min_tasks..=crate::wave_executor::MAX_WAVE_TASKS).contains(&wave_len) {
             return Ok(staged);
         }
 
@@ -172,7 +175,7 @@ impl SessionPlayback {
             }
         }
 
-        if eligible_count < crate::wave_executor::PARALLEL_WAVE_MIN_TASKS {
+        if eligible_count < min_tasks {
             return Ok(staged);
         }
         let Some(exec) = wave.as_deref_mut() else {
