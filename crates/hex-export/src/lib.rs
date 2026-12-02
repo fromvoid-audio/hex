@@ -65,6 +65,7 @@ mod staging;
 pub(crate) mod test_temp;
 #[cfg(test)]
 mod tests;
+mod wav_pipeline;
 
 #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 pub(crate) use encoding::write_fault;

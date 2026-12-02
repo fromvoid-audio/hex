@@ -1,7 +1,7 @@
 //! Streaming WAV (PCM16, PCM24, Float32) and RFC 9639 FLAC block writers.
 use crate::{
     BlockRenderer, ExportError, ExportFormat, FLOAT32_WAV_HEADER_BYTES, FRAMES_PER_BLOCK,
-    IO_BUFFER_BYTES, dither, format,
+    IO_BUFFER_BYTES, dither, format, wav_pipeline,
 };
 use std::{
     fs::File,
@@ -35,10 +35,36 @@ pub(crate) fn write_wav(
     } = spec;
     #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
     let file = write_fault::Writer::new(file);
-    let mut writer = BufWriter::with_capacity(IO_BUFFER_BYTES, file);
+    let mut writer = wav_pipeline::buffered_wav_writer(file);
     write_header_encoded(&mut writer, sample_rate, data_bytes, byte_rate, encoding)?;
-    let mut clipped = 0_u64;
     let quantiser = dither::Pcm16Quantiser::main();
+
+    if frames >= wav_pipeline::MIN_PIPELINED_WAV_FRAMES {
+        match wav_pipeline::PipelinedWavWriter::spawn(writer, encoding, quantiser) {
+            Ok((mut pipelined, mut chunk)) => {
+                let mut chunk_used = 0_usize;
+                let mut chunk_start = start;
+                let mut remaining = frames;
+                while remaining > 0 {
+                    let count = remaining.min(FRAMES_PER_BLOCK as u64) as usize;
+                    if chunk_used + count > wav_pipeline::PIPELINE_CHUNK_FRAMES {
+                        chunk = pipelined.submit_and_recycle(chunk, chunk_used, chunk_start)?;
+                        chunk_start = chunk_start.wrapping_add(chunk_used as u64);
+                        chunk_used = 0;
+                    }
+                    renderer.render_block(&mut chunk[chunk_used..chunk_used + count])?;
+                    chunk_used += count;
+                    remaining -= count as u64;
+                }
+                return pipelined.finish(chunk, chunk_used, chunk_start);
+            }
+            Err(returned) => {
+                writer = returned;
+            }
+        }
+    }
+
+    let mut clipped = 0_u64;
     let frame_bytes = encoding.frame_bytes() as usize;
     let mut encoded_block = [0_u8; FRAMES_PER_BLOCK * format::MAX_FRAME_BYTES];
     let mut position = start;
@@ -172,6 +198,11 @@ pub(crate) mod write_fault {
         }
         pub(super) fn sync_all(&self) -> io::Result<()> {
             self.file.sync_all()
+        }
+    }
+    impl crate::wav_pipeline::SyncFile for Writer {
+        fn sync_file_all(&self) -> io::Result<()> {
+            self.sync_all()
         }
     }
     impl Write for Writer {

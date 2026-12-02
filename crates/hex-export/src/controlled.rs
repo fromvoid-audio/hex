@@ -229,12 +229,18 @@ pub fn control_storage_allowance(signal: Option<&ExportSignal>) -> Result<usize,
     };
     bytes = bytes.checked_add(selection).ok_or_else(overflow)?;
     let writers = if stems.is_some() { count } else { 1 };
+    let pipeline_bytes = if stems.is_some() {
+        crate::wav_pipeline::max_stem_storage_bytes(count)
+    } else {
+        crate::wav_pipeline::max_main_storage_bytes()
+    };
     bytes = bytes
         .checked_add(
             writers
                 .checked_mul(IO_BUFFER_BYTES + std::mem::size_of::<BufWriter<File>>())
                 .ok_or_else(overflow)?,
         )
+        .and_then(|bytes| bytes.checked_add(pipeline_bytes))
         .ok_or_else(overflow)?;
     if count != 0 {
         // The plan rejects capacity above this existing bound after try_reserve_exact. Its
