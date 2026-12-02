@@ -133,6 +133,29 @@ fn desktop_save_collects_before_and_after_bounces_and_reopens_a_moved_folder() {
     assert!(samples[1].starts_with("samples/bounces"));
     assert_eq!(fs::read(root.join(samples[1])).unwrap(), original_bytes);
 
+    let collected = root.join(samples[1]);
+    service
+        .submit(Request::ExportRange {
+            publication: hex_export::Publication::confirmed_save(&collected).unwrap(),
+            path: collected.clone(),
+            start: 0,
+            frames: Some(10),
+            signal: hex_export::ExportSignal::Main,
+            control: ExportControl::default(),
+            format: hex_export::ExportFormat::Pcm16,
+        })
+        .unwrap();
+    next(&service);
+    let refused = super::super::service_tests::next_export_event(&service);
+    assert!(
+        refused
+            .result
+            .unwrap_err()
+            .message()
+            .contains("saved project media")
+    );
+    assert_eq!(fs::read(collected).unwrap(), original_bytes);
+
     let bounced_again = bounce(&service, clip, first.state.revision);
     let new_source = bounced_again.state.project.assets().last().unwrap().path();
     assert!(new_source.starts_with(root.join("samples/bounces")));
