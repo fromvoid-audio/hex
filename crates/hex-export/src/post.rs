@@ -487,16 +487,12 @@ fn eval_true_peak_boundary(
     true_peak
 }
 
-fn measure_true_peak_4x_with_hook(
-    frames: &[Frame],
-    sample_peak: f64,
-    control: &ExportControl,
-    mut after_chunk: impl FnMut(usize),
-) -> Result<f64, ExportError> {
-    control.check()?;
-    if frames.len() < 2 {
-        return Ok(sample_peak);
-    }
+struct TruePeakKernel {
+    phases: [[f64; 12]; 3],
+    max_phase_l1: f64,
+}
+
+static TRUE_PEAK_KERNEL: std::sync::LazyLock<TruePeakKernel> = std::sync::LazyLock::new(|| {
     let phases: [[f64; 12]; 3] = std::array::from_fn(|p| {
         let frac = (p + 1) as f64 * 0.25;
         let mut taps = [0.0_f64; 12];
@@ -525,6 +521,26 @@ fn measure_true_peak_4x_with_hook(
         .map(|taps| taps.iter().map(|c| c.abs()).sum::<f64>())
         .fold(0.0_f64, f64::max)
         * (1.0 + 1.0e-12);
+    TruePeakKernel {
+        phases,
+        max_phase_l1,
+    }
+});
+
+fn measure_true_peak_4x_with_hook(
+    frames: &[Frame],
+    sample_peak: f64,
+    control: &ExportControl,
+    mut after_chunk: impl FnMut(usize),
+) -> Result<f64, ExportError> {
+    control.check()?;
+    if frames.len() < 2 {
+        return Ok(sample_peak);
+    }
+    let TruePeakKernel {
+        phases,
+        max_phase_l1,
+    } = *TRUE_PEAK_KERNEL;
     let p0 = phases[0];
     let p1 = phases[1];
     let p2 = phases[2];
@@ -752,8 +768,14 @@ pub(crate) fn compute_normalization_gain_with_peak(
                 .map_or(1.0, |measured| db_to_linear(target_lufs - measured));
             if let Some(ceiling_dbfs) = true_peak_ceiling_dbfs {
                 let ceiling_linear = db_to_linear(ceiling_dbfs);
-                let true_peak = measure_true_peak_4x(frames, peak, control)?;
-                linear = linear.min(ceiling_linear / true_peak);
+                // Every phase, including the integer sample and zero-padded
+                // boundaries, is bounded by the global peak times this norm.
+                // Skip only if even the conservative bound cannot clamp gain.
+                let bound = peak * TRUE_PEAK_KERNEL.max_phase_l1.max(1.0);
+                if linear >= ceiling_linear / bound {
+                    let true_peak = measure_true_peak_4x(frames, peak, control)?;
+                    linear = linear.min(ceiling_linear / true_peak);
+                }
             }
             linear
         }
@@ -1050,7 +1072,8 @@ mod tests {
         .unwrap();
         let progress = norm_control.progress();
         assert_eq!(progress.processed_frames, progress.total_frames);
-        assert!(progress.processed_frames >= 4 * 48_000);
+        // Peak, loudness and gain. The filter proves the ceiling cannot bind.
+        assert_eq!(progress.processed_frames, 3 * 48_000);
         let after_lufs = measure_integrated_lufs(&frames, 48_000, &ExportControl::default())
             .unwrap()
             .unwrap();
@@ -1091,6 +1114,39 @@ mod tests {
                 apply_normalization(&mut silent, 48_000, mode, &ExportControl::default()).unwrap();
             assert_eq!(gain, AppliedGain::UNITY);
             assert!(silent.iter().all(|&f| f == [0.0, 0.0]));
+        }
+    }
+
+    #[test]
+    fn nonbinding_ceiling_matches_full_measurement_without_an_extra_pass() {
+        let frames = sine_stereo(48_000, 48_000, 1000.0, 0.5);
+        let peak = scan_finite_peak(&frames).unwrap();
+        let reference = ExportControl::default();
+        let lufs = measure_integrated_lufs(&frames, 48_000, &reference)
+            .unwrap()
+            .unwrap();
+        let true_peak = measure_true_peak_4x(&frames, f64::from(peak), &reference).unwrap();
+        for (target_lufs, passes) in [(-30.0, 1), (-1.0, 2)] {
+            let control = ExportControl::default();
+            let actual = compute_normalization_gain_with_peak(
+                &frames,
+                48_000,
+                ExportNormalization::Loudness {
+                    target_lufs,
+                    true_peak_ceiling_dbfs: Some(-6.0),
+                },
+                Some(peak),
+                &control,
+            )
+            .unwrap();
+            assert_eq!(
+                actual.linear,
+                db_to_linear(target_lufs - lufs).min(db_to_linear(-6.0) / true_peak)
+            );
+            assert_eq!(
+                control.progress().processed_frames,
+                passes * frames.len() as u64
+            );
         }
     }
 
