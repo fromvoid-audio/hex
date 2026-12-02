@@ -15,25 +15,31 @@ pub(crate) fn apply(project: &mut Project, ids: Vec<ClipId>) -> Result<Created, 
     if selected.len() != ids.len() {
         return Err(Invalid("reverse selection contains duplicate clips"));
     }
-    let found = project
-        .tracks
-        .iter()
-        .map(|t| {
-            t.clips()
-                .iter()
-                .filter(|c| selected.contains(&c.id()))
-                .count()
-                + t.midi_clips()
-                    .iter()
-                    .filter(|c| selected.contains(&c.id()))
-                    .count()
-        })
-        .sum::<usize>();
+    let mut rows = Vec::new();
+    let mut found = 0;
+    let mut has_audio = false;
+    for track in &mut project.tracks {
+        let audio = track
+            .clips()
+            .iter()
+            .filter(|c| selected.contains(&c.id()))
+            .count();
+        let midi = track
+            .midi_clips()
+            .iter()
+            .filter(|c| selected.contains(&c.id()))
+            .count();
+        if audio + midi > 0 {
+            found += audio + midi;
+            has_audio |= audio > 0;
+            rows.push(track);
+        }
+    }
     if found != ids.len() {
         return Err(Invalid("selected arrangement clip no longer exists"));
     }
-    // Project's transaction owns rollback for any subsequent validation/admission refusal.
-    for track in &mut project.tracks {
+    // Mutating a row detaches its copy-on-write track and clip storage.
+    for track in rows {
         for clip in &mut track.content.audio_clips {
             if !selected.contains(&clip.id) {
                 continue;
@@ -95,7 +101,11 @@ pub(crate) fn apply(project: &mut Project, ids: Vec<ClipId>) -> Result<Created, 
             clip.source_playback()?;
         }
     }
-    Project::from_snapshot(project.snapshot())?;
+    // MIDI changes only the window whose offset, length and direction
+    // source_playback checked above. Audio can introduce a new edit domain.
+    if has_audio {
+        Project::from_snapshot(project.snapshot())?;
+    }
     Ok(Created::None)
 }
 
@@ -376,8 +386,22 @@ mod tests {
             velocity: 99,
         })
         .unwrap();
+        let Created::Track(other) = e
+            .execute(Command::AddTrack {
+                name: "untouched".into(),
+            })
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let untouched = e.project().track(other).unwrap().clone();
         let original = e.project().snapshot();
         e.execute(Command::ReverseClips(vec![clip])).unwrap();
+        assert!(untouched.ptr_eq(e.project().track(other).unwrap()));
+        assert_eq!(
+            Project::from_snapshot(e.project().snapshot()).unwrap(),
+            *e.project()
+        );
         let source = e.project().midi_clip(clip).unwrap().source_identity();
         e.execute(Command::TrimMidiClipEdge {
             clip,
