@@ -121,33 +121,7 @@ pub(crate) fn trim_midi_clip_edge(
     beat: BeatTime,
 ) -> Result<(), Invalid> {
     let preview = clip.preview_edge_trim(edge, beat)?;
-    if preview.source_prefix() != BeatTime::ZERO {
-        let shifted = |value: BeatTime| {
-            value
-                .raw()
-                .checked_add(preview.source_prefix().raw())
-                .map(BeatTime::from_raw)
-                .ok_or(Invalid("midi source prefix overflow"))
-        };
-        let source = Arc::make_mut(&mut clip.source);
-        source.source_length = shifted(source.source_length)?;
-        clip.volume = clip
-            .volume
-            .shifted(preview.source_prefix(), source.source_length)?;
-        source.loop_start = shifted(source.loop_start)?;
-        source.loop_end = shifted(source.loop_end)?;
-        for note in &mut source.notes {
-            note.start = shifted(note.start)?;
-        }
-    }
-    clip.content_view = preview.content_view;
-    clip.start = preview.start();
-    clip.length = preview.length();
-    clip.playback_offset = preview.playback_offset();
-    if clip.source_start() != preview.source_start() {
-        Arc::make_mut(&mut clip.source).source_start = preview.source_start();
-    }
-    Ok(())
+    clip.apply_edge_trim(preview)
 }
 
 /// Fill `target` with `clipboard`, tiling the captured range pattern across
