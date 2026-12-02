@@ -523,6 +523,7 @@ pub enum Request {
         asset: hex_project::AssetId,
     },
     ImportAudioBatch {
+        work: crate::import_batch_decode::AudioBatchWork,
         paths: Vec<PathBuf>,
         destination: AudioBatchDestination,
         context: AudioBatchContext,

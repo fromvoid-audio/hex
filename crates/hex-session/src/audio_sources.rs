@@ -8,6 +8,7 @@
 //! silently refreshing changed bytes. Document generation, semantic source epoch and native
 //! catalog generation are distinct. These facts cannot grant a catalog lease, constructor owner or
 //! page readiness, and unavailable waveform data must not become fabricated peaks.
+mod analysis;
 mod file_waveform;
 #[cfg(test)]
 pub(crate) mod granular_tests;
@@ -78,10 +79,16 @@ impl SourcePlanReservation {
 /// they read. A changed length or mtime falls back to a full re-hash.
 #[derive(Clone, Debug)]
 pub struct VerifiedAudioFile {
+    analysis_identity: Option<hex_media::SourceFileIdentity>,
+    analysis_restored: bool,
     facts: Arc<VerifiedAudioFileFacts>,
     // Derived display cache is deliberately excluded from complete file-fact
     // equality. It cannot refresh a fingerprint or confer source authority.
     waveform: Option<Arc<hex_media::waveform::Waveform>>,
+    playback_cache: Option<(
+        hex_media::SourceFileIdentity,
+        hex_storage::playback_cache::PlaybackCache,
+    )>,
 }
 impl PartialEq for VerifiedAudioFile {
     fn eq(&self, other: &Self) -> bool {
@@ -134,7 +141,7 @@ impl VerifiedAudioFile {
         project_rate: u32,
         conversion: Option<u32>,
         limits: VerifiedWavReaderLimits,
-        cancelled: impl FnMut() -> bool,
+        mut cancelled: impl FnMut() -> bool,
         progress: impl FnMut(usize, usize),
     ) -> Result<Self, SessionError> {
         if !path.is_absolute() {
@@ -142,7 +149,34 @@ impl VerifiedAudioFile {
                 "verified source path must be absolute",
             ));
         }
+        if let Some(dir) = hex_storage::wav_analysis::cache_directory()
+            && let Some(source) = Self::load_analysis(
+                &dir,
+                &path,
+                project_rate,
+                conversion,
+                limits,
+                &mut cancelled,
+            )
+        {
+            return Ok(source);
+        }
+        let identity = hex_media::SourceFileIdentity::observe(&path)?;
         let reader = VerifiedWavReader::open_with_progress(&path, limits, cancelled, progress)?;
+        Self::from_reader(path, project_rate, conversion, limits, identity, reader)
+    }
+
+    fn from_reader(
+        path: PathBuf,
+        project_rate: u32,
+        conversion: Option<u32>,
+        limits: VerifiedWavReaderLimits,
+        identity: Option<hex_media::SourceFileIdentity>,
+        reader: VerifiedWavReader,
+    ) -> Result<Self, SessionError> {
+        if identity != hex_media::SourceFileIdentity::observe(&path)? {
+            return Err(hex_media::ImportError::SourceChanged.into());
+        }
         let source_rate = reader.sample_rate();
         let source_frames = reader.source_frames();
         let playback_frames =
@@ -157,6 +191,8 @@ impl VerifiedAudioFile {
             conversion,
         )?;
         Ok(Self {
+            analysis_identity: identity,
+            analysis_restored: false,
             facts: Arc::new(VerifiedAudioFileFacts {
                 path,
                 manifest: reader.manifest().clone(),
@@ -168,6 +204,7 @@ impl VerifiedAudioFile {
                 limits,
             }),
             waveform: None,
+            playback_cache: None,
         })
     }
     pub fn path(&self) -> &Path {
@@ -182,6 +219,15 @@ impl VerifiedAudioFile {
     /// The page manifest captured at verification, shared rather than copied.
     pub fn verified_manifest(&self) -> &hex_media::VerifiedWavManifest {
         &self.facts.manifest
+    }
+    /// Optional immutable project-rate pages from the complete verified waveform pass.
+    pub fn playback_cache(
+        &self,
+    ) -> Option<(
+        hex_media::SourceFileIdentity,
+        hex_storage::playback_cache::PlaybackCache,
+    )> {
+        self.playback_cache.clone()
     }
     pub fn source_rate(&self) -> u32 {
         self.facts.source_rate

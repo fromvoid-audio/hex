@@ -28,6 +28,12 @@ impl VerifiedAudioFile {
         reader
             .track_complete_verification(self.reader_limits().max_manifest_bytes)?
             .finish(&mut cancelled)?;
+        self.playback_cache = previous.playback_cache().filter(|(identity, _)| {
+            hex_media::SourceFileIdentity::observe(self.path())
+                .ok()
+                .flatten()
+                == Some(*identity)
+        });
         self.waveform = Some(Arc::clone(waveform));
         Ok(true)
     }
@@ -69,17 +75,21 @@ impl VerifiedAudioFile {
         &mut self,
         cancelled: impl FnMut() -> bool,
     ) -> Result<(), SessionError> {
-        self.prepare_waveform_with_progress(cancelled, |_, _| {})
+        self.prepare_waveform_with_progress(false, cancelled, |_, _| {})
     }
 
     pub(crate) fn prepare_waveform_with_progress(
         &mut self,
+        dense: bool,
         mut cancelled: impl FnMut() -> bool,
         mut progress: impl FnMut(usize, usize),
     ) -> Result<(), SessionError> {
-        if self.waveform.is_some() {
+        let needs_cache =
+            dense || self.source_rate() != self.project_rate() || separate_volume(self.path());
+        if self.waveform.is_some() && (!needs_cache || self.playback_cache.is_some()) {
             return Ok(());
         }
+        let identity = hex_media::SourceFileIdentity::observe(self.path())?;
         let mut reader = self.open_waveform_reader(&mut cancelled)?;
         let frames = usize::try_from(self.playback_frames())
             .map_err(|_| SessionError::Invalid("file waveform extent exceeds platform"))?;
@@ -108,6 +118,17 @@ impl VerifiedAudioFile {
             .map_err(|_| SessionError::Allocation)?;
         scratch.resize(scratch_count, [0.0; 2]);
         let mut output = [[0.0; 2]; WINDOW];
+        // Reuse the exact converted frames instead of doing sinc conversion
+        // or scattered external-volume reads on a playback deadline.
+        let mut cache = identity.filter(|_| needs_cache).and_then(|identity| {
+            let key = hex_storage::playback_cache::PlaybackKey {
+                fingerprint: *self.fingerprint(),
+                frames: self.playback_frames(),
+                rate: self.project_rate(),
+                conversion: self.conversion_version(),
+            };
+            hex_storage::playback_cache::PlaybackWriter::new(key).map(|writer| (identity, writer))
+        });
         let mut peaks = PeakBuilder::new(frames, frames, count)?;
         // Decode contiguous bounded windows across peak-bin boundaries. Opening
         // a fresh verified read for each tiny bin repeatedly hashes the same raw
@@ -140,6 +161,11 @@ impl VerifiedAudioFile {
                 &mut output[..take],
                 &mut scratch,
             )?;
+            if let Some((_, writer)) = &mut cache
+                && writer.append(&output[..take]).is_err()
+            {
+                cache = None;
+            }
             peaks
                 .observe(&output[..take])
                 .map_err(SessionError::Invalid)?;
@@ -150,7 +176,29 @@ impl VerifiedAudioFile {
         }
         coverage.finish(&mut cancelled)?;
         let waveform = peaks.finish()?;
+        if let Some((identity, writer)) = cache {
+            if hex_media::SourceFileIdentity::observe(self.path())? != Some(identity) {
+                return Err(hex_media::ImportError::SourceChanged.into());
+            }
+            self.playback_cache = writer.finish().map(|cache| (identity, cache));
+        }
         self.waveform = Some(Arc::new(waveform));
         Ok(())
     }
+}
+
+#[cfg(unix)]
+fn separate_volume(path: &Path) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    match (
+        std::fs::metadata(path),
+        std::fs::metadata(std::env::temp_dir()),
+    ) {
+        (Ok(source), Ok(scratch)) => source.dev() != scratch.dev(),
+        _ => false,
+    }
+}
+#[cfg(not(unix))]
+fn separate_volume(path: &Path) -> bool {
+    path.components().next() != std::env::temp_dir().components().next()
 }

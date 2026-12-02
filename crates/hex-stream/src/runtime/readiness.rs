@@ -47,6 +47,15 @@ fn extent_eq(actual: &[StreamResourceExtent], expected: ExtentSlice<'_>) -> bool
 }
 
 fn slices_fit_pool<const N: usize>(slices: [ExtentSlice<'_>; N], capacity: usize) -> bool {
+    // Counting duplicates gives a cheap upper bound. Only tight pools
+    // need the exact merge of sorted role and in-flight render windows.
+    if slices
+        .iter()
+        .try_fold(capacity, |left, s| left.checked_sub(s.len()))
+        .is_some()
+    {
+        return true;
+    }
     let mut cursors = [0usize; N];
     let mut count = 0usize;
     while let Some(key) = slices
@@ -490,7 +499,18 @@ impl PreparedReadiness {
         }
         // All validation precedes the role mask/backing/stamp commit. Other role
         // protections survive this replacement, including overlapping pages.
-        pages.endpoint.replace_protection(role.mask(), &slot.wanted);
+        // Protection is page-granular. After validating the new sample
+        // extents above, keep the installed pins for in-page advancement.
+        let same_pages = slot.installed.is_some()
+            && slot.protected.len() == slot.wanted.len()
+            && slot
+                .protected
+                .iter()
+                .zip(&slot.wanted)
+                .all(|(old, new)| old.source == new.source && old.page_index == new.page_index);
+        if !same_pages {
+            pages.endpoint.replace_protection(role.mask(), &slot.wanted);
+        }
         pages.endpoint.replace_protection(role.pending_mask(), &[]);
         slot.protected.clear();
         slot.protected.extend_from_slice(&slot.wanted);
@@ -565,21 +585,72 @@ pub struct ConstructorPageLoan {
 /// Exact protected borrowed samples. No endpoint ownership, pin mutation,
 /// scheduling, catalog clone or disposal operation is exposed.
 pub struct ProtectedStreamPages<'a> {
+    sources: &'a [hex_engine::StreamedSourceMetadata],
     pages: &'a mut StreamCallbackPages,
     extents: &'a [StreamResourceExtent],
 }
+impl ProtectedStreamPages<'_> {
+    // Readiness admits only strictly sorted, unique source/page pairs.
+    fn contains(&self, source: StreamResourceKey, index: u64) -> bool {
+        self.extents
+            .binary_search_by_key(&(source, index), |e| (e.source, e.page_index))
+            .is_ok()
+    }
+}
+
+/// On release the consumed page becomes MRU. Reserve room for both the
+/// upcoming pages and the equally recent consumed pages, plus the live
+/// page. Otherwise distant lookahead can evict its own nearest successor.
+fn lookahead_depth(capacity: usize, sources: usize) -> usize {
+    (capacity / sources.max(1)).saturating_sub(1) / 2
+}
+
+/// Even when
+/// many pages are available, never speculate more than six pages out, and
+/// never queue a farther page before the nearer ones have arrived.
+fn next_missing(
+    first: u64,
+    end: u64,
+    depth: usize,
+    mut present: impl FnMut(u64) -> bool,
+) -> Option<u64> {
+    (first..end.min(first.saturating_add(depth.min(6) as u64))).find(|index| !present(*index))
+}
+
 impl MediaPages for ProtectedStreamPages<'_> {
     fn page(
         &mut self,
         key: StreamSourceKey,
         index: u64,
     ) -> Option<hex_engine::BorrowedMediaPage<'_>> {
-        self.extents
-            .iter()
-            .any(|extent| {
-                extent.source == StreamResourceKey::Audio(key) && extent.page_index == index
+        let source = StreamResourceKey::Audio(key);
+        let row = self
+            .extents
+            .binary_search_by_key(&(source, index), |e| (e.source, e.page_index))
+            .ok()?;
+        // Give every stem its nearest successor before deeper lookahead
+        // starts. This matters after a cold start or seek. Only speculate
+        // with ample pool headroom, and never replace reverse demand.
+        if self.extents.len() >= 16
+            && self.pages.endpoint.cache_capacity() / self.extents.len() >= 4
+            && self.extents[row].end < hex_engine::STREAM_PAGE_FRAMES / 2
+            && let Some(next) = index.checked_add(1)
+            && !self.pages.endpoint.has_extent(StreamResourceExtent {
+                source,
+                page_index: next,
+                start: 0,
+                end: 1,
             })
-            .then_some(())?;
+            && let Ok(pos) = self
+                .sources
+                .binary_search_by_key(&key, hex_engine::StreamedSourceMetadata::key)
+            && next
+                < self.sources[pos]
+                    .playback_frames()
+                    .div_ceil(hex_engine::STREAM_PAGE_FRAMES as u64)
+        {
+            self.pages.prefetch_page(key, next);
+        }
         self.pages.page(key, index)
     }
     fn scalar_page(
@@ -587,11 +658,7 @@ impl MediaPages for ProtectedStreamPages<'_> {
         key: hex_engine::ScalarSourceKey,
         index: u64,
     ) -> Option<hex_engine::BorrowedScalarPage<'_>> {
-        self.extents
-            .iter()
-            .any(|extent| {
-                extent.source == StreamResourceKey::Scalar(key) && extent.page_index == index
-            })
+        self.contains(StreamResourceKey::Scalar(key), index)
             .then_some(())?;
         self.pages.scalar_page(key, index)
     }
@@ -604,6 +671,31 @@ impl MediaPages for ProtectedStreamPages<'_> {
         // Bounded speculative lookahead only (`Endpoint::prefetch`): it never
         // pins, never satisfies or changes readiness, and the page it may
         // load stays evictable, so readiness keeps sole custody of demand.
+        let count = self.extents.len();
+        let depth = lookahead_depth(self.pages.endpoint.cache_capacity(), count);
+        let source = StreamResourceKey::Audio(key);
+        if count >= 16 && depth >= 2 && index > 0 && self.contains(source, index - 1) {
+            let Ok(row) = self
+                .sources
+                .binary_search_by_key(&key, hex_engine::StreamedSourceMetadata::key)
+            else {
+                return;
+            };
+            let end = self.sources[row]
+                .playback_frames()
+                .div_ceil(hex_engine::STREAM_PAGE_FRAMES as u64);
+            if let Some(page) = next_missing(index, end, depth, |page_index| {
+                self.pages.endpoint.has_extent(StreamResourceExtent {
+                    source,
+                    page_index,
+                    start: 0,
+                    end: 1,
+                })
+            }) {
+                self.pages.prefetch_page(key, page);
+            }
+            return;
+        }
         self.pages.prefetch_page(key, index);
     }
 }
@@ -617,6 +709,7 @@ pub struct PreparedRolePromotion<'a> {
 impl PreparedRolePromotion<'_> {
     pub fn pages(&mut self) -> ProtectedStreamPages<'_> {
         ProtectedStreamPages {
+            sources: &self.loan.readiness.catalog.catalog.sources,
             pages: &mut self.loan.pages,
             extents: &self.loan.readiness.roles[self.from.index()].protected,
         }
@@ -999,6 +1092,7 @@ impl ConstructorPageLoan {
             .installed(&self.pages, role, stamp, extents)
             .then_some(())?;
         Some(ProtectedStreamPages {
+            sources: &self.readiness.catalog.catalog.sources,
             pages: &mut self.pages,
             extents: &self.readiness.roles[role.index()].protected,
         })
@@ -1129,3 +1223,20 @@ impl ConstructorPageLoan {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod lookahead_tests {
+    use super::next_missing;
+    #[test]
+    fn dense_lookahead_only_advances_over_present_pages_and_never_past_eof() {
+        for n in [47, 100, 200] {
+            let depth = super::lookahead_depth(1023, n);
+            assert!(depth >= 2 && (2 * depth + 1) * n <= 1023);
+        }
+        assert_eq!(next_missing(8, 30, 3, |i| i == 8), Some(9));
+        assert_eq!(next_missing(8, 30, 3, |i| i != 8), Some(8));
+        assert_eq!(next_missing(8, 10, 3, |i| i < 10), None);
+        assert_eq!(next_missing(8, 30, 100, |i| i < 14), None);
+        assert_eq!(next_missing(u64::MAX, u64::MAX, 3, |_| false), None);
+    }
+}

@@ -301,6 +301,8 @@ pub struct Session {
     source_overviews: OriginalSourceOverviews,
     verified_sources: BTreeMap<AssetId, VerifiedAudioFile>,
     semantic_source_epoch: u64,
+    // One detached Finder read or result may hold this document's working allowance.
+    finder_read_busy: Arc<std::sync::atomic::AtomicBool>,
     audio_mode: DocumentAudioMode,
     source_reservation: Option<SourcePlanReservation>,
     resident_frames: u64,

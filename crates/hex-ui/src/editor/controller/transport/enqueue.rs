@@ -87,6 +87,9 @@ impl EditorView {
     }
 
     pub(in super::super) fn mutates_clipboard_or_project(request: &Request) -> bool {
+        if request.plans_background_import() {
+            return false;
+        }
         // Copy only reads the project. Cut, paste, insert and duplicate can
         // change it and invalidate both local drafts and prepared seeks.
         matches!(

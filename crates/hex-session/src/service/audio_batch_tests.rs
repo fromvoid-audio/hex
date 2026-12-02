@@ -690,3 +690,111 @@ fn queued_legacy_off_import_keeps_overwrite_intent_after_an_unrelated_edit() {
         drop(s);
     }
 }
+
+#[test]
+fn editor_commands_complete_before_a_background_file_is_read_and_survive_install() {
+    use crate::import_batch_decode::AudioBatchWork;
+    let files = Files::new();
+    let (service, state) = service();
+    let (mut plan, control) = Request::audio_batch(
+        vec![files.wav("foreign.wav", 32_000, &[800; 64])],
+        new_tracks(),
+        context(&state.state),
+    )
+    .unwrap();
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    let Request::ImportAudioBatch { work, options, .. } = &mut plan else {
+        panic!("import")
+    };
+    options.history_group = Some(state.state.revision);
+    *work = AudioBatchWork::Plan(send);
+    service.submit(plan).unwrap();
+    let plan_receipt = event(&service);
+    assert!(plan_receipt.error.is_none());
+    assert!(plan_receipt.audio_batch_complete.is_none());
+    let file_read = receive.try_recv().unwrap();
+    service
+        .submit(Request::Edit(Command::AddTrack {
+            name: "work in progress".into(),
+        }))
+        .unwrap();
+    let edited = event(&service);
+    assert!(edited.error.is_none());
+    let track = edited.state.project.tracks()[0].id();
+    service
+        .submit(Request::Edit(Command::ToggleMute(track)))
+        .unwrap();
+    assert!(event(&service).state.project.track(track).unwrap().muted());
+    // Complete the file after the unrelated edits. Its captured revision is now stale.
+    service.submit(file_read.read()).unwrap();
+    let done = event(&service);
+    assert!(done.error.is_none(), "{:?}", done.error);
+    assert!(Arc::ptr_eq(
+        done.audio_batch_complete.as_ref().unwrap(),
+        &control
+    ));
+    assert!(done.state.project.track(track).unwrap().muted());
+    assert_eq!(done.state.project.tracks().len(), 2);
+    let imported = done
+        .state
+        .project
+        .tracks()
+        .iter()
+        .find(|t| t.id() != track)
+        .unwrap()
+        .id();
+    service.submit(Request::Undo).unwrap();
+    let unmuted = event(&service);
+    assert!(!unmuted.state.project.track(track).unwrap().muted());
+    assert!(unmuted.state.project.track(imported).is_some());
+    service.submit(Request::Undo).unwrap();
+    let only_import = event(&service);
+    assert!(only_import.state.project.track(track).is_none());
+    assert!(only_import.state.project.track(imported).is_some());
+    service.submit(Request::Undo).unwrap();
+    assert!(event(&service).state.project.tracks().is_empty());
+}
+
+#[test]
+fn an_edit_inside_the_pending_finder_destination_is_never_overwritten() {
+    use crate::import_batch_decode::AudioBatchWork;
+    let files = Files::new();
+    let (service, _) = service();
+    service
+        .submit(Request::Edit(Command::AddTrack {
+            name: "destination".into(),
+        }))
+        .unwrap();
+    let target = event(&service);
+    let track = target.state.project.tracks()[0].id();
+    let during = files.wav("during.wav", 48000, &[400; 32]);
+    let (mut plan, _) = Request::audio_batch(
+        vec![files.wav("pending.wav", 48000, &[200; 32])],
+        AudioBatchDestination::Track { track, start: 16 },
+        context(&target.state),
+    )
+    .unwrap();
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    let Request::ImportAudioBatch { work, options, .. } = &mut plan else {
+        panic!("import")
+    };
+    options.history_group = Some(target.state.revision);
+    *work = AudioBatchWork::Plan(send);
+    service.submit(plan).unwrap();
+    assert!(event(&service).error.is_none());
+    let read = receive.try_recv().unwrap();
+    service
+        .submit(Request::ImportToTrack {
+            path: during,
+            track,
+            start: 16,
+        })
+        .unwrap();
+    let edited = event(&service);
+    assert!(edited.error.is_none());
+    service.submit(read.read()).unwrap();
+    let refused = event(&service);
+    assert!(refused.error.is_some());
+    assert_eq!(edited.state.revision, refused.state.revision);
+    assert_eq!(edited.state.project, refused.state.project);
+}

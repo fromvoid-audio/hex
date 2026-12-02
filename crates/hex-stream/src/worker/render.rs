@@ -232,3 +232,57 @@ pub(super) fn hold_failure(
         }
     }
 }
+
+/// Cached pages come from a completed verified decode. Never relabel raw
+/// PCM as transformed audio. A failed local read falls back to verified
+/// source reads; a changed original must still refuse playback.
+pub(super) fn cached_page(
+    source: &mut Source,
+    key: PageKey,
+    page: &mut PageBuffer,
+    stop: &AtomicBool,
+) -> Option<Result<(), StreamFailureKind>> {
+    let (identity, cache) = source.definition.playback_cache.as_ref()?;
+    let meta = &source.definition.metadata;
+    let expected = hex_storage::playback_cache::PlaybackKey {
+        fingerprint: meta.fingerprint(),
+        frames: meta.playback_frames(),
+        rate: meta.project_rate(),
+        conversion: meta.conversion_version(),
+    };
+    if source.pitch.is_some() || source.repitch.is_some() || expected != cache.key() {
+        return None;
+    }
+    if stop.load(Ordering::Acquire) {
+        return Some(Err(StreamFailureKind::Cancelled));
+    }
+    let start = key
+        .page_index
+        .checked_mul(hex_engine::STREAM_PAGE_FRAMES as u64)?;
+    let count = expected
+        .frames
+        .checked_sub(start)?
+        .min(page.frames.len() as u64) as usize;
+    if count == 0 {
+        return None;
+    }
+    if hex_media::SourceFileIdentity::observe(&source.definition.path)
+        .ok()
+        .flatten()
+        != Some(*identity)
+    {
+        return Some(Err(StreamFailureKind::SourceChanged));
+    }
+    if source
+        .playback_window
+        .read(cache, start, &mut page.frames[..count])
+        .is_err()
+    {
+        source.definition.playback_cache = None;
+        return None;
+    }
+    page.frames[count..].fill([0.; 2]);
+    page.key = Some(key.into());
+    page.valid_frames = count;
+    Some(Ok(()))
+}

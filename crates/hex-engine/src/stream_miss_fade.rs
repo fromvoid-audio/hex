@@ -47,10 +47,9 @@
 
 use crate::{Frame, MediaPages, StreamSourceKey};
 
-/// Voices tracked at once. Lookup is a linear scan per streamed span, so the
-/// table stays small; more simultaneous streamed voices degrade to the
-/// unfaded behaviour for the evicted ones.
-pub const STREAM_MISS_FADE_VOICES: usize = 128;
+/// Preallocated voices, sufficient for 200 independently streaming tracks.
+/// More simultaneous streamed voices retain the least-recently-used policy.
+pub const STREAM_MISS_FADE_VOICES: usize = 256;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Voice {
@@ -75,6 +74,10 @@ const IDLE: Voice = Voice {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct StreamMissFades {
     voices: [Voice; STREAM_MISS_FADE_VOICES],
+    // A conservative first possible index for each asset bucket. Collisions
+    // and removals can leave it low, never high. Looking up the first matching
+    // voice retains exact semantics when clips overlap or share an asset.
+    first: [u16; STREAM_MISS_FADE_VOICES],
     clock: u64,
     step: f32,
 }
@@ -85,6 +88,7 @@ impl StreamMissFades {
         let frames = crate::playback::fade_frames(sample_rate).max(1);
         Self {
             voices: [IDLE; STREAM_MISS_FADE_VOICES],
+            first: [STREAM_MISS_FADE_VOICES as u16; STREAM_MISS_FADE_VOICES],
             clock: 0,
             step: 1.0 / frames as f32,
         }
@@ -103,14 +107,16 @@ impl StreamMissFades {
         reversed: bool,
     ) -> MissVoice<'_> {
         self.clock = self.clock.wrapping_add(1);
-        let index = self
-            .voices
+        let bucket = key.asset().value() as usize % STREAM_MISS_FADE_VOICES;
+        let first = usize::from(self.first[bucket]);
+        let index = self.voices[first..]
             .iter()
             .position(|voice| {
                 voice.key == Some(key)
                     && voice.next_source_frame == source_frame
                     && voice.reversed == reversed
             })
+            .map(|offset| first + offset)
             .unwrap_or_else(|| {
                 let reuse = self
                     .voices
@@ -118,6 +124,7 @@ impl StreamMissFades {
                     .enumerate()
                     .min_by_key(|(_, voice)| (voice.key.is_some(), voice.touched))
                     .map_or(0, |(index, _)| index);
+                self.first[bucket] = self.first[bucket].min(reuse as u16);
                 self.voices[reuse] = Voice {
                     key: Some(key),
                     next_source_frame: source_frame,
@@ -152,6 +159,21 @@ impl MissVoice<'_> {
         } else {
             self.voice.next_source_frame = self.voice.next_source_frame.saturating_add(1);
         }
+    }
+    /// Advance an entirely present, unshaped forward span at unity.
+    pub(crate) fn continue_unfaded_forward(&mut self, frames: &[Frame]) -> bool {
+        let Some(&last) = frames.last() else {
+            return false;
+        };
+        if self.voice.reversed || self.voice.gain < 1.0 {
+            return false;
+        }
+        self.voice.held = last;
+        self.voice.next_source_frame = self
+            .voice
+            .next_source_frame
+            .saturating_add(frames.len() as u64);
+        true
     }
     /// A present frame: returns it under the (rising) miss gain.
     pub(crate) fn present(&mut self, sample: Frame) -> Frame {

@@ -1,0 +1,246 @@
+//! Optional adjacent WAV analysis. A sidecar is portable display metadata,
+//! never proof of a source fingerprint on its own. Only bytes previously
+//! published by this installation for the same file observation are accepted.
+//! Readers and writers are control workers. Misses and write failures are
+//! disposable and never prevent importing the original.
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File, OpenOptions},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+};
+
+const MAGIC: &[u8; 8] = b"HEXWAV01";
+const MAX_BYTES: usize = 32 * 1024 * 1024 + 64 * 1024;
+
+pub fn cache_directory() -> Option<PathBuf> {
+    let home = std::env::var_os("HOME")?;
+    #[cfg(target_os = "macos")]
+    let path = PathBuf::from(home).join("Library/Caches/hex/wav-analysis-v1");
+    #[cfg(not(target_os = "macos"))]
+    let path = std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(home).join(".cache"))
+        .join("hex/wav-analysis-v1");
+    Some(path)
+}
+
+/// APFS supplies inode identity and high-resolution change time. On any
+/// other volume, recheck every source page before trusting derived audio:
+/// network and removable filesystems can preserve coarse metadata across edits.
+pub fn permits_metadata_reuse(path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        rustix::fs::statfs(path).is_ok_and(|stat| {
+            stat.f_fstypename
+                .iter()
+                .take_while(|&&c| c != 0)
+                .map(|&c| c as u8)
+                .eq(b"apfs".iter().copied())
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
+fn adjacent(path: &Path) -> PathBuf {
+    let mut name = path.as_os_str().to_os_string();
+    name.push(".hex-analysis");
+    PathBuf::from(name)
+}
+
+// Four receipts per bucket keep common large drops from repeatedly displacing
+// each other's analysis. Total private metadata stays bounded to 4096 files.
+fn receipts<'a>(dir: &'a Path, id: &[u8; 32]) -> impl Iterator<Item = PathBuf> + 'a {
+    let bucket = u16::from_be_bytes([id[0], id[1]]) >> 6;
+    (0..4).map(move |lane| dir.join(format!("receipt-{bucket:03x}-{lane}")))
+}
+
+fn stored_receipt(path: &Path) -> Option<[u8; 64]> {
+    let mut record = [0; 64];
+    regular(path, 64).ok()?.read_exact(&mut record).ok()?;
+    Some(record)
+}
+
+fn regular(path: &Path, max: usize) -> io::Result<File> {
+    if !fs::symlink_metadata(path)?.is_file() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let file = options.open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.len() > max as u64 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(file)
+}
+
+pub fn load(dir: &Path, source: &Path, stamp: &[u8], limit: usize) -> Option<Vec<u8>> {
+    let id: [u8; 32] = Sha256::digest(stamp).into();
+    let record = receipts(dir, &id).find_map(|p| stored_receipt(&p).filter(|r| r[..32] == id))?;
+    let limit = limit.min(MAX_BYTES).checked_add(MAGIC.len())?;
+    let file = regular(&adjacent(source), limit).ok()?;
+    let mut bytes = Vec::new();
+    bytes
+        .try_reserve_exact(usize::try_from(file.metadata().ok()?.len()).ok()?)
+        .ok()?;
+    file.take(limit as u64 + 1).read_to_end(&mut bytes).ok()?;
+    if bytes.len() > limit || !bytes.starts_with(MAGIC) {
+        return None;
+    }
+    let mut h = Sha256::new();
+    h.update(stamp);
+    h.update(&bytes);
+    if h.finalize()[..] != record[32..] {
+        return None;
+    }
+    bytes.drain(..MAGIC.len());
+    Some(bytes)
+}
+
+pub fn publish(dir: &Path, source: &Path, stamp: &[u8], bytes: &[u8]) -> io::Result<()> {
+    if bytes.len() > MAX_BYTES {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let path = adjacent(source);
+    let parent = path.parent().ok_or(io::ErrorKind::InvalidInput)?;
+    fs::create_dir_all(dir)?;
+    let mut side = tempfile::NamedTempFile::new_in(parent)?;
+    side.write_all(MAGIC)?;
+    side.write_all(bytes)?;
+    side.flush()?;
+    match side.persist_noclobber(&path) {
+        Ok(_) => {}
+        Err(e) if e.error.kind() == io::ErrorKind::AlreadyExists => {
+            replace_known_analysis(&path, bytes)?;
+        }
+        Err(e) => return Err(e.error),
+    }
+    let mut h = Sha256::new();
+    h.update(stamp);
+    h.update(MAGIC);
+    h.update(bytes);
+    let mut seal = tempfile::NamedTempFile::new_in(dir)?;
+    let id: [u8; 32] = Sha256::digest(stamp).into();
+    let mut empty = None;
+    let mut matched = None;
+    for slot in receipts(dir, &id) {
+        match stored_receipt(&slot) {
+            Some(r) if r[..32] == id => {
+                matched = Some(slot);
+                break;
+            }
+            None if empty.is_none() => empty = Some(slot),
+            _ => {}
+        }
+    }
+    let slot = matched
+        .or(empty)
+        .or_else(|| receipts(dir, &id).nth(usize::from(id[2]) % 4))
+        .ok_or(io::ErrorKind::InvalidData)?;
+    seal.write_all(&id)?;
+    seal.write_all(&h.finalize())?;
+    seal.persist(slot).map_err(|e| e.error)?;
+    Ok(())
+}
+
+// Update only the same open, singly linked regular file whose signature was
+// checked. A concurrent rename must never clobber the replacement at this path.
+// A crash during an update results in a checksum miss on the next import.
+#[cfg(unix)]
+fn replace_known_analysis(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let mut file = OpenOptions::new()
+        .read(true)
+        .write(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)?;
+    file.try_lock().map_err(io::Error::from)?;
+    let info = file.metadata()?;
+    if !info.is_file() || info.nlink() != 1 || info.len() > (MAX_BYTES + MAGIC.len()) as u64 {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    let mut prefix = [0; 8];
+    file.read_exact(&mut prefix)?;
+    if &prefix != MAGIC {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    file.write_all(bytes)?;
+    file.set_len((MAGIC.len() + bytes.len()) as u64)?;
+    file.flush()
+}
+
+#[cfg(not(unix))]
+fn replace_known_analysis(_path: &Path, _bytes: &[u8]) -> io::Result<()> {
+    Err(io::ErrorKind::AlreadyExists.into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn colliding_stems_reopen_together() {
+        let d = tempfile::tempdir().unwrap();
+        let private = d.path().join("receipts");
+        let mut buckets = std::collections::BTreeMap::<u16, Vec<u32>>::new();
+        let stamps = (0..8192u32)
+            .find_map(|stamp| {
+                let hash = Sha256::digest(stamp.to_le_bytes());
+                let slot = u16::from_be_bytes([hash[0], hash[1]]) >> 6;
+                let hits = buckets.entry(slot).or_default();
+                hits.push(stamp);
+                (hits.len() == 4).then(|| hits.clone())
+            })
+            .unwrap();
+        for stamp in &stamps {
+            let wav = d.path().join(format!("{stamp}.wav"));
+            publish(&private, &wav, &stamp.to_le_bytes(), &stamp.to_le_bytes()).unwrap();
+        }
+        for stamp in stamps {
+            let wav = d.path().join(format!("{stamp}.wav"));
+            assert_eq!(
+                load(&private, &wav, &stamp.to_le_bytes(), 4).unwrap(),
+                stamp.to_le_bytes()
+            );
+        }
+    }
+
+    #[test]
+    fn only_unchanged_locally_recorded_analysis_is_reused_and_foreign_files_survive() {
+        let d = tempfile::tempdir().unwrap();
+        let wav = d.path().join("kick.wav");
+        let private = d.path().join("local");
+        fs::write(&wav, b"original").unwrap();
+        publish(&private, &wav, b"inode-and-time", b"peaks").unwrap();
+        assert_eq!(
+            load(&private, &wav, b"inode-and-time", 10).unwrap(),
+            b"peaks"
+        );
+        assert!(load(&private, &wav, b"other", 10).is_none());
+        assert!(load(&private, &wav, b"inode-and-time", 3).is_none());
+        #[cfg(unix)]
+        {
+            publish(&private, &wav, b"other", b"x").unwrap();
+            assert_eq!(load(&private, &wav, b"other", 1).unwrap(), b"x");
+            let alias = d.path().join("unrelated");
+            fs::hard_link(adjacent(&wav), &alias).unwrap();
+            assert!(publish(&private, &wav, b"other", b"cannot mutate aliases").is_err());
+            assert_eq!(fs::read(&alias).unwrap(), b"HEXWAV01x");
+            fs::remove_file(alias).unwrap();
+        }
+        fs::write(adjacent(&wav), b"somebody else's file").unwrap();
+        assert!(load(&private, &wav, b"inode-and-time", 100).is_none());
+        assert!(publish(&private, &wav, b"other", b"new").is_err());
+        assert_eq!(fs::read(adjacent(&wav)).unwrap(), b"somebody else's file");
+        assert_eq!(fs::read(wav).unwrap(), b"original");
+    }
+}

@@ -1,0 +1,314 @@
+//! Private converted PCM retained across imports on macOS. Readers verify the
+//! recorded file identity, then take an isolated APFS clone of the open file.
+//! Replacement, eviction, and later writes cannot change a playing snapshot.
+//! Only completed conversions are admitted. A miss always permits regeneration.
+use super::*;
+use sha2::{Digest, Sha256};
+use std::fs::{self, OpenOptions};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+
+const CAP: u64 = 16 * GIB;
+const ENTRIES: usize = 512;
+
+// Leave descriptor headroom for original WAV readers, plugins and the editor.
+// Once these slots are in use, copy from the verified local snapshot into
+// the same packed segments as a cold import, bypassing decode and resampling.
+static SNAPSHOTS: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug)]
+pub(super) struct SnapshotDescriptor;
+impl SnapshotDescriptor {
+    fn claim(limit: u64) -> Option<Self> {
+        SNAPSHOTS
+            .fetch_update(Relaxed, Relaxed, |n| (n < limit).then_some(n + 1))
+            .ok()?;
+        Some(Self)
+    }
+}
+impl Drop for SnapshotDescriptor {
+    fn drop(&mut self) {
+        SNAPSHOTS.fetch_sub(1, Relaxed);
+    }
+}
+
+fn name(key: PlaybackKey) -> String {
+    let mut hash = Sha256::new();
+    hash.update(b"hex-prepared-pcm-v1-le");
+    hash.update(key.fingerprint);
+    hash.update(key.rate.to_le_bytes());
+    hash.update(key.frames.to_le_bytes());
+    hash.update(key.conversion.to_le_bytes());
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut name = String::with_capacity(68);
+    for byte in hash.finalize() {
+        name.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        name.push(char::from(DIGITS[usize::from(byte & 15)]));
+    }
+    name.push_str(".pcm");
+    name
+}
+fn stamp(file: &File, name: &str) -> io::Result<[u8; 32]> {
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.nlink() != 1 {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    let mut h = Sha256::new();
+    h.update(name);
+    h.update(meta.dev().to_le_bytes());
+    h.update(meta.ino().to_le_bytes());
+    h.update(meta.ctime().to_le_bytes());
+    h.update(meta.ctime_nsec().to_le_bytes());
+    h.update(meta.len().to_le_bytes());
+    Ok(h.finalize().into())
+}
+fn regular(path: &Path) -> io::Result<File> {
+    let f = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+        .open(path)?;
+    if !f.metadata()?.is_file() {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(f)
+}
+fn verified(dir: &Path, key: PlaybackKey) -> Option<(File, [u8; 32])> {
+    let id = name(key);
+    let path = dir.join(&id);
+    let file = regular(&path).ok()?;
+    if file.metadata().ok()?.len() != key.frames.checked_mul(8)? {
+        return None;
+    }
+    let expected = stamp(&file, &id).ok()?;
+    let mut saved = [0; 32];
+    let mut receipt = regular(&path.with_extension("seal")).ok()?;
+    if receipt.metadata().ok()?.len() != 32 {
+        return None;
+    }
+    receipt.read_exact(&mut saved).ok()?;
+    (saved == expected).then_some((file, expected))
+}
+
+impl PlaybackCache {
+    pub fn reopen_local(
+        dir: &Path,
+        key: PlaybackKey,
+        cancel: impl FnMut() -> bool,
+    ) -> Option<Self> {
+        Self::reopen_with_limit(dir, key, 64, cancel)
+    }
+    fn reopen_with_limit(
+        dir: &Path,
+        key: PlaybackKey,
+        fd_limit: u64,
+        mut cancel: impl FnMut() -> bool,
+    ) -> Option<Self> {
+        if cancel() {
+            return None;
+        }
+        let size = key.frames.checked_mul(8).filter(|n| *n > 0 && *n <= CAP)?;
+        let (file, before) = verified(dir, key)?;
+        let scratch = tempfile::tempdir().ok()?;
+        let path = scratch.path().join("audio");
+        rustix::fs::fclonefileat(
+            &file,
+            rustix::fs::CWD,
+            &path,
+            rustix::fs::CloneFlags::empty(),
+        )
+        .ok()?;
+        if stamp(&file, &name(key)).ok()? != before {
+            return None;
+        }
+        let copy = regular(&path).ok()?;
+        let Some(slot) = SnapshotDescriptor::claim(fd_limit) else {
+            let mut writer = PlaybackWriter::new(key)?;
+            let target = writer.cache.segment.file.lock().ok()?.try_clone().ok()?;
+            let mut bytes = vec![0; 256 * 1024];
+            let mut cursor = 0;
+            while cursor < size {
+                if cancel() {
+                    return None;
+                }
+                let take = (size - cursor).min(bytes.len() as u64) as usize;
+                copy.read_exact_at(&mut bytes[..take], cursor).ok()?;
+                target
+                    .write_all_at(&bytes[..take], writer.cache.offset + cursor)
+                    .ok()?;
+                cursor += take as u64;
+            }
+            writer.written = key.frames;
+            return writer.finish();
+        };
+        reserve_bytes(size)?;
+        Some(Self {
+            segment: Arc::new(Segment {
+                file: Mutex::new(copy),
+                _snapshot: Some(slot),
+                reserved: AtomicU64::new(size),
+            }),
+            offset: 0,
+            key,
+        })
+    }
+
+    /// The cache is optional. If another publisher is busy, the caller keeps
+    /// its existing immutable playback slice without waiting.
+    pub fn retain_local(&self, dir: &Path, cancel: impl FnMut() -> bool) -> io::Result<()> {
+        self.retain_with_cap(dir, CAP, cancel)
+    }
+    fn retain_with_cap(
+        &self,
+        dir: &Path,
+        cap: u64,
+        mut cancel: impl FnMut() -> bool,
+    ) -> io::Result<()> {
+        let size = self
+            .key
+            .frames
+            .checked_mul(8)
+            .filter(|n| *n > 0 && *n <= cap)
+            .ok_or(io::ErrorKind::InvalidInput)?;
+        fs::create_dir_all(dir)?;
+        if verified(dir, self.key).is_some() {
+            return Ok(());
+        }
+        let lock = OpenOptions::new()
+            .mode(0o600)
+            .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join("writer.lock"))?;
+        if !lock.metadata()?.is_file() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        lock.try_lock().map_err(io::Error::from)?;
+        if verified(dir, self.key).is_some() {
+            return Ok(());
+        }
+        let id = name(self.key);
+        let path = dir.join(&id);
+        let mut entries: Vec<(std::time::SystemTime, PathBuf, u64)> = Vec::new();
+        let mut used = size;
+        for (i, entry) in fs::read_dir(dir)?.enumerate() {
+            if i > ENTRIES * 3 {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            let entry = entry?;
+            let entry_path = entry.path();
+            let fname = entry.file_name();
+            let Some(stem) = fname.to_str().and_then(|s| s.strip_suffix(".pcm")) else {
+                continue;
+            };
+            if stem.len() != 64
+                || !stem.bytes().all(|c| c.is_ascii_hexdigit())
+                || !entry.file_type()?.is_file()
+            {
+                continue;
+            }
+            let meta = entry.metadata()?;
+            used = used
+                .checked_add(meta.len())
+                .ok_or(io::ErrorKind::InvalidData)?;
+            entries.push((meta.modified()?, entry_path, meta.len()));
+        }
+        entries.sort_by_key(|e| e.0);
+        let count = entries.len();
+        for (i, (_, old, bytes)) in entries.into_iter().enumerate() {
+            if used <= cap && count - i < ENTRIES {
+                break;
+            }
+            if cancel() {
+                return Err(io::ErrorKind::Interrupted.into());
+            }
+            fs::remove_file(&old)?;
+            let _ = fs::remove_file(old.with_extension("seal"));
+            used -= bytes;
+        }
+        // One predictable scratch name under the writer lock bounds abandoned
+        // partial data after a crash. Never open an existing pathname for writing.
+        let pending = dir.join("writer.partial");
+        match fs::remove_file(&pending) {
+            Ok(()) => {}
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        if fs2::available_space(dir)? < size + 8 * GIB {
+            return Err(io::ErrorKind::StorageFull.into());
+        }
+        let stage = tempfile::NamedTempFile::new_in(dir)?
+            .persist_noclobber(&pending)
+            .map_err(|e| e.error)?;
+        let mut stage = io::BufWriter::new(stage);
+        let result = (|| {
+            let original = self
+                .segment
+                .file
+                .lock()
+                .map_err(|_| io::ErrorKind::Other)?
+                .try_clone()?;
+            let mut cursor = 0u64;
+            let mut bytes = vec![0; 256 * 1024];
+            while cursor < size {
+                if cancel() {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                let take = (size - cursor).min(bytes.len() as u64) as usize;
+                original.read_exact_at(&mut bytes[..take], self.offset + cursor)?;
+                stage.write_all(&bytes[..take])?;
+                cursor += take as u64;
+            }
+            stage.flush()?;
+            fs::rename(&pending, &path)?;
+            let mut receipt = tempfile::NamedTempFile::new_in(dir)?;
+            receipt.write_all(&stamp(stage.get_ref(), &id)?)?;
+            receipt
+                .persist(path.with_extension("seal"))
+                .map_err(|e| e.error)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = fs::remove_file(&pending);
+        }
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn eviction_replacement_and_cancel_preserve_active_audio() {
+        let dir = tempfile::tempdir().unwrap();
+        let make = |n: u8| {
+            let k = PlaybackKey {
+                fingerprint: [n; 32],
+                frames: 2,
+                rate: 44100,
+                conversion: 0,
+            };
+            let mut w = PlaybackWriter::new(k).unwrap();
+            w.append(&[[n as f32; 2]; 2]).unwrap();
+            w.finish().unwrap()
+        };
+        let a = make(1);
+        a.retain_with_cap(dir.path(), 16, || false).unwrap();
+        let snapshot = PlaybackCache::reopen_local(dir.path(), a.key(), || false).unwrap();
+        let packed = PlaybackCache::reopen_with_limit(dir.path(), a.key(), 0, || false).unwrap();
+        fs::write(dir.path().join(name(a.key())), [0u8; 16]).unwrap();
+        assert!(PlaybackCache::reopen_local(dir.path(), a.key(), || false).is_none());
+        let b = make(2);
+        b.retain_with_cap(dir.path(), 16, || false).unwrap();
+        assert!(PlaybackCache::reopen_local(dir.path(), b.key(), || false).is_some());
+        assert!(!dir.path().join(name(a.key())).exists());
+        let mut frames = [[0.; 2]; 2];
+        snapshot.read(0, &mut frames).unwrap();
+        assert_eq!(frames, [[1.; 2]; 2]);
+        packed.read(0, &mut frames).unwrap();
+        assert_eq!(frames, [[1.; 2]; 2]);
+        assert!(a.retain_with_cap(dir.path(), 32, || true).is_err());
+        assert!(PlaybackCache::reopen_local(dir.path(), a.key(), || false).is_none());
+    }
+}

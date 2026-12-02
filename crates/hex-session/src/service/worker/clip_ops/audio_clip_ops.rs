@@ -405,6 +405,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
         }
 
         Request::ImportAudioBatch {
+            work,
             paths,
             destination,
             context,
@@ -429,7 +430,13 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 active_gesture: ctx.worker.device_gesture.snapshot().is_some(),
             };
             let mut imported_resident = None;
-            let result = if context != actual {
+            let stale = match &work {
+                crate::import_batch_decode::AudioBatchWork::Inline => context != actual,
+                _ => {
+                    context.project_generation != actual.project_generation || actual.active_gesture
+                }
+            };
+            let result = if stale {
                 Err(crate::import_batch_decode::AudioBatchError::ContextChanged)
             } else {
                 AudioBatchImport::capture_with_control(
@@ -441,6 +448,24 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     options,
                 )
                 .and_then(|job| {
+                    let stage = |mut job: AudioBatchImport, session: &mut Session| -> Result<Option<AudioBatchImport>, crate::import_batch_decode::AudioBatchError> {
+                        use crate::import_batch_decode::{AudioBatchWork, BackgroundAudioRead};
+                        match work {
+                            AudioBatchWork::Inline => Ok(Some(job)),
+                            AudioBatchWork::Plan(reply) => {
+                                let read = BackgroundAudioRead::new(job, session)?;
+                                reply.try_send(read).map_err(|_| SessionError::Invalid("import preparation receiver closed"))?;
+                                if let Some(group) = options.history_group {
+                                    session.editor.begin_track_import(group);
+                                }
+                                Ok(None)
+                            }
+                            AudioBatchWork::Install(prepared) => {
+                                prepared.attach(&mut job, session)?;
+                                Ok(Some(job))
+                            }
+                        }
+                    };
                     if (ctx.worker.session.uses_ordinary_worker_publication()
                         || ctx.worker.resident_snapshot.is_some())
                         && let Some(sink) = ctx.worker.events.resident_audio()
@@ -448,7 +473,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         let admission = ctx.worker.export_lane.admission_with_resident_owners(ctx.worker.compiled.as_ref().map(|(_, prepared)| hex_engine::native_device_resources::ControlSamplerSelection { sources: ctx.worker.current_sources.as_ref(), prepared: Some(prepared) }), ctx.worker.resident_seek.as_ref(), ctx.worker.resident_preview.as_ref());
                         let allowance = resident_audio::import_frame_allowance(
                             &ctx.worker.session, sink, admission, ctx.worker.resident_snapshot.as_ref())?;
-                        let job = job.with_pcm_frame_allowance(allowance);
+                        let Some(job) = stage(job.with_pcm_frame_allowance(allowance), &mut ctx.worker.session)? else { return Ok(None); };
                         return job.run_with_storage_admission_using(
                             &mut ctx.worker.session, ctx.worker.compiled.as_ref().map(|(_, prepared)| prepared.as_ref()), || actual,
                             |session, prepared| admission.check_legacy_stage(session, prepared),
@@ -458,18 +483,22 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 let prepared = Arc::clone(&snapshot.prepared);
                                 imported_resident = Some(snapshot);
                                 Ok(prepared)
-                            });
+                            }).map(Some);
                     }
+                    let Some(job) = stage(job, &mut ctx.worker.session)? else {return Ok(None);};
                     job.run_with_storage_admission(
                         &mut ctx.worker.session,
                         ctx.worker.compiled.as_ref().map(|(_, artifact)| artifact.as_ref()),
                         || actual,
                         |session, prepared| ctx.worker.export_lane.admission_with_resident_owners(ctx.worker.compiled.as_ref().map(|(_, p)| hex_engine::native_device_resources::ControlSamplerSelection { sources: ctx.worker.current_sources.as_ref(), prepared: Some(p) }), ctx.worker.resident_seek.as_ref(), ctx.worker.resident_preview.as_ref()).check_legacy_stage(session, prepared),
-                    )
+                    ).map(Some)
                 })
             };
             match result {
-                Ok((_, prepared)) => {
+                Ok(None) => {
+                    ctx.outcome.audio_batch_complete = None;
+                }
+                Ok(Some((_, prepared))) => {
                     if let Some(snapshot) = imported_resident {
                         ctx.worker.resident_snapshot = Some(snapshot);
                     }
