@@ -113,7 +113,7 @@ fn apply_notes(
         )?;
     }
 
-    let plan = target.overwrite_gates(&remove, &insert)?;
+    let plan = target.overwrite_gates(&target.sorted_removals(&remove)?, &insert)?;
     let authored_count = plan.authored.iter().filter(|gate| gate.is_some()).count();
     let final_clip_len = plan
         .retained

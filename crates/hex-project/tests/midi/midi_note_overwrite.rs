@@ -392,7 +392,7 @@ fn all_selected_originals_are_excluded_before_group_authors_retire_members() {
         })
         .unwrap();
     let before = editor.project().midi_source(clip).unwrap().clone();
-    let updates = before.notes()[..2]
+    let updates: Vec<_> = before.notes()[..2]
         .iter()
         .map(|old| MidiNoteUpdate {
             note: old.id(),
@@ -403,6 +403,19 @@ fn all_selected_originals_are_excluded_before_group_authors_retire_members() {
             velocity: old.velocity(),
         })
         .collect();
+    let mut reversed = updates.clone();
+    reversed.reverse();
+    editor
+        .execute(Command::UpdateMidiNotes {
+            clip,
+            notes: reversed,
+        })
+        .unwrap();
+    let reversed_source = editor.project().midi_source(clip).unwrap();
+    assert_eq!(reversed_source.notes()[0].id(), before.notes()[0].id());
+    assert_eq!(reversed_source.notes()[0].duration(), beat(2));
+    assert!(editor.undo());
+    assert_eq!(editor.project().midi_source(clip), Some(&before));
     editor
         .execute_midi_prepared_transition::<_, Invalid>(
             Command::UpdateMidiNotes {
