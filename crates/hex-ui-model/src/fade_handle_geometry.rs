@@ -115,6 +115,103 @@ pub fn edited_fade(fade: ClipFade, handle: Handle, frames: f64, bend: i16) -> Op
         })
 }
 
+/// Sensitivity multiplier when `Shift` fine-adjustment is held during a fade drag.
+pub const FINE_FADE_DRAG_SCALE: f64 = 0.2;
+
+/// Continuous pointer-delta accumulator for smooth coarse/fine (`Shift`) fade drags.
+///
+/// Accumulates incremental pointer movement scaled by `1.0` (coarse) or
+/// [`FINE_FADE_DRAG_SCALE`] (when `fine` is held), so toggling `Shift` mid-drag
+/// never causes a visual jump while preserving exact reversal to the drag origin.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FadeDragPrecision {
+    last_x: f64,
+    last_y: f64,
+    accum_dx: f64,
+    accum_dy: f64,
+}
+
+impl FadeDragPrecision {
+    pub fn new(origin_x: f64, origin_y: f64) -> Self {
+        Self {
+            last_x: origin_x,
+            last_y: origin_y,
+            accum_dx: 0.0,
+            accum_dy: 0.0,
+        }
+    }
+
+    /// Advance to `(x, y)` using coarse (`fine = false`) or fine (`fine = true`)
+    /// sensitivity and return the cumulative effective `(dx, dy)`.
+    /// Non-finite inputs are ignored without mutating accumulated state.
+    pub fn update(&mut self, x: f64, y: f64, fine: bool) -> Option<(f64, f64)> {
+        if !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        let step_x = x - self.last_x;
+        let step_y = y - self.last_y;
+        if !step_x.is_finite() || !step_y.is_finite() {
+            return None;
+        }
+        self.last_x = x;
+        self.last_y = y;
+        let scale = if fine { FINE_FADE_DRAG_SCALE } else { 1.0 };
+        let next_dx = self.accum_dx + step_x * scale;
+        let next_dy = self.accum_dy + step_y * scale;
+        if next_dx.is_finite() && next_dy.is_finite() {
+            self.accum_dx = next_dx;
+            self.accum_dy = next_dy;
+        }
+        Some((self.accum_dx, self.accum_dy))
+    }
+
+    pub fn delta(self) -> (f64, f64) {
+        (self.accum_dx, self.accum_dy)
+    }
+}
+
+/// Canonical double-click reset for a corner-anchored clip or event fade handle:
+/// - `InCurve` / `OutCurve`: straightens that ramp to linear (`curve = 0`, `position = 500`,
+///   `Linear` law) whenever the ramp is curved (either default S-curve or user-bent).
+/// - `InTop` / `OutTop`: resets only that ramp's length to `0` while preserving the opposite
+///   ramp and its curve shape.
+/// - `InBottom` / `OutBottom`: no-op (`None`).
+pub fn double_click_fade(fade: ClipFade, handle: Handle) -> Option<ClipFade> {
+    let span = fade.span();
+    match handle {
+        Handle::InCurve | Handle::OutCurve => {
+            let out = handle == Handle::OutCurve;
+            if !fade.ramp_is_curved(out) {
+                return None;
+            }
+            let next = fade.straighten_ramp(out);
+            (next != fade).then_some(next)
+        }
+        Handle::InTop | Handle::OutTop => {
+            let out = handle == Handle::OutTop;
+            let current_len = if out { fade.fade_out() } else { fade.fade_in() };
+            if current_len == 0 && !fade.ramp_is_curved(out) {
+                return None;
+            }
+            let (fade_in, fade_out) = if out {
+                (fade.fade_in().min(span), 0)
+            } else {
+                (0, fade.fade_out().min(span))
+            };
+            let next = ClipFade::new(span, 0, fade_in, fade_out)
+                .ok()?
+                .with_shape(0, 0, fade.in_curve(), fade.out_curve())
+                .ok()?
+                .with_curve_positions(fade.in_position(), fade.out_position())
+                .ok()?
+                .with_curve_laws(fade.curve_laws())
+                .straighten_ramp(out);
+            (next != fade).then_some(next)
+        }
+        Handle::InBottom | Handle::OutBottom => None,
+    }
+}
+
 // Each handle belongs to its own ramp, including legacy bends. Overlapping
 // ramps multiply in playback/the shaded envelope, but must not pull the other
 // ramp's control outside its editing box.
@@ -315,5 +412,71 @@ mod tests {
             .position_at_gain(false, curve_handle_gain(moved, false))
             .unwrap();
         assert!((after - before - 0.1).abs() < 0.002);
+    }
+
+    #[test]
+    fn fine_drag_precision_toggles_shift_without_jumping() {
+        let mut drag = FadeDragPrecision::new(100.0, 50.0);
+        // Coarse move +20 px -> +20.0
+        assert_eq!(drag.update(120.0, 50.0, false), Some((20.0, 0.0)));
+        // Press Shift at same pointer position -> zero jump!
+        assert_eq!(drag.update(120.0, 50.0, true), Some((20.0, 0.0)));
+        // Fine move +10 px -> +2.0 effective (22.0 total)
+        let (dx, dy) = drag.update(130.0, 60.0, true).unwrap();
+        assert!((dx - 22.0).abs() < 1e-9);
+        assert!((dy - 2.0).abs() < 1e-9);
+        // Release Shift at same position -> zero jump!
+        let (dx2, dy2) = drag.update(130.0, 60.0, false).unwrap();
+        assert!((dx2 - 22.0).abs() < 1e-9);
+        assert!((dy2 - 2.0).abs() < 1e-9);
+        // Non-finite input is rejected without corrupting accumulated state.
+        assert_eq!(drag.update(f64::NAN, 60.0, false), None);
+        assert_eq!(drag.delta(), (dx2, dy2));
+    }
+
+    #[test]
+    fn double_click_resets_any_curve_and_single_ramp_independently() {
+        let base = ClipFade::new(10_000, 0, 2_500, 3_000)
+            .unwrap()
+            .with_shape(0, 0, 280, -340)
+            .unwrap()
+            .with_curve_positions(350, 700)
+            .unwrap()
+            .with_curve_laws([ClipFade::DEFAULT_S_CURVE; 2]);
+
+        // Double-clicking InCurve straightens only fade-in (leaving fade-out untouched).
+        let straight_in = double_click_fade(base, Handle::InCurve).unwrap();
+        assert_eq!(
+            (straight_in.fade_in(), straight_in.fade_out()),
+            (2_500, 3_000)
+        );
+        assert!(!straight_in.ramp_is_curved(false));
+        assert_eq!(straight_in.in_curve(), 0);
+        assert_eq!(straight_in.in_position(), 500);
+        assert!(straight_in.ramp_is_curved(true));
+        assert_eq!(straight_in.out_curve(), -340);
+        assert_eq!(straight_in.out_position(), 700);
+        // Second double-click on already-linear curve is a no-op.
+        assert_eq!(double_click_fade(straight_in, Handle::InCurve), None);
+
+        // Double-clicking a user-bent Linear-law curve also straightens it!
+        let bent_linear = edited_fade(straight_in, Handle::InCurve, 200.0, 150).unwrap();
+        assert!(bent_linear.ramp_is_curved(false));
+        let reset_bent = double_click_fade(bent_linear, Handle::InCurve).unwrap();
+        assert!(!reset_bent.ramp_is_curved(false));
+
+        // Double-clicking InTop zeroes fade-in while preserving fade-out & its curve.
+        let cleared_in = double_click_fade(base, Handle::InTop).unwrap();
+        assert_eq!((cleared_in.fade_in(), cleared_in.fade_out()), (0, 3_000));
+        assert!(!cleared_in.ramp_is_curved(false));
+        assert_eq!(cleared_in.out_curve(), -340);
+        assert_eq!(cleared_in.out_position(), 700);
+        assert_eq!(double_click_fade(cleared_in, Handle::InTop), None);
+
+        // Double-clicking OutTop then clears the remaining ramp to neutral.
+        let both_cleared = double_click_fade(cleared_in, Handle::OutTop).unwrap();
+        assert!(both_cleared.is_neutral());
+        assert_eq!(double_click_fade(base, Handle::InBottom), None);
+        assert_eq!(double_click_fade(base, Handle::OutBottom), None);
     }
 }
