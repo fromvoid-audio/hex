@@ -393,13 +393,15 @@ impl ClipAliases {
                 }
             }
         }
-        for cell in &mut project.session.cells {
-            match &mut cell.content {
+        for index in 0..project.session.cells.len() {
+            match &project.session.cells[index].content {
                 crate::SessionCellContent::Midi(clip) => {
                     if let Some(source) = lookup(clip.id)?
                         && let Some(content) = source.midi_binding(&clip.source)?
+                        && let crate::SessionCellContent::Midi(target) =
+                            &mut project.session.cells[index].content
                     {
-                        Arc::make_mut(&mut clip.source).content = content;
+                        Arc::make_mut(&mut target.source).content = content;
                     }
                 }
                 crate::SessionCellContent::Audio(clip) => {

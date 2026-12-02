@@ -123,9 +123,10 @@ fn propagate_midi(
             }
         }
     }
-    for cell in &mut project.session.cells {
-        if let crate::SessionCellContent::Midi(clip) = &mut cell.content
+    for index in 0..project.session.cells.len() {
+        if let crate::SessionCellContent::Midi(clip) = &project.session.cells[index].content
             && peer(clip.id)
+            && let crate::SessionCellContent::Midi(clip) = &mut project.session.cells[index].content
         {
             update(&mut clip.source, &mut clip.volume)?;
         }
