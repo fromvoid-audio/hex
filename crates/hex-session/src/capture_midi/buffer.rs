@@ -2,7 +2,7 @@
 
 use super::{
     CaptureMidiEvent, CaptureMidiEventKind, CaptureTransportClock, CapturedPhrase,
-    MAX_CAPTURE_EVENTS, PHRASE_GAP_NS, pairing::pair_phrase_notes,
+    MAX_CAPTURE_EVENTS, pairing::pair_phrase_notes,
 };
 use hex_project::{Project, TrackId};
 use std::collections::{BTreeMap, VecDeque};
@@ -188,18 +188,13 @@ impl CaptureMidiBuffer {
             .filter(|(_, e)| relevant(e));
         let (mut phrase_start_idx, onset) = recent.find(|(_, e)| is_onset(e.kind))?;
         let phrase_playing = onset.transport.playing;
-        let mut prev_note_on_ns = onset.timestamp_ns;
+        // Pairing determines stopped silence from actual key and pedal releases.
         for (idx, ev) in recent {
             if ev.transport.playing != phrase_playing {
                 break;
             }
             if is_onset(ev.kind) {
-                let gap = prev_note_on_ns.saturating_sub(ev.timestamp_ns);
-                if !phrase_playing && gap >= PHRASE_GAP_NS {
-                    break;
-                }
                 phrase_start_idx = idx;
-                prev_note_on_ns = ev.timestamp_ns;
             }
         }
 

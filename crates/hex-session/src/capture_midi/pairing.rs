@@ -2,7 +2,7 @@
 
 use super::{
     CaptureMidiEvent, CaptureMidiEventKind, CaptureTransportClock, CapturedPhraseNote,
-    MIN_NOTE_DURATION_SEC,
+    MIN_NOTE_DURATION_SEC, PHRASE_GAP_NS,
 };
 use hex_project::{MAX_NOTE_EXPRESSION_POINTS, MAX_NOTES, NoteExpression};
 
@@ -74,7 +74,9 @@ pub(super) fn pair_phrase_notes<'a>(
         });
     };
 
+    let mut last_release_ns = None;
     for &ev in events {
+        let completed_before = completed.len();
         match ev.kind {
             CaptureMidiEventKind::NoteOff { pitch, .. }
             | CaptureMidiEventKind::NoteOn {
@@ -105,6 +107,15 @@ pub(super) fn pair_phrase_notes<'a>(
                 pitch, velocity, ..
             }
             | CaptureMidiEventKind::ComputerKey { pitch, velocity } => {
+                if !was_playing
+                    && last_release_ns
+                        .is_some_and(|end| ev.timestamp_ns.saturating_sub(end) >= PHRASE_GAP_NS)
+                    && keyboard.is_empty()
+                    && channels.iter().all(Vec::is_empty)
+                {
+                    completed.clear();
+                    last_release_ns = None;
+                }
                 let (active, channel) = match ev.kind {
                     CaptureMidiEventKind::NoteOn { channel, .. } => {
                         (&mut channels[usize::from(channel)], channel)
@@ -181,6 +192,10 @@ pub(super) fn pair_phrase_notes<'a>(
                     finalize_note(pending, ev.timestamp_ns, ev.transport, &mut completed);
                 }
             }
+        }
+        // Use the physical release time, before minimum note-length padding.
+        if completed.len() > completed_before {
+            last_release_ns = Some(ev.timestamp_ns);
         }
     }
 
