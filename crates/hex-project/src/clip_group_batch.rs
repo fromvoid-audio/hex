@@ -20,19 +20,15 @@ struct Row {
     midi: Vec<MidiClip>,
     materialized_midi: Vec<usize>,
 }
-struct Counts {
-    alias_sources: BTreeSet<crate::AliasSourceId>,
+struct Counts<'a> {
     clips: usize,
-    notes: usize,
+    notes: crate::midi::NoteBudget<'a>,
     occurrences: usize,
 }
-impl Counts {
-    fn existing(&mut self, project: &Project, clip: ClipId, notes: usize) -> Result<(), Invalid> {
-        let notes = match project.clip_alias(clip) {
-            Some(source) if !self.alias_sources.insert(source) => 0,
-            _ => notes,
-        };
-        self.clip(notes)
+impl Counts<'_> {
+    fn existing(&mut self, clip: ClipId, notes: usize) -> Result<(), Invalid> {
+        self.clip(0)?;
+        self.notes.retain(clip, notes)
     }
     fn clip(&mut self, notes: usize) -> Result<(), Invalid> {
         self.clips = self
@@ -40,12 +36,7 @@ impl Counts {
             .checked_add(1)
             .filter(|n| *n <= MAX_CLIPS)
             .ok_or(Invalid("clip limit reached"))?;
-        self.notes = self
-            .notes
-            .checked_add(notes)
-            .filter(|n| *n <= MAX_NOTES)
-            .ok_or(Invalid("midi note limit reached"))?;
-        Ok(())
+        self.notes.add(notes)
     }
     fn enumerate(&mut self, clip: &MidiClip) -> Result<(), Invalid> {
         self.occurrences = self
@@ -166,16 +157,15 @@ pub(super) fn apply_with_cuts(
     rows.resize_with(project.tracks.len(), Row::default);
     let tempo = project.tempo_map();
     let mut count = Counts {
-        alias_sources: BTreeSet::new(),
         clips: 0,
-        notes: 0,
+        notes: crate::midi::NoteBudget::new(project),
         occurrences: 0,
     };
     for cell in &project.session.cells {
         match &cell.content {
             crate::SessionCellContent::Audio(_) => count.clip(0)?,
             crate::SessionCellContent::Midi(clip) => {
-                count.existing(project, clip.id, clip.source.notes.len())?
+                count.existing(clip.id, clip.source.notes.len())?
             }
             crate::SessionCellContent::Stop => (),
         }
@@ -225,7 +215,7 @@ pub(super) fn apply_with_cuts(
                 if independent {
                     count.clip(clip.notes().len())?;
                 } else {
-                    count.existing(project, clip.id(), clip.notes().len())?;
+                    count.existing(clip.id(), clip.notes().len())?;
                 }
                 let end = BeatTime::from_raw(
                     clip.start()
@@ -276,7 +266,7 @@ pub(super) fn apply_with_cuts(
                 .filter(|n| *n <= MAX_CLIPS)
                 .ok_or(Invalid("clip limit reached"))?;
             for original in original_row.midi_clips() {
-                count.existing(project, original.id(), original.notes().len())?;
+                count.existing(original.id(), original.notes().len())?;
             }
             continue;
         }
@@ -322,7 +312,7 @@ pub(super) fn apply_with_cuts(
                 .checked_add(original.length().raw())
                 .ok_or(Invalid("midi timeline end overflow"))?;
             let Some(mut pieces) = remainder(original.start().raw(), end, &row.beats)? else {
-                count.existing(project, original.id(), original.notes().len())?;
+                count.existing(original.id(), original.notes().len())?;
                 push(&mut row.midi, original.clone())?;
                 continue;
             };
@@ -368,7 +358,7 @@ pub(super) fn apply_with_cuts(
                         .ok_or(Invalid("midi frame prefix collapsed"))?,
                 );
                 let clip = original.retained_prefix(length)?;
-                count.existing(project, clip.id(), clip.notes().len())?;
+                count.existing(clip.id(), clip.notes().len())?;
                 push(&mut row.midi, clip)?;
             }
             let materialized = &pieces[usize::from(prefix)..];

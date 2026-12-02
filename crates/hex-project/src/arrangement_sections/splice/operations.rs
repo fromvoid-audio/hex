@@ -306,7 +306,7 @@ fn apply_transform(
         .iter()
         .filter(|cell| !matches!(cell.content, crate::SessionCellContent::Stop))
         .count();
-    let mut note_count = super::SectionNotes::new(project)?;
+    let mut note_count = crate::midi::NoteBudget::with_session(project)?;
     let mut tracks = Vec::new();
     let mut gain_units = 0_usize;
     tracks

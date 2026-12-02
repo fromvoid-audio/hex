@@ -193,7 +193,7 @@ pub(in crate::arrangement_sections) fn transform_midi(
     original: &crate::MidiClip,
     transform: Transform,
     next_id: &mut u64,
-    total_notes: &mut SectionNotes<'_>,
+    total_notes: &mut crate::midi::NoteBudget<'_>,
 ) -> Result<Vec<crate::MidiClip>, Invalid> {
     let clip_start = original.start().raw();
     let clip_end = clip_start
@@ -313,51 +313,4 @@ pub(in crate::arrangement_sections) fn assign_note_ids(
     }
     *next_id = end;
     Ok(())
-}
-
-/// Count surviving linked sources once, including links across the two
-/// placement collections. Copied or rematerialized notes are independent.
-pub(in crate::arrangement_sections) struct SectionNotes<'a> {
-    project: &'a crate::Project,
-    shared: std::collections::BTreeSet<crate::AliasSourceId>,
-    pub(in crate::arrangement_sections) remaining: usize,
-}
-
-impl<'a> SectionNotes<'a> {
-    pub(in crate::arrangement_sections) fn new(
-        project: &'a crate::Project,
-    ) -> Result<Self, Invalid> {
-        let mut budget = Self {
-            project,
-            shared: Default::default(),
-            remaining: crate::MAX_NOTES,
-        };
-        for cell in &project.session.cells {
-            if let crate::SessionCellContent::Midi(clip) = &cell.content {
-                budget.retain(clip.id, clip.source.notes.len())?;
-            }
-        }
-        Ok(budget)
-    }
-
-    pub(in crate::arrangement_sections) fn retain(
-        &mut self,
-        id: crate::ClipId,
-        count: usize,
-    ) -> Result<(), Invalid> {
-        if let Some(source) = self.project.clip_alias(id)
-            && !self.shared.insert(source)
-        {
-            return Ok(());
-        }
-        self.add(count)
-    }
-
-    pub(in crate::arrangement_sections) fn add(&mut self, count: usize) -> Result<(), Invalid> {
-        self.remaining = self
-            .remaining
-            .checked_sub(count)
-            .ok_or(Invalid("midi note limit reached"))?;
-        Ok(())
-    }
 }

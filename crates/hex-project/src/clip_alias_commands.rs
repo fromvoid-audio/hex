@@ -129,24 +129,16 @@ fn detached_note_count(project: &Project, selected: &BTreeSet<ClipId>) -> Result
             SessionCellContent::Midi(clip) => Some((clip.id, clip.source.notes.len())),
             _ => None,
         });
-    let mut shared = BTreeSet::new();
-    let mut remaining = crate::MAX_NOTES;
+    let mut budget = crate::midi::NoteBudget::new(project);
     let mut detached = 0;
     for (id, count) in arrangement.chain(session) {
-        let alias = project.clip_alias(id);
-        let independent = alias.is_some() && selected.contains(&id);
-        if let Some(source) = alias
-            && !independent
-            && !shared.insert(source)
-        {
-            continue;
-        }
-        remaining = remaining
-            .checked_sub(count)
-            .ok_or(Invalid("make unique exceeds midi note limit"))?;
-        if independent {
+        let charged = if selected.contains(&id) && project.clip_alias(id).is_some() {
             detached += count;
-        }
+            budget.add(count)
+        } else {
+            budget.retain(id, count)
+        };
+        charged.map_err(|_| Invalid("make unique exceeds midi note limit"))?;
     }
     Ok(detached)
 }
