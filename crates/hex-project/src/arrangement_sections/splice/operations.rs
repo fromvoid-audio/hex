@@ -351,7 +351,6 @@ fn apply_transform(
             audio.extend(fragments);
         }
         audio.sort_by_key(|clip| clip.start());
-        track.content.audio_clips = audio;
         let mut midi = Vec::new();
         for clip in source.midi_clips() {
             let fragments = transform_midi(clip, transform, &mut next_id, &mut note_count)?;
@@ -364,7 +363,11 @@ fn apply_transform(
             midi.extend(fragments);
         }
         midi.sort_by_key(|clip| clip.start());
-        track.content.midi_clips = midi;
+        track.content = crate::midi::TrackContent {
+            audio_clips: audio,
+            midi_clips: midi,
+        }
+        .into();
         tracks.push(track);
     }
     project.arrangement_locators =

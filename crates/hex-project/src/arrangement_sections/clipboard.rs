@@ -1017,7 +1017,6 @@ pub(super) fn paste(
             }
         }
         audio.sort_by_key(|clip| clip.start());
-        track.content.audio_clips = audio;
 
         let mut midi = Vec::new();
         for clip in source.midi_clips() {
@@ -1052,7 +1051,11 @@ pub(super) fn paste(
             }
         }
         midi.sort_by_key(|clip| clip.start());
-        track.content.midi_clips = midi;
+        track.content = crate::midi::TrackContent {
+            audio_clips: audio,
+            midi_clips: midi,
+        }
+        .into();
         tracks.push(track);
     }
 
