@@ -15,6 +15,31 @@ pub fn load(path: impl AsRef<Path>) -> Result<Project, StorageError> {
     decode(&read_document(path.as_ref())?)
 }
 
+/// Compare a destination against many original media paths. On Unix, stat
+/// follows symbolic links and the device/inode pair also identifies hard links.
+pub fn matches_any_existing_file<P: AsRef<Path>>(
+    destination: &Path,
+    sources: impl IntoIterator<Item = P>,
+) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let Ok(target) = fs::metadata(destination) else {
+            return false;
+        };
+        sources.into_iter().any(|source| {
+            fs::metadata(source).is_ok_and(|m| m.dev() == target.dev() && m.ino() == target.ino())
+        })
+    }
+    #[cfg(not(unix))]
+    {
+        destination.exists()
+            && sources
+                .into_iter()
+                .any(|source| same_existing_file(source.as_ref(), destination))
+    }
+}
+
 /// True when `left` and `right` both exist and resolve to the same underlying
 /// file (including hard links and symbolic-link aliases).
 pub fn same_existing_file(left: &Path, right: &Path) -> bool {
@@ -1148,6 +1173,18 @@ mod tests {
         fs::hard_link(&original, &hardlink).unwrap();
         fs::write(&copy, b"identical bytes").unwrap();
 
+        assert!(matches_any_existing_file(
+            &original,
+            [&missing, &copy, &hardlink]
+        ));
+        assert!(!matches_any_existing_file(&copy, [&missing, &original]));
+        assert!(!matches_any_existing_file(&missing, [&missing]));
+        #[cfg(unix)]
+        {
+            let link = dir.0.join("Link.hex");
+            std::os::unix::fs::symlink(&original, &link).unwrap();
+            assert!(matches_any_existing_file(&original, [&link]));
+        }
         assert!(same_existing_file(&original, &original));
         assert!(same_existing_file(&original, &hardlink));
         assert!(!same_existing_file(&original, &copy));

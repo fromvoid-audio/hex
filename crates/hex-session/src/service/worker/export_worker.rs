@@ -10,18 +10,16 @@ pub(crate) fn export_destination_is_original_media(
     destination: &Path,
     base: Option<&Path>,
 ) -> bool {
-    if std::fs::metadata(destination).is_err() {
-        return false;
-    }
-    project.assets().any(|asset| {
+    use std::borrow::Cow;
+    let sources = project.assets().map(|asset| {
         let source = asset.path();
-        let source = if source.is_absolute() {
-            source.to_path_buf()
+        if source.is_absolute() {
+            Cow::Borrowed(source)
         } else {
-            base.unwrap_or(Path::new(".")).join(source)
-        };
-        hex_storage::same_existing_file(&source, destination)
-    })
+            Cow::Owned(base.unwrap_or(Path::new(".")).join(source))
+        }
+    });
+    hex_storage::matches_any_existing_file(destination, sources)
 }
 
 pub(crate) fn latest_timeline_content_end(project: &Project) -> u64 {
