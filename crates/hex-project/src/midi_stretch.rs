@@ -128,14 +128,16 @@ impl MidiClipStretch {
             previous = Some(beat);
         }
         for lane in clip.expression_lanes() {
-            let mut prev_key: Option<(u64, u8)> = None;
+            let mut previous = [None; 16];
             for point in &lane.points {
                 let beat = self.scale(point.beat)?;
-                let key = (beat.raw(), point.channel);
-                if beat >= self.source_length || prev_key.is_some_and(|old| old >= key) {
+                let last = previous
+                    .get_mut(usize::from(point.channel))
+                    .ok_or(Invalid("invalid midi expression channel"))?;
+                if beat >= self.source_length || last.is_some_and(|old| old >= beat) {
                     return Err(Invalid("midi stretch collapses expression lane points"));
                 }
-                prev_key = Some(key);
+                *last = Some(beat);
             }
         }
         Ok(())
@@ -250,6 +252,13 @@ pub(crate) fn apply(
     for lane in &mut source.expression_lanes {
         for point in &mut lane.points {
             point.beat = preview.scale(point.beat)?;
+        }
+        // Compression can tie adjacent timestamps on independent channels.
+        // Restore canonical channel order only within each resulting beat.
+        if preview.length < preview.original_length {
+            for group in lane.points.chunk_by_mut(|a, b| a.beat == b.beat) {
+                group.sort_unstable_by_key(|point| point.channel);
+            }
         }
     }
     crate::midi::validate_expression_lanes(&source.expression_lanes, preview.source_length)?;
