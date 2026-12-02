@@ -82,6 +82,14 @@ impl Session {
             return true;
         }
         match command {
+            Command::RetrospectiveCapture { commands, .. } => commands.iter().any(|cmd| {
+                matches!(
+                    cmd,
+                    Command::PlaceMidiClipWithNotes { .. }
+                        | Command::PlaceMidiClipWithExpressiveNotes { .. }
+                        | Command::CreateSessionMidiClip { .. }
+                )
+            }),
             Command::InitializeDevice(initialization) => {
                 self.uses_ordinary_worker_publication_for_command(initialization.command())
             }

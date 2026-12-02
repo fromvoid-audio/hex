@@ -23,7 +23,7 @@ use hex_session::{
     },
     service::Request,
 };
-use std::{collections::VecDeque, sync::atomic::Ordering::Acquire, time::Instant};
+use std::{sync::atomic::Ordering::Acquire, time::Instant};
 
 /// Active gesture context mirrored from `GestureClient` so `Change`/`Commit`
 /// requests resolve their canonical target(s) without duplicating gesture state.
@@ -52,7 +52,8 @@ pub(super) struct CaptureAutomationState {
     epoch: Instant,
     buffer: CaptureAutomationBuffer,
     active_gesture: Option<ActiveGestureContext>,
-    pending_commands: VecDeque<Command>,
+    planning: bool,
+    pending_cutoff: Option<u64>,
     pending_reveal_targets: Vec<CaptureAutomationTarget>,
     pending_status: Option<String>,
     last_has_capturable: bool,
@@ -70,7 +71,8 @@ impl CaptureAutomationState {
             epoch: Instant::now(),
             buffer: CaptureAutomationBuffer::new(),
             active_gesture: None,
-            pending_commands: VecDeque::new(),
+            planning: false,
+            pending_cutoff: None,
             pending_reveal_targets: Vec::new(),
             pending_status: None,
             last_has_capturable: false,
@@ -82,22 +84,23 @@ impl CaptureAutomationState {
     }
 
     pub(super) fn reset(&mut self) {
+        self.planning = false;
         self.buffer.clear();
         self.active_gesture = None;
-        self.pending_commands.clear();
+        self.pending_cutoff = None;
         self.pending_reveal_targets.clear();
         self.pending_status = None;
         self.last_has_capturable = false;
     }
 
     pub(super) fn cancel_pending(&mut self) {
-        self.pending_commands.clear();
+        self.pending_cutoff = None;
         self.pending_reveal_targets.clear();
         self.pending_status = None;
     }
 
     pub(super) fn needs_poll(&self) -> bool {
-        !self.pending_commands.is_empty()
+        self.pending_cutoff.is_some()
             || !self.pending_reveal_targets.is_empty()
             || self.pending_status.is_some()
     }
@@ -567,11 +570,11 @@ impl EditorView {
     }
 
     pub(super) fn tick_capture_automation(&mut self, cx: &mut Context<Self>) -> bool {
-        let mut changed = self.pump_capture_automation_queue();
+        let mut changed = false;
 
         if (!self.capture_automation.pending_reveal_targets.is_empty()
             || self.capture_automation.pending_status.is_some())
-            && self.capture_automation.pending_commands.is_empty()
+            && self.capture_automation.pending_cutoff.is_none()
             && !self.edit_pending()
         {
             let targets = std::mem::take(&mut self.capture_automation.pending_reveal_targets);
@@ -592,18 +595,12 @@ impl EditorView {
         changed
     }
 
-    fn pump_capture_automation_queue(&mut self) -> bool {
-        if self.edit_pending() {
-            return false;
+    pub(super) fn acknowledge_automation_capture(&mut self) {
+        if let Some(through) = self.capture_automation.pending_cutoff.take() {
+            self.capture_automation
+                .buffer
+                .mark_consumed_through(through);
         }
-        let Some(command) = self.capture_automation.pending_commands.pop_front() else {
-            return false;
-        };
-        if !self.enqueue(Request::Edit(command)) {
-            self.capture_automation.cancel_pending();
-            return false;
-        }
-        true
     }
 
     fn reveal_captured_automation_targets(
@@ -632,7 +629,10 @@ impl EditorView {
             self.error = Some("finish active recording before capturing automation".into());
             return;
         }
-        if self.edit_pending() || !self.capture_automation.pending_commands.is_empty() {
+        if self.edit_pending()
+            || self.capture_automation.planning
+            || self.capture_automation.pending_cutoff.is_some()
+        {
             self.error = Some("wait for pending edits before capturing automation".into());
             return;
         }
@@ -648,29 +648,70 @@ impl EditorView {
             return;
         };
 
-        let plan =
-            match build_capture_automation(&state.project, &phrase, self.playback_start_frame()) {
-                Ok(plan) => plan,
-                Err(reason) => {
-                    self.error = Some(reason.into());
-                    return;
-                }
-            };
+        let cursor = self.playback_start_frame();
+        let through = phrase.latest_event_ns;
+        if phrase.lanes.iter().map(|l| l.events.len()).sum::<usize>() > 512 {
+            let generation = self.project_generation;
+            let revision = state.revision;
+            let project = state.project.clone();
+            self.capture_automation.planning = true;
+            self.status = "preparing automation capture".into();
+            cx.spawn(async move |this, cx| {
+                let plan = cx
+                    .background_executor()
+                    .spawn(async move { build_capture_automation(&project, &phrase, cursor) })
+                    .await;
+                let _ = this.update(cx, |view, cx| {
+                    if view.project_generation != generation {
+                        return;
+                    }
+                    view.capture_automation.planning = false;
+                    if view.edit_pending()
+                        || view.state.as_ref().is_none_or(|s| s.revision != revision)
+                    {
+                        view.error = Some(
+                            "project changed during automation capture · retry capture".into(),
+                        );
+                    } else {
+                        view.submit_automation_capture(plan, through, cx);
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+            cx.notify();
+            return;
+        }
+        let plan = build_capture_automation(&state.project, &phrase, cursor);
+        self.submit_automation_capture(plan, through, cx);
+    }
 
-        self.capture_automation
-            .buffer
-            .mark_consumed_through(phrase.latest_event_ns);
-        self.capture_automation.last_has_capturable = self.has_capturable_automation();
-        self.error = None;
-
-        self.capture_automation
-            .pending_commands
-            .extend(plan.commands);
+    fn submit_automation_capture(
+        &mut self,
+        plan: Result<hex_session::capture_automation::CaptureAutomationPlan, &'static str>,
+        through: u64,
+        cx: &mut Context<Self>,
+    ) {
+        let plan = match plan {
+            Ok(plan) => plan,
+            Err(reason) => {
+                self.error = Some(reason.into());
+                return;
+            }
+        };
+        if !self.enqueue(Request::Edit(Command::RetrospectiveCapture {
+            commands: plan.commands,
+            session_notes: None,
+        })) {
+            return;
+        }
+        self.capture_automation.pending_cutoff = Some(through);
         self.capture_automation.pending_reveal_targets = plan.captured_targets;
-        let status = format_capture_automation_status(plan.lane_count, plan.point_count);
-        self.capture_automation.pending_status = Some(status.clone());
-        self.status = status;
-        self.pump_capture_automation_queue();
+        self.capture_automation.pending_status = Some(format_capture_automation_status(
+            plan.lane_count,
+            plan.point_count,
+        ));
+        self.status = "capturing automation".into();
         self.wake_poll();
         cx.notify();
     }
@@ -766,6 +807,70 @@ mod tests {
         let visual = VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
         (visual, editor, environment, track, device)
+    }
+
+    #[gpui::test]
+    fn rejected_capture_can_retry_a_dense_phrase(cx: &mut TestAppContext) {
+        let (mut visual, editor, _env, track, _device) = live_utility_window(cx);
+        editor.update(&mut visual, |view, cx| {
+            for i in 0..600 {
+                view.capture_automation.buffer.push(CaptureAutomationEvent {
+                    generation: view.project_generation,
+                    target: CaptureAutomationTarget::TrackGain { track },
+                    timestamp_ns: i * 1_000_000,
+                    transport: CaptureTransportClock {
+                        playing: true,
+                        arrangement_frame: i * 48,
+                        sample_rate: 48000,
+                    },
+                    value: i as f32 / 600.0,
+                    discrete: false,
+                });
+            }
+            let state = view.state.as_ref().unwrap();
+            let phrase = view
+                .capture_automation
+                .buffer
+                .extract_latest_phrase(view.project_generation, &state.project)
+                .unwrap();
+            let mut plan = build_capture_automation(&state.project, &phrase, 0).unwrap();
+            // A forbidden second edit must roll back the preceding valid lane.
+            plan.commands.push(Command::ToggleMute(track));
+            view.submit_automation_capture(Ok(plan), phrase.latest_event_ns, cx);
+            assert!(view.has_capturable_automation());
+        });
+        pump(&editor, &mut visual);
+        editor.update(&mut visual, |view, cx| {
+            assert!(view.error.is_some());
+            assert!(
+                view.state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .track(track)
+                    .unwrap()
+                    .gain_envelope()
+                    .is_empty()
+            );
+            assert!(view.has_capturable_automation());
+            view.capture_automation(cx);
+        });
+        visual.run_until_parked();
+        pump(&editor, &mut visual);
+        editor.read_with(&visual, |view, _| {
+            assert!(!view.has_capturable_automation());
+            assert!(
+                !view
+                    .state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .track(track)
+                    .unwrap()
+                    .gain_envelope()
+                    .is_empty()
+            );
+        });
     }
 
     #[gpui::test]

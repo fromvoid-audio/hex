@@ -748,6 +748,7 @@ impl Command {
             | Self::InsertMidiProcessor { .. }
             | Self::RemoveMidiProcessor { .. }
             | Self::ReplaceTrackMidiProcessor { .. }
+            | Self::RetrospectiveCapture { .. }
             | Self::PlaceMidiClipWithExpressiveNotes { .. } => ClipCommandScope::Unrelated,
         }
     }

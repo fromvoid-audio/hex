@@ -249,8 +249,9 @@ pub use session::{
 };
 pub mod timebase;
 pub use edit::{
-    Command, Created, InstrumentAssetOwner, InstrumentLoadDestination, InstrumentLoadPlacement,
-    MidiExpressiveNoteInsert, MidiNoteInsert, MidiNoteUpdate, TrackDeviceSlot,
+    CapturedNoteBatch, Command, Created, InstrumentAssetOwner, InstrumentLoadDestination,
+    InstrumentLoadPlacement, MidiExpressiveNoteInsert, MidiNoteInsert, MidiNoteUpdate,
+    TrackDeviceSlot,
 };
 pub use history::{Editor, SampleRateHistoryAction, StagedProjectEdit, StagedProjectHistory};
 mod import_existing;

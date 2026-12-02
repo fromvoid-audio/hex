@@ -8,8 +8,9 @@ pub(crate) use clip::{
     interval_valid, preview_edge_trim, retained_audio_fragment, split_clip_at, split_clip_at_tempo,
 };
 pub use command::{
-    Command, Created, InstrumentAssetOwner, InstrumentLoadDestination, InstrumentLoadPlacement,
-    MidiExpressiveNoteInsert, MidiNoteInsert, MidiNoteUpdate, TrackDeviceSlot,
+    CapturedNoteBatch, Command, Created, InstrumentAssetOwner, InstrumentLoadDestination,
+    InstrumentLoadPlacement, MidiExpressiveNoteInsert, MidiNoteInsert, MidiNoteUpdate,
+    TrackDeviceSlot,
 };
 pub(crate) use track::{insert_track_before, insert_track_before_with_gain, name_valid, new_track};
 
@@ -18,6 +19,10 @@ use crate::{Invalid, Project};
 impl Project {
     pub(crate) fn apply(&mut self, command: Command) -> Result<Created, Invalid> {
         match command {
+            Command::RetrospectiveCapture {
+                commands,
+                session_notes,
+            } => self.apply_retrospective_capture(commands, session_notes),
             source_command @ (Command::CreateNativeSource { .. }
             | Command::BindTrackSource { .. }
             | Command::SetNativeSourceReceiver { .. }
@@ -305,6 +310,63 @@ impl Project {
     }
 }
 
+impl Project {
+    // The editor stages this entire command on a private candidate. Only
+    // performance edits belong here; never admit nested batches or resource edits.
+    fn apply_retrospective_capture(
+        &mut self,
+        commands: Vec<Command>,
+        session_notes: Option<CapturedNoteBatch>,
+    ) -> Result<Created, Invalid> {
+        if commands.is_empty() || commands.len() > crate::MAX_CLIPS {
+            return Err(Invalid("invalid capture size"));
+        }
+        let mut created = Created::None;
+        for mut command in commands {
+            if !matches!(
+                &command,
+                Command::SetProjectTempo { .. }
+                    | Command::SetLoopRegion { .. }
+                    | Command::PlaceMidiClipWithNotes { .. }
+                    | Command::PlaceMidiClipWithExpressiveNotes { .. }
+                    | Command::CreateSessionMidiClip { .. }
+                    | Command::ReplaceTrackGainEnvelope { .. }
+                    | Command::SetTrackMixerAutomation { .. }
+                    | Command::SpliceDeviceAutomationTouch { .. }
+                    | Command::ReplaceDeviceAutomationTarget { .. }
+                    | Command::SetDeviceAutomationReadSelection { .. }
+            ) {
+                return Err(Invalid("unsupported retrospective capture edit"));
+            }
+            let aliases = crate::clip_alias_edit::Plan::capture(self, &mut command)?;
+            let result = self.apply(command)?;
+            if aliases.finish(self)? {
+                self.validate_aliases()?;
+            }
+            if !matches!(result, Created::None) {
+                if !matches!(created, Created::None) {
+                    return Err(Invalid("capture can create only one clip"));
+                }
+                created = result;
+            }
+        }
+        match (created, session_notes) {
+            (Created::SessionClip(clip), Some(batch)) => {
+                self.apply(match batch {
+                    CapturedNoteBatch::Plain(notes) => Command::AddMidiNotes { clip, notes },
+                    CapturedNoteBatch::Expressive(notes) => {
+                        Command::AddMidiNotesWithExpression { clip, notes }
+                    }
+                })?;
+            }
+            (Created::SessionClip(_), None) | (_, Some(_)) => {
+                return Err(Invalid("missing session capture clip or notes"));
+            }
+            _ => {}
+        }
+        Ok(created)
+    }
+}
 #[cfg(test)]
 #[path = "track_remove_tests.rs"]
 mod track_remove_tests;

@@ -46,9 +46,21 @@ impl InstrumentLoadPlacement {
     }
 }
 
+/// Note payload for a Session clip created by Capture MIDI.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CapturedNoteBatch {
+    Plain(Vec<MidiNoteInsert>),
+    Expressive(Vec<MidiExpressiveNoteInsert>),
+}
+
 /// Validated edits on the control plane. One successful command is one undo step.
 #[derive(Debug, Clone)]
 pub enum Command {
+    /// One retrospective performance, prepared and committed in a single history step.
+    RetrospectiveCapture {
+        commands: Vec<Command>,
+        session_notes: Option<CapturedNoteBatch>,
+    },
     /// Initialize active and A/B state as one edit through existing constructors.
     InitializeDevice(Box<crate::DeviceInitialization>),
     /// Copy Arrangement placements while retaining explicit shared content.
