@@ -31,6 +31,14 @@ pub(super) fn build_overdub_or_place_command(
         return Ok(place_clip_command(track_id, clip_start, clip_len, batch));
     }
 
+    // Replacing a linked placement silently severs the shared source. An
+    // overdub must neither detach it nor edit the other placements implicitly.
+    if overlapping
+        .iter()
+        .any(|clip| project.clip_alias(clip.id()).is_some())
+    {
+        return Err("capture overdub overlaps a linked clip · make it unique and retry");
+    }
     overlapping.sort_by_key(|c| c.start());
     let mut merged_start_raw = clip_start.raw();
     let mut merged_end_raw = clip_end_raw;
@@ -79,7 +87,6 @@ pub(super) fn build_overdub_or_place_command(
         && clip.source_start() == BeatTime::ZERO
         && clip.playback_offset() == BeatTime::ZERO
         && clip.source_length() == clip.length()
-        && project.clip_alias(clip.id()).is_none()
     {
         let clip = clip.id();
         let length = BeatTime::from_raw(merged_len_raw);
