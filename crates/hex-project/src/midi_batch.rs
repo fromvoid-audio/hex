@@ -1,7 +1,7 @@
 //! Shared atomic admission, compaction and append logic for MIDI batch edits.
 use crate::{
     BeatTime, ClipId, Created, Invalid, MAX_NOTES, MidiNote, MidiNoteInsert, NoteId, Project,
-    midi::{note_count, validate_note},
+    midi::note_count,
 };
 
 pub(crate) fn edit(
@@ -102,18 +102,8 @@ fn apply_notes(
         .midi_source(clip_id)
         .ok_or(Invalid("midi clip no longer exists"))?;
     let length = source_length.unwrap_or_else(|| target.source_length());
-    for note in &insert {
-        validate_note(
-            note.start,
-            note.duration,
-            length,
-            note.pitch,
-            note.channel,
-            note.velocity,
-        )?;
-    }
-
-    let plan = target.overwrite_gates(&target.sorted_removals(&remove)?, &insert)?;
+    let geometry = crate::MidiNoteOverwriteGeometry::for_source(insert.iter().copied(), length)?;
+    let plan = target.overwrite_gates(&target.sorted_removals(&remove)?, geometry)?;
     let authored_count = plan.authored.iter().filter(|gate| gate.is_some()).count();
     let final_clip_len = plan
         .retained

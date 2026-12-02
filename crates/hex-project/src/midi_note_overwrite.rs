@@ -148,14 +148,21 @@ pub struct MidiNoteOverwriteGeometry {
 
 impl MidiNoteOverwriteGeometry {
     pub fn new(authored: &[MidiNoteInsert]) -> Result<Self, Invalid> {
+        Self::for_source(authored.iter().copied(), BeatTime::from_raw(u64::MAX))
+    }
+
+    pub(crate) fn for_source(
+        authored: impl ExactSizeIterator<Item = MidiNoteInsert> + DoubleEndedIterator + Clone,
+        length: BeatTime,
+    ) -> Result<Self, Invalid> {
         if authored.len() > MAX_NOTES {
             return Err(Invalid("midi note batch exceeds note limit"));
         }
-        for note in authored {
+        for note in authored.clone() {
             crate::midi::validate_note(
                 note.start,
                 note.duration,
-                BeatTime::from_raw(u64::MAX),
+                length,
                 note.pitch,
                 note.channel,
                 note.velocity,
@@ -167,7 +174,7 @@ impl MidiNoteOverwriteGeometry {
             .map_err(|_| Invalid("could not reserve midi overwrite geometry"))?;
         gates.resize(authored.len(), None);
         let mut union: [BTreeMap<u64, u64>; 128] = std::array::from_fn(|_| BTreeMap::new());
-        for (note, gate) in authored.iter().zip(gates.iter_mut()).rev() {
+        for (note, gate) in authored.zip(gates.iter_mut()).rev() {
             let end = note
                 .start
                 .raw()
@@ -226,13 +233,13 @@ impl MidiSource {
     pub(crate) fn overwrite_gates(
         &self,
         removed: &[usize],
-        authored: &[MidiNoteInsert],
+        geometry: MidiNoteOverwriteGeometry,
     ) -> Result<NoteGates, Invalid> {
         let mut retained = Vec::new();
         retained
             .try_reserve_exact(self.notes.len().min(MAX_NOTES))
             .map_err(|_| Invalid("could not reserve retained midi geometry"))?;
-        let authored = self.visit_overwrite(removed, authored, |_, gate| {
+        let authored = self.visit_overwrite(removed, geometry, |_, gate| {
             retained.push(gate);
             Ok(())
         })?;
@@ -246,7 +253,8 @@ impl MidiSource {
     ) -> Result<MidiNoteOverwritePreview, Invalid> {
         let removed = self.sorted_removals(removed)?;
         let mut changes = Vec::new();
-        let authored = self.visit_overwrite(&removed, authored, |note, gate| {
+        let geometry = MidiNoteOverwriteGeometry::new(authored)?;
+        let authored = self.visit_overwrite(&removed, geometry, |note, gate| {
             if gate != Some(note.duration) {
                 changes
                     .try_reserve(1)
@@ -268,14 +276,13 @@ impl MidiSource {
     fn visit_overwrite(
         &self,
         removed: &[usize],
-        authored: &[MidiNoteInsert],
+        geometry: MidiNoteOverwriteGeometry,
         mut visit: impl FnMut(&crate::MidiNote, Option<BeatTime>) -> Result<(), Invalid>,
     ) -> Result<Vec<Option<BeatTime>>, Invalid> {
         if self.notes.len() > MAX_NOTES {
             return Err(Invalid("midi note batch exceeds note limit"));
         }
         debug_assert!(removed.is_sorted());
-        let geometry = MidiNoteOverwriteGeometry::new(authored)?;
         let mut removed = removed.iter().copied().peekable();
         for (index, note) in self.notes.iter().enumerate() {
             let gate = if removed.peek() == Some(&index) {

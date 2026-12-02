@@ -663,16 +663,6 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
                 target.source_length()
             };
             let indices = note_indices(target, notes.iter().map(|update| update.note))?;
-            for update in &notes {
-                validate_note(
-                    update.start,
-                    update.duration,
-                    source_length,
-                    update.pitch,
-                    update.channel,
-                    update.velocity,
-                )?;
-            }
             // Preserve input priority in indices. Exclusion only needs the
             // same source positions in ascending order, never another ID lookup.
             let mut sorted = Vec::new();
@@ -686,21 +676,16 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
                 sorted.sort_unstable();
                 &sorted
             };
-            let mut authored = Vec::new();
-            authored
-                .try_reserve_exact(notes.len())
-                .map_err(|_| Invalid("could not reserve authored midi geometry"))?;
-            for update in &notes {
-                authored.push(crate::MidiNoteInsert {
-                    active: true,
-                    start: update.start,
-                    duration: update.duration,
-                    pitch: update.pitch,
-                    channel: update.channel,
-                    velocity: update.velocity,
-                });
-            }
-            let mut plan = target.overwrite_gates(removed, &authored)?;
+            let authored = notes.iter().map(|update| crate::MidiNoteInsert {
+                active: true,
+                start: update.start,
+                duration: update.duration,
+                pitch: update.pitch,
+                channel: update.channel,
+                velocity: update.velocity,
+            });
+            let geometry = crate::MidiNoteOverwriteGeometry::for_source(authored, source_length)?;
+            let mut plan = target.overwrite_gates(removed, geometry)?;
             for (&index, gate) in indices.iter().zip(&plan.authored) {
                 let retained = plan
                     .retained
