@@ -590,3 +590,48 @@ fn playing_capture_merges_with_overdub_on_and_computer_keyboard_feeds_ingress(
         assert!(!view.has_capturable_midi());
     });
 }
+
+#[test]
+fn admitted_hardware_releases_follow_the_old_target_during_recording() {
+    let mut editor =
+        hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 1).unwrap();
+    let hex_project::Created::Track(track) = editor
+        .execute(hex_project::Command::AddTrack {
+            name: "keys".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let (capture, events) = CaptureMidiIngress::for_test_track(track);
+    let input = HardwareCapture::new(Arc::clone(&capture), 1, track);
+    let on = hex_midi::NoteEvent::On {
+        channel: 1,
+        pitch: 60,
+        velocity: 99,
+    };
+    input.push_hardware_note_event(on);
+    capture.update_snapshot(1, None, false, 412, 48_000, true);
+    input.push_hardware_note_event(on);
+    input.push_hardware_note_event(hex_midi::NoteEvent::Off {
+        channel: 1,
+        pitch: 60,
+        velocity: 0,
+    });
+    input.close();
+    capture.update_snapshot(1, Some(track), false, 999, 48_000, false);
+    input.push_hardware_note_event(on);
+    input.hardware_input_lost();
+    assert!(!capture.missed_input());
+    let got: Vec<_> = events.try_iter().collect();
+    assert_eq!(got.len(), 3);
+    assert_eq!(
+        got[1].kind,
+        CaptureMidiEventKind::NoteOff {
+            channel: 1,
+            pitch: 60
+        }
+    );
+    assert_eq!(got[1].track, track);
+    assert_eq!(got[2].transport.arrangement_frame, 412);
+}

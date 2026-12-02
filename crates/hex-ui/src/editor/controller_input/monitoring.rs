@@ -17,8 +17,9 @@ pub(super) fn sink_with_capture(
     notes: Arc<hex_midi::HeldNoteInput>,
     note_input: Arc<hex_engine::computer_keyboard::ComputerKeyboardInput>,
     activation: hex_engine::computer_keyboard::LiveNoteActivation,
-    capture: Option<Arc<super::super::capture_midi::CaptureMidiIngress>>,
+    capture: Option<Arc<super::super::capture_midi::HardwareCapture>>,
 ) -> hex_midi::Sink {
+    let capture_cancel = capture.clone();
     let notes_cancel = Arc::clone(&notes);
     let notes_cancelled = Arc::clone(&notes);
     let writer = input.clone();
@@ -124,8 +125,11 @@ pub(super) fn sink_with_capture(
             }
         }),
         cancel: Box::new(move || {
-            if let Some(input) = note_cancel.live_notes() {
-                let _ = input.cancel_activation(activation);
+            if let Some(input) = note_cancel.live_notes()
+                && input.cancel_activation(activation).is_ok()
+                && let Some(capture) = &capture_cancel
+            {
+                capture.close();
             }
             if let Some(cancel) = &cancel {
                 cancel.cancel();
@@ -193,7 +197,11 @@ mod tests {
             Arc::clone(&held),
             Arc::clone(&input),
             activation,
-            Some(Arc::clone(&capture)),
+            Some(crate::editor::capture_midi::HardwareCapture::new(
+                Arc::clone(&capture),
+                1,
+                track,
+            )),
         );
         let mut clock = hex_midi::MonotonicTimestampClock::default();
         hex_midi::deliver_timed_packets_with_notes(
@@ -392,7 +400,7 @@ mod tests {
 
 #[cfg(all(test, not(feature = "ui-test-support")))]
 mod unit_tests {
-    use super::{sink, sink_with_capture};
+    use super::{ControllerInput, sink, sink_with_capture};
     use std::sync::Arc;
 
     #[test]
@@ -436,6 +444,60 @@ mod unit_tests {
     }
 
     #[test]
+    fn worker_and_ui_retirement_end_hardware_capture_once() {
+        for worker_first in [true, false] {
+            let input = Arc::new(
+                hex_engine::computer_keyboard::ComputerKeyboardInput::default()
+                    .with_live_notes()
+                    .unwrap(),
+            );
+            let activation = input.begin_live_notes_activation_on_control().unwrap();
+            let held = Arc::new(hex_midi::HeldNoteInput::default());
+            let mut project =
+                hex_project::Editor::new(hex_project::Project::new(48000).unwrap(), 1).unwrap();
+            let hex_project::Created::Track(track) = project
+                .execute(hex_project::Command::AddTrack {
+                    name: "input".into(),
+                })
+                .unwrap()
+            else {
+                panic!("track")
+            };
+            let (capture, events) =
+                crate::editor::capture_midi::CaptureMidiIngress::for_test_track(track);
+            let owner =
+                crate::editor::capture_midi::HardwareCapture::new(capture.clone(), 1, track);
+            let mut controller = ControllerInput::default();
+            controller.note_input = Some((input.clone(), activation));
+            controller.note_capture = Some(owner.clone());
+            let sink = sink_with_capture(None, held, input, activation, Some(owner));
+            let on = hex_midi::TimestampedNoteEvent {
+                timestamp_ns: 0,
+                event: hex_midi::NoteEvent::On {
+                    channel: 2,
+                    pitch: 60,
+                    velocity: 99,
+                },
+            };
+            (sink.note)(on);
+            if worker_first {
+                (sink.cancel)();
+            }
+            controller.cancel();
+            (sink.cancel)();
+            (sink.note)(on);
+            let got: Vec<_> = events.try_iter().collect();
+            assert_eq!(got.len(), 2);
+            assert_eq!(
+                got[1].kind,
+                hex_session::capture_midi::CaptureMidiEventKind::AllNotesOff
+            );
+            assert_eq!(got[1].track, track);
+            assert!(!capture.missed_input());
+        }
+    }
+
+    #[test]
     fn poly_pressure_reaches_the_bounded_note_queue_and_cancels_on_overflow() {
         let input = Arc::new(
             hex_engine::computer_keyboard::ComputerKeyboardInput::default()
@@ -461,7 +523,11 @@ mod unit_tests {
             Arc::clone(&held),
             Arc::clone(&input),
             activation,
-            Some(Arc::clone(&capture)),
+            Some(crate::editor::capture_midi::HardwareCapture::new(
+                Arc::clone(&capture),
+                1,
+                track,
+            )),
         );
         // One pressure status plus 512 running-status messages remains inside
         // the decoder's packet budget. The smaller host queue must reject it.
