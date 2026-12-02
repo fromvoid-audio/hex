@@ -149,9 +149,6 @@ fn encode_pcm16_nonzero_in_range(
     mut pos: u64,
     out: &mut [u8],
 ) {
-    let n = samples.len().min(out.len() / 2);
-    let samples = &samples[..n];
-    let out = &mut out[..n * 2];
     let (s_chunks, s_rem) = samples.as_chunks::<8>();
     let (o_chunks, o_rem) = out.as_chunks_mut::<16>();
     for (s, dst) in s_chunks.iter().zip(o_chunks) {
@@ -188,9 +185,6 @@ fn encode_pcm16_nonzero_chunk(
     mut pos: u64,
     out: &mut [u8],
 ) -> u64 {
-    let n = samples.len().min(out.len() / 2);
-    let samples = &samples[..n];
-    let out = &mut out[..n * 2];
     let (s_chunks, s_rem) = samples.as_chunks::<4>();
     let (o_chunks, o_rem) = out.as_chunks_mut::<8>();
     let mut clipped = 0_u64;
@@ -232,9 +226,6 @@ fn encode_pcm16_wav_block(
     all_nonzero: bool,
     no_overs: bool,
 ) -> u64 {
-    let n = frames.len().min(out.len() / 4);
-    let frames = &frames[..n];
-    let out = &mut out[..n * 4];
     if !any_nonzero {
         out.fill(0);
         return 0;
@@ -276,9 +267,8 @@ fn encode_pcm16_wav_block(
 
 #[inline(never)]
 fn encode_pcm24_in_range(frames: &[Frame], out: &mut [u8]) {
-    let n = frames.len().min(out.len() / 6);
-    let (f_chunks, f_rem) = frames[..n].as_chunks::<4>();
-    let (o_chunks, o_rem) = out[..n * 6].as_chunks_mut::<24>();
+    let (f_chunks, f_rem) = frames.as_chunks::<4>();
+    let (o_chunks, o_rem) = out.as_chunks_mut::<24>();
     for (fc, oc) in f_chunks.iter().zip(o_chunks) {
         let mut q = [0_i32; 8];
         for i in 0..4 {
@@ -327,9 +317,6 @@ fn encode_pcm24_wav_block(
     any_nonzero: bool,
     no_overs: bool,
 ) -> u64 {
-    let n = frames.len().min(out.len() / 6);
-    let frames = &frames[..n];
-    let out = &mut out[..n * 6];
     if !any_nonzero {
         out.fill(0);
         return 0;
@@ -362,6 +349,9 @@ pub(crate) fn encode_wav_block(
     start: u64,
     out: &mut [u8],
 ) -> Result<u64, ExportError> {
+    if frames.len().checked_mul(format.frame_bytes() as usize) != Some(out.len()) {
+        return Err(ExportError::Invalid("incorrect PCM block size"));
+    }
     match format {
         ExportFormat::Float32 => {
             crate::post::scan_finite_peak(frames)?;
@@ -402,6 +392,9 @@ pub(crate) fn quantise_integer_block(
     start: u64,
     out: &mut [[i32; 2]],
 ) -> Result<u64, ExportError> {
+    if out.len() != frames.len() {
+        return Err(ExportError::Invalid("incorrect PCM block size"));
+    }
     let (all_finite, any_nonzero, _, _) = scan_frames_flags(frames);
     if !all_finite {
         return Err(ExportError::Invalid("render produced a non-finite sample"));
@@ -409,8 +402,7 @@ pub(crate) fn quantise_integer_block(
     match format {
         ExportFormat::Pcm16 | ExportFormat::Flac16 => {
             if !any_nonzero {
-                let n = frames.len().min(out.len());
-                out[..n].fill([0, 0]);
+                out.fill([0, 0]);
                 return Ok(0);
             }
             let mut clipped = 0_u64;
@@ -436,10 +428,7 @@ pub(crate) fn quantise_integer_block(
             }
             Ok(clipped)
         }
-        ExportFormat::Float32 => {
-            out.fill([0, 0]);
-            Ok(0)
-        }
+        ExportFormat::Float32 => Err(ExportError::Invalid("expected integer PCM format")),
     }
 }
 
@@ -505,6 +494,33 @@ fn quantise_pcm24(sample: f32) -> (i32, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn invalid_block_layout_leaves_output_untouched() {
+        let frames = [[0.5, -0.5]; 2];
+        let dither = Pcm16Quantiser::main();
+        for format in [
+            ExportFormat::Float32,
+            ExportFormat::Pcm16,
+            ExportFormat::Pcm24,
+        ] {
+            let bytes = frames.len() * format.frame_bytes() as usize;
+            for size in [bytes - 1, bytes + 1] {
+                let mut out = vec![99; size];
+                assert!(encode_wav_block(format, dither, &frames, 0, &mut out).is_err());
+                assert!(out.iter().all(|&v| v == 99));
+            }
+        }
+        for (format, size) in [
+            (ExportFormat::Flac16, 1),
+            (ExportFormat::Flac24, 3),
+            (ExportFormat::Float32, 2),
+        ] {
+            let mut out = [[99; 2]; 3];
+            assert!(quantise_integer_block(format, dither, &frames, 0, &mut out[..size]).is_err());
+            assert_eq!(out, [[99; 2]; 3]);
+        }
+    }
 
     #[test]
     fn block_flags_match_scalar_sample_classification() {
