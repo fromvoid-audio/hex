@@ -1194,8 +1194,26 @@ fn cropped_legacy_range_moves_stay_bounded_and_free_event_nudge_uses_canonical_p
         let left = f32::from(bounds.origin.x);
         let width = f32::from(bounds.size.width);
         for (kind, anchor, origin, x) in [
-            (Kind::Move(first), 30000, left + width * 0.125, left),
-            (Kind::Move(last), 60000, left + width * 0.75, left + width),
+            (
+                Kind::Move {
+                    event: first,
+                    limits: None,
+                    duplicate: false,
+                },
+                30000,
+                left + width * 0.125,
+                left,
+            ),
+            (
+                Kind::Move {
+                    event: last,
+                    limits: None,
+                    duplicate: false,
+                },
+                60000,
+                left + width * 0.75,
+                left + width,
+            ),
             (
                 Kind::RangeMove {
                     start: root.view_start,
@@ -1215,7 +1233,7 @@ fn cropped_legacy_range_moves_stay_bounded_and_free_event_nudge_uses_canonical_p
                 placement: None,
                 operation: None,
             });
-            view.event_update_pointer(x, false);
+            view.event_update_pointer(x, gpui::Modifiers::default());
             let operation = view
                 .audio_detail
                 .event
@@ -1892,7 +1910,10 @@ fn plain_event_top_edge_drag_moves_the_event_without_changing_gain(cx: &mut Test
                 .gesture
                 .as_ref()
                 .map(|gesture| gesture.kind),
-            Some(Kind::Move(_) | Kind::FreeMove { .. })
+            Some(Kind::Move {
+                duplicate: false,
+                ..
+            })
         ));
     });
     visual.simulate_mouse_move(up, MouseButton::Left, Modifiers::default());

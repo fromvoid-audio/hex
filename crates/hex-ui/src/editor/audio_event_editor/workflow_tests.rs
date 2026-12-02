@@ -1136,9 +1136,52 @@ fn option_drag_copies_audio_with_exact_release_history_and_saved_source(cx: &mut
         assert_eq!(view.state.as_ref().unwrap().project, before);
     });
 
+    let plain = Modifiers::default();
+    // The mouse-up flags are authoritative even without an intervening move.
     visual.simulate_mouse_down(down, MouseButton::Left, option);
     visual.simulate_mouse_move(destination, Some(MouseButton::Left), option);
+    visual.simulate_mouse_up(destination, MouseButton::Left, plain);
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        let events = view
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events();
+        assert_eq!(events.events.len(), 1);
+        assert!(events.events[0].start > 0);
+    });
+    editor.update(&mut visual, |view, _| assert!(view.enqueue(Request::Undo)));
+    pump(&editor, &mut visual);
+    assert_eq!(visual.debug_bounds("audio-event-1"), Some(original));
+
+    visual.simulate_mouse_down(down, MouseButton::Left, plain);
+    visual.simulate_mouse_move(destination, Some(MouseButton::Left), plain);
     visual.run_until_parked();
+    let moved = visual.debug_bounds("audio-event-1").unwrap();
+    assert_ne!(moved, original);
+    for modifiers in [option, plain, option] {
+        visual.simulate_modifiers_change(modifiers);
+        visual.run_until_parked();
+        if modifiers.alt {
+            assert_eq!(
+                visual.rendered_cursor_style(),
+                Some(gpui::CursorStyle::DragCopy)
+            );
+            assert_eq!(visual.debug_bounds("audio-event-1"), Some(original));
+            assert_eq!(visual.debug_bounds("audio-event-2"), Some(moved));
+        } else {
+            assert_eq!(
+                visual.rendered_cursor_style(),
+                Some(gpui::CursorStyle::OpenHand)
+            );
+            assert_eq!(visual.debug_bounds("audio-event-1"), Some(moved));
+            assert!(visual.debug_bounds("audio-event-2").is_none());
+        }
+    }
     let held = visual.debug_bounds("audio-event-2").unwrap();
     assert_eq!(visual.debug_bounds("audio-event-1"), Some(original));
     assert!(visual.debug_bounds("audio-event-waveform-2").is_some());
