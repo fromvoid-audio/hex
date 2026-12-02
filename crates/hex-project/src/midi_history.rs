@@ -268,6 +268,16 @@ impl Plan {
                 source_length: None,
                 edit: Notes::authoring(source.next_id, notes.len(), 0),
             },
+            Command::EditMidiNotesWithExpression {
+                clip,
+                remove,
+                insert,
+            } => Kind::Notes {
+                volume_range: None,
+                location: location(*clip)?,
+                source_length: None,
+                edit: Notes::authoring(source.next_id, insert.len(), remove.len()),
+            },
             Command::EditMidiNotesWithSourceExtent {
                 clip,
                 remove,

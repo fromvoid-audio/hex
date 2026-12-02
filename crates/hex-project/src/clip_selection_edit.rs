@@ -493,6 +493,7 @@ impl Command {
             | Self::SetMidiClipGain { clip, .. }
             | Self::SetMidiExpressionLane { clip, .. }
             | Self::SetMidiNoteExpression { clip, .. }
+            | Self::EditMidiNotesWithExpression { clip, .. }
             | Self::AddMidiNotesWithExpression { clip, .. }
             | Self::AddMidiNote { clip, .. }
             | Self::AddMidiNotes { clip, .. }

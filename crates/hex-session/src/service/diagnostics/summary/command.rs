@@ -1224,6 +1224,13 @@ pub(in super::super) fn command(value: &Command) -> Description {
         } => {
             describe!("edit_midi_notes"; ["clip" => clip.value(), "remove_count" => remove.len(), "insert_count" => insert.len()]; omitted="")
         }
+        Command::EditMidiNotesWithExpression {
+            clip,
+            remove,
+            insert,
+        } => {
+            describe!("edit_midi_notes_with_expression"; ["clip" => clip.value(), "remove_count" => remove.len(), "insert_count" => insert.len()]; omitted="")
+        }
         Command::EditMidiNotesWithSourceExtent {
             clip,
             remove,

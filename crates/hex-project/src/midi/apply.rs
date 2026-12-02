@@ -620,6 +620,11 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
         Command::AddMidiNotesWithExpression { clip, notes } => {
             crate::midi_batch::edit_expressive(project, clip, Vec::new(), notes)
         }
+        Command::EditMidiNotesWithExpression {
+            clip,
+            remove,
+            insert,
+        } => crate::midi_batch::edit_expressive(project, clip, remove, insert),
         Command::EditMidiNotesWithSourceExtent {
             clip,
             remove,

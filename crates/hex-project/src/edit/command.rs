@@ -1498,6 +1498,12 @@ pub enum Command {
         clip: ClipId,
         notes: Vec<MidiExpressiveNoteInsert>,
     },
+    /// Apply removals and expressive insertions as one reversible source edit.
+    EditMidiNotesWithExpression {
+        clip: ClipId,
+        remove: Vec<NoteId>,
+        insert: Vec<MidiExpressiveNoteInsert>,
+    },
     /// Atomically remove and author notes in one MIDI source as one history step.
     /// Insertions use the same destructive same-pitch rule as `AddMidiNotes`.
     EditMidiNotes {

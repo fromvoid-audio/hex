@@ -93,6 +93,17 @@ pub fn finish_take_with_expression(
         ..
     } = &binding.target
     {
+        let remove: Vec<_> = if *overdub {
+            Vec::new()
+        } else {
+            project
+                .midi_source(*clip)
+                .ok_or("console midi recording source is missing")?
+                .notes()
+                .iter()
+                .map(|n| n.id())
+                .collect()
+        };
         if !has_expression {
             let mut insert = Vec::new();
             insert
@@ -117,11 +128,7 @@ pub fn finish_take_with_expression(
                     velocity: note.velocity,
                 });
             }
-            if !overdub
-                && let Some(source) = project.midi_source(*clip)
-                && !source.notes().is_empty()
-            {
-                let remove = source.notes().iter().map(|n| n.id()).collect();
+            if !remove.is_empty() {
                 return Ok(Some(Command::EditMidiNotes {
                     clip: *clip,
                     remove,
@@ -174,6 +181,13 @@ pub fn finish_take_with_expression(
                 expression: initial,
                 expression_points: points,
             });
+        }
+        if !remove.is_empty() {
+            return Ok(Some(Command::EditMidiNotesWithExpression {
+                clip: *clip,
+                remove,
+                insert,
+            }));
         }
         return Ok(Some(Command::AddMidiNotesWithExpression {
             clip: *clip,
