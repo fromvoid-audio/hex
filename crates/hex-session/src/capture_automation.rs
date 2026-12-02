@@ -292,10 +292,14 @@ pub fn build_capture_automation(
         return Err("no automation movements to capture");
     }
 
-    let anchor_beat = project
-        .tempo_map()
-        .frame_to_beat(cursor_frame)
-        .unwrap_or(BeatTime::ZERO);
+    let anchor_beat = if phrase.playing {
+        BeatTime::ZERO
+    } else {
+        project
+            .tempo_map()
+            .frame_to_beat(cursor_frame)
+            .map_err(|_| CAPTURE_TIME_ERROR)?
+    };
     let stopped_bpm = project.tempo_map().tempo_at(anchor_beat).micro_bpm() as f64 / 1_000_000.0;
 
     let mut commands = Vec::new();
@@ -303,7 +307,6 @@ pub fn build_capture_automation(
     let mut total_points = 0usize;
     let mut min_beat: Option<BeatTime> = None;
     let mut max_beat: Option<BeatTime> = None;
-    let mut skipped_gain_touch_only = false;
 
     for lane in &phrase.lanes {
         if !target_eligible(project, lane.target) {
@@ -316,7 +319,7 @@ pub fn build_capture_automation(
             anchor_beat,
             stopped_bpm,
             &lane.events,
-        );
+        )?;
         if samples.is_empty() {
             continue;
         }
@@ -331,12 +334,13 @@ pub fn build_capture_automation(
                     continue;
                 };
                 if !owner.gain_lane().spans().is_empty() {
-                    skipped_gain_touch_only = true;
-                    continue;
+                    return Err(
+                        "clear recorded gain touch spans before capturing track gain automation",
+                    );
                 }
                 let points =
                     build_spliced_gain_envelope(owner.gain_envelope(), &samples, lane.discrete)?;
-                total_points = total_points.saturating_add(samples.len());
+                total_points += captured_count(&points, lane_start, lane_end, |p| p.beat);
                 commands.push(Command::ReplaceTrackGainEnvelope { track, points });
                 captured_targets.push(lane.target);
             }
@@ -353,7 +357,7 @@ pub fn build_capture_automation(
                 };
                 let discrete = lane.discrete || matches!(target, MixerLaneTarget::Mute);
                 let points = build_spliced_mixer_envelope(existing, &samples, discrete)?;
-                total_points = total_points.saturating_add(samples.len());
+                total_points += captured_count(&points, lane_start, lane_end, |p| p.beat);
                 commands.push(Command::SetTrackMixerAutomation {
                     track,
                     target,
@@ -385,7 +389,7 @@ pub fn build_capture_automation(
                     let existing_points = existing_lane.map_or(&[][..], |l| l.points.as_slice());
                     let points =
                         build_spliced_device_envelope(existing_points, &samples, lane.discrete)?;
-                    total_points = total_points.saturating_add(samples.len());
+                    total_points += captured_count(&points, lane_start, lane_end, |p| p.beat);
                     commands.push(Command::ReplaceDeviceAutomationTarget {
                         device,
                         target,
@@ -405,11 +409,7 @@ pub fn build_capture_automation(
     }
 
     if commands.is_empty() {
-        return Err(if skipped_gain_touch_only {
-            "clear recorded gain touch spans before capturing track gain automation"
-        } else {
-            "no eligible automation movements to capture"
-        });
+        return Err("no eligible automation movements to capture");
     }
 
     Ok(CaptureAutomationPlan {
@@ -420,6 +420,17 @@ pub fn build_capture_automation(
         start_beat: min_beat.unwrap_or(anchor_beat),
         end_beat: max_beat.unwrap_or(anchor_beat),
     })
+}
+
+const CAPTURE_TIME_ERROR: &str = "automation capture exceeds the project timeline";
+
+fn captured_count<T>(
+    points: &[T],
+    start: BeatTime,
+    end: BeatTime,
+    beat: impl Fn(&T) -> BeatTime,
+) -> usize {
+    points.partition_point(|p| beat(p) <= end) - points.partition_point(|p| beat(p) < start)
 }
 
 fn value_valid(target: CaptureAutomationTarget, value: f32) -> bool {
@@ -486,26 +497,27 @@ fn map_lane_events_to_samples(
     anchor_beat: BeatTime,
     stopped_bpm: f64,
     events: &[CaptureAutomationEvent],
-) -> Vec<(BeatTime, f32)> {
+) -> Result<Vec<(BeatTime, f32)>, &'static str> {
     let mut passes: Vec<Vec<(BeatTime, f32)>> = Vec::new();
     let mut current: Vec<(BeatTime, f32)> = Vec::new();
 
     for &event in events {
         let beat = if playing {
-            match project
+            project
                 .tempo_map()
                 .frame_to_beat(event.transport.arrangement_frame)
-            {
-                Ok(beat) => beat,
-                Err(_) => continue,
-            }
+                .map_err(|_| CAPTURE_TIME_ERROR)?
         } else {
             let delta_sec = event.timestamp_ns.saturating_sub(phrase_start_ns) as f64 / 1e9;
             let delta_quarters = delta_sec * (stopped_bpm / 60.0);
-            let delta_raw = (delta_quarters * BeatTime::ONE.raw() as f64).round() as u64;
-            let Some(raw) = anchor_beat.raw().checked_add(delta_raw) else {
-                continue;
-            };
+            let delta_raw = (delta_quarters * BeatTime::ONE.raw() as f64).round();
+            if delta_raw >= u64::MAX as f64 {
+                return Err(CAPTURE_TIME_ERROR);
+            }
+            let raw = anchor_beat
+                .raw()
+                .checked_add(delta_raw as u64)
+                .ok_or(CAPTURE_TIME_ERROR)?;
             BeatTime::from_raw(raw)
         };
 
@@ -527,7 +539,7 @@ fn map_lane_events_to_samples(
         passes.push(current);
     }
 
-    merge_passes(passes)
+    Ok(merge_passes(passes))
 }
 
 fn merge_passes(passes: Vec<Vec<(BeatTime, f32)>>) -> Vec<(BeatTime, f32)> {
@@ -1107,6 +1119,76 @@ mod tests {
     }
 
     #[test]
+    fn mixed_capture_rejects_blocked_gain_and_invalid_timing_without_losing_the_phrase() {
+        let (mut editor, track, _, _) = make_project_with_utility_and_return();
+        let mut buf = CaptureAutomationBuffer::new();
+        for target in [
+            CaptureAutomationTarget::TrackGain { track },
+            CaptureAutomationTarget::TrackMixer {
+                track,
+                target: MixerLaneTarget::Balance,
+            },
+        ] {
+            buf.push(CaptureAutomationEvent {
+                generation: 1,
+                target,
+                timestamp_ns: 100,
+                transport: playing_clock(0),
+                value: 0.25,
+                discrete: false,
+            });
+        }
+        let phrase = buf.extract_latest_phrase(1, editor.project()).unwrap();
+        let mut invalid = phrase.clone();
+        invalid.lanes[1].events[0].transport.arrangement_frame = u64::MAX;
+        assert_eq!(
+            build_capture_automation(editor.project(), &invalid, 0).err(),
+            Some(CAPTURE_TIME_ERROR)
+        );
+        invalid.playing = false;
+        assert_eq!(
+            build_capture_automation(editor.project(), &invalid, u64::MAX).err(),
+            Some(CAPTURE_TIME_ERROR)
+        );
+        editor
+            .execute(Command::SpliceGainTouch {
+                track,
+                expected_epoch: 0,
+                span: hex_project::GainTouchSpan {
+                    source_start: BeatTime::ZERO,
+                    start: BeatTime::ZERO,
+                    end: BeatTime::ONE,
+                    context: hex_project::GainTouchContext {
+                        recording_epoch: 1,
+                        project_generation: 0,
+                        canonical_revision: 1,
+                        audio_revision: 1,
+                        transport_epoch: 1,
+                        gesture_epoch: 1,
+                        gesture_serial: 1,
+                        sample_rate: 48_000,
+                        loop_pass: 0,
+                    },
+                    steps: vec![hex_project::GainTouchStep {
+                        beat: BeatTime::ZERO,
+                        gain: 0.75,
+                        origin_beat: BeatTime::ZERO,
+                        source_sequence: 1,
+                    }],
+                },
+            })
+            .unwrap();
+        assert!(build_capture_automation(editor.project(), &phrase, 0).is_err());
+        assert!(editor.undo());
+        assert_eq!(
+            build_capture_automation(editor.project(), &phrase, 0)
+                .unwrap()
+                .lane_count,
+            2
+        );
+    }
+
+    #[test]
     fn repeated_backwards_jumps_keep_every_uncovered_tick() {
         let sample = |n: usize| (BeatTime::from_raw(n as u64), n as f32);
         let count = MAX_CAPTURE_AUTOMATION_EVENTS;
@@ -1211,6 +1293,7 @@ mod tests {
 
         let plan = build_capture_automation(editor.project(), &phrase, 0).unwrap();
         assert_eq!(plan.lane_count, 5);
+        assert_eq!(plan.point_count, 14);
         assert_eq!(plan.start_beat, BeatTime::ZERO);
         assert_eq!(plan.end_beat, BeatTime::from_quarters(2).unwrap());
 
