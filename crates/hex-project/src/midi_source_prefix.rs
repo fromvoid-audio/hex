@@ -28,31 +28,10 @@ pub(crate) fn apply(
     let original = project.midi_clip(clip).ok_or(Invalid(
         "negative note movement requires an arrangement midi clip",
     ))?;
-    let shift = |value: BeatTime| {
-        value
-            .raw()
-            .checked_add(prefix.raw())
-            .map(BeatTime::from_raw)
-            .ok_or(Invalid("midi source prefix overflow"))
-    };
-    let source_length = shift(original.source_length())?;
-    let volume = original.volume().shifted(prefix, source_length)?;
-    let mut expression_lanes = original.expression_lanes().to_vec();
-    for lane in &mut expression_lanes {
-        for point in &mut lane.points {
-            point.beat = shift(point.beat)?;
-        }
-    }
-    crate::midi::validate_expression_lanes(&expression_lanes, source_length)?;
+    let original_volume = original.volume().clone();
     let source = project.midi_source_mut(clip)?;
-    source.source_length = source_length;
-    source.source_start = shift(source.source_start())?;
-    source.loop_start = shift(source.loop_start())?;
-    source.loop_end = shift(source.loop_end())?;
-    for note in &mut source.notes {
-        note.start = shift(note.start())?;
-    }
-    source.expression_lanes = expression_lanes;
+    source.prepend(prefix)?;
+    let volume = original_volume.shifted(prefix, source.source_length())?;
     project.replace_midi_clip_volume(clip, volume)?;
     // Reuse stable-ID, active-state and same-pitch overwrite semantics, including
     // a possible rightward extension in this same private Editor candidate.

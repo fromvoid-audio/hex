@@ -128,6 +128,31 @@ impl std::hash::Hash for MidiSourceIdentity {
 }
 
 impl MidiSource {
+    /// Translate authored source coordinates together. The clip owner shifts
+    /// its placement-local gain and can override play start for a left trim.
+    pub(crate) fn prepend(&mut self, prefix: BeatTime) -> Result<(), Invalid> {
+        let shifted = |beat: BeatTime| {
+            beat.raw()
+                .checked_add(prefix.raw())
+                .map(BeatTime::from_raw)
+                .ok_or(Invalid("midi source prefix overflow"))
+        };
+        let length = shifted(self.source_length)?;
+        self.source_start = shifted(self.source_start)?;
+        self.loop_start = shifted(self.loop_start)?;
+        self.loop_end = shifted(self.loop_end)?;
+        let content = Arc::make_mut(&mut self.content);
+        content.source_length = length;
+        for note in &mut content.notes {
+            note.start = shifted(note.start)?;
+        }
+        for lane in &mut content.expression_lanes {
+            for point in &mut lane.points {
+                point.beat = shifted(point.beat)?;
+            }
+        }
+        super::validate_expression_lanes(&content.expression_lanes, length)
+    }
     pub fn source_length(&self) -> BeatTime {
         self.source_length
     }
@@ -491,28 +516,11 @@ impl MidiClip {
     /// Apply a validated trim to a private editor or clipboard candidate.
     pub(crate) fn apply_edge_trim(&mut self, preview: MidiClipTrim) -> Result<(), Invalid> {
         if preview.source_prefix() != BeatTime::ZERO {
-            let shifted = |value: BeatTime| {
-                value
-                    .raw()
-                    .checked_add(preview.source_prefix().raw())
-                    .map(BeatTime::from_raw)
-                    .ok_or(Invalid("midi source prefix overflow"))
-            };
             let source = Arc::make_mut(&mut self.source);
-            source.source_length = shifted(source.source_length)?;
+            source.prepend(preview.source_prefix())?;
             self.volume = self
                 .volume
                 .shifted(preview.source_prefix(), source.source_length)?;
-            source.loop_start = shifted(source.loop_start)?;
-            source.loop_end = shifted(source.loop_end)?;
-            for note in &mut source.notes {
-                note.start = shifted(note.start)?;
-            }
-            for lane in &mut source.expression_lanes {
-                for point in &mut lane.points {
-                    point.beat = shifted(point.beat)?;
-                }
-            }
         }
         self.content_view = preview.content_view;
         self.start = preview.start();
