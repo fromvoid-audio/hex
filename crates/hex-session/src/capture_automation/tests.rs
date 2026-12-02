@@ -1147,3 +1147,75 @@ fn one_wrap_reuses_storage_and_preserves_uncovered_prefix_and_tail() {
         assert_eq!(out, expected);
     }
 }
+
+#[test]
+fn captured_movements_follow_the_original_provider_across_replacement_and_undo() {
+    let plugin = |class| {
+        hex_plugin_state::encode(hex_plugin_state::State {
+            identity: hex_plugin_state::Identity {
+                class: hex_plugin_state::ClassId::new([class; 16]).unwrap(),
+                binary: hex_plugin_state::BinaryIdentity {
+                    executable_sha256: [2; 32],
+                    info_sha256: [3; 32],
+                },
+            },
+            component: None,
+            controller: None,
+        })
+        .unwrap()
+    };
+    let (mut editor, _, device, _) = make_project_with_utility_and_return();
+    let eq = hex_engine::default_native_device_state(DeviceTypeId::from_static("hex.eq8")).unwrap();
+    for (target, replacement) in [
+        (DeviceAutomationTarget::HostInputGain, eq),
+        (DeviceAutomationTarget::Vst3 { parameter: 7 }, plugin(2)),
+    ] {
+        if matches!(target, DeviceAutomationTarget::Vst3 { .. }) {
+            editor
+                .execute(Command::ReplaceDeviceState {
+                    device,
+                    state: plugin(1),
+                })
+                .unwrap();
+        }
+        let project = Arc::new(editor.project().clone());
+        let mut history = CaptureAutomationBuffer::new();
+        let first = CaptureAutomationEvent {
+            generation: 1,
+            target: CaptureAutomationTarget::Device { device, target },
+            timestamp_ns: 1,
+            transport: playing_clock(100),
+            value: 0.2,
+            discrete: false,
+        };
+        history.push_in_project(&project, first, None);
+        assert_eq!(Arc::strong_count(&project), 1);
+        let phrase = history.extract_latest_phrase(1, &project).unwrap();
+        editor
+            .execute(Command::ReplaceDeviceState {
+                device,
+                state: replacement,
+            })
+            .unwrap();
+        let changed = Arc::new(editor.project().clone());
+        assert!(!history.has_capturable_automation(1, &changed));
+        assert!(history.extract_latest_phrase(1, &changed).is_none());
+        assert!(build_capture_automation(&changed, &phrase, 0).is_err());
+        let second = CaptureAutomationEvent {
+            timestamp_ns: 2,
+            value: 0.9,
+            ..first
+        };
+        history.push_in_project(&changed, second, None);
+        assert_eq!(
+            history.extract_latest_phrase(1, &changed).unwrap().lanes[0].events,
+            [second]
+        );
+        assert!(editor.undo());
+        assert!(history.has_capturable_automation(1, editor.project()));
+        assert_eq!(
+            history.extract_latest_phrase(1, editor.project()),
+            Some(phrase)
+        );
+    }
+}

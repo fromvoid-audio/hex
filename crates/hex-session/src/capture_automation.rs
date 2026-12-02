@@ -24,7 +24,10 @@ use hex_project::{
     MAX_GAIN_POINTS_PER_TRACK, MAX_MIXER_AUTOMATION_POINTS_PER_LANE, MixerAutomationPoint,
     MixerLaneTarget, Project, TrackId,
 };
-use std::collections::{BTreeMap, VecDeque};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    sync::{Arc, Weak},
+};
 
 mod normalization;
 pub use normalization::{DeviceCaptureNormalizer, normalize_device_parameter_value};
@@ -76,6 +79,31 @@ pub struct CaptureAutomationEvent {
     pub discrete: bool,
 }
 
+/// Native parameter IDs and VST3 parameter numbers belong to a provider.
+/// Presets may change without changing that identity.
+#[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
+enum Provider {
+    Native(hex_lattice_contract::DeviceTypeId),
+    Plugin([u8; 16]),
+}
+
+impl Provider {
+    fn current(project: &Project, device: DeviceId) -> Option<Self> {
+        let state = project.device(device)?.state();
+        if state.type_id() == hex_plugin_state::TYPE_ID {
+            Some(Self::Plugin(
+                hex_plugin_state::decode(state).ok()?.identity.class.bytes(),
+            ))
+        } else {
+            Some(Self::Native(state.type_id()))
+        }
+    }
+
+    fn matches(&self, project: &Project, target: CaptureAutomationTarget) -> bool {
+        matches!(target, CaptureAutomationTarget::Device {device,..} if Self::current(project,device).as_ref()==Some(self))
+    }
+}
+
 /// Bounded retrospective automation ring buffer owned on the control/UI side.
 /// Never accessed by the real-time audio callback.
 #[derive(Default)]
@@ -83,7 +111,9 @@ pub struct CaptureAutomationBuffer {
     events: VecDeque<(
         CaptureAutomationEvent,
         Option<crate::device_gesture::GestureKey>,
+        Option<Arc<Provider>>,
     )>,
+    recent_provider: Option<(Weak<Project>, DeviceId, Arc<Provider>)>,
     consumed_through_ns: Option<u64>,
 }
 
@@ -92,40 +122,81 @@ impl CaptureAutomationBuffer {
         Self::default()
     }
 
-    /// Push one live parameter event, evicting the oldest entry at capacity.
+    /// Insert an event from caller-owned history. Device identity is resolved
+    /// at extraction. Live editor inputs use push_in_project instead.
     pub fn push(&mut self, event: CaptureAutomationEvent) {
-        self.push_with_gesture(event, None);
+        self.insert(event, None, None);
     }
 
     pub fn cancel_gesture(&mut self, key: crate::device_gesture::GestureKey) {
-        self.events.retain(|(_, gesture)| *gesture != Some(key));
+        self.events.retain(|(_, gesture, _)| *gesture != Some(key));
     }
 
-    /// Associate previews with their gesture so cancellation leaves interleaved edits alone.
-    pub fn push_with_gesture(
+    /// Bind live movements to the submission snapshot. Store only a shared
+    /// provider identity, never historical plug-in blobs or whole projects.
+    pub fn push_in_project(
+        &mut self,
+        project: &Arc<Project>,
+        event: CaptureAutomationEvent,
+        gesture: Option<crate::device_gesture::GestureKey>,
+    ) {
+        let provider = if let CaptureAutomationTarget::Device { device, .. } = event.target {
+            let Some(provider) = self.provider(project, device) else {
+                return;
+            };
+            Some(provider)
+        } else {
+            None
+        };
+        self.insert(event, gesture, provider);
+    }
+
+    fn provider(&mut self, project: &Arc<Project>, device: DeviceId) -> Option<Arc<Provider>> {
+        if let Some((snapshot, id, provider)) = &self.recent_provider
+            && *id == device
+            && snapshot.as_ptr() == Arc::as_ptr(project)
+        {
+            return Some(Arc::clone(provider));
+        }
+        let provider = Provider::current(project, device)?;
+        if let Some((snapshot, id, prior)) = &mut self.recent_provider
+            && **prior == provider
+        {
+            *snapshot = Arc::downgrade(project);
+            *id = device;
+            return Some(Arc::clone(prior));
+        }
+        let provider = Arc::new(provider);
+        self.recent_provider = Some((Arc::downgrade(project), device, Arc::clone(&provider)));
+        Some(provider)
+    }
+
+    fn insert(
         &mut self,
         event: CaptureAutomationEvent,
         gesture: Option<crate::device_gesture::GestureKey>,
+        provider: Option<Arc<Provider>>,
     ) {
         if !value_valid(event.target, event.value) || !self.is_unconsumed(&event) {
             return;
         }
         crate::capture_history::insert(
             &mut self.events,
-            (event, gesture),
+            (event, gesture, provider),
             MAX_CAPTURE_AUTOMATION_EVENTS,
-            |(e, _)| e.timestamp_ns,
+            |(e, _, _)| e.timestamp_ns,
         );
     }
 
     pub fn clear(&mut self) {
         self.events.clear();
+        self.recent_provider = None;
         self.consumed_through_ns = None;
     }
 
     pub fn clear_for_generation(&mut self, generation: u64) {
         self.events
-            .retain(|(event, _)| event.generation != generation);
+            .retain(|(event, _, _)| event.generation != generation);
         if self.events.is_empty() {
             self.consumed_through_ns = None;
         }
@@ -138,7 +209,7 @@ impl CaptureAutomationBuffer {
             .consumed_through_ns
             .map_or(timestamp_ns, |prev| prev.max(timestamp_ns));
         self.consumed_through_ns = Some(cutoff);
-        self.events.retain(|(e, _)| e.timestamp_ns > cutoff);
+        self.events.retain(|(e, _, _)| e.timestamp_ns > cutoff);
     }
 
     fn is_unconsumed(&self, event: &CaptureAutomationEvent) -> bool {
@@ -149,13 +220,13 @@ impl CaptureAutomationBuffer {
     /// True when at least one unconsumed, still-valid automation event exists
     /// for `generation`.
     pub fn has_capturable_automation(&self, generation: u64, project: &Project) -> bool {
-        let targets = self
-            .events
-            .iter()
-            .rev()
-            .filter_map(|(event, _)| (event.generation == generation).then_some(event.target));
-        crate::capture_history::first_eligible(targets, |target| target_eligible(project, target))
-            .is_some()
+        let targets = self.events.iter().rev().filter_map(|(event, _, provider)| {
+            (event.generation == generation).then_some((event.target, provider.as_deref()))
+        });
+        crate::capture_history::first_eligible(targets, |(target, provider)| {
+            provider.is_none_or(|p| p.matches(project, target)) && target_eligible(project, target)
+        })
+        .is_some()
     }
 
     /// Extract the latest continuous jamming phrase for `generation`, grouping
@@ -169,7 +240,7 @@ impl CaptureAutomationBuffer {
         let mut last: Option<&CaptureAutomationEvent> = None;
         let mut earliest_event_ns = 0u64;
         let mut gap_limit = 0;
-        for (event, _) in self.events.iter().rev() {
+        for (event, _, origin) in self.events.iter().rev() {
             // All generations share chronological storage. Even a deleted
             // target beyond the gap proves that the phrase is complete.
             if earliest_event_ns.saturating_sub(event.timestamp_ns) > gap_limit {
@@ -178,11 +249,32 @@ impl CaptureAutomationBuffer {
             if event.generation != generation {
                 continue;
             }
-            let Some((discrete, events)) = grouped.entry(event.target).or_insert_with(|| {
-                target_eligible(project, event.target).then(|| (false, Vec::new()))
-            }) else {
+            let Some((discrete, events, provider)) =
+                grouped.entry(event.target).or_insert_with(|| {
+                    if !target_eligible(project, event.target) {
+                        return None;
+                    }
+                    let provider =
+                        if let CaptureAutomationTarget::Device { device, .. } = event.target {
+                            let current = Provider::current(project, device)?;
+                            Some(
+                                origin
+                                    .as_ref()
+                                    .filter(|saved| saved.as_ref() == &current)
+                                    .cloned()
+                                    .unwrap_or_else(|| Arc::new(current)),
+                            )
+                        } else {
+                            None
+                        };
+                    Some((false, Vec::new(), provider))
+                })
+            else {
                 continue;
             };
+            if origin.is_some() && origin != provider {
+                continue;
+            }
             if let Some(latest) = last {
                 if event.transport.playing != latest.transport.playing {
                     break;
@@ -203,12 +295,13 @@ impl CaptureAutomationBuffer {
         let lanes = grouped
             .into_iter()
             .filter_map(|(target, lane)| {
-                let (discrete, mut events) = lane?;
+                let (discrete, mut events, provider) = lane?;
                 if events.is_empty() {
                     return None;
                 }
                 events.reverse();
                 Some(CapturedAutomationLane {
+                    provider,
                     target,
                     discrete,
                     events,
@@ -266,7 +359,12 @@ impl CapturedAutomationPhrase {
             if lane.events.is_empty() || (!ordered && !targets.insert(lane.target)) {
                 return Err(INVALID);
             }
-            if !target_eligible(project, lane.target) {
+            if !target_eligible(project, lane.target)
+                || lane
+                    .provider
+                    .as_ref()
+                    .is_some_and(|p| !p.matches(project, lane.target))
+            {
                 return Err("automation capture target changed");
             }
             let mut previous = 0;
@@ -326,6 +424,7 @@ impl CapturedAutomationPhrase {
 /// Raw chronological events for one automation lane within a captured phrase.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CapturedAutomationLane {
+    provider: Option<Arc<Provider>>,
     pub target: CaptureAutomationTarget,
     pub discrete: bool,
     pub events: Vec<CaptureAutomationEvent>,
