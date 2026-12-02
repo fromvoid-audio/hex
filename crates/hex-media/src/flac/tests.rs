@@ -1164,3 +1164,34 @@ fn contiguous_flac_blocks_share_read_ahead_and_reset_checksums() {
         }
     }
 }
+
+#[test]
+fn short_mono_flac_allocates_only_actual_samples_and_rejects_larger_blocks() {
+    let bytes = encode_test_flac(48_000, 1, 16, 4096, &[vec![7; 32]], false, false);
+    let len = bytes.len() as u64;
+    let mut reader = Cursor::new(&bytes);
+    let mut layout = scan(&mut reader, len, crate::MAX_RESIDENT_HEADER_COUNT).unwrap();
+    let mut cursor = FlacStreamCursor::default();
+    let mut out = [[0.0; 2]; 32];
+    read_window(&mut reader, &layout, &mut cursor, len, 0, &mut out, || {
+        false
+    })
+    .unwrap();
+    let scratch = cursor.scratch.as_ref().unwrap();
+    assert_eq!(scratch.ch0.len(), 32);
+    assert_eq!(scratch.ch1.capacity(), 0);
+    assert!(out.iter().all(|frame| *frame == [7.0 / 32768.0; 2]));
+    layout.total_samples = 16;
+    assert!(matches!(
+        read_window(
+            &mut reader,
+            &layout,
+            &mut FlacStreamCursor::default(),
+            len,
+            0,
+            &mut out,
+            || false
+        ),
+        Err(ImportError::Invalid("FLAC block size exceeds STREAMINFO"))
+    ));
+}

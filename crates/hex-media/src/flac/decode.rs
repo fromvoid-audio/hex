@@ -1,7 +1,7 @@
 //! RFC 9639 FLAC frame, subframe, residual, and predictor restoration decoding.
 
 use super::{
-    FlacLayout, MAX_BLOCK_SIZE, MAX_SUBFRAME_ORDER,
+    FlacLayout, MAX_SUBFRAME_ORDER,
     bitstream::{BitSource, read_utf8_u64},
 };
 use crate::ImportError;
@@ -14,17 +14,23 @@ pub(super) struct FlacScratch {
 }
 
 impl FlacScratch {
-    pub(super) fn new(max_block_size: usize) -> Result<Self, ImportError> {
-        let cap = max_block_size.min(MAX_BLOCK_SIZE);
-        let mut ch0 = Vec::new();
-        ch0.try_reserve_exact(cap)
-            .map_err(|_| ImportError::AllocationFailed)?;
-        ch0.resize(cap, 0);
-        let mut ch1 = Vec::new();
-        ch1.try_reserve_exact(cap)
-            .map_err(|_| ImportError::AllocationFailed)?;
-        ch1.resize(cap, 0);
-        Ok(Self { ch0, ch1 })
+    pub(super) fn new(layout: &FlacLayout) -> Result<Self, ImportError> {
+        let cap = layout.block_capacity();
+        let channel = || -> Result<Vec<i64>, ImportError> {
+            let mut data = Vec::new();
+            data.try_reserve_exact(cap)
+                .map_err(|_| ImportError::AllocationFailed)?;
+            data.resize(cap, 0);
+            Ok(data)
+        };
+        Ok(Self {
+            ch0: channel()?,
+            ch1: if layout.channels == 2 {
+                channel()?
+            } else {
+                Vec::new()
+            },
+        })
     }
 
     pub(super) fn append_stereo_f32(
@@ -126,7 +132,7 @@ pub(super) fn decode_frame_into(
         8..=15 => 256 << (bs_code - 8),
         _ => return Err(ImportError::Invalid("invalid FLAC block size code")),
     };
-    if block_size == 0 || block_size > usize::from(layout.max_block_size) {
+    if block_size == 0 || block_size > layout.block_capacity() {
         return Err(ImportError::Invalid("FLAC block size exceeds STREAMINFO"));
     }
 

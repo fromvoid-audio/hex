@@ -52,6 +52,12 @@ pub(super) struct FlacLayout {
     pub(super) seektable: Vec<FlacSeekPoint>,
 }
 
+impl FlacLayout {
+    fn block_capacity(&self) -> usize {
+        self.total_samples.min(u64::from(self.max_block_size)) as usize
+    }
+}
+
 /// Cached position and reusable decode buffers for streaming FLAC reads so
 /// sequential reads continue in O(1) without rescanning from frame 0 or
 /// re-allocating scratch buffers per window.
@@ -67,14 +73,13 @@ pub(super) struct FlacStreamCursor {
 }
 
 impl FlacStreamCursor {
-    fn scratch_mut(&mut self, max_block_size: usize) -> Result<&mut FlacScratch, ImportError> {
-        let needed = max_block_size.min(MAX_BLOCK_SIZE);
-        let needs_alloc = self
-            .scratch
-            .as_ref()
-            .is_none_or(|scratch| scratch.ch0.len() < needed || scratch.ch1.len() < needed);
+    fn scratch_mut(&mut self, layout: &FlacLayout) -> Result<&mut FlacScratch, ImportError> {
+        let needed = layout.block_capacity();
+        let needs_alloc = self.scratch.as_ref().is_none_or(|scratch| {
+            scratch.ch0.len() < needed || (layout.channels == 2 && scratch.ch1.len() < needed)
+        });
         if needs_alloc {
-            self.scratch = Some(FlacScratch::new(max_block_size)?);
+            self.scratch = Some(FlacScratch::new(layout)?);
         }
         self.scratch.as_mut().ok_or(ImportError::AllocationFailed)
     }
@@ -278,7 +283,7 @@ pub(super) fn decode(
 
     let mut offset = usize::try_from(layout.first_frame_offset)
         .map_err(|_| ImportError::Invalid("FLAC offset exceeds address space"))?;
-    let mut scratch = FlacScratch::new(usize::from(layout.max_block_size))?;
+    let mut scratch = FlacScratch::new(&layout)?;
     let mut decoded_total = 0_u64;
 
     while decoded_total < layout.total_samples {
@@ -375,7 +380,7 @@ pub(super) fn read_window<R: Read + Seek>(
     let mut bit_reader = StreamBitReader::new(reader, file_len - pos_offset);
     while written < decode_count {
         let frame_info = {
-            let scratch = stream_cursor.scratch_mut(usize::from(layout.max_block_size))?;
+            let scratch = stream_cursor.scratch_mut(layout)?;
             decode_frame_into(&mut bit_reader, layout, scratch)?
         };
         let consumed = bit_reader.bytes_consumed();
@@ -405,7 +410,7 @@ pub(super) fn read_window<R: Read + Seek>(
             let local_start = (copy_start - frame_start) as usize;
             let local_len = (copy_end - copy_start) as usize;
             let dst_start = written;
-            let scratch = stream_cursor.scratch_mut(usize::from(layout.max_block_size))?;
+            let scratch = stream_cursor.scratch_mut(layout)?;
             scratch.write_stereo_f32(
                 &mut output[dst_start..dst_start + local_len],
                 local_start,
