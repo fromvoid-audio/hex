@@ -64,7 +64,8 @@ fn is_export_stage_name(name: &str) -> bool {
 /// Read-only, non-recursive inspection of unlocked regular `.hex-export-*.tmp`
 /// files inside `directory`. Symbolic links, directories, actively locked live
 /// export writers, and files exceeding 512 MiB are skipped without mutating or
-/// deleting anything.
+/// deleting anything. On Unix, entries whose lock cannot be acquired are
+/// skipped. Platforms without stage locks support read-only inspection only.
 pub fn inspect_abandoned_export_stages(
     directory: impl AsRef<Path>,
 ) -> io::Result<Vec<AbandonedExportStage>> {
@@ -79,24 +80,10 @@ pub fn inspect_abandoned_export_stages(
             continue;
         }
         let path = entry.path();
-        let metadata = match fs::symlink_metadata(&path) {
-            Ok(meta) => meta,
-            Err(_) => continue,
-        };
-        if metadata.file_type().is_symlink() || !metadata.is_file() {
-            continue;
-        }
-        if metadata.len() > MAX_INSPECT_DIGEST_BYTES {
-            continue;
-        }
-        let Ok(file) = File::open(&path) else {
+        let Ok(stage) = open_stage(&path, cfg!(unix)) else {
             continue;
         };
-        // Skip actively held live export writers.
-        if matches!(lock(&file), Ok(false)) {
-            continue;
-        }
-        let Ok((byte_len, header, sha256)) = hash_file_bounded(file, metadata.len()) else {
+        let Ok((byte_len, header, sha256)) = stage.hash(&path) else {
             continue;
         };
         let kind = if header.starts_with(b"RIFF") && header.len() >= 12 && &header[8..12] == b"WAVE"
@@ -120,18 +107,46 @@ pub fn inspect_abandoned_export_stages(
 }
 
 /// Explicitly discard one inspected export stage only when it is still a
-/// regular unlocked file (never a symlink) whose exact bounded contents match
-/// `expected_sha256`. Never relies on filename, PID, or mtime as ownership.
+/// regular stage with matching contents. Requires an exclusive lock through
+/// removal. Platforms without stage locks return Unsupported.
 pub fn discard_verified_export_stage(
     stage_path: impl AsRef<Path>,
     expected_sha256: &[u8; 32],
 ) -> io::Result<()> {
     let stage_path = stage_path.as_ref();
-    let metadata = fs::symlink_metadata(stage_path)?;
-    if metadata.file_type().is_symlink() || !metadata.is_file() {
+    if !stage_path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(is_export_stage_name)
+    {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "refusing to discard non-regular or symbolic-link export stage",
+            "not an export stage name",
+        ));
+    }
+    let stage = open_stage(stage_path, true)?;
+    let (_, _, actual) = stage.hash(stage_path)?;
+    if &actual != expected_sha256 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "export stage contents changed since inspection; refusing removal",
+        ));
+    }
+    // Keep the locked descriptor alive through removal.
+    fs::remove_file(stage_path)
+}
+
+struct StageFile {
+    file: File,
+    metadata: fs::Metadata,
+}
+
+fn open_stage(path: &Path, require_lock: bool) -> io::Result<StageFile> {
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "expected a regular export stage",
         ));
     }
     if metadata.len() > MAX_INSPECT_DIGEST_BYTES {
@@ -140,38 +155,44 @@ pub fn discard_verified_export_stage(
             "export stage exceeds bounded verification limit",
         ));
     }
-    let file = File::open(stage_path)?;
-    if matches!(lock(&file), Ok(false)) {
+    let mut options = fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use rustix::fs::OFlags;
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags((OFlags::NONBLOCK | OFlags::NOFOLLOW).bits() as i32);
+    }
+    let file = options.open(path)?;
+    if require_lock && !lock(&file)? {
         return Err(io::Error::new(
             io::ErrorKind::ResourceBusy,
             "export stage is held by an active writer",
         ));
     }
-    let (_, _, actual) = hash_file_bounded(file, metadata.len())?;
-    if &actual != expected_sha256 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "export stage contents changed since inspection; refusing removal",
-        ));
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let current = fs::symlink_metadata(stage_path)?;
-        if current.file_type().is_symlink()
-            || !current.is_file()
-            || (current.dev(), current.ino()) != (metadata.dev(), metadata.ino())
-        {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidData,
-                "export stage identity changed since inspection; refusing removal",
-            ));
-        }
-    }
-    fs::remove_file(stage_path)
+    Ok(StageFile { file, metadata })
 }
 
-fn hash_file_bounded(mut file: File, expected_len: u64) -> io::Result<(u64, Vec<u8>, [u8; 32])> {
+impl StageFile {
+    fn hash(&self, path: &Path) -> io::Result<(u64, Vec<u8>, [u8; 32])> {
+        let check = |current: fs::Metadata| {
+            if crate::publication::unchanged_metadata(&self.metadata, &current) {
+                Ok(())
+            } else {
+                Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "export stage changed during verification",
+                ))
+            }
+        };
+        check(self.file.metadata()?)?;
+        let digest = hash_file_bounded(&self.file, self.metadata.len())?;
+        check(fs::symlink_metadata(path)?)?;
+        Ok(digest)
+    }
+}
+
+fn hash_file_bounded(mut file: &File, expected_len: u64) -> io::Result<(u64, Vec<u8>, [u8; 32])> {
     let mut hasher = Sha256::new();
     let mut header = Vec::with_capacity(12);
     let mut buf = [0_u8; 16 * 1024];
@@ -290,6 +311,42 @@ mod tests {
             discard_verified_export_stage(&link, &find(".hex-export-333-3.tmp").sha256).is_err()
         );
         assert!(user_file.exists());
+    }
+
+    #[test]
+    fn discard_requires_stage_name_and_keeps_lock_after_hashing() {
+        let dir = crate::test_temp::TempDir::new("hex-export-lock");
+        let original = dir.join("recording.wav");
+        let path = dir.join(name(7, 8));
+        fs::write(&path, b"same").unwrap();
+        fs::copy(&path, &original).unwrap();
+        let stage = open_stage(&path, true).unwrap();
+        let (_, _, digest) = stage.hash(&path).unwrap();
+        assert!(inspect_abandoned_export_stages(&dir).unwrap().is_empty());
+        assert_eq!(
+            discard_verified_export_stage(&path, &digest)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::ResourceBusy
+        );
+        drop(stage);
+        assert!(discard_verified_export_stage(&original, &digest).is_err());
+        assert_eq!(fs::read(original).unwrap(), b"same");
+        discard_verified_export_stage(path, &digest).unwrap();
+    }
+
+    #[test]
+    fn substituted_path_with_identical_bytes_cannot_pass_stage_verification() {
+        let dir = crate::test_temp::TempDir::new("hex-stage-replaced");
+        let path = dir.join(name(3, 4));
+        fs::write(&path, b"test").unwrap();
+        let stage = open_stage(&path, true).unwrap();
+        fs::rename(&path, dir.join("original")).unwrap();
+        fs::write(&path, b"test").unwrap();
+        assert_eq!(
+            stage.hash(&path).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
     }
 
     #[test]
