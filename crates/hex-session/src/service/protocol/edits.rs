@@ -1,0 +1,178 @@
+//! Device placement, gain-lane, clipboard, and catalog drop edit payloads.
+use super::*;
+
+/// Stable captured identities; instrument expectation is explicit, never an effect ID.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArrangementDeviceDestination {
+    ExistingTrack {
+        track: hex_project::TrackId,
+        instrument: Option<hex_project::DeviceId>,
+    },
+    NewTrack {
+        before_track: Option<hex_project::TrackId>,
+    },
+}
+
+/// Only gain-envelope commands may cross this revision-stamped UI boundary.
+#[derive(Clone, Debug)]
+pub enum GainLaneEdit {
+    SpliceTake {
+        expected_epoch: u64,
+        spans: Vec<hex_project::GainTouchSpan>,
+    },
+    Replace(Vec<hex_project::GainPoint>),
+    Upsert(hex_project::GainPoint),
+    Move {
+        from: hex_project::BeatTime,
+        to: hex_project::BeatTime,
+    },
+    Remove(hex_project::BeatTime),
+    Clear,
+}
+impl GainLaneEdit {
+    pub(in crate::service) fn command(self, track: hex_project::TrackId) -> Command {
+        match self {
+            Self::SpliceTake {
+                expected_epoch,
+                spans,
+            } => Command::SpliceGainTouchBatch {
+                track,
+                expected_epoch,
+                spans,
+            },
+            Self::Replace(points) => Command::ReplaceTrackGainEnvelope { track, points },
+            Self::Upsert(point) => Command::UpsertTrackGainPoint { track, point },
+            Self::Move { from, to } => Command::MoveTrackGainPoint { track, from, to },
+            Self::Remove(beat) => Command::RemoveTrackGainPoint { track, beat },
+            Self::Clear => Command::ClearTrackGainEnvelope { track },
+        }
+    }
+}
+/// Context-specific, bounded whole-track clipboard operation. Metadata stays on
+/// control; the service owns clipboard lifetime and existing audio admission.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TrackClipboardAction {
+    Copy(hex_project::TrackSelectionIds),
+    Cut(hex_project::TrackSelectionIds),
+    Duplicate {
+        tracks: hex_project::TrackSelectionIds,
+        without_clips: bool,
+    },
+    Paste {
+        before: Option<hex_project::TrackId>,
+    },
+}
+
+/// Device clipboard intents are revision-bound; the worker retains copied state.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeviceClipboardAction {
+    Copy {
+        owner: hex_project::DeviceChainOwner,
+        selected: hex_project::DeviceSelectionIds,
+    },
+    Cut {
+        owner: hex_project::DeviceChainOwner,
+        selected: hex_project::DeviceSelectionIds,
+    },
+    Paste {
+        owner: hex_project::DeviceChainOwner,
+        before: Option<hex_project::DeviceId>,
+    },
+    Duplicate {
+        source: hex_project::DeviceChainOwner,
+        selected: hex_project::DeviceSelectionIds,
+        destination: hex_project::DeviceChainOwner,
+        before: Option<hex_project::DeviceId>,
+    },
+}
+
+/// Direction for an adjacent, source-owned Utility move.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SourceUtilityMove {
+    Earlier,
+    Later,
+}
+
+/// The terminal of one submitted device insert. An installed terminal is
+/// emitted alongside the newly committed canonical project and Undo step.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeviceInsertCompletion {
+    pub submission: ResidentGraphSubmission,
+    pub outcome: DeviceInsertOutcome,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceInsertOutcome {
+    Installed,
+    ConfirmationRequired,
+    Cancelled,
+    Expired,
+    Refused(hex_engine::PlaybackHandoffRejection),
+    OutputClosed,
+    ProjectCommitFailed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EffectBusDestination {
+    Main,
+    Return(hex_project::ReturnId),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrackCatalogPlacement {
+    Insert {
+        before: Option<hex_project::DeviceId>,
+    },
+    ReplaceInstrument(hex_project::DeviceId),
+    ReplaceMidiProcessor(hex_project::DeviceId),
+}
+
+impl TrackCatalogPlacement {
+    /// Match the captured slot against canonical project state after a known
+    /// parameter gesture, or before worker-side catalog construction.
+    pub fn matches_track(
+        self,
+        class: hex_engine::NativeDeviceClass,
+        track: &hex_project::Track,
+    ) -> bool {
+        use hex_engine::NativeDeviceClass::{Effect, Instrument, MidiProcessor};
+        match (self, class) {
+            (Self::Insert { before }, Effect) => before.is_none_or(|anchor| {
+                track
+                    .midi_processor()
+                    .is_some_and(|device| device.id() == anchor)
+                    || track
+                        .instrument()
+                        .is_some_and(|device| device.id() == anchor)
+                    || track.devices().iter().any(|device| device.id() == anchor)
+            }),
+            (Self::Insert { before: None }, Instrument) => track.instrument().is_none(),
+            (Self::ReplaceInstrument(id), Instrument) => {
+                track.instrument().is_some_and(|device| device.id() == id)
+            }
+            (Self::Insert { before: None }, MidiProcessor) => {
+                !track.is_group() && track.midi_processor().is_none()
+            }
+            (Self::ReplaceMidiProcessor(id), MidiProcessor) => {
+                !track.is_group()
+                    && track
+                        .midi_processor()
+                        .is_some_and(|device| device.id() == id)
+            }
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeDeviceDropSource {
+    Browser {
+        class: hex_engine::NativeDeviceClass,
+        type_id: hex_lattice_contract::DeviceTypeId,
+    },
+    Existing {
+        device: hex_project::DeviceId,
+        class: hex_engine::NativeDeviceClass,
+        type_id: hex_lattice_contract::DeviceTypeId,
+    },
+}
