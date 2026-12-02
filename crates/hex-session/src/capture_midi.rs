@@ -32,6 +32,9 @@ pub use tempo::{estimate_tempo_bpm, project_is_empty};
 /// Maximum retained raw MIDI events in the retrospective ring buffer.
 pub const MAX_CAPTURE_EVENTS: usize = 4_096;
 
+/// Maximum cursor interpolation and tolerated drift during live MIDI capture.
+pub const MAX_INTERPOLATION_NS: u64 = 250_000_000;
+
 /// Idle gap between consecutive stopped notes that begins a new musical phrase (4 s).
 pub const PHRASE_GAP_NS: u64 = 4_000_000_000;
 
