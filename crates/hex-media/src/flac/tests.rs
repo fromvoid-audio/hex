@@ -1017,3 +1017,30 @@ mod writer_tests {
         }
     }
 }
+
+#[test]
+fn verbatim_matches_bitwise_output_at_every_channel_offset() {
+    for bps in [16, 24] {
+        let limit = 1 << (bps - 1);
+        let samples = [-limit, -1, 0, 12345, limit - 1];
+        for offset in 0..64 {
+            let encode = |batched| {
+                let mut bytes = Vec::new();
+                let mut w = FlacBitWriter::new(&mut bytes);
+                w.push_bits(0x1234_5678_9abc_def0, offset);
+                if batched {
+                    w.push_verbatim(&samples, bps);
+                } else {
+                    w.push_bits(2, 8);
+                    for sample in samples {
+                        w.push_bits(sample as u64, bps);
+                    }
+                }
+                w.push_bits(5, 3);
+                w.align();
+                bytes
+            };
+            assert_eq!(encode(true), encode(false));
+        }
+    }
+}
