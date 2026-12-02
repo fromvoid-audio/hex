@@ -102,19 +102,12 @@ pub fn summarize_repeated(
     let (mut root_summary, root_bin_sum_sq) =
         summarize_slice_inner(root, requested_bins, true, || Ok(()))?;
     let sum_sq_tree = SumSqTree::build(root_bin_sum_sq)?;
-    let root_peaks = root_summary
-        .levels
-        .last()
-        .and_then(|top| top.first().copied())
-        .or_else(|| root_summary.bins.first().copied())
-        .ok_or(ImportError::LimitExceeded(
-            "invalid repeated waveform extent",
-        ))?;
+    let root_peaks = root_summary.root_peaks().ok_or(ImportError::LimitExceeded(
+        "invalid repeated waveform extent",
+    ))?;
     let root_total_sq = sum_sq_tree.total();
     let root_bin_count = root_summary.bins.len();
-    let root_width = root.len() / root_bin_count;
-    let root_extra = root.len() % root_bin_count;
-    let root_wide_frames = (root_width + 1).saturating_mul(root_extra);
+    let root_width = root_summary.bin_layout.width;
     let use_tree = root_bin_count >= 8;
 
     let count = requested_bins.min(frames);
@@ -145,8 +138,6 @@ pub fn summarize_repeated(
                     &sum_sq_tree,
                     use_tree,
                     root_width,
-                    root_extra,
-                    root_wide_frames,
                     index,
                     index + first_len,
                     false,
@@ -160,8 +151,6 @@ pub fn summarize_repeated(
                         &sum_sq_tree,
                         use_tree,
                         root_width,
-                        root_extra,
-                        root_wide_frames,
                         0,
                         rem - first_len,
                         false,
@@ -179,8 +168,6 @@ pub fn summarize_repeated(
                 &sum_sq_tree,
                 use_tree,
                 root_width,
-                root_extra,
-                root_wide_frames,
                 index,
                 index + first_len,
                 true,
@@ -193,8 +180,6 @@ pub fn summarize_repeated(
                     &sum_sq_tree,
                     use_tree,
                     root_width,
-                    root_extra,
-                    root_wide_frames,
                     0,
                     rem - first_len,
                     true,
@@ -234,8 +219,6 @@ fn query_root_interval(
     sum_sq_tree: &SumSqTree,
     use_tree: bool,
     root_width: usize,
-    root_extra: usize,
-    root_wide_frames: usize,
     start: usize,
     end: usize,
     need_peaks: bool,
@@ -254,7 +237,9 @@ fn query_root_interval(
                 f64::from(first[0]) * f64::from(first[0]),
                 f64::from(first[1]) * f64::from(first[1]),
             ];
-            let mut diff = 0_u32;
+            // `identical_channels` is already computed on `root_summary`; skip
+            // redundant channel-diff scanning during boundary interval queries.
+            let mut diff = 1_u32;
             accumulate_peaks_rms_and_diff(&slice[1..], &mut peaks, &mut sq, &mut diff);
             (Some(peaks), sq)
         } else {
@@ -264,25 +249,18 @@ fn query_root_interval(
     if !use_tree || end - start <= 2 * (root_width + 1) {
         return scan_direct(&root[start..end]);
     }
-    let bin_at = |frame: usize| {
-        if frame < root_wide_frames {
-            frame / (root_width + 1)
-        } else {
-            root_extra + (frame - root_wide_frames) / root_width
-        }
-    };
-    let boundary = |bin: usize| bin * root_width + bin.min(root_extra);
-    let first = bin_at(start);
-    let last = bin_at(end - 1);
-    let whole_start = if start == boundary(first) {
+    let layout = &root_summary.bin_layout;
+    let first = layout.bin_at(start);
+    let last = layout.bin_at(end - 1);
+    let whole_start = if start == layout.boundary(first) {
         start
     } else {
-        boundary(first + 1)
+        layout.boundary(first + 1)
     };
-    let whole_end = if end == boundary(last + 1) {
+    let whole_end = if end == layout.boundary(last + 1) {
         end
     } else {
-        boundary(last)
+        layout.boundary(last)
     };
     if whole_start >= whole_end {
         return scan_direct(&root[start..end]);
@@ -356,52 +334,169 @@ fn summarize_slice_inner(
     if requested_bins == 0 || requested_bins > MAX_BINS {
         return Err(ImportError::LimitExceeded("waveform bins must be 1..65536"));
     }
+    if frames.is_empty() {
+        return Err(ImportError::LimitExceeded("invalid waveform extent"));
+    }
     let count = requested_bins.min(frames.len());
     let mut bins = Vec::new();
     bins.try_reserve_exact(count)
         .map_err(|_| ImportError::AllocationFailed)?;
+    bins.resize(count, [Peak { min: 0.0, max: 0.0 }; 2]);
     let mut mean_squares = Vec::new();
     mean_squares
         .try_reserve_exact(count)
         .map_err(|_| ImportError::AllocationFailed)?;
+    mean_squares.resize(count, [0.0_f32; 2]);
     let mut bin_sum_sq = Vec::new();
     if collect_bin_sum_sq {
         bin_sum_sq
             .try_reserve_exact(count)
             .map_err(|_| ImportError::AllocationFailed)?;
+        bin_sum_sq.resize(count, [0.0_f64; 2]);
     }
     // Quotient/remainder avoids multiplication overflow for long resident sources.
     let width = frames.len() / count;
     let extra = frames.len() % count;
-    let mut start = 0;
+    let wide_frames = (width + 1).saturating_mul(extra);
     let mut diff_bits = 0_u32;
-    for bin in 0..count {
-        check()?;
-        let end = start + width + usize::from(bin < extra);
-        let first = frames[start];
-        diff_bits |= first[0].to_bits() ^ first[1].to_bits();
-        let mut peaks = first.map(|sample| Peak {
-            min: sample,
-            max: sample,
-        });
-        let mut sum_sq = [
-            f64::from(first[0]) * f64::from(first[0]),
-            f64::from(first[1]) * f64::from(first[1]),
-        ];
-        for window in frames[start + 1..end].chunks(crate::CANCEL_CHECK_FRAMES) {
-            check()?;
-            accumulate_peaks_rms_and_diff(window, &mut peaks, &mut sum_sq, &mut diff_bits);
-        }
-        let len = (end - start) as f64;
-        bins.push(peaks);
-        mean_squares.push([(sum_sq[0] / len) as f32, (sum_sq[1] / len) as f32]);
-        if collect_bin_sum_sq {
-            bin_sum_sq.push(sum_sq);
-        }
-        start = end;
+    if extra > 0 {
+        summarize_uniform_bins(
+            &frames[..wide_frames],
+            width + 1,
+            &mut bins[..extra],
+            &mut mean_squares[..extra],
+            if collect_bin_sum_sq {
+                Some(&mut bin_sum_sq[..extra])
+            } else {
+                None
+            },
+            &mut diff_bits,
+            &mut check,
+        )?;
     }
-    let mut waveform = Waveform::from_peaks_and_mean_squares(frames.len(), bins, mean_squares)?;
+    if extra < count {
+        summarize_uniform_bins(
+            &frames[wide_frames..],
+            width,
+            &mut bins[extra..],
+            &mut mean_squares[extra..],
+            if collect_bin_sum_sq {
+                Some(&mut bin_sum_sq[extra..])
+            } else {
+                None
+            },
+            &mut diff_bits,
+            &mut check,
+        )?;
+    }
+    let mut waveform = Waveform::from_summarized_bins(frames.len(), bins, mean_squares)?;
     waveform.identical_channels = diff_bits == 0;
     check()?;
     Ok((waveform, bin_sum_sq))
+}
+
+fn summarize_uniform_bins(
+    slice: &[[f32; 2]],
+    bin_len: usize,
+    out_bins: &mut [[Peak; 2]],
+    out_ms: &mut [[f32; 2]],
+    mut out_sum_sq: Option<&mut [[f64; 2]]>,
+    diff_bits: &mut u32,
+    check: &mut impl FnMut() -> Result<(), ImportError>,
+) -> Result<(), ImportError> {
+    let len_f64 = bin_len as f64;
+    let exact_inv = bin_len.is_power_of_two().then_some(1.0 / len_f64);
+    let mut diff = *diff_bits;
+    if bin_len <= 16 {
+        // Small-bin fast path (e.g. 65,536-bin summaries): avoids per-bin
+        // function-call overhead, `CANCEL_CHECK_FRAMES` window setup, and
+        // bounds checks while preserving exact sequential f64 summation order.
+        for (idx, ((out_bin, out_m), chunk)) in out_bins
+            .iter_mut()
+            .zip(out_ms.iter_mut())
+            .zip(slice.chunks_exact(bin_len))
+            .enumerate()
+        {
+            check()?;
+            let first = chunk[0];
+            if diff == 0 {
+                diff |= first[0].to_bits() ^ first[1].to_bits();
+            }
+            let mut min_lr = first;
+            let mut max_lr = first;
+            let mut sum_l = f64::from(first[0]) * f64::from(first[0]);
+            let mut sum_r = f64::from(first[1]) * f64::from(first[1]);
+            let rest = &chunk[1..];
+            if !rest.is_empty() {
+                check()?;
+                if diff == 0 {
+                    for &sample in rest {
+                        diff |= sample[0].to_bits() ^ sample[1].to_bits();
+                    }
+                }
+                for &sample in rest {
+                    min_lr = [min_lr[0].min(sample[0]), min_lr[1].min(sample[1])];
+                    max_lr = [max_lr[0].max(sample[0]), max_lr[1].max(sample[1])];
+                    let sl = f64::from(sample[0]);
+                    let sr = f64::from(sample[1]);
+                    sum_l += sl * sl;
+                    sum_r += sr * sr;
+                }
+            }
+            *out_bin = [
+                Peak {
+                    min: min_lr[0],
+                    max: max_lr[0],
+                },
+                Peak {
+                    min: min_lr[1],
+                    max: max_lr[1],
+                },
+            ];
+            *out_m = if let Some(inv) = exact_inv {
+                [(sum_l * inv) as f32, (sum_r * inv) as f32]
+            } else {
+                [(sum_l / len_f64) as f32, (sum_r / len_f64) as f32]
+            };
+            if let Some(ref mut sq) = out_sum_sq {
+                sq[idx] = [sum_l, sum_r];
+            }
+        }
+    } else {
+        for (idx, ((out_bin, out_m), chunk)) in out_bins
+            .iter_mut()
+            .zip(out_ms.iter_mut())
+            .zip(slice.chunks_exact(bin_len))
+            .enumerate()
+        {
+            check()?;
+            let first = chunk[0];
+            if diff == 0 {
+                diff |= first[0].to_bits() ^ first[1].to_bits();
+            }
+            let mut peaks = first.map(|sample| Peak {
+                min: sample,
+                max: sample,
+            });
+            let mut sum_sq = [
+                f64::from(first[0]) * f64::from(first[0]),
+                f64::from(first[1]) * f64::from(first[1]),
+            ];
+            for window in chunk[1..].chunks(crate::CANCEL_CHECK_FRAMES) {
+                check()?;
+                accumulate_peaks_rms_and_diff(window, &mut peaks, &mut sum_sq, &mut diff);
+            }
+            *out_bin = peaks;
+            *out_m = if let Some(inv) = exact_inv {
+                [(sum_sq[0] * inv) as f32, (sum_sq[1] * inv) as f32]
+            } else {
+                [(sum_sq[0] / len_f64) as f32, (sum_sq[1] / len_f64) as f32]
+            };
+            if let Some(ref mut sq) = out_sum_sq {
+                sq[idx] = sum_sq;
+            }
+        }
+    }
+    *diff_bits = diff;
+    Ok(())
 }

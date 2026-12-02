@@ -557,3 +557,92 @@ fn repeated_summary_multi_and_sub_period_match_materialized_peaks_and_rms() {
         }
     }
 }
+
+#[test]
+fn fast_div_and_bin_layout_match_exact_integer_division() {
+    use super::scan::{BinLayout, FastDiv};
+
+    for divisor in [
+        1_usize, 2, 3, 4, 5, 7, 8, 9, 15, 16, 17, 117, 468, 469, 1024, 65_537,
+    ] {
+        let max_n = divisor.saturating_mul(500).saturating_add(divisor - 1);
+        let fast = FastDiv::new(divisor, max_n);
+        for n in [
+            0,
+            1,
+            divisor.saturating_sub(1),
+            divisor,
+            divisor + 1,
+            divisor * 2 - 1,
+            divisor * 2,
+            max_n / 2,
+            max_n.saturating_sub(1),
+            max_n,
+        ] {
+            assert_eq!(fast.div(n), n / divisor, "n={n} d={divisor}");
+        }
+    }
+    // Large synthetic extent (>= 2^63) uses exact fallback without overflow.
+    let huge = BinLayout::new(usize::MAX, 17);
+    let width = usize::MAX / 17;
+    let extra = usize::MAX % 17;
+    let wide_frames = (width + 1).saturating_mul(extra);
+    for frame in [
+        0,
+        1,
+        wide_frames.saturating_sub(1),
+        wide_frames,
+        usize::MAX - 1,
+    ] {
+        let expected = if frame < wide_frames {
+            frame / (width + 1)
+        } else {
+            extra + (frame - wide_frames) / width
+        };
+        assert_eq!(huge.bin_at(frame), expected, "huge frame={frame}");
+    }
+}
+
+#[test]
+fn vectorized_peak_scan_and_summary_validation_cover_remainders_and_non_finite_inputs() {
+    // Exercise every remainder mod 8 and mod 2 in `scan_peaks_slice`.
+    for len in 1..=25_usize {
+        let frames: Vec<[f32; 2]> = (0..len)
+            .map(|i| {
+                let x = ((i * 29) % 19) as f32 - 9.0;
+                let y = 7.0 - ((i * 13) % 17) as f32;
+                [x / 10.0, y / 10.0]
+            })
+            .collect();
+        let mut expected = [
+            Peak {
+                min: frames[0][0],
+                max: frames[0][0],
+            },
+            Peak {
+                min: frames[0][1],
+                max: frames[0][1],
+            },
+        ];
+        for &f in &frames[1..] {
+            expected[0].min = expected[0].min.min(f[0]);
+            expected[0].max = expected[0].max.max(f[0]);
+            expected[1].min = expected[1].min.min(f[1]);
+            expected[1].max = expected[1].max.max(f[1]);
+        }
+        assert_eq!(scan_peaks_slice(&frames), Some(expected), "len={len}");
+    }
+    assert_eq!(scan_peaks_slice(&[]), None);
+
+    // Non-finite samples or f32 mean-square overflow in any bin must be rejected.
+    for bad_pos in [0_usize, 13, 36] {
+        for bad_val in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, f32::MAX] {
+            let mut frames = vec![[0.25_f32, -0.25_f32]; 37];
+            frames[bad_pos][bad_pos % 2] = bad_val;
+            assert!(
+                summarize_slice_with_check(&frames, 19, || Ok(())).is_err(),
+                "expected rejection for bad_val={bad_val:?} at {bad_pos}"
+            );
+        }
+    }
+}
