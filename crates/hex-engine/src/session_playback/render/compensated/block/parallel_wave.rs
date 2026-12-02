@@ -281,19 +281,26 @@ impl SessionPlayback {
         let count = ctx.count;
         let work_start = self.render_work.track(index);
         let route = self.route_scratch[index];
-        let audio = &mut scratch.audio[..count];
-        let generator = &mut scratch.generator[..count];
-        audio.fill([0.0; 2]);
+        let mut arrivals = [crate::wave_executor::WaveStageArrival::default();
+            crate::wave_executor::MAX_WAVE_STAGES];
         let (has_instrument, has_midi_source, device_count) = {
             let track = &self.revision.arrangement().tracks()[index];
             let Some(compensation) = self.compensation.as_ref() else {
                 self.render_work.finish(work_start);
                 return Err(SessionPlaybackError::DeviceRuntime);
             };
+            let devices = &compensation.graph.tracks[index].devices;
+            for (s, &node) in devices.iter().enumerate() {
+                let planned = &compensation.graph.plan.nodes()[node];
+                arrivals[s] = crate::wave_executor::WaveStageArrival {
+                    input_delay: planned.input_arrival_frames,
+                    output_delay: planned.output_arrival_frames,
+                };
+            }
             (
                 track.instrument.is_some(),
                 track.midi_source_index.is_some(),
-                compensation.graph.tracks[index].devices.len(),
+                devices.len(),
             )
         };
         let has_mutable_instrument = self
@@ -314,209 +321,224 @@ impl SessionPlayback {
         let has_generator =
             first_release < release_end || has_analytic_source || has_mutable_instrument;
 
-        let prep_res: Result<(), SessionPlaybackError> = (|| {
-            render_route_source_chunk(
-                RouteSourceContext {
-                    revision: &self.revision,
-                    midi: crate::session_inventory::EffectiveSessionMidi::new(
-                        self.revision.session(),
-                        self.midi_admission.as_ref(),
-                    ),
-                    route,
-                    historical_floor: self.historical_floor_for(index),
-                    interactive_onset_floor: (ctx.loop_pass == 0)
-                        .then_some(self.interactive_onset_floor)
-                        .flatten(),
-                    suppressions: &self.suppression_scratch,
-                    continuations: &self.analytic_continuations,
-                    index,
-                    raw: true,
-                    loop_fade: ctx.loop_fade,
-                    timing: &ctx.timing,
-                    table: self.revision.session().sine_table(),
-                },
-                &mut self.spans,
-                ctx.performance_frame,
-                ctx.arrangement_frame,
-                audio,
-                pages.as_deref_mut(),
-                SourceStage::audio(self.browser_audition.voices.for_track(route.id)),
-            )?;
-            if let Some(input) = inputs.live_audio.filter(|input| input.track == route.id) {
-                for (i, (dst, src)) in audio
-                    .iter_mut()
-                    .zip(&input.frames[ctx.frame_offset..ctx.frame_offset + count])
-                    .enumerate()
-                {
-                    if self.track_monitors_live_audio(index, ctx.arrangement_frame + i as u64, true)
-                    {
-                        dst[0] += src[0];
-                        dst[1] += src[1];
-                    }
-                }
-            }
-            if has_generator {
-                generator.fill([0.0; 2]);
-            }
-            if has_analytic_source {
-                render_source_instrument_chunk(
-                    RouteSourceContext {
-                        revision: &self.revision,
-                        midi: crate::session_inventory::EffectiveSessionMidi::new(
-                            self.revision.session(),
-                            self.midi_admission.as_ref(),
-                        ),
-                        route: effective_midi_route(&self.revision, &self.route_scratch, index)?,
-                        historical_floor: self.historical_floor_for(index),
-                        interactive_onset_floor: (ctx.loop_pass == 0)
-                            .then_some(self.interactive_onset_floor)
-                            .flatten(),
-                        suppressions: &self.suppression_scratch,
-                        continuations: &self.analytic_continuations,
-                        index,
-                        raw: true,
-                        loop_fade: None,
-                        timing: &ctx.timing,
-                        table: self.revision.session().sine_table(),
-                    },
-                    &self.route_scratch,
-                    self.historical_floor,
-                    &self.route_historical_floors,
-                    &mut self.spans,
-                    ctx.performance_frame,
-                    ctx.arrangement_frame,
-                    generator,
-                )?;
-            }
-            if has_mutable_instrument {
-                render_mutable_instrument_chunk(
-                    MutableInstrumentChunkContext {
-                        revision: &self.revision,
-                        midi: crate::session_inventory::EffectiveSessionMidi::new(
-                            self.revision.session(),
-                            self.midi_admission.as_ref(),
-                        ),
-                        sources: inputs.sources,
-                        routes: &self.route_scratch,
-                        runtimes: &mut self.mutable_instruments,
-                        onsets: &mut self.mutable_onsets,
-                        suppressions: &self.suppression_scratch,
-                        events: &mut self.mutable_events,
-                        spans: &mut self.spans,
-                        performance_frame: ctx.performance_frame,
-                        arrangement_frame: ctx.arrangement_frame,
-                        arrangement_loop_pass: ctx.loop_pass,
-                        transient: None,
-                        chase_at_start: self.interactive_start_frame == Some(ctx.performance_frame),
-                        interactive_onset_floor: (ctx.loop_pass == 0)
-                            .then_some(self.interactive_onset_floor)
-                            .flatten(),
-                        pending_shared_chase: self.pending_shared_chase,
-                        loop_region: if self.linear_arrangement_export {
-                            None
-                        } else {
-                            ctx.region.filter(|region| region.enabled())
-                        },
-                        timing: &ctx.timing,
-                    },
-                    index,
-                    generator,
-                    None,
-                )?;
-            }
-            for release in &self.release_scratch[first_release..release_end] {
-                let remaining = release.end_frame().saturating_sub(ctx.performance_frame);
-                let frames = count.min(usize::try_from(remaining).unwrap_or(usize::MAX));
-                render_release_raw(
-                    release,
-                    self.revision.arrangement().shared_contexts(),
-                    &self.retained_contexts,
-                    &self.analytic_continuations,
-                    ctx.performance_frame,
-                    true,
-                    &mut generator[..frames],
-                )?;
-            }
-            let compensation = self
-                .compensation
-                .as_mut()
-                .ok_or(SessionPlaybackError::DeviceRuntime)?;
-            let track = &self.revision.arrangement().tracks()[index];
-            let source_input_edge = compensation.graph.tracks[index].source_input;
-            let audio_merge_edge = compensation.graph.tracks[index].audio_merge;
-            let generator_merge_edge = compensation.graph.tracks[index].generator_merge;
-            compensation
-                .edge_block(source_input_edge, audio)
-                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-            if ctx.has_group_input[index] {
-                add_main_track(audio, &self.resident_source_scratch[index][..count]);
-            }
-            track.apply_instrument_input_gain(audio);
-            if self.device_metering {
-                track.instrument_meter.observe_input(audio);
-            }
-            compensation
-                .edge_block(audio_merge_edge, audio)
-                .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-            if let Some(edge) = generator_merge_edge {
-                if !has_generator {
-                    generator.fill([0.0; 2]);
-                }
-                compensation
-                    .edge_block(edge, generator)
-                    .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
-                for i in 0..count {
-                    audio[i][0] += generator[i][0];
-                    audio[i][1] += generator[i][1];
-                }
-            } else if has_generator {
-                for i in 0..count {
-                    audio[i][0] += generator[i][0];
-                    audio[i][1] += generator[i][1];
-                }
-            }
-            track.apply_instrument_output_gain(audio);
-            if self.device_metering {
-                track.instrument_meter.observe_output(audio);
-            }
-            Ok(())
-        })();
-        self.render_work.finish(work_start);
-        prep_res?;
-
-        let mut arrivals = [crate::wave_executor::WaveStageArrival::default();
-            crate::wave_executor::MAX_WAVE_STAGES];
-        {
-            let compensation = self
-                .compensation
-                .as_ref()
-                .ok_or(SessionPlaybackError::DeviceRuntime)?;
-            for (s, &node) in compensation.graph.tracks[index].devices.iter().enumerate() {
-                let planned = &compensation.graph.plan.nodes()[node];
-                arrivals[s] = crate::wave_executor::WaveStageArrival {
-                    input_delay: planned.input_arrival_frames,
-                    output_delay: planned.output_arrival_frames,
-                };
-            }
-        }
         let moved = std::mem::replace(
             &mut self.device_chains[index],
             hex_lattice::NativeRuntimeChain::empty(),
         );
-        match exec.push_task(
+        let mut prep_err: Option<SessionPlaybackError> = None;
+        let generator = &mut scratch.generator[..count];
+        let fallback = &mut scratch.audio[..count];
+        let stage_res = exec.stage_task_in_place(
             index,
             moved,
-            audio,
+            fallback,
             ctx.frame_offset,
             0,
             device_count,
             true,
             &arrivals[..device_count],
-        ) {
+            &mut |audio| {
+                let prep_res: Result<(), SessionPlaybackError> = (|| {
+                    let direct_overwrite = matches!(route.owner, RouteOwner::Arrangement)
+                        && route.audio_release.is_none()
+                        && self.browser_audition.voices.for_track(route.id).is_empty()
+                        && !ctx
+                            .loop_fade
+                            .is_some_and(|fade| fade.intersects(ctx.arrangement_frame, count))
+                        && self.revision.arrangement().tracks()[index]
+                            .try_render_raw_audio_overwrite(ctx.arrangement_frame, audio);
+                    if !direct_overwrite {
+                        audio.fill([0.0; 2]);
+                        render_route_source_chunk(
+                            RouteSourceContext {
+                                revision: &self.revision,
+                                midi: crate::session_inventory::EffectiveSessionMidi::new(
+                                    self.revision.session(),
+                                    self.midi_admission.as_ref(),
+                                ),
+                                route,
+                                historical_floor: self.historical_floor_for(index),
+                                interactive_onset_floor: (ctx.loop_pass == 0)
+                                    .then_some(self.interactive_onset_floor)
+                                    .flatten(),
+                                suppressions: &self.suppression_scratch,
+                                continuations: &self.analytic_continuations,
+                                index,
+                                raw: true,
+                                loop_fade: ctx.loop_fade,
+                                timing: &ctx.timing,
+                                table: self.revision.session().sine_table(),
+                            },
+                            &mut self.spans,
+                            ctx.performance_frame,
+                            ctx.arrangement_frame,
+                            audio,
+                            pages.as_deref_mut(),
+                            SourceStage::audio(self.browser_audition.voices.for_track(route.id)),
+                        )?;
+                    }
+                    if let Some(input) = inputs.live_audio.filter(|input| input.track == route.id) {
+                        for (i, (dst, src)) in audio
+                            .iter_mut()
+                            .zip(&input.frames[ctx.frame_offset..ctx.frame_offset + count])
+                            .enumerate()
+                        {
+                            if self.track_monitors_live_audio(
+                                index,
+                                ctx.arrangement_frame + i as u64,
+                                true,
+                            ) {
+                                dst[0] += src[0];
+                                dst[1] += src[1];
+                            }
+                        }
+                    }
+                    if has_generator {
+                        generator.fill([0.0; 2]);
+                    }
+                    if has_analytic_source {
+                        render_source_instrument_chunk(
+                            RouteSourceContext {
+                                revision: &self.revision,
+                                midi: crate::session_inventory::EffectiveSessionMidi::new(
+                                    self.revision.session(),
+                                    self.midi_admission.as_ref(),
+                                ),
+                                route: effective_midi_route(
+                                    &self.revision,
+                                    &self.route_scratch,
+                                    index,
+                                )?,
+                                historical_floor: self.historical_floor_for(index),
+                                interactive_onset_floor: (ctx.loop_pass == 0)
+                                    .then_some(self.interactive_onset_floor)
+                                    .flatten(),
+                                suppressions: &self.suppression_scratch,
+                                continuations: &self.analytic_continuations,
+                                index,
+                                raw: true,
+                                loop_fade: None,
+                                timing: &ctx.timing,
+                                table: self.revision.session().sine_table(),
+                            },
+                            &self.route_scratch,
+                            self.historical_floor,
+                            &self.route_historical_floors,
+                            &mut self.spans,
+                            ctx.performance_frame,
+                            ctx.arrangement_frame,
+                            generator,
+                        )?;
+                    }
+                    if has_mutable_instrument {
+                        render_mutable_instrument_chunk(
+                            MutableInstrumentChunkContext {
+                                revision: &self.revision,
+                                midi: crate::session_inventory::EffectiveSessionMidi::new(
+                                    self.revision.session(),
+                                    self.midi_admission.as_ref(),
+                                ),
+                                sources: inputs.sources,
+                                routes: &self.route_scratch,
+                                runtimes: &mut self.mutable_instruments,
+                                onsets: &mut self.mutable_onsets,
+                                suppressions: &self.suppression_scratch,
+                                events: &mut self.mutable_events,
+                                spans: &mut self.spans,
+                                performance_frame: ctx.performance_frame,
+                                arrangement_frame: ctx.arrangement_frame,
+                                arrangement_loop_pass: ctx.loop_pass,
+                                transient: None,
+                                chase_at_start: self.interactive_start_frame
+                                    == Some(ctx.performance_frame),
+                                interactive_onset_floor: (ctx.loop_pass == 0)
+                                    .then_some(self.interactive_onset_floor)
+                                    .flatten(),
+                                pending_shared_chase: self.pending_shared_chase,
+                                loop_region: if self.linear_arrangement_export {
+                                    None
+                                } else {
+                                    ctx.region.filter(|region| region.enabled())
+                                },
+                                timing: &ctx.timing,
+                            },
+                            index,
+                            generator,
+                            None,
+                        )?;
+                    }
+                    for release in &self.release_scratch[first_release..release_end] {
+                        let remaining = release.end_frame().saturating_sub(ctx.performance_frame);
+                        let frames = count.min(usize::try_from(remaining).unwrap_or(usize::MAX));
+                        render_release_raw(
+                            release,
+                            self.revision.arrangement().shared_contexts(),
+                            &self.retained_contexts,
+                            &self.analytic_continuations,
+                            ctx.performance_frame,
+                            true,
+                            &mut generator[..frames],
+                        )?;
+                    }
+                    let compensation = self
+                        .compensation
+                        .as_mut()
+                        .ok_or(SessionPlaybackError::DeviceRuntime)?;
+                    let track = &self.revision.arrangement().tracks()[index];
+                    let source_input_edge = compensation.graph.tracks[index].source_input;
+                    let audio_merge_edge = compensation.graph.tracks[index].audio_merge;
+                    let generator_merge_edge = compensation.graph.tracks[index].generator_merge;
+                    compensation
+                        .edge_block(source_input_edge, audio)
+                        .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                    if ctx.has_group_input[index] {
+                        add_main_track(audio, &self.resident_source_scratch[index][..count]);
+                    }
+                    track.apply_instrument_input_gain(audio);
+                    if self.device_metering {
+                        track.instrument_meter.observe_input(audio);
+                    }
+                    compensation
+                        .edge_block(audio_merge_edge, audio)
+                        .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                    if let Some(edge) = generator_merge_edge {
+                        if !has_generator {
+                            generator.fill([0.0; 2]);
+                        }
+                        compensation
+                            .edge_block(edge, generator)
+                            .map_err(|error| SessionPlaybackError::Arrangement(error.0))?;
+                        for i in 0..count {
+                            audio[i][0] += generator[i][0];
+                            audio[i][1] += generator[i][1];
+                        }
+                    } else if has_generator {
+                        for i in 0..count {
+                            audio[i][0] += generator[i][0];
+                            audio[i][1] += generator[i][1];
+                        }
+                    }
+                    track.apply_instrument_output_gain(audio);
+                    if self.device_metering {
+                        track.instrument_meter.observe_output(audio);
+                    }
+                    Ok(())
+                })();
+                match prep_res {
+                    Ok(()) => true,
+                    Err(err) => {
+                        prep_err = Some(err);
+                        false
+                    }
+                }
+            },
+        );
+        self.render_work.finish(work_start);
+        match stage_res {
             Ok(slot) => Ok(slot),
             Err(returned) => {
                 self.device_chains[index] = returned;
-                Err(SessionPlaybackError::DeviceRuntime)
+                Err(prep_err.unwrap_or(SessionPlaybackError::DeviceRuntime))
             }
         }
     }
@@ -592,8 +614,11 @@ impl SessionPlayback {
                     }
                     return;
                 };
+                // Topological waves guarantee all Group inputs from earlier waves have
+                // already been consumed during staging, so reclaiming directly into
+                // `resident_source_scratch[index]` eliminates a full scratch copy.
                 let (owner_index, chain, err) =
-                    exec.reclaim_task(slot, &mut scratch.audio[..count]);
+                    exec.reclaim_task(slot, &mut self.resident_source_scratch[index][..count]);
                 self.device_chains[owner_index] = chain;
                 if wave_err.is_some() {
                     return;
@@ -609,7 +634,7 @@ impl SessionPlayback {
                     index,
                     ctx,
                     scratch,
-                    false,
+                    true,
                     capture,
                     return_written_mask,
                 );
@@ -625,7 +650,15 @@ impl SessionPlayback {
                     }
                     return;
                 };
-                let (owner_index, chain, err) = exec.reclaim_task(slot, &mut scratch.send[..count]);
+                let has_feeds = self
+                    .compensation
+                    .as_ref()
+                    .is_some_and(|c| !c.graph.returns[index].feeds.is_empty());
+                let (owner_index, chain, err) = if has_feeds {
+                    exec.reclaim_task(slot, &mut scratch.send[..count])
+                } else {
+                    exec.reclaim_task(slot, &mut self.return_scratch[index][..count])
+                };
                 self.return_chains[owner_index] = chain;
                 if wave_err.is_some() {
                     return;
@@ -637,13 +670,17 @@ impl SessionPlayback {
                     return;
                 }
                 let work_start = self.render_work.return_bus(index);
-                let res = self.finish_compensated_return_from_send_buf(
-                    index,
-                    ctx,
-                    scratch,
-                    capture,
-                    return_written_mask,
-                );
+                let res = if has_feeds {
+                    self.finish_compensated_return_from_send_buf(
+                        index,
+                        ctx,
+                        scratch,
+                        capture,
+                        return_written_mask,
+                    )
+                } else {
+                    self.finish_compensated_return_in_place(index, ctx, capture)
+                };
                 self.render_work.finish(work_start);
                 if let Err(err) = res {
                     *wave_err = Some(err);
