@@ -317,37 +317,27 @@ impl CaptureMidiState {
 }
 
 impl EditorView {
-    fn current_capture_transport(&self) -> CaptureTransportClock {
-        let sample_rate = self
-            .state
-            .as_ref()
-            .map_or(48_000, |s| s.project.sample_rate());
-        let (playing, arrangement_frame) = self
-            .audio_status()
-            .map(|status| (status.playing.load(Acquire), status.position.load(Acquire)))
-            .unwrap_or_else(|| (false, self.playback_start_frame()));
-        CaptureTransportClock {
-            playing,
-            arrangement_frame,
-            sample_rate,
-        }
-    }
-
     pub(super) fn sync_capture_midi_snapshot(&mut self) {
         let state = self.state.as_ref();
         let target_track = state.and_then(|s| self.live_midi_target_track(&s.project));
-        let transport = self.current_capture_transport();
+        let (transport, loop_state) = self.capture_transport_snapshot();
         let recording_midi = self.midi_editor.recorder.blocks_edits();
         let context = CaptureContext::new(
             self.project_generation,
             target_track,
             transport,
             recording_midi,
-            self.audio_pub
-                .audible_playback
-                .as_ref()
-                .filter(|audible| audible.project_generation == self.project_generation)
-                .and_then(|audible| audible.state.project.loop_region()),
+            match loop_state {
+                Some(state) => state
+                    .active_region
+                    .and_then(|(start, end)| hex_project::LoopRegion::new(start, end, true).ok()),
+                None => self
+                    .audio_pub
+                    .audible_playback
+                    .as_ref()
+                    .filter(|audible| audible.project_generation == self.project_generation)
+                    .and_then(|audible| audible.state.project.loop_region()),
+            },
         );
         self.capture_midi.publish_context(context);
     }

@@ -17,14 +17,13 @@ use hex_session::{
         CaptureAutomationBuffer, CaptureAutomationEvent, CaptureAutomationTarget,
         DeviceCaptureNormalizer, build_capture_automation,
     },
-    capture_midi::CaptureTransportClock,
     device_gesture::{
         GestureAck, GestureKey, GesturePhase, GestureRequest, GestureTarget, PluginParameterOrigin,
         PluginParameterValue,
     },
     service::Request,
 };
-use std::{sync::atomic::Ordering::Acquire, time::Instant};
+use std::time::Instant;
 
 /// Active gesture context mirrored from `GestureClient` so `Change`/`Commit`
 /// requests resolve their canonical target(s) without duplicating gesture state.
@@ -133,22 +132,6 @@ impl EditorView {
             || self.native_automation_recorder.busy()
     }
 
-    fn current_automation_capture_transport(&self) -> CaptureTransportClock {
-        let sample_rate = self
-            .state
-            .as_ref()
-            .map_or(48_000, |s| s.project.sample_rate());
-        let (playing, arrangement_frame) = self
-            .audio_status()
-            .map(|status| (status.playing.load(Acquire), status.position.load(Acquire)))
-            .unwrap_or_else(|| (false, self.playback_start_frame()));
-        CaptureTransportClock {
-            playing,
-            arrangement_frame,
-            sample_rate,
-        }
-    }
-
     fn push_capture_automation_sample(
         &mut self,
         gesture: Option<GestureKey>,
@@ -182,7 +165,7 @@ impl EditorView {
             return;
         }
         let timestamp_ns = self.capture_automation.now_ns();
-        let transport = self.current_automation_capture_transport();
+        let transport = self.current_capture_transport();
         for (target, value, discrete) in samples {
             let event = CaptureAutomationEvent {
                 generation: self.project_generation,
