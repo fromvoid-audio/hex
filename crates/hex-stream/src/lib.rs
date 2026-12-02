@@ -4,7 +4,10 @@
 //!
 //! # Dependencies
 //! Uses hex-engine/hex-project contracts, hex-media readers/conversion, hex-warp's
-//! bounded pitch/granular renderers, hex-storage closed automation readers and rtrb ownership queues.
+//! bounded pitch/granular renderers, hex-storage readers and rtrb ownership queues.
+//! On Apple silicon, the disk worker can use the existing safe qos-threads dependency
+//! once its dense live catalog is prepared. Offline work and the audio callback
+//! make no scheduling request. The OS may decline it.
 //!
 //! # Does not own
 //! Does not edit projects, own CPAL or decode/hash on callback. Only the joining control owner
