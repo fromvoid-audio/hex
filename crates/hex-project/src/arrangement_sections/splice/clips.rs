@@ -233,8 +233,8 @@ pub(in crate::arrangement_sections) fn transform_midi(
                 a.checked_add(length)
                     .ok_or(Invalid("midi section copy placement overflow"))?,
             );
-            assign_note_ids(&mut copy, next_id)?;
             add_notes(total_notes, copy.notes().len())?;
+            assign_note_ids(&mut copy, next_id)?;
             result
                 .try_reserve(1)
                 .map_err(|_| Invalid("could not reserve section midi copy"))?;
@@ -294,9 +294,30 @@ pub(in crate::arrangement_sections) fn assign_note_ids(
     clip: &mut crate::MidiClip,
     next_id: &mut u64,
 ) -> Result<(), Invalid> {
-    for note in &mut std::sync::Arc::make_mut(&mut clip.source).notes {
-        note.id = crate::NoteId(reorder::take_id(next_id)?);
+    use std::sync::Arc;
+    let count = clip.notes().len();
+    if count == 0 {
+        return Ok(());
     }
+    let end = next_id
+        .checked_add(count as u64)
+        .ok_or(Invalid("project id space exhausted"))?;
+    // Newly materialized tails already own both layers. Full copies can
+    // share just the payload or the entire source with the clipboard.
+    if Arc::get_mut(&mut clip.source)
+        .and_then(|source| Arc::get_mut(&mut source.content))
+        .is_none()
+    {
+        clip.source = Arc::new(clip.source.private_copy()?);
+    }
+    for (note, id) in Arc::make_mut(&mut clip.source)
+        .notes
+        .iter_mut()
+        .zip(*next_id..end)
+    {
+        note.id = crate::NoteId(id);
+    }
+    *next_id = end;
     Ok(())
 }
 
