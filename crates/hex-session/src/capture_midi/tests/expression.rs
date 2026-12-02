@@ -228,3 +228,50 @@ fn repeated_expression_preserves_plateau_end_before_simultaneous_axis_updates() 
     assert_eq!(points[12].0, 3_000_000_000);
     assert_eq!((points[12].1.pressure, points[12].1.timbre), (70, 80));
 }
+
+#[test]
+fn planner_refuses_expression_loss_but_coalesces_equal_times_at_capacity() {
+    let (editor, track) = instrument_project();
+    let target = CaptureTarget::Arrangement {
+        cursor_frame: 0,
+        overdub: false,
+    };
+    for playing in [false, true] {
+        let mut buf = CaptureMidiBuffer::new();
+        push_note(&mut buf, track, 60, 100, 1100, playing, 0, 48_000);
+        let clock = CaptureTransportClock {
+            playing,
+            arrangement_frame: 48_000,
+            sample_rate: 48_000,
+        };
+        let mut phrase = buf
+            .extract_latest_phrase(0, track, 1_100_000_000, clock)
+            .unwrap();
+        let samples = &mut phrase.notes[0].expression_samples;
+        let max = hex_project::MAX_NOTE_EXPRESSION_POINTS;
+        for i in 0..=max {
+            samples.push((
+                100_000_000 + i as u64 * 10_000_000,
+                NoteExpression {
+                    pressure: (i % 128) as u8,
+                    ..NoteExpression::default()
+                },
+            ));
+        }
+        let plan = |p: &CapturedPhrase| build_capture_midi(editor.project(), p, target);
+        assert_eq!(
+            plan(&phrase).unwrap_err(),
+            "too many captured expression points"
+        );
+        let samples = &mut phrase.notes[0].expression_samples;
+        samples[max].0 = samples[max - 1].0;
+        plan(&phrase).unwrap();
+        for invalid in [99_999_999, 150_000_000, 1_100_000_001] {
+            phrase.notes[0].expression_samples[max].0 = invalid;
+            assert_eq!(
+                plan(&phrase).unwrap_err(),
+                "invalid captured expression time"
+            );
+        }
+    }
+}
