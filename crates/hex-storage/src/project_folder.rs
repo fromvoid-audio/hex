@@ -556,22 +556,7 @@ fn collect_sample_at(
     let (temp_name, mut file) = staged.ok_or(StorageError::Invalid(
         "could not reserve sample staging filename",
     ))?;
-    {
-        let mut reader = BufReader::new(input.take(len));
-        loop {
-            check_cancelled(&cancelled)?;
-            let bytes = reader.fill_buf()?;
-            if bytes.is_empty() {
-                break;
-            }
-            file.write_all(bytes)?;
-            let count = bytes.len();
-            reader.consume(count);
-        }
-        if reader.into_inner().limit() != 0 {
-            return Err(io::Error::other("generated sample changed while saving").into());
-        }
-    }
+    copy_sample(&input, &mut file, &cancelled)?;
     file.sync_all()?;
     check_cancelled(&cancelled)?;
     let _published = publication::publish_new_isolated_at(&dir_fd, &mut file, &temp_name, name)?;
@@ -748,23 +733,8 @@ pub fn collect_sample(
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => return Err(error.into()),
     }
-    let len = input.metadata()?.len();
     let mut temporary = replacement::prepare_temp_with(&directory, None, |file| {
-        let mut input = BufReader::new(input.take(len));
-        loop {
-            check_cancelled(&cancelled)?;
-            let bytes = input.fill_buf()?;
-            if bytes.is_empty() {
-                break;
-            }
-            file.write_all(bytes)?;
-            let count = bytes.len();
-            input.consume(count);
-        }
-        if input.into_inner().limit() != 0 {
-            return Err(io::Error::other("generated sample changed while saving"));
-        }
-        Ok(())
+        copy_sample(&input, file, &cancelled)
     })?;
     check_cancelled(&cancelled)?;
     let mut staged = File::open(&temporary.path)?;
@@ -779,19 +749,59 @@ pub fn collect_sample(
     files::finish_publication(&temporary.path, &target).map_err(|(_, error)| error.into())
 }
 
+// Generated takes can span gigabytes. Amortize reads without relying on
+// timestamps as proof of content equality.
+const SAMPLE_IO_BYTES: usize = 128 * 1024;
+
+fn verify_sample_unchanged(file: &File, before: &fs::Metadata) -> io::Result<()> {
+    let after = file.metadata()?;
+    #[cfg(unix)]
+    let changed = {
+        use std::os::unix::fs::MetadataExt;
+        (before.ctime(), before.ctime_nsec()) != (after.ctime(), after.ctime_nsec())
+    };
+    #[cfg(not(unix))]
+    let changed = false;
+    if changed || before.len() != after.len() || before.modified().ok() != after.modified().ok() {
+        return Err(io::Error::other("generated sample changed while saving"));
+    }
+    Ok(())
+}
+
+fn copy_sample(input: &File, file: &mut File, cancelled: &impl Fn() -> bool) -> io::Result<()> {
+    let before = input.metadata()?;
+    let mut reader = BufReader::with_capacity(SAMPLE_IO_BYTES, input.take(before.len()));
+    loop {
+        check_cancelled(cancelled)?;
+        let bytes = reader.fill_buf()?;
+        if bytes.is_empty() {
+            break;
+        }
+        file.write_all(bytes)?;
+        let count = bytes.len();
+        reader.consume(count);
+    }
+    if reader.into_inner().limit() != 0 {
+        return Err(io::Error::other("generated sample changed while saving"));
+    }
+    verify_sample_unchanged(input, &before)
+}
+
 fn same_bytes(a: &mut File, b: File, cancelled: &impl Fn() -> bool) -> io::Result<bool> {
-    // Generated takes can span gigabytes. Amortize reads without trusting
-    // timestamps or skipping byte verification on subsequent saves.
-    const COMPARE_BYTES: usize = 128 * 1024;
-    let mut a = BufReader::with_capacity(COMPARE_BYTES, a);
-    let mut b = BufReader::with_capacity(COMPARE_BYTES, b);
+    let left = a.metadata()?;
+    let right = b.metadata()?;
+    let mut a = BufReader::with_capacity(SAMPLE_IO_BYTES, a.take(left.len()));
+    let mut b = BufReader::with_capacity(SAMPLE_IO_BYTES, b.take(right.len()));
     loop {
         check_cancelled(cancelled)?;
         let a_buf = a.fill_buf()?;
         let b_buf = b.fill_buf()?;
         let len = a_buf.len().min(b_buf.len());
         if len == 0 {
-            return Ok(a_buf.is_empty() && b_buf.is_empty());
+            let equal = a_buf.is_empty() && b_buf.is_empty();
+            verify_sample_unchanged(a.get_ref().get_ref(), &left)?;
+            verify_sample_unchanged(b.get_ref().get_ref(), &right)?;
+            return Ok(equal && a.get_ref().limit() == 0 && b.get_ref().limit() == 0);
         }
         if a_buf[..len] != b_buf[..len] {
             return Ok(false);
@@ -967,6 +977,35 @@ mod tests {
         let error = Destination::prepare(chosen, false).err().unwrap();
         assert!(error.to_string().contains("project folder"), "{error}");
         assert!(fs::read_dir(parent).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn growing_sample_during_collection_or_comparison_cannot_be_accepted() {
+        let files = Files::new();
+        let source = files.0.join("original.wav");
+        let root = files.0.join("project");
+        fs::create_dir(&root).unwrap();
+        let name = Path::new("recorded/take.wav");
+        let target = root.join(SAMPLES).join(name);
+        for exists in [false, true] {
+            fs::write(&source, b"same").unwrap();
+            if exists {
+                collect_sample(&root, name, &source, || false).unwrap();
+            }
+            let calls = std::cell::Cell::new(0);
+            let result = collect_sample(&root, name, &source, || {
+                calls.set(calls.get() + 1);
+                if calls.get() == 2 {
+                    fs::write(&source, b"same plus new bytes").unwrap();
+                }
+                false
+            });
+            assert!(result.is_err());
+            assert_eq!(target.exists(), exists);
+            if exists {
+                assert_eq!(fs::read(&target).unwrap(), b"same");
+            }
+        }
     }
 
     #[test]
