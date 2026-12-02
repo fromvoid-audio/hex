@@ -591,5 +591,20 @@ fn inserting_time_counts_retained_linked_sources_once() {
         Project::from_snapshot(project.snapshot()).unwrap(),
         *project
     );
+    // Track duplication makes independent copies, so the same placements
+    // exceed capacity there. Refuse before allocating any new identities.
+    let selection = crate::TrackSelectionIds::new(&[track]).unwrap();
+    let clipboard = project.capture_tracks(&selection, false).unwrap();
+    let mut candidate = project.clone();
+    let result = crate::track_clipboard::paste(
+        &mut candidate,
+        &clipboard,
+        crate::TrackDestination {
+            parent_group: None,
+            before: None,
+        },
+    );
+    assert_eq!(result, Err(Invalid("midi note limit reached")));
+    assert_eq!(candidate, *project);
     assert!(editor.undo());
 }

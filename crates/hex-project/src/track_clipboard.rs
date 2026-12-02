@@ -120,6 +120,45 @@ impl Project {
     }
 }
 
+/// Track paste makes every copied MIDI placement independent, including
+/// placements that shared a single source when the clipboard was captured.
+fn check_capacity(project: &Project, clipboard: &TrackClipboard) -> Result<(), Invalid> {
+    if project
+        .session
+        .cells
+        .len()
+        .saturating_add(clipboard.cells.len())
+        > crate::MAX_SESSION_CELLS
+    {
+        return Err(Invalid("session cell limit reached"));
+    }
+    let mut clips = 0_usize;
+    let mut notes = 0_usize;
+    for track in &clipboard.tracks {
+        clips += track.clips().len() + track.midi_clips().len();
+        for clip in track.midi_clips() {
+            notes = notes.saturating_add(clip.notes().len());
+        }
+    }
+    for cell in &clipboard.cells {
+        match &cell.content {
+            SessionCellContent::Audio(_) => clips += 1,
+            SessionCellContent::Midi(clip) => {
+                clips += 1;
+                notes = notes.saturating_add(clip.source.notes.len());
+            }
+            SessionCellContent::Stop => {}
+        }
+    }
+    if clips != 0 && crate::midi::clip_count(project).saturating_add(clips) > crate::MAX_CLIPS {
+        return Err(Invalid("clip limit reached"));
+    }
+    if notes != 0 && crate::midi::note_count(project).saturating_add(notes) > crate::MAX_NOTES {
+        return Err(Invalid("midi note limit reached"));
+    }
+    Ok(())
+}
+
 pub(crate) fn paste(
     project: &mut Project,
     clipboard: &TrackClipboard,
@@ -152,6 +191,7 @@ pub(crate) fn paste(
             return Err(Invalid("copied session scene no longer exists"));
         }
     }
+    check_capacity(project, clipboard)?;
     let (first, last) = project.allocate_id_range(clipboard.tracks.len())?;
     let mut remap = BTreeMap::new();
     for (offset, track) in clipboard.tracks.iter().enumerate() {
