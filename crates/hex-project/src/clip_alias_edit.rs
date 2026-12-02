@@ -264,8 +264,8 @@ impl Plan {
             && !self.explicit
             && self.writes.is_empty()
             && Arc::ptr_eq(&before.aliases, &project.aliases)
-            && before.session.cells.is_empty()
-            && project.session.cells.is_empty()
+            && (Arc::ptr_eq(&before.session.0, &project.session.0)
+                || (before.session.cells.is_empty() && project.session.cells.is_empty()))
             && before.tracks.len() == project.tracks.len()
             && before
                 .tracks
