@@ -257,9 +257,7 @@ fn audio_fragments(
         .filter(|n| *n <= crate::MAX_CLIPS)
         .ok_or(Invalid("clip limit reached"))?;
     let mut root = original.clone();
-    if let Some(edit) = root.audio_edit_mut() {
-        edit.freeze_processing(std::sync::Arc::clone(old))?;
-    }
+    root.freeze_processing(old)?;
     let mut fragments = Vec::new();
     fragments
         .try_reserve_exact(cuts.len() - 1)
@@ -272,7 +270,7 @@ fn audio_fragments(
         };
         let mut fragment = crate::edit::retained_audio_fragment(&root, pair[0], pair[1], id, old)?;
         let mut destination = frames.map(pair[0])?;
-        if let Some(edit) = fragment.audio_edit_mut()
+        if let Some(edit) = &mut fragment.edit
             && let Some(start) = edit.live_musical_start()
         {
             // The checked frame inverse may lie one raw beat unit before a
@@ -287,6 +285,7 @@ fn audio_fragments(
             } else {
                 start
             };
+            let edit = std::sync::Arc::make_mut(edit);
             edit.timing = crate::AudioClipTiming::Musical(preview.map_beat(start)?);
             destination = edit.retain_moved_frame_span(destination, pair[1] - pair[0], new)?;
         }
