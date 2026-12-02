@@ -320,13 +320,6 @@ fn render_arrangement_bounce_partitioned(
         &mut inputs,
         block_frames,
     )?;
-    let mut audio = Vec::new();
-    audio
-        .try_reserve_exact(
-            usize::try_from(maximum)
-                .map_err(|_| ExportError::Invalid("bounce allocation overflows"))?,
-        )
-        .map_err(|_| ExportError::Invalid("could not reserve bounce samples"))?;
     let mut block = [[0.0; 2]; FRAMES_PER_BLOCK];
     let mut remaining_latency = latency;
     while remaining_latency != 0 {
@@ -339,6 +332,31 @@ fn render_arrangement_bounce_partitioned(
         remaining_latency -= count as u64;
         control.advance(count);
     }
+    // The writer uses whole native blocks except at EOF. Keep smaller
+    // provider partitions and fallible provider finalization ahead of
+    // staging, so a provider error cannot leave an unpublished WAV.
+    if !include_tails
+        && inputs.foreign.is_none()
+        && inputs.pages.is_none()
+        && block_frames == FRAMES_PER_BLOCK
+    {
+        return publish_encoded(
+            path,
+            rate,
+            start,
+            frames,
+            &Publication::CreateNew,
+            ExportFormat::Float32,
+            || Ok(ExactResidentBounce { playback, control }),
+        );
+    }
+    let mut audio = Vec::new();
+    audio
+        .try_reserve_exact(
+            usize::try_from(maximum)
+                .map_err(|_| ExportError::Invalid("bounce allocation overflows"))?,
+        )
+        .map_err(|_| ExportError::Invalid("could not reserve bounce samples"))?;
     let mut rendered = 0;
     let mut quiet_frames = 0_u64;
     let mut tail_quiescent = false;
@@ -482,4 +500,30 @@ fn render_arrangement_bounce_partitioned(
             })
         },
     )
+}
+
+/// Exact resident ranges have a known WAV length and need no PCM staging.
+struct ExactResidentBounce<'a> {
+    playback: Box<SessionPlayback>,
+    control: &'a ExportControl,
+}
+
+impl BlockRenderer for ExactResidentBounce<'_> {
+    fn render_block(&mut self, output: &mut [hex_engine::Frame]) -> Result<(), ExportError> {
+        for block in output.chunks_mut(FRAMES_PER_BLOCK) {
+            self.control.check()?;
+            self.playback
+                .render(block)
+                .map_err(ExportError::SessionRender)?;
+            if block.iter().flatten().any(|s| !s.is_finite()) {
+                return Err(ExportError::Invalid("bounce produced a non-finite sample"));
+            }
+            self.control.advance(block.len());
+        }
+        Ok(())
+    }
+
+    fn before_publication(&mut self) -> Result<(), ExportError> {
+        self.control.check()
+    }
 }
