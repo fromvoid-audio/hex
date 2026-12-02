@@ -1146,6 +1146,9 @@ fn unique_reserves_all_note_identities_before_detaching_in_selection_order() {
     let (mut editor, _, first) = midi();
     let second = duplicate(&mut editor, first);
     let mut limited = editor.project().clone();
+    let stale = ClipId(limited.next_id);
+    assert!(crate::clip_alias_commands::unique(&mut limited, vec![first, stale]).is_err());
+    assert_eq!(limited, *editor.project());
     limited.next_id = u64::MAX - 1;
     let before = limited.clone();
     assert!(crate::clip_alias_commands::unique(&mut limited, vec![second, first]).is_err());

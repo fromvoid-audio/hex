@@ -174,35 +174,58 @@ pub(crate) fn unique(project: &mut Project, clips: Vec<ClipId>) -> Result<Create
         return Err(Invalid("invalid make unique selection"));
     }
     let count = detached_note_count(project, &selected)?;
+    // Prepare every independent payload before reserving IDs. The live
+    // traversal is in song order; identity assignment stays in caller order.
+    let mut copies = std::collections::BTreeMap::new();
+    let mut found = 0;
+    for (id, placement) in super::clip_alias::placements(project) {
+        if !selected.contains(&id) {
+            continue;
+        }
+        found += 1;
+        if project.clip_alias(id).is_some()
+            && let super::clip_alias::Placement::Midi { source, .. } = placement
+        {
+            copies.insert(id, source.private_copy()?.content);
+        }
+    }
+    if found != selected.len() {
+        return Err(Invalid("selected clip no longer exists"));
+    }
     let mut next = if count == 0 {
         project.next_id
     } else {
         project.allocate_id_range(count)?.0
     };
-    for clip in clips {
-        let midi = project.midi_source(clip);
-        if midi.is_none()
-            && project.clip(clip).is_none()
-            && !project.session.cells.iter().any(
-                |cell| matches!(&cell.content,SessionCellContent::Audio(audio) if audio.id==clip),
-            )
-        {
-            return Err(Invalid("selected clip no longer exists"));
-        }
-        if project.clip_alias(clip).is_none() {
-            continue;
-        }
-        if let Some(source) = midi {
-            let mut copy = source.private_copy()?;
-            for note in &mut copy.notes {
+    for id in clips {
+        if let Some(content) = copies.get_mut(&id) {
+            for note in &mut Arc::make_mut(content).notes {
                 note.id = crate::NoteId(next);
                 next += 1;
             }
-            project.midi_source_mut(clip)?.content = copy.content;
         }
-        Arc::make_mut(&mut project.aliases).members.remove(&clip);
+        if project.aliases.members.contains_key(&id) {
+            Arc::make_mut(&mut project.aliases).members.remove(&id);
+        }
     }
     debug_assert_eq!(next, project.next_id);
+    if !copies.is_empty() {
+        for row in &mut project.tracks {
+            for index in 0..row.midi_clips().len() {
+                if let Some(content) = copies.remove(&row.midi_clips()[index].id()) {
+                    Arc::make_mut(&mut row.content.midi_clips[index].source).content = content;
+                }
+            }
+        }
+        for cell in &mut project.session.cells {
+            if let SessionCellContent::Midi(clip) = &mut cell.content
+                && let Some(content) = copies.remove(&clip.id)
+            {
+                Arc::make_mut(&mut clip.source).content = content;
+            }
+        }
+        debug_assert!(copies.is_empty());
+    }
     prune(project);
     Ok(Created::None)
 }
