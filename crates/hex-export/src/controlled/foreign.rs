@@ -25,26 +25,14 @@ pub fn render_prepared_with_foreign(
         control,
         publication,
     } = spec;
-    match signal {
-        ExportSignal::Main => render_linear_main_with_foreign(
-            ForeignLinearExportSpec {
-                path,
-                revision,
-                resources,
-                start,
-                frames,
-                format,
-                control,
-                publication,
-            },
-            pages,
-            foreign,
-        ),
+    let latency = main_compensation(&revision, &signal, frames);
+    let selection = match signal {
+        ExportSignal::Main => None,
         ExportSignal::Stems(stems) => {
             if !matches!(publication, Publication::CreateNew) {
                 return Err(ExportError::Invalid("stem batches require a new directory"));
             }
-            super::stems::render_stems_using_pages_and_foreign(
+            return super::stems::render_stems_using_pages_and_foreign(
                 super::stems::StemBatchSpec {
                     path,
                     revision,
@@ -57,89 +45,15 @@ pub fn render_prepared_with_foreign(
                 },
                 pages,
                 foreign,
-            )
+            );
         }
         ExportSignal::CapturedMix(ids) => {
             if ids.is_empty() {
                 return Err(ExportError::Invalid("export output selection is empty"));
             }
-            let block_frames = foreign.max_block_frames().min(FRAMES_PER_BLOCK);
-            if block_frames == 0 || frames == 0 {
-                return Err(ExportError::Invalid(
-                    "invalid foreign export block or range",
-                ));
-            }
-            control.claim()?;
-            let sample_rate = revision.arrangement().sample_rate();
-            let rendered_frames = compensated_frames(start, frames, 0)?;
-            let mut storage = Vec::new();
-            let storage = &mut storage;
-            publish_encoded(
-                path,
-                sample_rate,
-                start,
-                frames,
-                publication,
-                format,
-                move || {
-                    let mut inputs = crate::bounce::RenderInputs {
-                        pages,
-                        foreign: Some(foreign),
-                    };
-                    let playback = prepare_runtime_with_inputs(
-                        RuntimePrepSpec {
-                            revision,
-                            resources,
-                            start,
-                            frames: rendered_frames,
-                            control,
-                        },
-                        foreign_linear_runtime,
-                        || {},
-                        &mut inputs,
-                        block_frames,
-                    )?;
-                    let plan = playback
-                        .output_capture_plan(&ids, block_frames)
-                        .map_err(|_| ExportError::Invalid("invalid export output selection"))?;
-                    let buffers = super::runtime_prep::capture_views(storage, &plan)?;
-                    Ok(ForeignCapturedRenderer {
-                        playback,
-                        inputs,
-                        plan,
-                        buffers,
-                        block_frames,
-                        control: control.clone(),
-                    })
-                },
-            )
+            Some(ids)
         }
-    }
-}
-
-/// Render linear Main through independently owned offline processors and,
-/// optionally, verified pages. Both owners finish before publication. Their
-/// custody remains with the caller and failures abort the staged export.
-pub fn render_linear_main_with_foreign(
-    spec: ForeignLinearExportSpec<'_>,
-    pages: Option<&mut dyn PreparedExportPages>,
-    foreign: &mut dyn crate::ForeignBounceRenderer,
-) -> Result<ExportReport, ExportError> {
-    if foreign.requires_realtime_fallback() {
-        return Err(ExportError::Invalid(
-            "offline vst3 plugin requires real-time render fallback",
-        ));
-    }
-    let ForeignLinearExportSpec {
-        path,
-        revision,
-        resources,
-        start,
-        frames,
-        format,
-        control,
-        publication,
-    } = spec;
+    };
     let block_frames = foreign.max_block_frames().min(FRAMES_PER_BLOCK);
     if block_frames == 0 || frames == 0 {
         return Err(ExportError::Invalid(
@@ -148,8 +62,9 @@ pub fn render_linear_main_with_foreign(
     }
     control.claim()?;
     let sample_rate = revision.arrangement().sample_rate();
-    let latency = main_compensation(&revision, &ExportSignal::Main, frames);
     let rendered_frames = compensated_frames(start, frames, latency)?;
+    let mut storage = Vec::new();
+    let storage = &mut storage;
     publish_encoded(
         path,
         sample_rate,
@@ -157,7 +72,7 @@ pub fn render_linear_main_with_foreign(
         frames,
         publication,
         format,
-        || {
+        move || {
             let mut inputs = crate::bounce::RenderInputs {
                 pages,
                 foreign: Some(foreign),
@@ -175,7 +90,17 @@ pub fn render_linear_main_with_foreign(
                 &mut inputs,
                 block_frames,
             )?;
-            let mut renderer = ForeignLinearRenderer {
+            let capture = if let Some(ids) = selection {
+                let plan = playback
+                    .output_capture_plan(&ids, block_frames)
+                    .map_err(|_| ExportError::Invalid("invalid export output selection"))?;
+                let buffers = super::runtime_prep::capture_views(storage, &plan)?;
+                Some(ForeignSelection { plan, buffers })
+            } else {
+                None
+            };
+            let mut renderer = ForeignRenderer {
+                capture,
                 playback,
                 inputs,
                 block_frames,
@@ -187,6 +112,41 @@ pub fn render_linear_main_with_foreign(
     )
 }
 
+/// Render linear Main through independently owned offline processors and,
+/// optionally, verified pages. Both owners finish before publication. Their
+/// custody remains with the caller and failures abort the staged export.
+pub fn render_linear_main_with_foreign(
+    spec: ForeignLinearExportSpec<'_>,
+    pages: Option<&mut dyn PreparedExportPages>,
+    foreign: &mut dyn crate::ForeignBounceRenderer,
+) -> Result<ExportReport, ExportError> {
+    let ForeignLinearExportSpec {
+        path,
+        revision,
+        resources,
+        start,
+        frames,
+        format,
+        control,
+        publication,
+    } = spec;
+    render_prepared_with_foreign(
+        ExportJobSpec {
+            path,
+            revision,
+            resources,
+            start,
+            frames,
+            signal: ExportSignal::Main,
+            format,
+            control,
+            publication,
+        },
+        pages,
+        foreign,
+    )
+}
+
 pub(crate) fn foreign_linear_runtime(
     revision: Arc<PreparedRevision>,
     resources: Option<&PreparedDeviceResources>,
@@ -195,64 +155,47 @@ pub(crate) fn foreign_linear_runtime(
     SessionPlayback::new_linear_arrangement_export_with_foreign(revision, resources)
 }
 
-struct ForeignCapturedRenderer<'p, 'pages, 'f, 'pcm> {
-    playback: Box<SessionPlayback>,
-    inputs: crate::bounce::RenderInputs<'p, 'pages, 'f>,
+struct ForeignSelection<'pcm> {
     plan: OutputCapturePlan,
     buffers: Vec<&'pcm mut [Frame]>,
-    block_frames: usize,
-    control: ExportControl,
 }
 
-impl BlockRenderer for ForeignCapturedRenderer<'_, '_, '_, '_> {
-    fn render_block(&mut self, frames: &mut [Frame]) -> Result<(), ExportError> {
-        for chunk in frames.chunks_mut(self.block_frames) {
-            self.control.check()?;
-            let mut capture = OutputCapture::new(&self.plan, &mut self.buffers);
-            let provider = self
-                .inputs
-                .foreign
-                .as_deref_mut()
-                .ok_or(ExportError::Invalid("offline vst3 renderer unavailable"))?;
-            crate::bounce::render_capture(
-                &mut self.playback,
-                chunk,
-                &mut capture,
-                self.inputs.pages.as_deref_mut(),
-                Some(provider),
-                None,
-                &self.control,
-            )?;
-            mix_outputs(chunk, (0..self.plan.ids().len()).map(|i| capture.output(i)))?;
-            self.control.advance(chunk.len());
-        }
-        self.control.check()
-    }
-
-    fn before_publication(&mut self) -> Result<(), ExportError> {
-        if let Some(pages) = self.inputs.pages.as_deref_mut() {
-            pages.finish(&self.control)?;
-        }
-        if let Some(foreign) = self.inputs.foreign.as_deref_mut() {
-            foreign.finish(&self.control)?;
-        }
-        self.control.begin_publication()
-    }
-}
-
-struct ForeignLinearRenderer<'p, 'pages, 'f> {
+struct ForeignRenderer<'p, 'pages, 'f, 'pcm> {
     playback: Box<SessionPlayback>,
     inputs: crate::bounce::RenderInputs<'p, 'pages, 'f>,
+    capture: Option<ForeignSelection<'pcm>>,
     block_frames: usize,
     control: ExportControl,
 }
 
-impl BlockRenderer for ForeignLinearRenderer<'_, '_, '_> {
+impl BlockRenderer for ForeignRenderer<'_, '_, '_, '_> {
     fn render_block(&mut self, frames: &mut [Frame]) -> Result<(), ExportError> {
         for chunk in frames.chunks_mut(self.block_frames) {
             self.control.check()?;
-            self.inputs
-                .render(&mut self.playback, chunk, &self.control)?;
+            if let Some(selection) = &mut self.capture {
+                let mut capture = OutputCapture::new(&selection.plan, &mut selection.buffers);
+                let provider = self
+                    .inputs
+                    .foreign
+                    .as_deref_mut()
+                    .ok_or(ExportError::Invalid("offline vst3 renderer unavailable"))?;
+                crate::bounce::render_capture(
+                    &mut self.playback,
+                    chunk,
+                    &mut capture,
+                    self.inputs.pages.as_deref_mut(),
+                    Some(provider),
+                    None,
+                    &self.control,
+                )?;
+                mix_outputs(
+                    chunk,
+                    (0..selection.plan.ids().len()).map(|i| capture.output(i)),
+                )?;
+            } else {
+                self.inputs
+                    .render(&mut self.playback, chunk, &self.control)?;
+            }
             self.control.advance(chunk.len());
         }
         self.control.check()
