@@ -141,7 +141,6 @@ fn scan_frames_flags(frames: &[Frame]) -> (bool, bool, bool, bool) {
 // maps directly to branchless NEON `fminnm.4s`/`fmaxnm.4s`. Keeping TPDF offsets
 // in registers eliminates the 2 KiB stack buffer (and its per-block `bzero`) and
 // avoids store-to-load forwarding stalls while emitting `uzp1.8h`/`xtn.4h` stores.
-#[allow(clippy::manual_clamp)]
 #[inline(never)]
 fn encode_pcm16_nonzero_in_range(
     dither: Pcm16Quantiser,
@@ -157,23 +156,20 @@ fn encode_pcm16_nonzero_in_range(
         pos = pos.wrapping_add(8);
         let (o2, _) = dst.as_chunks_mut::<2>();
         for i in 0..4 {
-            let scaled = s[i] * 32_767.0 + d0[i];
-            let rounded = scaled.round().min(32_767.0).max(-32_767.0);
-            o2[i] = ((rounded as i32) as i16).to_le_bytes();
+            let rounded = Pcm16Quantiser::round_in_range(s[i], d0[i]);
+            o2[i] = (rounded as i16).to_le_bytes();
         }
         for i in 0..4 {
-            let scaled = s[i + 4] * 32_767.0 + d1[i];
-            let rounded = scaled.round().min(32_767.0).max(-32_767.0);
-            o2[i + 4] = ((rounded as i32) as i16).to_le_bytes();
+            let rounded = Pcm16Quantiser::round_in_range(s[i + 4], d1[i]);
+            o2[i + 4] = (rounded as i16).to_le_bytes();
         }
     }
     let (o_rem_chunks, _) = o_rem.as_chunks_mut::<2>();
     for (&sample, dst) in s_rem.iter().zip(o_rem_chunks) {
         let d = dither.tpdf_offset(pos);
         pos = pos.wrapping_add(1);
-        let scaled = sample * 32_767.0 + d;
-        let rounded = scaled.round().min(32_767.0).max(-32_767.0);
-        *dst = ((rounded as i32) as i16).to_le_bytes();
+        let rounded = Pcm16Quantiser::round_in_range(sample, d);
+        *dst = (rounded as i16).to_le_bytes();
     }
 }
 
@@ -196,10 +192,9 @@ fn encode_pcm16_nonzero_chunk(
             let sample = s[i];
             let over = sample.abs() > 1.0;
             let clamped = sample.min(1.0).max(-1.0);
-            let scaled = clamped * 32_767.0 + d[i];
-            let rounded = scaled.round().min(32_767.0).max(-32_767.0);
+            let rounded = Pcm16Quantiser::round_in_range(clamped, d[i]);
             clipped += u64::from(over);
-            o2[i] = ((rounded as i32) as i16).to_le_bytes();
+            o2[i] = (rounded as i16).to_le_bytes();
         }
     }
     let (o_rem_chunks, _) = o_rem.as_chunks_mut::<2>();
@@ -208,10 +203,9 @@ fn encode_pcm16_nonzero_chunk(
         pos = pos.wrapping_add(1);
         let over = sample.abs() > 1.0;
         let clamped = sample.min(1.0).max(-1.0);
-        let scaled = clamped * 32_767.0 + d;
-        let rounded = scaled.round().min(32_767.0).max(-32_767.0);
+        let rounded = Pcm16Quantiser::round_in_range(clamped, d);
         clipped += u64::from(over);
-        *dst = ((rounded as i32) as i16).to_le_bytes();
+        *dst = (rounded as i16).to_le_bytes();
     }
     clipped
 }
@@ -395,7 +389,7 @@ pub(crate) fn quantise_integer_block(
     if out.len() != frames.len() {
         return Err(ExportError::Invalid("incorrect PCM block size"));
     }
-    let (all_finite, any_nonzero, _, no_overs) = scan_frames_flags(frames);
+    let (all_finite, any_nonzero, all_nonzero, no_overs) = scan_frames_flags(frames);
     if !all_finite {
         return Err(ExportError::Invalid("render produced a non-finite sample"));
     }
@@ -407,6 +401,23 @@ pub(crate) fn quantise_integer_block(
         ExportFormat::Pcm24 | ExportFormat::Flac24 if no_overs => {
             for (sample, dst) in frames.as_flattened().iter().zip(out.as_flattened_mut()) {
                 *dst = round_pcm24(*sample);
+            }
+            Ok(0)
+        }
+        ExportFormat::Pcm16 | ExportFormat::Flac16 if no_overs && all_nonzero => {
+            let mut pos = start.wrapping_mul(2);
+            let (groups, rem) = frames.as_flattened().as_chunks::<4>();
+            let (slots, rest) = out.as_flattened_mut().as_chunks_mut::<4>();
+            for (group, slot) in groups.iter().zip(slots) {
+                let offsets = dither.tpdf_offsets_4(pos);
+                for i in 0..4 {
+                    slot[i] = Pcm16Quantiser::round_in_range(group[i], offsets[i]);
+                }
+                pos = pos.wrapping_add(4);
+            }
+            for (&sample, slot) in rem.iter().zip(rest) {
+                *slot = Pcm16Quantiser::round_in_range(sample, dither.tpdf_offset(pos));
+                pos = pos.wrapping_add(1);
             }
             Ok(0)
         }
