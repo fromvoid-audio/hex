@@ -125,6 +125,10 @@ for name, package in packages.items():
         if (target in BOUNDARIES and name not in BOUNDARIES[target]
                 and not (dep['kind'] == 'build'
                          and name in BUILD_BOUNDARIES.get(target, set()))
+                # Dense live disk workers may request QoS once after preparation.
+                and not (name == 'hex-stream' and target == 'qos-threads'
+                         and dep['kind'] is None and dep.get('target')
+                         == 'cfg(all(target_os = "macos", target_arch = "aarch64"))')
                 # Only safe CPU-clock probes, never a production audio edge.
                 and not (dep['kind'] == 'dev' and name == 'hex-audio'
                          and target == 'rustix'
