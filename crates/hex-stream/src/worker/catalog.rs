@@ -366,7 +366,7 @@ pub(super) fn build_catalog_with_progress(
     if definitions.len() > config.max_sources {
         return Err(StreamFailureKind::CapacityExhausted);
     }
-    let window_bytes = playback_window_bytes(config, &definitions);
+    let window_bytes = playback_window_bytes(*config, &definitions);
     let max_open_readers = (config.max_reader_scratch_bytes / hex_media::VERIFIED_WAV_PAGE_BYTES)
         .clamp(1, MAX_OPEN_STREAM_READERS);
     let mut catalog_path_bytes = 0_usize;
