@@ -458,3 +458,60 @@ fn progressive_import_preserves_separate_edits_and_refused_parts_do_not_consume_
     assert!(editor.redo());
     assert_eq!(editor.project().tracks()[0].clips().len(), 3);
 }
+
+#[test]
+fn edits_during_new_track_import_undo_before_the_whole_drop() {
+    let (mut editor, original, _) = fixture();
+    let part = |editor: &mut Editor, name: &str, refuse: bool| {
+        editor.execute_grouped_audio_imports_prepared(
+            vec![Command::ImportPreparedAudioTrackAt {
+                name: name.into(),
+                before_track: Some(original),
+                start: 17,
+                path: name.into(),
+                source_sample_rate: 48_000,
+                source_frames: 50,
+                playback_frames: 50,
+                conversion_version: 0,
+            }],
+            AudioImportWarp::Off,
+            None,
+            Some(99),
+            |_, _| {
+                if refuse {
+                    Err(Invalid("refused"))
+                } else {
+                    Ok(())
+                }
+            },
+        )
+    };
+    part(&mut editor, "one", false).unwrap();
+    editor.execute(Command::ToggleMute(original)).unwrap();
+    editor
+        .execute(Command::AddTrack {
+            name: "other".into(),
+        })
+        .unwrap();
+    assert!(part(&mut editor, "not installed", true).is_err());
+    let (added, ()) = part(&mut editor, "two", false).unwrap();
+    let Created::Imported { track, clip, .. } = added[0] else {
+        panic!("import result")
+    };
+    assert!(editor.undo()); // independently added track
+    assert_eq!(editor.project().tracks().len(), 3);
+    assert!(editor.project().track(original).unwrap().muted());
+    assert_eq!(editor.project().track(track).unwrap().clips()[0].id(), clip);
+    assert!(editor.undo()); // mute
+    assert!(!editor.project().track(original).unwrap().muted());
+    assert_eq!(editor.project().tracks().len(), 3);
+    assert!(editor.undo()); // whole import
+    assert_eq!(editor.project().tracks().len(), 1);
+    assert!(part(&mut editor, "late", false).is_err());
+    assert!(editor.redo());
+    assert_eq!(editor.project().tracks().len(), 3);
+    assert!(editor.redo());
+    assert!(editor.project().track(original).unwrap().muted());
+    assert!(editor.redo());
+    assert_eq!(editor.project().tracks().len(), 4);
+}

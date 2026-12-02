@@ -20,6 +20,8 @@ use std::sync::Arc;
 /// Bounded snapshot history on the control thread. Oldest edits expire at capacity.
 /// IDs never rewind across undo, redo or branching, so stale references stay stale.
 struct HistoryEntry {
+    // The single undo edge created by a progressive new-track drop.
+    track_import: Option<u64>,
     project: Arc<Project>,
     midi_effect: Option<crate::MidiHistoryEffect>,
     // Structural intent can affect only markers in an empty arrangement.
@@ -259,6 +261,7 @@ impl Editor {
             self.undo.pop_front();
         }
         self.undo.push_back(HistoryEntry {
+            track_import: None,
             project: previous,
             midi_effect,
             section_publication,
