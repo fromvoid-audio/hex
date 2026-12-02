@@ -150,7 +150,7 @@ impl Session {
         let resident = ResidentAsset {
             source_audio: prepared.source_audio,
             audio: staged_audio,
-            waveform: Arc::new(prepared.waveform),
+            waveform: prepared.waveform,
             frames,
             file_identity,
         };
@@ -278,7 +278,7 @@ impl Session {
             .map_err(|_| SessionError::Allocation)?;
         let (new_resident_bins, new_resident_waveform_bytes) =
             self.reserve_waveform_accounting(&prepared.waveform)?;
-        let staged_waveform = Arc::new(prepared.waveform);
+        let staged_waveform = prepared.waveform;
         let mut candidate_media = self.media_bank();
         let staged_audio = prepared.audio.clone();
         let staged_asset = prepared.audio.clone();
@@ -474,7 +474,7 @@ impl Session {
             ResidentAsset {
                 source_audio: prepared.source_audio,
                 audio: staged_audio,
-                waveform: Arc::new(prepared.waveform),
+                waveform: prepared.waveform,
                 frames,
                 file_identity,
             },

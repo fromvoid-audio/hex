@@ -158,7 +158,7 @@ fn capacity_is_charged_and_failed_mixed_import_preserves_redo_and_resident_sourc
         source_frames: 4,
         conversion_version: hex_project::IDENTITY_CONVERSION,
         source_audio: audio.clone(),
-        waveform: waveform::summarize(&audio, 1024).unwrap(),
+        waveform: waveform::summarize(&audio, 1024).unwrap().into(),
         audio,
         file_identity: None,
     };

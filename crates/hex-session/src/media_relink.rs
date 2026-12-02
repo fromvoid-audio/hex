@@ -167,7 +167,7 @@ impl Session {
                 ResidentAsset {
                     source_audio: member.source_audio,
                     audio: member.audio,
-                    waveform: Arc::new(member.waveform),
+                    waveform: member.waveform,
                     frames,
                     file_identity: member.file_identity,
                 },

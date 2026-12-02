@@ -54,7 +54,7 @@ fn audio_fixture(rate: u32) -> (Folder, Session, TrackId, ClipId, ClipId, Vec<Pa
             source_frames: length as u64,
             conversion_version: hex_project::IDENTITY_CONVERSION,
             source_audio: audio.clone(),
-            waveform: waveform::summarize(&audio, length).unwrap(),
+            waveform: waveform::summarize(&audio, length).unwrap().into(),
             audio,
             file_identity: None,
         };
