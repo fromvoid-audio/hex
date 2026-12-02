@@ -84,17 +84,19 @@ impl super::EditorView {
             .w(px(self.track_header_width()))
             .h_full()
             .flex_shrink_0()
+            .px_2()
             .flex()
             .items_center()
-            .justify_center()
-            .gap(px(2.0))
-            .children([self.time_button(
+            .justify_between()
+            .gap(px(6.0))
+            .child(self.time_button(
                 &meter_label,
                 "cycle meter at cursor snapped quarter · 4/4, 3/4, 6/8, 5/4",
                 enabled,
                 |view, _, _| view.cycle_meter(),
                 cx,
-            )])
+            ))
+            .child(self.waveform_zoom_control(cx))
     }
 
     fn time_button(

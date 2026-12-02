@@ -637,6 +637,7 @@ impl EditorView {
             worker_requests_pending: 0,
             viewport: None,
             arranger_navigation: arranger_navigation::Extent::default(),
+            waveform_zoom: waveform_zoom::State::default(),
             zoom_fit: zoom_fit::State::default(),
             show_track_latency: false,
             track_meters: Default::default(),

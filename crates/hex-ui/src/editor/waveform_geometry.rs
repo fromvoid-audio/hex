@@ -15,8 +15,9 @@ use std::{
 };
 
 use super::waveform::{
-    WaveformAmplitudeScale, aggregate_peaks, aggregate_ranges, aggregate_ranges_with_detail,
-    fraction_u64, peak_vertical_bounds, timeline_source_ranges_at,
+    WaveformAmplitudeScale, WaveformVerticalZoom, aggregate_peaks, aggregate_ranges,
+    aggregate_ranges_with_detail, fraction_u64, peak_vertical_bounds,
+    peak_vertical_bounds_with_zoom, timeline_source_ranges_at,
 };
 use super::{
     waveform_frame, waveform_overrange,
@@ -59,6 +60,7 @@ const MAX_PENDING_OVERRANGE: usize = 8;
 pub(super) struct WaveformViewCache {
     geometry: std::rc::Rc<std::cell::RefCell<WaveformGeometryCache>>,
     amplitude_scale: std::cell::Cell<WaveformAmplitudeScale>,
+    vertical_zoom: std::cell::Cell<WaveformVerticalZoom>,
 }
 
 impl WaveformViewCache {
@@ -66,6 +68,7 @@ impl WaveformViewCache {
         Self {
             geometry,
             amplitude_scale: std::cell::Cell::new(WaveformAmplitudeScale::default()),
+            vertical_zoom: std::cell::Cell::new(WaveformVerticalZoom::UNITY),
         }
     }
 
@@ -75,6 +78,14 @@ impl WaveformViewCache {
 
     pub(super) fn set_amplitude_scale(&self, scale: WaveformAmplitudeScale) {
         self.amplitude_scale.set(scale);
+    }
+
+    pub(super) fn vertical_zoom(&self) -> WaveformVerticalZoom {
+        self.vertical_zoom.get()
+    }
+
+    pub(super) fn set_vertical_zoom(&self, zoom: WaveformVerticalZoom) {
+        self.vertical_zoom.set(zoom);
     }
 }
 
@@ -111,6 +122,7 @@ struct WaveformGeometryKey {
     reference_stereo: bool,
     mapping: WaveformMappingKey,
     amplitude_scale: WaveformAmplitudeScale,
+    vertical_zoom: WaveformVerticalZoom,
     height: u32,
     scale: u32,
     placement: WaveformPlacementKey,
@@ -293,6 +305,7 @@ pub(super) use grid::WaveformGrid;
 pub(super) struct WaveformGeometryRequest<'a> {
     pub(super) mapping: &'a WaveformMapping,
     pub(super) amplitude_scale: WaveformAmplitudeScale,
+    pub(super) vertical_zoom: WaveformVerticalZoom,
     pub(super) visible_start: u64,
     pub(super) visible_end: u64,
     pub(super) bounds: Bounds<Pixels>,

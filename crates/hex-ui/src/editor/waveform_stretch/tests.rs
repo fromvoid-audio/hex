@@ -62,6 +62,7 @@ fn geometry_cache_replaces_preview_snapshot_and_distinguishes_source_and_map() {
             WaveformMapping::Stretch(Arc::new(projection(&editor, id, TrimEdge::Right, length)));
         let request = WaveformGeometryRequest {
             amplitude_scale: crate::editor::waveform::WaveformAmplitudeScale::from_decibels(false),
+            vertical_zoom: crate::editor::waveform::WaveformVerticalZoom::UNITY,
             mapping: &mapping,
             visible_start: 0,
             visible_end: length,

@@ -89,6 +89,9 @@ pub(super) enum EditorContextAction {
         generation: u64,
         enabled: bool,
     },
+    WaveformZoomToggle {
+        generation: u64,
+    },
     InputQuantization {
         generation: u64,
         policy: hex_project::InputQuantization,

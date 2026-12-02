@@ -325,6 +325,7 @@ pub(in crate::editor) fn geometry_entry_hash(
             WaveformAmplitudeScale::Decibel => 1,
         },
     );
+    mix_u64(&mut hash, u64::from(key.vertical_zoom.tenths_db()));
     mix_u64(&mut hash, u64::from(key.height));
     mix_u64(&mut hash, u64::from(key.scale));
     match &key.placement {

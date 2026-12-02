@@ -5,7 +5,7 @@ use crate::{
     editor::{
         clip_name::CLIP_NAME_HEIGHT,
         tracks::clip_waveform_body,
-        waveform::{WaveformAmplitudeScale, peak_vertical_bounds},
+        waveform::{WaveformAmplitudeScale, WaveformVerticalZoom, peak_vertical_bounds_with_zoom},
     },
     theme::{self, PaletteRole as Color},
 };
@@ -69,6 +69,7 @@ pub(super) fn build_loading_waveform_geometry(
     bounds: Bounds<Pixels>,
     scale: f32,
     amplitude_scale: WaveformAmplitudeScale,
+    vertical_zoom: WaveformVerticalZoom,
 ) -> Option<LoadingWaveformGeometry> {
     let width = f32::from(bounds.size.width);
     let height = f32::from(bounds.size.height);
@@ -149,7 +150,13 @@ pub(super) fn build_loading_waveform_geometry(
             } else {
                 peaks[lane]
             };
-            let (top, bottom) = peak_vertical_bounds(peak, center, amplitude, amplitude_scale);
+            let (top, bottom) = peak_vertical_bounds_with_zoom(
+                peak,
+                center,
+                amplitude,
+                amplitude_scale,
+                vertical_zoom,
+            );
             for edge in [col, col + 1] {
                 let x = origin_x + edge as f32 * width / total_columns as f32;
                 maxima.push(point(px(x), origin_y + px(top)));
@@ -209,6 +216,7 @@ pub(super) fn loading_clip_element(
     vis_frac_start: f64,
     vis_frac_end: f64,
     amplitude_scale: WaveformAmplitudeScale,
+    vertical_zoom: WaveformVerticalZoom,
     member_index: usize,
 ) -> Div {
     let loaded_frac = preview.as_ref().map_or(0.0, |p| {
@@ -256,6 +264,7 @@ pub(super) fn loading_clip_element(
                     viewport.bounds,
                     viewport.scale,
                     amplitude_scale,
+                    vertical_zoom,
                 )
                 .map(|geometry| (Arc::new(geometry), Point::default()))
             },
@@ -344,7 +353,8 @@ mod tests {
                 1.0,
                 bounds,
                 1.0,
-                WaveformAmplitudeScale::Linear
+                WaveformAmplitudeScale::Linear,
+                WaveformVerticalZoom::UNITY,
             )
             .is_none()
         );
@@ -358,6 +368,7 @@ mod tests {
             bounds,
             1.0,
             WaveformAmplitudeScale::Linear,
+            WaveformVerticalZoom::UNITY,
         )
         .expect("50% geometry");
         assert_eq!(half_geom.total_columns, 200);
@@ -380,6 +391,7 @@ mod tests {
             bounds,
             1.0,
             WaveformAmplitudeScale::Decibel,
+            WaveformVerticalZoom::DEFAULT_TOGGLE,
         )
         .expect("100% geometry");
         assert_eq!(full_geom.loaded_columns, 200);
@@ -400,6 +412,7 @@ mod tests {
             short_bounds,
             1.0,
             WaveformAmplitudeScale::Linear,
+            WaveformVerticalZoom::UNITY,
         )
         .expect("short stereo geometry");
         assert_eq!(short_geom.geometry.channels().len(), 1);
@@ -419,7 +432,8 @@ mod tests {
                 1.0,
                 bounds,
                 1.0,
-                WaveformAmplitudeScale::Linear
+                WaveformAmplitudeScale::Linear,
+                WaveformVerticalZoom::UNITY,
             )
             .is_none()
         );
@@ -433,6 +447,7 @@ mod tests {
             bounds,
             1.0,
             WaveformAmplitudeScale::Linear,
+            WaveformVerticalZoom::UNITY,
         )
         .expect("sliced geometry");
         assert_eq!(geom.loaded_columns, 50);
@@ -446,6 +461,7 @@ mod tests {
             bounds,
             1.0,
             WaveformAmplitudeScale::Linear,
+            WaveformVerticalZoom::UNITY,
         )
         .expect("left slice geometry");
         assert_eq!(left_geom.loaded_columns, 100);

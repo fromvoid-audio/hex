@@ -472,6 +472,7 @@ impl EditorView {
             .timeline_caches
             .waveform_geometry_cache
             .amplitude_scale();
+        let vertical_zoom = self.timeline_caches.waveform_geometry_cache.vertical_zoom();
         let scale = width / viewport.length.max(1) as f64;
         let mut x = (i128::from(start) - i128::from(viewport.start)) as f64 * scale;
         let mut visible_end = 0.;
@@ -504,6 +505,7 @@ impl EditorView {
                     vis_frac_start,
                     vis_frac_end,
                     amplitude_scale,
+                    vertical_zoom,
                     i,
                 ));
             }

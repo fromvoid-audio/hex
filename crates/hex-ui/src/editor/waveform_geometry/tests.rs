@@ -54,6 +54,7 @@ fn frame_cache_keeps_held_overrange_through_commit_and_rechecks_replaced_source(
             &WaveformGeometryRequest {
                 mapping,
                 amplitude_scale: WaveformAmplitudeScale::default(),
+                vertical_zoom: WaveformVerticalZoom::UNITY,
                 visible_start: 0,
                 visible_end: 8,
                 bounds: bounds(),
@@ -158,6 +159,7 @@ fn full_queue_retry_wakes_once_without_spinning_offscreen() {
     let request = WaveformGeometryRequest {
         mapping: &mapping,
         amplitude_scale: WaveformAmplitudeScale::default(),
+        vertical_zoom: WaveformVerticalZoom::UNITY,
         visible_start: 0,
         visible_end: 8,
         bounds: bounds(),
@@ -237,6 +239,7 @@ fn overrange_scheduling_profile() {
             let request = WaveformGeometryRequest {
                 mapping: &mapping,
                 amplitude_scale: WaveformAmplitudeScale::default(),
+                vertical_zoom: WaveformVerticalZoom::UNITY,
                 visible_start: 0,
                 visible_end: 96_000,
                 bounds,
@@ -348,6 +351,7 @@ fn overrange_ready_rebuild_profile() {
             let request = WaveformGeometryRequest {
                 mapping: &mapping,
                 amplitude_scale: WaveformAmplitudeScale::default(),
+                vertical_zoom: WaveformVerticalZoom::UNITY,
                 visible_start: 0,
                 visible_end: 96_000,
                 bounds: *bounds,
@@ -427,6 +431,7 @@ fn overrange_cache_keeps_preview_and_replaced_source_results_separate() {
     let request = |mapping| WaveformGeometryRequest {
         mapping,
         amplitude_scale: WaveformAmplitudeScale::default(),
+        vertical_zoom: WaveformVerticalZoom::UNITY,
         visible_start: 0,
         visible_end: 8,
         bounds: bounds(),
@@ -619,6 +624,7 @@ fn delayed_old_decision_rebuilds_only_its_own_geometry() {
     let request = |mapping| WaveformGeometryRequest {
         mapping,
         amplitude_scale: WaveformAmplitudeScale::default(),
+        vertical_zoom: WaveformVerticalZoom::UNITY,
         visible_start: 0,
         visible_end: 8,
         bounds: bounds(),
@@ -740,6 +746,7 @@ fn plain_clip_fade_shapes_peaks_and_changes_cache_identity() {
                 amplitude_scale: crate::editor::waveform::WaveformAmplitudeScale::from_decibels(
                     false,
                 ),
+                vertical_zoom: WaveformVerticalZoom::UNITY,
                 mapping,
                 visible_start: 0,
                 visible_end: 100,
@@ -803,6 +810,7 @@ fn coarse_key(clip_id: u64, first_frame: u64) -> WaveformGeometryKey {
             fade: None,
         },
         amplitude_scale: WaveformAmplitudeScale::default(),
+        vertical_zoom: WaveformVerticalZoom::UNITY,
         height: 180.0_f32.to_bits(),
         scale: 1.0_f32.to_bits(),
         placement: WaveformPlacementKey::Coarse {
@@ -1375,6 +1383,7 @@ fn coarse_aligned_clips_share_only_equivalent_geometry() {
             &WaveformGeometryRequest {
                 mapping: &mapping,
                 amplitude_scale: WaveformAmplitudeScale::default(),
+                vertical_zoom: WaveformVerticalZoom::UNITY,
                 visible_start: start,
                 visible_end: start + duration,
                 bounds: Bounds::new(point(px(202.25), px(y)), size(px(96.0), px(80.0))),
@@ -1437,6 +1446,7 @@ fn coarse_clip_cache_reuses_paths_across_aligned_grid_shifts() {
     let request = WaveformGeometryRequest {
         mapping: &mapping,
         amplitude_scale: WaveformAmplitudeScale::default(),
+        vertical_zoom: WaveformVerticalZoom::UNITY,
         visible_start: 40_000,
         visible_end: 64_000,
         bounds: Bounds::new(point(px(112.5), px(34.25)), size(px(120.0), px(80.0))),
@@ -1494,6 +1504,7 @@ fn coarse_cache_uses_exact_bin_identity_at_the_timeline_limit() {
     let request = WaveformGeometryRequest {
         mapping: &WaveformMapping::Source { timeline_origin: 0 },
         amplitude_scale: WaveformAmplitudeScale::default(),
+        vertical_zoom: WaveformVerticalZoom::UNITY,
         visible_start: u64::MAX - 700,
         visible_end: u64::MAX - 300,
         bounds: bounds(),
@@ -1771,6 +1782,7 @@ fn geometry_cache_separates_vertical_amplitude_scales() {
             &WaveformGeometryRequest {
                 mapping: &mapping,
                 amplitude_scale: WaveformAmplitudeScale::from_decibels(decibels),
+                vertical_zoom: WaveformVerticalZoom::UNITY,
                 visible_start: 0,
                 visible_end: 100,
                 bounds: extent,
@@ -1788,6 +1800,48 @@ fn geometry_cache_separates_vertical_amplitude_scales() {
     assert!(Arc::ptr_eq(&linear, &get(false)));
     assert!(Arc::ptr_eq(&decibel, &get(true)));
     assert!(decibel.channels[0].outline[0].y < linear.channels[0].outline[0].y);
+}
+
+#[cfg(all(test, not(feature = "ui-test-support")))]
+#[test]
+fn geometry_cache_separates_vertical_zoom_levels() {
+    let peak = CachedPeak {
+        min: -0.1,
+        max: 0.1,
+    };
+    let source = Arc::new(CachedWaveform::from_peaks(100, vec![[peak, peak]; 100]).unwrap());
+    let extent = bounds();
+    let mapping = WaveformMapping::Source { timeline_origin: 0 };
+    let cache = RefCell::new(WaveformGeometryCache::default());
+    let get = |zoom| {
+        cached_waveform_geometry(
+            &cache,
+            &source,
+            &WaveformGeometryRequest {
+                mapping: &mapping,
+                amplitude_scale: WaveformAmplitudeScale::Linear,
+                vertical_zoom: zoom,
+                visible_start: 0,
+                visible_end: 100,
+                bounds: extent,
+                scale: 1.0,
+                columns: 100,
+                grid: None,
+            },
+        )
+        .unwrap()
+        .0
+    };
+    let unity = get(WaveformVerticalZoom::UNITY);
+    let zoomed = get(WaveformVerticalZoom::DEFAULT_TOGGLE);
+    assert!(!Arc::ptr_eq(&unity, &zoomed));
+    assert!(Arc::ptr_eq(&unity, &get(WaveformVerticalZoom::UNITY)));
+    assert!(Arc::ptr_eq(
+        &zoomed,
+        &get(WaveformVerticalZoom::DEFAULT_TOGGLE)
+    ));
+    // +12 dB (~4x) moves upper peak closer to top (smaller y).
+    assert!(zoomed.channels[0].outline[0].y < unity.channels[0].outline[0].y);
 }
 
 #[cfg(all(test, not(feature = "ui-test-support")))]
@@ -1910,6 +1964,7 @@ fn clip_detail_gain_changes_cached_geometry_and_unity_reuses_it() {
                 amplitude_scale: crate::editor::waveform::WaveformAmplitudeScale::from_decibels(
                     false,
                 ),
+                vertical_zoom: WaveformVerticalZoom::UNITY,
                 mapping,
                 visible_start: 0,
                 visible_end: 96_000,
@@ -1975,6 +2030,7 @@ fn dense_visible_working_set_survives_repeated_selection_paints() {
         );
         let request = WaveformGeometryRequest {
             amplitude_scale: crate::editor::waveform::WaveformAmplitudeScale::from_decibels(false),
+            vertical_zoom: WaveformVerticalZoom::UNITY,
             mapping: &mapping,
             visible_start: origin,
             visible_end: origin + 96_000,
@@ -1997,6 +2053,7 @@ fn dense_visible_working_set_survives_repeated_selection_paints() {
         };
         let request = WaveformGeometryRequest {
             amplitude_scale: crate::editor::waveform::WaveformAmplitudeScale::from_decibels(false),
+            vertical_zoom: WaveformVerticalZoom::UNITY,
             mapping: &mapping,
             visible_start: origin,
             visible_end: origin + 96_000,
@@ -2279,6 +2336,7 @@ fn waveform_geometry_preparation_profile() {
     let cache = RefCell::new(WaveformGeometryCache::default());
     let request = WaveformGeometryRequest {
         amplitude_scale: crate::editor::waveform::WaveformAmplitudeScale::from_decibels(false),
+        vertical_zoom: WaveformVerticalZoom::UNITY,
         mapping: &mapping,
         visible_start,
         visible_end,
@@ -2378,6 +2436,7 @@ fn arrangement_clip_and_prepared_exact_paint_overrange_markers_only_on_affected_
     let request = WaveformGeometryRequest {
         mapping: &mapping,
         amplitude_scale: WaveformAmplitudeScale::Linear,
+        vertical_zoom: WaveformVerticalZoom::UNITY,
         visible_start: 0,
         visible_end: 8,
         bounds: bounds(),
@@ -2611,6 +2670,7 @@ fn transient_fade_preview_uses_single_slot_without_evicting_other_clips_and_grad
             &WaveformGeometryRequest {
                 mapping: &mapping,
                 amplitude_scale: WaveformAmplitudeScale::default(),
+                vertical_zoom: WaveformVerticalZoom::UNITY,
                 visible_start: 0,
                 visible_end: 96_000,
                 bounds: bounds(),

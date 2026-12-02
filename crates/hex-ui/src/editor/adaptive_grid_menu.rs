@@ -23,6 +23,7 @@ impl EditorView {
             .waveform_geometry_cache
             .amplitude_scale()
             == super::super::waveform::WaveformAmplitudeScale::Decibel;
+        let waveform_zoomed = self.global_waveform_zoom().is_zoomed();
         if let Some(menu) = &mut self.context_menu {
             menu.items
                 .retain(|item| !matches!(item.action, EditorContextAction::AdaptiveGrid { .. }));
@@ -37,7 +38,11 @@ impl EditorView {
                     },
                 }));
             menu.items.retain(|item| {
-                !matches!(item.action, EditorContextAction::WaveformDecibels { .. })
+                !matches!(
+                    item.action,
+                    EditorContextAction::WaveformDecibels { .. }
+                        | EditorContextAction::WaveformZoomToggle { .. }
+                )
             });
             menu.items.push(MenuItem {
                 label: "waveform db scale",
@@ -47,6 +52,12 @@ impl EditorView {
                     generation,
                     enabled: !decibels,
                 },
+            });
+            menu.items.push(MenuItem {
+                label: "waveform vertical zoom",
+                swatch: None,
+                checked: waveform_zoomed,
+                action: EditorContextAction::WaveformZoomToggle { generation },
             });
         }
     }
