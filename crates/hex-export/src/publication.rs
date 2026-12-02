@@ -80,15 +80,14 @@ impl Publication {
                     });
                 }
             };
-            let consent = OverwriteConsent::inspect(&path)?;
-            if !unchanged_metadata(&before, &consent.metadata)
-                || !fs::symlink_metadata(&path).is_ok_and(|m| unchanged_metadata(&before, &m))
-            {
+            if !fs::symlink_metadata(&path).is_ok_and(|m| unchanged_metadata(&before, &m)) {
                 return Err(ExportError::Invalid(
                     "confirmed overwrite destination changed",
                 ));
             }
-            Ok(Self::Replace(consent))
+            Ok(Self::Replace(OverwriteConsent::inspect_metadata(
+                &path, before,
+            )?))
         }
     }
 
@@ -112,16 +111,19 @@ impl OverwriteConsent {
             operation: "inspect the confirmed overwrite destination",
             source,
         })?;
+        Self::inspect_metadata(path, metadata)
+    }
+
+    fn inspect_metadata(path: &Path, metadata: fs::Metadata) -> Result<Self, ExportError> {
         if !metadata.file_type().is_file() {
             return Err(ExportError::Invalid(
                 "overwrite requires an existing regular file",
             ));
         }
-        let digest =
-            digest_regular_file(path, metadata.len()).map_err(|source| ExportError::Io {
-                operation: "fingerprint the confirmed overwrite destination",
-                source,
-            })?;
+        let digest = digest_regular_file(path, &metadata).map_err(|source| ExportError::Io {
+            operation: "fingerprint the confirmed overwrite destination",
+            source,
+        })?;
         Ok(Self {
             path: path.to_owned(),
             metadata,
@@ -146,7 +148,7 @@ impl OverwriteConsent {
                 return false;
             }
         }
-        match digest_regular_file(path, metadata.len()) {
+        match digest_regular_file(path, &metadata) {
             Ok(actual) => actual == *self.digest,
             Err(_) => false,
         }
@@ -154,8 +156,7 @@ impl OverwriteConsent {
 
     pub(super) fn validate(&self, path: &Path) -> Result<(), ExportError> {
         if path != self.path
-            || !self.matches(path)
-            || !fs::symlink_metadata(path).is_ok_and(|m| unchanged_metadata(&self.metadata, &m))
+            || !digest_regular_file(path, &self.metadata).is_ok_and(|actual| actual == *self.digest)
         {
             return Err(ExportError::Invalid(
                 "confirmed overwrite destination changed",
@@ -221,8 +222,38 @@ impl From<io::Error> for NewPublicationError {
 
 use std::io::{Read, Seek, SeekFrom};
 
-fn digest_regular_file(path: &Path, expected_len: u64) -> io::Result<ContentDigest> {
-    let mut file = File::open(path)?;
+fn digest_regular_file(path: &Path, expected: &fs::Metadata) -> io::Result<ContentDigest> {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let mut file = {
+        use rustix::fs::{Mode, OFlags};
+        File::from(rustix::fs::open(
+            path,
+            OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NONBLOCK | OFlags::NOFOLLOW,
+            Mode::empty(),
+        )?)
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    let mut file = {
+        if !unchanged_metadata(expected, &fs::symlink_metadata(path)?) {
+            return Err(io::Error::other("confirmed overwrite destination changed"));
+        }
+        File::open(path)?
+    };
+    let check = |metadata: fs::Metadata| {
+        if unchanged_metadata(expected, &metadata) {
+            Ok(())
+        } else {
+            Err(io::Error::other("file changed during consent fingerprint"))
+        }
+    };
+    check(file.metadata()?)?;
+    let digest = digest_contents(&mut file, expected.len())?;
+    check(file.metadata()?)?;
+    check(fs::symlink_metadata(path)?)?;
+    Ok(digest)
+}
+
+fn digest_contents(file: &mut File, expected_len: u64) -> io::Result<ContentDigest> {
     let mut hasher = Sha256::new();
     hasher.update(expected_len.to_le_bytes());
     let mut buf = [0_u8; 16 * 1024];
@@ -1030,7 +1061,7 @@ fn sampled_overwrite_detects_an_edit_outside_digest_windows() {
     file.set_modified(consent.metadata.modified().unwrap())
         .unwrap();
     assert!(consent.validate(&path).is_err());
-    assert!(digest_regular_file(&path, FULL_DIGEST_LIMIT_BYTES + 2).is_err());
+    assert!(digest_contents(&mut File::open(&path).unwrap(), FULL_DIGEST_LIMIT_BYTES + 2).is_err());
 }
 
 #[test]
@@ -1039,7 +1070,7 @@ fn streamed_fingerprint_preserves_length_prefix_and_padding() {
     let path = dir.join("content");
     const LEN: usize = 16 * 1024 + 48;
     fs::write(&path, vec![0xab; LEN]).unwrap();
-    let digest = digest_regular_file(&path, LEN as u64).unwrap();
+    let digest = digest_regular_file(&path, &fs::metadata(&path).unwrap()).unwrap();
     assert!(digest.full_file);
     // SHA-256 of the little-endian length and payload, checked with hashlib.
     assert_eq!(
@@ -1050,4 +1081,17 @@ fn streamed_fingerprint_preserves_length_prefix_and_padding() {
             0x92, 0x19, 0x1b
         ]
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn overwrite_digest_rejects_a_replaced_handle_even_for_identical_content() {
+    let dir = crate::test_temp::TempDir::new("hex-export-handle");
+    let path = dir.join("mix.wav");
+    fs::write(&path, b"audio").unwrap();
+    let observed = fs::symlink_metadata(&path).unwrap();
+    fs::rename(&path, dir.join("old.wav")).unwrap();
+    fs::write(&path, b"audio").unwrap();
+    assert!(digest_regular_file(&path, &observed).is_err());
+    assert!(digest_regular_file(&path, &fs::symlink_metadata(&path).unwrap()).is_ok());
 }
