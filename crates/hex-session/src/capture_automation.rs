@@ -585,8 +585,22 @@ fn thin_samples(
     discrete: bool,
     max_points: usize,
 ) -> Result<Vec<(BeatTime, f32)>, &'static str> {
+    if samples.len().min(2) > max_points {
+        return Err("automation endpoints exceed the lane point limit");
+    }
     if !discrete {
-        return Ok(thin_continuous(samples, max_points));
+        if samples.len() <= 2 {
+            return Ok(samples.to_vec());
+        }
+        if let Some(reduced) = rdp_thin(samples, max_points) {
+            return Ok(reduced);
+        }
+        // RDP could not represent this motion with a line. Consuming the
+        // phrase here would silently discard all interior peaks and troughs.
+        if max_points == 2 {
+            return Err("free more automation points to preserve the captured motion");
+        }
+        return Ok(thin_by_range(samples, max_points));
     }
     let mut steps = Vec::with_capacity(samples.len().min(max_points));
     for (i, &(beat, value)) in samples.iter().enumerate() {
@@ -601,17 +615,8 @@ fn thin_samples(
     Ok(steps)
 }
 
-fn thin_continuous(samples: &[(BeatTime, f32)], max_points: usize) -> Vec<(BeatTime, f32)> {
-    if samples.len() <= 2 || max_points <= 2 {
-        if samples.len() <= max_points {
-            return samples.to_vec();
-        }
-        return vec![samples[0], samples[samples.len() - 1]];
-    }
-
-    if let Some(reduced) = rdp_thin(samples, max_points) {
-        return reduced;
-    }
+fn thin_by_range(samples: &[(BeatTime, f32)], max_points: usize) -> Vec<(BeatTime, f32)> {
+    debug_assert!(max_points >= 3 && samples.len() >= 3);
     if samples.len() <= max_points {
         return samples.to_vec();
     }
