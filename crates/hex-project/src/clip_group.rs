@@ -48,7 +48,8 @@ pub(crate) fn place_one(
         .try_reserve_exact(1)
         .map_err(|_| Invalid("could not reserve incoming placement"))?;
     incoming.push(member);
-    match (fresh, batch::apply(project, incoming, &selected, fresh)?) {
+    let placement = batch::apply(project, incoming, &selected, fresh)?;
+    match (fresh, placement.created) {
         (true, Created::Clips { first, last }) if first == last => Ok(Created::Clip(first)),
         (false, Created::None) => Ok(Created::None),
         _ => Err(Invalid(
@@ -64,7 +65,7 @@ pub(crate) fn place_batch(
     incoming: Vec<ClipGroupPreview>,
     cuts: &[(TrackId, u64, u64)],
 ) -> Result<Created, Invalid> {
-    batch::apply_with_cuts(project, incoming, &BTreeSet::new(), true, cuts)
+    Ok(batch::apply_with_cuts(project, incoming, &BTreeSet::new(), true, cuts)?.created)
 }
 
 /// Scalar/source edits retain collection order and never run overwrite work.
@@ -327,9 +328,22 @@ pub(crate) fn apply(
         return Ok(Created::None);
     }
     let selected = ids.into_iter().collect::<BTreeSet<_>>();
-    let created = batch::apply(project, planned, &selected, copy)?;
-    Project::from_snapshot(project.snapshot())?;
-    Ok(created)
+    if !copy {
+        for member in &planned {
+            if let ClipGroupContent::Audio(clip) = &member.content {
+                crate::audio_edit::validate_clip(project, clip)?;
+            }
+        }
+    }
+    let placement = batch::apply(project, planned, &selected, copy)?;
+    if copy || placement.overwrote {
+        Project::from_snapshot(project.snapshot())?;
+    } else {
+        // Projection checked placement bounds and preserved IDs and sources.
+        // Staging checks occupancy and retained roots on the changed rows.
+        project.validate_track_hierarchy()?;
+    }
+    Ok(placement.created)
 }
 
 #[cfg(test)]

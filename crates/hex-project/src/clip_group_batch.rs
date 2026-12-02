@@ -141,12 +141,17 @@ fn id_charge(total: &mut usize, count: usize) -> Result<(), Invalid> {
     Ok(())
 }
 
+pub(super) struct Placement {
+    pub created: Created,
+    pub overwrote: bool,
+}
+
 pub(super) fn apply(
     project: &mut Project,
     incoming: Vec<ClipGroupPreview>,
     selected: &BTreeSet<ClipId>,
     copy: bool,
-) -> Result<Created, Invalid> {
+) -> Result<Placement, Invalid> {
     apply_with_cuts(project, incoming, selected, copy, &[])
 }
 
@@ -156,7 +161,8 @@ pub(super) fn apply_with_cuts(
     selected: &BTreeSet<ClipId>,
     copy: bool,
     cuts: &[(crate::TrackId, u64, u64)],
-) -> Result<Created, Invalid> {
+) -> Result<Placement, Invalid> {
+    let mut overwrote = false;
     let mut rows = Vec::new();
     rows.try_reserve_exact(project.tracks.len())
         .map_err(|_| Invalid("could not reserve group row plan"))?;
@@ -290,6 +296,7 @@ pub(super) fn apply_with_cuts(
                 .checked_add(original.duration())
                 .ok_or(Invalid("timeline end overflow"))?;
             if let Some(pieces) = remainder(original.start(), end, &row.frames)? {
+                overwrote = true;
                 for (index, (start, end)) in pieces.into_iter().enumerate() {
                     count.clip(0)?;
                     let id = if index == 0 { original.id() } else { ClipId(0) };
@@ -317,6 +324,7 @@ pub(super) fn apply_with_cuts(
                 push(&mut row.midi, original.clone())?;
                 continue;
             };
+            overwrote = true;
             // Match single-interval positive integer-frame fragment eligibility.
             let mut kept = 0;
             for index in 0..pieces.len() {
@@ -502,10 +510,11 @@ pub(super) fn apply_with_cuts(
             row.content.midi_clips = replacement.midi;
         }
     }
-    Ok(match (first_copy, last_copy) {
+    let created = match (first_copy, last_copy) {
         (Some(first), Some(last)) => Created::Clips { first, last },
         _ => Created::None,
-    })
+    };
+    Ok(Placement { created, overwrote })
 }
 
 #[cfg(test)]
