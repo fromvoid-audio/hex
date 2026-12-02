@@ -189,99 +189,82 @@ pub(in crate::arrangement_sections) fn transform_audio(
     Ok(fragments)
 }
 
+/// Assemble a whole row in source order. The caller sorts once after
+/// appending any clipboard material.
 pub(in crate::arrangement_sections) fn transform_midi(
-    original: &crate::MidiClip,
+    originals: &[crate::MidiClip],
     transform: Transform,
     next_id: &mut u64,
     total_notes: &mut crate::midi::NoteBudget<'_>,
+    clip_count: &mut usize,
 ) -> Result<Vec<crate::MidiClip>, Invalid> {
-    let clip_start = original.start().raw();
-    let clip_end = clip_start
-        .checked_add(original.length().raw())
-        .ok_or(Invalid("midi section clip end overflow"))?;
-    if let Transform::Duplicate { start, end } = transform {
-        let length = end.raw() - start.raw();
-        let mut result = transform_midi(
-            original,
-            Transform::Insert {
-                at: end,
-                end: BeatTime::from_raw(
-                    end.raw()
-                        .checked_add(length)
-                        .ok_or(Invalid("duplicate time overflow"))?,
-                ),
-                length,
-            },
-            next_id,
-            total_notes,
-        )?;
-        let a = clip_start.max(start.raw());
-        let b = clip_end.min(end.raw());
-        if a < b {
-            let mut copy = if a == clip_start {
+    let (left, right) = match transform {
+        Transform::Insert { at, .. } => (at.raw(), at.raw()),
+        Transform::Delete { start, end } => (start.raw(), end.raw()),
+        Transform::Duplicate { end, .. } => (end.raw(), end.raw()),
+    };
+    let mut row = Vec::new();
+    if !matches!(transform, Transform::Delete { .. }) {
+        row.try_reserve_exact(originals.len())
+            .map_err(|_| Invalid("could not reserve section midi row"))?;
+    }
+    for original in originals {
+        let start = original.start().raw();
+        let end = start
+            .checked_add(original.length().raw())
+            .ok_or(Invalid("midi section clip end overflow"))?;
+        let mut kept_original = false;
+        let retained = [(start, end.min(left)), (start.max(right), end)];
+        let duplicate = if let Transform::Duplicate {
+            start: from,
+            end: to,
+        } = transform
+        {
+            Some((start.max(from.raw()), end.min(to.raw())))
+        } else {
+            None
+        };
+        for (a, b, copy) in retained
+            .into_iter()
+            .map(|(a, b)| (a, b, false))
+            .chain(duplicate.map(|(a, b)| (a, b, true)))
+        {
+            if a >= b {
+                continue;
+            }
+            if *clip_count >= crate::MAX_CLIPS {
+                return Err(Invalid("clip limit reached"));
+            }
+            let mut part = if a == start {
                 original.retained_prefix(BeatTime::from_raw(b - a))?
             } else {
                 crate::midi::materialize_section_range(original, a, b, total_notes.remaining)?
             };
-            copy.id = crate::ClipId(reorder::take_id(next_id)?);
-            copy.start = BeatTime::from_raw(
-                a.checked_add(length)
-                    .ok_or(Invalid("midi section copy placement overflow"))?,
-            );
-            total_notes.add(copy.notes().len())?;
-            assign_note_ids(&mut copy, next_id)?;
-            result
-                .try_reserve(1)
-                .map_err(|_| Invalid("could not reserve section midi copy"))?;
-            result.push(copy);
-            result.sort_by_key(|c| c.start());
+            if copy || kept_original {
+                part.id = crate::ClipId(reorder::take_id(next_id)?);
+            }
+            kept_original = true;
+            if copy || a != start {
+                total_notes.add(part.notes().len())?;
+                assign_note_ids(&mut part, next_id)?;
+            } else {
+                total_notes.retain(part.id(), part.notes().len())?;
+            }
+            part.start = if copy {
+                BeatTime::from_raw(
+                    a.checked_add(transform.length())
+                        .ok_or(Invalid("midi section copy placement overflow"))?,
+                )
+            } else {
+                transform.map_position(BeatTime::from_raw(a))?
+            };
+            row.try_reserve(1)
+                .map_err(|_| Invalid("could not reserve section midi row"))?;
+            row.push(part);
+            *clip_count += 1;
         }
-        return Ok(result);
     }
-    let start = transform.start().raw();
-    let end = transform.end().raw();
-    let mut cuts = vec![clip_start, clip_end];
-    if clip_start < start && start < clip_end {
-        cuts.push(start);
-    }
-    if matches!(transform, Transform::Delete { .. }) && clip_start < end && end < clip_end {
-        cuts.push(end);
-    }
-    cuts.sort_unstable();
-    cuts.dedup();
-    let mut result = Vec::new();
-    result
-        .try_reserve_exact(cuts.len() - 1)
-        .map_err(|_| Invalid("could not reserve section midi fragments"))?;
-    let mut kept_original_id = false;
-    for pair in cuts.windows(2) {
-        let (a, b) = (pair[0], pair[1]);
-        if matches!(transform, Transform::Delete { .. }) && start <= a && b <= end {
-            continue;
-        }
-        let mut part = if a == clip_start {
-            original.retained_prefix(BeatTime::from_raw(b - a))?
-        } else {
-            crate::midi::materialize_section_range(original, a, b, total_notes.remaining)?
-        };
-        if kept_original_id {
-            part.id = crate::ClipId(reorder::take_id(next_id)?);
-        } else {
-            part.id = original.id();
-            kept_original_id = true;
-        }
-        if a != clip_start {
-            assign_note_ids(&mut part, next_id)?;
-        }
-        part.start = transform.map_position(BeatTime::from_raw(a))?;
-        if a == clip_start {
-            total_notes.retain(part.id(), part.notes().len())?;
-        } else {
-            total_notes.add(part.notes().len())?;
-        }
-        result.push(part);
-    }
-    Ok(result)
+    Ok(row)
 }
 
 pub(in crate::arrangement_sections) fn assign_note_ids(
