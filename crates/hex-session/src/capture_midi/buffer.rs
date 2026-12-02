@@ -169,43 +169,37 @@ impl CaptureMidiBuffer {
         now_ns: u64,
         now_transport: CaptureTransportClock,
     ) -> Option<CapturedPhrase> {
-        let track_events: Vec<CaptureMidiEvent> = self
+        let relevant = |e: &&CaptureMidiEvent| {
+            e.generation == generation
+                && e.track == track
+                && (self.is_unconsumed(e)
+                    || matches!(
+                        e.kind,
+                        CaptureMidiEventKind::Sustain { .. } | CaptureMidiEventKind::AllNotesOff
+                    ))
+        };
+        // Keep deque indices so the phrase can be borrowed even across the
+        // ring boundary, without copying the instrument's entire history.
+        let mut recent = self
             .events
             .iter()
-            .copied()
-            .filter(|e| {
-                e.generation == generation
-                    && e.track == track
-                    && (self.is_unconsumed(e)
-                        || matches!(
-                            e.kind,
-                            CaptureMidiEventKind::Sustain { .. }
-                                | CaptureMidiEventKind::AllNotesOff
-                        ))
-            })
-            .collect();
-        let last_note_on_idx = track_events.iter().rposition(|e| is_onset(e.kind))?;
-        let phrase_playing = track_events[last_note_on_idx].transport.playing;
-
-        // Walk backward from the latest NoteOn to find the phrase start boundary.
-        let mut phrase_start_idx = last_note_on_idx;
-        let mut prev_note_on_ns = track_events[last_note_on_idx].timestamp_ns;
-        let mut idx = last_note_on_idx;
-        while idx > 0 {
-            idx -= 1;
-            let ev = track_events[idx];
+            .enumerate()
+            .rev()
+            .filter(|(_, e)| relevant(e));
+        let (mut phrase_start_idx, onset) = recent.find(|(_, e)| is_onset(e.kind))?;
+        let phrase_playing = onset.transport.playing;
+        let mut prev_note_on_ns = onset.timestamp_ns;
+        for (idx, ev) in recent {
+            if ev.transport.playing != phrase_playing {
+                break;
+            }
             if is_onset(ev.kind) {
-                if ev.transport.playing != phrase_playing {
-                    break;
-                }
                 let gap = prev_note_on_ns.saturating_sub(ev.timestamp_ns);
                 if !phrase_playing && gap >= PHRASE_GAP_NS {
                     break;
                 }
                 phrase_start_idx = idx;
                 prev_note_on_ns = ev.timestamp_ns;
-            } else if ev.transport.playing != phrase_playing {
-                break;
             }
         }
 
@@ -217,7 +211,7 @@ impl CaptureMidiBuffer {
             .unwrap_or_default();
         let mut initial_sustain: [bool; 16] =
             std::array::from_fn(|channel| held & (1 << channel) != 0);
-        for ev in &track_events[..phrase_start_idx] {
+        for ev in self.events.range(..phrase_start_idx).filter(relevant) {
             match ev.kind {
                 CaptureMidiEventKind::Sustain { channel, down } => {
                     initial_sustain[usize::from(channel)] = down
@@ -227,17 +221,17 @@ impl CaptureMidiBuffer {
             }
         }
 
-        let slice = &track_events[phrase_start_idx..];
-        let latest_event_ns = track_events.last()?.timestamp_ns;
+        let phrase = self.events.range(phrase_start_idx..).filter(relevant);
+        let latest_event_ns = phrase.clone().next_back()?.timestamp_ns;
         let close_ns = now_ns.max(latest_event_ns);
-        let sample_rate = slice
-            .iter()
+        let sample_rate = phrase
+            .clone()
             .rev()
             .find_map(|e| (e.transport.sample_rate > 0).then_some(e.transport.sample_rate))
             .unwrap_or(now_transport.sample_rate.max(44_100));
 
         let notes = pair_phrase_notes(
-            slice,
+            phrase,
             initial_sustain,
             phrase_playing,
             close_ns,
