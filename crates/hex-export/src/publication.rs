@@ -32,6 +32,33 @@ pub enum Publication {
     Replace(OverwriteConsent),
 }
 
+// Use change time only before the exchange. Renaming the displaced file
+// can itself update ctime, so recovery uses identity and digest instead.
+fn unchanged_metadata(before: &fs::Metadata, current: &fs::Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if (
+            before.dev(),
+            before.ino(),
+            before.ctime(),
+            before.ctime_nsec(),
+        ) != (
+            current.dev(),
+            current.ino(),
+            current.ctime(),
+            current.ctime_nsec(),
+        ) {
+            return false;
+        }
+    }
+    before.is_file()
+        && current.is_file()
+        && before.len() == current.len()
+        && before.modified().ok() == current.modified().ok()
+        && before.created().ok() == current.created().ok()
+}
+
 impl Publication {
     /// Bind the confirmed metadata now; run the returned fingerprint work off
     /// the UI thread. A newly created path never acquires replacement consent.
@@ -53,32 +80,8 @@ impl Publication {
                 }
             };
             let consent = OverwriteConsent::inspect(&path)?;
-            let unchanged = |current: &fs::Metadata| {
-                #[cfg(unix)]
-                {
-                    use std::os::unix::fs::MetadataExt;
-                    if (
-                        before.dev(),
-                        before.ino(),
-                        before.ctime(),
-                        before.ctime_nsec(),
-                    ) != (
-                        current.dev(),
-                        current.ino(),
-                        current.ctime(),
-                        current.ctime_nsec(),
-                    ) {
-                        return false;
-                    }
-                }
-                before.is_file()
-                    && current.is_file()
-                    && before.len() == current.len()
-                    && before.modified().ok() == current.modified().ok()
-                    && before.created().ok() == current.created().ok()
-            };
-            if !unchanged(&consent.metadata)
-                || !fs::symlink_metadata(&path).is_ok_and(|m| unchanged(&m))
+            if !unchanged_metadata(&before, &consent.metadata)
+                || !fs::symlink_metadata(&path).is_ok_and(|m| unchanged_metadata(&before, &m))
             {
                 return Err(ExportError::Invalid(
                     "confirmed overwrite destination changed",
@@ -149,7 +152,10 @@ impl OverwriteConsent {
     }
 
     pub(super) fn validate(&self, path: &Path) -> Result<(), ExportError> {
-        if path != self.path || !self.matches(path) {
+        if path != self.path
+            || !self.matches(path)
+            || !fs::symlink_metadata(path).is_ok_and(|m| unchanged_metadata(&self.metadata, &m))
+        {
             return Err(ExportError::Invalid(
                 "confirmed overwrite destination changed",
             ));
@@ -253,7 +259,10 @@ fn digest_regular_file(path: &Path, expected_len: u64) -> io::Result<ContentDige
             let to_read = remaining.min(buf.len());
             let n = file.read(&mut buf[..to_read])?;
             if n == 0 {
-                break;
+                return Err(io::Error::new(
+                    io::ErrorKind::UnexpectedEof,
+                    "file shrank during consent fingerprint",
+                ));
             }
             hasher.update(&buf[..n]);
             remaining -= n;
@@ -1002,4 +1011,23 @@ fn deferred_confirmation_keeps_the_original_overwrite_decision() {
         Publication::defer_confirmed_save(path)().unwrap(),
         Publication::Replace(_)
     ));
+}
+
+#[cfg(unix)]
+#[test]
+fn sampled_overwrite_detects_an_edit_outside_digest_windows() {
+    use std::io::{Seek, SeekFrom, Write};
+    let dir = crate::test_temp::TempDir::new("hex-large-consent");
+    let path = dir.join("out.wav");
+    let mut file = fs::File::create(&path).unwrap();
+    file.set_len(FULL_DIGEST_LIMIT_BYTES + 1).unwrap();
+    let consent = OverwriteConsent::inspect(&path).unwrap();
+    consent.validate(&path).unwrap();
+    file.seek(SeekFrom::Start(FULL_DIGEST_LIMIT_BYTES / 4))
+        .unwrap();
+    file.write_all(b"edit").unwrap();
+    file.set_modified(consent.metadata.modified().unwrap())
+        .unwrap();
+    assert!(consent.validate(&path).is_err());
+    assert!(digest_regular_file(&path, FULL_DIGEST_LIMIT_BYTES + 2).is_err());
 }
