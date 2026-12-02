@@ -299,11 +299,7 @@ fn row(project: &mut Project, index: usize) -> Result<&mut TrackContent, Invalid
         .ok_or(Invalid("clip edit track changed"))
 }
 
-pub(crate) fn apply(
-    project: &mut Project,
-    clips: Vec<ClipId>,
-    edit: ClipEdit,
-) -> Result<Created, Invalid> {
+pub(crate) fn selection_ids(clips: &[ClipId]) -> Result<BTreeSet<ClipId>, Invalid> {
     if clips.is_empty() || clips.len() > MAX_CLIPS {
         return Err(Invalid("clip selection must contain 1..16384 clips"));
     }
@@ -311,6 +307,15 @@ pub(crate) fn apply(
     if selected.len() != clips.len() {
         return Err(Invalid("clip selection contains duplicate ids"));
     }
+    Ok(selected)
+}
+
+pub(crate) fn apply(
+    project: &mut Project,
+    clips: Vec<ClipId>,
+    edit: ClipEdit,
+) -> Result<Created, Invalid> {
+    let selected = selection_ids(&clips)?;
     let mut found = 0_usize;
     let mut audio = 0_usize;
     for track in project.tracks() {

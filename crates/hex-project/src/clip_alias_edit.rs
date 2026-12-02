@@ -189,22 +189,21 @@ impl Plan {
         if let Command::EditClips { clips, edit } = command
             && shared(edit)
         {
+            // Validate distinct placement IDs before coalescing peer writes.
+            crate::clip_selection_edit::selection_ids(clips)?;
+            let audio_source = |clip| {
+                project.clip_alias(clip).filter(|id| {
+                    matches!(project.aliases.sources.get(id), Some(Content::Audio { .. }))
+                })
+            };
             let mut sources = BTreeSet::new();
-            clips.retain(|clip| {
-                project
-                    .clip_alias(*clip)
-                    .is_none_or(|source| sources.insert(source))
-            });
+            clips.retain(|clip| audio_source(*clip).is_none_or(|source| sources.insert(source)));
             for clip in clips.iter().copied() {
-                if let Some(source) = project.clip_alias(clip) {
+                if let Some(source) = audio_source(clip) {
                     writes.push(Write {
                         source,
                         clip,
-                        command: edit.command(
-                            project,
-                            clip,
-                            project.midi_source(clip).is_some(),
-                        )?,
+                        command: edit.command(project, clip, false)?,
                         before_audio: project.clip(clip).cloned(),
                         prefix: BeatTime::ZERO,
                     });
