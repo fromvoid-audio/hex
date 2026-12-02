@@ -21,6 +21,24 @@ pub(crate) fn is_open_document(document: &DocumentHandle, destination: &Path) ->
     document.path == destination || same_existing_file(&document.path, destination)
 }
 
+/// Save As can collect distinct copies while the live session retains its
+/// original sources for playback and history. Protect the actual saved paths.
+fn check_saved_export_destination(
+    document: &DocumentHandle,
+    destination: &Path,
+) -> Result<(), String> {
+    let saved = hex_storage::load(&document.path).map_err(|error| {
+        format!(
+            "could not check saved project media · {}",
+            project_save::display(error)
+        )
+    })?;
+    if export_destination_is_original_media(&saved, destination, document.path.parent()) {
+        return Err("export destination is saved project media; choose another path".into());
+    }
+    Ok(())
+}
+
 /// Save As: create `path`, or replace it when it already exists. The UI only
 /// sends an existing path after the OS replace prompt for that exact path.
 /// Both outcomes bind the document, including a published file whose
@@ -1402,6 +1420,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     ctx.worker.media_base.as_deref(),
                 ) {
                     Err("export destination is original media; choose another path".to_owned())
+                } else if let Some(document) = ctx.worker.document.as_ref()
+                    && matches!(controlled.publication, hex_export::Publication::Replace(_))
+                    && let Err(error) = check_saved_export_destination(document, &path)
+                {
+                    Err(error)
                 } else {
                     match ctx.worker.compiled.as_ref() {
                         Some((compiled_revision, prepared))
