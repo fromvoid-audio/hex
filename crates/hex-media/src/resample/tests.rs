@@ -379,3 +379,122 @@ fn batched_interior_windows_match_single_frame_rendering_bit_for_bit() {
         }
     }
 }
+
+#[test]
+fn compact_reachable_phase_kernel_matches_full_kernel_bit_for_bit() {
+    for version in [ResampleVersion::V1, ResampleVersion::V2] {
+        for (source_rate, target_rate, frame_count) in [
+            (48_000, 16_000, 320),
+            (96_000, 48_000, 260),
+            (48_000, 96_000, 140),
+            (44_100, 48_000, 13),  // short clip: output_frames < period
+            (44_100, 48_000, 300), // full rational period
+            (48_000, 44_100, 300),
+            (44_100, 44_101, 40), // coprime short
+        ] {
+            let frames = (0..frame_count)
+                .map(|index| {
+                    let t = index as f64 / f64::from(source_rate);
+                    [
+                        ((std::f64::consts::TAU * 887.0 * t).sin() * 0.65) as f32,
+                        ((std::f64::consts::TAU * 1_321.0 * t).cos() * 0.55) as f32,
+                    ]
+                })
+                .collect::<Vec<_>>();
+            let source = audio(source_rate, frames.clone());
+            let compact = resample_with_version(&source, target_rate, LIMITS, version)
+                .expect("compact conversion");
+            let full_kernel =
+                ResampleKernel::with_version(source_rate, target_rate, version).expect("kernel");
+            let plan = ResamplePlan::with_kernel(
+                full_kernel,
+                frames.len() as u64,
+                100_000,
+                200_000,
+                200_000,
+            )
+            .expect("plan");
+            let mut full = vec![[0.0; 2]; plan.output_frames() as usize];
+            plan.render_window(0, &frames, 0, &mut full)
+                .expect("full render");
+            assert_eq!(compact.frames().len(), full.len());
+            for (index, (actual, expected)) in compact.frames().iter().zip(full.iter()).enumerate()
+            {
+                assert_eq!(
+                    actual[0].to_bits(),
+                    expected[0].to_bits(),
+                    "{version:?} {source_rate}->{target_rate} ({frame_count}) frame {index} left"
+                );
+                assert_eq!(
+                    actual[1].to_bits(),
+                    expected[1].to_bits(),
+                    "{version:?} {source_rate}->{target_rate} ({frame_count}) frame {index} right"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn simd_halo_finiteness_check_rejects_non_finite_in_every_lane_and_tail() {
+    use super::render::all_finite_frames;
+    let base = vec![[0.25_f32, -0.0_f32]; 19]; // 38 samples: 2 full 16-lanes + 6 remainder
+    assert!(all_finite_frames(&base));
+    let mut subnormal = base.clone();
+    subnormal[7] = [f32::from_bits(1), f32::from_bits(0x8000_0001)];
+    assert!(all_finite_frames(&subnormal));
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+        for sample_index in 0..base.len() * 2 {
+            let mut frames = base.clone();
+            frames[sample_index / 2][sample_index % 2] = bad;
+            assert!(
+                !all_finite_frames(&frames),
+                "expected {bad:?} at sample {sample_index} to be rejected"
+            );
+        }
+    }
+}
+
+#[test]
+fn reciprocal_phase_cursor_matches_exact_division_across_boundary_rates() {
+    use super::kernels::{target_rate_recip, v1_frame_position, v2_frame_position};
+    use crate::resample_kernel::{PHASE_COUNT, V2_PHASE_COUNT};
+    for target_rate in [8_000_u64, 44_100, 48_000, 192_000] {
+        let recip = target_rate_recip(target_rate);
+        let half = target_rate / 2;
+        let target_f64 = target_rate as f64;
+        for rem in [
+            0_u64,
+            1,
+            half.saturating_sub(1),
+            half,
+            half + 1,
+            target_rate - 2,
+            target_rate - 1,
+        ] {
+            let (c_fast, p_fast) = v1_frame_position(10, rem, half, recip).expect("v1 fast");
+            let exact_scaled = (rem * PHASE_COUNT as u64 + half) / target_rate;
+            let (c_exact, p_exact) = if exact_scaled >= PHASE_COUNT as u64 {
+                (11, 0)
+            } else {
+                (10, exact_scaled as usize)
+            };
+            assert_eq!(
+                (c_fast, p_fast),
+                (c_exact, p_exact),
+                "v1 rate={target_rate} rem={rem}"
+            );
+
+            let (c2_fast, p2_fast, f2_fast) =
+                v2_frame_position(10, rem, target_rate, target_f64, recip);
+            let scaled = rem * V2_PHASE_COUNT as u64;
+            let p2_exact = (scaled / target_rate) as usize;
+            let f2_exact = (scaled % target_rate) as f64 / target_f64;
+            assert_eq!(
+                (c2_fast, p2_fast, f2_fast.to_bits()),
+                (10, p2_exact, f2_exact.to_bits()),
+                "v2 rate={target_rate} rem={rem}"
+            );
+        }
+    }
+}
