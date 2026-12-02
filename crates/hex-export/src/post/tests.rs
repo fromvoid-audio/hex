@@ -582,3 +582,24 @@ fn scan_finite_peak_and_apply_gain_match_scalar_bit_for_bit() {
         }
     }
 }
+
+#[test]
+fn a_late_peak_that_would_overflow_is_rejected_before_applying_gain() {
+    let mut frames = sine_stereo(48_000, 21_600, 1000.0, 0.01);
+    frames[21_000] = [0.0, -f32::MAX];
+    let before = frames.clone();
+    let control = ExportControl::default();
+    let mode = |ceiling| ExportNormalization::Loudness {
+        target_lufs: -14.0,
+        true_peak_ceiling_dbfs: ceiling,
+    };
+    assert!(matches!(
+        apply_normalization(&mut frames, 48_000, mode(None), &control),
+        Err(ExportError::Invalid(
+            "normalization would overflow a sample"
+        ))
+    ));
+    assert_eq!(frames, before);
+    apply_normalization(&mut frames, 48_000, mode(Some(-6.0)), &control).unwrap();
+    assert!(scan_finite_peak(&frames).unwrap() <= db_to_linear(-6.0) as f32);
+}

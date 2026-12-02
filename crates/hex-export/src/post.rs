@@ -330,6 +330,13 @@ pub(crate) fn compute_normalization_gain_with_peak(
     if !gain.is_finite() || gain <= 0.0 {
         return Ok(AppliedGain::UNITY);
     }
+    // A peak after the last full loudness block can be arbitrarily larger
+    // than the measured signal. Match the encoder's final rounding to f32.
+    if !((peak * gain) as f32).is_finite() {
+        return Err(ExportError::Invalid(
+            "normalization would overflow a sample",
+        ));
+    }
     Ok(AppliedGain::from_linear(gain))
 }
 
