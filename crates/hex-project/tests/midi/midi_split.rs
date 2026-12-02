@@ -432,3 +432,57 @@ fn splitting_an_already_chased_gate_rebases_expression_from_the_authored_onset()
         }]
     );
 }
+
+#[test]
+fn overwrite_keeps_only_surviving_controller_repeats_in_both_directions() {
+    for reversed in [false, true] {
+        let (mut editor, clip) = editor_with_clip(true, 0, 4, 8);
+        let kind = hex_project::MidiLaneKind::PitchBend;
+        let point = hex_project::MidiLanePoint {
+            beat: beat(3),
+            channel: 4,
+            value: 120,
+        };
+        editor
+            .execute(Command::SetMidiExpressionLane {
+                clip,
+                kind,
+                points: vec![point],
+            })
+            .unwrap();
+        if reversed {
+            editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+        }
+        let track = editor.project().tracks()[0].id();
+        let mut before = editor.project().snapshot();
+        editor
+            .execute(Command::PlaceMidiClipWithOverwrite {
+                track,
+                start: beat(10),
+                length: beat(2),
+            })
+            .unwrap();
+        let remaining = editor.project().midi_clip(clip).unwrap();
+        let expected = if reversed {
+            vec![beat(1).raw() - 1, beat(3).raw() - 1]
+        } else {
+            vec![beat(1).raw(), beat(3).raw(), beat(5).raw()]
+        };
+        let points = expected
+            .into_iter()
+            .map(|at| hex_project::MidiLanePoint {
+                beat: BeatTime::from_raw(at),
+                ..point
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(remaining.expression_lane(kind).unwrap().points, points);
+        let after = editor.project().snapshot();
+        before.next_id = after.next_id;
+        assert_eq!(
+            Project::from_snapshot(after.clone()).unwrap().snapshot(),
+            after
+        );
+        assert!(editor.undo());
+        assert_eq!(editor.project().snapshot(), before);
+    }
+}
