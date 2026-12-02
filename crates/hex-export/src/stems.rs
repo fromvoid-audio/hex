@@ -14,7 +14,7 @@ pub(super) fn pool_storage_bound(count: usize) -> usize {
         + count
             * (std::mem::size_of::<StemFileSlot>()
                 + std::mem::size_of::<StagedStem>()
-                + std::mem::size_of::<OnceLock<fs::Metadata>>()
+                + std::mem::size_of::<OnceLock<ClosedStem>>()
                 + 2 * std::mem::size_of::<usize>() // shared stamp reference counts
                 + std::mem::size_of::<Vec<u8>>()
                 + std::mem::size_of::<PooledStemWriter>())
@@ -24,13 +24,35 @@ pub(super) fn flac_storage_per_stem(frames: u64) -> usize {
     hex_media::FlacStreamWriter::<PooledStemWriter>::stereo_storage_bound(frames)
 }
 
+enum ClosedStem {
+    Finalized(fs::Metadata),
+    Unfinished(fs::Metadata),
+}
+impl ClosedStem {
+    fn metadata(&self) -> &fs::Metadata {
+        match self {
+            Self::Finalized(m) | Self::Unfinished(m) => m,
+        }
+    }
+}
+
 struct StemFileSlot {
     path: PathBuf,
     pos: u64,
     writer: Option<BufWriter<File>>,
     evicted: Option<fs::Metadata>,
-    completed: Arc<OnceLock<fs::Metadata>>,
+    closed: Arc<OnceLock<ClosedStem>>,
     last_use: u64,
+}
+
+impl Drop for StemFileSlot {
+    fn drop(&mut self) {
+        // The WAV worker joins before staging cleanup. Preserve the last
+        // known metadata if it exits with a stem still evicted.
+        if let Some(before) = self.evicted.take() {
+            let _ = self.closed.set(ClosedStem::Unfinished(before));
+        }
+    }
 }
 
 struct StemFilePool {
@@ -139,7 +161,7 @@ impl StemFilePool {
             pos: 0,
             writer: Some(BufWriter::with_capacity(self.writer_capacity(), file)),
             evicted: None,
-            completed: Arc::default(),
+            closed: Arc::default(),
             last_use: tick,
         });
         self.open_count += 1;
@@ -159,7 +181,7 @@ impl StemFilePool {
         staging.files.push(StagedStem {
             path,
             identity: StemIdentity::of(&metadata),
-            completed: Arc::clone(&self.slots[index].completed),
+            closed: Arc::clone(&self.slots[index].closed),
             expected_len,
         });
         Ok(index)
@@ -242,8 +264,8 @@ impl StemFilePool {
         #[cfg(windows)]
         let metadata = fs::symlink_metadata(&self.slots[index].path)?;
         self.slots[index]
-            .completed
-            .set(metadata)
+            .closed
+            .set(ClosedStem::Finalized(metadata))
             .map_err(|_| io::Error::other("stem file already finalized"))
     }
 }
@@ -1059,7 +1081,7 @@ impl StemIdentity {
 struct StagedStem {
     path: PathBuf,
     identity: StemIdentity,
-    completed: Arc<OnceLock<fs::Metadata>>,
+    closed: Arc<OnceLock<ClosedStem>>,
     expected_len: u64,
 }
 impl StagedStem {
@@ -1069,11 +1091,11 @@ impl StagedStem {
             return Err(io::Error::other("staged stem replaced"));
         }
         if self
-            .completed
+            .closed
             .get()
-            .is_some_and(|before| !publication::unchanged_metadata(before, &current))
+            .is_some_and(|before| !publication::unchanged_metadata(before.metadata(), &current))
         {
-            return Err(io::Error::other("completed stem changed"));
+            return Err(io::Error::other("closed stem changed"));
         }
         Ok(current)
     }
@@ -1095,7 +1117,7 @@ impl Staging {
             return Err(io::Error::other("staged stem directory replaced"));
         }
         for file in &self.files {
-            if file.completed.get().is_none() {
+            if !matches!(file.closed.get(), Some(ClosedStem::Finalized(_))) {
                 return Err(io::Error::other("stem was not finalized"));
             }
             if file.metadata()?.len() != file.expected_len {
@@ -1513,17 +1535,23 @@ mod tests {
     fn changed_stem_is_not_written_after_eviction() {
         for replace in [true, false] {
             let root = crate::test_temp::TempDir::new("hex-stem-reopen");
+            let mut stage = Staging::new(&root.join("batch")).unwrap();
             let mut pool = StemFilePool::new(1);
-            let first = root.join("first.wav");
-            let slot = pool.create_slot(first.clone()).unwrap();
+            let first = stage.path.join("first.wav");
+            let second = stage.path.join("next.wav");
+            let slot = pool.stage_slot(&mut stage, first.clone(), 4).unwrap();
             pool.write_all_slot(slot, b"data").unwrap();
-            pool.create_slot(root.join("next.wav")).unwrap();
+            pool.stage_slot(&mut stage, second.clone(), 0).unwrap();
             if replace {
                 fs::rename(&first, root.join("original.wav")).unwrap();
             }
             let contents: &[u8] = if replace { b"edit" } else { b"x" };
             fs::write(&first, contents).unwrap();
             assert!(pool.write_all_slot(slot, b"next").is_err());
+            drop(pool);
+            assert!(stage.verify().is_err());
+            drop(stage);
+            assert!(!second.exists());
             assert_eq!(fs::read(&first).unwrap(), contents);
         }
     }
