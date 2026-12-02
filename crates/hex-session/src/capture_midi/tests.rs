@@ -1395,3 +1395,75 @@ fn repeated_expression_preserves_plateau_end_before_simultaneous_axis_updates() 
     assert_eq!(points[12].0, 3_000_000_000);
     assert_eq!((points[12].1.pressure, points[12].1.timbre), (70, 80));
 }
+
+#[test]
+fn overdub_does_not_flatten_muted_clips_or_drop_cropped_source_notes() {
+    let q = |n| BeatTime::from_quarters(n).unwrap();
+    let (mut editor, track) = instrument_project();
+    let old = MidiNoteInsert {
+        active: true,
+        start: q(2),
+        duration: q(2),
+        pitch: 60,
+        channel: 0,
+        velocity: 80,
+    };
+    editor
+        .execute(Command::PlaceMidiClipWithNotes {
+            track,
+            start: q(0),
+            length: q(4),
+            notes: vec![old],
+        })
+        .unwrap();
+    let clip = editor.project().track(track).unwrap().midi_clips()[0].id();
+    let plan = |p: &Project| {
+        overdub::build_overdub_or_place_command(
+            p,
+            track,
+            q(0),
+            q(4).raw(),
+            CapturedNoteBatch::Plain(vec![MidiNoteInsert {
+                start: q(0),
+                pitch: 67,
+                ..old
+            }]),
+        )
+    };
+    editor
+        .execute(Command::SetClipActive {
+            clip,
+            active: false,
+        })
+        .unwrap();
+    assert!(
+        plan(editor.project())
+            .unwrap_err()
+            .contains("inactive clip")
+    );
+    editor
+        .execute(Command::SetClipActive { clip, active: true })
+        .unwrap();
+    for length in [2, 3] {
+        editor
+            .execute(Command::SetMidiClipSource {
+                clip,
+                source_length: q(4),
+                source_start: q(0),
+                loop_start: q(0),
+                loop_end: q(4),
+                looping: false,
+                length: q(length),
+            })
+            .unwrap();
+        assert!(
+            plan(editor.project())
+                .unwrap_err()
+                .contains("hidden source notes")
+        );
+        let notes = editor.project().track(track).unwrap().midi_clips()[0].notes();
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].active());
+        assert_eq!(notes[0].duration(), q(2));
+    }
+}
