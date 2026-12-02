@@ -17,14 +17,24 @@ use hex_lattice_contract::{
 };
 use std::{any::Any, sync::Arc};
 
-/// Transactional state-sync hook for `InlineOwnedRuntime<R>`.
+/// Transactional state-sync and reusable block-scratch hook for
+/// [`InlineOwnedRuntime`].
 ///
-/// Defaults to full `Copy`. Runtimes containing large immutable configuration,
-/// automation-only caches, or conditionally inactive inline buffers override
-/// `copy_state_from` and/or `copy_settled_state_from` using exhaustive field
-/// destructuring so untouched regions are skipped on `begin_block`,
-/// `commit_block`, and `rollback_block` while preserving bit-exact state.
-pub(crate) trait InlineRuntimeState: NativeProcessorRuntime + Copy + 'static {
+/// Defaults to full `Copy` and zero-sized `BlockScratch = ()`. Runtimes
+/// containing large immutable configuration, automation-only caches, or
+/// conditionally inactive inline buffers override `copy_state_from` and/or
+/// `copy_settled_state_from` using exhaustive field destructuring so untouched
+/// regions are skipped on `begin_block`, `commit_block`, and `rollback_block`
+/// while preserving bit-exact state. Runtimes that otherwise zero-initialize
+/// multi-kilobyte stack buffers per block may associate a control-allocated
+/// `BlockScratch` (never copied between `committed` and `speculative` twins)
+/// and override the `*_with_scratch` processing hooks.
+pub trait InlineRuntimeState: NativeProcessorRuntime + Copy + 'static {
+    /// Control-allocated per-instance scratch owned by [`InlineOwnedRuntime`].
+    /// Never copied on transactional commit/rollback and never allocated on
+    /// the audio callback.
+    type BlockScratch: Default + Send + 'static;
+
     #[inline]
     fn copy_state_from(&mut self, source: &Self) {
         *self = *source;
@@ -37,12 +47,70 @@ pub(crate) trait InlineRuntimeState: NativeProcessorRuntime + Copy + 'static {
     fn copy_settled_state_from(&mut self, source: &Self) {
         self.copy_state_from(source);
     }
+
+    #[inline]
+    fn process_block_with_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        resources: &dyn DeviceResources,
+        _scratch: &mut Self::BlockScratch,
+    ) {
+        self.process_block(frames, resources);
+    }
+
+    #[inline]
+    fn process_block_with_clock_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+        resources: &dyn DeviceResources,
+        _scratch: &mut Self::BlockScratch,
+    ) {
+        self.process_block_with_clock(frames, clock, resources);
+    }
+
+    #[inline]
+    fn process_bypassed_block_with_clock_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+        resources: &dyn DeviceResources,
+        _scratch: &mut Self::BlockScratch,
+    ) {
+        self.process_bypassed_block_with_clock(frames, clock, resources);
+    }
+
+    #[inline]
+    fn process_block_with_automation_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+        automation: &dyn NativeParameterAutomation,
+        resources: &dyn DeviceResources,
+        _scratch: &mut Self::BlockScratch,
+    ) -> Result<(), DeviceContractError> {
+        self.process_block_with_automation(frames, clock, automation, resources)
+    }
+
+    #[inline]
+    fn process_bypassed_block_with_automation_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        clock: Option<&dyn NativeInstrumentClock>,
+        automation: &dyn NativeParameterAutomation,
+        resources: &dyn DeviceResources,
+        _scratch: &mut Self::BlockScratch,
+    ) -> Result<(), DeviceContractError> {
+        self.process_bypassed_block_with_automation(frames, clock, automation, resources)
+    }
 }
 
 macro_rules! impl_default_inline_runtime_state {
     ($($runtime:ty),+ $(,)?) => {
         $(
-            impl InlineRuntimeState for $runtime {}
+            impl InlineRuntimeState for $runtime {
+                type BlockScratch = ();
+            }
         )+
     };
 }
@@ -156,18 +224,20 @@ const DIRTY_DSP: u8 = 1;
 const DIRTY_CONTROLS: u8 = 2;
 
 /// Single-owner transactional runtime for a `Copy` inline processor `R`.
-pub struct InlineOwnedRuntime<R: NativeProcessorRuntime + Copy + 'static> {
+pub struct InlineOwnedRuntime<R: InlineRuntimeState> {
     committed: R,
     speculative: R,
     dirty: u8,
+    scratch: R::BlockScratch,
 }
 
-impl<R: NativeProcessorRuntime + Copy + 'static> InlineOwnedRuntime<R> {
+impl<R: InlineRuntimeState> InlineOwnedRuntime<R> {
     pub(crate) fn new(initial: R) -> Self {
         Self {
             committed: initial,
             speculative: initial,
             dirty: DIRTY_CLEAN,
+            scratch: R::BlockScratch::default(),
         }
     }
 
@@ -205,7 +275,8 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
 
     fn process_block(&mut self, frames: &mut [StereoFrame], resources: &dyn DeviceResources) {
         self.dirty |= DIRTY_DSP;
-        self.speculative.process_block(frames, resources);
+        self.speculative
+            .process_block_with_scratch(frames, resources, &mut self.scratch);
     }
 
     fn process_block_with_clock(
@@ -215,8 +286,12 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
         resources: &dyn DeviceResources,
     ) {
         self.dirty |= DIRTY_DSP;
-        self.speculative
-            .process_block_with_clock(frames, clock, resources);
+        self.speculative.process_block_with_clock_and_scratch(
+            frames,
+            clock,
+            resources,
+            &mut self.scratch,
+        );
     }
 
     fn process_bypassed_block_with_clock(
@@ -227,7 +302,12 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
     ) {
         self.dirty |= DIRTY_DSP;
         self.speculative
-            .process_bypassed_block_with_clock(frames, clock, resources);
+            .process_bypassed_block_with_clock_and_scratch(
+                frames,
+                clock,
+                resources,
+                &mut self.scratch,
+            );
     }
 
     fn supports_parameter_automation(&self, parameter: ParameterId) -> bool {
@@ -242,8 +322,13 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
         resources: &dyn DeviceResources,
     ) -> Result<(), DeviceContractError> {
         self.dirty = DIRTY_CONTROLS;
-        self.speculative
-            .process_block_with_automation(frames, clock, automation, resources)
+        self.speculative.process_block_with_automation_and_scratch(
+            frames,
+            clock,
+            automation,
+            resources,
+            &mut self.scratch,
+        )
     }
 
     fn process_bypassed_block_with_automation(
@@ -255,7 +340,13 @@ impl<R: InlineRuntimeState> OwnedProcessorRuntime for InlineOwnedRuntime<R> {
     ) -> Result<(), DeviceContractError> {
         self.dirty = DIRTY_CONTROLS;
         self.speculative
-            .process_bypassed_block_with_automation(frames, clock, automation, resources)
+            .process_bypassed_block_with_automation_and_scratch(
+                frames,
+                clock,
+                automation,
+                resources,
+                &mut self.scratch,
+            )
     }
 
     fn process_block_with_auxiliary(
@@ -464,7 +555,9 @@ mod tests {
         }
     }
 
-    impl InlineRuntimeState for CounterRuntime {}
+    impl InlineRuntimeState for CounterRuntime {
+        type BlockScratch = ();
+    }
 
     #[test]
     fn inline_owned_runtime_commits_rolls_back_inherits_and_resyncs_drained_meter() {

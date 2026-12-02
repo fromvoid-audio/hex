@@ -104,6 +104,8 @@ pub(super) struct SliceTileScratch {
     pub(super) driven_buf: [f64; 1 + ADAA_TILE_SAMPLES],
     /// Slot 0 holds `prev_ad`; slots `1..=tile_samples` hold `antiderivative_slice`.
     pub(super) ad_buf: [f64; 1 + ADAA_TILE_SAMPLES],
+    /// Reusable shifted-magnitude scratch for `fast_ln_cosh_f64_shifted_slice_with_scratch`.
+    pub(super) abs_buf: [f64; ADAA_TILE_SAMPLES],
 }
 
 impl SliceTileScratch {
@@ -112,6 +114,33 @@ impl SliceTileScratch {
         Self {
             driven_buf: [0.0; 1 + ADAA_TILE_SAMPLES],
             ad_buf: [0.0; 1 + ADAA_TILE_SAMPLES],
+            abs_buf: [0.0; ADAA_TILE_SAMPLES],
+        }
+    }
+}
+
+/// Caller-owned reusable scratch workspace for [`super::Oversampler8x`] block
+/// processing. Allocating once on control (outside transactional DSP history)
+/// eliminates per-block stack zero-initialization (`bzero`) across every
+/// oversampled audio block and ADAA tile.
+pub struct Oversample8xScratch {
+    pub(super) chunk: ChunkScratch,
+    pub(super) tile: SliceTileScratch,
+}
+
+impl Default for Oversample8xScratch {
+    #[inline]
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Oversample8xScratch {
+    #[inline]
+    pub fn new() -> Self {
+        Self {
+            chunk: ChunkScratch::new(),
+            tile: SliceTileScratch::new(),
         }
     }
 }

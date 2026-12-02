@@ -21,7 +21,32 @@ pub struct OverdriveRuntime {
     pub(super) silent_frames: u32,
 }
 
+/// Control-allocated per-instance scratch owned by [`crate::InlineOwnedRuntime`]
+/// to reuse oversampling and settled block staging buffers across audio blocks
+/// without per-block stack zero-initialization or callback allocation.
+pub struct OverdriveBlockScratch {
+    oversample: OversampleScratch,
+    band_l: [f32; SETTLED_BLOCK_CHUNK],
+    band_r: [f32; SETTLED_BLOCK_CHUNK],
+    dry_lr: [StereoFrame; SETTLED_BLOCK_CHUNK],
+    delayed_peak: [f64; SETTLED_BLOCK_CHUNK],
+}
+
+impl Default for OverdriveBlockScratch {
+    fn default() -> Self {
+        Self {
+            oversample: OversampleScratch::new(),
+            band_l: [0.0; SETTLED_BLOCK_CHUNK],
+            band_r: [0.0; SETTLED_BLOCK_CHUNK],
+            dry_lr: [[0.0; 2]; SETTLED_BLOCK_CHUNK],
+            delayed_peak: [0.0; SETTLED_BLOCK_CHUNK],
+        }
+    }
+}
+
 impl crate::inline_owned::InlineRuntimeState for OverdriveRuntime {
+    type BlockScratch = OverdriveBlockScratch;
+
     #[inline]
     fn copy_settled_state_from(&mut self, source: &Self) {
         let Self {
@@ -47,6 +72,62 @@ impl crate::inline_owned::InlineRuntimeState for OverdriveRuntime {
         self.delay = *delay;
         self.delay_index = *delay_index;
         self.silent_frames = *silent_frames;
+    }
+
+    #[inline]
+    fn process_block_with_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        _resources: &dyn hex_lattice::DeviceResources,
+        scratch: &mut Self::BlockScratch,
+    ) {
+        self.process_block_settled_with_scratch(frames, false, scratch);
+    }
+
+    #[inline]
+    fn process_block_with_clock_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        _clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
+        _resources: &dyn hex_lattice::DeviceResources,
+        scratch: &mut Self::BlockScratch,
+    ) {
+        self.process_block_settled_with_scratch(frames, false, scratch);
+    }
+
+    #[inline]
+    fn process_bypassed_block_with_clock_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        _clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
+        _resources: &dyn hex_lattice::DeviceResources,
+        scratch: &mut Self::BlockScratch,
+    ) {
+        self.process_block_settled_with_scratch(frames, true, scratch);
+    }
+
+    #[inline]
+    fn process_block_with_automation_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        _clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
+        automation: &dyn hex_lattice::NativeParameterAutomation,
+        _resources: &dyn hex_lattice::DeviceResources,
+        scratch: &mut Self::BlockScratch,
+    ) -> Result<(), DeviceContractError> {
+        self.process_automated_with_scratch(frames, automation, false, scratch)
+    }
+
+    #[inline]
+    fn process_bypassed_block_with_automation_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        _clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
+        automation: &dyn hex_lattice::NativeParameterAutomation,
+        _resources: &dyn hex_lattice::DeviceResources,
+        scratch: &mut Self::BlockScratch,
+    ) -> Result<(), DeviceContractError> {
+        self.process_automated_with_scratch(frames, automation, true, scratch)
     }
 }
 
@@ -85,6 +166,7 @@ impl OverdriveRuntime {
         band_r: &mut [f32],
         dry_lr: &mut [StereoFrame],
         delayed_peak: &mut [f64],
+        oversample_scratch: &mut OversampleScratch,
     ) {
         let n = chunk.len();
         let limit = self.rate * 4;
@@ -115,7 +197,7 @@ impl OverdriveRuntime {
         left_ch.low = [l0[0], l1[0]];
         right_ch.low = [l0[1], l1[1]];
         let shaper = *AsymmetricPedal::shared();
-        Oversampler::process_stereo_block(
+        Oversampler::process_stereo_block_with_scratch(
             &mut left_ch.oversampler,
             &mut right_ch.oversampler,
             &mut band_l[..n],
@@ -123,6 +205,7 @@ impl OverdriveRuntime {
             drive,
             kernel,
             &shaper,
+            oversample_scratch,
         );
     }
 
@@ -141,25 +224,23 @@ impl OverdriveRuntime {
         dry_r: &mut [f64; BLOCK_CHUNK],
         restore_out: &mut [f64; BLOCK_CHUNK],
         compute_restore: bool,
+        scratch: &mut OverdriveBlockScratch,
     ) {
         let n = chunk.len();
-        let mut band_l = [0.0_f32; BLOCK_CHUNK];
-        let mut band_r = [0.0_f32; BLOCK_CHUNK];
-        let mut dry_lr = [[0.0_f32; 2]; BLOCK_CHUNK];
-        let mut delayed_peak = [0.0_f64; BLOCK_CHUNK];
         self.process_chunk_pre_and_shape(
             chunk,
             hp,
             lp,
             drive,
-            &mut band_l,
-            &mut band_r,
-            &mut dry_lr,
-            &mut delayed_peak,
+            &mut scratch.band_l[..BLOCK_CHUNK],
+            &mut scratch.band_r[..BLOCK_CHUNK],
+            &mut scratch.dry_lr[..BLOCK_CHUNK],
+            &mut scratch.delayed_peak[..BLOCK_CHUNK],
+            &mut scratch.oversample,
         );
         for i in 0..n {
-            dry_l[i] = f64::from(dry_lr[i][0]);
-            dry_r[i] = f64::from(dry_lr[i][1]);
+            dry_l[i] = f64::from(scratch.dry_lr[i][0]);
+            dry_r[i] = f64::from(scratch.dry_lr[i][1]);
         }
         let dc_pole = self.dc_pole;
         let attack = self.attack;
@@ -170,9 +251,9 @@ impl OverdriveRuntime {
         let mut tone_state = [left_ch.tone, right_ch.tone];
         run_overdrive_post_stereo_buffered(
             n,
-            &band_l,
-            &band_r,
-            &delayed_peak,
+            &scratch.band_l,
+            &scratch.band_r,
+            &scratch.delayed_peak,
             dc_pole,
             tone,
             attack,
@@ -195,6 +276,16 @@ impl OverdriveRuntime {
     }
 
     pub(super) fn process_block_settled(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
+        let mut scratch = OverdriveBlockScratch::default();
+        self.process_block_settled_with_scratch(frames, bypassed, &mut scratch);
+    }
+
+    pub(super) fn process_block_settled_with_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        bypassed: bool,
+        scratch: &mut OverdriveBlockScratch,
+    ) {
         let limit = self.rate * 4;
         if self.silent_frames >= limit
             && self.ramps_settled()
@@ -216,10 +307,6 @@ impl OverdriveRuntime {
         }
         let [hp, lp, drive, tone, dynamics, mix] = self.ramps.map(hex_dsp::LinearRamp::target);
         let dry_mix = 1.0 - mix;
-        let mut band_l = [0.0_f32; SETTLED_BLOCK_CHUNK];
-        let mut band_r = [0.0_f32; SETTLED_BLOCK_CHUNK];
-        let mut dry_lr = [[0.0_f32; 2]; SETTLED_BLOCK_CHUNK];
-        let mut delayed_peak = [0.0_f64; SETTLED_BLOCK_CHUNK];
         for chunk in frames.chunks_mut(SETTLED_BLOCK_CHUNK) {
             let n = chunk.len();
             let near_flush = self.silent_frames.saturating_add(n as u32) >= limit;
@@ -238,10 +325,11 @@ impl OverdriveRuntime {
                 hp,
                 lp,
                 drive,
-                &mut band_l,
-                &mut band_r,
-                &mut dry_lr,
-                &mut delayed_peak,
+                &mut scratch.band_l,
+                &mut scratch.band_r,
+                &mut scratch.dry_lr,
+                &mut scratch.delayed_peak,
+                &mut scratch.oversample,
             );
             let dc_pole = self.dc_pole;
             let attack = self.attack;
@@ -253,10 +341,10 @@ impl OverdriveRuntime {
             if bypassed {
                 run_overdrive_post_stereo_settled::<0>(
                     chunk,
-                    &band_l,
-                    &band_r,
-                    &dry_lr,
-                    &delayed_peak,
+                    &scratch.band_l,
+                    &scratch.band_r,
+                    &scratch.dry_lr,
+                    &scratch.delayed_peak,
                     dc_pole,
                     tone,
                     attack,
@@ -272,10 +360,10 @@ impl OverdriveRuntime {
             } else if mix == 0.0 {
                 run_overdrive_post_stereo_settled::<1>(
                     chunk,
-                    &band_l,
-                    &band_r,
-                    &dry_lr,
-                    &delayed_peak,
+                    &scratch.band_l,
+                    &scratch.band_r,
+                    &scratch.dry_lr,
+                    &scratch.delayed_peak,
                     dc_pole,
                     tone,
                     attack,
@@ -291,10 +379,10 @@ impl OverdriveRuntime {
             } else if dynamics == 0.0 {
                 run_overdrive_post_stereo_settled::<2>(
                     chunk,
-                    &band_l,
-                    &band_r,
-                    &dry_lr,
-                    &delayed_peak,
+                    &scratch.band_l,
+                    &scratch.band_r,
+                    &scratch.dry_lr,
+                    &scratch.delayed_peak,
                     dc_pole,
                     tone,
                     attack,
@@ -310,10 +398,10 @@ impl OverdriveRuntime {
             } else {
                 run_overdrive_post_stereo_settled::<3>(
                     chunk,
-                    &band_l,
-                    &band_r,
-                    &dry_lr,
-                    &delayed_peak,
+                    &scratch.band_l,
+                    &scratch.band_r,
+                    &scratch.dry_lr,
+                    &scratch.delayed_peak,
                     dc_pole,
                     tone,
                     attack,

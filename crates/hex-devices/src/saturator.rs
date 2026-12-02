@@ -27,7 +27,9 @@
 //!   tag bytes (`curve: 0..=7`, `color: 0..=1`, `soft_clip_out: 0..=1`,
 //!   `dc_filter: 0..=1`).
 
-use crate::oversampling::{BLOCK_CHUNK, Kernel, LATENCY_FRAMES, Oversampler, Shaper};
+use crate::oversampling::{
+    BLOCK_CHUNK, Kernel, LATENCY_FRAMES, OversampleScratch, Oversampler, Shaper,
+};
 use hex_lattice::{
     NativeDeviceDefinition, NativeProcessorRuntime, OutputTail, PreparedNativeProcessor,
     StereoFrame, StereoMatrix,
@@ -83,7 +85,7 @@ use definition::{
     amplitude_from_db, base_filter_pair, color_filter_pair, dc_blocker_pole,
     runtime_parameter_automation_supported, tail_limit_frames,
 };
-pub use runtime::SaturatorRuntime;
+pub use runtime::{SaturatorBlockScratch, SaturatorRuntime};
 use runtime::{TAIL_FRAMES, gain_ramp_frames};
 use settings::{SaturationCurve, SaturatorSettings, decode, encode};
 use shapers::{

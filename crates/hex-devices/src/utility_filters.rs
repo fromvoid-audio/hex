@@ -159,6 +159,8 @@ pub struct UtilityFilterProcessor {
 }
 
 impl crate::inline_owned::InlineRuntimeState for UtilityFilterProcessor {
+    type BlockScratch = ();
+
     #[inline]
     fn copy_settled_state_from(&mut self, source: &Self) {
         let Self {

@@ -53,6 +53,8 @@ pub struct PhaserFlangerRuntime {
 }
 
 impl crate::inline_owned::InlineRuntimeState for PhaserFlangerRuntime {
+    type BlockScratch = ();
+
     #[inline]
     fn copy_state_from(&mut self, source: &Self) {
         let Self {

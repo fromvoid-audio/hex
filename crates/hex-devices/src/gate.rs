@@ -809,6 +809,8 @@ pub struct GateRuntime {
 }
 
 impl crate::inline_owned::InlineRuntimeState for GateRuntime {
+    type BlockScratch = ();
+
     #[inline]
     fn copy_state_from(&mut self, source: &Self) {
         let Self {

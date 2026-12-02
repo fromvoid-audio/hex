@@ -23,6 +23,7 @@ mod kernels;
 #[cfg(test)]
 mod tests;
 
+pub use kernels::Oversample8xScratch;
 use kernels::*;
 use std::sync::OnceLock;
 
@@ -102,6 +103,18 @@ pub trait AdaaShaper {
             out[i] = self.antiderivative(xs[i]);
             i += 1;
         }
+    }
+    /// Scratch-reusing variant of [`Self::antiderivative_slice`] receiving a
+    /// reusable 128-element `f64` buffer for shifted-magnitude caching without
+    /// per-tile stack zeroing.
+    #[inline]
+    fn antiderivative_slice_with_scratch(
+        &self,
+        xs: &[f64],
+        out: &mut [f64],
+        _abs_scratch: &mut [f64; 128],
+    ) {
+        self.antiderivative_slice(xs, out);
     }
     /// Optional exact identity-region threshold `L >= 0.0`.
     ///
@@ -442,10 +455,11 @@ impl Oversampler8x {
     }
 
     /// Process deinterleaved stereo SoA `&mut [f32]` L/R slices in place through
-    /// two independent `Oversampler8x` channel states, sharing one stack scratch
-    /// across all chunks of both channels.
+    /// two independent `Oversampler8x` channel states using a caller-owned
+    /// reusable [`Oversample8xScratch`], eliminating per-block stack zeroing.
     #[inline]
-    pub fn process_stereo_block(
+    #[allow(clippy::too_many_arguments)]
+    pub fn process_stereo_block_with_scratch(
         left_stage: &mut Self,
         right_stage: &mut Self,
         left: &mut [f32],
@@ -453,6 +467,7 @@ impl Oversampler8x {
         drive: f64,
         kernel: &KaiserOversample8xKernel,
         shaper: &impl AdaaShaper,
+        scratch: &mut Oversample8xScratch,
     ) {
         let n = left.len().min(right.len());
         if n == 0 {
@@ -473,18 +488,17 @@ impl Oversampler8x {
         if left_silent && right_silent {
             return;
         }
-        let mut scratch = ChunkScratch::new();
         let mut tile_scratch = shaper
             .prefers_slice_antiderivative()
-            .then(SliceTileScratch::new);
+            .then_some(&mut scratch.tile);
         if !left_silent {
             left_stage.process_block_with_scratch(
                 left,
                 drive,
                 kernel,
                 shaper,
-                &mut scratch,
-                tile_scratch.as_mut(),
+                &mut scratch.chunk,
+                tile_scratch.as_deref_mut(),
             );
         }
         if !right_silent {
@@ -493,10 +507,36 @@ impl Oversampler8x {
                 drive,
                 kernel,
                 shaper,
-                &mut scratch,
-                tile_scratch.as_mut(),
+                &mut scratch.chunk,
+                tile_scratch,
             );
         }
+    }
+
+    /// Process deinterleaved stereo SoA `&mut [f32]` L/R slices in place through
+    /// two independent `Oversampler8x` channel states, sharing one stack scratch
+    /// across all chunks of both channels.
+    #[inline]
+    pub fn process_stereo_block(
+        left_stage: &mut Self,
+        right_stage: &mut Self,
+        left: &mut [f32],
+        right: &mut [f32],
+        drive: f64,
+        kernel: &KaiserOversample8xKernel,
+        shaper: &impl AdaaShaper,
+    ) {
+        let mut scratch = Oversample8xScratch::new();
+        Self::process_stereo_block_with_scratch(
+            left_stage,
+            right_stage,
+            left,
+            right,
+            drive,
+            kernel,
+            shaper,
+            &mut scratch,
+        );
     }
 
     #[inline]
@@ -625,9 +665,10 @@ impl Oversampler8x {
                     &mut tile.driven_buf[1..1 + tile_samples],
                     scale,
                 );
-                shaper.antiderivative_slice(
+                shaper.antiderivative_slice_with_scratch(
                     &tile.driven_buf[1..1 + tile_samples],
                     &mut tile.ad_buf[1..1 + tile_samples],
+                    &mut tile.abs_buf,
                 );
                 if linear_limit <= 0.0 {
                     let blocks4 = tile_frames / 4;

@@ -146,6 +146,17 @@ impl OverdriveRuntime {
         values: &dyn hex_lattice::NativeParameterAutomation,
         bypassed: bool,
     ) -> Result<(), DeviceContractError> {
+        let mut scratch = OverdriveBlockScratch::default();
+        self.process_automated_with_scratch(frames, values, bypassed, &mut scratch)
+    }
+
+    pub(super) fn process_automated_with_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        values: &dyn hex_lattice::NativeParameterAutomation,
+        bypassed: bool,
+        scratch: &mut OverdriveBlockScratch,
+    ) -> Result<(), DeviceContractError> {
         let mut resolved = self
             .controls
             .resolve_block(&BINDINGS, values, frames.len())?;
@@ -154,13 +165,13 @@ impl OverdriveRuntime {
         }
         if resolved.is_constant_block() {
             self.apply_values(values, &mut resolved, 0)?;
-            self.process_block_settled(frames, bypassed);
+            self.process_block_settled_with_scratch(frames, bypassed, scratch);
             return Ok(());
         }
         if let Some((_, param_id)) = resolved.single_varying_lane()
             && (param_id == parameter::DRY_WET || param_id == parameter::DYNAMICS)
         {
-            self.process_post_shaper_automated(frames, values, &mut resolved, bypassed)?;
+            self.process_post_shaper_automated(frames, values, &mut resolved, bypassed, scratch)?;
             return Ok(());
         }
         for (offset, frame) in frames.iter_mut().enumerate() {
@@ -180,6 +191,7 @@ impl OverdriveRuntime {
         values: &dyn hex_lattice::NativeParameterAutomation,
         resolved: &mut crate::parameter_binding::Resolved<6>,
         bypassed: bool,
+        scratch: &mut OverdriveBlockScratch,
     ) -> Result<(), DeviceContractError> {
         let limit = self.rate * 4;
         let mut wet_l = [0.0_f64; BLOCK_CHUNK];
@@ -253,6 +265,7 @@ impl OverdriveRuntime {
                 &mut dry_r,
                 &mut restore,
                 !bypassed,
+                scratch,
             );
             if !bypassed {
                 for i in 0..n {

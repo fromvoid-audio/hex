@@ -868,10 +868,16 @@ fn fast_ln_cosh_f64_shifted_slice_general(xs: &[f64], bias: f64, out: &mut [f64]
     }
 }
 
-/// Outlined slice-level [`fast_ln_cosh_f64`]`(x + bias)` avoiding temporary
-/// shifted buffers for asymmetric shapers (`Overdrive`, `BassShaper`).
+/// Outlined slice-level [`fast_ln_cosh_f64`]`(x + bias)` using a caller-owned
+/// 128-sample scratch buffer to avoid per-tile stack zero-initialization on
+/// `n == 128` ADAA tiles (`Overdrive`, `BassShaper`).
 #[inline(never)]
-pub fn fast_ln_cosh_f64_shifted_slice(xs: &[f64], bias: f64, out: &mut [f64]) {
+pub fn fast_ln_cosh_f64_shifted_slice_with_scratch(
+    xs: &[f64],
+    bias: f64,
+    out: &mut [f64],
+    abs_buf: &mut [f64; 128],
+) {
     const SUB_TILE: usize = 32;
     const TRACKED_TILES: usize = 4;
 
@@ -883,7 +889,6 @@ pub fn fast_ln_cosh_f64_shifted_slice(xs: &[f64], bias: f64, out: &mut [f64]) {
     }
 
     if let Ok(tile128) = <&[f64; SUB_TILE * TRACKED_TILES]>::try_from(xs) {
-        let mut abs_buf = [0.0_f64; SUB_TILE * TRACKED_TILES];
         let (chunks, _) = tile128.as_chunks::<SUB_TILE>();
         let (abs_chunks, _) = abs_buf.as_chunks_mut::<SUB_TILE>();
         let mut classes = [0_u8; TRACKED_TILES];
@@ -899,7 +904,7 @@ pub fn fast_ln_cosh_f64_shifted_slice(xs: &[f64], bias: f64, out: &mut [f64]) {
             return;
         }
         if classes[0] == classes[1] && classes[1] == classes[2] && classes[2] == classes[3] {
-            eval_ln_cosh_nonneg_class(&abs_buf, out, classes[0]);
+            eval_ln_cosh_nonneg_class(abs_buf, out, classes[0]);
             return;
         }
         let mut t = 0;
@@ -918,6 +923,14 @@ pub fn fast_ln_cosh_f64_shifted_slice(xs: &[f64], bias: f64, out: &mut [f64]) {
     }
 
     fast_ln_cosh_f64_shifted_slice_general(xs, bias, out);
+}
+
+/// Outlined slice-level [`fast_ln_cosh_f64`]`(x + bias)` avoiding temporary
+/// shifted buffers for asymmetric shapers (`Overdrive`, `BassShaper`).
+#[inline(never)]
+pub fn fast_ln_cosh_f64_shifted_slice(xs: &[f64], bias: f64, out: &mut [f64]) {
+    let mut abs_buf = [0.0_f64; 128];
+    fast_ln_cosh_f64_shifted_slice_with_scratch(xs, bias, out, &mut abs_buf);
 }
 
 #[cfg(test)]
@@ -1105,6 +1118,7 @@ mod tests {
                 1e-322,
             ],
         ];
+        let mut reused_abs_scratch = [f64::NAN; 128];
         for xs in &cases {
             let mut out = vec![0.0_f64; xs.len()];
             fast_ln_cosh_f64_slice(xs, &mut out);
@@ -1120,12 +1134,30 @@ mod tests {
             let bias = 0.18_f64;
             let mut shifted_out = vec![0.0_f64; xs.len()];
             fast_ln_cosh_f64_shifted_slice(xs, bias, &mut shifted_out);
-            for (i, (&x, &got)) in xs.iter().zip(&shifted_out).enumerate() {
+            let mut scratch_out = vec![0.0_f64; xs.len()];
+            fast_ln_cosh_f64_shifted_slice_with_scratch(
+                xs,
+                bias,
+                &mut scratch_out,
+                &mut reused_abs_scratch,
+            );
+            for (i, ((&x, &got), &got_scratch)) in
+                xs.iter().zip(&shifted_out).zip(&scratch_out).enumerate()
+            {
                 let want = fast_ln_cosh_f64(x + bias);
                 if want.is_nan() {
                     assert!(got.is_nan(), "shifted lane {i} expected NaN for x={x}");
+                    assert!(
+                        got_scratch.is_nan(),
+                        "shifted scratch lane {i} expected NaN for x={x}"
+                    );
                 } else {
                     assert_eq!(got.to_bits(), want.to_bits(), "shifted lane {i} x={x}");
+                    assert_eq!(
+                        got_scratch.to_bits(),
+                        want.to_bits(),
+                        "shifted scratch lane {i} x={x}"
+                    );
                 }
             }
         }

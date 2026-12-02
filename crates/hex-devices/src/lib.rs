@@ -19,7 +19,7 @@
 #[cfg(test)]
 mod bypass_transition_tests;
 mod inline_owned;
-pub use inline_owned::InlineOwnedRuntime;
+pub use inline_owned::{InlineOwnedRuntime, InlineRuntimeState};
 mod oversampling;
 mod parameter_binding;
 mod response;

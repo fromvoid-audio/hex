@@ -326,9 +326,10 @@ fn stereo_and_block_slice_adaa_match_sample_bit_for_bit_across_plateaus_and_part
     let mut stereo_r = Oversampler8x::new();
     let mut actual_l = left_in.clone();
     let mut actual_r = right_in.clone();
+    let mut reused_scratch = Oversample8xScratch::new();
     let mut offset = 0;
     for len in partitions {
-        Oversampler8x::process_stereo_block(
+        Oversampler8x::process_stereo_block_with_scratch(
             &mut stereo_l,
             &mut stereo_r,
             &mut actual_l[offset..offset + len],
@@ -336,6 +337,7 @@ fn stereo_and_block_slice_adaa_match_sample_bit_for_bit_across_plateaus_and_part
             4.5,
             kernel,
             &SliceTanhShaper,
+            &mut reused_scratch,
         );
         offset += len;
     }
@@ -344,6 +346,85 @@ fn stereo_and_block_slice_adaa_match_sample_bit_for_bit_across_plateaus_and_part
     assert_eq!(actual_r, expected_r, "stereo right output parity mismatch");
     assert_eq!(stereo_l, single_l, "stereo left state parity mismatch");
     assert_eq!(stereo_r, single_r, "stereo right state parity mismatch");
+
+    // Verify shifted slice shaper (satisfying `f(0) = 0`) with caller-owned
+    // scratch reused across blocks.
+    struct ShiftedSliceShaper;
+    const SHIFT_BIAS: f64 = 0.18;
+    const SHIFT_TB: f64 = 0.178_080_868_117_330_2;
+    impl AdaaShaper for ShiftedSliceShaper {
+        fn tag(&self) -> u8 {
+            32
+        }
+        fn value(&self, x: f64) -> f64 {
+            (x + SHIFT_BIAS).tanh() - SHIFT_TB
+        }
+        fn antiderivative(&self, x: f64) -> f64 {
+            fast_ln_cosh_f64(x + SHIFT_BIAS) - x * SHIFT_TB
+        }
+        fn prefers_slice_antiderivative(&self) -> bool {
+            true
+        }
+        fn antiderivative_slice(&self, xs: &[f64], out: &mut [f64]) {
+            let mut abs_scratch = [0.0_f64; 128];
+            self.antiderivative_slice_with_scratch(xs, out, &mut abs_scratch);
+        }
+        fn antiderivative_slice_with_scratch(
+            &self,
+            xs: &[f64],
+            out: &mut [f64],
+            abs_scratch: &mut [f64; 128],
+        ) {
+            crate::window::fast_ln_cosh_f64_shifted_slice_with_scratch(
+                xs,
+                SHIFT_BIAS,
+                out,
+                abs_scratch,
+            );
+            for (d, &x) in out.iter_mut().zip(xs) {
+                *d -= x * SHIFT_TB;
+            }
+        }
+    }
+
+    let mut shifted_single_l = Oversampler8x::new();
+    let mut shifted_single_r = Oversampler8x::new();
+    let shifted_expected_l: Vec<f32> = left_in
+        .iter()
+        .map(|&s| {
+            shifted_single_l.process_sample(f64::from(s), 4.5, kernel, &ShiftedSliceShaper) as f32
+        })
+        .collect();
+    let shifted_expected_r: Vec<f32> = right_in
+        .iter()
+        .map(|&s| {
+            shifted_single_r.process_sample(f64::from(s), 4.5, kernel, &ShiftedSliceShaper) as f32
+        })
+        .collect();
+
+    let mut shifted_l = Oversampler8x::new();
+    let mut shifted_r = Oversampler8x::new();
+    let mut shifted_actual_l = left_in;
+    let mut shifted_actual_r = right_in;
+    let mut offset = 0;
+    for len in partitions {
+        Oversampler8x::process_stereo_block_with_scratch(
+            &mut shifted_l,
+            &mut shifted_r,
+            &mut shifted_actual_l[offset..offset + len],
+            &mut shifted_actual_r[offset..offset + len],
+            4.5,
+            kernel,
+            &ShiftedSliceShaper,
+            &mut reused_scratch,
+        );
+        offset += len;
+    }
+
+    assert_eq!(shifted_actual_l, shifted_expected_l);
+    assert_eq!(shifted_actual_r, shifted_expected_r);
+    assert_eq!(shifted_l, shifted_single_l);
+    assert_eq!(shifted_r, shifted_single_r);
 }
 
 #[test]
