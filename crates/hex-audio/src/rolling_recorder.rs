@@ -95,6 +95,20 @@ struct Session {
     stage: Stage,
 }
 
+impl Session {
+    /// Keep invalid storage for reuse. Never publish or free it on the callback.
+    fn discard_stage(&mut self) {
+        self.stage.valid = false;
+        self.stage.seen_frames = 0;
+        if let Some(packet) = &mut self.stage.packet
+            && packet.frames > 0
+        {
+            packet.frames = 0;
+            self.dropped_blocks.fetch_add(1, Relaxed);
+        }
+    }
+}
+
 /// Control-side owner of the rolling recorder callback handoff.
 pub struct Control {
     incoming: Producer<Session>,
@@ -305,19 +319,19 @@ impl Callback {
             active.source = command.source;
             active.epoch = command.epoch;
         }
-        // Discard any leftover unstaged packet if a prior block aborted early.
-        if let Some(leftover) = active.stage.packet.take() {
-            let _ = active.full.push(leftover);
-        }
-        active.stage.seen_frames = 0;
-        active.stage.valid = false;
+        active.discard_stage();
         if frames == 0 || frames > FRAMES {
             return;
         }
         if active_generation != Some(active.generation) || active_rate != active.rate {
             return;
         }
-        let Ok(mut packet) = active.free.pop() else {
+        let Some(mut packet) = active
+            .stage
+            .packet
+            .take()
+            .or_else(|| active.free.pop().ok())
+        else {
             active.dropped_blocks.fetch_add(1, Relaxed);
             return;
         };
@@ -326,16 +340,20 @@ impl Callback {
         packet.generation = active.generation;
         packet.epoch = active.epoch;
         packet.rate = active.rate;
-        packet.pcm[..frames].fill([0.0; 2]);
+        // Main overwrites the entire slice. Only track contributions sum.
+        if matches!(active.source, RollingSource::Track(_)) {
+            packet.pcm[..frames].fill([0.0; 2]);
+        }
         active.stage.packet = Some(packet);
-        active.stage.seen_frames = 0;
         active.stage.valid = true;
     }
 
     /// Returns the isolated track ID when the active rolling session needs a track tap.
     pub(crate) fn track_target(&self) -> Option<u64> {
         let active = self.active.as_ref()?;
-        active.stage.packet.as_ref()?;
+        if !active.stage.valid {
+            return None;
+        }
         match active.source {
             RollingSource::Track(id) => Some(id),
             RollingSource::Main => None,
@@ -344,9 +362,9 @@ impl Callback {
 
     /// True when the active rolling session is staging a Main-mix block.
     pub(crate) fn wants_main(&self) -> bool {
-        self.active.as_ref().is_some_and(|active| {
-            active.stage.packet.is_some() && active.source == RollingSource::Main
-        })
+        self.active
+            .as_ref()
+            .is_some_and(|active| active.stage.valid && active.source == RollingSource::Main)
     }
 
     /// Observe one track signal slice during `render_project`.
@@ -407,15 +425,7 @@ impl Callback {
     /// Invalidate the currently staged block (e.g. on render fault or unsupported track).
     pub(crate) fn discard_stage(&mut self) {
         if let Some(active) = &mut self.active {
-            active.stage.valid = false;
-            if let Some(packet) = active.stage.packet.take() {
-                // Return to control via full with 0 frames so callback never drops a Packet.
-                let mut empty = packet;
-                empty.frames = 0;
-                if active.full.push(empty).is_err() {
-                    active.stage.packet = None;
-                }
-            }
+            active.discard_stage();
         }
     }
 
@@ -424,24 +434,27 @@ impl Callback {
         let Some(active) = &mut self.active else {
             return;
         };
-        let Some(mut packet) = active.stage.packet.take() else {
+        let Some(packet) = active.stage.packet.take() else {
             return;
         };
-        let finite = packet.pcm[..packet.frames]
-            .iter()
-            .flatten()
-            .all(|sample| sample.is_finite());
         let complete = valid_output
             && active.stage.valid
-            && finite
-            && active.stage.seen_frames >= packet.frames;
-        if !complete {
-            packet.frames = 0;
-        }
-        if let Err(PushError::Full(packet)) = active.full.push(packet) {
-            active.stage.packet = Some(packet);
-            active.dropped_blocks.fetch_add(1, Relaxed);
-        }
+            && active.stage.seen_frames >= packet.frames
+            && packet.pcm[..packet.frames]
+                .as_flattened()
+                .iter()
+                .all(|sample| sample.is_finite());
+        active.stage.valid = false;
+        let rejected = if complete {
+            match active.full.push(packet) {
+                Ok(()) => return,
+                Err(PushError::Full(packet)) => packet,
+            }
+        } else {
+            packet
+        };
+        active.stage.packet = Some(rejected);
+        active.discard_stage();
     }
 
     pub(crate) fn retire(&mut self) {
@@ -761,6 +774,36 @@ mod tests {
         callback.finish(true);
         history.drain(&mut reader);
         assert_eq!(kept.frames[capacity - 1], [expected_last, -expected_last]);
+    }
+
+    #[test]
+    fn unfinished_and_rejected_packets_never_reach_history_or_exhaust_storage() {
+        let rate = 48_000;
+        let (mut control, mut callback) = channel(rate);
+        let mut reader = control.start(1, RollingSource::Main).unwrap();
+        let mut history = RollingHistory::new(rate, 1).unwrap();
+        callback.begin(1, Some(1), rate);
+        callback.observe_main(&[[1.0; 2]]);
+        callback.finish(true);
+        assert_eq!(history.drain(&mut reader), 1);
+        for i in 0..PACKETS * 2 {
+            callback.begin(1, Some(1), rate);
+            assert!(callback.wants_main());
+            callback.observe_main(&[[if i % 4 == 0 { f32::NAN } else { 9.0 }; 2]]);
+            match i % 4 {
+                0 => callback.finish(true),
+                1 => callback.finish(false),
+                2 => callback.discard_stage(),
+                _ => {} // Simulate an interrupted block with no finish.
+            }
+        }
+        callback.begin(1, Some(1), rate);
+        callback.observe_main(&[[2.0; 2]]);
+        callback.finish(true);
+        assert_eq!(history.drain(&mut reader), 1);
+        let snapshot = history.snapshot();
+        assert_eq!(snapshot.frames, [[1.0; 2], [2.0; 2]]);
+        assert_eq!(snapshot.dropped_blocks, (PACKETS * 2) as u64);
     }
 
     #[test]
