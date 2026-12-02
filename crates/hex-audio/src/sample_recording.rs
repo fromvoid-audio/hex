@@ -417,8 +417,11 @@ impl Reader {
 
     /// Decode one source slice from the planar packet supplied to drain.
     pub fn source_frames(packet: &[Frame], frames: usize, layer: usize) -> Option<&[Frame]> {
+        if frames > FRAMES {
+            return None;
+        }
         let start = layer.checked_mul(FRAMES)?;
-        packet.get(start..start.checked_add(frames.min(FRAMES))?)
+        packet.get(start..start.checked_add(frames)?)
     }
 }
 

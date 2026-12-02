@@ -777,3 +777,19 @@ fn draining_stopped_audio_still_reports_a_failed_final_write() {
         assert_eq!(wav.audio().frames().len(), 64);
     }
 }
+
+#[test]
+fn planar_packet_bounds_and_stereo_wav_bits_are_exact() {
+    let mut packet = [[0.0; 2]; FRAMES + 1];
+    packet[FRAMES] = [-0.0, f32::from_bits(1)];
+    assert!(Reader::source_frames(&packet, FRAMES + 1, 0).is_none());
+    assert!(Reader::source_frames(&packet, 2, 1).is_none());
+    assert!(Reader::source_frames(&packet, 1, usize::MAX).is_none());
+    let samples = Reader::source_frames(&packet, 1, 1).unwrap();
+    let mut scratch = [0xff; 16];
+    assert_eq!(
+        takes::encode_frames(samples, &mut scratch),
+        &[0, 0, 0, 128, 1, 0, 0, 0]
+    );
+    assert_eq!(&scratch[8..], &[0xff; 8]);
+}
