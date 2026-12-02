@@ -2720,6 +2720,7 @@ dependencies = [
  "hex-lattice",
  "hex-lattice-contract",
  "hex-project",
+ "libc",
  "sha2 0.10.9",
  "sha2 0.11.0",
 ]

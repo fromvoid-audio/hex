@@ -1,4 +1,5 @@
 //! Bounded control-side random-access audio source decoding (WAV, RF64/BW64, AIFF/AIFC, FLAC).
+use crate::file_identity::{check_metadata, open_source};
 use crate::{ImportError, aiff, flac, media, wav};
 use hex_engine::Frame;
 use std::{
@@ -55,8 +56,7 @@ pub struct WavFrameReader {
 impl WavFrameReader {
     pub fn open(path: impl AsRef<Path>, limits: WavReaderLimits) -> Result<Self, ImportError> {
         let path = path.as_ref().to_path_buf();
-        let mut file = File::open(&path)?;
-        let before = file.metadata()?;
+        let (mut file, before) = open_source(&path)?;
         let captured_len = before.len();
         if captured_len > limits.max_file_bytes {
             return Err(ImportError::LimitExceeded("input bytes"));
@@ -312,19 +312,6 @@ fn read_pcm_window(
         decoded += count;
     }
     Ok(decode_count)
-}
-
-fn check_metadata(
-    file: &File,
-    captured_len: u64,
-    captured_modified: SystemTime,
-) -> Result<(), ImportError> {
-    let current = file.metadata()?;
-    let modified = current.modified()?;
-    if current.len() != captured_len || modified != captured_modified {
-        return Err(ImportError::Invalid("source file changed since open"));
-    }
-    Ok(())
 }
 
 #[cfg(test)]
