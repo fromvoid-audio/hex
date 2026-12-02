@@ -288,7 +288,20 @@ fn looped_overdub_bounds_expansion_and_preserves_plain_and_expressive_repeats() 
         channel: 0,
         velocity: 99,
     };
-    for cents in [0, 50] {
+    for cents in [0, 50, 100] {
+        let partial = cents == 100;
+        let points: Vec<_> = if partial {
+            (1..=4)
+                .map(|i| hex_project::NoteExpressionPoint {
+                    offset: BeatTime::from_ratio(i, 4).unwrap(),
+                    pitch_offset_cents: 0,
+                    timbre: 0,
+                    pressure: i as u8 * 25,
+                })
+                .collect()
+        } else {
+            vec![]
+        };
         let (mut editor, track) = instrument_project();
         let note = hex_project::MidiExpressiveNoteInsert {
             active: true,
@@ -301,7 +314,7 @@ fn looped_overdub_bounds_expansion_and_preserves_plain_and_expressive_repeats() 
                 pitch_offset_cents: cents,
                 ..Default::default()
             },
-            expression_points: vec![],
+            expression_points: points.clone(),
         };
         editor
             .execute(Command::PlaceMidiClipWithExpressiveNotes {
@@ -312,14 +325,14 @@ fn looped_overdub_bounds_expansion_and_preserves_plain_and_expressive_repeats() 
             })
             .unwrap();
         let clip = editor.project().track(track).unwrap().midi_clips()[0].id();
-        let resize = |n| Command::SetMidiClipSource {
+        let resize = |length| Command::SetMidiClipSource {
             clip,
             source_length: q(1),
             source_start: q(0),
             loop_start: q(0),
             loop_end: q(1),
             looping: true,
-            length: q(n),
+            length,
         };
         let plan = |p: &Project| {
             overdub::build_overdub_or_place_command(
@@ -331,14 +344,20 @@ fn looped_overdub_bounds_expansion_and_preserves_plain_and_expressive_repeats() 
             )
         };
         editor
-            .execute(resize(hex_project::MAX_NOTES as u64))
+            .execute(resize(q(hex_project::MAX_NOTES as u64)))
             .unwrap();
         assert!(
             plan(editor.project())
                 .unwrap_err()
                 .contains("maximum note count")
         );
-        editor.execute(resize(4)).unwrap();
+        editor
+            .execute(resize(if partial {
+                BeatTime::from_ratio(7, 2).unwrap()
+            } else {
+                q(4)
+            }))
+            .unwrap();
         let command = plan(editor.project()).unwrap();
         assert_eq!(
             matches!(command, Command::PlaceMidiClipWithNotes { .. }),
@@ -348,9 +367,13 @@ fn looped_overdub_bounds_expansion_and_preserves_plain_and_expressive_repeats() 
         let notes = editor.project().track(track).unwrap().midi_clips()[0].notes();
         assert_eq!(notes.len(), 5);
         for i in 0..4 {
-            assert!(notes.iter().any(|n| n.pitch() == 60
-                && n.start() == q(i)
-                && n.expression().pitch_offset_cents == cents));
+            let repeat = notes
+                .iter()
+                .find(|n| n.pitch() == 60 && n.start() == q(i))
+                .unwrap();
+            assert_eq!(repeat.expression().pitch_offset_cents, cents);
+            let kept = if partial && i == 3 { 2 } else { points.len() };
+            assert_eq!(repeat.expression_points(), &points[..kept]);
         }
     }
 }

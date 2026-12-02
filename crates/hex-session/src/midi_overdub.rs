@@ -191,12 +191,15 @@ pub(super) fn build_overdub_or_place_command(
                 if any_expr {
                     let mut projected = with_default_expression(insert);
                     projected.expression = note.expression();
-                    projected.expression_points = note
-                        .expression_points()
-                        .iter()
-                        .copied()
-                        .filter(|p| p.offset <= clamped_dur)
-                        .collect();
+                    let mut points = note.expression_points();
+                    if clamped_dur < note.duration() {
+                        points = &points[..points.partition_point(|p| p.offset <= clamped_dur)];
+                    }
+                    projected
+                        .expression_points
+                        .try_reserve_exact(points.len())
+                        .map_err(|_| "could not reserve capture overdub expression")?;
+                    projected.expression_points.extend_from_slice(points);
                     expressive.push(projected);
                 } else {
                     plain.push(insert);
