@@ -424,3 +424,77 @@ fn time_range_capture_delete_duplicate_and_insert_create_sections_and_undo() {
             .is_err()
     );
 }
+
+#[test]
+fn section_tail_copies_budget_only_retained_repeats() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::AddTrack {
+            name: "midi".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let Created::Clip(clip) = editor
+        .execute(Command::PlaceMidiClipWithNotes {
+            track,
+            start: beat(0),
+            length: beat(1),
+            notes: vec![crate::MidiNoteInsert {
+                start: beat(0),
+                duration: beat(1),
+                pitch: 67,
+                channel: 0,
+                velocity: 100,
+                active: true,
+            }],
+        })
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+    let end = crate::MAX_NOTES as u64 + 4;
+    editor
+        .execute(Command::SetMidiClipSource {
+            clip,
+            source_length: beat(1),
+            source_start: beat(0),
+            loop_start: beat(0),
+            loop_end: beat(1),
+            looping: true,
+            length: beat(end),
+        })
+        .unwrap();
+    for reversed in [false, true] {
+        if reversed {
+            editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+        }
+        let capture = |start| {
+            editor.project().capture_arrangement_time(
+                beat(start),
+                beat(end),
+                "tail".into(),
+                ElementColor::Amber,
+            )
+        };
+        assert!(capture(1).is_err());
+        let clipboard = Arc::new(capture(end - 2).unwrap());
+        assert_eq!(clipboard.tracks[0].midi[0].clip.notes().len(), 2);
+        editor.execute(paste_cmd(&clipboard, end - 1)).unwrap();
+        assert_eq!(editor.project().track(track).unwrap().midi_clips().len(), 3);
+        assert!(editor.undo());
+        editor
+            .execute(Command::DuplicateArrangementTime {
+                start: beat(end - 2),
+                end: beat(end - 1),
+                name: "tail".into(),
+                color: ElementColor::Amber,
+                gap_name: "gap".into(),
+                gap_color: ElementColor::Rose,
+            })
+            .unwrap();
+        assert_eq!(editor.project().track(track).unwrap().midi_clips().len(), 3);
+        assert!(editor.undo());
+    }
+}

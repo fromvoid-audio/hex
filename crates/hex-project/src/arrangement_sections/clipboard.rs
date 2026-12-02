@@ -183,6 +183,7 @@ pub(super) fn capture_interval(
         .try_reserve_exact(project.tracks.len())
         .map_err(|_| Invalid("could not reserve section track capture"))?;
 
+    let mut remaining_expansion = crate::MAX_NOTES;
     for track in &project.tracks {
         let mut audio = Vec::new();
         for clip in track.clips() {
@@ -272,12 +273,10 @@ pub(super) fn capture_interval(
             let fragment = if a == clip_start {
                 clip.retained_prefix(BeatTime::from_raw(b - a))?
             } else {
-                if crate::midi::overwrite_occurrence_count(clip)? > crate::MAX_NOTES {
-                    return Err(Invalid("midi section capture expansion exceeds note limit"));
-                }
-                crate::midi::materialize_overwrite_ranges(clip, &[(a, b)])?
-                    .pop()
-                    .ok_or(Invalid("midi section capture produced no range"))?
+                let fragment =
+                    crate::midi::materialize_section_range(clip, a, b, remaining_expansion)?;
+                remaining_expansion -= fragment.notes().len();
+                fragment
             };
             midi.try_reserve(1)
                 .map_err(|_| Invalid("could not reserve section midi capture"))?;

@@ -45,8 +45,8 @@ pub(crate) use expression::{
     validate_note_expression_points,
 };
 pub(crate) use overwrite::{
-    materialize_overwrite_frame_ranges, materialize_overwrite_ranges, midi_overwrite_frame_bounds,
-    overwrite_occurrence_count,
+    materialize_overwrite_frame_ranges, materialize_overwrite_ranges, materialize_section_range,
+    midi_overwrite_frame_bounds, overwrite_occurrence_count,
 };
 pub use view_identity::MidiSourceWeakIdentity;
 

@@ -221,12 +221,12 @@ pub(in crate::arrangement_sections) fn transform_midi(
             let mut copy = if a == clip_start {
                 original.retained_prefix(BeatTime::from_raw(b - a))?
             } else {
-                if crate::midi::overwrite_occurrence_count(original)? > crate::MAX_NOTES {
-                    return Err(Invalid("midi section copy expansion exceeds note limit"));
-                }
-                crate::midi::materialize_overwrite_ranges(original, &[(a, b)])?
-                    .pop()
-                    .ok_or(Invalid("midi section copy produced no range"))?
+                crate::midi::materialize_section_range(
+                    original,
+                    a,
+                    b,
+                    crate::MAX_NOTES.saturating_sub(*total_notes),
+                )?
             };
             copy.id = crate::ClipId(reorder::take_id(next_id)?);
             copy.start = BeatTime::from_raw(
@@ -254,9 +254,6 @@ pub(in crate::arrangement_sections) fn transform_midi(
     }
     cuts.sort_unstable();
     cuts.dedup();
-    if cuts.len() > 2 && crate::midi::overwrite_occurrence_count(original)? > crate::MAX_NOTES {
-        return Err(Invalid("midi section splice expansion exceeds note limit"));
-    }
     let mut result = Vec::new();
     result
         .try_reserve_exact(cuts.len() - 1)
@@ -270,9 +267,12 @@ pub(in crate::arrangement_sections) fn transform_midi(
         let mut part = if a == clip_start {
             original.retained_prefix(BeatTime::from_raw(b - a))?
         } else {
-            crate::midi::materialize_overwrite_ranges(original, &[(a, b)])?
-                .pop()
-                .ok_or(Invalid("midi section splice produced no range"))?
+            crate::midi::materialize_section_range(
+                original,
+                a,
+                b,
+                crate::MAX_NOTES.saturating_sub(*total_notes),
+            )?
         };
         if kept_original_id {
             part.id = crate::ClipId(reorder::take_id(next_id)?);
