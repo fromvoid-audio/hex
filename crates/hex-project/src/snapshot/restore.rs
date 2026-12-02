@@ -358,7 +358,7 @@ impl Project {
             return Err(Invalid("next project id must exceed all existing ids"));
         }
         project.next_id = snapshot.next_id;
-        project.assets = assets;
+        project.assets = assets.into();
         project.tracks = tracks;
         project.returns = returns;
         project.main_devices = main_devices;
