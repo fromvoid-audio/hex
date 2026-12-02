@@ -55,44 +55,51 @@ impl WaveformGrid {
         }
         let seconds_per_pixel =
             viewport.length as f64 / f64::from(sample_rate) / (f64::from(width) * f64::from(scale));
-        let spacing = if seconds_per_pixel >= 0.05 {
-            8
-        } else if seconds_per_pixel >= 0.005 {
-            4
-        } else if seconds_per_pixel >= 0.001 {
-            2
-        } else {
-            1
-        };
-        let columns = waveform_column_count(width, scale).div_ceil(spacing);
+        let device_columns = waveform_column_count(width, scale);
+        if seconds_per_pixel < 0.001 {
+            return Some(Self {
+                start: viewport.start,
+                end,
+                left,
+                width,
+                columns: device_columns,
+                binned: false,
+            });
+        }
         // Two envelope points per coarse bin, including three padding bins,
         // must fit the existing shared painter's point budget.
-        let columns = if spacing > 1 {
-            columns.min(MAX_WAVEFORM_ENVELOPE_POINTS / 2 - 3)
-        } else {
-            columns
-        };
+        let max_binned = MAX_WAVEFORM_ENVELOPE_POINTS / 2 - 3;
+        // Target ~1 logical pixel per power-of-two bin (0.67..=1.33 logical px
+        // on 2x Retina, 1.0..=2.0 on 1x) so transients stay locked to timeline
+        // grid lines across zoom levels without sideways phase sliding.
+        let target_columns = ((width * 1.5).ceil() as usize)
+            .min(device_columns)
+            .clamp(1, max_binned);
         let mut grid = Self {
             start: viewport.start,
             end,
             left,
             width,
-            columns,
-            binned: spacing > 1,
+            columns: target_columns,
+            binned: true,
         };
-        if spacing == 1 {
-            return Some(grid);
-        }
-        // An integer frame step anchors bins to the timeline, rather than the
-        // moving viewport. Pad with neighboring bins for edge interpolation.
+        // A power-of-two frame step anchors bins to the timeline rather than
+        // the moving viewport and keeps bin boundaries strictly nested across
+        // 2x zoom octaves. Pad with neighboring bins for edge interpolation.
         // At the u64 boundary, keep the same coarse density and full coverage;
         // a span that cannot be padded uses the valid unpadded grid above.
-        let step = viewport.length.div_ceil(columns as u64);
-        let padded_columns = columns.checked_add(3)?;
-        if let Some(span) = step.checked_mul(padded_columns as u64) {
-            let aligned = (viewport.start / step).checked_mul(step)?;
-            let start = aligned.saturating_sub(step).min(u64::MAX - span);
-            let padded_end = start.checked_add(span)?;
+        let raw_step = viewport.length.div_ceil(target_columns as u64).max(1);
+        if let Some(step) = raw_step.checked_next_power_of_two()
+            && let Ok(actual_columns) = usize::try_from(viewport.length.div_ceil(step))
+            && let Some(padded_columns) = actual_columns.clamp(1, max_binned).checked_add(3)
+            && let Some(span) = step.checked_mul(padded_columns as u64)
+            && let Some(aligned) = (viewport.start / step).checked_mul(step)
+            && let Some(padded_end) = aligned
+                .saturating_sub(step)
+                .min(u64::MAX - span)
+                .checked_add(span)
+        {
+            let start = padded_end - span;
             if start <= viewport.start && padded_end >= end {
                 let padded_left = f64::from(left)
                     - (viewport.start - start) as f64 / viewport.length as f64 * f64::from(width);
@@ -153,8 +160,18 @@ mod tests {
                 let view = Viewport { start, length };
                 let grid = WaveformGrid::arrangement(view, 12.0, 1000.0, 2.0, sample_rate).unwrap();
                 assert!(grid.start <= start && grid.end >= view.end().unwrap());
-                assert!(grid.columns as f32 / (grid.width * 2.0) <= 0.126);
+                assert!(grid.binned);
+                assert!(grid.columns * 2 <= MAX_WAVEFORM_ENVELOPE_POINTS);
+                let pitch = grid.width / grid.columns as f32;
+                assert!(
+                    pitch <= 1.35,
+                    "binned pitch should stay near <= 1 logical px on 2x Retina, got {pitch}"
+                );
                 let current_step = (grid.end - grid.start) / grid.columns as u64;
+                assert!(
+                    current_step.is_power_of_two(),
+                    "coarse step must be a power of two, got {current_step}"
+                );
                 assert_eq!(grid.start % current_step, 0);
                 assert_eq!(grid.end - grid.start, current_step * grid.columns as u64);
                 if let Some(previous) = step {
@@ -163,6 +180,45 @@ mod tests {
                 step = Some(current_step);
             }
         }
+    }
+
+    #[test]
+    fn power_of_two_steps_stay_nested_and_sub_pixel_across_continuous_zoom() {
+        let sample_rate = 48_000_u32;
+        let width = 1000.0_f32;
+        let scale = 2.0_f32;
+        let mut previous_step: Option<u64> = None;
+        // Sweep continuously from 5 minutes down to 50 ms across 24 zoom steps.
+        let mut length = u64::from(sample_rate) * 300;
+        for _ in 0..24 {
+            let view = Viewport {
+                start: 19_321,
+                length,
+            };
+            let grid = WaveformGrid::arrangement(view, 12.0, width, scale, sample_rate).unwrap();
+            assert!(grid.start <= view.start && grid.end >= view.end().unwrap());
+            if grid.binned {
+                assert!(grid.columns * 2 <= MAX_WAVEFORM_ENVELOPE_POINTS);
+                let step = (grid.end - grid.start) / grid.columns as u64;
+                assert!(step.is_power_of_two(), "step {step} is not power of two");
+                assert_eq!(grid.start % step, 0);
+                assert_eq!(grid.end - grid.start, step * grid.columns as u64);
+                let pitch = grid.width / grid.columns as f32;
+                assert!(
+                    pitch <= 1.35,
+                    "bin pitch {pitch} logical px exceeded ~1 logical px at length {length}"
+                );
+                if let Some(prev) = previous_step {
+                    assert!(
+                        prev >= step && prev.is_multiple_of(step),
+                        "zoom-in step {step} did not nest cleanly inside previous step {prev}"
+                    );
+                }
+                previous_step = Some(step);
+            }
+            length = ((length as f64) * 0.68).round().max(2400.0) as u64;
+        }
+        assert!(previous_step.is_some());
     }
 
     #[test]

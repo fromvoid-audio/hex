@@ -225,7 +225,8 @@ pub(super) fn aggregate_ranges(
     aggregate_ranges_with_detail(waveform, ranges, 0)
 }
 
-/// Refine narrow resident ranges without exceeding the supplied per-column PCM budget.
+/// Refine resident ranges using O(log N) interior bins plus bounded exact PCM
+/// on the two partial boundary edges, preventing neighboring-bin transient bleed.
 pub(super) fn aggregate_ranges_with_detail(
     waveform: &CachedWaveform,
     ranges: &[Range<usize>],
@@ -233,12 +234,9 @@ pub(super) fn aggregate_ranges_with_detail(
 ) -> Option<[CachedPeak; 2]> {
     let mut merged = None;
     let per_range_budget = budget / ranges.len().max(1);
-    let leaf_width = waveform
-        .source_frames()
-        .div_ceil(waveform.bins().len().max(1));
     for range in ranges {
         let span = range.end.saturating_sub(range.start);
-        let peaks = if budget > 0 && span > 64 && span < leaf_width {
+        let peaks = if budget > 0 && span > 64 {
             waveform
                 .bounded_exact_peaks_for_frames(range.start, range.end, per_range_budget)
                 .or_else(|| aggregate_peaks(waveform, range.start, range.end))?
@@ -619,5 +617,38 @@ mod tests {
         let peaks = aggregate_ranges(&waveform, ranges.as_slice()).expect("wrapped visible loop");
         assert_eq!(peaks[0].max, 0.9);
         assert_eq!(peaks[1].max, 0.3);
+    }
+}
+
+#[cfg(test)]
+mod detail_tests {
+    use super::*;
+
+    #[test]
+    fn aggregate_ranges_with_detail_avoids_boundary_bleed_wider_than_leaf() {
+        // 4096 frames across 16 summary bins => leaf_width = 256 frames.
+        // Place sharp spikes right outside [257, 1023) inside the same boundary
+        // bins (bin 1 starts at 256; bin 3 ends at 1024). A query spanning 766
+        // frames (> leaf_width) must NOT bleed those neighboring spikes.
+        let mut samples = vec![[0.0_f32, 0.0_f32]; 4096];
+        samples[256] = [1.0, 0.9];
+        samples[1023] = [-0.95, -1.0];
+        let audio = hex_engine::Audio::new(48_000, samples).unwrap();
+        let waveform = hex_media::waveform::summarize(&audio, 16).unwrap();
+
+        let range = 257..1023;
+        // Without detail budget, conservative bin lookup bleeds the adjacent spikes.
+        let coarse = aggregate_ranges(&waveform, std::slice::from_ref(&range)).unwrap();
+        assert_eq!(coarse[0].max, 1.0);
+        assert_eq!(coarse[1].min, -1.0);
+
+        // With detail budget covering the two partial edges (< 512 frames),
+        // bounded_exact_peaks_for_frames eliminates the bleed completely.
+        let refined =
+            aggregate_ranges_with_detail(&waveform, std::slice::from_ref(&range), 1024).unwrap();
+        assert_eq!(refined[0].min, 0.0);
+        assert_eq!(refined[0].max, 0.0);
+        assert_eq!(refined[1].min, 0.0);
+        assert_eq!(refined[1].max, 0.0);
     }
 }
