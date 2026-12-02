@@ -39,7 +39,8 @@ pub(super) fn phase_name(phase: Phase) -> &'static str {
         Phase::Waveform => "building waveform",
         Phase::Prepared => "file ready",
         Phase::Compiling => "preparing playback",
-        Phase::Committing | Phase::Completed => "finishing",
+        Phase::Committing => "activating playback",
+        Phase::Completed => "finishing",
         Phase::Canceled => "canceled",
         Phase::Failed => "failed",
     }
@@ -171,8 +172,15 @@ impl EditorView {
     }
 
     pub(in crate::editor) fn import_header(&self, row: usize, width: f32) -> Div {
-        let name = self
-            .active_import()
+        let display = self.active_import();
+        let label = match (display, self.persistence.audio_batch_progress) {
+            (_, Some(p)) if p.cancellation_requested => "canceling…",
+            (_, Some(p)) if p.completed_members == p.total_members => "activating…",
+            (Some(d), Some(p)) if d.rows > 1 && row < p.completed_members => "prepared",
+            (Some(d), Some(p)) if d.rows > 1 && row + 1 > p.member => "queued",
+            _ => "importing…",
+        };
+        let name = display
             .and_then(|d| d.names.get(row))
             .map_or("", String::as_str);
         div()
@@ -184,7 +192,7 @@ impl EditorView {
             .text_xs()
             .px_2()
             .overflow_hidden()
-            .child(theme::text("importing…"))
+            .child(theme::text(label))
             .child(div().truncate().child(theme::text(name)))
     }
 
@@ -298,14 +306,17 @@ impl EditorView {
         } else {
             let eta = d
                 .and_then(|d| remaining(fraction, d.preparing?.elapsed(), d.last_change.elapsed()));
-            let wait = eta.map_or_else(|| "estimating…".into(), |s| format!("~{} left", clock(s)));
+            let wait = eta.map_or_else(
+                || "estimating…".into(),
+                |s| format!("~{} for files", clock(s)),
+            );
             format!(
                 "{}% · {elapsed} elapsed · {wait}",
                 (fraction * 100.).floor() as u32
             )
         };
         let detail = if finishing {
-            format!("{} files prepared", p.completed_members)
+            format!("{}/{} files prepared", p.completed_members, p.total_members)
         } else {
             format!("{}/{} · {name}", index + 1, p.total_members)
         };
