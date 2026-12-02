@@ -72,6 +72,8 @@ pub fn render_prepared_with_foreign(
             control.claim()?;
             let sample_rate = revision.arrangement().sample_rate();
             let rendered_frames = compensated_frames(start, frames, 0)?;
+            let mut storage = Vec::new();
+            let storage = &mut storage;
             publish_encoded(
                 path,
                 sample_rate,
@@ -79,7 +81,7 @@ pub fn render_prepared_with_foreign(
                 frames,
                 publication,
                 format,
-                || {
+                move || {
                     let mut inputs = crate::bounce::RenderInputs {
                         pages,
                         foreign: Some(foreign),
@@ -100,13 +102,7 @@ pub fn render_prepared_with_foreign(
                     let plan = playback
                         .output_capture_plan(&ids, block_frames)
                         .map_err(|_| ExportError::Invalid("invalid export output selection"))?;
-                    let mut buffers = Vec::new();
-                    buffers.try_reserve_exact(ids.len()).map_err(|_| {
-                        ExportError::Invalid("could not reserve export capture buffers")
-                    })?;
-                    for _ in &ids {
-                        buffers.push([[0.0; 2]; FRAMES_PER_BLOCK]);
-                    }
+                    let buffers = super::runtime_prep::capture_views(storage, &plan)?;
                     Ok(ForeignCapturedRenderer {
                         playback,
                         inputs,
@@ -199,25 +195,20 @@ pub(crate) fn foreign_linear_runtime(
     SessionPlayback::new_linear_arrangement_export_with_foreign(revision, resources)
 }
 
-struct ForeignCapturedRenderer<'p, 'pages, 'f> {
+struct ForeignCapturedRenderer<'p, 'pages, 'f, 'pcm> {
     playback: Box<SessionPlayback>,
     inputs: crate::bounce::RenderInputs<'p, 'pages, 'f>,
     plan: OutputCapturePlan,
-    buffers: Vec<[Frame; FRAMES_PER_BLOCK]>,
+    buffers: Vec<&'pcm mut [Frame]>,
     block_frames: usize,
     control: ExportControl,
 }
 
-impl BlockRenderer for ForeignCapturedRenderer<'_, '_, '_> {
+impl BlockRenderer for ForeignCapturedRenderer<'_, '_, '_, '_> {
     fn render_block(&mut self, frames: &mut [Frame]) -> Result<(), ExportError> {
         for chunk in frames.chunks_mut(self.block_frames) {
             self.control.check()?;
-            let mut slices: Vec<&mut [Frame]> = self
-                .buffers
-                .iter_mut()
-                .map(|buffer| &mut buffer[..chunk.len()])
-                .collect();
-            let mut capture = OutputCapture::new(&self.plan, &mut slices);
+            let mut capture = OutputCapture::new(&self.plan, &mut self.buffers);
             let provider = self
                 .inputs
                 .foreign
@@ -324,7 +315,9 @@ pub(super) fn render_prepared_using_pages(
     let sample_rate = revision.arrangement().sample_rate();
     let latency = main_compensation(&revision, &signal, frames);
     let rendered_frames = compensated_frames(start, frames, latency)?;
-    let prepare_renderer = || {
+    let mut storage = Vec::new();
+    let storage = &mut storage;
+    let prepare_renderer = move || {
         let playback = prepare_runtime_with_pages(
             revision,
             resources,
@@ -342,13 +335,7 @@ pub(super) fn render_prepared_using_pages(
                 let plan = playback
                     .output_capture_plan(&ids, FRAMES_PER_BLOCK)
                     .map_err(|_| ExportError::Invalid("invalid export output selection"))?;
-                let mut buffers = Vec::new();
-                buffers.try_reserve_exact(ids.len()).map_err(|_| {
-                    ExportError::Invalid("could not reserve export capture buffers")
-                })?;
-                for _ in &ids {
-                    buffers.push([[0.0; 2]; FRAMES_PER_BLOCK]);
-                }
+                let buffers = super::runtime_prep::capture_views(storage, &plan)?;
                 (Some(plan), buffers)
             }
             ExportSignal::Stems(_) => {
