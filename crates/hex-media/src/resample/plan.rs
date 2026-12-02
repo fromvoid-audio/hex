@@ -1,6 +1,6 @@
 //! Plan validation, required source ranges, and reader-backed window dispatch.
 use super::*;
-use crate::resample_kernel::{PHASE_COUNT, V2_PHASE_COUNT, validate_rates};
+use crate::resample_kernel::{PHASE_COUNT, validate_rates};
 use hex_project::converted_frame_count;
 
 impl ResamplePlan {
@@ -107,25 +107,15 @@ impl ResamplePlan {
         output_count: usize,
     ) -> Result<(u64, u64), ImportError> {
         self.check_output_range(global_output_start, output_count)?;
-        if output_count == 0 {
-            return Ok((0, 0));
-        }
-        let last_output = global_output_start
-            .checked_add(
-                u64::try_from(output_count - 1)
-                    .map_err(|_| ImportError::Invalid("output window frame count overflow"))?,
-            )
-            .ok_or(ImportError::Invalid("output window range overflow"))?;
-        let (first_center, _, _) = self.position(global_output_start)?;
-        let (last_center, _, _) = self.position(last_output)?;
-        let radius = u64::try_from(self.kernel.inner.radius)
-            .map_err(|_| ImportError::Invalid("resampling support exceeds project range"))?;
-        let start = first_center.saturating_sub(radius);
-        let end = last_center
-            .saturating_add(radius)
-            .saturating_add(1)
-            .min(self.source_frames);
-        Ok((start.min(self.source_frames), end))
+        source_halo(
+            self.source_rate(),
+            self.target_rate(),
+            self.kernel.version(),
+            self.kernel.inner.radius,
+            self.source_frames,
+            global_output_start,
+            output_count,
+        )
     }
 
     /// Converts one global output window from a whole-source indexed input slice.
@@ -278,64 +268,42 @@ impl ResamplePlan {
     }
 }
 
-impl ResamplePlan {
-    /// Source center, phase row and the fraction toward the next row for one
-    /// output frame. v1 rounds to the nearest of its rows (fraction 0); v2
-    /// floors to its row and interpolates by the exact rational remainder.
-    fn position(&self, output_index: u64) -> Result<(u64, usize, f64), ImportError> {
-        match self.kernel.version() {
-            ResampleVersion::V1 => {
-                let (center, phase) =
-                    source_position(output_index, self.source_rate(), self.target_rate())?;
-                Ok((center, phase, 0.0))
-            }
-            ResampleVersion::V2 => {
-                let target = u128::from(self.target_rate());
-                let position = u128::from(output_index)
-                    .checked_mul(u128::from(self.source_rate()))
-                    .ok_or(ImportError::Invalid("resampling position overflow"))?;
-                let center = u64::try_from(position / target).map_err(|_| {
-                    ImportError::Invalid("resampling position exceeds project range")
-                })?;
-                let scaled = (position % target)
-                    .checked_mul(V2_PHASE_COUNT as u128)
-                    .ok_or(ImportError::Invalid("resampling phase overflow"))?;
-                // remainder < target, so the row is below V2_PHASE_COUNT.
-                let row = (scaled / target) as usize;
-                let fraction = (scaled % target) as f64 / target as f64;
-                Ok((center, row, fraction))
-            }
-        }
-    }
-}
-
-fn source_position(
-    output_index: u64,
+/// Source support of a validated window, shared by resident and streamed conversion.
+pub(super) fn source_halo(
     source_rate: u32,
     target_rate: u32,
-) -> Result<(u64, usize), ImportError> {
-    let target_rate_u128 = u128::from(target_rate);
-    let source_rate_u128 = u128::from(source_rate);
-    let source_position = u128::from(output_index)
-        .checked_mul(source_rate_u128)
-        .ok_or(ImportError::Invalid("resampling position overflow"))?;
-    let mut center = u64::try_from(source_position / target_rate_u128)
-        .map_err(|_| ImportError::Invalid("resampling position exceeds project range"))?;
-    let remainder = source_position % target_rate_u128;
-    let phase_scaled = remainder
-        .checked_mul(PHASE_COUNT as u128)
-        .and_then(|value| value.checked_add(target_rate_u128 / 2))
-        .ok_or(ImportError::Invalid("resampling phase overflow"))?
-        / target_rate_u128;
-    let phase_index = if phase_scaled >= PHASE_COUNT as u128 {
-        center = center
-            .checked_add(1)
-            .ok_or(ImportError::Invalid("resampling position overflow"))?;
-        0
-    } else {
-        phase_scaled as usize
+    version: ResampleVersion,
+    radius: usize,
+    source_frames: u64,
+    start: u64,
+    count: usize,
+) -> Result<(u64, u64), ImportError> {
+    if count == 0 {
+        return Ok((0, 0));
+    }
+    let last = start
+        .checked_add((count - 1) as u64)
+        .ok_or(ImportError::Invalid("output window range overflow"))?;
+    let target = u128::from(target_rate);
+    let center = |index: u64| {
+        let position = u128::from(index) * u128::from(source_rate);
+        let mut frame = position / target;
+        // V1 can round its last phase row up to the next center. V2
+        // interpolates from the floored row and never carries.
+        if version == ResampleVersion::V1
+            && (position % target) * PHASE_COUNT as u128 + target / 2
+                >= target * PHASE_COUNT as u128
+        {
+            frame += 1;
+        }
+        u64::try_from(frame)
+            .map_err(|_| ImportError::Invalid("resampling position exceeds project range"))
     };
-    Ok((center, phase_index))
+    let first = center(start)?.saturating_sub(radius as u64);
+    let end = center(last)?
+        .saturating_add(radius as u64)
+        .saturating_add(1);
+    Ok((first.min(source_frames), end.min(source_frames)))
 }
 
 pub(super) fn validate_plan_dimensions(
