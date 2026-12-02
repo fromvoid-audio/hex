@@ -1220,3 +1220,55 @@ fn metadata_edits_share_the_link_inventory_until_membership_changes() {
     assert!(editor.undo());
     assert!(Arc::ptr_eq(&before.aliases, &editor.project().aliases));
 }
+
+#[test]
+fn repeated_console_audio_links_keep_one_source_after_restore() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Imported { track, clip, .. } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "audio".into(),
+            path: "test.wav".into(),
+            sample_rate: 48_000,
+            frames: 96_000,
+        })
+        .unwrap()
+    else {
+        panic!("audio")
+    };
+    let Created::Scene(scene) = editor
+        .execute(Command::AddScene {
+            name: "first".into(),
+        })
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    let Created::SessionClip(first) = editor
+        .execute(Command::CopyArrangementAudioClipToSession {
+            source: clip,
+            scene,
+        })
+        .unwrap()
+    else {
+        panic!("cell")
+    };
+    for _ in 0..2 {
+        let Created::SessionClip(copy) = editor
+            .execute(Command::DuplicateSessionCell {
+                track,
+                scene,
+                alias: true,
+            })
+            .unwrap()
+        else {
+            panic!("copy")
+        };
+        let source = editor.project().clip_alias(first).unwrap();
+        assert_eq!(editor.project().clip_alias(copy), Some(source));
+    }
+    assert_eq!(editor.project().aliases.sources.len(), 1);
+    assert_eq!(
+        Project::from_snapshot(editor.project().snapshot()).unwrap(),
+        *editor.project()
+    );
+}
