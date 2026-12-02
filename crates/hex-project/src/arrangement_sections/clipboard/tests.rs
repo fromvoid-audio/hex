@@ -466,6 +466,22 @@ fn section_tail_copies_budget_only_retained_repeats() {
             length: beat(end),
         })
         .unwrap();
+    let mut marker = |start| {
+        let Created::ArrangementSection(id) = editor
+            .execute(Command::AddArrangementSection {
+                name: "end".into(),
+                color: ElementColor::Amber,
+                start: beat(start),
+                end: beat(start + 1),
+            })
+            .unwrap()
+        else {
+            panic!("marker")
+        };
+        id
+    };
+    let before = marker(end - 2);
+    let section = marker(end - 1);
     for reversed in [false, true] {
         if reversed {
             editor.execute(Command::ReverseClips(vec![clip])).unwrap();
@@ -495,6 +511,20 @@ fn section_tail_copies_budget_only_retained_repeats() {
             })
             .unwrap();
         assert_eq!(editor.project().track(track).unwrap().midi_clips().len(), 3);
+        assert!(editor.undo());
+        editor
+            .execute(Command::ReorderSectionBefore { section, before })
+            .unwrap();
+        let project = editor.project();
+        assert_eq!(
+            project.arrangement_section(section).unwrap().start(),
+            beat(end - 2)
+        );
+        assert_eq!(project.track(track).unwrap().midi_clips().len(), 3);
+        assert_eq!(
+            Project::from_snapshot(project.snapshot()).unwrap(),
+            *project
+        );
         assert!(editor.undo());
     }
 }

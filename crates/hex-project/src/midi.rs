@@ -46,7 +46,7 @@ pub(crate) use expression::{
 };
 pub(crate) use overwrite::{
     materialize_overwrite_frame_ranges, materialize_overwrite_ranges, materialize_section_range,
-    midi_overwrite_frame_bounds, overwrite_occurrence_count,
+    materialize_section_ranges, midi_overwrite_frame_bounds, overwrite_occurrence_count,
 };
 pub use view_identity::MidiSourceWeakIdentity;
 

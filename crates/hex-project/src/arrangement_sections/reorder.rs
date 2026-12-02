@@ -343,10 +343,12 @@ fn midi_fragments(
     if ranges.len() > 1 {
         // Preserve the canonical split law, including carried gates and clip
         // volume. Whole clips retain their original source and loop metadata.
-        if crate::midi::overwrite_occurrence_count(original)? > crate::MAX_NOTES {
-            return Err(Invalid("midi section expansion exceeds note limit"));
-        }
-        for mut fragment in crate::midi::materialize_overwrite_ranges(original, &ranges[1..])? {
+        let fragments = crate::midi::materialize_section_ranges(
+            original,
+            &ranges[1..],
+            crate::MAX_NOTES - *notes,
+        )?;
+        for mut fragment in fragments {
             *notes = notes
                 .checked_add(fragment.notes().len())
                 .filter(|n| *n <= crate::MAX_NOTES)
