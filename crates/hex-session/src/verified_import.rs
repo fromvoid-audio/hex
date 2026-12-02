@@ -420,7 +420,10 @@ impl Session {
             AudioBatchDestination::Track { start, .. }
             | AudioBatchDestination::NewTracks { start, .. } => start,
         };
-        for source in &sources {
+        let following =
+            options.following_destination(self.project(), destination, sources.len())?;
+        for (index, source) in sources.iter().enumerate() {
+            let destination = if index == 0 { destination } else { following };
             let target = match destination {
                 AudioBatchDestination::Console(_) => {
                     let cell = console_cell
@@ -443,7 +446,7 @@ impl Session {
                 }
             };
             commands.push(verified_import_command(source, target));
-            if matches!(destination, AudioBatchDestination::Track { .. }) {
+            if matches!(following, AudioBatchDestination::Track { .. }) {
                 cursor = cursor
                     .checked_add(source.playback_frames())
                     .ok_or(SessionError::Invalid("timeline end overflow"))?;
