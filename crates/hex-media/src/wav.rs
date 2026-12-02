@@ -702,31 +702,14 @@ pub(super) fn decode_samples(
     frame_count: usize,
     cancel: &AtomicBool,
 ) -> Result<(Audio, u32, usize), ImportError> {
-    let mut frames = Vec::new();
-    frames
-        .try_reserve_exact(frame_count)
-        .map_err(|_| ImportError::AllocationFailed)?;
-    let chunk_frames = crate::CANCEL_CHECK_FRAMES.max(1);
-    let chunk_bytes = format.block_align.saturating_mul(chunk_frames).max(1);
-    let mut stage = [[0.0_f32; 2]; 1024];
-    for chunk in data.chunks(chunk_bytes) {
-        crate::cancelled(cancel)?;
-        let count = chunk.len() / format.block_align;
-        let aligned = &chunk[..count * format.block_align];
-        if frames.len().saturating_add(count) > frame_count {
-            return Err(ImportError::Invalid("decoded frame count exceeds target"));
-        }
-        let stage_bytes = stage.len().saturating_mul(format.block_align).max(1);
-        for sub in aligned.chunks(stage_bytes) {
-            let sub_count = sub.len() / format.block_align;
-            let dst = &mut stage[..sub_count];
-            decode_chunk_into(sub, format, dst)?;
-            frames.extend_from_slice(dst);
-        }
-    }
-    let audio = Audio::new(format.sample_rate, frames)
-        .map_err(|_| ImportError::Invalid("decoded samples are not valid finite audio"))?;
-    Ok((audio, format.sample_rate, frame_count))
+    crate::media::decode_fixed_frames(
+        data,
+        format.sample_rate,
+        format.block_align,
+        frame_count,
+        cancel,
+        |chunk, out| decode_chunk_into(chunk, format, out),
+    )
 }
 
 #[inline(always)]
