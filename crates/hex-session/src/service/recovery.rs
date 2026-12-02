@@ -1001,7 +1001,9 @@ impl SaveImage {
                 {
                     return Err("native original content differs from saved source identity".into());
                 }
-                override_source = Some(facts);
+                if metadata.original_source().is_none() {
+                    override_source = Some(facts);
+                }
             } else if metadata.original_source().is_some() {
                 return Err("saved device-original media has no admitted native source".into());
             }
@@ -1033,8 +1035,11 @@ impl SaveImage {
             return Ok(self.project);
         }
         let mut snapshot = self.project.snapshot();
+        // Capture and snapshot both traverse the same immutable asset map
+        // in ID order. Never rescan a prefix for the next override.
+        let mut assets = snapshot.assets.iter_mut();
         for item in self.asset_overrides {
-            let Some(asset) = snapshot.assets.iter_mut().find(|asset| asset.id == item.id) else {
+            let Some(asset) = assets.find(|asset| asset.id == item.id) else {
                 return Err("save source inventory differs from canonical project".into());
             };
             if let Some(facts) = item.original_source {
@@ -1309,6 +1314,49 @@ mod tests {
             .unwrap()
             .asset;
         assert!(asset_used_as_clip_or_freeze(editor.project(), asset));
+    }
+
+    #[test]
+    fn captured_save_image_keeps_sparse_overrides_aligned_and_rejects_bad_inventory() {
+        let mut editor = hex_project::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let base = crate::test_temp::unique_path("save-inventory");
+        let mut ids = Vec::new();
+        let mut paths = Vec::new();
+        for i in 0..8 {
+            let name = format!("sample-{i}.wav");
+            let path = if i % 3 == 1 {
+                base.join("external").join(name)
+            } else {
+                PathBuf::from(name)
+            };
+            paths.push(base.join(&path));
+            let Created::Imported { asset, .. } = editor
+                .execute(Command::ImportAudioTrack {
+                    name: "source".into(),
+                    path,
+                    sample_rate: 48_000,
+                    frames: 8,
+                })
+                .unwrap()
+            else {
+                panic!("asset")
+            };
+            ids.push(asset);
+        }
+        let project = editor
+            .project()
+            .clone()
+            .with_offline_assets(ids.iter().copied())
+            .unwrap();
+        let session = Session::from_loaded(project, 8, 1024, Vec::new()).unwrap();
+        let capture = || SaveImage::capture(&session, Some(&base)).unwrap();
+        let saved = capture().materialize().unwrap();
+        for (id, path) in ids.into_iter().zip(paths) {
+            assert_eq!(saved.asset(id).unwrap().path(), path);
+        }
+        let mut bad = capture();
+        bad.asset_overrides[0].id = u64::MAX;
+        assert!(bad.materialize().is_err());
     }
 
     #[test]
