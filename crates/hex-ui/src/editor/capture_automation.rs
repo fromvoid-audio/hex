@@ -27,7 +27,6 @@ use std::{sync::atomic::Ordering::Acquire, time::Instant};
 
 /// Active gesture context mirrored from `GestureClient` so `Change`/`Commit`
 /// requests resolve their canonical target(s) without duplicating gesture state.
-#[derive(Clone)]
 enum ActiveGestureContext {
     Single {
         key: GestureKey,
@@ -46,6 +45,17 @@ enum ActiveGestureContext {
         key: GestureKey,
         device: DeviceId,
     },
+}
+
+impl ActiveGestureContext {
+    fn key(&self) -> GestureKey {
+        match *self {
+            Self::Single { key, .. }
+            | Self::TrackGains { key, .. }
+            | Self::Plugin { key, .. }
+            | Self::Snapshot { key, .. } => key,
+        }
+    }
 }
 
 pub(super) struct CaptureAutomationState {
@@ -131,6 +141,7 @@ impl EditorView {
 
     fn push_capture_automation_sample(
         &mut self,
+        gesture: Option<GestureKey>,
         target: CaptureAutomationTarget,
         value: f32,
         discrete: bool,
@@ -140,18 +151,22 @@ impl EditorView {
         }
         let timestamp_ns = self.capture_automation.now_ns();
         let transport = self.current_automation_capture_transport();
-        self.capture_automation.buffer.push(CaptureAutomationEvent {
-            generation: self.project_generation,
-            target,
-            timestamp_ns,
-            transport,
-            value,
-            discrete,
-        });
+        self.capture_automation.buffer.push_with_gesture(
+            CaptureAutomationEvent {
+                generation: self.project_generation,
+                target,
+                timestamp_ns,
+                transport,
+                value,
+                discrete,
+            },
+            gesture,
+        );
     }
 
     fn push_capture_device_param(
         &mut self,
+        gesture: Option<GestureKey>,
         device: DeviceId,
         parameter: hex_lattice_contract::ParameterId,
         value: ParameterValue,
@@ -166,6 +181,7 @@ impl EditorView {
             .and_then(|s| normalize_device_parameter_value(&s.project, device, target, value));
         if let Some((norm, discrete)) = normalized {
             self.push_capture_automation_sample(
+                gesture,
                 CaptureAutomationTarget::Device { device, target },
                 norm,
                 discrete,
@@ -175,6 +191,18 @@ impl EditorView {
 
     /// Observe a submitted continuous gesture step from `pump_device_gesture`.
     pub(super) fn record_capture_automation_gesture(&mut self, request: &GestureRequest) {
+        let current = self
+            .capture_automation
+            .active_gesture
+            .as_ref()
+            .map(ActiveGestureContext::key);
+        if let GestureRequest::Cancel { key } = *request {
+            if current == Some(key) {
+                self.capture_automation.buffer.cancel_gesture(key);
+                self.capture_automation.active_gesture = None;
+            }
+            return;
+        }
         if self.automation_capture_suppressed() {
             self.capture_automation.active_gesture = None;
             return;
@@ -187,6 +215,7 @@ impl EditorView {
             GestureRequest::BeginTrackGains { key, group } => {
                 for (track, gain) in group.entries() {
                     self.push_capture_automation_sample(
+                        Some(key),
                         CaptureAutomationTarget::TrackGain { track },
                         gain,
                         false,
@@ -204,6 +233,7 @@ impl EditorView {
             } => {
                 if !recording {
                     self.push_capture_automation_sample(
+                        Some(key),
                         CaptureAutomationTarget::Device {
                             device: origin.device,
                             target: DeviceAutomationTarget::Vst3 {
@@ -227,15 +257,16 @@ impl EditorView {
             GestureRequest::Change { key, value, .. }
             | GestureRequest::Commit { key, value, .. } => {
                 let is_commit = matches!(request, GestureRequest::Commit { .. });
-                let active = self.capture_automation.active_gesture.clone();
+                let active = self.capture_automation.active_gesture.as_ref();
                 match active {
                     Some(ActiveGestureContext::Single {
                         key: active_key,
                         target,
-                    }) if active_key == key => match target {
+                    }) if *active_key == key => match *target {
                         GestureTarget::TrackGain { track } => {
                             if let ParameterValue::Float(gain) = value {
                                 self.push_capture_automation_sample(
+                                    Some(key),
                                     CaptureAutomationTarget::TrackGain { track },
                                     gain,
                                     false,
@@ -245,6 +276,7 @@ impl EditorView {
                         GestureTarget::TrackBalance { track } => {
                             if let ParameterValue::Float(balance) = value {
                                 self.push_capture_automation_sample(
+                                    Some(key),
                                     CaptureAutomationTarget::TrackMixer {
                                         track,
                                         target: MixerLaneTarget::Balance,
@@ -260,6 +292,7 @@ impl EditorView {
                         } => {
                             if let ParameterValue::Float(gain) = value {
                                 self.push_capture_automation_sample(
+                                    Some(key),
                                     CaptureAutomationTarget::TrackMixer {
                                         track,
                                         target: MixerLaneTarget::Send(return_track),
@@ -270,19 +303,20 @@ impl EditorView {
                             }
                         }
                         GestureTarget::DeviceParameter { device, parameter } => {
-                            self.push_capture_device_param(device, parameter, value);
+                            self.push_capture_device_param(Some(key), device, parameter, value);
                         }
                         _ => {}
                     },
                     Some(ActiveGestureContext::TrackGains {
                         key: active_key,
                         group,
-                    }) if active_key == key => {
+                    }) if *active_key == key => {
                         if let ParameterValue::Float(anchor_gain) = value
                             && let Ok(values) = group.values(anchor_gain)
                         {
                             for (track, gain) in values {
                                 self.push_capture_automation_sample(
+                                    Some(key),
                                     CaptureAutomationTarget::TrackGain { track },
                                     gain,
                                     false,
@@ -292,7 +326,7 @@ impl EditorView {
                     }
                     _ => {}
                 }
-                if is_commit {
+                if is_commit && current == Some(key) {
                     self.capture_automation.active_gesture = None;
                 }
             }
@@ -310,10 +344,10 @@ impl EditorView {
                 }) = self.capture_automation.active_gesture
                     && active_key == key
                 {
-                    self.push_capture_device_param(device, first, value.first);
-                    self.push_capture_device_param(device, second, value.second);
+                    self.push_capture_device_param(Some(key), device, first, value.first);
+                    self.push_capture_device_param(Some(key), device, second, value.second);
                 }
-                if is_commit {
+                if is_commit && current == Some(key) {
                     self.capture_automation.active_gesture = None;
                 }
             }
@@ -329,6 +363,7 @@ impl EditorView {
                     && !recording
                 {
                     self.push_capture_automation_sample(
+                        Some(key),
                         CaptureAutomationTarget::Device {
                             device: origin.device,
                             target: DeviceAutomationTarget::Vst3 {
@@ -339,7 +374,7 @@ impl EditorView {
                         false,
                     );
                 }
-                if is_commit {
+                if is_commit && current == Some(key) {
                     self.capture_automation.active_gesture = None;
                 }
             }
@@ -373,16 +408,14 @@ impl EditorView {
                         })
                         .collect();
                     for (param_id, val) in updates {
-                        self.push_capture_device_param(device, param_id, val);
+                        self.push_capture_device_param(Some(key), device, param_id, val);
                     }
                 }
-                if is_commit {
+                if is_commit && current == Some(key) {
                     self.capture_automation.active_gesture = None;
                 }
             }
-            GestureRequest::Cancel { .. }
-            | GestureRequest::CommitEqCreation { .. }
-            | GestureRequest::BeginEqCreation { .. } => {
+            GestureRequest::BeginEqCreation { .. } => {
                 self.capture_automation.active_gesture = None;
             }
             _ => {}
@@ -401,10 +434,11 @@ impl EditorView {
                 parameter,
                 value,
             } => {
-                self.push_capture_device_param(*device, *parameter, *value);
+                self.push_capture_device_param(None, *device, *parameter, *value);
             }
             Request::Edit(Command::Gain { track, gain }) => {
                 self.push_capture_automation_sample(
+                    None,
                     CaptureAutomationTarget::TrackGain { track: *track },
                     *gain,
                     false,
@@ -414,6 +448,7 @@ impl EditorView {
                 let gains = gains.clone();
                 for (track, gain) in gains {
                     self.push_capture_automation_sample(
+                        None,
                         CaptureAutomationTarget::TrackGain { track },
                         gain,
                         false,
@@ -422,6 +457,7 @@ impl EditorView {
             }
             Request::Edit(Command::Balance { track, balance }) => {
                 self.push_capture_automation_sample(
+                    None,
                     CaptureAutomationTarget::TrackMixer {
                         track: *track,
                         target: MixerLaneTarget::Balance,
@@ -439,6 +475,7 @@ impl EditorView {
                 {
                     let next = (current + *amount).clamp(-1.0, 1.0);
                     self.push_capture_automation_sample(
+                        None,
                         CaptureAutomationTarget::TrackMixer {
                             track: *track,
                             target: MixerLaneTarget::Balance,
@@ -450,6 +487,7 @@ impl EditorView {
             }
             Request::Edit(Command::Mute { track, muted }) => {
                 self.push_capture_automation_sample(
+                    None,
                     CaptureAutomationTarget::TrackMixer {
                         track: *track,
                         target: MixerLaneTarget::Mute,
@@ -466,6 +504,7 @@ impl EditorView {
                     .map(|t| t.muted())
                 {
                     self.push_capture_automation_sample(
+                        None,
                         CaptureAutomationTarget::TrackMixer {
                             track: *track,
                             target: MixerLaneTarget::Mute,
@@ -493,6 +532,7 @@ impl EditorView {
                     .unwrap_or_default();
                 for (track, val) in updates {
                     self.push_capture_automation_sample(
+                        None,
                         CaptureAutomationTarget::TrackMixer {
                             track,
                             target: MixerLaneTarget::Mute,
@@ -508,6 +548,7 @@ impl EditorView {
                 gain,
             }) => {
                 self.push_capture_automation_sample(
+                    None,
                     CaptureAutomationTarget::TrackMixer {
                         track: *track,
                         target: MixerLaneTarget::Send(*return_track),
@@ -543,6 +584,7 @@ impl EditorView {
             return;
         };
         self.push_capture_automation_sample(
+            None,
             CaptureAutomationTarget::Device {
                 device,
                 target: DeviceAutomationTarget::Vst3 { parameter },
@@ -804,6 +846,47 @@ mod tests {
         let visual = VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
         (visual, editor, environment, track, device)
+    }
+
+    #[gpui::test]
+    fn cancel_retires_only_its_own_movements(cx: &mut TestAppContext) {
+        let (mut visual, editor, _env, track, _device) = live_utility_window(cx);
+        editor.update(&mut visual, |view, _| {
+            let key = GestureKey {
+                generation: view.project_generation,
+                token: 10,
+            };
+            let stale = GestureKey { token: 9, ..key };
+            view.record_capture_automation_gesture(&GestureRequest::Begin {
+                key,
+                target: GestureTarget::TrackGain { track },
+            });
+            view.record_capture_automation_gesture(&GestureRequest::Cancel { key: stale });
+            view.record_capture_automation_gesture(&GestureRequest::Change {
+                key,
+                sequence: 1,
+                value: ParameterValue::Float(0.5),
+            });
+            assert!(view.has_capturable_automation());
+            view.record_capture_automation_request(&Request::Edit(Command::ToggleMute(track)));
+            view.record_capture_automation_gesture(&GestureRequest::Cancel { key });
+            let phrase = view
+                .capture_automation
+                .buffer
+                .extract_latest_phrase(
+                    view.project_generation,
+                    &view.state.as_ref().unwrap().project,
+                )
+                .unwrap();
+            assert_eq!(phrase.lanes.len(), 1);
+            assert_eq!(
+                phrase.lanes[0].target,
+                CaptureAutomationTarget::TrackMixer {
+                    track,
+                    target: MixerLaneTarget::Mute
+                }
+            );
+        });
     }
 
     #[gpui::test]

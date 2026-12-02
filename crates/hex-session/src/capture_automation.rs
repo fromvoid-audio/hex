@@ -78,7 +78,10 @@ pub struct CaptureAutomationEvent {
 /// Never accessed by the real-time audio callback.
 #[derive(Default)]
 pub struct CaptureAutomationBuffer {
-    events: VecDeque<CaptureAutomationEvent>,
+    events: VecDeque<(
+        CaptureAutomationEvent,
+        Option<crate::device_gesture::GestureKey>,
+    )>,
     consumed_through_ns: Option<u64>,
 }
 
@@ -89,13 +92,26 @@ impl CaptureAutomationBuffer {
 
     /// Push one live parameter event, evicting the oldest entry at capacity.
     pub fn push(&mut self, event: CaptureAutomationEvent) {
+        self.push_with_gesture(event, None);
+    }
+
+    pub fn cancel_gesture(&mut self, key: crate::device_gesture::GestureKey) {
+        self.events.retain(|(_, gesture)| *gesture != Some(key));
+    }
+
+    /// Associate previews with their gesture so cancellation leaves interleaved edits alone.
+    pub fn push_with_gesture(
+        &mut self,
+        event: CaptureAutomationEvent,
+        gesture: Option<crate::device_gesture::GestureKey>,
+    ) {
         if !value_valid(event.target, event.value) || !self.is_unconsumed(&event) {
             return;
         }
         if self.events.len() >= MAX_CAPTURE_AUTOMATION_EVENTS {
             self.events.pop_front();
         }
-        self.events.push_back(event);
+        self.events.push_back((event, gesture));
     }
 
     pub fn clear(&mut self) {
@@ -104,7 +120,8 @@ impl CaptureAutomationBuffer {
     }
 
     pub fn clear_for_generation(&mut self, generation: u64) {
-        self.events.retain(|event| event.generation != generation);
+        self.events
+            .retain(|(event, _)| event.generation != generation);
         if self.events.is_empty() {
             self.consumed_through_ns = None;
         }
@@ -117,7 +134,7 @@ impl CaptureAutomationBuffer {
             .consumed_through_ns
             .map_or(timestamp_ns, |prev| prev.max(timestamp_ns));
         self.consumed_through_ns = Some(cutoff);
-        self.events.retain(|e| e.timestamp_ns > cutoff);
+        self.events.retain(|(e, _)| e.timestamp_ns > cutoff);
     }
 
     fn is_unconsumed(&self, event: &CaptureAutomationEvent) -> bool {
@@ -128,10 +145,9 @@ impl CaptureAutomationBuffer {
     /// True when at least one unconsumed, still-valid automation event exists
     /// for `generation`.
     pub fn has_capturable_automation(&self, generation: u64, project: &Project) -> bool {
-        self.events
-            .iter()
-            .rev()
-            .any(|event| event.generation == generation && target_eligible(project, event.target))
+        self.events.iter().rev().any(|(event, _)| {
+            event.generation == generation && target_eligible(project, event.target)
+        })
     }
 
     /// Extract the latest continuous jamming phrase for `generation`, grouping
@@ -142,12 +158,17 @@ impl CaptureAutomationBuffer {
         project: &Project,
     ) -> Option<CapturedAutomationPhrase> {
         let mut eligibility = BTreeMap::new();
-        let mut eligible = self.events.iter().rev().filter(|event| {
-            event.generation == generation
-                && *eligibility
-                    .entry(event.target)
-                    .or_insert_with(|| target_eligible(project, event.target))
-        });
+        let mut eligible = self
+            .events
+            .iter()
+            .rev()
+            .map(|(event, _)| event)
+            .filter(|event| {
+                event.generation == generation
+                    && *eligibility
+                        .entry(event.target)
+                        .or_insert_with(|| target_eligible(project, event.target))
+            });
         let last = eligible.next()?;
         let playing = last.transport.playing;
         let gap_limit = if playing {
