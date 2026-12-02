@@ -613,3 +613,101 @@ fn filtered_observer_dispatches_unobserved_compensated_tracks_and_returns_in_par
         }
     }
 }
+
+#[test]
+fn capture_with_wave_matches_serial_capture_and_reports_wave_capacity() {
+    let mut editor =
+        hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 16).unwrap();
+    let mut media = std::collections::BTreeMap::new();
+    let mut tracks = Vec::new();
+    for i in 0..4 {
+        let Created::Imported { track, asset, .. } = editor
+            .execute(Command::ImportPreparedAudioTrack {
+                name: format!("cap-track-{i}"),
+                path: format!("cap-track-{i}.wav").into(),
+                source_sample_rate: 48_000,
+                source_frames: 1024,
+                playback_frames: 1024,
+                conversion_version: hex_project::IDENTITY_CONVERSION,
+            })
+            .unwrap()
+        else {
+            panic!("expected imported track");
+        };
+        let samples: Vec<Frame> = (0..1024)
+            .map(|n| {
+                let v = ((n as f32) * (0.01 + i as f32 * 0.005)).sin() * 0.25;
+                [v, -v * 0.8]
+            })
+            .collect();
+        media.insert(asset, crate::Audio::new(48_000, samples).unwrap());
+        editor
+            .execute(Command::InsertDevice {
+                track,
+                before: None,
+                state: crate::default_native_device_state(DeviceTypeId::from_static("hex.eq8"))
+                    .unwrap(),
+            })
+            .unwrap();
+        tracks.push(track);
+    }
+
+    let revision = Arc::new(
+        PreparedRevision::prepare(
+            editor.project(),
+            &media,
+            Arc::new(crate::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+
+    let mut serial = SessionPlayback::new_linear_arrangement_export(Arc::clone(&revision)).unwrap();
+    let mut parallel =
+        SessionPlayback::new_linear_arrangement_export(Arc::clone(&revision)).unwrap();
+    serial.apply(SessionPlaybackCommand::Play).unwrap();
+    parallel.apply(SessionPlaybackCommand::Play).unwrap();
+    assert_eq!(parallel.max_parallel_wave_tasks(), 4);
+
+    let ids = [
+        crate::OutputCaptureId::Track(tracks[0]),
+        crate::OutputCaptureId::Track(tracks[3]),
+    ];
+    let plan_s = serial.output_capture_plan(&ids, 128).unwrap();
+    let plan_p = parallel.output_capture_plan(&ids, 128).unwrap();
+
+    let mut main_s = [[0.0; 2]; 128];
+    let mut main_p = [[0.0; 2]; 128];
+    let mut s0 = [[0.0; 2]; 128];
+    let mut s1 = [[0.0; 2]; 128];
+    let mut p0 = [[0.0; 2]; 128];
+    let mut p1 = [[0.0; 2]; 128];
+    let mut slices_s: [&mut [Frame]; 2] = [&mut s0[..], &mut s1[..]];
+    let mut slices_p: [&mut [Frame]; 2] = [&mut p0[..], &mut p1[..]];
+    let mut cap_s = crate::OutputCapture::new(&plan_s, &mut slices_s);
+    let mut cap_p = crate::OutputCapture::new(&plan_p, &mut slices_p);
+    let mut exec = CountingWaveExecutor::new(2);
+
+    serial.render_with_capture(&mut main_s, &mut cap_s).unwrap();
+    parallel
+        .render_with_capture_and_wave(&mut main_p, &mut cap_p, Some(&mut exec))
+        .unwrap();
+
+    assert_eq!(exec.waves_started, 1);
+    assert_eq!(exec.tasks_pushed, 4);
+    assert_eq!(exec.tasks_reclaimed, 4);
+    assert_eq!(exec.waves_finished, 1);
+    for (a, b) in main_p.iter().zip(&main_s) {
+        assert_eq!(a.map(f32::to_bits), b.map(f32::to_bits));
+    }
+    for idx in 0..ids.len() {
+        for (a, b) in cap_p
+            .output(idx)
+            .unwrap()
+            .iter()
+            .zip(cap_s.output(idx).unwrap())
+        {
+            assert_eq!(a.map(f32::to_bits), b.map(f32::to_bits));
+        }
+    }
+}

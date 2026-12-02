@@ -472,6 +472,11 @@ fn render_stems_with_resources_and_hook(
             writers.push(StemWriter::Wav(writer));
         }
     }
+    let mut wave = if foreign.is_none() {
+        crate::wave_pool::OfflineWaveExecutor::for_playback(&playback, frames)
+    } else {
+        None
+    };
     let mut buffers = vec![[[0.0; 2]; FRAMES_PER_BLOCK]; ordered.len()];
     let mut main = [[0.0; 2]; FRAMES_PER_BLOCK];
     let mut clipped_samples = 0_u64;
@@ -528,17 +533,24 @@ fn render_stems_with_resources_and_hook(
             }
         } else if let Some(pages) = pages.as_deref_mut() {
             pages.prepare_chunk(&playback, count, control)?;
+            let wave_exec = wave
+                .as_mut()
+                .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
             playback
-                .render_with_pages_and_capture(
+                .render_with_pages_capture_and_wave(
                     &mut main[..count],
                     &mut crate::pages::PageView(pages),
                     &mut capture,
+                    wave_exec,
                 )
                 .map_err(ExportError::SessionRender)?;
             pages.complete_chunk()?;
         } else {
+            let wave_exec = wave
+                .as_mut()
+                .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
             playback
-                .render_with_capture(&mut main[..count], &mut capture)
+                .render_with_capture_and_wave(&mut main[..count], &mut capture, wave_exec)
                 .map_err(ExportError::SessionRender)?;
         }
         if format.is_flac() {

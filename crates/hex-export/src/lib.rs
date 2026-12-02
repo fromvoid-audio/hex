@@ -99,6 +99,7 @@ pub use resident_source::publish_resident_source_new;
 mod publication;
 mod stale_temporary;
 mod stems;
+mod wave_pool;
 pub use controlled::{
     ExportControl, ExportJobSpec, ExportProgress, ExportSignal, ForeignLinearExportSpec,
     render_linear_main_with_foreign, render_prepared_controlled,
@@ -342,7 +343,11 @@ pub fn render_prepared_new(
             .apply(SessionPlaybackCommand::Play)
             .map_err(ExportError::SessionRender)?;
         playback.enable_offline_direct_commit();
-        let mut renderer = PreparedBlockRenderer(Box::new(playback));
+        let wave = wave_pool::OfflineWaveExecutor::for_playback(&playback, frames);
+        let mut renderer = PreparedBlockRenderer {
+            playback: Box::new(playback),
+            wave,
+        };
         discard_latency(&mut renderer, latency)?;
         Ok(renderer)
     })
@@ -382,7 +387,8 @@ pub fn render_prepared_new_with_device_resources(
             rendered_frames,
             &ExportControl::default(),
         )?;
-        let mut renderer = PreparedBlockRenderer(playback);
+        let wave = wave_pool::OfflineWaveExecutor::for_playback(&playback, rendered_frames);
+        let mut renderer = PreparedBlockRenderer { playback, wave };
         discard_latency(&mut renderer, latency)?;
         Ok(renderer)
     })
@@ -463,10 +469,21 @@ impl BlockRenderer for LinearBlockRenderer<'_> {
     }
 }
 
-struct PreparedBlockRenderer(Box<SessionPlayback>);
+struct PreparedBlockRenderer {
+    playback: Box<SessionPlayback>,
+    wave: Option<wave_pool::OfflineWaveExecutor>,
+}
 
 impl BlockRenderer for PreparedBlockRenderer {
     fn render_block(&mut self, frames: &mut [hex_engine::Frame]) -> Result<(), ExportError> {
-        self.0.render(frames).map_err(ExportError::SessionRender)
+        if let Some(wave) = self.wave.as_mut() {
+            self.playback
+                .render_with_wave_executor(frames, wave)
+                .map_err(ExportError::SessionRender)
+        } else {
+            self.playback
+                .render(frames)
+                .map_err(ExportError::SessionRender)
+        }
     }
 }

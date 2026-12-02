@@ -614,7 +614,18 @@ impl SessionPlayback {
         output: &mut [Frame],
         capture: &mut OutputCapture<'_, '_>,
     ) -> Result<(), SessionPlaybackError> {
-        self.render_captured::<dyn MediaPages>(output, None, capture)
+        self.render_captured_with_wave::<dyn MediaPages>(output, None, capture, None)
+    }
+
+    /// Capture selected canonical outputs from the same complete linear pass,
+    /// executing eligible independent native waves through `wave`.
+    pub fn render_with_capture_and_wave(
+        &mut self,
+        output: &mut [Frame],
+        capture: &mut OutputCapture<'_, '_>,
+        wave: Option<&mut dyn crate::wave_executor::WaveExecutor>,
+    ) -> Result<(), SessionPlaybackError> {
+        self.render_captured_with_wave::<dyn MediaPages>(output, None, capture, wave)
     }
 
     /// Streamed counterpart of `render_with_capture`; page misses keep their
@@ -625,14 +636,27 @@ impl SessionPlayback {
         pages: &mut P,
         capture: &mut OutputCapture<'_, '_>,
     ) -> Result<(), SessionPlaybackError> {
-        self.render_captured(output, Some(pages), capture)
+        self.render_captured_with_wave(output, Some(pages), capture, None)
     }
 
-    fn render_captured<P: MediaPages + ?Sized>(
+    /// Streamed counterpart of `render_with_capture_and_wave`; page misses keep
+    /// their existing source-local silence policy. No second source render occurs.
+    pub fn render_with_pages_capture_and_wave<P: MediaPages>(
+        &mut self,
+        output: &mut [Frame],
+        pages: &mut P,
+        capture: &mut OutputCapture<'_, '_>,
+        wave: Option<&mut dyn crate::wave_executor::WaveExecutor>,
+    ) -> Result<(), SessionPlaybackError> {
+        self.render_captured_with_wave(output, Some(pages), capture, wave)
+    }
+
+    fn render_captured_with_wave<P: MediaPages + ?Sized>(
         &mut self,
         output: &mut [Frame],
         pages: Option<&mut P>,
         capture: &mut OutputCapture<'_, '_>,
+        wave: Option<&mut dyn crate::wave_executor::WaveExecutor>,
     ) -> Result<(), SessionPlaybackError> {
         if let Err(error) = capture.validate(self, output.len()) {
             output.fill([0.0; 2]);
@@ -650,7 +674,15 @@ impl SessionPlayback {
         }
         capture.begin(output.len());
         self.candidate_admission_open = false;
-        self.render_internal(output, pages, None, Some(capture), None)
+        self.render_internal_with_foreign_and_wave(
+            output,
+            pages,
+            None,
+            Some(capture),
+            None,
+            &mut hex_lattice::RefuseForeign,
+            wave,
+        )
     }
 
     /// Render with borrowed pages and optional borrowed post-node observation.
