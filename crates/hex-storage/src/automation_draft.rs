@@ -1187,13 +1187,10 @@ fn confirm_draft_path(path: &Path, opened: &fs::Metadata) -> Result<(), StorageE
 }
 
 fn read_sized(file: &mut File, count: u64) -> Result<Vec<u8>, StorageError> {
-    let count = usize::try_from(count)
+    let size = usize::try_from(count)
         .map_err(|_| StorageError::Invalid("automation draft header exceeds address space"))?;
-    let mut bytes = Vec::new();
-    bytes.try_reserve_exact(count).map_err(io::Error::other)?;
-    bytes.resize(count, 0);
-    file.read_exact(&mut bytes)?;
-    Ok(bytes)
+    // Bound the document reader's EOF probe to this field.
+    Ok(crate::files::read_sized(file.take(count), size)?)
 }
 const RECORD_BATCH: usize = 64;
 
