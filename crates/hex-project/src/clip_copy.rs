@@ -7,11 +7,9 @@ pub(crate) fn audio_to(
     track: TrackId,
     start: u64,
 ) -> Result<Created, Invalid> {
-    let mut copied = project
+    let original = project
         .clip(clip_id)
-        .cloned()
         .ok_or(Invalid("clip no longer exists"))?;
-    crate::audio_edit::move_clip(&mut copied, start, project.tempo_map())?;
     project
         .track(track)
         .ok_or(Invalid("destination track no longer exists"))?;
@@ -19,6 +17,7 @@ pub(crate) fn audio_to(
         return Ok(Created::None);
     }
 
+    let copied = original.moved_to(start, project.tempo_map())?;
     crate::clip_group::place_one(project, track, crate::ClipGroupContent::Audio(copied), true)
 }
 
