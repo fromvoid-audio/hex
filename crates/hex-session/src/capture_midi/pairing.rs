@@ -201,6 +201,14 @@ fn push_expr_sample(note: &mut PendingCaptureNote, timestamp_ns: u64) {
         return;
     }
     let samples = &mut note.expression_samples;
+    // Only compact finalized timestamps. A later controller message at
+    // this same instant can still change the new endpoint's other axes.
+    if let [.., (_, a), (_, b), (_, c)] = samples.as_slice()
+        && a == b
+        && b == c
+    {
+        samples.remove(samples.len() - 2);
+    }
     if samples.len() == MAX_NOTE_EXPRESSION_POINTS {
         // Keep both endpoints and drop the interior sample best approximated
         // by its neighbors. Consider the new endpoint before removing anything.
