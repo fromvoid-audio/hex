@@ -914,6 +914,18 @@ fn measure_integrated_lufs_with_hook(
         return Ok(None);
     }
     let (mut shelf, mut hp) = k_weighting_filters(sample_rate);
+    let mut accumulate = |segment: &[Frame], mut sum: f64| -> Result<f64, ExportError> {
+        for &[l, r] in segment {
+            let k = hp.process(shelf.process([f64::from(l), f64::from(r)]));
+            sum += k[0] * k[0] + k[1] * k[1];
+        }
+        // Non-finite power must not disappear into the loudness gate,
+        // even in the last incomplete hop.
+        if !sum.is_finite() {
+            return Err(ExportError::Invalid("non-finite loudness measurement"));
+        }
+        Ok(sum)
+    };
 
     let block_frames = ((u64::from(sample_rate) * 400) / 1000).max(1) as usize;
     let hop_frames = ((u64::from(sample_rate) * 100) / 1000).max(1) as usize;
@@ -926,10 +938,7 @@ fn measure_integrated_lufs_with_hook(
         let mut sum_sq = 0.0_f64;
         for (chunk_index, chunk) in frames.chunks(POST_CANCEL_CHUNK_FRAMES).enumerate() {
             control.check()?;
-            for &[l, r] in chunk {
-                let k = hp.process(shelf.process([f64::from(l), f64::from(r)]));
-                sum_sq += k[0] * k[0] + k[1] * k[1];
-            }
+            sum_sq = accumulate(chunk, sum_sq)?;
             control.advance(chunk.len());
             after_chunk(chunk_index);
         }
@@ -945,7 +954,10 @@ fn measure_integrated_lufs_with_hook(
     // Stream K-weighted squared power in 100 ms sub-blocks so memory stays
     // bounded to O(duration / 100ms). Slicing each chunk at hop boundaries
     // removes per-sample hop-counter branches from the inner biquad loop.
-    let mut hop_sums: Vec<f64> = Vec::with_capacity(frames.len() / hop_frames);
+    let mut hop_sums = Vec::new();
+    hop_sums
+        .try_reserve_exact(frames.len() / hop_frames)
+        .map_err(|_| ExportError::Invalid("could not allocate loudness measurement buffer"))?;
     let mut current_sum = 0.0_f64;
     let mut in_hop = 0_usize;
     for (chunk_index, chunk) in frames.chunks(POST_CANCEL_CHUNK_FRAMES).enumerate() {
@@ -955,10 +967,7 @@ fn measure_integrated_lufs_with_hook(
             let take = rest.len().min(hop_frames - in_hop);
             let (seg, tail) = rest.split_at(take);
             rest = tail;
-            for &[l, r] in seg {
-                let k = hp.process(shelf.process([f64::from(l), f64::from(r)]));
-                current_sum += k[0] * k[0] + k[1] * k[1];
-            }
+            current_sum = accumulate(seg, current_sum)?;
             in_hop += take;
             if in_hop == hop_frames {
                 hop_sums.push(current_sum);
@@ -1114,6 +1123,30 @@ mod tests {
                 apply_normalization(&mut silent, 48_000, mode, &ExportControl::default()).unwrap();
             assert_eq!(gain, AppliedGain::UNITY);
             assert!(silent.iter().all(|&f| f == [0.0, 0.0]));
+        }
+    }
+
+    #[test]
+    fn loudness_refuses_invalid_samples_in_short_full_and_partial_hops() {
+        for length in [13, 24_001] {
+            let mut frames = sine_stereo(48_000, length, 440.0, 0.25);
+            for (pos, value) in [
+                (0, f32::NAN),
+                (length / 2, f32::INFINITY),
+                (length - 1, f32::NEG_INFINITY),
+            ] {
+                let old = frames[pos][0];
+                frames[pos][0] = value;
+                assert!(
+                    measure_integrated_lufs(&frames, 48_000, &ExportControl::default()).is_err()
+                );
+                frames[pos][0] = old;
+            }
+            assert!(
+                measure_integrated_lufs(&frames, 48_000, &ExportControl::default())
+                    .unwrap()
+                    .is_some()
+            );
         }
     }
 
