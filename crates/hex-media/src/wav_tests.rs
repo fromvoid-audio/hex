@@ -619,3 +619,40 @@ fn strict_truncated_decode_preserves_validation_limits_cancellation_and_recovery
         )
     );
 }
+
+#[test]
+fn ds64_table_reads_are_batched_and_do_not_consume_following_chunks() {
+    struct Input<'a> {
+        bytes: &'a [u8],
+        calls: usize,
+    }
+    impl std::io::Read for Input<'_> {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            self.calls += 1;
+            self.bytes.read(out)
+        }
+    }
+    for count in [0_u32, 257, 1024] {
+        let mut bytes = vec![0; 24];
+        bytes.extend(count.to_le_bytes());
+        for n in 0..count {
+            bytes.extend(n.to_le_bytes());
+            bytes.extend((u64::from(n) << 32).to_le_bytes());
+        }
+        let size = bytes.len();
+        bytes.extend(b"next");
+        let mut reader = Input {
+            bytes: &bytes,
+            calls: 0,
+        };
+        let parsed = super::parse_ds64(&mut reader, size as u64).unwrap();
+        assert_eq!(parsed.table.len(), count as usize);
+        for (n, (id, value)) in parsed.table.into_iter().enumerate() {
+            assert_eq!(id, (n as u32).to_le_bytes());
+            assert_eq!(value, (n as u64) << 32);
+        }
+        assert_eq!(reader.bytes, b"next");
+        assert!(reader.calls <= 1 + (count as usize).div_ceil(256));
+        assert!(super::parse_ds64(&mut &bytes[..size - 1], size as u64).is_err());
+    }
+}
