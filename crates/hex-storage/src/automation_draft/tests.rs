@@ -421,6 +421,19 @@ fn source_header_budget_future_version_and_integrity_refuse_without_rewriting() 
         )
         .is_err()
     );
+    let mut oversized = original.clone();
+    oversized[16..24]
+        .copy_from_slice(&(crate::MAX_PROJECT_DOCUMENT_BYTES as u64 + 1).to_le_bytes());
+    fs::write(&path, &oversized).unwrap();
+    let error = DraftReader::open(
+        &path,
+        DraftReadLimits {
+            max_source_bytes: u64::MAX,
+        },
+    )
+    .err()
+    .unwrap();
+    assert!(error.to_string().contains("project byte limit"));
     for (offset, value) in [(8, 3), (32, b'x'), (16, 255)] {
         let mut damaged = original.clone();
         damaged[offset] = value;
@@ -938,4 +951,21 @@ fn sequential_record_reads_stay_within_the_prefix_budget() {
     drop(input);
     assert_eq!(source.bytes.len(), 100);
     assert_eq!(source.calls, 3);
+}
+
+#[cfg(unix)]
+#[test]
+fn draft_path_must_still_identify_the_regular_file_after_validation() {
+    let dir = TestDir::new();
+    let path = dir.path();
+    fs::write(&path, b"first").unwrap();
+    let opened = fs::metadata(&path).unwrap();
+    confirm_draft_path(&path, &opened).unwrap();
+    let moved = path.with_extension("moved");
+    fs::rename(&path, &moved).unwrap();
+    std::os::unix::fs::symlink(&moved, &path).unwrap();
+    assert!(confirm_draft_path(&path, &opened).is_err());
+    fs::remove_file(&path).unwrap();
+    fs::write(&path, b"other").unwrap();
+    assert!(confirm_draft_path(&path, &opened).is_err());
 }

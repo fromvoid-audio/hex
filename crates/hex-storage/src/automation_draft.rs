@@ -671,7 +671,14 @@ impl DraftReader {
                 "automation draft must be a regular non-symbolic file",
             ));
         }
-        let mut file = File::open(path)?;
+        let (mut file, opened) = crate::files::open_document(path)?;
+        if replacement::FileFingerprint::from_metadata(&metadata)
+            != replacement::FileFingerprint::from_metadata(&opened)
+        {
+            return Err(StorageError::Conflict {
+                path: path.to_owned(),
+            });
+        }
         fs2::FileExt::try_lock_shared(&file).map_err(|error| {
             if error.raw_os_error().is_some()
                 && error.raw_os_error() == fs2::lock_contended_error().raw_os_error()
@@ -702,13 +709,18 @@ impl DraftReader {
                 "automation draft header exceeds caller read budget",
             ));
         }
+        if source_len > crate::MAX_PROJECT_DOCUMENT_BYTES as u64 {
+            return Err(StorageError::Invalid(
+                "automation draft source exceeds project byte limit",
+            ));
+        }
         let total = source_len
             .checked_add(meta_len)
             .and_then(|n| n.checked_add(PREFIX_BYTES as u64 + 32))
             .ok_or(StorageError::Invalid(
                 "automation draft header size overflow",
             ))?;
-        if total > file.metadata()?.len() {
+        if total > opened.len() {
             return Err(StorageError::Invalid(
                 "truncated automation draft source header",
             ));
@@ -838,6 +850,7 @@ impl DraftReader {
                 }
             }
         }
+        confirm_draft_path(path, &opened)?;
         Ok(reader)
     }
     pub fn source(&self) -> &Project {
@@ -1156,6 +1169,19 @@ fn validate_terminal(
     }
     Ok(())
 }
+fn confirm_draft_path(path: &Path, opened: &fs::Metadata) -> Result<(), StorageError> {
+    use replacement::FileFingerprint;
+    let current = fs::symlink_metadata(path)?;
+    if !current.is_file()
+        || FileFingerprint::from_metadata(&current) != FileFingerprint::from_metadata(opened)
+    {
+        return Err(StorageError::Conflict {
+            path: path.to_owned(),
+        });
+    }
+    Ok(())
+}
+
 fn read_sized(file: &mut File, count: u64) -> Result<Vec<u8>, StorageError> {
     let count = usize::try_from(count)
         .map_err(|_| StorageError::Invalid("automation draft header exceeds address space"))?;
