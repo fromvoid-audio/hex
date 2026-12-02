@@ -269,6 +269,7 @@ impl PreparedMidiNote {
         }
     }
 
+    #[cfg(test)]
     #[inline]
     pub(crate) fn sample(
         &self,

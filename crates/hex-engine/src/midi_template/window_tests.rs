@@ -738,6 +738,163 @@ mod note_chase {
 }
 
 #[test]
+fn render_with_origin_and_suppression_match_scalar_oracle_bit_exact() {
+    use crate::{
+        MidiInstrumentRenderContext, PreparedTrackMix,
+        midi_template::spans::MidiOccurrenceSuppression,
+    };
+
+    let sample_rate = 48_000;
+    let mut editor = Editor::new(Project::new(sample_rate).unwrap(), 16).unwrap();
+    let track = match editor
+        .execute(Command::AddMidiTrack {
+            name: "chord".into(),
+        })
+        .unwrap()
+    {
+        Created::Track(track) => track,
+        _ => panic!("expected track"),
+    };
+    editor
+        .execute(Command::InsertInstrument {
+            track,
+            state: hex_project::default_instrument_state().unwrap(),
+        })
+        .unwrap();
+    let clip = match editor
+        .execute(Command::PlaceMidiClip {
+            track,
+            start: b(0),
+            length: b(4),
+        })
+        .unwrap()
+    {
+        Created::Clip(clip) => clip,
+        _ => panic!("expected clip"),
+    };
+    // Simultaneous chord (exercises beat_to_frame memoization hits) + staggered notes (misses).
+    let mut note_ids = Vec::new();
+    for (start, dur, pitch, velocity) in [
+        (b(0), b(2), 60_u8, 100_u8),
+        (b(0), b(2), 64_u8, 110_u8),
+        (b(0), b(2), 67_u8, 95_u8),
+        (
+            BeatTime::from_raw(b(0).raw() + (1_u64 << 28)),
+            b(1),
+            72_u8,
+            90_u8,
+        ),
+        (BeatTime::from_raw(b(1).raw()), b(2), 55_u8, 120_u8),
+    ] {
+        let Created::Note(id) = editor
+            .execute(Command::AddMidiNote {
+                clip,
+                start,
+                duration: dur,
+                pitch,
+                channel: 0,
+                velocity,
+            })
+            .unwrap()
+        else {
+            panic!("expected note");
+        };
+        note_ids.push(id);
+    }
+    let project = editor.project();
+    let timing = PreparedTempoMap::prepare(project.tempo_map().clone(), sample_rate).unwrap();
+    let source =
+        PreparedMidiSourceTemplate::prepare(track, project.midi_clip(clip).unwrap(), &timing)
+            .unwrap();
+    let table = hex_devices::SineTable::new();
+    let instrument = PreparedMidiInstrumentTemplate::prepare(&source, &table).unwrap();
+    let origin = SessionMidiOrigin::launch(b(0));
+
+    // Exercise partial-window clipping across onset, sustain, staggered entry, and release.
+    let mut spans = MidiSpanBuffer::default();
+    for start_frame in [0_u64, 1_450, 23_980, 47_990] {
+        let mut actual = [[0.0_f32; 2]; 64];
+        instrument
+            .render_with_origin(
+                origin,
+                &timing,
+                &table,
+                start_frame,
+                &mut actual,
+                &mut spans,
+            )
+            .unwrap();
+        let mut expected = [[0.0_f32; 2]; 64];
+        for (offset, dst) in expected.iter_mut().enumerate() {
+            let frame = start_frame + offset as u64;
+            let mut acc = [0.0_f32; 2];
+            for span in spans.spans() {
+                assert!(span.has_voice());
+                if frame >= span.start_frame && frame < span.end_frame {
+                    let voice = instrument.span_voice(span).unwrap();
+                    let sample = voice
+                        .sample_at(
+                            &crate::shared_analytic::SharedAnalyticContextTable::default(),
+                            &[],
+                            &[],
+                            0,
+                            frame - span.start_frame,
+                            span.gate_end_frame - span.start_frame,
+                        )
+                        .unwrap();
+                    acc[0] += sample[0];
+                    acc[1] += sample[1];
+                }
+            }
+            *dst = acc;
+        }
+        assert_eq!(
+            actual, expected,
+            "0-ULP mismatch at start_frame={start_frame}"
+        );
+    }
+
+    // Exercise suppress_carried fast paths: empty, non-matching, and selective suppression.
+    let mix = PreparedTrackMix::new(0.8, -0.25, false).unwrap();
+    let base_ctx = MidiInstrumentRenderContext::with_origin(origin, &timing, &table);
+    let mut out_empty = [[0.125_f32, -0.0625]; 64];
+    instrument
+        .render_additive(base_ctx, mix, 2_000, &mut out_empty, &mut spans)
+        .unwrap();
+    assert_eq!(spans.len(), 4);
+
+    let key = crate::mutable_instrument::MutableOccurrenceKey::new(track, clip, note_ids[1], 0, 0);
+    let expired = [MidiOccurrenceSuppression::analytic(key, 2_000)];
+    let mut out_expired = [[0.125_f32, -0.0625]; 64];
+    instrument
+        .render_additive(
+            base_ctx.with_suppressions(&expired),
+            mix,
+            2_000,
+            &mut out_expired,
+            &mut spans,
+        )
+        .unwrap();
+    assert_eq!(spans.len(), 4);
+    assert_eq!(out_empty, out_expired);
+
+    let active = [MidiOccurrenceSuppression::analytic(key, 2_500)];
+    let mut out_suppressed = [[0.125_f32, -0.0625]; 64];
+    instrument
+        .render_additive(
+            base_ctx.with_suppressions(&active),
+            mix,
+            2_000,
+            &mut out_suppressed,
+            &mut spans,
+        )
+        .unwrap();
+    assert_eq!(spans.len(), 3);
+    assert!(spans.spans().all(|span| span.note != note_ids[1]));
+    assert_ne!(out_suppressed, out_empty);
+}
+
+#[test]
 #[ignore = "optimized timing evidence; run with --release and --ignored"]
 fn profile_default_source_window_queries() -> Result<(), &'static str> {
     use std::{hint::black_box, time::Instant};

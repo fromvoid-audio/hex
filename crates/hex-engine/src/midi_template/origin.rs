@@ -213,7 +213,7 @@ mod tests {
             (notes[1], occurrence.onset, occurrence.gate_end, 93)
         );
         assert!(
-            gate.prepared_voice().is_none(),
+            !gate.has_voice(),
             "captured gate keeps no instrument bank resource"
         );
         assert_eq!(spans.spans().count(), 1);

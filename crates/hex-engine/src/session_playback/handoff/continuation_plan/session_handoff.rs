@@ -124,7 +124,7 @@ pub(in crate::session_playback::handoff) fn handoff_session_midi_route_changes(
                     None
                 };
                 let Some(mut voice) = span
-                    .reconcile_at(previous.performance_frame, mapped_gate)
+                    .reconcile_at(previous.performance_frame, mapped_gate, old_template)
                     .map_err(|_| SessionPlaybackError::ArithmeticOverflow)?
                 else {
                     continue;

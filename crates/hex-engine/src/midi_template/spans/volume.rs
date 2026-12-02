@@ -22,7 +22,7 @@ pub(super) fn prepare_gains<T: MidiTempoBreaks + ?Sized>(
         .checked_add(frames as u64)
         .ok_or(MidiTemplateError::ArithmeticOverflow)?;
     let mut active = [false; MIDI_TEMPLATE_QUERY_FRAMES as usize];
-    for span in spans.spans().filter(|span| span.voice.is_some()) {
+    for span in spans.spans().filter(|span| span.has_voice()) {
         let start = span.start_frame.max(start_frame);
         let end = span.end_frame.min(end_frame);
         if start < end {

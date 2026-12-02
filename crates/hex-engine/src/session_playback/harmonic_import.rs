@@ -331,8 +331,9 @@ fn append_track(
                 }
                 .map_err(SessionPlaybackError::Midi)?;
                 for span in spans.spans() {
-                    let sampler = span
-                        .voice
+                    let sampler = clip
+                        .instrument_template()
+                        .span_voice(span)
                         .ok_or(SessionPlaybackError::SharedAnalyticContext)?;
                     out.push(
                         previous,

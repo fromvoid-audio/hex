@@ -39,32 +39,30 @@ fn wide_analytic_release_and_span_storage_stays_within_derived_fixed_bound() {
     );
     #[cfg(target_pointer_width = "64")]
     {
-        // The power fade adds 16 bytes to each bounded release entry.
+        // The power fade adds 16 bytes to each bounded release entry, while
+        // `MidiRenderSpan` stores a compact `Option<u16>` bank index instead of
+        // copying the 352-byte `PreparedMidiNote` per span (84,488 -> 16,904 B).
         // No per-entry allocation; the 18/36 MiB scoped ceilings stay unchanged.
         assert_eq!(std::mem::size_of::<super::ReleaseEntry>(), 544);
-        assert_eq!(span_buffer_bytes, 82_952 + 192 * 8);
-        assert_eq!(current_bytes, 17_910_280);
+        assert_eq!(span_buffer_bytes, 16_904);
+        assert_eq!(current_bytes, 17_842_696);
         assert_eq!(shared_owner_slots, 131_072);
         assert_eq!(lease_plan_bytes, 393_216);
-        assert_eq!(scoped_bytes, 18_434_568);
+        assert_eq!(scoped_bytes, 18_366_984);
     }
     let previous_release_entry_size = std::mem::size_of::<super::ReleaseEntry>()
         .checked_sub(added_sampler_bytes)
         .expect("previous sampler fits the entry");
-    let previous_span_buffer_size = span_buffer_bytes
-        .checked_sub(crate::midi_template::MIDI_SPAN_BUFFER_CAPACITY * added_sampler_bytes)
-        .expect("previous sampler fits the span buffer");
+    // `MidiSpanBuffer` stores compact `Option<u16>` bank indices rather than
+    // copying `PreparedMidiNote`, so wide analytic samplers add zero bytes to it.
     let previous_bytes = release_capacity
         .checked_mul(previous_release_entry_size)
         .and_then(|bytes| bytes.checked_mul(2))
-        .and_then(|bytes| bytes.checked_add(previous_span_buffer_size))
+        .and_then(|bytes| bytes.checked_add(span_buffer_bytes))
         .expect("previous fixed MIDI storage byte count is bounded");
     let expected_growth = release_capacity
         .checked_mul(added_sampler_bytes)
         .and_then(|bytes| bytes.checked_mul(2))
-        .and_then(|bytes| {
-            bytes.checked_add(crate::midi_template::MIDI_SPAN_BUFFER_CAPACITY * added_sampler_bytes)
-        })
         .expect("fixed MIDI storage growth is bounded");
     assert_eq!(current_bytes - previous_bytes, expected_growth);
 }

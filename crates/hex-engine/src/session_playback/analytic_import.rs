@@ -307,7 +307,7 @@ impl SessionPlayback {
                 }
                 .map_err(SessionPlaybackError::Midi)?;
                 for span in spans.spans().copied() {
-                    let Some(sampler) = span.prepared_voice() else {
+                    let Some(sampler) = prepared.instrument_template().span_voice(&span) else {
                         plan.len = 0;
                         return Ok(false);
                     };
