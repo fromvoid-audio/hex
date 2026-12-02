@@ -75,8 +75,7 @@ impl EditorView {
                     track_id.value(),
                     clip.id().value()
                 ),
-                self.track_body_height(track_id)
-                    <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
+                self.track_body_height(track_id) <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
             ) {
                 out.push(fragment_view);
             }
@@ -118,8 +117,7 @@ impl EditorView {
                 viewport_end,
                 grid,
                 "time-move-midi-fragment".to_owned(),
-                self.track_body_height(track_id)
-                    <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
+                self.track_body_height(track_id) <= crate::editor::track_layout::HEADER_ONLY_HEIGHT,
             );
             if let Some(fragment) = fragment {
                 out.push(fragment);

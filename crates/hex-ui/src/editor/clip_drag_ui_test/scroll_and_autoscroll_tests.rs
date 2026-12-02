@@ -763,20 +763,34 @@ fn held_group_audition_reuses_all_selected_members(cx: &mut TestAppContext) {
     edit(Command::AddTrack {
         name: "target".into(),
     });
-    let mut clips = Vec::new();
     for beat in [1, 4] {
-        let Created::Clip(clip) = edit(Command::PlaceMidiClip {
+        let Created::Clip(_) = edit(Command::PlaceMidiClip {
             track: source,
             start: BeatTime::from_quarters(beat).unwrap(),
             length: BeatTime::ONE,
         }) else {
             panic!("clip")
         };
-        clips.push(clip);
     }
     let mut fixture =
         super::super::worker_ui_fixture::open_with_audition_readiness(cx, commands, true);
     let editor = fixture.editor.clone();
+    // Service starts with auto_first_section armed, so the auto-created initial
+    // section consumes an ID between the first and second MIDI clips. Read the
+    // canonical ClipIds directly from the worker's project state.
+    let clips: Vec<_> = editor.read_with(cx, |view, _| {
+        view.state
+            .as_ref()
+            .unwrap()
+            .project
+            .track(source)
+            .unwrap()
+            .midi_clips()
+            .iter()
+            .map(|clip| clip.id())
+            .collect()
+    });
+    assert_eq!(clips.len(), 2);
     editor.update(cx, |view, _| {
         view.audio
             .as_mut()

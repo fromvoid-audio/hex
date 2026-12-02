@@ -613,6 +613,29 @@ fn shortening_edit_preserves_arranger_view_through_real_ack_and_repaints(cx: &mu
     use crate::editor::loop_selection_ui_test::{click, fixture, pump};
     let (handle, editor, audio, _, _files) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
+    // Clear any auto-created initial section so far clip placement measures exact
+    // clip-end timeline horizon without bar-rounded section auto-extension.
+    let initial_sections: Vec<_> = editor.read_with(&visual, |v, _| {
+        v.state
+            .as_ref()
+            .unwrap()
+            .project
+            .arrangement_sections()
+            .iter()
+            .map(|section| section.id())
+            .collect()
+    });
+    for section in initial_sections {
+        editor.update(&mut visual, |v, _| {
+            let revision = v.state.as_ref().unwrap().revision;
+            assert!(v.enqueue(Request::EditArrangementSection {
+                project_generation: v.project_generation,
+                revision,
+                command: Command::RemoveArrangementSection(section),
+            }));
+        });
+        pump(&editor, &mut visual);
+    }
     let (track, asset) = editor.read_with(&visual, |v, _| {
         let p = &v.state.as_ref().unwrap().project;
         (p.tracks()[0].id(), p.clip(audio).unwrap().asset())
