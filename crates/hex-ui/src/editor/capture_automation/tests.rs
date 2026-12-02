@@ -493,3 +493,79 @@ fn mixed_group_mute_capture_matches_applied_state_on_both_tracks(cx: &mut TestAp
         }
     });
 }
+
+#[gpui::test]
+fn paired_and_sparse_snapshot_capture_share_time_and_values(cx: &mut TestAppContext) {
+    use hex_session::device_gesture::{DeviceParameterSnapshot, GestureClient, ParameterPairValue};
+    let (mut visual, editor, _env, _track, device) = live_utility_window(cx);
+    editor.update(&mut visual, |view, _| {
+        let [first, untouched, second] = [1, 2, 3].map(ParameterId::from_static);
+        let key = GestureKey {
+            generation: view.project_generation,
+            token: 31,
+        };
+        let sample = |view: &EditorView| {
+            let phrase = view
+                .capture_automation
+                .buffer
+                .extract_latest_phrase(
+                    view.project_generation,
+                    &view.state.as_ref().unwrap().project,
+                )
+                .unwrap();
+            assert_eq!(phrase.lanes.len(), 2);
+            assert_eq!(phrase.earliest_event_ns, phrase.latest_event_ns);
+            phrase
+                .lanes
+                .iter()
+                .map(|l| (l.target, l.events[0].value, l.discrete))
+                .collect::<Vec<_>>()
+        };
+        view.record_capture_automation_gesture(&GestureRequest::Begin {
+            key,
+            target: GestureTarget::DeviceParameterPair {
+                device,
+                first,
+                second,
+            },
+        });
+        view.record_capture_automation_gesture(&GestureRequest::ChangePair {
+            key,
+            sequence: 1,
+            value: ParameterPairValue {
+                first: ParameterValue::Float(0.5),
+                second: ParameterValue::Float(0.75),
+            },
+        });
+        let pair = sample(view);
+        view.record_capture_automation_gesture(&GestureRequest::Cancel { key });
+        assert!(!view.has_capturable_automation());
+        let snapshot = |gain, width| {
+            DeviceParameterSnapshot::new(&[
+                (first, ParameterValue::Float(gain)),
+                (untouched, ParameterValue::Float(0.0)),
+                (second, ParameterValue::Float(width)),
+            ])
+            .unwrap()
+        };
+        let mut client = GestureClient::default();
+        let initial = snapshot(1.0, 1.0);
+        let key = client
+            .begin_snapshot(view.project_generation, device, initial)
+            .unwrap();
+        let changed = snapshot(0.5, 0.75);
+        let sequence = client.change_snapshot(changed).unwrap();
+        view.record_capture_automation_gesture(&GestureRequest::BeginSnapshot {
+            key,
+            device,
+            snapshot: initial,
+        });
+        view.record_capture_automation_gesture(&GestureRequest::ChangeSnapshot {
+            key,
+            sequence,
+            snapshot: changed,
+            touched_parameters: client.snapshot().unwrap().touched_parameters,
+        });
+        assert_eq!(sample(view), pair);
+    });
+}

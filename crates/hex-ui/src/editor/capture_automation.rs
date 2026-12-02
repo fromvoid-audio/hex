@@ -190,29 +190,26 @@ impl EditorView {
         }
     }
 
-    fn push_capture_device_param(
+    fn push_capture_device_params(
         &mut self,
         gesture: Option<GestureKey>,
         device: DeviceId,
-        parameter: hex_lattice_contract::ParameterId,
-        value: ParameterValue,
+        parameters: impl IntoIterator<Item = (hex_lattice_contract::ParameterId, ParameterValue)>,
     ) {
-        if self.automation_capture_suppressed() {
+        let Some(state) = self.state.as_ref().map(std::sync::Arc::clone) else {
             return;
-        }
-        let target = super::native_automation_recording::automation_target(parameter);
-        let normalized = self
-            .state
-            .as_ref()
-            .and_then(|s| normalize_device_parameter_value(&s.project, device, target, value));
-        if let Some((norm, discrete)) = normalized {
-            self.push_capture_automation_sample(
-                gesture,
+        };
+        let samples = parameters.into_iter().filter_map(|(parameter, value)| {
+            let target = super::native_automation_recording::automation_target(parameter);
+            let (norm, discrete) =
+                normalize_device_parameter_value(&state.project, device, target, value)?;
+            Some((
                 CaptureAutomationTarget::Device { device, target },
                 norm,
                 discrete,
-            );
-        }
+            ))
+        });
+        self.push_capture_samples(gesture, samples);
     }
 
     /// Observe a submitted continuous gesture step from `pump_device_gesture`.
@@ -322,7 +319,11 @@ impl EditorView {
                             }
                         }
                         GestureTarget::DeviceParameter { device, parameter } => {
-                            self.push_capture_device_param(Some(key), device, parameter, value);
+                            self.push_capture_device_params(
+                                Some(key),
+                                device,
+                                [(parameter, value)],
+                            );
                         }
                         _ => {}
                     },
@@ -356,8 +357,11 @@ impl EditorView {
                 }) = self.capture_automation.active_gesture
                     && active_key == key
                 {
-                    self.push_capture_device_param(Some(key), device, first, value.first);
-                    self.push_capture_device_param(Some(key), device, second, value.second);
+                    self.push_capture_device_params(
+                        Some(key),
+                        device,
+                        [(first, value.first), (second, value.second)],
+                    );
                 }
                 if is_commit && current == Some(key) {
                     self.capture_automation.active_gesture = None;
@@ -410,18 +414,11 @@ impl EditorView {
                     && active_key == key
                     && let Ok(ids) = touched_parameters.ids(&snapshot)
                 {
-                    let updates: Vec<_> = ids
-                        .filter_map(|id| {
-                            snapshot
-                                .entries()
-                                .iter()
-                                .find(|&&(param_id, _)| param_id == id)
-                                .copied()
-                        })
-                        .collect();
-                    for (param_id, val) in updates {
-                        self.push_capture_device_param(Some(key), device, param_id, val);
-                    }
+                    // Touched IDs follow the same validated entry order.
+                    let mut entries = snapshot.entries().iter().copied();
+                    let updates =
+                        ids.filter_map(|id| entries.find(|(parameter, _)| *parameter == id));
+                    self.push_capture_device_params(Some(key), device, updates);
                 }
                 if is_commit && current == Some(key) {
                     self.capture_automation.active_gesture = None;
@@ -446,7 +443,7 @@ impl EditorView {
                 parameter,
                 value,
             } => {
-                self.push_capture_device_param(None, *device, *parameter, *value);
+                self.push_capture_device_params(None, *device, [(*parameter, *value)]);
             }
             Request::Edit(Command::Gain { track, gain }) => {
                 self.push_capture_automation_sample(
