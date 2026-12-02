@@ -49,7 +49,7 @@ pub struct Journal {
 impl Journal {
     /// Claim an empty slot without adopting a checkpoint published by another writer.
     pub fn open_empty(path: PathBuf) -> Result<Self, StorageError> {
-        if read(&path)?.is_some() {
+        if slot_metadata(&path)?.is_some() {
             return Err(StorageError::JournalConflict { path });
         }
         Ok(Self { path, bytes: None })
@@ -108,22 +108,23 @@ impl Journal {
         let mut change = JournalChange::Unchanged;
         let result = (|| {
             if supersede {
-                let bytes = read(&self.path)?;
-                // Equal retained bytes were validated or produced by this
-                // owner. Name aliases depend on current filesystem identity,
-                // however, so only a direct name binding can reuse validation.
-                let reusable = bytes == self.bytes
-                    && bytes
-                        .as_deref()
-                        .is_none_or(|bytes| directly_bound(&self.path, bytes));
+                // A cached alias must still resolve to the same current file.
+                let reusable = self
+                    .bytes
+                    .as_deref()
+                    .is_none_or(|bytes| directly_bound(&self.path, bytes))
+                    && slot_matches(&self.path, self.bytes.as_deref())?;
                 if !reusable {
+                    let bytes = read(&self.path)?;
                     if let Some(bytes) = &bytes {
                         let _ = decode(&self.path, bytes)?;
                     }
                     self.bytes = bytes;
+                    self.check()?;
                 }
+            } else {
+                self.check()?;
             }
-            self.check()?;
             let mut bytes =
                 replacement::encode_envelope(&basename(&self.path)?, &encode(project)?)?;
             bytes[..8].copy_from_slice(MAGIC);
@@ -214,7 +215,7 @@ impl Journal {
     }
 
     fn check(&self) -> Result<(), StorageError> {
-        if read(&self.path)? != self.bytes {
+        if !slot_matches(&self.path, self.bytes.as_deref())? {
             return Err(StorageError::JournalConflict {
                 path: self.path.clone(),
             });
@@ -257,7 +258,7 @@ fn generation(bytes: &[u8]) -> Result<u64, StorageError> {
     Ok(generation)
 }
 
-fn read(path: &Path) -> Result<Option<Vec<u8>>, StorageError> {
+fn slot_metadata(path: &Path) -> Result<Option<fs::Metadata>, StorageError> {
     let metadata = match fs::symlink_metadata(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
         result => result?,
@@ -267,7 +268,24 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, StorageError> {
             "journal must be a regular non-symbolic file",
         ));
     }
-    Ok(Some(crate::files::read_document(path)?))
+    Ok(Some(metadata))
+}
+
+fn read(path: &Path) -> Result<Option<Vec<u8>>, StorageError> {
+    slot_metadata(path)?
+        .map(|_| crate::files::read_document(path))
+        .transpose()
+}
+
+fn slot_matches(path: &Path, expected: Option<&[u8]>) -> Result<bool, StorageError> {
+    match (slot_metadata(path)?, expected) {
+        (None, None) => Ok(true),
+        (Some(metadata), Some(bytes)) if metadata.len() == bytes.len() as u64 => {
+            let (file, opened) = crate::files::open_document(path)?;
+            Ok(opened.len() == metadata.len() && crate::files::matches_bytes(file, bytes)?)
+        }
+        _ => Ok(false),
+    }
 }
 
 // Cached bytes have already passed envelope validation. A direct byte-exact
@@ -617,6 +635,20 @@ mod tests {
             b"external sixteen"
         );
         assert_eq!(fs::read(&path).expect("checkpoint remains"), recreated);
+    }
+
+    #[test]
+    fn ownership_check_covers_the_last_byte_and_missing_slot() {
+        let dir = Temp::new();
+        let path = dir.0.join("untitled.hex-journal");
+        let mut bytes = vec![42; 131_073];
+        assert!(slot_matches(&path, None).unwrap());
+        assert!(!slot_matches(&path, Some(&bytes)).unwrap());
+        fs::write(&path, &bytes).unwrap();
+        assert!(!slot_matches(&path, None).unwrap());
+        assert!(slot_matches(&path, Some(&bytes)).unwrap());
+        *bytes.last_mut().unwrap() += 1;
+        assert!(!slot_matches(&path, Some(&bytes)).unwrap());
     }
 
     #[test]

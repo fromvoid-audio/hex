@@ -252,7 +252,7 @@ fn document_too_large(path: &Path, limit: usize) -> std::io::Error {
 }
 
 /// Compare all bytes, including EOF, with fixed scratch and early mismatch.
-fn matches_bytes(mut reader: impl Read, mut expected: &[u8]) -> std::io::Result<bool> {
+pub(super) fn matches_bytes(mut reader: impl Read, mut expected: &[u8]) -> std::io::Result<bool> {
     let mut buffer = [0; 64 * 1024];
     loop {
         let count = match reader.read(&mut buffer) {

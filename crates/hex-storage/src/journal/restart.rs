@@ -96,7 +96,7 @@ fn restart_with_hooks(
     let mut change = JournalChange::Unchanged;
     let result = (|| {
         let check = || -> Result<(), StorageError> {
-            if read(&token.path)?.as_deref() != Some(token.bytes.as_ref()) {
+            if !slot_matches(&token.path, Some(&token.bytes))? {
                 return Err(StorageError::JournalConflict {
                     path: token.path.clone(),
                 });
