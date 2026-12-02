@@ -1,12 +1,12 @@
 # engineering health
 
-Snapshot: 2 December 2026 (`main` `965aee09d`, macOS arm64). The continuous-improvement
+Snapshot: 2 December 2026 (`main` `156ec03bc`, macOS arm64). The continuous-improvement
 mission is actively running on manual user resume; no scheduled task was created.
 Reconcile [state](state.json), Git and live Pulse on recovery.
 
 ## verified continuous-improvement merges (28 november–2 december 2026)
 
-Three hundred forty-six boundary-scoped cycles merged sequentially on `fromvoid-audio/hex` `main`
+Three hundred fifty-two boundary-scoped cycles merged sequentially on `fromvoid-audio/hex` `main`
 (plus targeted user-requested VST3/MIDI recording, overdub, Capture MIDI, Capture Automation, fade editing & clipboard paste PRs `#5200`–`#5203`, `#5270`–`#5284`, `#5303`–`#5313`, `#5362`–`#5378`, `#5484`–`#5486`, and `#5524`–`#5526`)
 with strictly no new features during the continuous-improvement loop, preserving bit-exact/ULP-exact
 DSP/PCM contracts, callback allocation probes, architecture policy (34 crates),
@@ -367,6 +367,12 @@ and clean workspace-wide formatting:
 | 344 | `hex-engine` | [#14176](https://pulse.iocore.dev/#/issues/14176) | [#5609](https://github.com/fromvoid-audio/hex/pull/5609) | `cc1c8f7d4` | decomposed `crates/hex-engine/src/session_playback/render.rs` (`1,573 -> 88L`, `-94.4%`) into `render/{entrypoints.rs (623L), dispatch.rs (371L), borrowed.rs (332L), tests.rs (181L)}`; `session_playback::render` 43/43, `allocation_probes` 290/290 (`1.06s`, 1 ignored), workspace Clippy clean (`44.71s`) |
 | 345 | `hex-ui` | [#14179](https://pulse.iocore.dev/#/issues/14179) | [#5611](https://github.com/fromvoid-audio/hex/pull/5611) | `418702dcc` | decomposed `crates/hex-ui/src/editor/device_panel/eq_panel.rs` (`1,572 -> 131L`, `-91.7%`) into `eq_panel/{render_body.rs (477L), model.rs (285L), interaction.rs (466L), actions.rs (250L)}`; `eq_panel` 3/3 (`0.00s`), `eq_ui_tests` 84/84, workspace (`31.65s`) & `ui-test-support` (`46.95s`) Clippy clean |
 | 346 | `hex-session` | [#14183](https://pulse.iocore.dev/#/issues/14183) | [#5615](https://github.com/fromvoid-audio/hex/pull/5615) | `965aee09d` | decomposed `crates/hex-session/src/midi_recording.rs` (`1,567 -> 165L`, `-89.5%`) into `midi_recording/{binding.rs (623L), finish.rs (459L), overdub.rs (338L)}` alongside `take.rs` and `tests.rs`; `midi_recording` 22/22 (`0.02s`), workspace Clippy clean (`18.43s`) |
+| 347 | `.engineering/` | [#14186](https://pulse.iocore.dev/#/issues/14186) | [#5619](https://github.com/fromvoid-audio/hex/pull/5619) | `0f1f51058` | refreshed `.engineering/` checkpoint through Cycle 346 (`965aee09d`, `364` valid JSONL rows, `check-architecture.py` passed, `354 GiB` free) |
+| 348 | `hex-session` | [#14188](https://pulse.iocore.dev/#/issues/14188) | [#5620](https://github.com/fromvoid-audio/hex/pull/5620) | `160b906e7` | decomposed `crates/hex-session/src/service/clip_audition.rs` (`1,563 -> 39L`, `-97.5%`) into `clip_audition/{edits.rs (452L), target.rs (263L), lane.rs (332L), tests.rs (503L)}` alongside `verified_gain.rs`, `verified_play_start.rs`, `verified_lane_tests.rs`; `service::clip_audition` 14/14 (`0.01s`), workspace Clippy clean (`23.20s`) |
+| 349 | `hex-devices` | [#14190](https://pulse.iocore.dev/#/issues/14190) | [#5623](https://github.com/fromvoid-audio/hex/pull/5623) | `bba9c94e3` | decomposed `crates/hex-devices/src/subtractive.rs` (`1,563 -> 68L`, `-95.6%`) into `subtractive/{definition.rs (114L), factory.rs (225L), runtime.rs (794L), settings.rs (398L)}` alongside `tests.rs (627L)` preserving all 5 `#[inline]` hints; `subtractive::` 6/6 (`0.02s`), `allocation_probes` 291/291 (`0.84s`, 1 ignored), workspace Clippy clean (`43.83s`) |
+| 350 | `hex-media` | [#14195](https://pulse.iocore.dev/#/issues/14195) | [#5628](https://github.com/fromvoid-audio/hex/pull/5628) | `904a8794a` | **bit-exact `hex-media` resampler compact reachable-phase kernel, SIMD halo finiteness, reciprocal-multiply phase cursor & zero-bounds-check `chunks_exact(2)` 4-wide kernels (3/3 interleaved `--release` A/B wins, 6 base + 6 cand ABBA×3, 100% bit-exact FNV-1a digests)**: `44.1k → 48k` `0.808 -> 0.563 ms` (**`-30.3%`**, 1.44×), `48k → 44.1k` `0.819 -> 0.560 ms` (**`-31.6%`**, 1.46×), `48k → 16k` `1.232 -> 0.563 ms` (**`-54.3%`**, 2.19×); `hex-media --lib` 131/131 (`0.05s`, 2 ignored, incl. 3 new regression tests), `allocation_probes` 291/291 (`0.85s`, 1 ignored), workspace Clippy clean (`39.45s`) |
+| 351 | `hex-sandbox` | [#14206](https://pulse.iocore.dev/#/issues/14206) | [#5639](https://github.com/fromvoid-audio/hex/pull/5639) | `5e23ee401` | decomposed `crates/hex-sandbox/src/workspace.rs` (`1,560 -> 76L`, `-95.1%`) into `workspace/{lifecycle.rs (262L), controls.rs (264L), render.rs (351L), tests.rs (638L)}`; `workspace::` 9/9 (`0.02s`, `ui-test-support`), default `hex-sandbox` 14/14 (`0.00s`), workspace (`34.92s`) & `ui-test-support` (`9.11s`) Clippy clean |
+| 352 | `hex-storage` | [#14209](https://pulse.iocore.dev/#/issues/14209) | [#5642](https://github.com/fromvoid-audio/hex/pull/5642) | `156ec03bc` | decomposed `crates/hex-storage/src/schema/manifest.rs` (`1,557 -> 76L`, `-95.1%`) into `manifest/{features.rs (623L), capabilities.rs (132L), dto.rs (273L), codec.rs (505L)}` alongside `audio.rs`, `devices.rs`, `tests.rs`; `schema::manifest::` 17/17 (`0.08s`, 3 ignored), `schema::` 163/163 (`0.31s`, 3 ignored), workspace Clippy clean (`33.62s`) |
 
 ## current measured unit-suite health (macOS arm64)
 
