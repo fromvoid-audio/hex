@@ -373,22 +373,28 @@ impl OfflineWaveExecutor {
             && self.lpt_cached_owners[..total] == self.slot_owners[..total];
         if !cache_hit {
             self.build_affinity_plans(total, threads, true);
-            self.lpt_plan_dirty = false;
-            self.lpt_cached_total = total;
-            self.lpt_cached_threads = threads;
-            self.lpt_cached_owners[..total].copy_from_slice(&self.slot_owners[..total]);
-            self.lpt_cached_coord_len = self.coord_plan_len;
-            self.lpt_cached_coord_slots[..self.coord_plan_len]
-                .copy_from_slice(&self.coord_plan_slots[..self.coord_plan_len]);
-            for w in 0..(threads - 1) {
-                let len = self.shared.channels[w].plan_len.load(Relaxed);
-                self.lpt_cached_worker_lens[w] = len;
-                for k in 0..len {
-                    self.lpt_cached_worker_slots[w][k] =
-                        self.shared.channels[w].plan_slots[k].load(Relaxed);
+            if total >= self.lpt_cached_total || self.lpt_plan_dirty {
+                self.lpt_plan_dirty = false;
+                self.lpt_cached_total = total;
+                self.lpt_cached_threads = threads;
+                self.lpt_cached_owners[..total].copy_from_slice(&self.slot_owners[..total]);
+                self.lpt_cached_coord_len = self.coord_plan_len;
+                self.lpt_cached_coord_slots[..self.coord_plan_len]
+                    .copy_from_slice(&self.coord_plan_slots[..self.coord_plan_len]);
+                for w in 0..(threads - 1) {
+                    let len = self.shared.channels[w].plan_len.load(Relaxed);
+                    self.lpt_cached_worker_lens[w] = len;
+                    for k in 0..len {
+                        self.lpt_cached_worker_slots[w][k] =
+                            self.shared.channels[w].plan_slots[k].load(Relaxed);
+                    }
                 }
+                self.last_dispatched_lpt = true;
+            } else {
+                // Prologue waves (fewer tasks than steady pipelined waves) run
+                // without evicting the steady-state cached LPT partition.
+                self.last_dispatched_lpt = false;
             }
-            self.last_dispatched_lpt = true;
             return;
         }
 
@@ -593,7 +599,8 @@ impl WaveExecutor for OfflineWaveExecutor {
         }
         self.apply_plan_for_wave(total, threads, use_lpt);
 
-        let sample = use_lpt && (self.lpt_wave_count < 8 || (self.lpt_wave_count & 127) == 0);
+        let sample =
+            use_lpt && (self.lpt_wave_count < 40 || self.lpt_wave_count.is_multiple_of(127));
         if use_lpt {
             self.lpt_wave_count = self.lpt_wave_count.wrapping_add(1);
             self.last_lpt_sampled = sample;
@@ -659,6 +666,7 @@ impl WaveExecutor for OfflineWaveExecutor {
         // Attribute measured durations while `self.slot_owners[..total]` matches
         // this exact wave, so prologue/steady/epilogue waves never misattribute EWMA.
         if sample {
+            let fast_warmup = self.lpt_wave_count <= 40;
             for idx in 0..total {
                 let measured = self.shared.slot_last_ns[idx].load(Relaxed);
                 let owner = self.slot_owners[idx];
@@ -669,7 +677,11 @@ impl WaveExecutor for OfflineWaveExecutor {
                     } else {
                         // Clamp single-wave OS preemption spikes before updating EWMA.
                         let clamped = measured.min(prev.saturating_mul(3));
-                        ((u64::from(prev) * 3 + u64::from(clamped)) / 4) as u32
+                        if fast_warmup {
+                            ((u64::from(prev) + u64::from(clamped)) / 2) as u32
+                        } else {
+                            ((u64::from(prev) * 3 + u64::from(clamped)) / 4) as u32
+                        }
                     };
                 }
             }
@@ -685,6 +697,24 @@ impl WaveExecutor for OfflineWaveExecutor {
         if let Some(cell) = self.shared.slots.get(slot) {
             let mut task = lock_unpoison(&cell.slot);
             task.take_result(audio_out)
+        } else {
+            (
+                0,
+                NativeRuntimeChain::empty(),
+                Some(DeviceContractError::InvalidDescriptor),
+            )
+        }
+    }
+
+    fn reclaim_task_in_place(
+        &mut self,
+        slot: usize,
+        _fallback: &mut [Frame],
+        consume: &mut dyn FnMut(&mut [Frame]),
+    ) -> (usize, NativeRuntimeChain, Option<DeviceContractError>) {
+        if let Some(cell) = self.shared.slots.get(slot) {
+            let mut task = lock_unpoison(&cell.slot);
+            task.take_result_in_place(consume)
         } else {
             (
                 0,
