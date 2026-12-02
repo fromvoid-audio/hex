@@ -794,10 +794,34 @@ fn encode_document_with_capacity(
     document: &impl serde::Serialize,
     initial_capacity: usize,
 ) -> Result<Vec<u8>, StorageError> {
-    struct Output(Vec<u8>);
-    impl io::Write for Output {
+    encode_bounded::<MAX_PROJECT_DOCUMENT_BYTES>(document, initial_capacity)
+}
+
+fn encode_bounded<const LIMIT: usize>(
+    document: &impl serde::Serialize,
+    initial_capacity: usize,
+) -> Result<Vec<u8>, StorageError> {
+    struct Output<const LIMIT: usize>(Vec<u8>);
+    impl<const LIMIT: usize> io::Write for Output<LIMIT> {
         fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-            self.0.try_reserve(bytes.len()).map_err(io::Error::other)?;
+            let len = self.0.len();
+            if bytes.len() > LIMIT - len {
+                return Err(io::ErrorKind::FileTooLarge.into());
+            }
+            let needed = len + bytes.len();
+            if needed > self.0.capacity() {
+                // Preserve geometric growth without overshooting the ceiling.
+                let capacity = self
+                    .0
+                    .capacity()
+                    .saturating_mul(2)
+                    .max(8)
+                    .max(needed)
+                    .min(LIMIT);
+                self.0
+                    .try_reserve_exact(capacity - len)
+                    .map_err(io::Error::other)?;
+            }
             self.0.extend_from_slice(bytes);
             Ok(bytes.len())
         }
@@ -806,19 +830,43 @@ fn encode_document_with_capacity(
         }
     }
     let mut buffer = Vec::new();
-    let reserve = initial_capacity.min(MAX_PROJECT_DOCUMENT_BYTES);
-    if reserve > 0 {
-        buffer.try_reserve(reserve).map_err(io::Error::other)?;
-    }
-    let mut output = Output(buffer);
-    serde_json::to_writer(&mut output, document)?;
-    if output.0.len() > MAX_PROJECT_DOCUMENT_BYTES {
-        return Err(StorageError::Invalid(
-            "project exceeds the 512 mib document limit; remove unused clips or assets",
-        ));
+    buffer
+        .try_reserve_exact(initial_capacity.min(LIMIT))
+        .map_err(io::Error::other)?;
+    let mut output = Output::<LIMIT>(buffer);
+    if let Err(error) = serde_json::to_writer(&mut output, document) {
+        if error.io_error_kind() == Some(io::ErrorKind::FileTooLarge) {
+            return Err(StorageError::Invalid(
+                "project exceeds the 512 mib document limit; remove unused clips or assets",
+            ));
+        }
+        return Err(error.into());
     }
     Ok(output.0)
 }
+
+#[test]
+fn document_ceiling_stops_serialization_at_the_first_oversized_write() {
+    let value = "a".repeat(29);
+    let bytes = encode_bounded::<31>(&value, 17).unwrap();
+    assert_eq!(bytes, serde_json::to_vec(&value).unwrap());
+    assert_eq!(bytes.len(), 31);
+    assert!(matches!(
+        encode_bounded::<30>(&value, 64),
+        Err(StorageError::Invalid(_))
+    ));
+    struct Unvisited;
+    impl serde::Serialize for Unvisited {
+        fn serialize<S: serde::Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+            panic!("the writer should have stopped before visiting this field")
+        }
+    }
+    assert!(matches!(
+        encode_bounded::<16>(&(value, Unvisited), 0),
+        Err(StorageError::Invalid(_))
+    ));
+}
+
 /// Open current and evidenced historical schemas without file/media I/O.
 /// Schema64 catalog rows may carry sinc v2 conversion; a v2 row in any earlier
 /// schema refuses. Schema63 and older migrate their identity/v1 assets unchanged.
