@@ -779,6 +779,7 @@ fn ordinary_import_cannot_spend_frames_still_owned_by_captured_export() {
                     start: 0,
                 },
                 _ => Request::ImportAudioBatch {
+                    work: crate::import_batch_decode::AudioBatchWork::Inline,
                     paths: vec![files.source.clone(), files.source.clone()],
                     destination: crate::import_batch::AudioBatchDestination::Track {
                         track,
