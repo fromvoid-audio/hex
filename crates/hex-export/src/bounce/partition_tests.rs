@@ -11,11 +11,13 @@ use crate::latency_fixture;
 fn foreign_bounce_requires_completed_provider_before_wav_publication() {
     struct Provider {
         frames: usize,
+        wanted: usize,
+        block: usize,
         fail_finish: bool,
     }
     impl ForeignBounceRenderer for Provider {
         fn max_block_frames(&self) -> usize {
-            8
+            self.block
         }
         fn render_block(
             &mut self,
@@ -24,7 +26,10 @@ fn foreign_bounce_requires_completed_provider_before_wav_publication() {
             _: Option<&mut dyn hex_engine::MediaPages>,
             _: &ExportControl,
         ) -> Result<(), ExportError> {
-            assert!(output.len() <= 8);
+            assert!(output.len() <= self.block);
+            if self.frames >= 12 {
+                assert_eq!(output.len(), self.block.min(12 + self.wanted - self.frames));
+            }
             for frame in output {
                 self.frames += 1;
                 *frame = [self.frames as f32 / 32.0, 0.0];
@@ -32,7 +37,7 @@ fn foreign_bounce_requires_completed_provider_before_wav_publication() {
             Ok(())
         }
         fn finish(&mut self, _: &ExportControl) -> Result<(), ExportError> {
-            assert_eq!(self.frames, 5 + 7 + 19);
+            assert_eq!(self.frames, 5 + 7 + self.wanted);
             if self.fail_finish {
                 Err(ExportError::Invalid("foreign provider failed"))
             } else {
@@ -76,41 +81,47 @@ fn foreign_bounce_requires_completed_provider_before_wav_publication() {
         .unwrap(),
     );
     let directory = crate::test_temp::TempDir::new("hex-foreign-bounce");
-    let path = directory.join("bounce.wav");
-    for fail_finish in [true, false] {
-        let report = render_arrangement_bounce_with_foreign(
-            BounceSpec {
-                path: &path,
-                revision: Arc::clone(&revision),
-                resources: None,
-                start: 5,
-                frames: 19,
-                include_tails: false,
-                control: &ExportControl::default(),
-            },
-            None,
-            &mut Provider {
-                frames: 0,
-                fail_finish,
-            },
-        );
-        if fail_finish {
-            assert!(matches!(
-                report,
-                Err(ExportError::Invalid("foreign provider failed"))
-            ));
-            assert!(!path.exists());
-        } else {
-            assert_eq!(report.unwrap().frames, 19);
-            let wav = std::fs::read(&path).unwrap();
-            let samples: Vec<_> = wav[crate::FLOAT32_WAV_HEADER_BYTES as usize..]
-                .chunks_exact(8)
-                .map(|frame| f32::from_le_bytes(frame[..4].try_into().unwrap()))
-                .collect();
-            assert_eq!(
-                samples,
-                (13..=31).map(|n| n as f32 / 32.0).collect::<Vec<_>>()
+    for (wanted, block) in [(19, 8), (8203, 127)] {
+        let path = directory.join(format!("bounce-{wanted}.wav"));
+        for fail_finish in [true, false] {
+            let report = render_arrangement_bounce_with_foreign(
+                BounceSpec {
+                    path: &path,
+                    revision: Arc::clone(&revision),
+                    resources: None,
+                    start: 5,
+                    frames: wanted as u64,
+                    include_tails: false,
+                    control: &ExportControl::default(),
+                },
+                None,
+                &mut Provider {
+                    frames: 0,
+                    wanted,
+                    block,
+                    fail_finish,
+                },
             );
+            if fail_finish {
+                assert!(
+                    matches!(report, Err(ExportError::Invalid("foreign provider failed"))),
+                    "wanted={wanted} result={report:?}"
+                );
+                assert!(!path.exists());
+            } else {
+                assert_eq!(report.unwrap().frames, wanted as u64);
+                let wav = std::fs::read(&path).unwrap();
+                let samples: Vec<_> = wav[crate::FLOAT32_WAV_HEADER_BYTES as usize..]
+                    .chunks_exact(8)
+                    .map(|frame| f32::from_le_bytes(frame[..4].try_into().unwrap()))
+                    .collect();
+                assert_eq!(
+                    samples,
+                    (13..=12 + wanted)
+                        .map(|n| n as f32 / 32.0)
+                        .collect::<Vec<_>>()
+                );
+            }
         }
     }
 }
@@ -179,7 +190,7 @@ fn latent_bounce_matches_reference_across_render_partitions() {
         revisions.push(Arc::new(revision));
     }
     for block in [16, 127, 256] {
-        for (start, frames, tails) in [(29, 310, false), (0, 557, true)] {
+        for (start, frames, tails) in [(29, 310, false), (28, 8203, false), (0, 557, true)] {
             let mut reference = None;
             for (index, revision) in revisions.iter().enumerate() {
                 let path = directory.join(format!("{block}-{start}-{tails}-{index}.wav"));
