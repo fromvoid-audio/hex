@@ -4,7 +4,7 @@ use super::{EditorView, ViewState, drag::LaneBounds, viewport::Viewport};
 use crate::theme;
 use gpui::{
     Context, Div, MouseButton, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Window,
-    canvas, div, point, prelude::*, px, relative, rgb, rgba,
+    canvas, div, point, prelude::*, px, relative, rgba,
 };
 use hex_project::{Clip, ClipFade, ClipId, Command, TrackId, TrimEdge};
 use hex_session::service::Request;
@@ -598,48 +598,6 @@ impl EditorView {
                 .hovered_fade_handle
                 .and_then(|hover| hover.in_track(self.project_generation, track))
                 .is_some_and(|(hovered_clip, _)| hovered_clip == clip)
-    }
-
-    pub(super) fn fade_drag_readout(
-        &self,
-        state: &ViewState,
-        clip_id: ClipId,
-    ) -> Option<gpui::AnyElement> {
-        let drag = self
-            .interaction
-            .active_fade_drag
-            .as_ref()
-            .filter(|drag| drag.clip.id() == clip_id && self.fade_drag_current(drag))?;
-        let label = super::fade_calculation::fade_handle_readout(
-            drag.preview,
-            drag.handle,
-            state.project.sample_rate(),
-        );
-        let mut pill = div()
-            .id(("fade-drag-readout", clip_id.value()))
-            .debug_selector(move || format!("fade-drag-readout-{}", clip_id.value()))
-            .absolute()
-            .px(px(4.0))
-            .py(px(1.0))
-            .rounded(px(2.0))
-            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
-            .border_1()
-            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-            .text_xs()
-            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
-            .whitespace_nowrap()
-            .child(theme::text(label));
-        pill = match drag.handle {
-            Handle::InTop | Handle::InCurve => pill.left(px(6.0)).bottom(px(4.0)),
-            Handle::OutTop | Handle::OutCurve => pill.right(px(6.0)).bottom(px(4.0)),
-            Handle::InBottom => pill
-                .left(px(6.0))
-                .top(px(super::clip_name::CLIP_NAME_HEIGHT + 4.0)),
-            Handle::OutBottom => pill
-                .right(px(6.0))
-                .top(px(super::clip_name::CLIP_NAME_HEIGHT + 4.0)),
-        };
-        Some(pill.into_any_element())
     }
 
     fn fade_controls(

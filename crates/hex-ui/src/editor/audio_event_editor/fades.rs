@@ -581,15 +581,6 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         let held = self.audio_detail.event.fade_key_held;
-        let held_fade = self
-            .audio_detail
-            .event
-            .gesture
-            .as_ref()
-            .and_then(|g| match g.kind {
-                Kind::Fade(f) if f.event.id == event.id => Some(f),
-                _ => None,
-            });
         let captured = self
             .audio_detail
             .event
@@ -925,34 +916,6 @@ impl EditorView {
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .into_any_element(),
             );
-        }
-        if let Some(fade) = held_fade {
-            let label = crate::editor::fade_calculation::fade_handle_readout(
-                controls,
-                fade.handle,
-                state.project.sample_rate(),
-            );
-            let mut pill = div()
-                .id(("audio-event-fade-readout", event_id))
-                .debug_selector(move || format!("audio-event-fade-readout-{event_id}"))
-                .absolute()
-                .px(px(4.0))
-                .py(px(1.0))
-                .rounded(px(2.0))
-                .bg(rgb(theme::color(theme::PaletteRole::Surface)))
-                .border_1()
-                .border_color(rgb(theme::color(theme::PaletteRole::Border)))
-                .text_xs()
-                .text_color(rgb(theme::color(theme::PaletteRole::Text)))
-                .whitespace_nowrap()
-                .child(theme::text(label));
-            pill = match fade.handle {
-                Handle::InTop | Handle::InCurve => pill.left(px(6.0)).bottom(px(4.0)),
-                Handle::OutTop | Handle::OutCurve => pill.right(px(6.0)).bottom(px(4.0)),
-                Handle::InBottom => pill.left(px(6.0)).top(px(CONTENT_TOP + 4.0)),
-                Handle::OutBottom => pill.right(px(6.0)).top(px(CONTENT_TOP + 4.0)),
-            };
-            elements.push(pill.into_any_element());
         }
         elements
     }

@@ -3543,7 +3543,7 @@ fn grouped_event_warp_marker_drag_forks_only_the_selected_source(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn event_fade_shift_fine_drag_toggles_without_jumping_and_shows_live_readout(
+fn event_fade_shift_fine_drag_stays_continuous_without_a_drag_tooltip(
     cx: &mut TestAppContext,
 ) {
     let (_files, mut visual, editor, clip) = open(cx);
@@ -3553,24 +3553,20 @@ fn event_fade_shift_fine_drag_toggles_without_jumping_and_shows_live_readout(
         visual.debug_bounds("audio-event-fade-shade-1").is_none(),
         "neutral fade-free event must not paint an extraneous fade stroke"
     );
-    assert!(
-        visual.debug_bounds("audio-event-fade-readout-1").is_none(),
-        "readout is hidden while idle"
-    );
     let down = visual
         .debug_bounds("audio-event-fade-in-top-1")
         .unwrap()
         .center();
     visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    assert!(
-        visual.debug_bounds("audio-event-fade-readout-1").is_some(),
-        "readout appears while dragging an event fade handle"
-    );
 
     let mid = point(down.x + px(50.0), down.y);
     visual.simulate_mouse_move(mid, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
+    assert!(
+        visual.debug_bounds("audio-event-fade-readout-1").is_none(),
+        "drag leaves the waveform unobscured"
+    );
     let read_fade_in = |v: &EditorView| match v
         .audio_detail
         .event
@@ -3610,10 +3606,6 @@ fn event_fade_shift_fine_drag_toggles_without_jumping_and_shows_live_readout(
 
     visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    assert!(
-        visual.debug_bounds("audio-event-fade-readout-1").is_none(),
-        "readout hides on release"
-    );
     pump(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
         let fade = v
