@@ -128,18 +128,21 @@ impl Editor {
         results
             .try_reserve_exact(commands.len())
             .map_err(|_| E::from(Invalid("could not reserve batch results")))?;
-        let track_group = group.filter(|_| {
-            !commands.is_empty()
-                && commands.iter().all(|c| {
-                    matches!(
-                        c,
-                        Command::ImportPreparedAudioTrackAt { .. }
-                            | Command::ImportExistingAudio {
-                                placement: crate::ExistingAudioPlacement::NewTrack { .. },
-                                ..
-                            }
-                    )
-                })
+        let track_group = group.filter(|group| {
+            self.track_import_start
+                .as_ref()
+                .is_some_and(|(active, _)| active == group)
+                || !commands.is_empty()
+                    && commands.iter().all(|c| {
+                        matches!(
+                            c,
+                            Command::ImportPreparedAudioTrackAt { .. }
+                                | Command::ImportExistingAudio {
+                                    placement: crate::ExistingAudioPlacement::NewTrack { .. },
+                                    ..
+                                }
+                        )
+                    })
         });
         // A later part must not silently resurrect an import the user undid.
         if track_group
@@ -214,8 +217,8 @@ impl Editor {
         } else {
             Arc::clone(&self.project)
         };
-        // Prepare replacement snapshots before admission. Replaying only new
-        // tracks through the project owner preserves each snapshot's prior
+        // Prepare replacement snapshots before admission. Replaying the admitted
+        // import through the project owner preserves each snapshot's prior
         // edits, insertion anchor and routing. Use the live high-water mark
         // so Undo/Redo address exactly the same track, asset and clip IDs.
         let mut replacements = Vec::new();
