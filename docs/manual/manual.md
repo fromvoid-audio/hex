@@ -822,6 +822,18 @@ do not assume double-clicking a sample inserts it into a track.
 and channel information; check duration, placement and playback after importing.
 keep source recordings available with the project.
 
+drag wav files from finder onto the arranger to see where they will land.
+hold **option** during the drag to place each file on a separate track.
+without option the files are placed in sequence on one track.
+
+hex can write a small file such as `kick.wav.hex-analysis` beside an imported
+wav. when the recording is unchanged, hex can reuse its waveform and source
+verification on this mac. for file-backed playback, hex can also keep prepared
+audio in its local cache. hex removes older cached audio when it needs space.
+you can delete the analysis file or clear the cache. hex will prepare the
+recording again when needed. importing still works from a read-only folder,
+and the original wav remains necessary for the project.
+
 when a new import has a different sample rate from the project, hex uses the
 current conversion to prepare playback. a saved import keeps its original
 conversion version when the project is reopened.

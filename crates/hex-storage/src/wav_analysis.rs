@@ -31,11 +31,17 @@ fn adjacent(path: &Path) -> PathBuf {
     PathBuf::from(name)
 }
 
-// Direct-mapped receipt slots bound retained metadata independently of the
-// number of WAVs ever imported. A collision simply requires re-analysis.
-fn receipt(dir: &Path, stamp: &[u8]) -> PathBuf {
-    let hash = Sha256::digest(stamp);
-    dir.join(format!("receipt-{:02x}{:01x}", hash[0], hash[1] >> 4))
+// Four receipts per bucket keep common large drops from repeatedly displacing
+// each other's analysis. Total private metadata stays bounded to 4096 files.
+fn receipts<'a>(dir: &'a Path, id: &[u8; 32]) -> impl Iterator<Item = PathBuf> + 'a {
+    let bucket = u16::from_be_bytes([id[0], id[1]]) >> 6;
+    (0..4).map(move |lane| dir.join(format!("receipt-{bucket:03x}-{lane}")))
+}
+
+fn stored_receipt(path: &Path) -> Option<[u8; 64]> {
+    let mut record = [0; 64];
+    regular(path, 64).ok()?.read_exact(&mut record).ok()?;
+    Some(record)
 }
 
 fn regular(path: &Path, max: usize) -> io::Result<File> {
@@ -58,11 +64,8 @@ fn regular(path: &Path, max: usize) -> io::Result<File> {
 }
 
 pub fn load(dir: &Path, source: &Path, stamp: &[u8], limit: usize) -> Option<Vec<u8>> {
-    let mut expected = [0; 32];
-    regular(&receipt(dir, stamp), 32)
-        .ok()?
-        .read_exact(&mut expected)
-        .ok()?;
+    let id: [u8; 32] = Sha256::digest(stamp).into();
+    let record = receipts(dir, &id).find_map(|p| stored_receipt(&p).filter(|r| r[..32] == id))?;
     let limit = limit.min(MAX_BYTES).checked_add(MAGIC.len())?;
     let file = regular(&adjacent(source), limit).ok()?;
     let mut bytes = Vec::new();
@@ -76,7 +79,7 @@ pub fn load(dir: &Path, source: &Path, stamp: &[u8], limit: usize) -> Option<Vec
     let mut h = Sha256::new();
     h.update(stamp);
     h.update(&bytes);
-    if h.finalize()[..] != expected {
+    if h.finalize()[..] != record[32..] {
         return None;
     }
     bytes.drain(..MAGIC.len());
@@ -106,8 +109,26 @@ pub fn publish(dir: &Path, source: &Path, stamp: &[u8], bytes: &[u8]) -> io::Res
     h.update(MAGIC);
     h.update(bytes);
     let mut seal = tempfile::NamedTempFile::new_in(dir)?;
+    let id: [u8; 32] = Sha256::digest(stamp).into();
+    let mut empty = None;
+    let mut matched = None;
+    for slot in receipts(dir, &id) {
+        match stored_receipt(&slot) {
+            Some(r) if r[..32] == id => {
+                matched = Some(slot);
+                break;
+            }
+            None if empty.is_none() => empty = Some(slot),
+            _ => {}
+        }
+    }
+    let slot = matched
+        .or(empty)
+        .or_else(|| receipts(dir, &id).nth(usize::from(id[2]) % 4))
+        .ok_or(io::ErrorKind::InvalidData)?;
+    seal.write_all(&id)?;
     seal.write_all(&h.finalize())?;
-    seal.persist(receipt(dir, stamp)).map_err(|e| e.error)?;
+    seal.persist(slot).map_err(|e| e.error)?;
     Ok(())
 }
 
@@ -146,6 +167,33 @@ fn replace_known_analysis(_path: &Path, _bytes: &[u8]) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn colliding_stems_reopen_together() {
+        let d = tempfile::tempdir().unwrap();
+        let private = d.path().join("receipts");
+        let mut buckets = std::collections::BTreeMap::<u16, Vec<u32>>::new();
+        let stamps = (0..8192u32)
+            .find_map(|stamp| {
+                let hash = Sha256::digest(stamp.to_le_bytes());
+                let slot = u16::from_be_bytes([hash[0], hash[1]]) >> 6;
+                let hits = buckets.entry(slot).or_default();
+                hits.push(stamp);
+                (hits.len() == 4).then(|| hits.clone())
+            })
+            .unwrap();
+        for stamp in &stamps {
+            let wav = d.path().join(format!("{stamp}.wav"));
+            publish(&private, &wav, &stamp.to_le_bytes(), &stamp.to_le_bytes()).unwrap();
+        }
+        for stamp in stamps {
+            let wav = d.path().join(format!("{stamp}.wav"));
+            assert_eq!(
+                load(&private, &wav, &stamp.to_le_bytes(), 4).unwrap(),
+                stamp.to_le_bytes()
+            );
+        }
+    }
+
     #[test]
     fn only_unchanged_locally_recorded_analysis_is_reused_and_foreign_files_survive() {
         let d = tempfile::tempdir().unwrap();
