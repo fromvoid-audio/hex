@@ -31,6 +31,7 @@ fn shared(edit: &ClipEdit) -> bool {
 }
 #[derive(Default)]
 struct MemberCheck {
+    live: usize,
     detached: Vec<ClipId>,
     rebind: bool,
 }
@@ -43,6 +44,7 @@ fn inspect_members(project: &Project, allowed: &BTreeSet<AliasSourceId>) -> Memb
         let Some(source) = project.clip_alias(id) else {
             continue;
         };
+        members.live += 1;
         if allowed.contains(&source) {
             continue;
         }
@@ -290,9 +292,17 @@ impl Plan {
         let allowed: BTreeSet<_> = self.writes.iter().map(|write| write.source).collect();
         // Baking/replacing a placement is independent content. It must not edit
         // siblings merely because an old placement ID survived the operation.
-        let MemberCheck { detached, rebind } = inspect_members(project, &allowed);
+        let MemberCheck {
+            live,
+            detached,
+            rebind,
+        } = inspect_members(project, &allowed);
         if detached.is_empty() {
-            crate::clip_alias_commands::prune(project);
+            if live == original_members {
+                crate::clip_alias_commands::prune_sources(project);
+            } else {
+                crate::clip_alias_commands::prune(project);
+            }
             // All live placements already own their registered immutable
             // payload. Shared writes still require propagation and rebinding.
             if !rebind && self.writes.is_empty() {
