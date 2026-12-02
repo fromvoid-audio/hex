@@ -33,17 +33,29 @@ impl Project {
     /// clip; Some(false) means every intersecting clip is inactive. Selection
     /// does not change project state or enumerate repeated note occurrences.
     pub fn time_range_has_active_clips(&self, range: &TimeRange) -> Result<Option<bool>, Invalid> {
+        let mut found = None;
+        self.visit_range_activation(range, |_, active| {
+            found = Some(found.unwrap_or(false) || active);
+        })?;
+        Ok(found)
+    }
+
+    fn visit_range_activation(
+        &self,
+        range: &TimeRange,
+        mut visit: impl FnMut(usize, bool),
+    ) -> Result<(BeatTime, BeatTime), Invalid> {
         let first = range.validate(self)?;
         let (left, right) = activation_beats(self.tempo_map(), range)?;
-        let mut found = None;
-        for track in &self.tracks()[first..first + range.tracks().len()] {
+        for index in first..first + range.tracks().len() {
+            let track = &self.tracks()[index];
             for clip in track.clips() {
                 let end = clip
                     .start()
                     .checked_add(clip.duration())
                     .ok_or(Invalid("clip end overflow"))?;
                 if clip.start() < range.end() && range.start() < end {
-                    found = Some(found.unwrap_or(false) || clip.active());
+                    visit(index, clip.active());
                 }
             }
             for clip in track.midi_clips() {
@@ -53,11 +65,11 @@ impl Project {
                     .checked_add(clip.length().raw())
                     .ok_or(Invalid("midi clip end overflow"))?;
                 if clip.start() < right && left.raw() < end {
-                    found = Some(found.unwrap_or(false) || clip.active());
+                    visit(index, clip.active());
                 }
             }
         }
-        Ok(found)
+        Ok((left, right))
     }
 }
 
@@ -120,11 +132,13 @@ pub(crate) fn set_range(
     range: &TimeRange,
     active: bool,
 ) -> Result<Created, Invalid> {
-    let intersects = project.time_range_has_active_clips(range)?;
-    if intersects.is_none() || intersects == Some(false) && !active {
+    let mut changed = [false; crate::MAX_TRACKS];
+    let (left_beat, right_beat) = project.visit_range_activation(range, |index, old| {
+        changed[index] |= old != active;
+    })?;
+    if !changed.contains(&true) {
         return Ok(Created::None);
     }
-    let first = range.validate(project)?;
     let mut candidate = project.clone();
     let mut clips = candidate
         .tracks()
@@ -137,14 +151,13 @@ pub(crate) fn set_range(
             .filter(|cell| !matches!(cell.content(), SessionCellContent::Stop))
             .count();
     let mut notes = crate::midi::note_count(&candidate);
-    let (left_beat, right_beat) = activation_beats(candidate.tempo_map(), range)?;
-    for index in first..first + range.tracks().len() {
+    for (index, &changed) in changed[..project.tracks.len()].iter().enumerate() {
+        if !changed {
+            continue;
+        }
         let original = &project.tracks[index].content;
         let audio_count = original.audio_clips.len();
         let midi_count = original.midi_clips.len();
-        if audio_count == 0 && midi_count == 0 {
-            continue;
-        }
         // Each edge can cut at most two crossfading audio clips or one MIDI clip.
 
         let mut audio = Vec::new();
