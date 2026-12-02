@@ -109,3 +109,75 @@ fn input_quantization_across_faster_tempo_keeps_one_rendered_frame() {
         prepared.err()
     );
 }
+
+#[test]
+fn console_quantization_keeps_a_frame_across_a_faster_tempo_and_at_pass_end() {
+    let (project, track, _) = fixture();
+    let mut e = Editor::new(project, 16).unwrap();
+    e.execute(Command::SetProjectTempo {
+        tempo: Tempo::new(60_000_000).unwrap(),
+    })
+    .unwrap();
+    e.execute(Command::SetTempoPoint {
+        beat: beat(3),
+        tempo: Tempo::new(240_000_000).unwrap(),
+    })
+    .unwrap();
+    let Created::Scene(scene) = e
+        .execute(Command::AddScene {
+            name: "edge".into(),
+        })
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    let Created::SessionClip(clip) = e
+        .execute(Command::CreateSessionMidiClip {
+            track,
+            scene,
+            name: "short gates".into(),
+            source_length: beat(2),
+        })
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+    let grid =
+        hex_project::ResolvedInputGrid::fixed(e.project().meter_map(), BeatTime::ONE).unwrap();
+    let binding = MidiTakeBinding::capture_session_clip_with_grid(
+        e.project(),
+        track,
+        clip,
+        hex_engine::SessionMidiOrigin::launch(beat(2)),
+        None,
+        16_000,
+        grid,
+    )
+    .unwrap();
+    assert_eq!(binding.end_frame(), 26_000);
+    let notes = [note(23_999, 24_000, 60), note(25_999, 26_000, 67)];
+    let command = finish_take(e.project(), &binding, &notes, 26_000)
+        .unwrap()
+        .unwrap();
+    e.execute(command).unwrap();
+    let frame = |raw| {
+        e.project()
+            .tempo_map()
+            .beat_to_frame(BeatTime::from_raw(beat(2).raw() + raw))
+            .unwrap()
+    };
+    let actual: Vec<_> = e
+        .project()
+        .midi_source(clip)
+        .unwrap()
+        .notes()
+        .iter()
+        .map(|n| {
+            (
+                frame(n.start().raw()),
+                frame(n.start().raw() + n.duration().raw()),
+            )
+        })
+        .collect();
+    assert_eq!(actual, [(24_000, 24_001), (25_999, 26_000)]);
+}
