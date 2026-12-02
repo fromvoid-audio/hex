@@ -47,6 +47,15 @@ fn extent_eq(actual: &[StreamResourceExtent], expected: ExtentSlice<'_>) -> bool
 }
 
 fn slices_fit_pool<const N: usize>(slices: [ExtentSlice<'_>; N], capacity: usize) -> bool {
+    // Counting duplicates gives a cheap upper bound. Only tight pools
+    // need the exact merge of sorted role and in-flight render windows.
+    if slices
+        .iter()
+        .try_fold(capacity, |left, s| left.checked_sub(s.len()))
+        .is_some()
+    {
+        return true;
+    }
     let mut cursors = [0usize; N];
     let mut count = 0usize;
     while let Some(key) = slices
@@ -490,7 +499,18 @@ impl PreparedReadiness {
         }
         // All validation precedes the role mask/backing/stamp commit. Other role
         // protections survive this replacement, including overlapping pages.
-        pages.endpoint.replace_protection(role.mask(), &slot.wanted);
+        // Protection is page-granular. After validating the new sample
+        // extents above, keep the installed pins for in-page advancement.
+        let same_pages = slot.installed.is_some()
+            && slot.protected.len() == slot.wanted.len()
+            && slot
+                .protected
+                .iter()
+                .zip(&slot.wanted)
+                .all(|(old, new)| old.source == new.source && old.page_index == new.page_index);
+        if !same_pages {
+            pages.endpoint.replace_protection(role.mask(), &slot.wanted);
+        }
         pages.endpoint.replace_protection(role.pending_mask(), &[]);
         slot.protected.clear();
         slot.protected.extend_from_slice(&slot.wanted);
