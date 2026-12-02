@@ -371,15 +371,28 @@ impl SharedAnalyticContextTable {
             )
         };
         let mut owners = Vec::new();
-        owners
-            .try_reserve_exact(project.tracks().len())
-            .map_err(|_| Invalid("could not reserve shared instrument context owners"))?;
         let mut payload_bytes = 0_usize;
         let mut mutable_continuations = Vec::new();
-        mutable_continuations
-            .try_reserve_exact(project.tracks().len())
-            .map_err(|_| Invalid("could not reserve instrument continuation identities"))?;
         let mut prepared_instruments = PrePreparedInstruments::new();
+
+        let active_native_instruments = project
+            .tracks()
+            .iter()
+            .filter(|track| {
+                track.receives_source_audio()
+                    && track.instrument().is_some_and(|device| {
+                        !device.bypassed() && !crate::compile::is_vst3_instrument(device)
+                    })
+            })
+            .count();
+        if active_native_instruments > 0 {
+            owners
+                .try_reserve_exact(active_native_instruments)
+                .map_err(|_| Invalid("could not reserve shared instrument context owners"))?;
+            mutable_continuations
+                .try_reserve_exact(active_native_instruments)
+                .map_err(|_| Invalid("could not reserve instrument continuation identities"))?;
+        }
 
         for track in project
             .tracks()

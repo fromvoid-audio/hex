@@ -42,20 +42,32 @@ pub(crate) fn fill<T>(
         return Err(ClipIndexCapacity);
     }
     // Seed with each clip's own range, tracking whether input is already
-    // sorted by onset so non-overlapping Arrangement tracks stay O(n).
+    // sorted by onset and pairwise disjoint so non-overlapping Arrangement
+    // tracks finish in a single O(n) pass.
     let mut prev_start = 0_u64;
+    let mut prev_end = 0_u64;
     let mut sorted = true;
+    let mut disjoint = true;
     for (clip, item) in items.iter().enumerate() {
         let (start, end) = bounds(item);
-        if clip > 0 && start < prev_start {
-            sorted = false;
+        if clip > 0 {
+            if start < prev_start {
+                sorted = false;
+            }
+            if start < prev_end {
+                disjoint = false;
+            }
         }
         prev_start = start;
+        prev_end = prev_end.max(end);
         index.push(ClipIndexEntry {
             clip,
             cluster_start: start,
             cluster_end: end,
         });
+    }
+    if sorted && disjoint {
+        return Ok(());
     }
     if !sorted {
         index.sort_unstable_by_key(|entry| (entry.cluster_start, entry.clip));

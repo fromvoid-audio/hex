@@ -544,18 +544,17 @@ impl SignalGraph {
         typed
             .try_reserve_exact(node_count)
             .map_err(|_| Invalid("could not reserve signal graph typed nodes"))?;
-        for (rank, &(id, old_index)) in sorted_nodes.iter().enumerate() {
-            node_keys[old_index] = rank as u64 + 1;
-            typed.push(id);
-        }
         let mut nodes = Vec::new();
         nodes
             .try_reserve_exact(node_count)
             .map_err(|_| Invalid("could not reserve signal graph latency nodes"))?;
-        for (old_index, &(_, latency)) in builder.nodes.iter().enumerate() {
+        for (rank, &(id, old_index)) in sorted_nodes.iter().enumerate() {
+            let key = rank as u64 + 1;
+            node_keys[old_index] = key;
+            typed.push(id);
             nodes.push(LatencyNode {
-                key: node_keys[old_index],
-                latency_frames: latency,
+                key,
+                latency_frames: builder.nodes[old_index].1,
             });
         }
         let edge_count = builder.edges.len();
@@ -572,24 +571,19 @@ impl SignalGraph {
             .try_reserve_exact(edge_count)
             .map_err(|_| Invalid("could not reserve signal graph edge keys"))?;
         edge_keys.resize(edge_count, 0_u64);
-        for (key, &(_, _, index)) in edge_sort.iter().enumerate() {
-            edge_keys[index] = key as u64 + 1;
-        }
         let mut edges = Vec::new();
         edges
             .try_reserve_exact(edge_count)
             .map_err(|_| Invalid("could not reserve signal graph latency edges"))?;
-        for (i, &(from, to)) in builder.edges.iter().enumerate() {
-            edges.push(LatencyEdge {
-                key: edge_keys[i],
-                from: node_keys[from],
-                to: node_keys[to],
-            });
+        for (rank, &(from, to, index)) in edge_sort.iter().enumerate() {
+            let key = rank as u64 + 1;
+            edge_keys[index] = key;
+            edges.push(LatencyEdge { key, from, to });
         }
         let plan =
             LatencyPlan::build(&nodes, &edges, CompensationLimits::default()).map_err(error)?;
         let node_index = |old: usize| -> Result<usize, Invalid> {
-            let key = nodes[old].key;
+            let key = node_keys[old];
             let direct = (key - 1) as usize;
             if plan.nodes().get(direct).is_some_and(|node| node.key == key) {
                 Ok(direct)
@@ -732,11 +726,24 @@ impl SignalGraph {
                     .map(|(i, bus)| (bus.output, Owner::Return(i))),
             )
             .collect();
-        let mut ranks = vec![0; plan.nodes().len()];
-        for (rank, &node) in plan.topological_order().iter().enumerate() {
-            ranks[node] = rank;
+        let identity_topo = plan
+            .topological_order()
+            .iter()
+            .enumerate()
+            .all(|(i, &node)| i == node);
+        let ranks = if identity_topo {
+            Vec::new()
+        } else {
+            let mut ranks = vec![0; plan.nodes().len()];
+            for (rank, &node) in plan.topological_order().iter().enumerate() {
+                ranks[node] = rank;
+            }
+            ranks
+        };
+        let rank_of = |node: usize| if identity_topo { node } else { ranks[node] };
+        if !order.windows(2).all(|p| rank_of(p[0].0) <= rank_of(p[1].0)) {
+            order.sort_by_key(|(node, _)| rank_of(*node));
         }
-        order.sort_by_key(|(node, _)| ranks[*node]);
 
         // Partition owners into topological waves so owners within each wave have
         // zero inter-owner dependencies and may execute in parallel.
@@ -745,6 +752,7 @@ impl SignalGraph {
             Owner::Return(index) => track_count + index,
         };
         let mut wave_depth = vec![0usize; owner_count];
+        let mut max_depth = 0usize;
         for &(_, owner) in &order {
             let src_slot = owner_slot(owner);
             let next_depth = wave_depth[src_slot].saturating_add(1);
@@ -754,19 +762,23 @@ impl SignalGraph {
                     match track.output {
                         TrackOutput::Group { target, .. } | TrackOutput::Track { target, .. } => {
                             wave_depth[target] = wave_depth[target].max(next_depth);
+                            max_depth = max_depth.max(wave_depth[target]);
                         }
                         TrackOutput::Return { target, .. } => {
                             let dst = track_count + target;
                             wave_depth[dst] = wave_depth[dst].max(next_depth);
+                            max_depth = max_depth.max(wave_depth[dst]);
                         }
                         TrackOutput::Main { .. } | TrackOutput::SendsOnly => {}
                     }
                     for send in &track.sends {
                         let dst = track_count + send.target;
                         wave_depth[dst] = wave_depth[dst].max(next_depth);
+                        max_depth = max_depth.max(wave_depth[dst]);
                     }
                     for feed in &track.audio_feeds {
                         wave_depth[feed.target] = wave_depth[feed.target].max(next_depth);
+                        max_depth = max_depth.max(wave_depth[feed.target]);
                     }
                 }
                 Owner::Return(index) => {
@@ -774,9 +786,11 @@ impl SignalGraph {
                     for feed in &bus.feeds {
                         let dst = track_count + feed.target;
                         wave_depth[dst] = wave_depth[dst].max(next_depth);
+                        max_depth = max_depth.max(wave_depth[dst]);
                     }
                     for feed in &bus.audio_feeds {
                         wave_depth[feed.target] = wave_depth[feed.target].max(next_depth);
+                        max_depth = max_depth.max(wave_depth[feed.target]);
                     }
                 }
             }
@@ -794,6 +808,7 @@ impl SignalGraph {
                         })
                     {
                         wave_depth[dst_track] = wave_depth[dst_track].max(next_depth);
+                        max_depth = max_depth.max(wave_depth[dst_track]);
                     }
                 }
                 for (dst_return, bus) in returns.iter().enumerate() {
@@ -805,26 +820,39 @@ impl SignalGraph {
                     }) {
                         let dst = track_count + dst_return;
                         wave_depth[dst] = wave_depth[dst].max(next_depth);
+                        max_depth = max_depth.max(wave_depth[dst]);
                     }
                 }
             }
         }
-        order.sort_by_key(|&(node, owner)| (wave_depth[owner_slot(owner)], ranks[node]));
-        let mut owner_waves = Vec::new();
-        let mut wave_start = 0;
-        while wave_start < order.len() {
-            let depth = wave_depth[owner_slot(order[wave_start].1)];
-            let mut wave_end = wave_start + 1;
-            while wave_end < order.len() && wave_depth[owner_slot(order[wave_end].1)] == depth {
-                wave_end += 1;
+        let owner_waves = if max_depth == 0 {
+            if order.is_empty() {
+                Vec::new()
+            } else {
+                vec![OwnerWave {
+                    start: 0,
+                    end: order.len(),
+                }]
             }
-            owner_waves.push(OwnerWave {
-                start: wave_start,
-                end: wave_end,
-            });
-            wave_start = wave_end;
-        }
-        owner_waves.shrink_to_fit();
+        } else {
+            order.sort_by_key(|&(node, owner)| (wave_depth[owner_slot(owner)], rank_of(node)));
+            let mut waves = Vec::with_capacity(max_depth + 1);
+            let mut wave_start = 0;
+            while wave_start < order.len() {
+                let depth = wave_depth[owner_slot(order[wave_start].1)];
+                let mut wave_end = wave_start + 1;
+                while wave_end < order.len() && wave_depth[owner_slot(order[wave_end].1)] == depth {
+                    wave_end += 1;
+                }
+                waves.push(OwnerWave {
+                    start: wave_start,
+                    end: wave_end,
+                });
+                wave_start = wave_end;
+            }
+            waves.shrink_to_fit();
+            waves
+        };
         let owner_order = order.into_iter().map(|(_, owner)| owner).collect();
         let has_group_outputs = tracks
             .iter()
@@ -839,13 +867,22 @@ impl SignalGraph {
         track_indices
             .try_reserve_exact(tracks.len())
             .map_err(|_| Invalid("could not reserve signal track index"))?;
-        track_indices.extend(
-            tracks
-                .iter()
-                .enumerate()
-                .filter_map(|(index, track)| track.id.map(|id| (id, index))),
-        );
-        track_indices.sort_unstable_by_key(|(id, _)| *id);
+        let mut track_ids_sorted = true;
+        let mut prev_track_id: Option<TrackId> = None;
+        for (index, track) in tracks.iter().enumerate() {
+            if let Some(id) = track.id {
+                if let Some(prev) = prev_track_id
+                    && id < prev
+                {
+                    track_ids_sorted = false;
+                }
+                prev_track_id = Some(id);
+                track_indices.push((id, index));
+            }
+        }
+        if !track_ids_sorted {
+            track_indices.sort_unstable_by_key(|(id, _)| *id);
+        }
         let graph = Self {
             track_indices,
             has_group_outputs,

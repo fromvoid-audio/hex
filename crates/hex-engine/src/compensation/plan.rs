@@ -68,13 +68,23 @@ impl LatencyPlan {
             return Err(CompensationError::GraphLimit);
         }
         let mut planned_nodes = reserved(nodes.len())?;
-        for node in nodes {
+        let mut nodes_sorted = true;
+        let mut dense_1_based = true;
+        let mut prev_node_key = 0_u64;
+        for (idx, node) in nodes.iter().enumerate() {
             let latency_frames = node
                 .latency_frames
                 .ok_or(CompensationError::UnknownLatency)?;
             if latency_frames > limits.max_cumulative_frames {
                 return Err(CompensationError::LatencyLimit);
             }
+            if idx > 0 && node.key <= prev_node_key {
+                nodes_sorted = false;
+            }
+            if node.key != idx as u64 + 1 {
+                dense_1_based = false;
+            }
+            prev_node_key = node.key;
             planned_nodes.push(PlannedNode {
                 key: node.key,
                 latency_frames,
@@ -82,36 +92,62 @@ impl LatencyPlan {
                 output_arrival_frames: 0,
             });
         }
-        planned_nodes.sort_unstable_by_key(|node| node.key);
-        if planned_nodes
-            .windows(2)
-            .any(|pair| pair[0].key == pair[1].key)
-        {
-            return Err(CompensationError::DuplicateNode);
+        if !nodes_sorted {
+            planned_nodes.sort_unstable_by_key(|node| node.key);
+            if planned_nodes
+                .windows(2)
+                .any(|pair| pair[0].key == pair[1].key)
+            {
+                return Err(CompensationError::DuplicateNode);
+            }
+            dense_1_based = planned_nodes
+                .iter()
+                .enumerate()
+                .all(|(idx, node)| node.key == idx as u64 + 1);
         }
         let mut planned_edges = reserved(edges.len())?;
-        let mut indegree = reserved(nodes.len())?;
-        indegree.resize(nodes.len(), 0_usize);
-        let mut out_start = reserved(
-            nodes
-                .len()
-                .checked_add(1)
-                .ok_or(CompensationError::ArithmeticOverflow)?,
-        )?;
-        out_start.resize(nodes.len() + 1, 0_usize);
-        for edge in edges {
-            let from_index = planned_nodes
-                .binary_search_by_key(&edge.from, |node| node.key)
-                .map_err(|_| CompensationError::MissingNode)?;
-            let to_index = planned_nodes
-                .binary_search_by_key(&edge.to, |node| node.key)
-                .map_err(|_| CompensationError::MissingNode)?;
-            indegree[to_index] = indegree[to_index]
-                .checked_add(1)
-                .ok_or(CompensationError::ArithmeticOverflow)?;
-            out_start[from_index + 1] = out_start[from_index + 1]
-                .checked_add(1)
-                .ok_or(CompensationError::ArithmeticOverflow)?;
+        let mut edges_sorted = true;
+        let mut all_forward = true;
+        let mut edges_grouped_by_from = true;
+        let mut prev_edge_key = 0_u64;
+        let mut prev_from_index = 0_usize;
+        let node_len = planned_nodes.len() as u64;
+        for (idx, edge) in edges.iter().enumerate() {
+            let from_index = if dense_1_based {
+                if edge.from >= 1 && edge.from <= node_len {
+                    (edge.from - 1) as usize
+                } else {
+                    return Err(CompensationError::MissingNode);
+                }
+            } else {
+                planned_nodes
+                    .binary_search_by_key(&edge.from, |node| node.key)
+                    .map_err(|_| CompensationError::MissingNode)?
+            };
+            let to_index = if dense_1_based {
+                if edge.to >= 1 && edge.to <= node_len {
+                    (edge.to - 1) as usize
+                } else {
+                    return Err(CompensationError::MissingNode);
+                }
+            } else {
+                planned_nodes
+                    .binary_search_by_key(&edge.to, |node| node.key)
+                    .map_err(|_| CompensationError::MissingNode)?
+            };
+            if idx > 0 {
+                if edge.key <= prev_edge_key {
+                    edges_sorted = false;
+                }
+                if from_index < prev_from_index {
+                    edges_grouped_by_from = false;
+                }
+            }
+            if from_index >= to_index {
+                all_forward = false;
+            }
+            prev_edge_key = edge.key;
+            prev_from_index = from_index;
             planned_edges.push(PlannedEdge {
                 key: edge.key,
                 from_index,
@@ -119,63 +155,113 @@ impl LatencyPlan {
                 delay_frames: 0,
             });
         }
-        planned_edges.sort_unstable_by_key(|edge| edge.key);
-        if planned_edges
-            .windows(2)
-            .any(|pair| pair[0].key == pair[1].key)
-        {
-            return Err(CompensationError::DuplicateEdge);
-        }
-        // Build CSR outgoing adjacency so topological traversal visits each edge
-        // once in O(N + E) instead of scanning all edges per node in O(N * E).
-        for idx in 1..out_start.len() {
-            out_start[idx] += out_start[idx - 1];
-        }
-        let mut out_targets = reserved(planned_edges.len())?;
-        out_targets.resize(planned_edges.len(), 0_usize);
-        let mut out_cursor = reserved(nodes.len())?;
-        out_cursor.extend_from_slice(&out_start[..nodes.len()]);
-        for edge in &planned_edges {
-            let slot = out_cursor[edge.from_index];
-            out_targets[slot] = edge.to_index;
-            out_cursor[edge.from_index] = slot + 1;
-        }
-        // Min-heap of ready node indices preserves the exact smallest-index-first
-        // tie-breaking order of linear `indegree` scanning in O((N + E) log N).
-        let mut ready = std::collections::BinaryHeap::new();
-        ready
-            .try_reserve_exact(nodes.len())
-            .map_err(|_| CompensationError::Allocation)?;
-        for (idx, &count) in indegree.iter().enumerate() {
-            if count == 0 {
-                ready.push(std::cmp::Reverse(idx));
+        if !edges_sorted {
+            planned_edges.sort_unstable_by_key(|edge| edge.key);
+            if planned_edges
+                .windows(2)
+                .any(|pair| pair[0].key == pair[1].key)
+            {
+                return Err(CompensationError::DuplicateEdge);
             }
+            edges_grouped_by_from = planned_edges
+                .windows(2)
+                .all(|pair| pair[0].from_index <= pair[1].from_index);
         }
         let mut order = reserved(nodes.len())?;
-        while let Some(std::cmp::Reverse(next)) = ready.pop() {
-            let input_arrival_frames = planned_nodes[next].input_arrival_frames;
-            let output_arrival_frames = input_arrival_frames
-                .checked_add(planned_nodes[next].latency_frames)
-                .ok_or(CompensationError::ArithmeticOverflow)?;
-            if output_arrival_frames > limits.max_cumulative_frames {
-                return Err(CompensationError::LatencyLimit);
-            }
-            planned_nodes[next].output_arrival_frames = output_arrival_frames;
-            order.push(next);
-            for &to_index in &out_targets[out_start[next]..out_start[next + 1]] {
-                let node = &mut planned_nodes[to_index];
-                node.input_arrival_frames = node.input_arrival_frames.max(output_arrival_frames);
-                let next_indegree = indegree[to_index]
-                    .checked_sub(1)
-                    .ok_or(CompensationError::Cycle)?;
-                indegree[to_index] = next_indegree;
-                if next_indegree == 0 {
-                    ready.push(std::cmp::Reverse(to_index));
+        if all_forward && edges_grouped_by_from {
+            // Every edge goes strictly forward (from_index < to_index) and edges
+            // are grouped by ascending from_index: Kahn's smallest-index-first
+            // topological order is guaranteed to be `0..N` with zero cycles and
+            // zero auxiliary CSR/heap allocations.
+            let mut edge_cursor = 0_usize;
+            for next in 0..planned_nodes.len() {
+                let input_arrival_frames = planned_nodes[next].input_arrival_frames;
+                let output_arrival_frames = input_arrival_frames
+                    .checked_add(planned_nodes[next].latency_frames)
+                    .ok_or(CompensationError::ArithmeticOverflow)?;
+                if output_arrival_frames > limits.max_cumulative_frames {
+                    return Err(CompensationError::LatencyLimit);
+                }
+                planned_nodes[next].output_arrival_frames = output_arrival_frames;
+                order.push(next);
+                while edge_cursor < planned_edges.len()
+                    && planned_edges[edge_cursor].from_index == next
+                {
+                    let to_index = planned_edges[edge_cursor].to_index;
+                    let dst = &mut planned_nodes[to_index];
+                    dst.input_arrival_frames = dst.input_arrival_frames.max(output_arrival_frames);
+                    edge_cursor += 1;
                 }
             }
-        }
-        if order.len() != planned_nodes.len() {
-            return Err(CompensationError::Cycle);
+        } else {
+            let mut indegree = reserved(nodes.len())?;
+            indegree.resize(nodes.len(), 0_usize);
+            let mut out_start = reserved(
+                nodes
+                    .len()
+                    .checked_add(1)
+                    .ok_or(CompensationError::ArithmeticOverflow)?,
+            )?;
+            out_start.resize(nodes.len() + 1, 0_usize);
+            for edge in &planned_edges {
+                indegree[edge.to_index] = indegree[edge.to_index]
+                    .checked_add(1)
+                    .ok_or(CompensationError::ArithmeticOverflow)?;
+                out_start[edge.from_index + 1] = out_start[edge.from_index + 1]
+                    .checked_add(1)
+                    .ok_or(CompensationError::ArithmeticOverflow)?;
+            }
+            // Build CSR outgoing adjacency so topological traversal visits each edge
+            // once in O(N + E) instead of scanning all edges per node in O(N * E).
+            for idx in 1..out_start.len() {
+                out_start[idx] += out_start[idx - 1];
+            }
+            let mut out_targets = reserved(planned_edges.len())?;
+            out_targets.resize(planned_edges.len(), 0_usize);
+            let mut out_cursor = reserved(nodes.len())?;
+            out_cursor.extend_from_slice(&out_start[..nodes.len()]);
+            for edge in &planned_edges {
+                let slot = out_cursor[edge.from_index];
+                out_targets[slot] = edge.to_index;
+                out_cursor[edge.from_index] = slot + 1;
+            }
+            // Min-heap of ready node indices preserves the exact smallest-index-first
+            // tie-breaking order of linear `indegree` scanning in O((N + E) log N).
+            let mut ready = std::collections::BinaryHeap::new();
+            ready
+                .try_reserve_exact(nodes.len())
+                .map_err(|_| CompensationError::Allocation)?;
+            for (idx, &count) in indegree.iter().enumerate() {
+                if count == 0 {
+                    ready.push(std::cmp::Reverse(idx));
+                }
+            }
+            while let Some(std::cmp::Reverse(next)) = ready.pop() {
+                let input_arrival_frames = planned_nodes[next].input_arrival_frames;
+                let output_arrival_frames = input_arrival_frames
+                    .checked_add(planned_nodes[next].latency_frames)
+                    .ok_or(CompensationError::ArithmeticOverflow)?;
+                if output_arrival_frames > limits.max_cumulative_frames {
+                    return Err(CompensationError::LatencyLimit);
+                }
+                planned_nodes[next].output_arrival_frames = output_arrival_frames;
+                order.push(next);
+                for &to_index in &out_targets[out_start[next]..out_start[next + 1]] {
+                    let node = &mut planned_nodes[to_index];
+                    node.input_arrival_frames =
+                        node.input_arrival_frames.max(output_arrival_frames);
+                    let next_indegree = indegree[to_index]
+                        .checked_sub(1)
+                        .ok_or(CompensationError::Cycle)?;
+                    indegree[to_index] = next_indegree;
+                    if next_indegree == 0 {
+                        ready.push(std::cmp::Reverse(to_index));
+                    }
+                }
+            }
+            if order.len() != planned_nodes.len() {
+                return Err(CompensationError::Cycle);
+            }
         }
         for edge in &mut planned_edges {
             edge.delay_frames = planned_nodes[edge.to_index]
