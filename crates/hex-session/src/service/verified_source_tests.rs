@@ -1440,8 +1440,11 @@ fn tracked_file_waveform_matches_independent_stereo_peaks_across_windows() {
                 || false,
             )
             .unwrap();
-            source.prepare_waveform_on_control(|| false).unwrap();
-            if project_rate != 48_000 {
+            let dense = window == 4096;
+            source
+                .prepare_waveform_with_progress(dense, || false, |_, _| {})
+                .unwrap();
+            if dense || project_rate != 48_000 {
                 let (_, cache) = source.playback_cache().expect("converted playback cache");
                 let mut replay = vec![[0.; 2]; resident.audio.frames().len()];
                 for (i, part) in replay.chunks_mut(4096).enumerate() {

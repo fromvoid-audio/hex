@@ -136,7 +136,9 @@ impl PlaybackCache {
         // the OS each stem's sequential window explicitly. Stagger the
         // hints after startup and never advise past the immutable extent.
         #[cfg(target_os = "macos")]
-        if start == 0 || (start / WINDOW as u64 + u64::from(self.key.fingerprint[0])) % 4 == 0 {
+        if start == 0
+            || (start / WINDOW as u64 + u64::from(self.key.fingerprint[0])).is_multiple_of(4)
+        {
             let ahead = (self.key.frames - start).min(8 * WINDOW as u64);
             let _ = rustix::fs::fcntl_rdadvise(&*file, self.offset + start * 8, ahead * 8);
         }
