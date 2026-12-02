@@ -462,10 +462,7 @@ impl Callback {
         let complete = valid_output
             && active.stage.valid
             && active.stage.seen_frames == packet.frames
-            && packet.pcm[..packet.frames]
-                .as_flattened()
-                .iter()
-                .all(|sample| sample.is_finite());
+            && hex_engine::all_finite_frames(&packet.pcm[..packet.frames]);
         active.stage.valid = false;
         let rejected = if complete {
             match active.full.push(packet) {

@@ -104,7 +104,7 @@ impl Audio {
 /// bit 31 if and only if the biased exponent is `0xff` (`±inf` or any `NaN`),
 /// independent of FTZ/DAZ state.
 #[inline]
-fn all_finite_frames(frames: &[Frame]) -> bool {
+pub fn all_finite_frames(frames: &[Frame]) -> bool {
     const EXP_MASK: u32 = 0x7f80_0000;
     const EXP_STEP: u32 = 0x0080_0000;
     const SIGN_BIT: u32 = 0x8000_0000;

@@ -526,12 +526,10 @@ impl Callback {
                     && !active.stage.seen_main[..packet.frames]
                         .iter()
                         .all(|seen| *seen))
-                || packet.pcm.chunks_exact(FRAMES).any(|layer| {
-                    layer[..packet.frames]
-                        .iter()
-                        .flatten()
-                        .any(|sample| !sample.is_finite())
-                }))
+                || packet
+                    .pcm
+                    .chunks_exact(FRAMES)
+                    .any(|layer| !hex_engine::all_finite_frames(&layer[..packet.frames])))
         {
             self.end(End::InvalidBlock);
             return;

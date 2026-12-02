@@ -6,30 +6,7 @@ use super::kernels::{
 use super::*;
 use crate::resample_kernel::{CompactResampleKernel, PHASE_COUNT, V2_PHASE_COUNT};
 
-/// Branchless 16-lane SIMD finiteness check across stereo `f32` frames.
-/// Exact across all 2^32 IEEE-754 `f32` bit patterns and immune to FTZ/DAZ.
-#[inline]
-pub(super) fn all_finite_frames(frames: &[[f32; 2]]) -> bool {
-    const EXP_MASK: u32 = 0x7f80_0000;
-    const EXP_ADD: u32 = 0x0080_0000;
-    const SIGN_BIT: u32 = 0x8000_0000;
-    let samples = frames.as_flattened();
-    let mut chunks = samples.chunks_exact(16);
-    let mut bad = [0_u32; 16];
-    for chunk in &mut chunks {
-        for (acc, &sample) in bad.iter_mut().zip(chunk) {
-            *acc |= ((sample.to_bits() & EXP_MASK) + EXP_ADD) & SIGN_BIT;
-        }
-    }
-    let mut any_bad = 0_u32;
-    for acc in bad {
-        any_bad |= acc;
-    }
-    for &sample in chunks.remainder() {
-        any_bad |= ((sample.to_bits() & EXP_MASK) + EXP_ADD) & SIGN_BIT;
-    }
-    any_bad == 0
-}
+pub(super) use hex_engine::all_finite_frames;
 
 impl ResamplePlan {
     pub(super) fn render_window_inner(
