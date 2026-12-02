@@ -170,16 +170,29 @@ pub(super) fn apply_with_cuts(
             crate::SessionCellContent::Stop => (),
         }
     }
+    // Consecutive placements usually target the same track. Validate the
+    // cached index on each use so unordered cuts and groups work too.
+    let mut last_row: usize = 0;
+    let mut destination = |project: &Project, track| -> Result<usize, Invalid> {
+        if project
+            .tracks
+            .get(last_row)
+            .is_none_or(|row| row.id() != track)
+        {
+            last_row = project
+                .tracks
+                .iter()
+                .position(|row| row.id() == track)
+                .ok_or(Invalid("destination track no longer exists"))?;
+        }
+        Ok(last_row)
+    };
     // Rectangle edits replace empty cells as well as incoming clip footprints.
     for &(track, start, end) in cuts {
         if start >= end {
             return Err(Invalid("replacement interval must be positive"));
         }
-        let index = project
-            .tracks
-            .iter()
-            .position(|row| row.id() == track)
-            .ok_or(Invalid("destination track no longer exists"))?;
+        let index = destination(project, track)?;
         let (left, right) = crate::midi::midi_overwrite_frame_bounds(tempo, start, end)?;
         rows[index].touched = true;
         push(&mut rows[index].frames, (start, end))?;
@@ -190,11 +203,7 @@ pub(super) fn apply_with_cuts(
     }
     // All incoming ownership is part of the final count, before any fragments.
     for member in &incoming {
-        let index = project
-            .tracks
-            .iter()
-            .position(|row| row.id() == member.track)
-            .ok_or(Invalid("destination track no longer exists"))?;
+        let index = destination(project, member.track)?;
         let row = &mut rows[index];
         row.touched = true;
         let (frames, beats) = match &member.content {
@@ -448,11 +457,7 @@ pub(super) fn apply_with_cuts(
     let mut first_copy = None;
     let mut last_copy = None;
     for member in incoming {
-        let index = project
-            .tracks
-            .iter()
-            .position(|row| row.id() == member.track)
-            .ok_or(Invalid("destination track no longer exists"))?;
+        let index = destination(project, member.track)?;
         let original = member.id();
         let id = if copy {
             ClipId(identity(&mut cursor)?)
