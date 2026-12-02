@@ -175,23 +175,8 @@ fn gain_lane(
             if spans.len() == crate::MAX_GAIN_TOUCH_SPANS_PER_TRACK {
                 return Err(Invalid("gain touch span limit reached"));
             }
-            let mut fragment = span.fragment(pair[0], pair[1])?;
-            let destination = preview.map_beat(fragment.start)?;
-            fragment.end = BeatTime::from_raw(
-                destination
-                    .raw()
-                    .checked_add(fragment.end.raw() - fragment.start.raw())
-                    .ok_or(Invalid("gain touch end overflow"))?,
-            );
-            for step in &mut fragment.steps {
-                step.beat = BeatTime::from_raw(
-                    destination
-                        .raw()
-                        .checked_add(step.beat.raw() - fragment.start.raw())
-                        .ok_or(Invalid("gain touch step overflow"))?,
-                );
-            }
-            fragment.start = destination;
+            let destination = preview.map_beat(pair[0])?;
+            let fragment = span.fragment(pair[0], pair[1])?.placed(destination)?;
             spans.push(fragment);
         }
     }

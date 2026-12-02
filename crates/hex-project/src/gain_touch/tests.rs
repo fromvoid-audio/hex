@@ -562,3 +562,15 @@ fn gain_cuts_keep_exactly_the_held_step_and_half_open_interior() {
         assert!(original.fragment(beat(a), beat(b)).is_err());
     }
 }
+
+#[test]
+fn placement_preserves_held_event_origins_and_checks_end_overflow() {
+    let retained = span(10, 30, 1, &[(10, 1.0), (15, 0.5), (20, 1.5)])
+        .fragment(beat(18), beat(28))
+        .unwrap();
+    let moved = retained.clone().placed(beat(0)).unwrap();
+    assert_eq!(moved.steps[1].beat, beat(2));
+    moved.validate().unwrap();
+    assert_eq!(moved.placed(beat(18)).unwrap(), retained);
+    assert!(retained.placed(beat(u64::MAX - 9)).is_err());
+}
