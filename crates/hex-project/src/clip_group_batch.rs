@@ -129,7 +129,7 @@ pub(super) struct Placement {
 pub(super) enum Mode<'a> {
     Move(&'a BTreeSet<ClipId>),
     Copy,
-    ProtectOriginals(&'a BTreeSet<ClipId>),
+    LinkedCopy(&'a BTreeSet<ClipId>),
 }
 
 pub(super) fn apply(
@@ -153,10 +153,11 @@ pub(super) fn apply_with_cuts(
     cuts: &[(crate::TrackId, u64, u64)],
 ) -> Result<Placement, Invalid> {
     let empty = BTreeSet::new();
+    let independent = matches!(mode, Mode::Copy);
     let (copy, selected, protected) = match mode {
         Mode::Move(ids) => (false, ids, &empty),
         Mode::Copy => (true, &empty, &empty),
-        Mode::ProtectOriginals(ids) => (true, &empty, ids),
+        Mode::LinkedCopy(ids) => (true, &empty, ids),
     };
     let mut overwrote = false;
     let mut rows = Vec::new();
@@ -221,7 +222,7 @@ pub(super) fn apply_with_cuts(
             }
             ClipGroupContent::Midi(clip) => {
                 row.incoming_midi += 1;
-                if copy {
+                if independent {
                     count.clip(clip.notes().len())?;
                 } else {
                     count.existing(project, clip.id(), clip.notes().len())?;
@@ -422,7 +423,7 @@ pub(super) fn apply_with_cuts(
     if copy {
         for member in &mut incoming {
             id_charge(&mut identities, 1)?;
-            if let ClipGroupContent::Midi(clip) = &mut member.content {
+            if independent && let ClipGroupContent::Midi(clip) = &mut member.content {
                 id_charge(&mut identities, clip.notes().len())?;
                 clip.source = Arc::new(clip.source.private_copy()?);
             }
@@ -462,29 +463,37 @@ pub(super) fn apply_with_cuts(
             .iter()
             .position(|row| row.id() == member.track)
             .ok_or(Invalid("destination track no longer exists"))?;
-        let id = match member.content {
+        let original = member.id();
+        let id = if copy {
+            ClipId(identity(&mut cursor)?)
+        } else {
+            original
+        };
+        if matches!(mode, Mode::LinkedCopy(_)) {
+            let source = project
+                .clip_alias(original)
+                .ok_or(Invalid("alias source was not captured"))?;
+            Arc::make_mut(&mut project.aliases)
+                .members
+                .insert(id, source);
+        }
+        match member.content {
             ClipGroupContent::Audio(mut clip) => {
-                if copy {
-                    clip.id = ClipId(identity(&mut cursor)?);
-                }
-                let id = clip.id;
+                clip.id = id;
                 rows[index].audio.push(clip);
-                id
             }
             ClipGroupContent::Midi(mut clip) => {
-                if copy {
-                    clip.id = ClipId(identity(&mut cursor)?);
+                clip.id = id;
+                if independent {
                     let source = Arc::get_mut(&mut clip.source)
                         .ok_or(Invalid("copied midi source was unexpectedly shared"))?;
                     for note in &mut source.notes {
                         note.id = NoteId(identity(&mut cursor)?);
                     }
                 }
-                let id = clip.id;
                 rows[index].midi.push(clip);
-                id
             }
-        };
+        }
         if copy {
             first_copy.get_or_insert(id);
             last_copy = Some(id);
