@@ -1,0 +1,241 @@
+//! Finder imports separate file work from the FIFO session command that
+//! installs the prepared audio. Only the session can quote working limits,
+//! validate a live destination or publish a project/history revision.
+use super::*;
+use crate::{DocumentAudioMode, SourcePlanReservation, VerifiedAudioFile, service::Request};
+use std::sync::{atomic::AtomicBool, mpsc};
+
+#[derive(Debug)]
+pub enum AudioBatchWork {
+    Inline,
+    Plan(mpsc::SyncSender<BackgroundAudioRead>),
+    Install(Box<PreparedAudioRead>),
+}
+
+pub(super) enum Inputs {
+    Resident(Vec<PreparedImport>),
+    Verified(Vec<VerifiedAudioFile>),
+}
+
+struct ReadLease(Arc<AtomicBool>);
+impl Drop for ReadLease {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+pub struct PreparedAudioRead {
+    _lease: ReadLease,
+    destination: AudioBatchDestination,
+    options: crate::import_batch::AudioImportOptions,
+    generation: u64,
+    rate: u32,
+    mode: DocumentAudioMode,
+    paths: Vec<PathBuf>,
+    control: Arc<AudioBatchControl>,
+    inputs: Result<Inputs, AudioBatchError>,
+}
+
+impl fmt::Debug for PreparedAudioRead {
+    fn fmt(&self, out: &mut fmt::Formatter<'_>) -> fmt::Result {
+        out.debug_struct("PreparedAudioRead")
+            .field("members", &self.paths.len())
+            .finish_non_exhaustive()
+    }
+}
+
+/// One bounded file-read job. No session, transport, editor or audio graph
+/// is borrowed while it runs. The submitter schedules it on a blocking worker.
+pub struct BackgroundAudioRead {
+    lease: ReadLease,
+    job: AudioBatchImport,
+    mode: DocumentAudioMode,
+    reservation: Option<SourcePlanReservation>,
+    existing_files: usize,
+    shutdown: Arc<AtomicBool>,
+}
+
+impl BackgroundAudioRead {
+    pub(crate) fn new(job: AudioBatchImport, session: &Session) -> Result<Self, AudioBatchError> {
+        let reservation = session
+            .source_plan_reservation()
+            .map(|mut r| -> Result<_, SessionError> {
+                for source in session.verified_sources.values() {
+                    r.max_path_bytes = r
+                        .max_path_bytes
+                        .checked_sub(source.path_data_bytes())
+                        .ok_or(SessionError::Invalid(
+                            "retained source paths exceed reservation",
+                        ))?;
+                    r.max_manifest_bytes = r
+                        .max_manifest_bytes
+                        .checked_sub(source.manifest_bytes())
+                        .ok_or(SessionError::Invalid(
+                            "retained source manifests exceed reservation",
+                        ))?;
+                }
+                r.max_retained_sources = r
+                    .max_retained_sources
+                    .saturating_sub(session.verified_sources.len())
+                    .saturating_sub(session.media.len());
+                Ok(r)
+            })
+            .transpose()?;
+        session
+            .finder_read_busy
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .map_err(|_| SessionError::Invalid("another audio file read is still active"))?;
+        Ok(Self {
+            lease: ReadLease(Arc::clone(&session.finder_read_busy)),
+            job,
+            mode: session.audio_mode(),
+            existing_files: session.verified_sources.len(),
+            shutdown: Arc::clone(&session.shutdown),
+            reservation,
+        })
+    }
+
+    /// The matching final request reports success, cancellation or failure
+    /// through the ordinary batch receipt, keeping FIFO edit acknowledgements independent.
+    pub fn read(self) -> Request {
+        let inputs = self.read_inputs();
+        let job = self.job;
+        let prepared = PreparedAudioRead {
+            _lease: self.lease,
+            destination: job.destination,
+            options: job.options,
+            generation: job.context.project_generation,
+            rate: job.project.sample_rate(),
+            mode: self.mode,
+            paths: job.paths.clone(),
+            control: Arc::clone(&job.control),
+            inputs,
+        };
+        Request::ImportAudioBatch {
+            paths: job.paths,
+            destination: job.destination,
+            options: job.options,
+            control: job.control,
+            context: job.context,
+            work: AudioBatchWork::Install(Box::new(prepared)),
+            audition_timing: None,
+        }
+    }
+
+    fn read_inputs(&self) -> Result<Inputs, AudioBatchError> {
+        let job = &self.job;
+        let mut current = || {
+            if self.shutdown.load(Ordering::Acquire) {
+                job.control.request_cancel();
+            }
+            job.context
+        };
+        job.check(&mut current)?;
+        if self.mode != DocumentAudioMode::VerifiedStreaming
+            && !job.requires_file_backing(self.reservation, &mut current)?
+        {
+            return job.read_resident(&mut current).map(Inputs::Resident);
+        }
+        if job.options.warp != hex_project::AudioImportWarp::Off {
+            return Err(SessionError::Invalid(
+                "auto-warp import is unavailable for this audio backend",
+            )
+            .into());
+        }
+        let mut budget = self.reservation.ok_or(SessionError::Invalid(
+            "verified source reservation unavailable",
+        ))?;
+        if job.paths.len() > budget.max_retained_sources {
+            return Err(
+                SessionError::Invalid("verified import exceeds retained source limit").into(),
+            );
+        }
+        let mut sources = Vec::new();
+        sources
+            .try_reserve_exact(job.paths.len())
+            .map_err(|_| SessionError::Allocation)?;
+        for (index, original) in job.paths.iter().enumerate() {
+            job.check(&mut current)?;
+            let source = (|| -> Result<_, SessionError> {
+                let path = std::path::absolute(original).map_err(hex_media::ImportError::Io)?;
+                budget.max_path_bytes = budget
+                    .max_path_bytes
+                    .checked_sub(path.capacity())
+                    .ok_or(SessionError::Invalid("source path metadata limit reached"))?;
+                let mut limits = budget.reader;
+                limits.max_manifest_bytes =
+                    limits.max_manifest_bytes.min(budget.max_manifest_bytes);
+                let waveform = self.mode == DocumentAudioMode::Resident;
+                let cancel =
+                    || self.shutdown.load(Ordering::Acquire) || job.control.check_cancel().is_err();
+                job.control.publish(6, index + 1, index);
+                let mut source = VerifiedAudioFile::inspect_inner(
+                    path,
+                    job.project.sample_rate(),
+                    None,
+                    limits,
+                    cancel,
+                    |done, total| {
+                        job.control.report_work(
+                            AudioBatchPhase::Verifying,
+                            index,
+                            done,
+                            total,
+                            waveform,
+                        )
+                    },
+                )?;
+                if waveform {
+                    source.prepare_waveform_with_progress(
+                        self.existing_files.saturating_add(index) >= 48,
+                        cancel,
+                        |done, total| {
+                            job.control.report_work(
+                                AudioBatchPhase::Waveform,
+                                index,
+                                done,
+                                total,
+                                true,
+                            )
+                        },
+                    )?;
+                }
+                budget.max_manifest_bytes = budget
+                    .max_manifest_bytes
+                    .checked_sub(source.manifest_bytes())
+                    .ok_or(SessionError::Invalid(
+                        "source manifest metadata limit reached",
+                    ))?;
+                Ok(source)
+            })();
+            job.check(&mut current)?;
+            sources.push(source.map_err(|source| AudioBatchError::Member {
+                member: index + 1,
+                path: original.clone(),
+                source,
+            })?);
+            job.control.publish(3, index + 1, index + 1);
+        }
+        Ok(Inputs::Verified(sources))
+    }
+}
+impl PreparedAudioRead {
+    pub(crate) fn attach(
+        self,
+        job: &mut AudioBatchImport,
+        session: &Session,
+    ) -> Result<(), AudioBatchError> {
+        if self.generation != job.context.project_generation
+            || self.rate != session.project().sample_rate()
+            || self.mode != session.audio_mode()
+            || self.destination != job.destination
+            || self.options != job.options
+            || self.paths != job.paths
+            || !Arc::ptr_eq(&self.control, &job.control)
+        {
+            return Err(AudioBatchError::ContextChanged);
+        }
+        job.inputs = Some(self.inputs?);
+        Ok(())
+    }
+}

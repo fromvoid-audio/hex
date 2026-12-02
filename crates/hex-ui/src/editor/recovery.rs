@@ -62,6 +62,9 @@ fn is_track_switch_edit(request: &Request) -> bool {
 /// before submission) versus non-graph, control-only, or explicitly guarded
 /// requests (`DeviceGesture`, `Save*`, `Open*`, `RestartAudio`, queries, etc.).
 pub(super) fn is_graph_republishing_edit(request: &Request) -> bool {
+    if request.plans_background_import() {
+        return false;
+    }
     match request {
         // Core project edits, history, and clipboard mutations.
         Request::Edit(_)

@@ -38,6 +38,7 @@ impl Session {
             overview_budget,
             source_overviews: OriginalSourceOverviews::default(),
             verified_sources: BTreeMap::new(),
+            finder_read_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             semantic_source_epoch: 0,
             audio_mode: DocumentAudioMode::Resident,
             source_reservation: None,
@@ -441,6 +442,7 @@ impl Session {
             overview_budget,
             source_overviews,
             verified_sources,
+            finder_read_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             semantic_source_epoch: if source_reservation.is_some() {
                 audio_sources::fresh_source_epoch()?
             } else {

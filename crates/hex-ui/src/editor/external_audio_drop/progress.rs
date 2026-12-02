@@ -24,11 +24,18 @@ pub(in crate::editor) struct ImportDisplay {
     rows: usize,
     installed: usize,
     parts: Option<Parts>,
+    background: Option<BackgroundStage>,
     began: Instant,
     preparing: Option<Instant>,
     last_change: Instant,
     fraction: f64,
     elapsed: u64,
+}
+
+enum BackgroundStage {
+    Plan(std::sync::mpsc::Receiver<hex_session::import_batch_decode::BackgroundAudioRead>),
+    Reading(std::sync::mpsc::Receiver<Request>),
+    Ready(Request),
 }
 
 struct Parts {
@@ -168,14 +175,84 @@ impl EditorView {
         if let Request::ImportAudioBatch { options, .. } = &mut request {
             *options = parts.options;
         }
+        self.start_background_read(request, control, display);
+    }
+
+    pub(super) fn start_background_read(
+        &mut self,
+        mut request: Request,
+        control: Arc<AudioBatchControl>,
+        mut display: ImportDisplay,
+    ) {
+        let Request::ImportAudioBatch { work, .. } = &mut request else {
+            return;
+        };
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        *work = hex_session::import_batch_decode::AudioBatchWork::Plan(send);
         if self.enqueue_captured_audio_import(request) {
-            display.control = control.clone();
+            display.background = Some(BackgroundStage::Plan(receive));
+            display.control = Arc::clone(&control);
             self.persistence.import_display = Some(display);
             self.persistence.audio_batch = Some(control);
             self.persistence.audio_batch_progress = None;
             self.error = None;
             self.poll_audio_batch();
         }
+    }
+
+    pub(in crate::editor) fn poll_background_import(&mut self, cx: &mut Context<Self>) -> bool {
+        use std::sync::mpsc::{TryRecvError, sync_channel};
+        let Some(display) = self.persistence.import_display.as_mut() else {
+            return false;
+        };
+        let Some(stage) = display.background.as_mut() else {
+            return false;
+        };
+        match stage {
+            BackgroundStage::Plan(receive) => match receive.try_recv() {
+                Ok(job) => {
+                    let (send, receive) = sync_channel(1);
+                    *stage = BackgroundStage::Reading(receive);
+                    cx.background_executor()
+                        .spawn(async move {
+                            let _ = send.try_send(job.read());
+                        })
+                        .detach();
+                }
+                // Refused admission delivers its exact error through the regular receipt.
+                Err(_) => return false,
+            },
+            BackgroundStage::Reading(receive) => match receive.try_recv() {
+                Ok(request) => *stage = BackgroundStage::Ready(request),
+                Err(TryRecvError::Empty) => return false,
+                Err(TryRecvError::Disconnected) => {
+                    self.error =
+                        Some("audio import worker ended before completing the read".into());
+                    self.persistence.import_display = None;
+                    self.persistence.audio_batch = None;
+                    self.persistence.audio_batch_progress = None;
+                }
+            },
+            BackgroundStage::Ready(_) => {
+                if self.device_panel.gesture.snapshot().is_some()
+                    || self.device_panel.gesture.has_pending_terminal()
+                    || !self.device_panel.gesture_barriers.is_empty()
+                {
+                    return false;
+                }
+                let Some(BackgroundStage::Ready(request)) = display.background.take() else {
+                    return false;
+                };
+                let original = self.persistence.import_display.take();
+                if self.enqueue_captured_audio_import(request) {
+                    self.persistence.import_display = original;
+                } else {
+                    self.persistence.audio_batch = None;
+                    self.persistence.audio_batch_progress = None;
+                }
+            }
+        }
+        true
     }
 
     pub(in crate::editor) fn continue_import(&mut self, mut display: ImportDisplay, success: bool) {
@@ -277,6 +354,7 @@ impl EditorView {
             rows,
             installed: 0,
             parts: None,
+            background: None,
             names: paths
                 .iter()
                 .map(|p| {
