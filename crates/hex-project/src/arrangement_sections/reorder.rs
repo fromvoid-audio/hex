@@ -333,8 +333,7 @@ fn midi_fragments(
     result
         .try_reserve_exact(ranges.len())
         .map_err(|_| Invalid("could not reserve section midi fragments"))?;
-    let mut first = original.clone();
-    first.length = BeatTime::from_raw(ranges[0].1 - ranges[0].0);
+    let mut first = original.retained_prefix(BeatTime::from_raw(ranges[0].1 - ranges[0].0))?;
     first.start = preview.map_beat(first.start)?;
     *notes = notes
         .checked_add(first.notes().len())

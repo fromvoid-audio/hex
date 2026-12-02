@@ -342,7 +342,6 @@ pub(super) fn apply_with_cuts(
                 .first()
                 .is_some_and(|(start, _)| *start == original.start().raw());
             if prefix {
-                let mut clip = original.clone();
                 let mut end = pieces[0].1;
                 if !row.frame_cut_starts.is_empty() {
                     let end_frame = tempo.beat_to_frame(BeatTime::from_raw(end))?;
@@ -357,14 +356,12 @@ pub(super) fn apply_with_cuts(
                             .map_err(|_| Invalid("midi frame prefix exceeds beat range"))?;
                     }
                 }
-                clip.length = BeatTime::from_raw(
+                let length = BeatTime::from_raw(
                     end.checked_sub(pieces[0].0)
                         .filter(|length| *length > 0)
                         .ok_or(Invalid("midi frame prefix collapsed"))?,
                 );
-                if let Some(window) = clip.content_view {
-                    clip.content_view = Some(window.cropped(0..clip.length.raw())?);
-                }
+                let clip = original.retained_prefix(length)?;
                 count.existing(project, clip.id(), clip.notes().len())?;
                 push(&mut row.midi, clip)?;
             }

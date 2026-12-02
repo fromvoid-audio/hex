@@ -219,9 +219,7 @@ pub(in crate::arrangement_sections) fn transform_midi(
         let b = clip_end.min(end.raw());
         if a < b {
             let mut copy = if a == clip_start {
-                let mut prefix = original.clone();
-                prefix.length = BeatTime::from_raw(b - a);
-                prefix
+                original.retained_prefix(BeatTime::from_raw(b - a))?
             } else {
                 if crate::midi::overwrite_occurrence_count(original)? > crate::MAX_NOTES {
                     return Err(Invalid("midi section copy expansion exceeds note limit"));
@@ -270,9 +268,7 @@ pub(in crate::arrangement_sections) fn transform_midi(
             continue;
         }
         let mut part = if a == clip_start {
-            let mut prefix = original.clone();
-            prefix.length = BeatTime::from_raw(b - a);
-            prefix
+            original.retained_prefix(BeatTime::from_raw(b - a))?
         } else {
             crate::midi::materialize_overwrite_ranges(original, &[(a, b)])?
                 .pop()

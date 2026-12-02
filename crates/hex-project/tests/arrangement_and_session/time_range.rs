@@ -809,3 +809,58 @@ fn frame_edits_keep_static_expression_and_crop_curve_offsets() {
         assert_eq!(editor.project().snapshot(), before);
     }
 }
+
+#[test]
+fn ripple_and_section_slices_keep_the_leading_reversed_source_window() {
+    let (mut editor, _, track) = fixture();
+    let clip = editor.project().track(track).unwrap().midi_clips()[0].id();
+    editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+    let Created::ArrangementSection(section) = editor
+        .execute(Command::AddArrangementSection {
+            name: "prefix".into(),
+            color: hex_project::ElementColor::Cyan,
+            start: beat(0),
+            end: beat(2),
+        })
+        .unwrap()
+    else {
+        panic!("section")
+    };
+    let range = TimeRange::new(vec![track], 0, 24_000).unwrap();
+    let clipboard = Arc::new(editor.project().capture_time_range(&range).unwrap());
+    let original = editor
+        .project()
+        .midi_clip(clip)
+        .unwrap()
+        .source_playback()
+        .unwrap();
+    for command in [
+        Command::InsertTimeRange {
+            clipboard,
+            track,
+            frame: 48_000,
+        },
+        Command::DuplicateArrangementSection(section),
+    ] {
+        let mut before = editor.project().snapshot();
+        editor.execute(command).unwrap();
+        let prefix = editor.project().midi_clip(clip).unwrap();
+        assert_eq!(prefix.length(), beat(2));
+        let playback = prefix.source_playback().unwrap();
+        assert!(playback.playback_reversed());
+        for at in [beat(0), beat(1)] {
+            assert_eq!(
+                playback.source_phase_at_elapsed(at),
+                original.source_phase_at_elapsed(at)
+            );
+        }
+        let after = editor.project().snapshot();
+        before.next_id = after.next_id;
+        assert_eq!(
+            Project::from_snapshot(after.clone()).unwrap().snapshot(),
+            after
+        );
+        assert!(editor.undo());
+        assert_eq!(editor.project().snapshot(), before);
+    }
+}
