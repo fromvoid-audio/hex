@@ -20,7 +20,8 @@ const WARMUPS: usize = 20;
 
 fn main() -> Result<(), Box<dyn Error>> {
     for scenes in [2, 256] {
-        profile(scenes)?;
+        profile(scenes, false)?;
+        profile(scenes, true)?;
     }
     println!(
         "offline direct actions only; fixture/preparation/render/oracle/drops excluded; 32 actions models the native admission bound but does not exercise its queue; no physical deadline claim"
@@ -30,6 +31,7 @@ fn main() -> Result<(), Box<dyn Error>> {
 
 fn fixture(
     scene_count: usize,
+    routed: bool,
 ) -> Result<(Arc<PreparedRevision>, SceneId, SceneId), Box<dyn Error>> {
     let mut next_id = 2_u64;
     let mut scenes = Vec::with_capacity(scene_count);
@@ -57,7 +59,13 @@ fn fixture(
             gain_touch_epoch: 0,
             id: track,
             name: format!("audio {index}"),
-            gain: 1.0 / 512.0,
+            // In the mixed grid two MIDI tracks replace two audio tracks.
+            // Double two audio gains to retain the independent PCM oracle.
+            gain: if routed && matches!(index, 2 | 3) {
+                1.0 / 256.0
+            } else {
+                1.0 / 512.0
+            },
             balance: 0.0,
             muted: false,
             soloed: false,
@@ -68,7 +76,7 @@ fn fixture(
             sends: Vec::new(),
         });
         for (scene_index, scene) in scenes.iter().enumerate() {
-            let content = if scene_index == 0 {
+            let content = if scene_index == 0 && !(routed && index < 2) {
                 let id = next_id;
                 next_id += 1;
                 SessionCellContentSnapshot::Audio(SessionAudioClipSnapshot {
@@ -134,6 +142,23 @@ fn fixture(
         meter_points: vec![MeterPoint::new(BeatTime::ZERO, Meter::COMMON_TIME)],
         return_tracks: Vec::new(),
     })?;
+    let mut editor = hex_project::Editor::new(project, 2)?;
+    if routed {
+        let source = editor.project().tracks()[0].id();
+        let destination = editor.project().tracks()[1].id();
+        for track in [source, destination] {
+            editor.execute(hex_project::Command::InsertInstrument {
+                track,
+                state: hex_project::default_instrument_state()?,
+            })?;
+        }
+        editor.execute(hex_project::Command::RemoveInstrument { track: source })?;
+        editor.execute(hex_project::Command::SetMidiSource {
+            destination,
+            source: Some(source),
+        })?;
+    }
+    let project = editor.project();
     let asset = project.assets().next().ok_or("missing fixture asset")?.id();
     let source = (0..32)
         .map(|index| [index as f32 / 64.0, -(index as f32) / 64.0])
@@ -142,7 +167,7 @@ fn fixture(
     let first = project.scenes().first().ok_or("missing first scene")?.id();
     let last = project.scenes().last().ok_or("missing last scene")?.id();
     let revision = Arc::new(PreparedRevision::prepare(
-        &project,
+        project,
         &media,
         Arc::new(SineTable::new()),
         None,
@@ -183,8 +208,8 @@ fn verify(playback: &mut Playback, audio: bool) -> Result<(), Box<dyn Error>> {
     Ok(())
 }
 
-fn profile(scenes: usize) -> Result<(), Box<dyn Error>> {
-    let (revision, audio, stop) = fixture(scenes)?;
+fn profile(scenes: usize, routed: bool) -> Result<(), Box<dyn Error>> {
+    let (revision, audio, stop) = fixture(scenes, routed)?;
     let mut playback = Playback::try_from_prepared_with_session(Arc::clone(&revision))?;
     // Independent exact oracle confirms both selected scenes, at nonzero anchors.
     launch(&mut playback, audio)?;
@@ -203,8 +228,10 @@ fn profile(scenes: usize) -> Result<(), Box<dyn Error>> {
     launch(&mut playback, audio)?;
     verify(&mut playback, true)?;
     println!(
-        "grid: tracks={TRACKS} scenes={scenes} cells={} audio_clips={TRACKS} rate={RATE} burst={BURST} arch={} os={} host_metadata=external_run_metadata oracle=passed",
+        "grid: tracks={TRACKS} scenes={scenes} cells={} audio_clips={} midi_routes={} rate={RATE} burst={BURST} arch={} os={} host_metadata=external_run_metadata oracle=passed",
         revision.session().cells().len(),
+        TRACKS - 2 * usize::from(routed),
+        usize::from(routed),
         std::env::consts::ARCH,
         std::env::consts::OS
     );
