@@ -166,12 +166,12 @@ pub(super) fn capture_length(
     project: &Project,
     start: BeatTime,
     arrangement: bool,
-    last_onset: u64,
+    last_required_tick: u64,
     last_release: u64,
 ) -> Result<(u64, u64), &'static str> {
     let fixed = bar_length_beats(project, start).raw();
     let mut length = 0u64;
-    for bars in 1..=MAX_CAPTURE_BARS {
+    for bars in 1..=MAX_CAPTURE_BARS + 1 {
         let bar = if arrangement && project.meter_map().points().len() > 1 {
             let at = BeatTime::from_raw(
                 start
@@ -187,19 +187,22 @@ pub(super) fn capture_length(
         } else {
             fixed
         };
-        if last_onset < length
+        if last_required_tick < length
             && u128::from(last_release.saturating_sub(length)) * 100 <= u128::from(bar) * 18
         {
             return Ok((bars - 1, length));
         }
+        if bars > MAX_CAPTURE_BARS {
+            break;
+        }
         length = length
             .checked_add(bar)
             .ok_or("captured midi clip length overflow")?;
-        if last_onset < length && (last_release <= length || bars == MAX_CAPTURE_BARS) {
+        if last_required_tick < length && last_release <= length {
             return Ok((bars, length));
         }
     }
-    Err("captured midi onsets exceed the 64-bar clip limit")
+    Err("captured midi notes exceed the 64-bar clip limit")
 }
 
 pub(super) fn seconds_to_beat_raw(seconds: f64, bpm: f64) -> u64 {

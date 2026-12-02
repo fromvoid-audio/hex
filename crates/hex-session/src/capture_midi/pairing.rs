@@ -25,7 +25,6 @@ pub(super) fn pair_phrase_notes<'a>(
     now_transport: CaptureTransportClock,
     sample_rate: u32,
 ) -> Vec<CapturedPhraseNote> {
-    let min_dur_ns = (MIN_NOTE_DURATION_SEC * 1_000_000_000.0) as u64;
     let min_dur_frames = ((MIN_NOTE_DURATION_SEC * f64::from(sample_rate)).round() as u64).max(1);
     // Repeated keys replace the prior note, so each channel holds at most
     // 128 entries. No independent polyphony cap may drop recorded onsets.
@@ -40,7 +39,7 @@ pub(super) fn pair_phrase_notes<'a>(
         if out.len() >= MAX_NOTES {
             return;
         }
-        let end_ns = end_ns.max(pending.start_ns.saturating_add(min_dur_ns));
+        let end_ns = end_ns.max(pending.start_ns.saturating_add(super::MIN_NOTE_DURATION_NS));
         let end_frame = if was_playing {
             // A stopped cursor may have moved independently of the key or
             // pedal release. As across a wrap, retain the elapsed performance.

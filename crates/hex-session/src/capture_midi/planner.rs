@@ -2,7 +2,7 @@
 
 use super::{
     CaptureMidiPlan, CaptureTarget, CapturedNoteBatch, CapturedPhrase, CapturedPhraseNote,
-    MIN_NOTE_DURATION_SEC,
+    MIN_NOTE_DURATION_NS,
     overdub::build_overdub_or_place_command,
     tempo::{capture_length, estimate_from_onsets, project_is_empty, seconds_to_beat_raw},
 };
@@ -101,11 +101,15 @@ pub fn build_capture_midi(
             .max()
             .unwrap_or(t0_ns);
         let last_end = phrase.notes.iter().map(|n| n.end_ns).max().unwrap_or(t0_ns);
+        // A late onset can round to the bar's final audio frame. Retain
+        // its minimum gate before allowing a short tail to be trimmed.
+        let minimum_end = tick_at(last_start.saturating_add(MIN_NOTE_DURATION_NS))?;
+        let last_required_tick = tick_at(last_start)?.max(minimum_end.saturating_sub(1));
         let (bars, clip_length_raw) = capture_length(
             project,
             clip_start,
             arrangement,
-            tick_at(last_start)?,
+            last_required_tick,
             tick_at(last_end)?,
         )?;
         let clip_length = BeatTime::from_raw(clip_length_raw);
@@ -302,12 +306,14 @@ fn build_free_time_notes(
     clip_length_raw: u64,
 ) -> Result<CapturedNoteBatch, &'static str> {
     let any_expr = notes.iter().any(note_has_expression);
-    let min_duration = (MIN_NOTE_DURATION_SEC * 1e9) as u64;
     let mut out = reserve_notes(notes.len(), any_expr)?;
     for n in notes {
         let start = tick_at(n.start_ns)?.min(clip_length_raw - 1);
-        let end =
-            tick_at(n.end_ns.max(n.start_ns.saturating_add(min_duration)))?.min(clip_length_raw);
+        let end = tick_at(
+            n.end_ns
+                .max(n.start_ns.saturating_add(MIN_NOTE_DURATION_NS)),
+        )?
+        .min(clip_length_raw);
         let duration = end.saturating_sub(start).max(1);
         push_note(&mut out, n, start, duration, || {
             build_expr_points(n, duration, |ts| Ok(tick_at(ts)?.saturating_sub(start)))
