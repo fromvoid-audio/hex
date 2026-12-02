@@ -311,8 +311,98 @@ pub fn summarize_peaks_cancellable(
     summarize_slice_with_check(audio.frames(), requested_bins, || crate::cancelled(cancel))
 }
 
+/// Incremental, peak-only waveform for bounded recorder and file reads.
+pub struct PeakBuilder {
+    original: usize,
+    playback: usize,
+    processed: usize,
+    layout: BinLayout,
+    bins: Vec<[Peak; 2]>,
+    partial: Option<[Peak; 2]>,
+    identical: bool,
+}
+
+impl PeakBuilder {
+    pub fn new(
+        original: usize,
+        playback: usize,
+        requested_bins: usize,
+    ) -> Result<Self, ImportError> {
+        let count = requested_bins.min(playback).min(original);
+        if count == 0 || requested_bins > MAX_BINS {
+            return Err(ImportError::LimitExceeded(
+                "invalid preview waveform extent",
+            ));
+        }
+        let mut bins = Vec::new();
+        bins.try_reserve_exact(count)
+            .map_err(|_| ImportError::AllocationFailed)?;
+        Ok(Self {
+            original,
+            playback,
+            processed: 0,
+            layout: BinLayout::new(original, count),
+            bins,
+            partial: None,
+            identical: true,
+        })
+    }
+
+    pub fn processed(&self) -> usize {
+        self.processed
+    }
+    pub fn playback_frames(&self) -> usize {
+        self.playback
+    }
+
+    /// Reject a whole invalid block before updating any partial bin.
+    pub fn observe(&mut self, frames: &[[f32; 2]]) -> Result<(), &'static str> {
+        if frames.len() > self.original - self.processed {
+            return Err("waveform exceeds the selected range");
+        }
+        if !frames
+            .iter()
+            .fold(true, |valid, [l, r]| valid & l.is_finite() & r.is_finite())
+        {
+            return Err("render produced a non-finite sample");
+        }
+        self.observe_finite(frames);
+        Ok(())
+    }
+
+    fn observe_finite(&mut self, mut frames: &[[f32; 2]]) {
+        if self.identical {
+            self.identical = frames
+                .iter()
+                .fold(0_u32, |diff, [l, r]| diff | (l.to_bits() ^ r.to_bits()))
+                == 0;
+        }
+        while !frames.is_empty() {
+            let end = self.layout.boundary(self.bins.len() + 1);
+            let (part, rest) = frames.split_at(frames.len().min(end - self.processed));
+            include(
+                &mut self.partial,
+                scan_peaks_slice(part).expect("nonempty partial bin"),
+            );
+            self.processed += part.len();
+            if self.processed == end {
+                self.bins.push(self.partial.take().expect("completed bin"));
+            }
+            frames = rest;
+        }
+    }
+
+    pub fn finish(self) -> Result<Waveform, ImportError> {
+        if self.processed != self.original {
+            return Err(ImportError::Invalid("incomplete peak summary"));
+        }
+        let mut waveform = Waveform::from_preview_peaks(self.original, self.playback, self.bins)?;
+        waveform.identical_channels = self.identical;
+        Ok(waveform)
+    }
+}
+
 /// Source-rate peaks for a preview spanning the converted playback length.
-/// The browser displays no RMS and retains no PCM in the resulting summary.
 pub fn summarize_preview(
     audio: &Audio,
     playback_frames: usize,
@@ -320,40 +410,13 @@ pub fn summarize_preview(
     cancel: &AtomicBool,
 ) -> Result<Waveform, ImportError> {
     crate::cancelled(cancel)?;
-    let frames = audio.frames();
-    let count = requested_bins.min(playback_frames).min(frames.len());
-    if count == 0 || requested_bins > MAX_BINS {
-        return Err(ImportError::LimitExceeded(
-            "invalid preview waveform extent",
-        ));
+    let mut peaks = PeakBuilder::new(audio.frames().len(), playback_frames, requested_bins)?;
+    // Audio already validates finite samples when the PCM owner is created.
+    for part in audio.frames().chunks(crate::CANCEL_CHECK_FRAMES) {
+        crate::cancelled(cancel)?;
+        peaks.observe_finite(part);
     }
-    let width = frames.len() / count;
-    let extra = frames.len() % count;
-    let mut bins = Vec::new();
-    bins.try_reserve_exact(count)
-        .map_err(|_| ImportError::AllocationFailed)?;
-    let mut identical = true;
-    let mut start = 0;
-    for i in 1..=count {
-        let end = bin_frame_boundary_with(width, extra, i);
-        let mut peaks = None;
-        for chunk in frames[start..end].chunks(crate::CANCEL_CHECK_FRAMES) {
-            crate::cancelled(cancel)?;
-            if let Some(pair) = scan_peaks_slice(chunk) {
-                include(&mut peaks, pair);
-            }
-            if identical {
-                identical = chunk
-                    .iter()
-                    .fold(0_u32, |diff, [l, r]| diff | (l.to_bits() ^ r.to_bits()))
-                    == 0;
-            }
-        }
-        bins.push(peaks.expect("each preview bin covers at least one frame"));
-        start = end;
-    }
-    let mut summary = Waveform::from_preview_peaks(frames.len(), playback_frames, bins)?;
-    summary.identical_channels = identical;
+    let summary = peaks.finish()?;
     crate::cancelled(cancel)?;
     Ok(summary)
 }

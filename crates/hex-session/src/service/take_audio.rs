@@ -168,17 +168,18 @@ pub fn preview_excerpt(
     project_rate: u32,
     cancel: &AtomicBool,
 ) -> Result<super::AudioPreview, String> {
-    let mut summary = ExcerptSummary::new(take, &range, project_rate)?;
+    let mut summary = excerpt_summary(take, &range, project_rate)?;
     let mut source = open(take, READ_BLOCK)?;
     let mut buffer = [[0.0; 2]; READ_BLOCK];
-    while summary.processed < summary.frames {
+    let frames = range.end - range.start;
+    while (summary.processed() as u64) < frames {
         if cancel.load(Ordering::Relaxed) {
             return Err("take preview canceled".into());
         }
-        let count = (summary.frames - summary.processed).min(READ_BLOCK as u64) as usize;
+        let count = (frames - summary.processed() as u64).min(READ_BLOCK as u64) as usize;
         let at = range
             .start
-            .checked_add(summary.processed)
+            .checked_add(summary.processed() as u64)
             .ok_or("take range overflows")?;
         read_block(&mut source, at, &mut buffer[..count], range.end)?;
         summary.observe(&buffer[..count]).map_err(str::to_owned)?;
@@ -186,8 +187,8 @@ pub fn preview_excerpt(
     if cancel.load(Ordering::Relaxed) {
         return Err("take preview canceled".into());
     }
-    let playback_frames = summary.playback_frames;
-    let waveform = summary.waveform().map_err(|error| error.to_string())?;
+    let playback_frames = summary.playback_frames() as u64;
+    let waveform = summary.finish().map_err(|error| error.to_string())?;
     Ok(super::AudioPreview {
         playback_frames,
         sample_rate: project_rate,
@@ -195,105 +196,24 @@ pub fn preview_excerpt(
     })
 }
 
-struct ExcerptSummary {
-    frames: u64,
-    processed: u64,
-    index: usize,
-    playback_frames: u64,
-    size: usize,
-    bins: Vec<[hex_media::waveform::Peak; 2]>,
-    identical_channels: bool,
-}
-
-impl ExcerptSummary {
-    fn new(
-        take: TakeSource<'_>,
-        range: &std::ops::Range<u64>,
-        project_rate: u32,
-    ) -> Result<Self, String> {
-        use hex_media::waveform::Peak;
-        let frames = range.end.saturating_sub(range.start);
-        if frames == 0 || range.end > take.frames {
-            return Err("select a nonempty range inside the retained take".into());
-        }
-        let playback_frames =
-            hex_project::converted_frame_count(frames, take.sample_rate, project_rate)
-                .map_err(|error| error.to_string())?;
-        let count = BINS.min(frames).min(playback_frames);
-        if count == 0 {
-            return Err("the selected range is shorter than one project frame".into());
-        }
-        let count = usize::try_from(count).map_err(|error| error.to_string())?;
-        let size = usize::try_from(playback_frames).map_err(|error| error.to_string())?;
-        let mut bins = Vec::new();
-        bins.try_reserve_exact(count)
+fn excerpt_summary(
+    take: TakeSource<'_>,
+    range: &std::ops::Range<u64>,
+    project_rate: u32,
+) -> Result<hex_media::waveform::PeakBuilder, String> {
+    let frames = range.end.saturating_sub(range.start);
+    if frames == 0 || range.end > take.frames {
+        return Err("select a nonempty range inside the retained take".into());
+    }
+    let playback_frames =
+        hex_project::converted_frame_count(frames, take.sample_rate, project_rate)
             .map_err(|error| error.to_string())?;
-        bins.resize(
-            count,
-            [Peak {
-                min: f32::INFINITY,
-                max: f32::NEG_INFINITY,
-            }; 2],
-        );
-        Ok(Self {
-            frames,
-            processed: 0,
-            index: 0,
-            playback_frames,
-            size,
-            bins,
-            identical_channels: true,
-        })
+    if playback_frames == 0 {
+        return Err("the selected range is shorter than one project frame".into());
     }
-
-    fn observe(&mut self, mut samples: &[[f32; 2]]) -> Result<(), &'static str> {
-        if samples.len() as u64 > self.frames - self.processed {
-            return Err("take preview exceeds selected range");
-        }
-        let count = self.bins.len() as u64;
-        let width = self.frames / count;
-        let extra = self.frames % count;
-        while !samples.is_empty() {
-            // Match the waveform cache's source geometry independent of
-            // the render worker's block boundaries.
-            let next = self.index as u64 + 1;
-            let end = width * next + extra.min(next);
-            let take = (end - self.processed).min(samples.len() as u64) as usize;
-            let (block, rest) = samples.split_at(take);
-            let peaks = &mut self.bins[self.index];
-            for frame in block {
-                if !frame.iter().all(|sample| sample.is_finite()) {
-                    return Err("render produced a non-finite sample");
-                }
-                self.identical_channels &= frame[0].to_bits() == frame[1].to_bits();
-                for (peak, sample) in peaks.iter_mut().zip(frame) {
-                    peak.min = peak.min.min(*sample);
-                    peak.max = peak.max.max(*sample);
-                }
-            }
-            self.processed += take as u64;
-            if self.processed == end {
-                self.index += 1;
-            }
-            samples = rest;
-        }
-        Ok(())
-    }
-
-    fn waveform(self) -> Result<hex_media::waveform::Waveform, hex_media::ImportError> {
-        if self.processed != self.frames {
-            return Err(hex_media::ImportError::Invalid("incomplete take preview"));
-        }
-        let original = usize::try_from(self.frames)
-            .map_err(|_| hex_media::ImportError::LimitExceeded("take preview frames"))?;
-        let waveform =
-            hex_media::waveform::Waveform::from_preview_peaks(original, self.size, self.bins)?;
-        if self.identical_channels {
-            waveform.with_identical_channels()
-        } else {
-            Ok(waveform)
-        }
-    }
+    let size = usize::try_from(playback_frames).map_err(|error| error.to_string())?;
+    let original = usize::try_from(frames).map_err(|e| e.to_string())?;
+    hex_media::waveform::PeakBuilder::new(original, size, BINS as usize).map_err(|e| e.to_string())
 }
 
 /// An immutable original-rate excerpt and its drop-time geometry at the
@@ -326,9 +246,9 @@ pub fn prepare_excerpt(
         return Err("select a nonempty range inside the retained take".into());
     }
     let mut source = open(take, READ_BLOCK)?;
-    let mut summary = ExcerptSummary::new(take, &range, project_rate)?;
-    let frames = summary.frames;
-    let playback_frames = summary.playback_frames;
+    let mut summary = excerpt_summary(take, &range, project_rate)?;
+    let frames = range.end - range.start;
+    let playback_frames = summary.playback_frames() as u64;
     let stem = take
         .path
         .file_stem()
@@ -352,7 +272,7 @@ pub fn prepare_excerpt(
                 }
                 let at = range
                     .start
-                    .checked_add(summary.processed)
+                    .checked_add(summary.processed() as u64)
                     .ok_or(ExportError::Invalid("take range overflows"))?;
                 read_block(&mut source, at, window, range.end).map_err(ExportError::Media)?;
                 summary.observe(window).map_err(ExportError::Invalid)?;
@@ -361,7 +281,7 @@ pub fn prepare_excerpt(
         })
         .map_err(|error| super::export_error_text(&error))?;
     let retained_stage = report.retained_stage;
-    let waveform = summary.waveform();
+    let waveform = summary.finish();
     #[cfg(test)]
     let waveform = match excerpt_failure_hook::run(&path) {
         Some(error) => Err(error),
@@ -454,13 +374,13 @@ mod tests {
         let mut pcm = vec![[0.0; 2]; 1536];
         pcm[768] = [1.0; 2];
         for rate in [32_000, 48_000, 96_000] {
-            let mut summary = super::ExcerptSummary::new(take, &(0..take.frames), rate).unwrap();
+            let mut summary = super::excerpt_summary(take, &(0..take.frames), rate).unwrap();
             assert!(summary.observe(&[[f32::NAN, 0.0]]).is_err());
             for chunk in pcm.chunks(17) {
                 summary.observe(chunk).unwrap();
             }
             assert!(summary.observe(&[[0.; 2]]).is_err());
-            let wave = summary.waveform().unwrap();
+            let wave = summary.finish().unwrap();
             let mid = wave.source_frames() / 2;
             assert_eq!(wave.peaks_for_frames(0, mid).unwrap()[0].max, 0.);
             assert_eq!(wave.peaks_for_frames(mid, mid + 1).unwrap()[0].max, 1.);

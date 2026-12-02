@@ -688,3 +688,14 @@ fn preview_maps_playback_ranges_to_source_bins_without_moving_transients() {
         assert_eq!(peak(0, extent), 1.0);
     }
 }
+
+#[test]
+fn invalid_peak_blocks_leave_the_partial_summary_unchanged() {
+    let mut summary = PeakBuilder::new(4, 4, 1).unwrap();
+    summary.observe(&[[0.; 2]]).unwrap();
+    assert!(summary.observe(&[[1.; 2], [f32::INFINITY; 2]]).is_err());
+    assert_eq!(summary.processed(), 1);
+    summary.observe(&[[0.; 2]; 3]).unwrap();
+    assert_eq!(summary.finish().unwrap().bins()[0][0].max, 0.);
+    assert!(PeakBuilder::new(4, 4, 2).unwrap().finish().is_err());
+}

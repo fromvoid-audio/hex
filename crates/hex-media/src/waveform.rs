@@ -28,8 +28,8 @@ use summarize::sparse_peaks;
 #[cfg(test)]
 use summarize::summarize_slice_with_check;
 pub use summarize::{
-    summarize, summarize_peaks, summarize_peaks_cancellable, summarize_preview, summarize_repeated,
-    summarize_sparse,
+    PeakBuilder, summarize, summarize_peaks, summarize_peaks_cancellable, summarize_preview,
+    summarize_repeated, summarize_sparse,
 };
 pub const MAX_BINS: usize = 65_536;
 #[derive(Clone, Copy, Debug, PartialEq)]
