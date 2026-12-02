@@ -468,3 +468,58 @@ fn midi_expression_invariants_survive_source_shrink_note_edit_overwrite_stretch_
         *editor.project()
     );
 }
+
+#[test]
+fn oversized_split_controller_expansion_preserves_project_ids() {
+    let mut project = Project::new(48_000).unwrap();
+    let Created::Track(track) = project
+        .apply(Command::AddTrack {
+            name: "midi".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let length = BeatTime::from_quarters(MAX_MIDI_EXPRESSION_POINTS as u64 + 2).unwrap();
+    let Created::Clip(clip) = project
+        .apply(Command::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length,
+        })
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+    project
+        .apply(Command::SetMidiClipSource {
+            clip,
+            length,
+            source_start: BeatTime::ZERO,
+            source_length: BeatTime::ONE,
+            loop_start: BeatTime::ZERO,
+            loop_end: BeatTime::ONE,
+            looping: true,
+        })
+        .unwrap();
+    project
+        .apply(Command::SetMidiExpressionLane {
+            clip,
+            kind: MidiLaneKind::PitchBend,
+            points: vec![MidiLanePoint {
+                beat: BeatTime::ZERO,
+                channel: 0,
+                value: 100,
+            }],
+        })
+        .unwrap();
+    let before = project.snapshot();
+    let error = project
+        .apply(Command::SplitMidiClip {
+            clip,
+            beat: BeatTime::ONE,
+        })
+        .unwrap_err();
+    assert_eq!(error.0, "midi split expression point limit reached");
+    assert_eq!(project.snapshot(), before);
+}

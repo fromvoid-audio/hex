@@ -390,6 +390,14 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
                         0
                     };
                     let new_duration = occurrence.gate_duration();
+                    validate_note(
+                        occurrence.timeline_start(),
+                        new_duration,
+                        right_length,
+                        note.pitch,
+                        note.channel,
+                        note.velocity,
+                    )?;
                     let expression_points: Vec<NoteExpressionPoint> = note
                         .expression_points
                         .iter()
@@ -420,34 +428,19 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             if final_notes > MAX_NOTES {
                 return Err(Invalid("midi note limit reached"));
             }
-            let id_count = notes
-                .len()
-                .checked_add(1)
-                .ok_or(Invalid("midi split id count overflow"))?;
-            let (first_id, _) = project.allocate_id_range(id_count)?;
-            let right_id = ClipId(first_id);
-            for (index, note) in notes.iter_mut().enumerate() {
-                let id = first_id
-                    .checked_add(1)
-                    .and_then(|base| base.checked_add(index as u64))
-                    .ok_or(Invalid("project id space exhausted"))?;
-                note.id = NoteId(id);
-                validate_note(
-                    note.start,
-                    note.duration,
-                    right_length,
-                    note.pitch,
-                    note.channel,
-                    note.velocity,
-                )?;
-            }
-
             let right_volume = original.volume.materialized(
                 original.source_playback()?,
                 left_length,
                 original.length,
             )?;
             let right_lanes = materialize_expression_lanes(original.expression_lanes(), playback)?;
+            // All materialization can refuse. Consume identities only once
+            // the complete right-hand source is ready for publication.
+            let (first, last) = project.allocate_id_range(notes.len() + 1)?;
+            let right_id = ClipId(first);
+            for (note, id) in notes.iter_mut().zip(first + 1..=last) {
+                note.id = NoteId(id);
+            }
             let mut left = original;
             left.length = left_length;
             let right = MidiClip {
@@ -946,20 +939,18 @@ fn materialize_expression_lanes(
         let mut points = Vec::new();
         for point in &lane.points {
             let plan = projected.note_occurrences(point.beat, BeatTime::from_raw(1))?;
-            for occurrence in plan.iter() {
-                let beat = occurrence.timeline_start();
-                if beat < right_length {
-                    total_points = total_points
-                        .checked_add(1)
-                        .filter(|&count| count <= MAX_MIDI_EXPRESSION_POINTS)
-                        .ok_or(Invalid("midi split expression point limit reached"))?;
-                    points.push(MidiLanePoint {
-                        beat,
-                        channel: point.channel,
-                        value: point.value,
-                    });
-                }
+            let count = plan.count();
+            if count > (MAX_MIDI_EXPRESSION_POINTS - total_points) as u64 {
+                return Err(Invalid("midi split expression point limit reached"));
             }
+            total_points += count as usize;
+            points
+                .try_reserve(count as usize)
+                .map_err(|_| Invalid("could not reserve midi split expression points"))?;
+            points.extend(plan.iter().map(|occurrence| MidiLanePoint {
+                beat: occurrence.timeline_start(),
+                ..*point
+            }));
         }
         if !points.is_empty() {
             points.sort_by_key(|p| (p.beat.raw(), p.channel));
