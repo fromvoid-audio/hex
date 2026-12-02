@@ -4,20 +4,34 @@ use super::service_tests::{TestDir, next_event, wav_mono};
 use super::*;
 use std::{fs, path::Path};
 
-/// Overwrite `path` with same-length bytes that are not a WAV and restore its
-/// modified time, so its identity is unchanged but any decode would fail.
-pub(super) fn make_undecodable_keeping_identity(path: &Path) {
-    let metadata = fs::metadata(path).unwrap();
-    let modified = metadata.modified().unwrap();
-    let length = usize::try_from(metadata.len()).unwrap();
-    fs::write(path, vec![0xa5_u8; length]).unwrap();
-    fs::File::options()
-        .write(true)
-        .open(path)
-        .unwrap()
-        .set_modified(modified)
-        .unwrap();
-    assert!(hex_media::decode_wav_file(path, Limits::new(1 << 20, 1 << 20)).is_err());
+// Service workers run on separate threads. Only count the unique paths
+// registered by these fixtures, keeping parallel tests independent.
+static DECODES: std::sync::Mutex<std::collections::BTreeMap<PathBuf, usize>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+
+pub(super) fn record_decode(path: &Path) {
+    if let Some(count) = DECODES.lock().unwrap().get_mut(path) {
+        *count += 1;
+    }
+}
+
+pub(super) struct DecodeCount(PathBuf);
+
+impl DecodeCount {
+    pub(super) fn new(path: &Path) -> Self {
+        DECODES.lock().unwrap().insert(path.to_owned(), 0);
+        Self(path.to_owned())
+    }
+
+    pub(super) fn get(&self) -> usize {
+        DECODES.lock().unwrap()[&self.0]
+    }
+}
+
+impl Drop for DecodeCount {
+    fn drop(&mut self) {
+        DECODES.lock().unwrap().remove(&self.0);
+    }
 }
 
 fn run(service: &Service, request: Request) -> Event {
@@ -31,9 +45,10 @@ fn run(service: &Service, request: Request) -> Event {
 fn unchanged_file_reimports_through_every_request_without_decoding() {
     let directory = TestDir::new();
     let path = directory.0.join("loop.wav");
+    let decodes = DecodeCount::new(&path);
     fs::write(&path, wav_mono(&[1_000, -2_000, 3_000, -4_000])).unwrap();
     // The first import fills the entire resident frame budget. Every further
-    // clip must use its existing media, even though decoding would now fail.
+    // clip must use its existing media without another decode.
     let service = Service::new(48_000, 16, 4).unwrap();
     next_event(&service);
     let imported = run(&service, Request::Import(path.clone()));
@@ -48,7 +63,7 @@ fn unchanged_file_reimports_through_every_request_without_decoding() {
     .project
     .scenes()[0]
         .id();
-    make_undecodable_keeping_identity(&path);
+    assert_eq!(decodes.get(), 1);
 
     for request in [
         Request::Import(path.clone()),
@@ -81,6 +96,7 @@ fn unchanged_file_reimports_through_every_request_without_decoding() {
         .project
         .clone();
     assert_eq!(project.tracks().len(), 4);
+    assert_eq!(decodes.get(), 1);
     assert_eq!(project.track(track).unwrap().clips().len(), 3);
     assert!(project.session_cell(track, scene).is_some());
 
@@ -139,6 +155,7 @@ fn changed_file_decodes_again_as_a_new_asset() {
 fn fifo_new_track_gain_is_atomic_and_reuses_resident_audio() {
     let directory = TestDir::new();
     let path = directory.0.join("gain.wav");
+    let decodes = DecodeCount::new(&path);
     fs::write(&path, wav_mono(&[1000, -2000, 3000, -4000])).unwrap();
     let service = Service::new(48_000, 16, 8_000_000).unwrap();
     next_event(&service);
@@ -168,7 +185,7 @@ fn fifo_new_track_gain_is_atomic_and_reuses_resident_audio() {
     assert_eq!(undo.state.project.tracks(), first.state.project.tracks());
     let redo = run(&service, Request::Redo);
     assert_eq!(redo.state.project, after);
-    make_undecodable_keeping_identity(&path);
+    assert_eq!(decodes.get(), 1);
     let reused = run(
         &service,
         Request::ImportToNewTrackWithGain {
@@ -179,6 +196,7 @@ fn fifo_new_track_gain_is_atomic_and_reuses_resident_audio() {
         },
     );
     assert_eq!(reused.state.project.assets().count(), 1);
+    assert_eq!(decodes.get(), 1);
     assert_eq!(reused.state.project.tracks().last().unwrap().gain(), 0.5);
     let before = reused.state.project.clone();
     service

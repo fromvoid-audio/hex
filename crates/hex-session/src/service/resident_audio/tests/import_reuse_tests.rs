@@ -1,7 +1,7 @@
 //! The resident-publication import path reuses an unchanged resident file
 //! without decoding it and decodes a changed file as a new asset.
 use super::*;
-use crate::service::import_reuse_tests::make_undecodable_keeping_identity;
+use crate::service::import_reuse_tests::DecodeCount;
 use crate::service::service_tests::{TestDir, wav_mono};
 use std::fs;
 
@@ -9,6 +9,7 @@ use std::fs;
 fn resident_publication_reuses_an_unchanged_file_and_decodes_a_changed_one() {
     let directory = TestDir::new();
     let path = directory.0.join("hit.wav");
+    let decodes = DecodeCount::new(&path);
     fs::write(&path, wav_mono(&[2_000, -2_000, 4_000])).unwrap();
     let retained = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES * 2;
     let service = Service::with_audio_sink_and_native_reservation(
@@ -44,7 +45,7 @@ fn resident_publication_reuses_an_unchanged_file_and_decodes_a_changed_one() {
         .unwrap();
     let imported = run(Request::Import(path.clone()));
     let track = imported.state.project.tracks()[0].id();
-    make_undecodable_keeping_identity(&path);
+    assert_eq!(decodes.get(), 1);
 
     let reused = run(Request::ImportToTrack {
         path: path.clone(),
@@ -52,6 +53,7 @@ fn resident_publication_reuses_an_unchanged_file_and_decodes_a_changed_one() {
         start: 10,
     });
     assert_eq!(reused.state.project.assets().count(), 1);
+    assert_eq!(decodes.get(), 1);
     assert_eq!(reused.state.project.track(track).unwrap().clips().len(), 2);
     let undone = run(Request::Undo);
     // Undo keeps the id allocator's high-water mark, so compare content.
@@ -69,6 +71,7 @@ fn resident_publication_reuses_an_unchanged_file_and_decodes_a_changed_one() {
 
     fs::write(&path, wav_mono(&[1_000; 5])).unwrap();
     let decoded = run(Request::Import(path));
+    assert_eq!(decodes.get(), 2);
     let frames = decoded
         .state
         .project
@@ -82,6 +85,7 @@ fn resident_publication_reuses_an_unchanged_file_and_decodes_a_changed_one() {
 fn resident_publication_captures_new_track_gain_and_reuses_media() {
     let directory = TestDir::new();
     let path = directory.0.join("gain.wav");
+    let decodes = DecodeCount::new(&path);
     fs::write(&path, wav_mono(&[2000, -2000, 4000])).unwrap();
     let retained = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES * 2;
     let service = Service::with_audio_sink_and_native_reservation(
@@ -124,10 +128,11 @@ fn resident_publication_captures_new_track_gain_and_reuses_media() {
     };
     let first = submit(0.25);
     assert_eq!(first.state.project.tracks()[0].gain(), 0.25);
-    make_undecodable_keeping_identity(&path);
+    assert_eq!(decodes.get(), 1);
     let second = submit(0.5);
     assert_eq!(second.state.project.tracks()[1].gain(), 0.5);
     assert_eq!(second.state.project.assets().count(), 1);
+    assert_eq!(decodes.get(), 1);
     service.submit(Request::Undo).unwrap();
     let undone = service
         .events

@@ -147,6 +147,8 @@ impl ImportDecode {
         path: PathBuf,
         limits: Limits,
     ) -> Result<DecodedAudio, SessionError> {
+        #[cfg(test)]
+        super::import_reuse_tests::record_decode(&path);
         if self.recover {
             match crate::resident_import::decode_resident_import(&path) {
                 Ok(decoded) => return Ok(decoded),
