@@ -7,6 +7,30 @@ pub(crate) struct DocumentHandle {
     pub(crate) path: PathBuf,
     pub(crate) token: FileToken,
     pub(crate) saved_quality: hex_engine::SavedOperatorQuality,
+    saved_media: Vec<PathBuf>,
+}
+
+impl DocumentHandle {
+    pub(crate) fn bound(path: PathBuf, token: FileToken, project: &Project) -> Self {
+        let base = path.parent().unwrap_or(Path::new("."));
+        let saved_media = project
+            .assets()
+            .map(|asset| {
+                let source = asset.path();
+                if source.is_absolute() {
+                    source.to_owned()
+                } else {
+                    base.join(source)
+                }
+            })
+            .collect();
+        Self {
+            path,
+            token,
+            saved_media,
+            saved_quality: hex_engine::SavedOperatorQuality::for_project(project),
+        }
+    }
 }
 
 pub(crate) struct SaveCurrentCommit {
@@ -49,7 +73,17 @@ fn is_recovery_destination(
 fn check_saved_export_destination(
     document: &DocumentHandle,
     destination: &Path,
+    replacing: bool,
 ) -> Result<(), String> {
+    const REFUSAL: &str = "export destination is saved project media; choose another path";
+    if matches_reserved_paths(destination, &document.saved_media) {
+        return Err(REFUSAL.into());
+    }
+    // For a confirmed replacement also protect new references authored by
+    // another writer. The usual unchanged case needs no project decode.
+    if !replacing || document.token.check_unchanged(&document.path).is_ok() {
+        return Ok(());
+    }
     let saved = hex_storage::load(&document.path).map_err(|error| {
         format!(
             "could not check saved project media · {}",
@@ -57,7 +91,7 @@ fn check_saved_export_destination(
         )
     })?;
     if export_destination_is_original_media(&saved, destination, document.path.parent()) {
-        return Err("export destination is saved project media; choose another path".into());
+        return Err(REFUSAL.into());
     }
     Ok(())
 }
@@ -76,13 +110,7 @@ pub(crate) fn save_document_as(
     match std::fs::symlink_metadata(&path) {
         Ok(_) => {
             let outcome = hex_storage::replace_confirmed(&path, project).map_err(lower)?;
-            let mut handle = DocumentHandle {
-                path,
-                token: outcome.token.clone(),
-                saved_quality: Default::default(),
-            };
-            let commit = apply_current_save_outcome(&mut handle, outcome, project);
-            Ok((handle, commit))
+            Ok(bind_replaced_save(outcome, project))
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let outcome = hex_storage::save_new_with_outcome(&path, project).map_err(lower)?;
@@ -132,11 +160,7 @@ pub(crate) fn bind_new_save(
         },
     };
     (
-        DocumentHandle {
-            path: outcome.path,
-            token: outcome.token,
-            saved_quality: hex_engine::SavedOperatorQuality::for_project(project),
-        },
+        DocumentHandle::bound(outcome.path, outcome.token, project),
         commit,
     )
 }
@@ -149,10 +173,16 @@ pub(crate) fn apply_current_save_outcome(
     outcome: hex_storage::ReplaceOutcome,
     project: &hex_project::Project,
 ) -> SaveCurrentCommit {
-    document.path = outcome.path.clone();
-    document.token = outcome.token;
-    document.saved_quality = hex_engine::SavedOperatorQuality::for_project(project);
-    match outcome.warning {
+    let (bound, commit) = bind_replaced_save(outcome, project);
+    *document = bound;
+    commit
+}
+
+fn bind_replaced_save(
+    outcome: hex_storage::ReplaceOutcome,
+    project: &Project,
+) -> (DocumentHandle, SaveCurrentCommit) {
+    let commit = match outcome.warning {
         Some(warning) => SaveCurrentCommit {
             dirty: true,
             status: "project was published, but durability could not be confirmed".into(),
@@ -170,7 +200,11 @@ pub(crate) fn apply_current_save_outcome(
             status: save_status::saved_status(&outcome.metadata_warnings),
             error: None,
         },
-    }
+    };
+    (
+        DocumentHandle::bound(outcome.path, outcome.token, project),
+        commit,
+    )
 }
 
 pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlFlow<()> {
@@ -448,8 +482,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 ) {
                     Err("export destination is original media; choose another path".to_owned())
                 } else if let Some(document) = ctx.worker.document.as_ref()
-                    && matches!(controlled.publication, hex_export::Publication::Replace(_))
-                    && let Err(error) = check_saved_export_destination(document, &path)
+                    && let Err(error) = check_saved_export_destination(
+                        document,
+                        &path,
+                        matches!(controlled.publication, hex_export::Publication::Replace(_)),
+                    )
                 {
                     Err(error)
                 } else {
