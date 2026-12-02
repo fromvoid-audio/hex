@@ -4,6 +4,8 @@
 use super::*;
 
 impl crate::inline_owned::InlineRuntimeState for FilterRuntime {
+    type BlockScratch = ();
+
     #[inline]
     fn copy_state_from(&mut self, source: &Self) {
         let Self {

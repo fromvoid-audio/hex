@@ -29,14 +29,16 @@ use hex_lattice_contract::{
 };
 use std::any::Any;
 
-use crate::oversampling::{BLOCK_CHUNK, Kernel, LATENCY_FRAMES, Oversampler, Shaper};
+use crate::oversampling::{
+    BLOCK_CHUNK, Kernel, LATENCY_FRAMES, OversampleScratch, Oversampler, Shaper,
+};
 #[cfg(test)]
 use kernels::ASYMMETRY_BIAS;
 use kernels::{
     AsymmetricPedal, Channel, SETTLED_BLOCK_CHUNK, quiet, run_overdrive_post_stereo_buffered,
     run_overdrive_post_stereo_settled, run_overdrive_pre_band_stereo, samples_all_finite,
 };
-pub use runtime::OverdriveRuntime;
+pub use runtime::{OverdriveBlockScratch, OverdriveRuntime};
 
 pub const OVERDRIVE_TYPE_ID: DeviceTypeId = DeviceTypeId::from_static("hex.overdrive");
 pub const OVERDRIVE_STATE_VERSION: u32 = 1;

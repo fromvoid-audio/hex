@@ -259,10 +259,25 @@ impl Shaper for BassShaper {
     }
     #[inline]
     fn antiderivative_slice(&self, xs: &[f64], out: &mut [f64]) {
+        let mut abs_scratch = [0.0_f64; 128];
+        self.antiderivative_slice_with_scratch(xs, out, &mut abs_scratch);
+    }
+    #[inline]
+    fn antiderivative_slice_with_scratch(
+        &self,
+        xs: &[f64],
+        out: &mut [f64],
+        abs_scratch: &mut [f64; 128],
+    ) {
         let n = xs.len().min(out.len());
         let src = &xs[..n];
         let dst = &mut out[..n];
-        hex_dsp::fast_ln_cosh_f64_shifted_slice(src, BASS_SHAPER_BIAS, dst);
+        hex_dsp::fast_ln_cosh_f64_shifted_slice_with_scratch(
+            src,
+            BASS_SHAPER_BIAS,
+            dst,
+            abs_scratch,
+        );
         for (d, &x) in dst.iter_mut().zip(src) {
             *d = (*d - BASS_SHAPER_F0 - x * BASS_SHAPER_TB) * BASS_SHAPER_INV_SECH2;
         }

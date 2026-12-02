@@ -40,7 +40,38 @@ pub struct SaturatorRuntime {
     pub(super) tail_limit: u32,
 }
 
+const CLEAN_FULL_WET_CHUNK: usize = 256;
+
+/// Control-allocated per-instance scratch owned by [`crate::InlineOwnedRuntime`]
+/// to reuse oversampling and settled block staging buffers across audio blocks
+/// without per-block stack zero-initialization or callback allocation.
+pub struct SaturatorBlockScratch {
+    oversample: OversampleScratch,
+    left: [f32; CLEAN_FULL_WET_CHUNK],
+    right: [f32; CLEAN_FULL_WET_CHUNK],
+    wet_l: [f64; BLOCK_CHUNK],
+    wet_r: [f64; BLOCK_CHUNK],
+    dry_l: [f64; BLOCK_CHUNK],
+    dry_r: [f64; BLOCK_CHUNK],
+}
+
+impl Default for SaturatorBlockScratch {
+    fn default() -> Self {
+        Self {
+            oversample: OversampleScratch::new(),
+            left: [0.0; CLEAN_FULL_WET_CHUNK],
+            right: [0.0; CLEAN_FULL_WET_CHUNK],
+            wet_l: [0.0; BLOCK_CHUNK],
+            wet_r: [0.0; BLOCK_CHUNK],
+            dry_l: [0.0; BLOCK_CHUNK],
+            dry_r: [0.0; BLOCK_CHUNK],
+        }
+    }
+}
+
 impl crate::inline_owned::InlineRuntimeState for SaturatorRuntime {
+    type BlockScratch = SaturatorBlockScratch;
+
     #[inline]
     fn copy_settled_state_from(&mut self, source: &Self) {
         let Self {
@@ -84,6 +115,63 @@ impl crate::inline_owned::InlineRuntimeState for SaturatorRuntime {
         }
         self.ws_tag = *ws_tag;
         self.silent_frames = *silent_frames;
+    }
+
+    #[inline]
+    fn process_block_with_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        _resources: &dyn hex_lattice::DeviceResources,
+        scratch: &mut Self::BlockScratch,
+    ) {
+        self.process_block_settled_with_scratch(frames, false, scratch);
+    }
+
+    #[inline]
+    fn process_block_with_clock_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        _clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
+        _resources: &dyn hex_lattice::DeviceResources,
+        scratch: &mut Self::BlockScratch,
+    ) {
+        self.process_block_settled_with_scratch(frames, false, scratch);
+    }
+
+    #[inline]
+    fn process_bypassed_block_with_clock_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        _clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
+        _resources: &dyn hex_lattice::DeviceResources,
+        scratch: &mut Self::BlockScratch,
+    ) {
+        self.finish_gain_ramp();
+        self.process_block_settled_with_scratch(frames, true, scratch);
+    }
+
+    #[inline]
+    fn process_block_with_automation_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        _clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
+        automation: &dyn hex_lattice::NativeParameterAutomation,
+        _resources: &dyn hex_lattice::DeviceResources,
+        scratch: &mut Self::BlockScratch,
+    ) -> Result<(), DeviceContractError> {
+        self.process_automated_with_scratch(frames, automation, false, scratch)
+    }
+
+    #[inline]
+    fn process_bypassed_block_with_automation_and_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        _clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
+        automation: &dyn hex_lattice::NativeParameterAutomation,
+        _resources: &dyn hex_lattice::DeviceResources,
+        scratch: &mut Self::BlockScratch,
+    ) -> Result<(), DeviceContractError> {
+        self.process_automated_with_scratch(frames, automation, true, scratch)
     }
 }
 
@@ -154,6 +242,7 @@ impl SaturatorRuntime {
     }
 
     #[inline]
+    #[allow(clippy::too_many_arguments)]
     fn shape_stereo_block(
         channels: &mut [Oversampler; 2],
         left: &mut [f32],
@@ -162,10 +251,11 @@ impl SaturatorRuntime {
         kernel: &Kernel,
         settings: SaturatorSettings,
         ws_tag: u8,
+        oversample_scratch: &mut OversampleScratch,
     ) {
         let [left_stage, right_stage] = channels;
         match settings.curve {
-            SaturationCurve::AnalogClip => Oversampler::process_stereo_block(
+            SaturationCurve::AnalogClip => Oversampler::process_stereo_block_with_scratch(
                 left_stage,
                 right_stage,
                 left,
@@ -173,8 +263,9 @@ impl SaturatorRuntime {
                 drive,
                 kernel,
                 &AnalogClip,
+                oversample_scratch,
             ),
-            SaturationCurve::DigitalClip => Oversampler::process_stereo_block(
+            SaturationCurve::DigitalClip => Oversampler::process_stereo_block_with_scratch(
                 left_stage,
                 right_stage,
                 left,
@@ -182,8 +273,9 @@ impl SaturatorRuntime {
                 drive,
                 kernel,
                 &DigitalClip,
+                oversample_scratch,
             ),
-            SaturationCurve::SoftSine => Oversampler::process_stereo_block(
+            SaturationCurve::SoftSine => Oversampler::process_stereo_block_with_scratch(
                 left_stage,
                 right_stage,
                 left,
@@ -191,8 +283,9 @@ impl SaturatorRuntime {
                 drive,
                 kernel,
                 &SoftSine,
+                oversample_scratch,
             ),
-            SaturationCurve::MediumCurve => Oversampler::process_stereo_block(
+            SaturationCurve::MediumCurve => Oversampler::process_stereo_block_with_scratch(
                 left_stage,
                 right_stage,
                 left,
@@ -200,8 +293,9 @@ impl SaturatorRuntime {
                 drive,
                 kernel,
                 &MediumCurve,
+                oversample_scratch,
             ),
-            SaturationCurve::HardCurve => Oversampler::process_stereo_block(
+            SaturationCurve::HardCurve => Oversampler::process_stereo_block_with_scratch(
                 left_stage,
                 right_stage,
                 left,
@@ -209,8 +303,9 @@ impl SaturatorRuntime {
                 drive,
                 kernel,
                 &HardCurve,
+                oversample_scratch,
             ),
-            SaturationCurve::SinoidFold => Oversampler::process_stereo_block(
+            SaturationCurve::SinoidFold => Oversampler::process_stereo_block_with_scratch(
                 left_stage,
                 right_stage,
                 left,
@@ -218,8 +313,9 @@ impl SaturatorRuntime {
                 drive,
                 kernel,
                 &SinoidFold,
+                oversample_scratch,
             ),
-            SaturationCurve::BassShaper => Oversampler::process_stereo_block(
+            SaturationCurve::BassShaper => Oversampler::process_stereo_block_with_scratch(
                 left_stage,
                 right_stage,
                 left,
@@ -227,10 +323,11 @@ impl SaturatorRuntime {
                 drive,
                 kernel,
                 &BassShaper,
+                oversample_scratch,
             ),
             SaturationCurve::Waveshaper => {
                 let shaper = Waveshaper::from_settings(settings, ws_tag);
-                Oversampler::process_stereo_block(
+                Oversampler::process_stereo_block_with_scratch(
                     left_stage,
                     right_stage,
                     left,
@@ -238,6 +335,7 @@ impl SaturatorRuntime {
                     drive,
                     kernel,
                     &shaper,
+                    oversample_scratch,
                 );
             }
         }
@@ -247,16 +345,12 @@ impl SaturatorRuntime {
     /// post-filters (Color/Base/DC) for a finite chunk of length `<= BLOCK_CHUNK`
     /// where `silent_frames + n < tail_limit` (or no filter tail flush can occur).
     #[inline(always)]
-    #[allow(clippy::too_many_arguments)]
     fn process_chunk_core(
         &mut self,
         chunk: &[StereoFrame],
         drive: f64,
         settings: SaturatorSettings,
-        wet_l: &mut [f64; BLOCK_CHUNK],
-        wet_r: &mut [f64; BLOCK_CHUNK],
-        dry_l: &mut [f64; BLOCK_CHUNK],
-        dry_r: &mut [f64; BLOCK_CHUNK],
+        scratch: &mut SaturatorBlockScratch,
     ) {
         let n = chunk.len();
         let base_active = settings.base_active();
@@ -266,8 +360,10 @@ impl SaturatorRuntime {
         let kernel = self.kernel;
         let ws_tag = self.ws_tag;
 
-        let mut left = [0.0_f32; BLOCK_CHUNK];
-        let mut right = [0.0_f32; BLOCK_CHUNK];
+        let left = &mut scratch.left[..n];
+        let right = &mut scratch.right[..n];
+        let dry_l = &mut scratch.dry_l[..n];
+        let dry_r = &mut scratch.dry_r[..n];
         for i in 0..n {
             let in_l_f32 = chunk[i][0];
             let in_r_f32 = chunk[i][1];
@@ -309,14 +405,17 @@ impl SaturatorRuntime {
 
         Self::shape_stereo_block(
             &mut self.channels,
-            &mut left[..n],
-            &mut right[..n],
+            left,
+            right,
             drive,
             kernel,
             settings,
             ws_tag,
+            &mut scratch.oversample,
         );
 
+        let wet_l = &mut scratch.wet_l[..n];
+        let wet_r = &mut scratch.wet_r[..n];
         if color_active || base_active || dc_filter {
             for i in 0..n {
                 let mut sl = f64::from(left[i]);
@@ -352,24 +451,24 @@ impl SaturatorRuntime {
     }
 
     /// Fast 256-frame settled path for full-wet clean curves (`wet == 1.0`,
-    /// `!bypassed`, no active Base/Color/DC IIR stages). Amortizes
-    /// `Oversampler::process_stereo_block` stack scratch zeroing 4x across the
-    /// full 256-frame block, updates `self.delay` from only the final
-    /// `LATENCY_FRAMES` (11) inputs, and skips intermediate `[f64; 64]` dry/wet
-    /// staging buffers.
+    /// `!bypassed`, no active Base/Color/DC IIR stages). Reuses the control-owned
+    /// `SaturatorBlockScratch` without per-block stack zeroing, updates `self.delay`
+    /// from only the final `LATENCY_FRAMES` (11) inputs, and skips intermediate
+    /// `[f64; 64]` dry/wet staging buffers.
     #[inline(never)]
-    fn process_block_settled_clean_full_wet(&mut self, frames: &mut [StereoFrame]) {
-        const CLEAN_CHUNK: usize = 256;
+    fn process_block_settled_clean_full_wet(
+        &mut self,
+        frames: &mut [StereoFrame],
+        scratch: &mut SaturatorBlockScratch,
+    ) {
         let settings = self.settings;
         let drive = self.drive_gain();
         let output_gain = self.output_gain();
         let soft_clip_out = settings.soft_clip_out;
         let kernel = self.kernel;
         let ws_tag = self.ws_tag;
-        let mut left = [0.0_f32; CLEAN_CHUNK];
-        let mut right = [0.0_f32; CLEAN_CHUNK];
 
-        for chunk in frames.chunks_mut(CLEAN_CHUNK) {
+        for chunk in frames.chunks_mut(CLEAN_FULL_WET_CHUNK) {
             let n = chunk.len();
             if !chunk.iter().all(|f| f[0].is_finite() && f[1].is_finite()) {
                 for frame in chunk {
@@ -396,37 +495,36 @@ impl SaturatorRuntime {
             }
             self.delay_index = idx;
 
-            for ((dst_l, dst_r), frame) in left[..n]
-                .iter_mut()
-                .zip(right[..n].iter_mut())
-                .zip(chunk.iter())
-            {
+            let left = &mut scratch.left[..n];
+            let right = &mut scratch.right[..n];
+            for ((dst_l, dst_r), frame) in left.iter_mut().zip(right.iter_mut()).zip(chunk.iter()) {
                 *dst_l = frame[0];
                 *dst_r = frame[1];
             }
 
             Self::shape_stereo_block(
                 &mut self.channels,
-                &mut left[..n],
-                &mut right[..n],
+                left,
+                right,
                 drive,
                 kernel,
                 settings,
                 ws_tag,
+                &mut scratch.oversample,
             );
 
             if !soft_clip_out && output_gain == 1.0 {
-                for (frame, (&l, &r)) in chunk.iter_mut().zip(left[..n].iter().zip(&right[..n])) {
+                for (frame, (&l, &r)) in chunk.iter_mut().zip(left.iter().zip(right.iter())) {
                     frame[0] = l;
                     frame[1] = r;
                 }
             } else if !soft_clip_out {
-                for (frame, (&l, &r)) in chunk.iter_mut().zip(left[..n].iter().zip(&right[..n])) {
+                for (frame, (&l, &r)) in chunk.iter_mut().zip(left.iter().zip(right.iter())) {
                     frame[0] = (f64::from(l) * output_gain) as f32;
                     frame[1] = (f64::from(r) * output_gain) as f32;
                 }
             } else {
-                for (frame, (&l, &r)) in chunk.iter_mut().zip(left[..n].iter().zip(&right[..n])) {
+                for (frame, (&l, &r)) in chunk.iter_mut().zip(left.iter().zip(right.iter())) {
                     frame[0] = soft_clip(f64::from(l) * output_gain) as f32;
                     frame[1] = soft_clip(f64::from(r) * output_gain) as f32;
                 }
@@ -435,6 +533,16 @@ impl SaturatorRuntime {
     }
 
     fn process_block_settled(&mut self, frames: &mut [StereoFrame], bypassed: bool) {
+        let mut scratch = SaturatorBlockScratch::default();
+        self.process_block_settled_with_scratch(frames, bypassed, &mut scratch);
+    }
+
+    fn process_block_settled_with_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        bypassed: bool,
+        scratch: &mut SaturatorBlockScratch,
+    ) {
         if self.is_quiescent()
             && frames
                 .iter()
@@ -457,17 +565,13 @@ impl SaturatorRuntime {
         let wet = f64::from(settings.dry_wet);
         let has_iir_tail = settings.has_active_filters() || settings.dc_filter;
         if !bypassed && !has_iir_tail && wet == 1.0 {
-            self.process_block_settled_clean_full_wet(frames);
+            self.process_block_settled_clean_full_wet(frames, scratch);
             return;
         }
         let dry_mix = 1.0 - wet;
         let drive = self.drive_gain();
         let output_gain = self.output_gain();
         let soft_clip_out = settings.soft_clip_out;
-        let mut wet_l = [0.0_f64; BLOCK_CHUNK];
-        let mut wet_r = [0.0_f64; BLOCK_CHUNK];
-        let mut dry_l = [0.0_f64; BLOCK_CHUNK];
-        let mut dry_r = [0.0_f64; BLOCK_CHUNK];
         for chunk in frames.chunks_mut(BLOCK_CHUNK) {
             let n = chunk.len();
             let near_iir_flush =
@@ -478,12 +582,14 @@ impl SaturatorRuntime {
                 }
                 continue;
             }
-            self.process_chunk_core(
-                chunk, drive, settings, &mut wet_l, &mut wet_r, &mut dry_l, &mut dry_r,
-            );
+            self.process_chunk_core(chunk, drive, settings, scratch);
             if bypassed {
                 continue;
             }
+            let wet_l = &scratch.wet_l[..n];
+            let wet_r = &scratch.wet_r[..n];
+            let dry_l = &scratch.dry_l[..n];
+            let dry_r = &scratch.dry_r[..n];
             if wet == 0.0 {
                 for i in 0..n {
                     chunk[i][0] = dry_l[i] as f32;
@@ -515,12 +621,60 @@ impl SaturatorRuntime {
         }
     }
 
+    fn process_automated_with_scratch(
+        &mut self,
+        frames: &mut [StereoFrame],
+        values: &dyn hex_lattice::NativeParameterAutomation,
+        bypassed: bool,
+        scratch: &mut SaturatorBlockScratch,
+    ) -> Result<(), DeviceContractError> {
+        if bypassed {
+            self.finish_gain_ramp();
+        }
+        let mut resolved = self
+            .controls
+            .resolve_block(&BINDINGS, values, frames.len())?;
+        if frames.is_empty() {
+            return Ok(());
+        }
+        if resolved.is_constant_block() {
+            self.apply_automation(values, &mut resolved, 0)?;
+            if bypassed {
+                self.finish_gain_ramp();
+            }
+            self.process_block_settled_with_scratch(frames, bypassed, scratch);
+            return Ok(());
+        }
+        if !bypassed
+            && let Some((_, param_id)) = resolved.single_varying_lane()
+            && (param_id == parameter::DRY_WET || param_id == parameter::OUTPUT)
+        {
+            self.process_post_shaper_automated_block(
+                frames,
+                values,
+                &mut resolved,
+                param_id,
+                scratch,
+            )?;
+            return Ok(());
+        }
+        for (offset, frame) in frames.iter_mut().enumerate() {
+            self.apply_automation(values, &mut resolved, offset)?;
+            if bypassed {
+                self.finish_gain_ramp();
+            }
+            self.render_frame(frame, bypassed);
+        }
+        Ok(())
+    }
+
     fn process_post_shaper_automated_block(
         &mut self,
         frames: &mut [StereoFrame],
         values: &dyn hex_lattice::NativeParameterAutomation,
         resolved: &mut crate::parameter_binding::Resolved<PARAM_COUNT>,
         param_id: ParameterId,
+        scratch: &mut SaturatorBlockScratch,
     ) -> Result<(), DeviceContractError> {
         self.apply_automation(values, resolved, 0)?;
         let is_output = param_id == parameter::OUTPUT;
@@ -543,10 +697,6 @@ impl SaturatorRuntime {
         let has_iir_tail = settings.has_active_filters() || settings.dc_filter;
         let binding_idx = if is_output { 1 } else { 2 };
 
-        let mut wet_l = [0.0_f64; BLOCK_CHUNK];
-        let mut wet_r = [0.0_f64; BLOCK_CHUNK];
-        let mut dry_l = [0.0_f64; BLOCK_CHUNK];
-        let mut dry_r = [0.0_f64; BLOCK_CHUNK];
         let mut lane_vals = [0.0_f64; BLOCK_CHUNK];
         let mut fast_synced = true;
 
@@ -600,9 +750,11 @@ impl SaturatorRuntime {
                 continue;
             }
 
-            self.process_chunk_core(
-                chunk, drive, settings, &mut wet_l, &mut wet_r, &mut dry_l, &mut dry_r,
-            );
+            self.process_chunk_core(chunk, drive, settings, scratch);
+            let wet_l = &scratch.wet_l[..n];
+            let wet_r = &scratch.wet_r[..n];
+            let dry_l = &scratch.dry_l[..n];
+            let dry_r = &scratch.dry_r[..n];
             if is_output {
                 if static_wet == 0.0 {
                     for i in 0..n {
@@ -847,56 +999,20 @@ impl NativeProcessorRuntime for SaturatorRuntime {
         frames: &mut [StereoFrame],
         _clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
         values: &dyn hex_lattice::NativeParameterAutomation,
-        resources: &dyn hex_lattice::DeviceResources,
+        _resources: &dyn hex_lattice::DeviceResources,
     ) -> Result<(), DeviceContractError> {
-        let mut resolved = self
-            .controls
-            .resolve_block(&BINDINGS, values, frames.len())?;
-        if frames.is_empty() {
-            return Ok(());
-        }
-        if resolved.is_constant_block() {
-            self.apply_automation(values, &mut resolved, 0)?;
-            self.process_block(frames, resources);
-            return Ok(());
-        }
-        if let Some((_, param_id)) = resolved.single_varying_lane()
-            && (param_id == parameter::DRY_WET || param_id == parameter::OUTPUT)
-        {
-            self.process_post_shaper_automated_block(frames, values, &mut resolved, param_id)?;
-            return Ok(());
-        }
-        for (offset, frame) in frames.iter_mut().enumerate() {
-            self.apply_automation(values, &mut resolved, offset)?;
-            self.render_frame(frame, false);
-        }
-        Ok(())
+        let mut scratch = SaturatorBlockScratch::default();
+        self.process_automated_with_scratch(frames, values, false, &mut scratch)
     }
     fn process_bypassed_block_with_automation(
         &mut self,
         frames: &mut [StereoFrame],
         _clock: Option<&dyn hex_lattice::NativeInstrumentClock>,
         values: &dyn hex_lattice::NativeParameterAutomation,
-        resources: &dyn hex_lattice::DeviceResources,
+        _resources: &dyn hex_lattice::DeviceResources,
     ) -> Result<(), DeviceContractError> {
-        self.finish_gain_ramp();
-        let mut resolved = self
-            .controls
-            .resolve_block(&BINDINGS, values, frames.len())?;
-        if frames.is_empty() {
-            return Ok(());
-        }
-        if resolved.is_constant_block() {
-            self.apply_automation(values, &mut resolved, 0)?;
-            self.process_bypassed_block(frames, resources);
-            return Ok(());
-        }
-        for (offset, frame) in frames.iter_mut().enumerate() {
-            self.apply_automation(values, &mut resolved, offset)?;
-            self.finish_gain_ramp();
-            self.render_frame(frame, true);
-        }
-        Ok(())
+        let mut scratch = SaturatorBlockScratch::default();
+        self.process_automated_with_scratch(frames, values, true, &mut scratch)
     }
 
     fn process_block(

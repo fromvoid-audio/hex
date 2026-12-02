@@ -36,7 +36,7 @@ pub use modulation_lfo::{InvalidLfo, LfoRate, LfoWaveform, ModulationLfo};
 pub use oversampling::{
     AdaaShaper, KaiserOversample8xKernel, OVERSAMPLE_8X_DRAIN_FRAMES, OVERSAMPLE_8X_FACTOR,
     OVERSAMPLE_8X_LATENCY_FRAMES, OVERSAMPLE_8X_PHASE_TAPS, OVERSAMPLE_8X_TAPS,
-    OVERSAMPLE_BLOCK_CHUNK, Oversampler8x, adaa_step,
+    OVERSAMPLE_BLOCK_CHUNK, Oversample8xScratch, Oversampler8x, adaa_step,
 };
 pub use random_hold::{InvalidRandomHold, RandomHold};
 pub use sinc_interpolator::{
@@ -51,6 +51,6 @@ pub use stereo::{InvalidMatrix, StereoFrame, StereoMatrix};
 pub use svf::{InvalidSvf, SvfFilter, SvfFrame, SvfMode, SvfOutputs, SvfSection, SvfSectionF32};
 pub use window::{
     bessel_i0, blackman_window, blackman_window_centered, fast_ln_cosh_f64, fast_ln_cosh_f64_8,
-    fast_ln_cosh_f64_shifted_slice, fast_ln_cosh_f64_slice, fast_ln_f64, fast_ln_f64_8,
-    kaiser_window, sinc, warm_ln_cosh_table,
+    fast_ln_cosh_f64_shifted_slice, fast_ln_cosh_f64_shifted_slice_with_scratch,
+    fast_ln_cosh_f64_slice, fast_ln_f64, fast_ln_f64_8, kaiser_window, sinc, warm_ln_cosh_table,
 };

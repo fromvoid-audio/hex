@@ -78,10 +78,20 @@ impl Shaper for AsymmetricPedal {
     }
     #[inline]
     fn antiderivative_slice(&self, xs: &[f64], out: &mut [f64]) {
+        let mut abs_scratch = [0.0_f64; 128];
+        self.antiderivative_slice_with_scratch(xs, out, &mut abs_scratch);
+    }
+    #[inline]
+    fn antiderivative_slice_with_scratch(
+        &self,
+        xs: &[f64],
+        out: &mut [f64],
+        abs_scratch: &mut [f64; 128],
+    ) {
         let n = xs.len().min(out.len());
         let src = &xs[..n];
         let dst = &mut out[..n];
-        hex_dsp::fast_ln_cosh_f64_shifted_slice(src, ASYMMETRY_BIAS, dst);
+        hex_dsp::fast_ln_cosh_f64_shifted_slice_with_scratch(src, ASYMMETRY_BIAS, dst, abs_scratch);
         let tb = self.tb;
         let inv = self.inv_sech2;
         for (d, &x) in dst.iter_mut().zip(src) {
@@ -721,9 +731,9 @@ pub(super) fn run_overdrive_post_stereo_settled<const MIX_MODE: u8>(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_overdrive_post_stereo_buffered(
     n: usize,
-    band_l: &[f32; BLOCK_CHUNK],
-    band_r: &[f32; BLOCK_CHUNK],
-    delayed_peak: &[f64; BLOCK_CHUNK],
+    band_l: &[f32],
+    band_r: &[f32],
+    delayed_peak: &[f64],
     dc_pole: f64,
     tone: f64,
     attack: f64,
@@ -741,7 +751,11 @@ pub(super) fn run_overdrive_post_stereo_buffered(
     let mut dc_out = *dc_out_io;
     let mut tone_state = *tone_io;
     let mut env = *env_io;
-    let n = n.min(BLOCK_CHUNK);
+    let n = n
+        .min(BLOCK_CHUNK)
+        .min(band_l.len())
+        .min(band_r.len())
+        .min(delayed_peak.len());
     for i in 0..n {
         let inp = [f64::from(band_l[i]), f64::from(band_r[i])];
         dc_out = [
