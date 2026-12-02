@@ -80,12 +80,44 @@ pub(crate) fn contains_track_focal_ranges(project: &Project) -> bool {
         .any(|track| !track.focal_ranges().is_empty())
 }
 
-/// True when `project` should be saved directly as unified schema 126..=135
+fn clip_has_fade_endpoint_floors(clip: &hex_project::Clip) -> bool {
+    clip.fade().has_endpoint_floors()
+        || clip.retained_fade().has_endpoint_floors()
+        || clip.audio_edit().is_some_and(|edit| {
+            edit.domain.fade.has_endpoint_floors()
+                || edit.domain.events.as_ref().is_some_and(|sequence| {
+                    sequence.events.iter().any(|event| {
+                        event
+                            .fade
+                            .is_some_and(|fade| fade.shape().has_endpoint_floors())
+                    })
+                })
+        })
+}
+
+/// True when any clip, domain, event, or retained audio root in `project`
+/// carries a non-zero vertical fade endpoint floor, requiring schema 136
+/// (`fade_endpoint_floors`).
+pub(crate) fn contains_fade_endpoint_floors(project: &Project) -> bool {
+    project
+        .tracks()
+        .iter()
+        .flat_map(|track| track.clips())
+        .any(|clip| {
+            clip_has_fade_endpoint_floors(clip)
+                || clip
+                    .retained_audio_roots()
+                    .any(|root| clip_has_fade_endpoint_floors(&root.clip))
+        })
+}
+
+/// True when `project` should be saved directly as unified schema 126..=136
 /// rather than stacking historical post-112 `RawValue` wrappers.
 /// Projects with zero post-112 features retain their oldest compatible format;
 /// historical schemas `1..=125` remain readable via explicit versioned decoders.
 pub(crate) fn requires_manifest_schema(project: &Project) -> bool {
-    contains_track_focal_ranges(project)
+    contains_fade_endpoint_floors(project)
+        || contains_track_focal_ranges(project)
         || contains_auto_first_section(project)
         || contains_device_output_routes(project)
         || contains_midi_processor(project)

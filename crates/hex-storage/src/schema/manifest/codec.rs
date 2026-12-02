@@ -2,9 +2,9 @@
 use super::audio::{AliasesSer, SessionSer};
 use super::capabilities::{
     capabilities_for, contains_auto_first_section, contains_automation_curves_and_freeze,
-    contains_device_output_routes, contains_linked_scene_placements, contains_midi_expression,
-    contains_midi_processor, contains_session_follow_action, contains_track_focal_ranges,
-    contains_track_io_routing, validate_declared_capabilities,
+    contains_device_output_routes, contains_fade_endpoint_floors, contains_linked_scene_placements,
+    contains_midi_expression, contains_midi_processor, contains_session_follow_action,
+    contains_track_focal_ranges, contains_track_io_routing, validate_declared_capabilities,
 };
 use super::devices::{
     AssetDe, AssetSer, AudioFeedDto, DeviceDe, DeviceOutputRouteDto, DeviceSer, FrozenTrackDto,
@@ -20,9 +20,9 @@ use super::{SliceSeq, invalid};
 use crate::{
     AUTO_FIRST_SECTION_SCHEMA_VERSION, AUTOMATION_CURVES_AND_FREEZE_SCHEMA_VERSION,
     CAPABILITY_MANIFEST_SCHEMA_VERSION, DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION,
-    LINKED_SCENE_PLACEMENTS_SCHEMA_VERSION, MAX_PROJECT_DOCUMENT_BYTES,
-    MIDI_EXPRESSION_SCHEMA_VERSION, MIDI_PROCESSOR_SCHEMA_VERSION, Project,
-    SESSION_FOLLOW_ACTION_SCHEMA_VERSION, StorageError, TRACK_FOCAL_RANGES_SCHEMA_VERSION,
+    FADE_ENDPOINT_FLOORS_SCHEMA_VERSION, LINKED_SCENE_PLACEMENTS_SCHEMA_VERSION,
+    MAX_PROJECT_DOCUMENT_BYTES, MIDI_EXPRESSION_SCHEMA_VERSION, MIDI_PROCESSOR_SCHEMA_VERSION,
+    Project, SESSION_FOLLOW_ACTION_SCHEMA_VERSION, StorageError, TRACK_FOCAL_RANGES_SCHEMA_VERSION,
     TRACK_IO_ROUTING_SCHEMA_VERSION,
 };
 use hex_project::{MeterPoint, Snapshot, TempoPoint};
@@ -172,7 +172,9 @@ pub(crate) fn encode(project: &Project) -> Result<Vec<u8>, StorageError> {
             entries
         },
     };
-    let version = if contains_track_focal_ranges(project) {
+    let version = if contains_fade_endpoint_floors(project) {
+        FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
+    } else if contains_track_focal_ranges(project) {
         TRACK_FOCAL_RANGES_SCHEMA_VERSION
     } else if contains_auto_first_section(project) {
         AUTO_FIRST_SECTION_SCHEMA_VERSION
@@ -225,6 +227,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
                 | DEVICE_OUTPUT_ROUTES_SCHEMA_VERSION
                 | AUTO_FIRST_SECTION_SCHEMA_VERSION
                 | TRACK_FOCAL_RANGES_SCHEMA_VERSION
+                | FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
         )
     {
         return Err(StorageError::Invalid(
@@ -331,6 +334,16 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
     {
         return Err(StorageError::Invalid(
             "schemas before 135 cannot carry track_focal_ranges",
+        ));
+    }
+    if document.version < FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
+        && document
+            .capabilities
+            .iter()
+            .any(|cap| cap == "fade_endpoint_floors")
+    {
+        return Err(StorageError::Invalid(
+            "schemas before 136 cannot carry fade_endpoint_floors",
         ));
     }
 
@@ -489,6 +502,13 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Project, StorageError> {
     };
 
     let project = Project::from_snapshot(snapshot).map_err(invalid)?;
+    if document.version < FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
+        && contains_fade_endpoint_floors(&project)
+    {
+        return Err(StorageError::Invalid(
+            "schemas before 136 cannot carry fade_endpoint_floors",
+        ));
+    }
     let actual = capabilities_for(&project);
     if document.capabilities.len() != actual.len()
         || document

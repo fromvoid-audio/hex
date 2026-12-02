@@ -1514,8 +1514,8 @@ fn schema_135_round_trips_track_focal_ranges_migrates_legacy_and_refuses_downgra
     downgraded["version"] = serde_json::json!(crate::AUTO_FIRST_SECTION_SCHEMA_VERSION);
     assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
 
-    // Newer schemas beyond 135 are refused.
-    json["version"] = serde_json::json!(crate::TRACK_FOCAL_RANGES_SCHEMA_VERSION + 1);
+    // Newer schemas beyond newest are refused.
+    json["version"] = serde_json::json!(crate::NEWEST_SCHEMA_VERSION + 1);
     assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
 
     // Historical projects without focal ranges migrate cleanly with empty ranges.
@@ -1536,6 +1536,138 @@ fn schema_135_round_trips_track_focal_ranges_migrates_legacy_and_refuses_downgra
             .unwrap()
             .focal_ranges()
             .is_empty()
+    );
+}
+
+#[test]
+fn schema_136_round_trips_fade_endpoint_floors_migrates_legacy_and_refuses_downgrade() {
+    use hex_project::{ClipFade, Command, Created, Editor, Project};
+    use std::path::PathBuf;
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::AddTrack {
+            name: "guitar".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    let Created::Asset(asset) = editor
+        .execute(Command::AddAsset {
+            path: PathBuf::from("guitar.wav"),
+            sample_rate: 48_000,
+            frames: 48_000,
+        })
+        .unwrap()
+    else {
+        panic!("asset");
+    };
+    let Created::Clip(clip) = editor
+        .execute(Command::PlaceClip {
+            track,
+            asset,
+            start: 0,
+            duration: 48_000,
+            source_offset: 0,
+            source_length: 48_000,
+            looping: false,
+        })
+        .unwrap()
+    else {
+        panic!("clip");
+    };
+    let lifted = ClipFade::new(48_000, 0, 8_000, 12_000)
+        .unwrap()
+        .with_endpoint_floors(350, 725)
+        .unwrap();
+    editor
+        .execute(Command::SetClipFadeEnvelope { clip, fade: lifted })
+        .unwrap();
+    let project = editor.project().clone();
+    assert_eq!(
+        crate::schema_version_for(&project),
+        crate::FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
+    );
+
+    let encoded = crate::encode(&project).unwrap();
+    let mut json: Value = serde_json::from_slice(&encoded).unwrap();
+    assert_eq!(json["version"], crate::FADE_ENDPOINT_FLOORS_SCHEMA_VERSION);
+    assert!(
+        json["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|cap| cap == "fade_endpoint_floors")
+    );
+    let decoded = crate::decode(&encoded).unwrap();
+    assert_eq!(decoded, project);
+    assert_eq!(
+        decoded.clip(clip).unwrap().fade().endpoint_floors(),
+        [350, 725]
+    );
+
+    // Schema 135 must refuse fade_endpoint_floors payloads cleanly (with or without capability).
+    let mut downgraded = json.clone();
+    downgraded["version"] = serde_json::json!(crate::TRACK_FOCAL_RANGES_SCHEMA_VERSION);
+    assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
+    downgraded["capabilities"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|cap| cap != "fade_endpoint_floors");
+    assert!(crate::decode(&serde_json::to_vec(&downgraded).unwrap()).is_err());
+
+    // Newer schemas beyond NEWEST_SCHEMA_VERSION are refused.
+    json["version"] = serde_json::json!(crate::NEWEST_SCHEMA_VERSION + 1);
+    assert!(crate::decode(&serde_json::to_vec(&json).unwrap()).is_err());
+
+    // Projects without lifted floors stay compatible with earlier schemas and reopen with [0, 0].
+    let mut legacy = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let Created::Track(legacy_track) = legacy
+        .execute(Command::AddTrack { name: "vox".into() })
+        .unwrap()
+    else {
+        panic!("legacy track");
+    };
+    let Created::Asset(legacy_asset) = legacy
+        .execute(Command::AddAsset {
+            path: PathBuf::from("vox.wav"),
+            sample_rate: 48_000,
+            frames: 48_000,
+        })
+        .unwrap()
+    else {
+        panic!("legacy asset");
+    };
+    let Created::Clip(legacy_clip) = legacy
+        .execute(Command::PlaceClip {
+            track: legacy_track,
+            asset: legacy_asset,
+            start: 0,
+            duration: 48_000,
+            source_offset: 0,
+            source_length: 48_000,
+            looping: false,
+        })
+        .unwrap()
+    else {
+        panic!("legacy clip");
+    };
+    legacy
+        .execute(Command::SetClipFades {
+            clip: legacy_clip,
+            fade_in: 4_000,
+            fade_out: 4_000,
+        })
+        .unwrap();
+    assert!(
+        crate::schema_version_for(legacy.project()) < crate::FADE_ENDPOINT_FLOORS_SCHEMA_VERSION
+    );
+    let legacy_bytes = crate::encode(legacy.project()).unwrap();
+    let reopened = crate::decode(&legacy_bytes).unwrap();
+    assert_eq!(
+        reopened.clip(legacy_clip).unwrap().fade().endpoint_floors(),
+        [0, 0]
     );
 }
 

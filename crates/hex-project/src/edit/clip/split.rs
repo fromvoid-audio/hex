@@ -124,6 +124,7 @@ pub(super) fn preserve_crossfade_overlaps_on_split(
             let next = ClipFade::new(left.duration, 0, fade_in, fade_out)?
                 .with_shape(0, 0, current.in_curve(), original_fade.out_curve())?
                 .with_curve_positions(current.in_position(), original_fade.out_position())?
+                .with_endpoint_floors(current.in_floor(), original_fade.out_floor())?
                 .with_curve_laws([current.curve_laws()[0], original_fade.curve_laws()[1]]);
             if left.audio_edit().is_some() {
                 *left = left.with_authored_outer_fade(tempo, next)?;
@@ -152,6 +153,7 @@ pub(super) fn preserve_crossfade_overlaps_on_split(
             let next = ClipFade::new(right.duration, 0, fade_in, fade_out)?
                 .with_shape(0, 0, original_fade.in_curve(), current.out_curve())?
                 .with_curve_positions(original_fade.in_position(), current.out_position())?
+                .with_endpoint_floors(original_fade.in_floor(), current.out_floor())?
                 .with_curve_laws([original_fade.curve_laws()[0], current.curve_laws()[1]]);
             if right.audio_edit().is_some() {
                 *right = right.with_authored_outer_fade(tempo, next)?;

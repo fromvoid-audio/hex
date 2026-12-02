@@ -88,6 +88,7 @@ pub(crate) fn preview(
     let next = ClipFade::new(trimmed.duration, 0, fade_in, fade_out)?
         .with_shape(0, 0, fade.in_curve(), fade.out_curve())?
         .with_curve_positions(fade.in_position(), fade.out_position())?
+        .with_endpoint_floors(fade.in_floor(), fade.out_floor())?
         .with_curve_laws(fade.curve_laws());
     if trimmed.audio_edit().is_some() {
         crate::audio_edit::set_clip_fade_envelope(&mut trimmed, next, tempo)?;
@@ -157,5 +158,27 @@ mod tests {
         // Moving left edge past fade-in top (11_999) clamps at the upper sample.
         let clamped = preview(clip, TrimEdge::Left, 20_000, 48_000, tempo).unwrap();
         assert_eq!(clamped.start(), 11_999);
+
+        // Trimming a clip edge preserves lifted vertical fade endpoint floors.
+        let lifted = ClipFade::new(48_000, 0, 12_000, 8_000)
+            .unwrap()
+            .with_endpoint_floors(420, 610)
+            .unwrap();
+        editor
+            .execute(Command::SetClipFadeEnvelope {
+                clip: clip_id,
+                fade: lifted,
+            })
+            .unwrap();
+        let lifted_clip = editor.project().clip(clip_id).unwrap();
+        let trimmed = preview(
+            lifted_clip,
+            TrimEdge::Left,
+            4_000,
+            48_000,
+            editor.project().tempo_map(),
+        )
+        .unwrap();
+        assert_eq!(trimmed.fade().endpoint_floors(), [420, 610]);
     }
 }

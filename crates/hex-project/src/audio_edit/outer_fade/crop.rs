@@ -103,6 +103,7 @@ fn padded_frame_fade(
             original.in_curve(),
             original.out_curve(),
         )?
-        .with_curve_positions(original.in_position(), original.out_position())
+        .with_curve_positions(original.in_position(), original.out_position())?
+        .with_endpoint_floors(original.in_floor(), original.out_floor())
         .map(|fade| fade.with_curve_laws(original.curve_laws()))
 }

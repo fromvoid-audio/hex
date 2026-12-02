@@ -1,9 +1,9 @@
 //! Capability feature registry, schema version selection, and legacy refusal checks.
 use super::capabilities::{
     contains_auto_first_section, contains_automation_curves_and_freeze,
-    contains_device_output_routes, contains_linked_scene_placements, contains_midi_expression,
-    contains_midi_processor, contains_session_follow_action, contains_track_focal_ranges,
-    contains_track_io_routing,
+    contains_device_output_routes, contains_fade_endpoint_floors, contains_linked_scene_placements,
+    contains_midi_expression, contains_midi_processor, contains_session_follow_action,
+    contains_track_focal_ranges, contains_track_io_routing,
 };
 use crate::{CAPABILITY_MANIFEST_SCHEMA_VERSION, Project, StorageError};
 
@@ -188,6 +188,13 @@ pub(crate) const SCHEMA_FEATURES: &[SchemaFeature] = &[
         post_112_wrapper: false,
         legacy_refusal: "older schema cannot save an extended frame event root",
         present: crate::contains_extended_frame_events,
+    },
+    SchemaFeature {
+        capability: "fade_endpoint_floors",
+        schema_version: crate::FADE_ENDPOINT_FLOORS_SCHEMA_VERSION,
+        post_112_wrapper: false,
+        legacy_refusal: "older schema cannot save lifted fade endpoint floors",
+        present: contains_fade_endpoint_floors,
     },
     SchemaFeature {
         capability: "free_lfo_rate_route",
@@ -527,6 +534,7 @@ pub(crate) const SUPPORTED_CAPABILITIES: &[&str] = &[
     "event_warp_sources",
     "extended_automation_touch",
     "extended_frame_events",
+    "fade_endpoint_floors",
     "free_lfo_rate_route",
     "group_output_mute",
     "instrument_modulation",

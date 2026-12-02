@@ -51,6 +51,11 @@ fn fitted(shape: ClipFade, first: u64, end: u64, incoming: bool) -> Result<ClipF
         };
     let mut laws = shape.curve_laws();
     laws[usize::from(!incoming)] = ClipFade::DEFAULT_S_CURVE;
+    let (in_floor, out_floor) = if incoming {
+        (0, shape.out_floor())
+    } else {
+        (shape.in_floor(), 0)
+    };
     Ok(ClipFade::new(span, shape.offset(), fade_in, fade_out)?
         .with_shape(
             in_start,
@@ -60,6 +65,7 @@ fn fitted(shape: ClipFade, first: u64, end: u64, incoming: bool) -> Result<ClipF
             out_curve,
         )?
         .with_curve_positions(in_position, out_position)?
+        .with_endpoint_floors(in_floor, out_floor)?
         .with_curve_laws(laws))
 }
 fn edge(

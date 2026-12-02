@@ -29,6 +29,8 @@ pub struct ClipFade {
     out_curve: i16,
     in_position: u16,
     out_position: u16,
+    in_floor: u16,
+    out_floor: u16,
     laws: [FadeCurveLaw; 2],
 }
 
@@ -60,6 +62,8 @@ impl ClipFade {
             out_curve: 0,
             in_position: 500,
             out_position: 500,
+            in_floor: 0,
+            out_floor: 0,
             laws: [FadeCurveLaw::Linear; 2],
         })
     }
@@ -144,6 +148,35 @@ impl ClipFade {
     }
     pub fn out_position(self) -> u16 {
         self.out_position
+    }
+
+    /// Vertical start/end gain floors in thousandths of unity (`0..=1000`).
+    /// `0` keeps the bottom handle anchored to silence; lifting a floor ramps
+    /// that edge between `floor / 1000.0` and `1.0`.
+    pub fn with_endpoint_floors(mut self, in_floor: u16, out_floor: u16) -> Result<Self, Invalid> {
+        if in_floor > 1000 || out_floor > 1000 {
+            return Err(Invalid("fade endpoint floor must be within 0..1000"));
+        }
+        self.in_floor = in_floor;
+        self.out_floor = out_floor;
+        Ok(self)
+    }
+    pub fn in_floor(self) -> u16 {
+        self.in_floor
+    }
+    pub fn out_floor(self) -> u16 {
+        self.out_floor
+    }
+    pub fn endpoint_floors(self) -> [u16; 2] {
+        [self.in_floor, self.out_floor]
+    }
+    pub fn has_endpoint_floors(self) -> bool {
+        self.in_floor != 0 || self.out_floor != 0
+    }
+    /// Map a normalized `[0.0, 1.0]` ramp ordinate onto `[floor, 1.0]`.
+    pub fn ramp_gain_from_unit(self, out: bool, unit: f64) -> f64 {
+        let floor = f64::from(if out { self.out_floor } else { self.in_floor }) / 1000.0;
+        floor + (1.0 - floor) * unit.clamp(0.0, 1.0)
     }
 
     /// Laws in fade-in, fade-out order. The baseline preserves half progress,
@@ -279,11 +312,16 @@ impl ClipFade {
     pub fn has_shape(self) -> bool {
         self.in_start != 0
             || self.out_end_offset != 0
+            || self.has_endpoint_floors()
             || self.ramp_is_curved(false)
             || self.ramp_is_curved(true)
     }
     pub fn is_neutral(self) -> bool {
-        self.fade_in == 0 && self.fade_out == 0 && self.in_start == 0 && self.out_end_offset == 0
+        self.fade_in == 0
+            && self.fade_out == 0
+            && self.in_start == 0
+            && self.out_end_offset == 0
+            && !self.has_endpoint_floors()
     }
     /// Explicit trim/edit reanchoring, clamping endpoints and retaining both shape coordinates.
     pub fn reanchor(self, duration: u64) -> Result<Self, Invalid> {
@@ -297,6 +335,7 @@ impl ClipFade {
         )?
         .with_shape(in_start, out_end, self.in_curve, self.out_curve)?
         .with_curve_positions(self.in_position, self.out_position)?
+        .with_endpoint_floors(self.in_floor, self.out_floor)?
         .with_curve_laws(self.laws))
     }
     /// Reanchor an Arrangement clip fade strictly to the clip's own corners:
@@ -317,6 +356,7 @@ impl ClipFade {
                 if fade_in > 0 { self.in_position } else { 500 },
                 if fade_out > 0 { self.out_position } else { 500 },
             )?
+            .with_endpoint_floors(self.in_floor, self.out_floor)?
             .with_curve_laws([
                 if fade_in > 0 {
                     in_law
@@ -371,6 +411,7 @@ impl ClipFade {
         let left = Self::new(left_duration, 0, left_in, 0)?
             .with_shape(0, 0, if left_in > 0 { self.in_curve } else { 0 }, 0)?
             .with_curve_positions(if left_in > 0 { self.in_position } else { 500 }, 500)?
+            .with_endpoint_floors(self.in_floor, 0)?
             .with_curve_laws([
                 if left_in > 0 {
                     in_law
@@ -389,6 +430,7 @@ impl ClipFade {
                     500
                 },
             )?
+            .with_endpoint_floors(0, self.out_floor)?
             .with_curve_laws([
                 FadeCurveLaw::Linear,
                 if right_out > 0 {
@@ -426,23 +468,35 @@ impl ClipFade {
         let mut gain = 1.0_f64;
         let in_age = position - self.in_start;
         if self.fade_in > 1 && in_age < self.fade_in {
-            gain *= shaped(
+            let ramp = shaped(
                 in_age as f64 / (self.fade_in - 1) as f64,
                 self.in_curve,
                 self.in_position,
                 self.laws[0],
             );
+            gain *= if self.in_floor == 0 {
+                ramp
+            } else {
+                let floor = f64::from(self.in_floor) / 1000.0;
+                floor + (1.0 - floor) * ramp
+            };
         }
         if self.fade_out > 0 && position >= out_end - self.fade_out {
             gain *= if self.fade_out == 1 {
-                0.0
+                f64::from(self.out_floor) / 1000.0
             } else {
-                shaped(
+                let ramp = shaped(
                     (out_end - 1 - position) as f64 / (self.fade_out - 1) as f64,
                     self.out_curve,
                     1000 - self.out_position,
                     self.laws[1],
-                )
+                );
+                if self.out_floor == 0 {
+                    ramp
+                } else {
+                    let floor = f64::from(self.out_floor) / 1000.0;
+                    floor + (1.0 - floor) * ramp
+                }
             };
         }
         gain as f32
@@ -556,5 +610,43 @@ mod tests {
         let mid = straight.curve_midpoint_gain(false);
         let pos = straight.position_at_gain(false, mid).unwrap();
         assert!((pos - 0.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn endpoint_floors_scale_ramp_gain_validate_bounds_and_survive_reanchor_and_split() {
+        let base = ClipFade::new(100, 0, 21, 21).unwrap();
+        assert!(base.with_endpoint_floors(1_001, 0).is_err());
+        assert!(base.with_endpoint_floors(0, 1_001).is_err());
+
+        let lifted = base.with_endpoint_floors(400, 600).unwrap();
+        assert_eq!(lifted.endpoint_floors(), [400, 600]);
+        assert!(lifted.has_endpoint_floors());
+        assert!(lifted.has_shape());
+        assert!(!lifted.is_neutral());
+        // Linear fade-in ramps 0.4 -> 1.0 over frames 0..=20 (midpoint 0.7 at frame 10).
+        assert!((lifted.gain_at(0) - 0.4).abs() < 1e-6);
+        assert!((lifted.gain_at(10) - 0.7).abs() < 1e-6);
+        assert!((lifted.gain_at(20) - 1.0).abs() < 1e-6);
+        // Body stays unity.
+        assert!((lifted.gain_at(50) - 1.0).abs() < 1e-6);
+        // Linear fade-out ramps 1.0 -> 0.6 over frames 79..=99 (midpoint 0.8 at frame 89).
+        assert!((lifted.gain_at(79) - 1.0).abs() < 1e-6);
+        assert!((lifted.gain_at(89) - 0.8).abs() < 1e-6);
+        assert!((lifted.gain_at(99) - 0.6).abs() < 1e-6);
+
+        // Lifting floor alone on a zero-length fade is non-neutral and preserved on reanchor.
+        let floor_only = ClipFade::neutral(100)
+            .unwrap()
+            .with_endpoint_floors(250, 0)
+            .unwrap();
+        assert!(!floor_only.is_neutral());
+        assert_eq!(floor_only.reanchor_to_corners(80).unwrap().in_floor(), 250);
+
+        // Reanchor and split preserve outer endpoint floors and reset fresh cut edges to 0.
+        let reanchored = lifted.reanchor_to_corners(80).unwrap();
+        assert_eq!(reanchored.endpoint_floors(), [400, 600]);
+        let (left, right) = lifted.split_at_corners(100, 50).unwrap();
+        assert_eq!(left.endpoint_floors(), [400, 0]);
+        assert_eq!(right.endpoint_floors(), [0, 600]);
     }
 }
