@@ -1058,6 +1058,56 @@ fn console_midi_take_maps_linear_and_looping_passes_quantizes_overwrites_and_rep
         })
         .unwrap();
 
+    // Expression must not change the Console overwrite policy.
+    for overdub in [true, false] {
+        let mut e = Editor::new(editor.project().clone(), 8).unwrap();
+        let binding = MidiTakeBinding::capture_session_clip_with_overdub(
+            e.project(),
+            track,
+            clip,
+            origin,
+            anchor,
+            8000,
+            hex_project::ResolvedInputGrid::off(),
+            overdub,
+        )
+        .unwrap();
+        let original = e.project().midi_source(clip).unwrap().notes().to_vec();
+        let recorded = RecordedMidiNote {
+            start_frame: 8000,
+            end_frame: 12000,
+            pitch: 72,
+            channel: 0,
+            velocity: 110,
+        };
+        let expr = RecordedNoteExpression {
+            initial: hex_project::NoteExpression {
+                pressure: 91,
+                ..Default::default()
+            },
+            points: vec![],
+        };
+        let cmd = finish_take_with_expression(e.project(), &binding, &[recorded], &[expr], 12000)
+            .unwrap()
+            .unwrap();
+        e.execute(cmd).unwrap();
+        let result = e.project().midi_source(clip).unwrap().notes().to_vec();
+        assert_eq!(result.len(), if overdub { 3 } else { 1 });
+        assert_eq!(
+            result
+                .iter()
+                .find(|n| n.pitch() == 72)
+                .unwrap()
+                .expression()
+                .pressure,
+            91
+        );
+        assert!(e.undo());
+        assert_eq!(e.project().midi_source(clip).unwrap().notes(), original);
+        assert!(e.redo());
+        assert_eq!(e.project().midi_source(clip).unwrap().notes(), result);
+    }
+
     // Exhausted one-shot (performance frame 24_000 = beat 6 = elapsed beat 4) must refuse.
     assert!(
         MidiTakeBinding::capture_session_clip(

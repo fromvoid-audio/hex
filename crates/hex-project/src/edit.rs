@@ -115,6 +115,7 @@ impl Project {
             | Command::SetMidiNoteExpression { .. }
             | Command::AddMidiNote { .. }
             | Command::AddMidiNotes { .. }
+            | Command::EditMidiNotesWithExpression { .. }
             | Command::AddMidiNotesWithExpression { .. }
             | Command::EditMidiNotes { .. }
             | Command::EditMidiNotesWithSourceExtent { .. }

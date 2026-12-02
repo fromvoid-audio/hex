@@ -66,6 +66,7 @@ pub(super) fn command_validation_scope(
         }
         Command::AddMidiNote { .. }
         | Command::AddMidiNotes { .. }
+        | Command::EditMidiNotesWithExpression { .. }
         | Command::AddMidiNotesWithExpression { .. }
         | Command::UpdateMidiNote { .. }
         | Command::UpdateMidiNotes { .. }
