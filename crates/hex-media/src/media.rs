@@ -149,3 +149,51 @@ pub(crate) fn decode_recoverable(
         _ => Err(ImportError::Invalid("missing RIFF/WAVE header")),
     }
 }
+
+/// Decode complete, fixed-stride frames from a scanned WAV or AIFF payload.
+/// A recovery scan may leave a partial trailing frame outside the count.
+pub(super) fn decode_fixed_frames(
+    data: &[u8],
+    rate: u32,
+    align: usize,
+    count: usize,
+    cancel: &AtomicBool,
+    decode: impl Fn(&[u8], &mut [[f32; 2]]) -> Result<(), ImportError>,
+) -> Result<wav::Decoded, ImportError> {
+    crate::cancelled(cancel)?;
+    if align == 0 || data.len() / align != count {
+        return Err(ImportError::Invalid(
+            "decoded frame count differs from source",
+        ));
+    }
+    let mut frames = Vec::new();
+    frames
+        .try_reserve_exact(count)
+        .map_err(|_| ImportError::AllocationFailed)?;
+    let mut stage = [[0.0; 2]; 1024];
+    for chunk in data[..count * align].chunks(stage.len().saturating_mul(align)) {
+        crate::cancelled(cancel)?;
+        let out = &mut stage[..chunk.len() / align];
+        decode(chunk, out)?;
+        frames.extend_from_slice(out);
+    }
+    crate::cancelled(cancel)?;
+    let audio = Audio::new(rate, frames)
+        .map_err(|_| ImportError::Invalid("decoded samples are not valid finite audio"))?;
+    Ok((audio, rate, count))
+}
+
+#[test]
+fn fixed_decode_checks_counts_first_and_stops_between_batches() {
+    let cancel = AtomicBool::new(false);
+    assert!(matches!(
+        decode_fixed_frames(&[1], 48_000, 1, usize::MAX, &cancel, |_, _| unreachable!()),
+        Err(ImportError::Invalid(_))
+    ));
+    let result = decode_fixed_frames(&[0; 2049], 48_000, 1, 2049, &cancel, |_, out| {
+        assert_eq!(out.len(), 1024);
+        assert!(!cancel.swap(true, std::sync::atomic::Ordering::Relaxed));
+        Ok(())
+    });
+    assert!(matches!(result, Err(ImportError::Cancelled)));
+}
