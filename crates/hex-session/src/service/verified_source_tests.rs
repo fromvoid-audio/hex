@@ -1441,6 +1441,14 @@ fn tracked_file_waveform_matches_independent_stereo_peaks_across_windows() {
             )
             .unwrap();
             source.prepare_waveform_on_control(|| false).unwrap();
+            if project_rate != 48_000 {
+                let (_, cache) = source.playback_cache().expect("converted playback cache");
+                let mut replay = vec![[0.; 2]; resident.audio.frames().len()];
+                for (i, part) in replay.chunks_mut(4096).enumerate() {
+                    cache.read((i * 4096) as u64, part).unwrap();
+                }
+                assert_eq!(replay.as_slice(), resident.audio.frames());
+            }
             let actual = source.cached_waveform().unwrap();
             assert_eq!(
                 actual.bins(),

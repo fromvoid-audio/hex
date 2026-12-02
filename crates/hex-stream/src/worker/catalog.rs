@@ -97,6 +97,11 @@ pub(crate) fn preparation_data_bound(
         return None;
     }
     let data = crate::footprint::sum([
+        definitions
+            .iter()
+            .filter(|d| d.playback_cache.is_some())
+            .count()
+            .checked_mul(hex_storage::playback_cache::PlaybackCache::owner_payload_bytes())?,
         count.checked_mul(std::mem::size_of::<Source>())?,
         paths,
         paths,
@@ -672,6 +677,7 @@ pub(super) fn build_catalog_with_progress(
             metadata: _,
             reader_limits: _,
             verified_manifest: _,
+            playback_cache,
             repitch: _,
         } = definition;
         let layout = reader_pool.asset(*asset_index).data_layout;
@@ -683,6 +689,12 @@ pub(super) fn build_catalog_with_progress(
             .reader_paths
             .checked_add(layout.path_capacity)
             .ok_or(StreamFailureKind::CapacityExhausted)?;
+        if playback_cache.is_some() {
+            data.manifests = data
+                .manifests
+                .checked_add(hex_storage::playback_cache::PlaybackCache::owner_payload_bytes())
+                .ok_or(StreamFailureKind::CapacityExhausted)?;
+        }
         data.manifests = data
             .manifests
             .checked_add(layout.manifest_owner_payload_bytes)

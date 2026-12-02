@@ -82,6 +82,10 @@ pub struct VerifiedAudioFile {
     // Derived display cache is deliberately excluded from complete file-fact
     // equality. It cannot refresh a fingerprint or confer source authority.
     waveform: Option<Arc<hex_media::waveform::Waveform>>,
+    playback_cache: Option<(
+        hex_media::SourceFileIdentity,
+        hex_storage::playback_cache::PlaybackCache,
+    )>,
 }
 impl PartialEq for VerifiedAudioFile {
     fn eq(&self, other: &Self) -> bool {
@@ -168,6 +172,7 @@ impl VerifiedAudioFile {
                 limits,
             }),
             waveform: None,
+            playback_cache: None,
         })
     }
     pub fn path(&self) -> &Path {
@@ -182,6 +187,15 @@ impl VerifiedAudioFile {
     /// The page manifest captured at verification, shared rather than copied.
     pub fn verified_manifest(&self) -> &hex_media::VerifiedWavManifest {
         &self.facts.manifest
+    }
+    /// Optional immutable project-rate pages from the complete verified waveform pass.
+    pub fn playback_cache(
+        &self,
+    ) -> Option<(
+        hex_media::SourceFileIdentity,
+        hex_storage::playback_cache::PlaybackCache,
+    )> {
+        self.playback_cache.clone()
     }
     pub fn source_rate(&self) -> u32 {
         self.facts.source_rate
