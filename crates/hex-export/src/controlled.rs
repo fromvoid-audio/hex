@@ -180,6 +180,9 @@ pub fn control_storage_allowance(signal: Option<&ExportSignal>) -> Result<usize,
                     - std::mem::size_of::<Box<SessionPlayback>>(),
             )
         })
+        .and_then(|bytes| {
+            bytes.checked_add(crate::wave_pool::OfflineWaveExecutor::max_storage_bytes())
+        })
         .ok_or_else(overflow)?;
     // Five shared scalar controls; conservative Arc headers/alignment, never source payloads.
     bytes = bytes
@@ -518,8 +521,10 @@ pub fn render_prepared_with_options(
             ));
         }
     };
+    let wave = crate::wave_pool::OfflineWaveExecutor::for_playback(&playback, rendered_frames);
     let mut renderer = ControlledRenderer {
         playback,
+        wave,
         sources: None,
         pages,
         plan,
@@ -978,8 +983,10 @@ fn render_prepared_using_pages(
                 return Err(ExportError::Invalid("stem batches require batch rendering"));
             }
         };
+        let wave = crate::wave_pool::OfflineWaveExecutor::for_playback(&playback, rendered_frames);
         let mut renderer = Box::new(ControlledRenderer {
             playback,
+            wave,
             sources: None,
             pages,
             plan,
@@ -1058,6 +1065,7 @@ pub fn render_control_sampler_with_policy(
         playback.enable_offline_direct_commit();
         let mut renderer = Box::new(ControlledRenderer {
             playback: Box::new(playback),
+            wave: None,
             sources: Some(sources),
             pages: None,
             plan: None,
@@ -1323,6 +1331,7 @@ fn resource_linear_runtime(
 
 struct ControlledRenderer<'a> {
     playback: Box<SessionPlayback>,
+    wave: Option<crate::wave_pool::OfflineWaveExecutor>,
     sources: Option<hex_engine::native_device_resources::ControlSamplerSources>,
     pages: Option<&'a mut dyn PreparedExportPages>,
     plan: Option<OutputCapturePlan>,
@@ -1336,6 +1345,10 @@ impl BlockRenderer for ControlledRenderer<'_> {
         if let Some(pages) = self.pages.as_deref_mut() {
             pages.prepare_chunk(&self.playback, frames.len(), &self.control)?;
         }
+        let wave = self
+            .wave
+            .as_mut()
+            .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
         if let Some(plan) = &self.plan {
             let mut slices: Vec<&mut [Frame]> = self
                 .buffers
@@ -1345,15 +1358,16 @@ impl BlockRenderer for ControlledRenderer<'_> {
             let mut capture = OutputCapture::new(plan, &mut slices);
             if let Some(pages) = self.pages.as_deref_mut() {
                 self.playback
-                    .render_with_pages_and_capture(
+                    .render_with_pages_capture_and_wave(
                         frames,
                         &mut crate::pages::PageView(pages),
                         &mut capture,
+                        wave,
                     )
                     .map_err(ExportError::SessionRender)?;
             } else {
                 self.playback
-                    .render_with_capture(frames, &mut capture)
+                    .render_with_capture_and_wave(frames, &mut capture, wave)
                     .map_err(ExportError::SessionRender)?;
             }
             frames.fill([0.0; 2]);
@@ -1372,7 +1386,17 @@ impl BlockRenderer for ControlledRenderer<'_> {
                 .map_err(ExportError::SessionRender)?;
         } else if let Some(pages) = self.pages.as_deref_mut() {
             self.playback
-                .render_with_pages(frames, &mut crate::pages::PageView(pages))
+                .render_with_pages_and_signal_observers_and_wave(
+                    frames,
+                    &mut crate::pages::PageView(pages),
+                    None,
+                    None,
+                    wave,
+                )
+                .map_err(ExportError::SessionRender)?;
+        } else if let Some(wave) = wave {
+            self.playback
+                .render_with_wave_executor(frames, wave)
                 .map_err(ExportError::SessionRender)?;
         } else {
             self.playback

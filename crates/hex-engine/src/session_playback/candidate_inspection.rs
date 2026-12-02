@@ -488,6 +488,49 @@ impl SessionPlayback {
         }
     }
 
+    /// Maximum number of independent native device chains eligible to execute
+    /// together in a single topological wave for this runtime (capped at
+    /// `MAX_WAVE_TASKS`).
+    pub fn max_parallel_wave_tasks(&self) -> usize {
+        if let Some(compensation) = self.compensation.as_ref() {
+            let mut max_tasks = 0usize;
+            for wave in compensation.graph.owner_waves() {
+                let mut count = 0usize;
+                for &owner in &compensation.graph.owner_order[wave.start..wave.end] {
+                    let has_native_chain = match owner {
+                        crate::signal_graph::Owner::Track(idx) => {
+                            !compensation.graph.tracks[idx].devices.is_empty()
+                                && self.device_chains[idx].foreign_bindings().next().is_none()
+                        }
+                        crate::signal_graph::Owner::Return(idx) => {
+                            !compensation.graph.returns[idx].devices.is_empty()
+                                && self.return_chains[idx].foreign_bindings().next().is_none()
+                        }
+                    };
+                    if has_native_chain {
+                        count += 1;
+                    }
+                }
+                max_tasks = max_tasks.max(count);
+            }
+            max_tasks.min(crate::wave_executor::MAX_WAVE_TASKS)
+        } else {
+            let tracks = self
+                .device_chains
+                .iter()
+                .filter(|c| !c.is_empty() && c.foreign_bindings().next().is_none())
+                .count();
+            let returns = self
+                .return_chains
+                .iter()
+                .filter(|c| !c.is_empty() && c.foreign_bindings().next().is_none())
+                .count();
+            tracks
+                .max(returns)
+                .min(crate::wave_executor::MAX_WAVE_TASKS)
+        }
+    }
+
     /// Retain the canonical bucket even at frame zero: a source-window gate
     /// clipped there differs from an authored onset in the same frame.
     pub(super) fn interactive_note_onset_floor(

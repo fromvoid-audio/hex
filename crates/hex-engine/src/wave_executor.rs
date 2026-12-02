@@ -10,8 +10,9 @@
 //! processor chains on the audio thread.
 
 use crate::{Frame, compensation::TransportStamp};
-use hex_lattice::{NativeInstrumentClock, NativeRuntimeChain};
-use hex_lattice_contract::DeviceContractError;
+use hex_lattice::NativeInstrumentClock;
+pub use hex_lattice::NativeRuntimeChain;
+pub use hex_lattice_contract::DeviceContractError;
 use std::num::NonZeroU64;
 
 /// Maximum stereo frame count processed in a single wave dispatch.
