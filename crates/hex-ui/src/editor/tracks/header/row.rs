@@ -1,0 +1,335 @@
+//! Arrangement track row assembly combining timeline lane, overlays, automation, and header.
+use super::super::*;
+
+impl EditorView {
+    pub(in crate::editor) fn track_row(
+        &mut self,
+        state: &ViewState,
+        track: &Track,
+        track_index: usize,
+        selected_rows: Option<(usize, usize)>,
+        timeline: ClipViewTimeline<'_>,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        #[cfg(all(test, feature = "ui-test-support"))]
+        let _navigation_timer = crate::editor::navigation_metrics::Timer::start(
+            crate::editor::navigation_metrics::Stage::Row,
+        );
+        #[cfg(all(test, feature = "ui-test-support"))]
+        {
+            self.track_row_builds = self.track_row_builds.saturating_add(1);
+        }
+        let ClipViewTimeline {
+            viewport,
+            grid,
+            scale_factor,
+            caption_rem_size,
+        } = timeline;
+        let track_id = track.id();
+        let Some(viewport_end) = viewport.end() else {
+            return div().w_full().h(px(self.track_body_height(track_id)));
+        };
+        let mut clip_area = div()
+            .id(("track-lane", track_id.value()))
+            .debug_selector(|| format!("arrangement-lane-{}", track_id.value()))
+            .relative()
+            .flex_1()
+            .min_w_0()
+            .h(px(self.track_body_height(track_id)))
+            .overflow_hidden()
+            .on_click(
+                cx.listener(move |view, event: &gpui::ClickEvent, window, cx| {
+                    if let Some(position) = event.mouse_position() {
+                        view.place_edit_cursor(
+                            track_id,
+                            f32::from(position.x),
+                            event.modifiers().platform,
+                            window,
+                            cx,
+                        );
+                    }
+                }),
+            );
+        let track_selected = self.track_selection.contains(track_id);
+        if track_selected {
+            clip_area = clip_area.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .debug_selector(move || format!("selected-track-lane-{}", track_id.value()))
+                    .bg(gpui::Hsla::from(rgb(theme::track_selection_fill()))
+                        .alpha(theme::TRACK_SELECTION_OPACITY)),
+            );
+        }
+        let lane_entity = cx.entity();
+        let track_drop_height = self.track_height(track_id);
+        clip_area = clip_area.children([canvas(
+            move |bounds, _, cx| {
+                let lane = LaneBounds {
+                    left: f32::from(bounds.origin.x),
+                    width: f32::from(bounds.size.width),
+                    top: f32::from(bounds.origin.y),
+                    height: f32::from(bounds.size.height),
+                };
+                lane_entity.update(cx, |view, view_cx| {
+                    let changed = view
+                        .timeline_caches
+                        .drag_lanes
+                        .insert(track_id, lane)
+                        .is_none_or(|old| old.left != lane.left || old.width != lane.width);
+                    view.timeline_caches.track_drop_lanes.insert(
+                        track_id,
+                        LaneBounds {
+                            height: track_drop_height,
+                            ..lane
+                        },
+                    );
+                    view.timeline_caches
+                        .drag_lane_epochs
+                        .insert(track_id, view.timeline_caches.drag_layout_generation);
+                    if changed {
+                        view_cx.notify();
+                    }
+                });
+            },
+            |_, _, _, _| (),
+        )
+        .absolute()
+        .inset_0()]);
+        let content = self.clip_content_element(
+            state,
+            track,
+            track_index,
+            ClipViewTimeline {
+                viewport,
+                grid,
+                scale_factor,
+                caption_rem_size,
+            },
+            cx,
+        );
+        // The row separator is a background surface. Painting it after the
+        // clips would cover their bottom selection stroke at the row boundary.
+        clip_area = clip_area.child(
+            div()
+                .debug_selector(|| format!("lane-separator-{}", track_id.value()))
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom_0()
+                .h(px(1.0))
+                .bg(rgb(theme::color(theme::PaletteRole::Border))),
+        );
+        if track.is_group() {
+            clip_area = clip_area.children([crate::editor::group_overview::view(
+                self, state, track, viewport,
+            )]);
+        }
+        // Keep the divider out of layout: clips, pointer projection and the Main
+        // lane must all use the complete timeline width. Paint beneath clips to
+        // preserve their selection stroke at the viewport edge.
+        clip_area = clip_area.child(
+            div()
+                .debug_selector(|| format!("lane-right-divider-{}", track_id.value()))
+                .absolute()
+                .right_0()
+                .top_0()
+                .bottom_0()
+                .w(px(1.0))
+                .bg(rgb(theme::color(theme::PaletteRole::Border))),
+        );
+        // Keep the group cue anchored to the header edge, below clips and their
+        // interaction overlays, while the timeline scrolls independently.
+        clip_area = clip_area.children(
+            self.track_hierarchy_indent
+                .ancestors(track_id)
+                .iter()
+                .enumerate()
+                .map(|(depth, &(ancestor, color))| {
+                    div()
+                        .absolute()
+                        .right(px(1.0 + depth as f32 * 2.0))
+                        .top_0()
+                        .bottom_0()
+                        .w(px(2.0))
+                        .debug_selector(move || {
+                            format!("lane-group-rail-{}-{}", track_id.value(), ancestor.value())
+                        })
+                        .bg(gpui::Hsla::from(rgb(theme::element_colors(color).accent)).alpha(0.35))
+                }),
+        );
+        clip_area = clip_area.child(
+            div()
+                .absolute()
+                .inset_0()
+                .debug_selector(move || format!("arrangement-clip-layer-{}", track_id.value()))
+                .opacity(if self.automation_view.enabled {
+                    0.22
+                } else {
+                    1.0
+                })
+                .child(content),
+        );
+        let move_display = self
+            .time_range_move_display()
+            .filter(|_| self.time_range_copy_view().is_none());
+        if let Some(overlay) = self.midi_trim_preview_overlay(
+            state,
+            track,
+            viewport,
+            viewport_end,
+            grid,
+            scale_factor,
+            cx,
+        ) {
+            clip_area = clip_area.child(overlay);
+        }
+        if let Some(overlay) = self.audio_trim_preview_overlay(
+            state,
+            track,
+            viewport,
+            viewport_end,
+            grid,
+            scale_factor,
+            cx,
+        ) {
+            clip_area = clip_area.child(overlay);
+        }
+        clip_area = clip_area.children(self.group_clip_drag_overlays(
+            state,
+            track,
+            viewport,
+            viewport_end,
+            grid,
+            scale_factor,
+        ));
+        clip_area = clip_area.children(self.single_clip_or_browser_drop_overlays(
+            state,
+            track,
+            viewport,
+            viewport_end,
+            grid,
+            scale_factor,
+        ));
+        clip_area =
+            clip_area.children(self.focal_lane_overlays(state, track, viewport, scale_factor));
+        if self.selected_track == Some(track_id) && self.interaction.time_selection.is_some() {
+            clip_area = clip_area.child(
+                div()
+                    .debug_selector(|| format!("time-selection-focus-{}", track_id.value()))
+                    .absolute()
+                    .inset_0()
+                    .bg(rgb(theme::color(theme::PaletteRole::Secondary)))
+                    .opacity(0.035),
+            );
+        }
+        if let Some(preview) = self.clip_paint_overlay(track_id, viewport) {
+            clip_area = clip_area.child(preview);
+        }
+        if let Some(selected_rows) = selected_rows
+            && let Some(selection) = self.time_selection_overlay(
+                track_id,
+                track_index,
+                selected_rows,
+                viewport,
+                scale_factor,
+                cx,
+            )
+        {
+            clip_area = clip_area.children([selection]);
+        }
+        if let Some(preview) = self.time_range_move_preview_overlay(track_id, track_index, viewport)
+        {
+            clip_area = clip_area.children([preview]);
+        }
+        clip_area = clip_area.children(self.time_range_move_fragment_overlays(
+            state,
+            track,
+            track_index,
+            move_display.as_ref(),
+            viewport,
+            viewport_end,
+            grid,
+            scale_factor,
+        ));
+        if let Some(marker) = self.audible_clip_move_marker(track_id, viewport, scale_factor) {
+            clip_area = clip_area.child(marker);
+        }
+        clip_area = clip_area
+            .on_drop(cx.listener(move |view, drag: &ClipDrag, window, cx| {
+                view.drop_clip(drag, track_id, window, cx);
+            }))
+            .on_drop(
+                cx.listener(move |view, drag: &drag::BrowserAudioDrag, window, cx| {
+                    view.drop_browser_audio(drag, window, cx);
+                }),
+            )
+            .on_drop(cx.listener(move |view, drag: &TrimDrag, window, cx| {
+                view.drop_trim(drag, track_id, window, cx);
+            }))
+            .on_drop(cx.listener(
+                move |view, drag: &crate::editor::trim::MidiTrimDrag, _, cx| {
+                    view.drop_midi_trim(drag, track_id, cx);
+                },
+            ));
+        if self.automation_view.enabled {
+            if self.gain_lane.track == Some(track_id)
+                && !self.automation_view.devices.has_main(
+                    crate::editor::device_panel::DevicePanelOwner::Track(track_id),
+                )
+            {
+                clip_area = clip_area.children(crate::editor::gain_lane::inline(
+                    self,
+                    state,
+                    track_id,
+                    viewport,
+                    std::rc::Rc::clone(grid),
+                    cx,
+                ));
+            }
+            clip_area = clip_area.children(crate::editor::device_automation::overlay(
+                self,
+                state,
+                crate::editor::device_panel::DevicePanelOwner::Track(track_id),
+                viewport,
+                cx,
+            ));
+        }
+        let header = self.track_header_element(state, track, track_index, scale_factor, cx);
+        let row = div()
+            .w_full()
+            .h(px(self.track_body_height(track_id)))
+            .flex_shrink_0()
+            .flex()
+            .child(clip_area)
+            .child(header)
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |view, event: &gpui::MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    view.open_track_context_menu(event.position, Some(track_id), window, cx);
+                }),
+            );
+        let rows = crate::editor::device_automation::rows(
+            self,
+            state,
+            crate::editor::device_panel::DevicePanelOwner::Track(track_id),
+            viewport,
+            cx,
+        );
+        let row = div()
+            .on_scroll_wheel(
+                cx.listener(move |view, event: &gpui::ScrollWheelEvent, _, cx| {
+                    view.resize_row_wheel(Some(track_id), event, cx);
+                }),
+            )
+            .w_full()
+            .h(px(self.track_height(track_id)))
+            .flex_shrink_0()
+            .flex()
+            .flex_col()
+            .child(row)
+            .child(rows);
+        self.decorate_focused_track_row(track_index, track_id, scale_factor, row)
+    }
+}
