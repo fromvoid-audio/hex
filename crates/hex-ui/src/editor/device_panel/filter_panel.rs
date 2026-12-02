@@ -276,6 +276,7 @@ pub(super) fn render_body(
                 .child(theme::text(format!("{upper_khz} khz"))),
         );
     device_composition::body()
+        .min_w(px(FRAME_WIDTH))
         .text_size(px(8.0))
         .gap(px(4.0))
         .py(px(3.0))
