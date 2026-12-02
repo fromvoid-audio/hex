@@ -555,21 +555,26 @@ fn multi_stem_export_above_fd_cap_succeeds_for_wav_and_flac() {
 }
 
 #[test]
-fn short_wav_limits_both_open_and_evicted_buffers() {
-    let format = ExportFormat::Pcm16;
-    let frames = 257;
-    let limit = writer_limit(format, frames);
-    assert_eq!(limit as u64, format.header_bytes() + frames * 4);
-    for count in [64, 128] {
-        let pool = StemFilePool::for_batch(64, count, limit);
-        let bytes =
-            pool.writer_capacity() * count + pool.pending.iter().map(Vec::capacity).sum::<usize>();
-        assert_eq!(bytes, count * limit);
-        assert_eq!(
-            pool_storage_bound(count, None) - pool_storage_bound(count, Some((format, frames))),
-            64 * IO_BUFFER_BYTES - bytes
-        );
+fn short_stems_limit_both_open_and_evicted_buffers() {
+    for format in [ExportFormat::Pcm16, ExportFormat::Flac24] {
+        let frames = 257;
+        let limit = writer_limit(format, frames);
+        if format.is_flac() {
+            assert!((frames * 6..=4096).contains(&(limit as u64)));
+        } else {
+            assert_eq!(limit as u64, format.header_bytes() + frames * 4);
+        }
+        for count in [64, 128] {
+            let pool = StemFilePool::for_batch(64, count, limit);
+            let bytes = pool.writer_capacity() * count
+                + pool.pending.iter().map(Vec::capacity).sum::<usize>();
+            assert_eq!(bytes, count * limit);
+            assert_eq!(
+                pool_storage_bound(count, None) - pool_storage_bound(count, Some((format, frames))),
+                64 * IO_BUFFER_BYTES - bytes
+            );
+        }
+
+        assert_eq!(writer_limit(format, u64::MAX), IO_BUFFER_BYTES);
     }
-    assert_eq!(writer_limit(ExportFormat::Flac24, frames), IO_BUFFER_BYTES);
-    assert_eq!(writer_limit(format, u64::MAX), IO_BUFFER_BYTES);
 }
