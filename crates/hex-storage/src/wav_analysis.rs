@@ -133,7 +133,8 @@ fn replace_known_analysis(path: &Path, bytes: &[u8]) -> io::Result<()> {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
     file.write_all(bytes)?;
-    file.set_len(file.stream_position()?)?;
+    let length = file.stream_position()?;
+    file.set_len(length)?;
     file.flush()
 }
 
