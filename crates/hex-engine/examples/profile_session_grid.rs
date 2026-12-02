@@ -190,6 +190,15 @@ fn profile(scenes: usize) -> Result<(), Box<dyn Error>> {
     launch(&mut playback, audio)?;
     verify(&mut playback, true)?;
     launch(&mut playback, stop)?;
+    // The outgoing scene continues from sample seven under a 128-frame release.
+    let mut release = [[0.0; 2]; 128];
+    playback.render(&mut release)?;
+    for (i, frame) in release.iter().take(7).enumerate() {
+        let sample = (7 + i) as f32 / 128.0 * (128 - i) as f32 / 128.0;
+        if *frame != [sample, -sample] {
+            return Err(format!("scene release mismatch at {i}: {frame:?}").into());
+        }
+    }
     verify(&mut playback, false)?;
     launch(&mut playback, audio)?;
     verify(&mut playback, true)?;
@@ -201,7 +210,7 @@ fn profile(scenes: usize) -> Result<(), Box<dyn Error>> {
     );
     for width in [1, BURST] {
         let mut times = Vec::with_capacity(SAMPLES);
-        let mut output = [[0.0; 2]; 7];
+        let mut output = [[0.0; 2]; 128];
         for sample in 0..(SAMPLES + WARMUPS) {
             let started = Instant::now();
             for index in 0..width {
