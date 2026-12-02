@@ -334,16 +334,7 @@ impl MidiTake {
                 self.expressions.push(expr);
             }
         }
-        let mut paired: Vec<_> = self
-            .notes
-            .drain(..)
-            .zip(self.expressions.drain(..))
-            .collect();
-        paired.sort_by_key(|(note, _)| note.start_frame);
-        for (note, expr) in paired {
-            self.notes.push(note);
-            self.expressions.push(expr);
-        }
+        order_take(&mut self.notes, &mut self.expressions)?;
         let stop_frame = if self.wrapped {
             self.loop_region.map_or(corrected_end, |(_, loop_end)| {
                 corrected_end.max(loop_end.min(self.end))
@@ -379,6 +370,38 @@ impl MidiTake {
     pub fn interrupt(&mut self) {
         self.faulted = true;
     }
+}
+
+/// Preserve delivery order at equal starts while keeping each expression
+/// attached to its note. Ordered takes need no additional storage.
+fn order_take(
+    notes: &mut [RecordedMidiNote],
+    expressions: &mut [RecordedNoteExpression],
+) -> Result<(), &'static str> {
+    debug_assert_eq!(notes.len(), expressions.len());
+    if notes.is_sorted_by_key(|n| n.start_frame) {
+        return Ok(());
+    }
+    let mut order = Vec::new();
+    order
+        .try_reserve_exact(notes.len())
+        .map_err(|_| "could not reserve midi take ordering")?;
+    order.extend(notes.iter().enumerate().map(|(i, n)| (n.start_frame, i)));
+    order.sort_unstable();
+    // Each destination points to its original source. Rotate both slices
+    // along a cycle, marking each completed destination as fixed.
+    for start in 0..order.len() {
+        let mut dest = start;
+        while order[dest].1 != start {
+            let src = order[dest].1;
+            notes.swap(dest, src);
+            expressions.swap(dest, src);
+            order[dest].1 = dest;
+            dest = src;
+        }
+        order[dest].1 = dest;
+    }
+    Ok(())
 }
 
 fn push_expression_sample(held: &mut Held, sample_frame: u64) -> Result<(), &'static str> {
@@ -425,6 +448,46 @@ fn finalize_held_expression(
 #[cfg(test)]
 mod preview_tests {
     use super::*;
+
+    #[test]
+    fn ordered_notes_and_expression_match_a_stable_paired_sort() {
+        for size in [0, 1, 9, MAX_MIDI_TAKE_NOTES] {
+            let mut notes = vec![];
+            let mut expressions = vec![];
+            for i in 0..size {
+                let start_frame = (i * 1901 % 127) as u64;
+                notes.push(RecordedMidiNote {
+                    start_frame,
+                    end_frame: start_frame + i as u64 + 1,
+                    pitch: 60,
+                    channel: 0,
+                    velocity: 90,
+                });
+                expressions.push(RecordedNoteExpression {
+                    initial: hex_project::NoteExpression {
+                        pressure: (i % 128) as u8,
+                        ..Default::default()
+                    },
+                    points: vec![],
+                });
+            }
+            let mut expected: Vec<_> = notes
+                .iter()
+                .copied()
+                .zip(expressions.iter().cloned())
+                .collect();
+            expected.sort_by_key(|(note, _)| note.start_frame);
+            for _ in 0..2 {
+                order_take(&mut notes, &mut expressions).unwrap();
+                assert!(
+                    notes
+                        .iter()
+                        .zip(&expressions)
+                        .eq(expected.iter().map(|(n, e)| (n, e)))
+                );
+            }
+        }
+    }
 
     fn hardware_origin() -> (MidiCaptureSource, MidiCaptureClock) {
         let input = hex_engine::computer_keyboard::ComputerKeyboardInput::default()
