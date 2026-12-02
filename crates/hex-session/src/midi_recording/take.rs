@@ -543,6 +543,9 @@ fn push_expression_sample(held: &mut Held, sample_frame: u64) -> Result<(), &'st
     if held.expression_points.len() >= hex_project::MAX_NOTE_EXPRESSION_POINTS {
         return Err("midi take expression point limit reached");
     }
+    held.expression_points
+        .try_reserve(1)
+        .map_err(|_| "could not reserve midi take expression sample")?;
     held.expression_points.push(sample);
     Ok(())
 }

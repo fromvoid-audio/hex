@@ -74,8 +74,10 @@ pub(crate) fn expression_points(
     samples: impl ExactSizeIterator<Item = Result<(u64, hex_project::NoteExpression), &'static str>>,
 ) -> Result<Vec<hex_project::NoteExpressionPoint>, &'static str> {
     use hex_project::{BeatTime, MAX_NOTE_EXPRESSION_POINTS, NoteExpressionPoint};
-    let mut points: Vec<NoteExpressionPoint> =
-        Vec::with_capacity(samples.len().min(MAX_NOTE_EXPRESSION_POINTS));
+    let mut points: Vec<NoteExpressionPoint> = Vec::new();
+    points
+        .try_reserve_exact(samples.len().min(MAX_NOTE_EXPRESSION_POINTS))
+        .map_err(|_| "could not reserve captured midi expression points")?;
     for sample in samples {
         let (raw, expr) = sample?;
         let offset = BeatTime::from_raw(raw.min(duration));
