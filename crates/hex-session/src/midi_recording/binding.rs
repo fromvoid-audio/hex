@@ -181,6 +181,14 @@ impl MidiTakeBinding {
         if first_frame >= clip_end_frame {
             return Err("midi recording clip must span a positive output interval");
         }
+        let loop_region = project.loop_region().filter(|region| region.enabled());
+        // Track recording can wrap before this placement. Explicit clip
+        // recording remains confined to the selected clip's extent.
+        let first_frame = if extend {
+            loop_region.map_or(first_frame, |region| first_frame.min(region.start()))
+        } else {
+            first_frame
+        };
         let end_frame = if extend {
             hex_engine::midi_capture::OPEN_ENDED_CAPTURE_END_FRAME
         } else {
@@ -193,7 +201,7 @@ impl MidiTakeBinding {
             tempo: project.tempo_map().clone(),
             first_frame,
             end_frame,
-            loop_region: project.loop_region().filter(|region| region.enabled()),
+            loop_region,
             input_grid,
             target: MidiTakeTarget::ExistingClip {
                 clip: clip.id(),

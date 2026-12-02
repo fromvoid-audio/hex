@@ -417,3 +417,116 @@ fn loop_enabled_midi_recording_wraps_across_passes_with_undo_redo_and_save_reope
     assert!(editor.redo());
     assert_eq!(editor.project().snapshot(), after);
 }
+
+#[test]
+fn automatic_overdub_keeps_onsets_after_a_wrap_before_the_selected_clip() {
+    use hex_engine::midi_capture::*;
+    let (project, track, clip) = fixture();
+    let mut editor = Editor::new(project, 16).unwrap();
+    editor
+        .execute(Command::SetLoopRegion {
+            start: 4_000,
+            end: 16_000,
+            enabled: true,
+        })
+        .unwrap();
+    let binding = MidiTakeBinding::capture_track(
+        editor.project(),
+        track,
+        10_000,
+        hex_project::ResolvedInputGrid::off(),
+    )
+    .unwrap();
+    assert_eq!(binding.clip(), Some(clip));
+    // No onset before the placement: a take still edits the same source.
+    let mut normal = Editor::new(editor.project().clone(), 4).unwrap();
+    normal
+        .execute(
+            finish_take(
+                normal.project(),
+                &binding,
+                &[note(10_000, 11_000, 60)],
+                12_000,
+            )
+            .unwrap()
+            .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(normal.project().midi_clip(clip).unwrap().notes().len(), 1);
+    let origin = MidiCaptureClock {
+        content_frame: 10_000,
+        performance_frame: 0,
+        loop_pass: 0,
+    };
+    let mut take = MidiTake::new_with_latency_and_loop(
+        binding.first_frame(),
+        binding.end_frame(),
+        origin,
+        0,
+        binding.loop_region(),
+    )
+    .unwrap();
+    let source = capture_source();
+    for (perf, frame, id, event) in [
+        (
+            0,
+            10_000,
+            1,
+            MidiCaptureEvent::On {
+                pitch: 60,
+                velocity: 90,
+            },
+        ),
+        (1_000, 11_000, 1, MidiCaptureEvent::Off),
+        (
+            6_000,
+            4_000,
+            2,
+            MidiCaptureEvent::On {
+                pitch: 67,
+                velocity: 90,
+            },
+        ),
+        (7_000, 5_000, 2, MidiCaptureEvent::Off),
+    ] {
+        take.push(
+            AcceptedMidiNote {
+                source,
+                occurrence_id: id,
+                performance_frame: perf,
+                event,
+            },
+            frame,
+        )
+        .unwrap();
+    }
+    let stop = take
+        .finish(MidiCaptureClock {
+            content_frame: 6_000,
+            performance_frame: 8_000,
+            loop_pass: 1,
+        })
+        .unwrap();
+    assert_eq!(take.notes().len(), 2);
+    let cmd = finish_take(editor.project(), &binding, take.notes(), stop)
+        .unwrap()
+        .unwrap();
+    editor.execute(cmd).unwrap();
+    let merged = &editor.project().track(track).unwrap().midi_clips()[0];
+    assert_eq!(merged.start(), beat(1));
+    assert_eq!(merged.notes().len(), 2);
+    assert!(
+        merged
+            .notes()
+            .iter()
+            .any(|n| n.pitch() == 67 && n.start() == BeatTime::ZERO)
+    );
+    assert!(
+        merged
+            .notes()
+            .iter()
+            .any(|n| n.pitch() == 60 && n.start() == BeatTime::from_ratio(3, 2).unwrap())
+    );
+    assert!(editor.undo());
+    assert!(editor.project().midi_clip(clip).unwrap().notes().is_empty());
+}

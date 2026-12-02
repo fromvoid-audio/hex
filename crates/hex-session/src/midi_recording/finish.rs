@@ -129,6 +129,28 @@ pub fn finish_take_with_expression(
         )?;
         return Ok(Some(edit_clip_notes(*clip, remove, batch)));
     }
+    // The recording window can start before the selected placement after
+    // a loop wrap. Only widen the edit when a note actually landed there.
+    let wider;
+    let target = if let MidiTakeTarget::ExistingClip {
+        start,
+        extend: true,
+        ..
+    } = &binding.target
+        && binding.loop_region.is_some()
+        && notes[0].start_frame < binding.tempo.beat_to_frame(*start).map_err(|e| e.0)?
+    {
+        wider = MidiTakeTarget::AutoCreateClip {
+            start: binding
+                .tempo
+                .frame_to_beat(binding.first_frame)
+                .map_err(|e| e.0)?,
+            overdub: true,
+        };
+        &wider
+    } else {
+        &binding.target
+    };
     let max_note_end = notes
         .iter()
         .map(|note| note.end_frame)
@@ -143,7 +165,7 @@ pub fn finish_take_with_expression(
         playback_offset,
         audible_end_raw,
         auto_create_or_extend,
-    ) = match &binding.target {
+    ) = match target {
         MidiTakeTarget::ExistingClip {
             clip,
             start,
@@ -233,7 +255,7 @@ pub fn finish_take_with_expression(
         }
     };
 
-    let merge = match &binding.target {
+    let merge = match target {
         MidiTakeTarget::AutoCreateClip { overdub, .. } => *overdub,
         MidiTakeTarget::ExistingClip {
             clip, extend: true, ..
