@@ -24,6 +24,7 @@ mod clip;
 #[cfg(test)]
 #[path = "midi_content_tests.rs"]
 mod content_tests;
+mod copy;
 mod expression;
 mod overwrite;
 #[cfg(test)]

@@ -241,16 +241,13 @@ fn group(
         volume: MidiClipVolume::new(points, length)?.with_clip_gain(merged_gain),
         source: Arc::new(MidiSource::defaults(length)),
     };
+    merged.id = project.assign_midi_clip_ids(&mut notes)?;
     // Preserve unrelated material exactly; the canonical occupancy validator
     // refuses a new container spanning any nonselected clip, including audio.
     let row = project.track_mut(track)?;
     row.content
         .midi_clips
         .retain(|c| !selected.contains(&c.id()));
-    merged.id = ClipId(project.allocate_id()?);
-    for note in &mut notes {
-        note.id = NoteId(project.allocate_id()?);
-    }
     let source = Arc::make_mut(&mut merged.source);
     source.notes = notes;
     source.expression_lanes = lanes;
