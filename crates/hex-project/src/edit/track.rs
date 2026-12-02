@@ -136,18 +136,20 @@ impl Project {
                     }
                     epoch = span.context.recording_epoch;
                 }
-                // Project::apply runs only on Editor's isolated candidate. A
-                // later refusal discards every earlier pass and all its IDs.
-                let mut epoch = expected_epoch;
-                for span in spans {
-                    let next = span.context.recording_epoch;
-                    self.apply(Command::SpliceGainTouch {
-                        track,
-                        expected_epoch: epoch,
-                        span,
-                    })?;
-                    epoch = next;
+                // Other lanes cannot change between passes. Admit each
+                // intermediate lane, then publish only the completed take.
+                let available = self.available_gain_units(track)?;
+                let owner = self.track_mut(track)?;
+                let mut passes = spans.into_iter();
+                let first = passes.next().ok_or(Invalid("gain touch take is empty"))?;
+                let mut lane =
+                    owner
+                        .gain_lane
+                        .with_touch_budget(expected_epoch, first, available)?;
+                for span in passes {
+                    lane = lane.with_touch_budget(lane.recording_epoch(), span, available)?;
                 }
+                owner.gain_lane = lane;
                 Ok(Created::None)
             }
             Command::SpliceGainTouch {
@@ -159,18 +161,7 @@ impl Project {
                 if span.context.sample_rate != self.sample_rate {
                     return Err(Invalid("gain touch sample rate differs from project"));
                 }
-                let other = self
-                    .tracks()
-                    .iter()
-                    .filter(|owner| owner.id() != track)
-                    .try_fold(0_usize, |count, owner| {
-                        count
-                            .checked_add(owner.gain_lane.units()?)
-                            .ok_or(Invalid("gain lane count overflow"))
-                    })?;
-                let available = crate::MAX_GAIN_POINTS
-                    .checked_sub(other)
-                    .ok_or(Invalid("project gain lane limit reached"))?;
+                let available = self.available_gain_units(track)?;
                 let proposed =
                     owner
                         .gain_lane
