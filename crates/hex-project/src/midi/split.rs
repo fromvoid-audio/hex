@@ -1,12 +1,9 @@
 //! Bounded materialization of the right-hand MIDI clip and its expression.
 use super::{
-    MAX_MIDI_EXPRESSION_POINTS, MidiClip, MidiExpressionLane, MidiLanePoint, MidiNote, MidiSource,
-    NoteExpressionPoint, clip_count, note_count, validate_clip, validate_expression_lanes,
-    validate_note,
+    MidiClip, MidiNote, MidiSource, NoteExpressionPoint, clip_count,
+    expression::materialize_expression_lanes, note_count, validate_clip, validate_note,
 };
-use crate::{
-    BeatTime, ClipId, Created, Invalid, MAX_CLIPS, MAX_NOTES, MidiSourcePlayback, NoteId, Project,
-};
+use crate::{BeatTime, ClipId, Created, Invalid, MAX_CLIPS, MAX_NOTES, NoteId, Project};
 use std::sync::Arc;
 
 pub(super) fn split_clip(
@@ -256,41 +253,4 @@ fn copy_expression(
         }
     }
     Ok(points)
-}
-
-fn materialize_expression_lanes(
-    lanes: &[MidiExpressionLane],
-    projected: MidiSourcePlayback,
-) -> Result<Vec<MidiExpressionLane>, Invalid> {
-    let right_length = projected.arrangement_duration();
-    let mut materialized = Vec::new();
-    let mut total_points = 0usize;
-    for lane in lanes {
-        let mut points = Vec::new();
-        for point in &lane.points {
-            let plan = projected.note_occurrences(point.beat, BeatTime::from_raw(1))?;
-            let count = plan.count();
-            if count > (MAX_MIDI_EXPRESSION_POINTS - total_points) as u64 {
-                return Err(Invalid("midi split expression point limit reached"));
-            }
-            total_points += count as usize;
-            points
-                .try_reserve(count as usize)
-                .map_err(|_| Invalid("could not reserve midi split expression points"))?;
-            points.extend(plan.iter().map(|occurrence| MidiLanePoint {
-                beat: occurrence.timeline_start(),
-                ..*point
-            }));
-        }
-        if !points.is_empty() {
-            points.sort_by_key(|p| (p.beat.raw(), p.channel));
-            points.dedup_by_key(|p| (p.beat.raw(), p.channel));
-            materialized.push(MidiExpressionLane {
-                kind: lane.kind,
-                points,
-            });
-        }
-    }
-    validate_expression_lanes(&materialized, right_length)?;
-    Ok(materialized)
 }

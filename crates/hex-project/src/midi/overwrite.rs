@@ -63,12 +63,33 @@ fn materialize_overwrite_ranges_inner(
     fragments
         .try_reserve_exact(ranges.len())
         .map_err(|_| Invalid("could not reserve midi overwrite fragment storage"))?;
+    let playback = original.source_playback()?;
     for &(start, end) in ranges {
         let length = BeatTime::from_raw(
             end.checked_sub(start)
                 .filter(|n| *n > 0)
                 .ok_or(Invalid("midi retained range must be positive"))?,
         );
+        let left = start
+            .checked_sub(original.start.raw())
+            .ok_or(Invalid("midi retained range precedes clip"))?;
+        let right = end - original.start.raw();
+        let expression_lanes = if original.expression_lanes().is_empty() {
+            Vec::new()
+        } else {
+            let projected = original.source().playback_for_duration(length)?;
+            let projected = if let Some(window) = original.content_view {
+                projected.with_content_window(window.cropped(left..right)?)?
+            } else {
+                let offset = original
+                    .playback_offset
+                    .raw()
+                    .checked_add(left)
+                    .ok_or(Invalid("midi retained source offset overflow"))?;
+                projected.with_playback_offset(BeatTime::from_raw(offset))?
+            };
+            super::expression::materialize_expression_lanes(original.expression_lanes(), projected)?
+        };
         fragments.push(MidiClip {
             content_view: None,
             active: original.active,
@@ -79,22 +100,15 @@ fn materialize_overwrite_ranges_inner(
             start: BeatTime::from_raw(start),
             length,
             volume: original.volume.materialized(
-                original.source_playback()?,
-                BeatTime::from_raw(
-                    start
-                        .checked_sub(original.start.raw())
-                        .ok_or(Invalid("midi volume fragment precedes clip"))?,
-                ),
-                BeatTime::from_raw(
-                    end.checked_sub(original.start.raw())
-                        .ok_or(Invalid("midi volume fragment precedes clip"))?,
-                ),
+                playback,
+                BeatTime::from_raw(left),
+                BeatTime::from_raw(right),
             )?,
             source: Arc::new(MidiSource {
                 content: std::sync::Arc::new(crate::MidiContent {
                     source_length: length,
                     notes: Vec::new(),
-                    expression_lanes: Vec::new(),
+                    expression_lanes,
                 }),
                 one_shot_boundary: crate::MidiOneShotBoundary::SourceEnd,
                 source_start: BeatTime::ZERO,
@@ -104,7 +118,6 @@ fn materialize_overwrite_ranges_inner(
             }),
         });
     }
-    let playback = original.source_playback()?;
     let mut generated = 0_usize;
     for note in original.notes() {
         for occurrence in playback.note_occurrences(note.start, note.duration)?.iter() {

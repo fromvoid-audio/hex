@@ -202,3 +202,40 @@ pub(crate) fn validate_note_expression_points(
     }
     Ok(())
 }
+
+pub(super) fn materialize_expression_lanes(
+    lanes: &[MidiExpressionLane],
+    projected: crate::MidiSourcePlayback,
+) -> Result<Vec<MidiExpressionLane>, Invalid> {
+    let length = projected.arrangement_duration();
+    let mut materialized = Vec::new();
+    let mut total_points = 0usize;
+    for lane in lanes {
+        let mut points = Vec::new();
+        for point in &lane.points {
+            let plan = projected.note_occurrences(point.beat, BeatTime::from_raw(1))?;
+            let count = plan.count();
+            if count > (MAX_MIDI_EXPRESSION_POINTS - total_points) as u64 {
+                return Err(Invalid("midi split expression point limit reached"));
+            }
+            total_points += count as usize;
+            points
+                .try_reserve(count as usize)
+                .map_err(|_| Invalid("could not reserve midi split expression points"))?;
+            points.extend(plan.iter().map(|occurrence| MidiLanePoint {
+                beat: occurrence.timeline_start(),
+                ..*point
+            }));
+        }
+        if !points.is_empty() {
+            points.sort_by_key(|p| (p.beat.raw(), p.channel));
+            points.dedup_by_key(|p| (p.beat.raw(), p.channel));
+            materialized.push(MidiExpressionLane {
+                kind: lane.kind,
+                points,
+            });
+        }
+    }
+    validate_expression_lanes(&materialized, length)?;
+    Ok(materialized)
+}
