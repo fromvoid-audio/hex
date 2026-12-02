@@ -285,6 +285,7 @@ pub(super) fn decode(
         }
         let mut reader = SliceBitReader::new(&bytes[offset..]);
         let frame_info = decode_frame_into(&mut reader, &layout, &mut scratch)?;
+        check_position(frame_info.sample_number, decoded_total)?;
         let consumed = reader.bytes_consumed();
         offset = offset
             .checked_add(consumed)
@@ -383,23 +384,15 @@ pub(super) fn read_window<R: Read + Seek>(
         if consumed == 0 || frame_info.block_size == 0 {
             return Err(ImportError::Invalid("invalid zero-length FLAC frame"));
         }
-        let frame_start = frame_info.sample_number.unwrap_or(pos_sample);
-        let expected_pos = start_frame
-            .checked_add(written as u64)
-            .ok_or(ImportError::Invalid("requested frame range overflow"))?;
-        if frame_start > expected_pos {
+        if let Err(error) = check_position(frame_info.sample_number, pos_sample) {
             stream_cursor.valid = false;
-            return Err(ImportError::Invalid("FLAC frame stream has sample gap"));
+            return Err(error);
         }
+        let frame_start = pos_sample;
+        let expected_pos = start_frame + written as u64; // bounded by target_end
         let frame_end = frame_start
             .checked_add(frame_info.block_size as u64)
             .ok_or(ImportError::Invalid("FLAC sample position overflow"))?;
-        if frame_end <= pos_sample {
-            stream_cursor.valid = false;
-            return Err(ImportError::Invalid(
-                "FLAC frame sample position did not advance",
-            ));
-        }
         if frame_end > layout.total_samples {
             stream_cursor.valid = false;
             return Err(ImportError::Invalid("FLAC frame exceeds STREAMINFO"));
@@ -441,6 +434,17 @@ pub(super) fn read_window<R: Read + Seek>(
     }
 
     Ok(decode_count)
+}
+
+// Valid checksums alone cannot distinguish reordered or repeated blocks.
+fn check_position(sample: Option<u64>, expected: u64) -> Result<(), ImportError> {
+    match sample {
+        Some(at) if at > expected => Err(ImportError::Invalid("FLAC frame stream has sample gap")),
+        Some(at) if at < expected => {
+            Err(ImportError::Invalid("FLAC frame stream has sample overlap"))
+        }
+        _ => Ok(()),
+    }
 }
 
 fn read_exact_invalid<R: Read>(
