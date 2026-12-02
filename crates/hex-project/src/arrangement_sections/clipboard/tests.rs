@@ -157,24 +157,40 @@ fn cut_and_paste_preserves_tempo_meter_gain_locators_and_device_automation() {
     };
     let parameter = ParameterId::from_static(1);
     let target = DeviceAutomationTarget::Parameter(parameter);
-    editor
-        .execute(Command::ReplaceDeviceAutomation {
-            device,
-            parameter,
-            points: vec![
-                AutomationPoint {
-                    beat: beat(0),
-                    value: AutomationValue::new(0.25).unwrap(),
-                    outgoing: AutomationInterpolation::Linear,
-                },
-                AutomationPoint {
-                    beat: beat(3),
-                    value: AutomationValue::new(0.75).unwrap(),
-                    outgoing: AutomationInterpolation::Step,
-                },
-            ],
+    let Created::Device(processor) = editor
+        .execute(Command::InsertMidiProcessor {
+            track: editor.project().tracks()[1].id(),
+            state: NativeDeviceState::new(
+                DeviceTypeId::from_static("hex.midi.pitch"),
+                1,
+                vec![7, 0, 127, 0],
+            )
+            .unwrap(),
         })
-        .unwrap();
+        .unwrap()
+    else {
+        panic!("pitch")
+    };
+    for device in [device, processor] {
+        editor
+            .execute(Command::ReplaceDeviceAutomation {
+                device,
+                parameter,
+                points: vec![
+                    AutomationPoint {
+                        beat: beat(0),
+                        value: AutomationValue::new(0.25).unwrap(),
+                        outgoing: AutomationInterpolation::Linear,
+                    },
+                    AutomationPoint {
+                        beat: beat(3),
+                        value: AutomationValue::new(0.75).unwrap(),
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                ],
+            })
+            .unwrap();
+    }
 
     // Capture, then Cut (DeleteArrangementSection) both sections so the lane is empty.
     let clipboard = Arc::new(
@@ -186,6 +202,10 @@ fn cut_and_paste_preserves_tempo_meter_gain_locators_and_device_automation() {
     editor
         .execute(Command::DeleteArrangementSection(source))
         .unwrap();
+    assert_eq!(
+        editor.project().device(device).unwrap().automation(),
+        editor.project().device(processor).unwrap().automation()
+    );
     let second = editor.project().arrangement_sections()[0].id();
     editor
         .execute(Command::DeleteArrangementSection(second))
@@ -219,6 +239,10 @@ fn cut_and_paste_preserves_tempo_meter_gain_locators_and_device_automation() {
     );
     assert_eq!(project.arrangement_locators().len(), 1);
     let pasted_device = project.device(device).unwrap();
+    assert_eq!(
+        pasted_device.automation(),
+        project.device(processor).unwrap().automation()
+    );
     let lane = pasted_device
         .automation()
         .iter()
