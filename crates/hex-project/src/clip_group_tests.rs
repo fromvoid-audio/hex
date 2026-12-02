@@ -1780,3 +1780,81 @@ fn overwrite_detaches_a_materialized_linked_suffix_but_keeps_a_prefix_linked() {
         assert_eq!(f.editor.project().snapshot(), before);
     }
 }
+
+#[test]
+fn vertical_audio_moves_preserve_the_original_beat_after_frame_rounding() {
+    let Fixture {
+        mut editor,
+        tracks,
+        audio,
+        ..
+    } = fixture();
+    editor
+        .execute(Command::SetAudioClipMusical {
+            clip: audio,
+            enabled: true,
+        })
+        .unwrap();
+    editor
+        .execute(Command::SetProjectTempo {
+            tempo: crate::Tempo::new(143_000_000).unwrap(),
+        })
+        .unwrap();
+    let source = std::sync::Arc::new(editor.project().clone());
+    let original = source.clip(audio).unwrap();
+    let position = ClipGroupPosition::Audio(original.start());
+    let mut preview = crate::ClipGroupMovePreview::capture(&source, &[audio], audio).unwrap();
+    preview
+        .update(
+            &source,
+            tracks[2],
+            ClipGroupPosition::Audio(original.start() + 1000),
+        )
+        .unwrap();
+    preview.update(&source, tracks[2], position).unwrap();
+    let ClipGroupContent::Audio(projected) = &preview.previews()[0].content else {
+        panic!("audio")
+    };
+    assert_eq!(projected, original);
+    for command in [
+        Command::MoveClip {
+            clip: audio,
+            track: tracks[2],
+            start: original.start(),
+        },
+        Command::MoveClipsWithOverwrite {
+            clips: vec![audio],
+            anchor: audio,
+            track: tracks[2],
+            position,
+            copy: false,
+        },
+    ] {
+        editor.execute(command).unwrap();
+        assert_eq!(
+            editor
+                .project()
+                .track(tracks[2])
+                .unwrap()
+                .clips()
+                .iter()
+                .find(|c| c.id() == audio),
+            Some(original)
+        );
+        assert!(editor.undo());
+    }
+    let Created::Clip(copy) = editor
+        .execute(Command::CopyClipTo {
+            clip: audio,
+            track: tracks[2],
+            start: original.start(),
+        })
+        .unwrap()
+    else {
+        panic!("expected copy")
+    };
+    assert_eq!(
+        editor.project().clip(copy).unwrap().audio_edit(),
+        original.audio_edit()
+    );
+}

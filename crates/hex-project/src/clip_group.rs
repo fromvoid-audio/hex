@@ -236,8 +236,7 @@ impl Project {
             };
             for clip in track.clips().iter().filter(|c| selected.contains(&c.id())) {
                 let start = translated(clip.start(), delta)?;
-                let mut projected = clip.clone();
-                crate::audio_edit::move_clip(&mut projected, start, self.tempo_map())?;
+                let projected = clip.moved_to(start, self.tempo_map())?;
                 projected
                     .start()
                     .checked_add(projected.duration())

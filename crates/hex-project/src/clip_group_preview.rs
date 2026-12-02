@@ -248,11 +248,27 @@ impl ClipGroupMovePreview {
                     {
                         // A borrowed preview may be cloned by a caller. Never
                         // silently allocate another shell on the pointer path.
-                        if Arc::get_mut(edit).is_none() {
-                            return Err(Invalid("group preview placement metadata is shared"));
+                        let edit = Arc::get_mut(edit)
+                            .ok_or(Invalid("group preview placement metadata is shared"))?;
+                        if frame == original.frame {
+                            // Returning to the original frame must restore the exact
+                            // authored beat, even after an earlier horizontal preview.
+                            let source = &project.tracks()[original.track].clips()[original.clip];
+                            let placement = source
+                                .audio_edit()
+                                .ok_or(Invalid("musical preview source missing"))?;
+                            edit.timing.clone_from(&placement.timing);
+                            edit.placement_start_offset = placement.placement_start_offset;
+                            edit.placement_end_offset = placement.placement_end_offset;
+                            clip.duration = source.duration();
+                            clip.fade = source.fade;
                         }
                     }
-                    crate::audio_edit::move_clip(clip, frame, project.tempo_map())?;
+                    if frame == original.frame {
+                        clip.start = frame;
+                    } else {
+                        crate::audio_edit::move_clip(clip, frame, project.tempo_map())?;
+                    }
                     clip.start()
                         .checked_add(clip.duration())
                         .ok_or(Invalid("group audio end overflow"))?;

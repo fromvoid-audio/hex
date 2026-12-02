@@ -48,6 +48,18 @@ pub(crate) fn project_clip(clip: &mut Clip, tempo: &TempoMap) -> Result<(), Inva
     }
     Ok(())
 }
+impl Clip {
+    /// Project an existing placement within its current tempo map. A track-only
+    /// move keeps the authored beat instead of inverting a rounded frame.
+    pub(crate) fn moved_to(&self, start: u64, tempo: &TempoMap) -> Result<Self, Invalid> {
+        let mut moved = self.clone();
+        if start != self.start {
+            move_clip(&mut moved, start, tempo)?;
+        }
+        Ok(moved)
+    }
+}
+
 pub(crate) fn move_clip(clip: &mut Clip, start: u64, tempo: &TempoMap) -> Result<(), Invalid> {
     let previous_duration = clip.duration;
     if let Some(edit) = clip.edit.as_mut()

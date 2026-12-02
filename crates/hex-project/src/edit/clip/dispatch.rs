@@ -279,8 +279,7 @@ impl Project {
                 if source_track_id == track && original.start == start {
                     return Ok(Created::None);
                 }
-                let mut moved = original.clone();
-                crate::audio_edit::move_clip(&mut moved, start, self.tempo_map())?;
+                let moved = original.moved_to(start, self.tempo_map())?;
                 crate::clip_group::place_one(
                     self,
                     track,
