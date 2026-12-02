@@ -668,10 +668,19 @@ pub(crate) fn decode_envelope(
 
 /// Validate envelope framing and return its bound target name and payload.
 pub(crate) fn parse_envelope(bytes: &[u8]) -> Result<(&str, &[u8]), StorageError> {
+    parse_framed_payload(bytes, RECOVERY_MAGIC)
+}
+
+/// The previous save and the recovery journal use identical framing with
+/// different magic. Borrow the payload without rewriting the header.
+pub(crate) fn parse_framed_payload<'a>(
+    bytes: &'a [u8],
+    magic: &[u8; 8],
+) -> Result<(&'a str, &'a [u8]), StorageError> {
     if bytes.len() < RECOVERY_HEADER_BYTES {
         return Err(StorageError::Invalid("invalid recovery envelope length"));
     }
-    if &bytes[..8] != RECOVERY_MAGIC {
+    if &bytes[..8] != magic {
         return Err(StorageError::Invalid("unrecognized recovery sidecar"));
     }
     let version = u32::from_le_bytes(
