@@ -26,6 +26,7 @@ pub(crate) const WINDOWS_CAPTION_WIDTH: f32 = WINDOWS_CAPTION_BUTTON_WIDTH * 3.0
 
 /// Top inset left clear of `WindowControlArea::Drag` while unmaximized so
 /// GPUI's `WM_NCHITTEST` `HTTOP` top-edge resize border remains reachable.
+#[cfg(any(target_os = "windows", test))]
 pub(crate) const WINDOWS_TOP_RESIZE_INSET: f32 = 4.0;
 
 /// Red hover background matching native Windows caption close buttons.
@@ -34,6 +35,7 @@ const WINDOWS_CLOSE_HOVER_BG: u32 = 0xc42b1c;
 #[cfg(target_os = "windows")]
 const WINDOWS_CLOSE_HOVER_FG: u32 = 0xffffff;
 
+#[cfg(any(target_os = "windows", test))]
 pub(crate) const fn drag_region_top_inset(is_maximized: bool) -> f32 {
     if is_maximized {
         0.0
