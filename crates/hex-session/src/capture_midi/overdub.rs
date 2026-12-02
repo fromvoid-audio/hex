@@ -3,7 +3,7 @@
 use super::{CapturedNoteBatch, planner::place_clip_command};
 use hex_project::{
     BeatTime, Command, MAX_NOTES, MidiExpressiveNoteInsert, MidiNoteInsert, NoteExpression,
-    NoteExpressionPoint, Project, TrackId,
+    Project, TrackId,
 };
 
 pub(super) fn build_overdub_or_place_command(
@@ -113,7 +113,39 @@ pub(super) fn build_overdub_or_place_command(
         CapturedNoteBatch::Plain(v) => v.len(),
         CapturedNoteBatch::Expressive(v) => v.len(),
     };
-    let mut existing: Vec<MidiExpressiveNoteInsert> = Vec::new();
+    // Each finite occurrence plan knows its size without expanding loops.
+    // Check the entire result before copying any per-note expression data.
+    if incoming_len > MAX_NOTES {
+        return Err("capture overdub clip exceeds maximum note count");
+    }
+    let mut total = incoming_len as u64;
+    for clip in &overlapping {
+        let playback = clip
+            .source_playback()
+            .map_err(|_| "overlapping midi clip cannot be projected for capture overdub")?;
+        for note in clip.notes() {
+            let count = playback
+                .note_occurrences(note.start(), note.duration())
+                .map_err(|_| "overlapping midi note cannot be projected for capture overdub")?
+                .count();
+            total = total.saturating_add(count);
+            if total > MAX_NOTES as u64 {
+                return Err("capture overdub clip exceeds maximum note count");
+            }
+            any_expr |= count != 0
+                && (note.expression() != NoteExpression::default()
+                    || !note.expression_points().is_empty());
+        }
+    }
+    let mut plain = Vec::new();
+    let mut expressive = Vec::new();
+    if any_expr {
+        expressive.try_reserve_exact(total as usize)
+    } else {
+        plain.try_reserve_exact(total as usize)
+    }
+    .map_err(|_| "could not reserve capture overdub notes")?;
+
     for c in &overlapping {
         let playback = c
             .source_playback()
@@ -124,18 +156,10 @@ pub(super) fn build_overdub_or_place_command(
             .checked_sub(merged_start_raw)
             .ok_or("capture overdub clip offset underflow")?;
         for note in c.notes() {
-            let expr = note.expression();
-            let pts = note.expression_points();
-            if expr != NoteExpression::default() || !pts.is_empty() {
-                any_expr = true;
-            }
             let occurrences = playback
                 .note_occurrences(note.start(), note.duration())
                 .map_err(|_| "overlapping midi note cannot be projected for capture overdub")?;
             for occ in occurrences.iter() {
-                if existing.len().saturating_add(incoming_len) >= MAX_NOTES {
-                    return Err("capture overdub clip exceeds maximum note count");
-                }
                 let start_raw = offset
                     .checked_add(occ.timeline_start().raw())
                     .ok_or("capture overdub note start overflow")?;
@@ -144,83 +168,62 @@ pub(super) fn build_overdub_or_place_command(
                     continue;
                 }
                 let clamped_dur = BeatTime::from_raw(dur.raw().min(merged_len_raw - start_raw));
-                let clamped_pts: Vec<NoteExpressionPoint> = pts
-                    .iter()
-                    .copied()
-                    .filter(|p| p.offset <= clamped_dur)
-                    .collect();
-                existing.push(MidiExpressiveNoteInsert {
+                let insert = MidiNoteInsert {
                     active: note.active() && c.active(),
                     start: BeatTime::from_raw(start_raw),
                     duration: clamped_dur,
                     pitch: note.pitch(),
                     channel: note.channel(),
                     velocity: note.velocity(),
-                    expression: expr,
-                    expression_points: clamped_pts,
-                });
+                };
+                if any_expr {
+                    let mut projected = with_default_expression(insert);
+                    projected.expression = note.expression();
+                    projected.expression_points = note
+                        .expression_points()
+                        .iter()
+                        .copied()
+                        .filter(|p| p.offset <= clamped_dur)
+                        .collect();
+                    expressive.push(projected);
+                } else {
+                    plain.push(insert);
+                }
             }
         }
     }
 
-    let total = existing
-        .len()
-        .checked_add(incoming_len)
-        .filter(|n| *n <= MAX_NOTES)
-        .ok_or("capture overdub clip exceeds maximum note count")?;
+    let merged = match batch {
+        CapturedNoteBatch::Plain(notes) if !any_expr => {
+            plain.extend(notes);
+            CapturedNoteBatch::Plain(plain)
+        }
+        CapturedNoteBatch::Plain(notes) => {
+            expressive.extend(notes.into_iter().map(with_default_expression));
+            CapturedNoteBatch::Expressive(expressive)
+        }
+        CapturedNoteBatch::Expressive(notes) => {
+            expressive.extend(notes);
+            CapturedNoteBatch::Expressive(expressive)
+        }
+    };
+    Ok(place_clip_command(
+        track_id,
+        BeatTime::from_raw(merged_start_raw),
+        BeatTime::from_raw(merged_len_raw),
+        merged,
+    ))
+}
 
-    if !any_expr {
-        let mut out = Vec::new();
-        out.try_reserve_exact(total)
-            .map_err(|_| "could not reserve capture overdub notes")?;
-        for n in existing {
-            out.push(MidiNoteInsert {
-                active: n.active,
-                start: n.start,
-                duration: n.duration,
-                pitch: n.pitch,
-                channel: n.channel,
-                velocity: n.velocity,
-            });
-        }
-        if let CapturedNoteBatch::Plain(new_notes) = batch {
-            out.extend(new_notes);
-        }
-        return Ok(Command::PlaceMidiClipWithNotes {
-            track: track_id,
-            start: BeatTime::from_raw(merged_start_raw),
-            length: BeatTime::from_raw(merged_len_raw),
-            notes: out,
-        });
+fn with_default_expression(n: MidiNoteInsert) -> MidiExpressiveNoteInsert {
+    MidiExpressiveNoteInsert {
+        active: n.active,
+        start: n.start,
+        duration: n.duration,
+        pitch: n.pitch,
+        channel: n.channel,
+        velocity: n.velocity,
+        expression: NoteExpression::default(),
+        expression_points: Vec::new(),
     }
-
-    let mut out = Vec::new();
-    out.try_reserve_exact(total)
-        .map_err(|_| "could not reserve capture overdub notes")?;
-    out.extend(existing);
-    match batch {
-        CapturedNoteBatch::Plain(new_notes) => {
-            for n in new_notes {
-                out.push(MidiExpressiveNoteInsert {
-                    active: n.active,
-                    start: n.start,
-                    duration: n.duration,
-                    pitch: n.pitch,
-                    channel: n.channel,
-                    velocity: n.velocity,
-                    expression: NoteExpression::default(),
-                    expression_points: Vec::new(),
-                });
-            }
-        }
-        CapturedNoteBatch::Expressive(new_notes) => {
-            out.extend(new_notes);
-        }
-    }
-    Ok(Command::PlaceMidiClipWithExpressiveNotes {
-        track: track_id,
-        start: BeatTime::from_raw(merged_start_raw),
-        length: BeatTime::from_raw(merged_len_raw),
-        notes: out,
-    })
 }
