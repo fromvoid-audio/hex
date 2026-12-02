@@ -295,6 +295,39 @@ fn playing_capture_aligns_to_timeline_and_respects_overdub_mode() {
         )
         .is_err()
     );
+    let volume = hex_project::MidiClipVolume::new(
+        vec![hex_project::MidiClipVolumePoint::linear(
+            BeatTime::ONE,
+            hex_project::MidiClipGain::new(0.5).unwrap(),
+        )],
+        BeatTime::from_quarters(4).unwrap(),
+    )
+    .unwrap()
+    .with_clip_gain(hex_project::ClipGain::new(-3000).unwrap());
+    editor
+        .execute(Command::ReplaceMidiClipVolume {
+            clip,
+            volume: volume.clone(),
+        })
+        .unwrap();
+    editor
+        .execute(Command::SetMidiClipGain {
+            clip,
+            gain: volume.clip_gain(),
+        })
+        .unwrap();
+    assert_eq!(editor.project().midi_clip(clip).unwrap().volume(), &volume);
+    let reason = build_capture_midi(
+        editor.project(),
+        &extended,
+        CaptureTarget::Arrangement {
+            cursor_frame: 0,
+            overdub: true,
+        },
+    )
+    .err()
+    .unwrap();
+    assert!(reason.contains("clip volume"));
     let mut expressive = phrase.clone();
     expressive.notes[0].expression.pitch_offset_cents = 100;
     let CaptureMidiPlan::Arrangement { commands, .. } = build_capture_midi(
@@ -316,6 +349,7 @@ fn playing_capture_aligns_to_timeline_and_respects_overdub_mode() {
         .unwrap();
     let retained = editor.project().midi_clip(clip).unwrap();
     assert!(retained.expression_lane(kind).is_some());
+    assert_eq!(retained.volume(), &volume);
     assert!(
         retained
             .notes()
