@@ -236,6 +236,7 @@ impl Project {
             midi: Vec::new(),
         };
         let mut expanded = 0_usize;
+        let mut seen_assets = std::collections::HashSet::new();
         for (row, track) in self.tracks()[first..first + range.tracks.len()]
             .iter()
             .enumerate()
@@ -270,15 +271,7 @@ impl Project {
                     .0;
                 }
                 fragment.start = start - range.start;
-                for id in clip.referenced_assets() {
-                    if !result.assets.iter().any(|(asset, _)| *asset == id) {
-                        let asset = self
-                            .asset(id)
-                            .ok_or(Invalid("selected media no longer exists"))?;
-                        reserve(&mut result.assets, 1)?;
-                        result.assets.push((id, asset.clone()));
-                    }
-                }
+                self.capture_clip_assets(clip, &mut seen_assets, &mut result.assets)?;
                 reserve(&mut result.audio, 1)?;
                 result.audio.push((row, fragment));
             }

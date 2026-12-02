@@ -178,6 +178,7 @@ pub(super) fn capture_interval(
     }
 
     let mut assets: Vec<(AssetId, Asset)> = Vec::new();
+    let mut seen_assets = std::collections::HashSet::new();
     let mut tracks = Vec::new();
     tracks
         .try_reserve_exact(project.tracks.len())
@@ -220,17 +221,7 @@ pub(super) fn capture_interval(
                         .ok_or(Invalid("section audio beat offset underflow"))
                 })
                 .transpose()?;
-            for id in clip.referenced_assets() {
-                if !assets.iter().any(|(existing, _)| *existing == id) {
-                    let asset = project
-                        .asset(id)
-                        .ok_or(Invalid("section media no longer exists"))?;
-                    assets
-                        .try_reserve(1)
-                        .map_err(|_| Invalid("could not reserve section media capture"))?;
-                    assets.push((id, asset.clone()));
-                }
-            }
+            project.capture_clip_assets(clip, &mut seen_assets, &mut assets)?;
             audio
                 .try_reserve(1)
                 .map_err(|_| Invalid("could not reserve section audio capture"))?;

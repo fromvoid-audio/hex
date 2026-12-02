@@ -35,6 +35,29 @@ struct Prepared {
     content: Content,
 }
 impl Project {
+    /// Keep first-seen order while looking up each distinct media source once.
+    pub(crate) fn capture_clip_assets(
+        &self,
+        clip: &Clip,
+        seen: &mut std::collections::HashSet<AssetId>,
+        assets: &mut Vec<(AssetId, Asset)>,
+    ) -> Result<(), Invalid> {
+        for id in clip.referenced_assets() {
+            seen.try_reserve(1)
+                .map_err(|_| Invalid("could not reserve clipboard media index"))?;
+            if seen.insert(id) {
+                let asset = self
+                    .asset(id)
+                    .ok_or(Invalid("selected media no longer exists"))?;
+                assets
+                    .try_reserve(1)
+                    .map_err(|_| Invalid("could not reserve clipboard media"))?;
+                assets.push((id, asset.clone()));
+            }
+        }
+        Ok(())
+    }
+
     pub fn capture_clips(&self, ids: &[ClipId]) -> Result<ClipClipboard, Invalid> {
         if ids.is_empty() || ids.len() > MAX_CLIPS {
             return Err(Invalid("clip selection exceeds clip limits"));
@@ -54,21 +77,14 @@ impl Project {
             .try_reserve(ids.len())
             .map_err(|_| Invalid("could not reserve clip clipboard"))?;
         let mut origin = u64::MAX;
+        let mut seen_assets = std::collections::HashSet::new();
         let mut origin_beat = BeatTime::from_raw(u64::MAX);
         for track in self.tracks() {
             let before = clipboard.clips.len();
             for clip in track.clips().iter().filter(|c| selected.contains(&c.id())) {
                 origin = origin.min(clip.start());
                 origin_beat = origin_beat.min(self.tempo_map().frame_to_beat(clip.start())?);
-                for id in clip.referenced_assets() {
-                    if !clipboard.assets.iter().any(|(asset, _)| *asset == id) {
-                        let asset = self
-                            .asset(id)
-                            .cloned()
-                            .ok_or(Invalid("copied asset no longer exists"))?;
-                        clipboard.assets.push((id, asset));
-                    }
-                }
+                self.capture_clip_assets(clip, &mut seen_assets, &mut clipboard.assets)?;
                 clipboard.clips.push(Captured {
                     track: track.id(),
                     offset: clip.start(),
