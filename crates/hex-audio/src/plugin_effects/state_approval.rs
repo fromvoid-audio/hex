@@ -3,18 +3,15 @@
 use super::*;
 use crate::plugin_effects::manual_base_capture::CompletedManualBase;
 
-/// Deterministic inline fingerprint of a VST3 processing payload (`state_version`,
-/// byte length, FNV-1a 64-bit hash). Avoids retaining extra `NativeDeviceState`
-/// clones on `Configuration`.
+/// Process-local comparison of processing chunks. This value is never
+/// persisted and need not be stable across changes of the Rust toolchain.
 pub(super) type StateFingerprint = (u32, usize, u64);
 
 pub(super) fn state_fingerprint(state: &NativeDeviceState) -> StateFingerprint {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for &byte in state.payload() {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
-    }
-    (state.state_version(), state.payload().len(), hash)
+    use std::hash::{DefaultHasher, Hasher};
+    let mut hash = DefaultHasher::new();
+    hash.write(state.payload());
+    (state.state_version(), state.payload().len(), hash.finish())
 }
 
 /// Single-point manual flush observation collected during `ManualBaseCapture`.
