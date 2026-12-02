@@ -348,6 +348,7 @@ impl Callback {
         };
         if render.binding != target.capture
             || render.clock != clock
+            || self.last_delivered.is_some_and(|end| end != clock)
             || render.frames == 0
             || render.frames > frames
             || render.events.len() > hex_engine::midi_capture::MAX_ACCEPTED_MIDI_NOTES_PER_RENDER
@@ -716,6 +717,46 @@ mod tests {
         assert!(control.try_receipt().is_none());
         assert!(control.begin(next).is_ok());
     }
+    #[test]
+    fn only_contiguous_quanta_extend_the_delivered_prefix() {
+        for next in [2, 4, 6] {
+            let (mut control, mut callback) = channel();
+            let mut target = target();
+            target.capture.loop_region = Some((0, 4));
+            control.begin(target).unwrap();
+            let requested = callback.next_arm().unwrap();
+            callback.accept(requested);
+            let clock = |performance_frame| MidiCaptureClock {
+                content_frame: performance_frame % 4,
+                performance_frame,
+                loop_pass: performance_frame / 4,
+            };
+            for start in [0, next] {
+                assert!(callback.stage(clock(start), 4, 0));
+                callback.delivered(MidiCaptureRender {
+                    binding: target.capture,
+                    clock: clock(start),
+                    frames: 4,
+                    events: &[note(target, start)],
+                });
+            }
+            callback.finish();
+            assert!(matches!(control.try_receipt(), Some(Receipt::Armed { .. })));
+            assert!(matches!(control.try_receipt(), Some(Receipt::Note { .. })));
+            if next == 4 {
+                assert!(matches!(control.try_receipt(), Some(Receipt::Note { .. })));
+                assert!(
+                    matches!(control.try_receipt(), Some(Receipt::Finished{clock:Some(end),..}) if end==clock(8))
+                );
+            } else {
+                assert!(matches!(control.try_receipt(), Some(Receipt::Aborted {
+                    reason:AbortReason::InvalidClock, last_delivered:Some(end), ..
+                }) if end==clock(4)));
+            }
+            assert!(control.try_receipt().is_none());
+        }
+    }
+
     #[test]
     fn loop_onsets_outside_the_clip_do_not_consume_take_capacity() {
         let (mut control, mut callback) = channel();
