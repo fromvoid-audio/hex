@@ -331,25 +331,15 @@ fn apply_transform(
             .checked_add(track.gain_lane.units()?)
             .filter(|units| *units <= crate::MAX_GAIN_POINTS)
             .ok_or(Invalid("project gain envelope point limit reached"))?;
-        let mut audio = Vec::new();
-        for clip in source.clips() {
-            let fragments = transform_audio(
-                clip,
-                transform,
-                &frames,
-                &old_tempo,
-                &new_tempo,
-                &mut next_id,
-            )?;
-            clip_count = clip_count
-                .checked_add(fragments.len())
-                .filter(|count| *count <= crate::MAX_CLIPS)
-                .ok_or(Invalid("clip limit reached"))?;
-            audio
-                .try_reserve(fragments.len())
-                .map_err(|_| Invalid("could not reserve section audio result"))?;
-            audio.extend(fragments);
-        }
+        let mut audio = transform_audio(
+            source.clips(),
+            transform,
+            &frames,
+            &old_tempo,
+            &new_tempo,
+            &mut next_id,
+            &mut clip_count,
+        )?;
         audio.sort_by_key(|clip| clip.start());
         let mut midi = transform_midi(
             source.midi_clips(),
