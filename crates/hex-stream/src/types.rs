@@ -116,6 +116,10 @@ pub struct SourceDefinition {
     /// instead of re-hashing the file. When absent, or when the identity changed,
     /// it hashes the whole file and the fingerprint must still match.
     pub verified_manifest: Option<VerifiedWavManifest>,
+    pub(crate) playback_cache: Option<(
+        hex_media::SourceFileIdentity,
+        hex_storage::playback_cache::PlaybackCache,
+    )>,
     pub(crate) repitch: Option<(
         StreamedSourceMetadata,
         hex_warp::TimeMap,
@@ -135,8 +139,21 @@ impl SourceDefinition {
             metadata,
             reader_limits,
             verified_manifest: None,
+            playback_cache: None,
             repitch: None,
         }
+    }
+
+    /// The worker checks content identity, conversion and extent before use.
+    pub fn with_playback_cache(
+        mut self,
+        cache: Option<(
+            hex_media::SourceFileIdentity,
+            hex_storage::playback_cache::PlaybackCache,
+        )>,
+    ) -> Self {
+        self.playback_cache = cache;
+        self
     }
 
     /// Build a derived source from raw verified facts and its complete time map.

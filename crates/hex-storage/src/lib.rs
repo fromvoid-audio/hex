@@ -1,10 +1,10 @@
 //! # Purpose
 //! Own strict canonical project metadata serialization, recoverable file and folder publication and independent
-//! source-bound automation recording drafts. Drafts are not canonical lane references.
+//! source-bound automation recording drafts and disposable playback extents. Drafts are not canonical lane references.
 //!
 //! # Dependencies
 //! Uses hex-project, hex-text, hex-tuning, hex-lattice-contract, hex-plugin-state, base64, serde/serde_json, sha2 and fs2, plus
-//! libc errno/flags, rustix's safe exclusive rename for create-new publication and its safe
+//! tempfile for anonymous scratch storage, libc errno/flags, rustix's safe exclusive rename for create-new publication and its safe
 //! xattr calls to keep a replaced project's extended attributes, and same-file on Windows
 //! for hardlink/alias file identity checks.
 //!
@@ -31,6 +31,7 @@ pub use journal::{
 };
 mod audio_edit;
 mod extended_attributes;
+pub mod playback_cache;
 mod replacement;
 mod schema;
 pub mod temporaries;

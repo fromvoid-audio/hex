@@ -294,7 +294,12 @@ impl Session {
                 false
             };
             if !reused {
+                // Keep ordinary direct readers below the worker's 64-handle
+                // ceiling, with headroom for transformed sources. Count both
+                // committed files and earlier members of an atomic batch.
+                let dense = self.verified_sources.len().saturating_add(pending.len()) >= 48;
                 source.prepare_waveform_with_progress(
+                    dense,
                     || self.shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled(),
                     |done, total| progress(AudioBatchPhase::Waveform, done, total),
                 )?;
