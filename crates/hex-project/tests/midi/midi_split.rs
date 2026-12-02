@@ -537,7 +537,7 @@ fn overwrite_rebases_the_surviving_note_curve_in_playback_direction() {
 }
 
 #[test]
-fn time_copy_charges_only_passes_overlapping_the_selected_frames() {
+fn time_copy_and_ripple_charge_only_passes_overlapping_the_selected_frames() {
     let length = MAX_NOTES as u64 + 2;
     let (mut editor, clip) = editor_with_clip(true, 0, 1, length);
     let track = editor.project().tracks()[0].id();
@@ -566,6 +566,28 @@ fn time_copy_charges_only_passes_overlapping_the_selected_frames() {
         assert_eq!(pasted.notes().len(), 1);
         assert_eq!(
             pasted.notes()[0].duration(),
+            BeatTime::from_ratio(1, 2).unwrap()
+        );
+        assert!(editor.undo());
+        let clipboard = std::sync::Arc::new(editor.project().capture_time_range(&range).unwrap());
+        editor
+            .execute(Command::InsertTimeRange {
+                clipboard,
+                track,
+                frame: end - 12_000,
+            })
+            .unwrap();
+        let tail = editor
+            .project()
+            .track(track)
+            .unwrap()
+            .midi_clips()
+            .iter()
+            .find(|c| c.start() == beat(10 + length))
+            .unwrap();
+        assert_eq!(tail.notes().len(), 1);
+        assert_eq!(
+            tail.notes()[0].duration(),
             BeatTime::from_ratio(1, 2).unwrap()
         );
         assert!(editor.undo());

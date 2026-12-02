@@ -178,20 +178,14 @@ fn open_midi_gap(
                 replacement.push(shifted);
                 continue;
             }
-            expanded_notes = expanded_notes
-                .checked_add(materialized_note_bound(&original)?)
-                .ok_or(Invalid("midi insert expansion overflow"))?;
-            if expanded_notes > MAX_NOTES {
-                return Err(Invalid("midi insert expansion exceeds note limit"));
-            }
             replacement.push(materialize_shifted_midi(
                 project,
                 &original,
-                original_start_frame,
-                original_end_frame,
+                original_start_frame..original_end_frame,
                 new_start_frame,
                 duration,
                 original.id,
+                &mut expanded_notes,
             )?);
         } else {
             let split_beat = project.tempo_map().frame_to_beat(frame)?;
@@ -205,23 +199,16 @@ fn open_midi_gap(
                 let length = BeatTime::from_raw(split_beat.raw() - original.start.raw());
                 replacement.push(original.retained_prefix(length)?);
             }
-            let right_count = materialized_note_bound(&original)?;
-            expanded_notes = expanded_notes
-                .checked_add(right_count)
-                .ok_or(Invalid("midi insert expansion overflow"))?;
-            if expanded_notes > MAX_NOTES {
-                return Err(Invalid("midi insert expansion exceeds note limit"));
-            }
             if shifted_start < shifted_end {
                 let right_id = ClipId(project.allocate_id()?);
                 replacement.push(materialize_shifted_midi(
                     project,
                     &original,
-                    frame,
-                    original_end_frame,
+                    frame..original_end_frame,
                     shifted_start,
                     duration,
                     right_id,
+                    &mut expanded_notes,
                 )?);
             }
         }
@@ -231,16 +218,11 @@ fn open_midi_gap(
     Ok(())
 }
 
-fn materialized_note_bound(clip: &MidiClip) -> Result<usize, Invalid> {
-    let playback = clip.source_playback()?;
-    clip.notes().iter().try_fold(0_usize, |total, note| {
-        let occurrences = playback.note_occurrences(note.start(), note.duration())?;
-        let count = usize::try_from(occurrences.count())
-            .map_err(|_| Invalid("midi insert expansion overflow"))?;
-        total
-            .checked_add(count)
-            .ok_or(Invalid("midi insert expansion overflow"))
-    })
+fn charge_notes(expanded: usize, count: usize) -> Result<usize, Invalid> {
+    expanded
+        .checked_add(count)
+        .filter(|n| *n <= MAX_NOTES)
+        .ok_or(Invalid("midi insert expansion exceeds note limit"))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -277,16 +259,12 @@ fn shift_midi_source_exact(
         .raw()
         .checked_add(original.length.raw())
         .ok_or(Invalid("shifted midi end overflow"))?;
+    let mut projected = *expanded_notes;
     for note in original.notes() {
         let occurrences = playback.note_occurrences(note.start(), note.duration())?;
         let count = usize::try_from(occurrences.count())
             .map_err(|_| Invalid("midi insert expansion overflow"))?;
-        let projected = expanded_notes
-            .checked_add(count)
-            .ok_or(Invalid("midi insert expansion overflow"))?;
-        if projected > MAX_NOTES {
-            return Err(Invalid("midi insert expansion exceeds note limit"));
-        }
+        projected = charge_notes(projected, count)?;
         for occurrence in occurrences.iter() {
             let onset = original
                 .start
@@ -316,12 +294,7 @@ fn shift_midi_source_exact(
     {
         return Err(Invalid("midi clip frame bounds changed during insertion"));
     }
-    *expanded_notes = expanded_notes
-        .checked_add(materialized_note_bound(original)?)
-        .ok_or(Invalid("midi insert expansion overflow"))?;
-    if *expanded_notes > MAX_NOTES {
-        return Err(Invalid("midi insert expansion exceeds note limit"));
-    }
+    *expanded_notes = projected;
     let mut shifted = original.clone();
     shifted.start = start;
     Ok(Some(shifted))
@@ -330,12 +303,14 @@ fn shift_midi_source_exact(
 fn materialize_shifted_midi(
     project: &mut Project,
     original: &MidiClip,
-    source_start_frame: u64,
-    source_end_frame: u64,
+    frames: std::ops::Range<u64>,
     destination_start_frame: u64,
     frame_delta: u64,
     id: ClipId,
+    expanded_notes: &mut usize,
 ) -> Result<MidiClip, Invalid> {
+    let source_start_frame = frames.start;
+    let source_end_frame = frames.end;
     let destination_end_frame = source_end_frame
         .checked_add(frame_delta)
         .ok_or(Invalid("shifted midi end overflow"))?;
@@ -349,9 +324,10 @@ fn materialize_shifted_midi(
     );
     let playback = original.source_playback()?;
     let mut notes = Vec::new();
-    notes
-        .try_reserve(materialized_note_bound(original)?)
-        .map_err(|_| Invalid("could not reserve shifted midi notes"))?;
+    let (left, right) =
+        crate::midi::midi_overwrite_frame_bounds(project.tempo_map(), frames.start, frames.end)?;
+    let left = left.raw().saturating_sub(original.start.raw());
+    let right = right.raw().saturating_sub(original.start.raw());
     let clip_end = original
         .start
         .raw()
@@ -359,7 +335,12 @@ fn materialize_shifted_midi(
         .ok_or(Invalid("midi clip end overflow"))?;
     for note in original.notes() {
         let occurrences = playback.note_occurrences(note.start(), note.duration())?;
-        for occurrence in occurrences.iter() {
+        let selected = occurrences.overlapping(left, right)?;
+        *expanded_notes = charge_notes(*expanded_notes, selected.len())?;
+        notes
+            .try_reserve(selected.len())
+            .map_err(|_| Invalid("could not reserve shifted midi notes"))?;
+        for occurrence in occurrences.iter().skip(selected.start).take(selected.len()) {
             let onset = original
                 .start
                 .raw()
