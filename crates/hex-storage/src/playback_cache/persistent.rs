@@ -18,7 +18,14 @@ fn name(key: PlaybackKey) -> String {
     hash.update(key.rate.to_le_bytes());
     hash.update(key.frames.to_le_bytes());
     hash.update(key.conversion.to_le_bytes());
-    format!("{:x}.pcm", hash.finalize())
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let mut name = String::with_capacity(68);
+    for byte in hash.finalize() {
+        name.push(char::from(DIGITS[usize::from(byte >> 4)]));
+        name.push(char::from(DIGITS[usize::from(byte & 15)]));
+    }
+    name.push_str(".pcm");
+    name
 }
 fn stamp(file: &File, name: &str) -> io::Result<[u8; 32]> {
     let meta = file.metadata()?;
