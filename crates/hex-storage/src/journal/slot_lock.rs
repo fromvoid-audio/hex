@@ -12,6 +12,11 @@ pub(super) struct SlotLock {
     held: bool,
 }
 
+/// Stable sibling for the journal's advisory lock.
+pub fn journal_lock_path(path: &Path) -> Result<std::path::PathBuf, StorageError> {
+    Ok(parent(path).join(format!("{}.lock", basename(path)?)))
+}
+
 pub(super) fn lock_slot(path: &Path) -> Result<SlotLock, StorageError> {
     acquire_with(path, |_| Ok(()), SlotLock::unlock)
 }
@@ -21,7 +26,7 @@ pub(super) fn acquire_with(
     acquired: impl FnOnce(&File) -> io::Result<()>,
     release: impl FnOnce(&File) -> io::Result<()>,
 ) -> Result<SlotLock, StorageError> {
-    let lock = parent(path).join(format!("{}.lock", basename(path)?));
+    let lock = journal_lock_path(path)?;
     match fs::symlink_metadata(&lock) {
         Ok(metadata)
             if metadata.file_type().is_symlink()

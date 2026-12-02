@@ -1232,7 +1232,6 @@ fn desktop_export_refuses_open_project_and_source_media_including_aliases_withou
     let opened = next_event(&service);
     assert!(opened.error.is_none(), "{:?}", opened.error);
 
-    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut protected = vec![
         (source.clone(), "original media"),
         (source_hardlink, "original media"),
@@ -1245,6 +1244,17 @@ fn desktop_export_refuses_open_project_and_source_media_including_aliases_withou
         protected.push((project_via_dir_alias, "open project"));
     }
 
+    let previous = hex_storage::recovery_path(&project_path).unwrap();
+    fs::write(&previous, b"previous").unwrap();
+    let alias = directory.0.join("previous.wav");
+    fs::hard_link(&previous, &alias).unwrap();
+    let journal = hex_storage::journal_path(&project_path).unwrap();
+    let lock = hex_storage::journal_lock_path(&journal).unwrap();
+    protected.extend([
+        (alias, "recovery data"),
+        (journal.clone(), "recovery data"),
+        (lock, "recovery data"),
+    ]);
     for (destination, expected) in protected {
         service
             .submit(Request::ExportRange {
@@ -1272,6 +1282,9 @@ fn desktop_export_refuses_open_project_and_source_media_including_aliases_withou
 
     assert_eq!(fs::read(&source).unwrap(), source_bytes);
     assert_eq!(fs::read(&project_path).unwrap(), project_bytes);
+
+    assert_eq!(fs::read(previous).unwrap(), b"previous");
+    assert!(!journal.exists());
 
     // Temporarily missing originals stay reserved even via a linked folder.
     fs::remove_file(&source).unwrap();
