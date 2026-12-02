@@ -10,7 +10,7 @@ use hex_project::{Command, TrackId};
 use hex_session::{
     capture_midi::{
         CaptureMidiBuffer, CaptureMidiEvent, CaptureMidiEventKind, CaptureMidiPlan, CaptureTarget,
-        CaptureTransportClock, MAX_CAPTURE_EVENTS, build_capture_midi,
+        CaptureTransportClock, MAX_CAPTURE_EVENTS, MAX_INTERPOLATION_NS, build_capture_midi,
     },
     service::Request,
 };
@@ -28,7 +28,6 @@ use std::{
 
 const MAX_DRAIN_PER_TICK: usize = 512;
 const MAX_INLINE_NOTES: usize = 512;
-const MAX_INTERPOLATION_NS: u64 = 250_000_000;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 struct CaptureContext {

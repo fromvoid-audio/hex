@@ -41,15 +41,20 @@ pub(super) fn pair_phrase_notes<'a>(
         }
         let end_ns = end_ns.max(pending.start_ns.saturating_add(super::MIN_NOTE_DURATION_NS));
         let end_frame = if was_playing {
-            // A stopped cursor may have moved independently of the key or
-            // pedal release. As across a wrap, retain the elapsed performance.
-            let inferred = if clock.playing && clock.arrangement_frame > pending.start_frame {
+            // A forward seek or multiple loop passes can leave the cursor
+            // ahead of the onset despite a discontinuity. Keep frame timing
+            // within the interpolation window and elapsed timing outside it.
+            let elapsed_ns = end_ns.saturating_sub(pending.start_ns);
+            let elapsed_frames = (elapsed_ns as f64 * f64::from(sample_rate) / 1e9).round() as u64;
+            let expected_end = pending.start_frame.saturating_add(elapsed_frames);
+            let tolerance = u64::from(sample_rate) * super::MAX_INTERPOLATION_NS / 1_000_000_000;
+            let inferred = if clock.playing
+                && clock.arrangement_frame > pending.start_frame
+                && clock.arrangement_frame.abs_diff(expected_end) <= tolerance
+            {
                 clock.arrangement_frame
             } else {
-                let dt_sec = end_ns.saturating_sub(pending.start_ns) as f64 / 1_000_000_000.0;
-                pending
-                    .start_frame
-                    .saturating_add((dt_sec * f64::from(sample_rate)).round() as u64)
+                expected_end
             };
             inferred.max(pending.start_frame.saturating_add(min_dur_frames))
         } else {

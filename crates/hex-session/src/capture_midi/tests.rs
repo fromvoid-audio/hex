@@ -1584,3 +1584,25 @@ fn stopped_phrase_splits_only_after_silence_from_the_last_sounding_key() {
         assert_eq!(phrase.notes[0].pitch, 63);
     }
 }
+
+#[test]
+fn played_lengths_survive_forward_seeks_and_multiple_wraps() {
+    let (_, track) = instrument_project();
+    for (elapsed_ms, released, expected) in [
+        (500, 480_000, 25_000),
+        (4500, 25_000, 217_000),
+        (500, 25_017, 25_017),
+    ] {
+        let mut buf = CaptureMidiBuffer::new();
+        push_note(&mut buf, track, 60, 0, elapsed_ms, true, 1000, released);
+        let clock = CaptureTransportClock {
+            playing: true,
+            arrangement_frame: released,
+            sample_rate: 48000,
+        };
+        let phrase = buf
+            .extract_latest_phrase(0, track, elapsed_ms * 1_000_000, clock)
+            .unwrap();
+        assert_eq!(phrase.notes[0].end_frame, expected);
+    }
+}
