@@ -177,7 +177,21 @@ impl StemFilePool {
                 .evicted
                 .as_ref()
                 .ok_or_else(|| io::Error::other("stem file is already closed"))?;
-            let mut file = OpenOptions::new().write(true).open(&slot.path)?;
+            // A FIFO replacing a closed stem must not hang the export thread
+            // before the opened handle can be checked.
+            let mut options = OpenOptions::new();
+            options.write(true);
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            {
+                use rustix::fs::OFlags;
+                use std::os::unix::fs::OpenOptionsExt;
+                options.custom_flags((OFlags::NONBLOCK | OFlags::NOFOLLOW).bits() as i32);
+            }
+            #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+            if !publication::unchanged_metadata(before, &fs::symlink_metadata(&slot.path)?) {
+                return Err(io::Error::other("staged stem changed while closed"));
+            }
+            let mut file = options.open(&slot.path)?;
             if !publication::unchanged_metadata(before, &file.metadata()?) {
                 return Err(io::Error::other("staged stem changed while closed"));
             }
@@ -1425,6 +1439,35 @@ mod tests {
             assert!(pool.tick <= 3 * count as u64);
             assert!(pool.peak_open <= 64);
         }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn reopening_an_evicted_pipe_does_not_wait_for_a_reader() {
+        let root = crate::test_temp::TempDir::new("hex-stem-pipe");
+        let path = root.join("first.wav");
+        let mut pool = StemFilePool::new(1);
+        let slot = pool.create_slot(path.clone()).unwrap();
+        pool.create_slot(root.join("second.wav")).unwrap();
+        fs::remove_file(&path).unwrap();
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let (done, result) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            done.send(pool.write_all_slot(slot, b"data").is_err())
+                .unwrap()
+        });
+        assert!(
+            result
+                .recv_timeout(std::time::Duration::from_secs(1))
+                .unwrap()
+        );
+        worker.join().unwrap();
     }
 
     #[test]
