@@ -319,10 +319,10 @@ thread_local! {
     static REPLACEMENT_FULL_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-fn read_document_counted(path: &Path) -> Result<Vec<u8>, StorageError> {
+fn check_content(path: &Path, expected: &FileToken) -> Result<(), StorageError> {
     #[cfg(test)]
     REPLACEMENT_FULL_READS.with(|count| count.set(count.get() + 1));
-    read_document(path)
+    expected.check_unchanged(path)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -400,11 +400,7 @@ fn check_target_initial(
             path: path.to_path_buf(),
         });
     }
-    if read_document_counted(path)?.as_slice() != expected.0.as_ref() {
-        return Err(StorageError::Conflict {
-            path: path.to_path_buf(),
-        });
-    }
+    check_content(path, expected)?;
     let fingerprint = FileFingerprint::from_metadata(&metadata);
     Ok((metadata.permissions(), fingerprint))
 }
@@ -425,13 +421,12 @@ fn recheck_target_fast(
     if current_fingerprint == *initial_fingerprint {
         return Ok(());
     }
-    if metadata.len() != expected.0.len() as u64
-        || read_document_counted(path)?.as_slice() != expected.0.as_ref()
-    {
+    if metadata.len() != expected.0.len() as u64 {
         return Err(StorageError::Conflict {
             path: path.to_path_buf(),
         });
     }
+    check_content(path, expected)?;
     *initial_fingerprint = current_fingerprint;
     Ok(())
 }
