@@ -106,12 +106,8 @@ impl MidiTake {
         }
         result
     }
-    fn push_inner(&mut self, event: AcceptedMidiNote, frame: u64) -> Result<(), &'static str> {
-        if self.finished.is_some() || self.faulted {
-            return Err("midi take is no longer recording");
-        }
-        let elapsed = event
-            .performance_frame
+    fn position_at(&self, performance_frame: u64) -> Result<(u64, u64, u64), &'static str> {
+        let elapsed = performance_frame
             .checked_sub(self.origin.performance_frame)
             .ok_or("midi take performance clock moved backwards")?;
         let (raw_frame, raw_pass) = advance_midi_capture_clock(
@@ -129,6 +125,15 @@ impl MidiTake {
             self.loop_region,
         )
         .ok_or("midi take delivery clock is invalid")?;
+        Ok((expected_frame, expected_pass, raw_pass))
+    }
+
+    fn push_inner(&mut self, event: AcceptedMidiNote, frame: u64) -> Result<(), &'static str> {
+        if self.finished.is_some() || self.faulted {
+            return Err("midi take is no longer recording");
+        }
+        let (expected_frame, expected_pass, raw_pass) =
+            self.position_at(event.performance_frame)?;
         if expected_frame != frame
             || (self.loop_region.is_none() && (frame < self.first || frame >= self.end))
             || self
@@ -356,6 +361,38 @@ impl MidiTake {
     pub fn held_notes(&self) -> impl Iterator<Item = RecordedMidiNote> + '_ {
         self.held.iter().map(|entry| entry.note)
     }
+    /// Project held gates on the same compensated loop pass as delivery.
+    /// Outside a loop, use the visible cursor. Stale observations cannot
+    /// rewind the last confirmed event.
+    pub fn held_notes_at(
+        &self,
+        cursor: u64,
+        performance: Option<u64>,
+    ) -> impl Iterator<Item = RecordedMidiNote> + '_ {
+        let position = self.loop_region.and_then(|_| {
+            let observed = performance
+                .filter(|&perf| self.previous.is_none_or(|(_, _, last)| perf >= last))
+                .and_then(|perf| self.position_at(perf).ok());
+            observed.map(|(frame, pass, _)| (frame, pass)).or_else(|| {
+                self.previous
+                    .map(|(pass, frame, _)| (cursor.max(frame), pass))
+            })
+        });
+        self.held.iter().map(move |entry| {
+            let end = match (self.loop_region, position) {
+                (Some((_, end)), Some((_, pass))) if pass > entry.start_pass => end,
+                (_, Some((frame, _))) => frame,
+                _ => cursor,
+            };
+            RecordedMidiNote {
+                end_frame: end
+                    .min(self.end)
+                    .max(entry.note.start_frame.saturating_add(1)),
+                ..entry.note
+            }
+        })
+    }
+
     /// Take origin frame bound when capture armed.
     pub fn first_frame(&self) -> u64 {
         self.first

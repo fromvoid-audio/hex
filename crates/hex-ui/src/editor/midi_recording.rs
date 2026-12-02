@@ -61,6 +61,7 @@ pub(super) struct LiveMidiRecordingPreview<'a> {
     pub(super) end_frame: u64,
     completed: &'a [RecordedMidiNote],
     take: Option<&'a MidiTake>,
+    performance: Option<u64>,
     cursor: u64,
 }
 impl Recorder {

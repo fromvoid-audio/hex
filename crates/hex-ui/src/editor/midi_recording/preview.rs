@@ -62,11 +62,8 @@ impl LiveMidiRecordingPreview<'_> {
             .chain(
                 self.take
                     .into_iter()
-                    .flat_map(MidiTake::held_notes)
-                    .map(|held| {
-                        let end = self.cursor.max(held.start_frame.saturating_add(1));
-                        (held.start_frame, end, held.pitch, true)
-                    }),
+                    .flat_map(|take| take.held_notes_at(self.cursor, self.performance))
+                    .map(|held| (held.start_frame, held.end_frame, held.pitch, true)),
             )
     }
 }
@@ -126,6 +123,9 @@ impl EditorView {
             completed,
             take,
             cursor: live_end,
+            performance: self
+                .audio_status()
+                .map(|status| status.performance_frame.load(Acquire)),
         };
         let end = preview
             .notes()

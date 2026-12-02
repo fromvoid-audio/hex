@@ -316,6 +316,14 @@ fn loop_enabled_midi_recording_wraps_across_passes_with_undo_redo_and_save_reope
         15_000,
     )
     .unwrap();
+    for (perf, cursor, expected) in [
+        (8_100, 15_100, 15_100),
+        (9_100, 8_100, 16_000),
+        (16_500, 15_500, 16_000),
+    ] {
+        let held = take.held_notes_at(cursor, Some(perf)).next().unwrap();
+        assert_eq!((held.start_frame, held.end_frame), (15_000, expected));
+    }
     // Pass 1 (after wrapping at 16_000 -> 8_000 at perf 9_000): release note B at 8_500 (perf 9_500),
     // and overdub note C at 9_000..10_000 (perf 10_000..11_000).
     take.push(
