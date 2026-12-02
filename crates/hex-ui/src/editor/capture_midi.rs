@@ -224,7 +224,7 @@ impl CaptureMidiIngress {
 pub(super) struct CaptureMidiState {
     ingress: Arc<CaptureMidiIngress>,
     rx: Receiver<CaptureMidiEvent>,
-    buffer: CaptureMidiBuffer,
+    buffer: super::capture_history::CaptureHistory<CaptureMidiBuffer>,
     pending: Option<(u64, TrackId, u64, String)>,
     keyboard_notes: Vec<(u8, TrackId)>,
     planning: bool,
@@ -244,7 +244,9 @@ impl CaptureMidiState {
         Self {
             ingress,
             rx,
-            buffer: CaptureMidiBuffer::new(),
+            buffer: super::capture_history::CaptureHistory::new(
+                CaptureMidiBuffer::has_capturable_notes,
+            ),
             pending: None,
             keyboard_notes: Vec::new(),
             planning: false,
@@ -388,7 +390,7 @@ impl EditorView {
         };
         self.capture_midi
             .buffer
-            .has_capturable_notes(self.project_generation, &state.project)
+            .available(self.project_generation, &state.project)
     }
 
     pub(super) fn capture_midi_label(&self) -> &'static str {

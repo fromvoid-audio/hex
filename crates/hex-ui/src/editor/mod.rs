@@ -122,6 +122,7 @@ mod device_gesture;
 mod device_panel;
 pub use device_panel::package_panel::parse_package_ui_json;
 mod capture_automation;
+mod capture_history;
 mod capture_midi;
 mod device_preset;
 mod dialogs;

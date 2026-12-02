@@ -60,7 +60,7 @@ impl ActiveGestureContext {
 
 pub(super) struct CaptureAutomationState {
     epoch: Instant,
-    buffer: CaptureAutomationBuffer,
+    buffer: super::capture_history::CaptureHistory<CaptureAutomationBuffer>,
     active_gesture: Option<ActiveGestureContext>,
     planning: bool,
     pending_cutoff: Option<u64>,
@@ -79,7 +79,9 @@ impl CaptureAutomationState {
     pub(super) fn new() -> Self {
         Self {
             epoch: Instant::now(),
-            buffer: CaptureAutomationBuffer::new(),
+            buffer: super::capture_history::CaptureHistory::new(
+                CaptureAutomationBuffer::has_capturable_automation,
+            ),
             active_gesture: None,
             planning: false,
             pending_cutoff: None,
@@ -600,7 +602,7 @@ impl EditorView {
         };
         self.capture_automation
             .buffer
-            .has_capturable_automation(self.project_generation, &state.project)
+            .available(self.project_generation, &state.project)
     }
 
     pub(super) fn capture_automation_label(&self) -> &'static str {
