@@ -139,15 +139,22 @@ pub(crate) fn set_range(
     let mut notes = crate::midi::note_count(&candidate);
     let (left_beat, right_beat) = activation_beats(candidate.tempo_map(), range)?;
     for index in first..first + range.tracks().len() {
-        let original = (*candidate.tracks[index].content).clone();
+        let original = &project.tracks[index].content;
+        let audio_count = original.audio_clips.len();
+        let midi_count = original.midi_clips.len();
+        if audio_count == 0 && midi_count == 0 {
+            continue;
+        }
+        // Each edge can cut at most two crossfading audio clips or one MIDI clip.
+
         let mut audio = Vec::new();
         let mut midi = Vec::new();
         audio
-            .try_reserve_exact(original.audio_clips.len().saturating_mul(3).min(MAX_CLIPS))
+            .try_reserve_exact((audio_count + 2 * audio_count.min(2)).min(MAX_CLIPS))
             .map_err(|_| Invalid("could not reserve activation audio fragments"))?;
-        midi.try_reserve_exact(original.midi_clips.len().saturating_mul(3).min(MAX_CLIPS))
+        midi.try_reserve_exact((midi_count + 2 * midi_count.min(1)).min(MAX_CLIPS))
             .map_err(|_| Invalid("could not reserve activation midi fragments"))?;
-        for clip in original.audio_clips {
+        for clip in &original.audio_clips {
             let end = clip
                 .start
                 .checked_add(clip.duration)
@@ -155,10 +162,10 @@ pub(crate) fn set_range(
             let left = range.start().max(clip.start);
             let right = range.end().min(end);
             if left >= right || clip.active == active {
-                audio.push(clip);
+                audio.push(clip.clone());
                 continue;
             }
-            let mut middle = clip;
+            let mut middle = clip.clone();
             if left > middle.start {
                 charge(&mut clips, &mut notes, 0)?;
                 let id = ClipId(candidate.allocate_id()?);
@@ -180,7 +187,7 @@ pub(crate) fn set_range(
                 audio.push(middle);
             }
         }
-        for clip in original.midi_clips {
+        for clip in &original.midi_clips {
             let start = clip.start.raw();
             let end = start
                 .checked_add(clip.length.raw())
@@ -188,7 +195,13 @@ pub(crate) fn set_range(
             let left = left_beat.raw().max(start);
             let right = right_beat.raw().min(end);
             if left >= right || clip.active == active {
-                midi.push(clip);
+                midi.push(clip.clone());
+                continue;
+            }
+            if left == start && right == end {
+                let mut selected = clip.clone();
+                selected.active = active;
+                midi.push(selected);
                 continue;
             }
             let boundaries = [start, left, right, end];
@@ -203,7 +216,7 @@ pub(crate) fn set_range(
                     clip.clone()
                 } else {
                     charge(&mut clips, &mut notes, clip.notes().len())?;
-                    clone_midi(&mut candidate, &clip)?
+                    clone_midi(&mut candidate, clip)?
                 };
                 fragment.start = BeatTime::from_raw(from);
                 fragment.length = BeatTime::from_raw(to - from);
@@ -224,11 +237,16 @@ pub(crate) fn set_range(
                 midi.push(fragment);
             }
         }
-        candidate.tracks[index].content.audio_clips = audio;
-        candidate.tracks[index].content.midi_clips = midi;
+        candidate.tracks[index].content = crate::TrackContent {
+            audio_clips: audio,
+            midi_clips: midi,
+        }
+        .into();
     }
-    // Validate the complete candidate without replacing its monotonic ID cursor.
-    Project::from_snapshot(candidate.snapshot())?;
+    // Every split allocates an identity. Without splits only active flags changed.
+    if candidate.next_identity() != project.next_identity() {
+        Project::from_snapshot(candidate.snapshot())?;
+    }
     *project = candidate;
     Ok(Created::None)
 }
