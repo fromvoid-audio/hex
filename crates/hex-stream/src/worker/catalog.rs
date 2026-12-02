@@ -489,7 +489,7 @@ pub(super) fn build_catalog_with_progress(
             let mut reader = match reused {
                 Some(Ok(reader)) => reader,
                 None | Some(Err(hex_media::ImportError::SourceChanged)) => {
-                    VerifiedWavReader::open_with_progress(
+                    VerifiedWavReader::open_verifying_finite_with_progress(
                         &definition.path,
                         reader_limits,
                         cancelled,
