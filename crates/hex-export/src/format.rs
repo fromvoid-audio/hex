@@ -117,85 +117,23 @@ impl ExportFormat {
     }
 }
 
-/// Branchless 16-lane exponent-carry finiteness scan for formats (Float32) that
-/// only need finiteness validation without zero or over-range classification.
-#[inline]
-fn all_finite_frames(frames: &[Frame]) -> bool {
-    const EXP_MASK: u32 = 0x7f80_0000;
-    const EXP_LSB: u32 = 0x0080_0000;
-    const SIGN_BIT: u32 = 0x8000_0000;
-    let samples = frames.as_flattened();
-    let (chunks, rem) = samples.as_chunks::<16>();
-    let mut bad = [0_u32; 16];
-    for chunk in chunks {
-        for i in 0..16 {
-            let bits = chunk[i].to_bits();
-            bad[i] |= (bits & EXP_MASK).wrapping_add(EXP_LSB);
-        }
-    }
-    let mut bad_acc = 0_u32;
-    for b in bad {
-        bad_acc |= b;
-    }
-    for &sample in rem {
-        let bits = sample.to_bits();
-        bad_acc |= (bits & EXP_MASK).wrapping_add(EXP_LSB);
-    }
-    (bad_acc & SIGN_BIT) == 0
-}
-
-/// Branchless exponent-carry finiteness, nonzero, all-nonzero, and in-range
-/// (`|sample| <= 1.0`) scan over stereo frames.
-///
-/// For any IEEE-754 `f32`, `(bits & 0x7f80_0000).wrapping_add(0x0080_0000) & 0x8000_0000`
-/// is nonzero iff all 8 exponent bits are set (`NaN` or `±Inf`), independent of
-/// CPU FTZ/DAZ mode. Returns `(all_finite, any_nonzero, all_nonzero, no_overs)`.
+/// Classify a block by its smallest and largest IEEE magnitude. Ignoring
+/// the sign treats both zeros alike, and non-finite encodings outrank
+/// every finite value. The minimum distinguishes mixed silence for TPDF.
 #[inline]
 fn scan_frames_flags(frames: &[Frame]) -> (bool, bool, bool, bool) {
-    const EXP_MASK: u32 = 0x7f80_0000;
-    const EXP_LSB: u32 = 0x0080_0000;
-    const SIGN_BIT: u32 = 0x8000_0000;
-    const MAG_MASK: u32 = 0x7fff_ffff;
-    const ONE_BITS: u32 = 0x3f80_0000;
-    let samples = frames.as_flattened();
-    let (chunks, rem) = samples.as_chunks::<16>();
-    let mut bad = [0_u32; 16];
-    let mut nz = [0_u32; 16];
-    let mut has_zero = [0_u32; 16];
-    let mut has_over = [0_u32; 16];
-    for chunk in chunks {
-        for i in 0..16 {
-            let bits = chunk[i].to_bits();
-            let mag = bits & MAG_MASK;
-            bad[i] |= (bits & EXP_MASK).wrapping_add(EXP_LSB);
-            nz[i] |= mag;
-            has_zero[i] |= u32::from(mag == 0);
-            has_over[i] |= u32::from(mag > ONE_BITS);
-        }
-    }
-    let mut bad_acc = 0_u32;
-    let mut nz_acc = 0_u32;
-    let mut zero_acc = 0_u32;
-    let mut over_acc = 0_u32;
-    for i in 0..16 {
-        bad_acc |= bad[i];
-        nz_acc |= nz[i];
-        zero_acc |= has_zero[i];
-        over_acc |= has_over[i];
-    }
-    for &sample in rem {
-        let bits = sample.to_bits();
-        let mag = bits & MAG_MASK;
-        bad_acc |= (bits & EXP_MASK).wrapping_add(EXP_LSB);
-        nz_acc |= mag;
-        zero_acc |= u32::from(mag == 0);
-        over_acc |= u32::from(mag > ONE_BITS);
-    }
+    let (min, max) = frames
+        .as_flattened()
+        .iter()
+        .fold((u32::MAX, 0_u32), |(min, max), sample| {
+            let mag = sample.to_bits() & 0x7fff_ffff;
+            (min.min(mag), max.max(mag))
+        });
     (
-        (bad_acc & SIGN_BIT) == 0,
-        nz_acc != 0,
-        zero_acc == 0,
-        over_acc == 0,
+        max < f32::INFINITY.to_bits(),
+        max != 0,
+        min != 0,
+        max <= 1.0_f32.to_bits(),
     )
 }
 
@@ -426,9 +364,7 @@ pub(crate) fn encode_wav_block(
 ) -> Result<u64, ExportError> {
     match format {
         ExportFormat::Float32 => {
-            if !all_finite_frames(frames) {
-                return Err(ExportError::Invalid("render produced a non-finite sample"));
-            }
+            crate::post::scan_finite_peak(frames)?;
             encode_float32_wav_block(frames, out);
             Ok(0)
         }
@@ -569,6 +505,36 @@ fn quantise_pcm24(sample: f32) -> (i32, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn block_flags_match_scalar_sample_classification() {
+        assert_eq!(scan_frames_flags(&[]), (true, false, true, true));
+        for base in [0.0, 0.5] {
+            for x in [
+                -0.0,
+                -f32::from_bits(1),
+                1.0,
+                -1.001,
+                f32::INFINITY,
+                f32::from_bits(0xff80_0001),
+            ] {
+                for i in [0, 7, 8, 16] {
+                    let mut frames = [[base; 2]; 17];
+                    frames[i][i % 2] = x;
+                    let samples = frames.as_flattened();
+                    assert_eq!(
+                        scan_frames_flags(&frames),
+                        (
+                            samples.iter().all(|v| v.is_finite()),
+                            samples.iter().any(|v| *v != 0.0),
+                            samples.iter().all(|v| *v != 0.0),
+                            samples.iter().all(|v| v.abs() <= 1.0),
+                        )
+                    );
+                }
+            }
+        }
+    }
 
     fn encode(format: ExportFormat, sample: f32) -> (Vec<u8>, bool) {
         let mut out = vec![0; format.sample_bytes() as usize];
