@@ -438,3 +438,58 @@ fn grouped_gain_samples_share_one_clock_per_step(cx: &mut TestAppContext) {
         assert_eq!(clocks(0), clocks(1));
     });
 }
+
+#[gpui::test]
+fn mixed_group_mute_capture_matches_applied_state_on_both_tracks(cx: &mut TestAppContext) {
+    let (mut visual, editor, _env, first, _device) = live_utility_window(cx);
+    editor.update(&mut visual, |view, _| {
+        view.service
+            .submit(Request::Edit(Command::AddTrack {
+                name: "second".into(),
+            }))
+            .unwrap();
+        let added = next_service_event(&view.service);
+        let second = added.state.project.tracks()[1].id();
+        let tracks = hex_project::TrackSelectionIds::new(&[first, second]).unwrap();
+        // Before receiving the new track, a stale selection cannot be partially captured.
+        view.record_capture_automation_request(&Request::Edit(Command::ToggleTracksMute(
+            tracks.clone(),
+        )));
+        assert!(!view.has_capturable_automation());
+        view.receive(added);
+        view.service
+            .submit(Request::Edit(Command::ToggleMute(first)))
+            .unwrap();
+        let muted = next_service_event(&view.service);
+        view.receive(muted);
+        for expected in [true, false] {
+            let request = Request::Edit(Command::ToggleTracksMute(tracks.clone()));
+            view.record_capture_automation_request(&request);
+            view.service.submit(request).unwrap();
+            let event = next_service_event(&view.service);
+            assert!(event.error.is_none());
+            let phrase = view
+                .capture_automation
+                .buffer
+                .extract_latest_phrase(view.project_generation, &event.state.project)
+                .unwrap();
+            assert_eq!(phrase.lanes.len(), 2);
+            for lane in &phrase.lanes {
+                let CaptureAutomationTarget::TrackMixer {
+                    track,
+                    target: MixerLaneTarget::Mute,
+                } = lane.target
+                else {
+                    panic!("mute")
+                };
+                let actual = event.state.project.track(track).unwrap().muted();
+                assert_eq!(actual, expected);
+                let sample = lane.events.last().unwrap();
+                assert_eq!(sample.value, if actual { 1.0 } else { 0.0 });
+                assert_eq!(sample.timestamp_ns, phrase.latest_event_ns);
+                assert!(sample.discrete);
+            }
+            view.receive(event);
+        }
+    });
+}
