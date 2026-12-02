@@ -1780,3 +1780,79 @@ fn processed_repeated_audio_group_has_a_bounded_prepared_adoption_and_one_histor
     assert!(e.redo());
     assert_eq!(e.project().snapshot(), after);
 }
+
+#[test]
+fn consolidation_keeps_played_lanes_and_projects_reversed_note_curves() {
+    let mut e = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let t = track(&mut e);
+    let a = midi(&mut e, t, 4);
+    let c = midi(&mut e, t, 7);
+    let muted = midi(&mut e, t, 9);
+    let kind = hex_project::MidiLaneKind::PitchBend;
+    let point = hex_project::MidiLanePoint {
+        beat: b(0),
+        channel: 2,
+        value: 910,
+    };
+    for clip in [a, c, muted] {
+        e.execute(Command::SetMidiExpressionLane {
+            clip,
+            kind,
+            points: vec![point],
+        })
+        .unwrap();
+    }
+    let note = e.project().midi_clip(a).unwrap().notes()[0].id();
+    let curve = hex_project::NoteExpressionPoint {
+        offset: BeatTime::from_ratio(1, 4).unwrap(),
+        pitch_offset_cents: 3,
+        pressure: 20,
+        timbre: 40,
+    };
+    e.execute(Command::SetMidiNoteExpression {
+        clip: a,
+        note,
+        expression: Default::default(),
+        points: vec![curve],
+    })
+    .unwrap();
+    e.execute(Command::ReverseClips(vec![a])).unwrap();
+    e.execute(Command::SetClipActive {
+        clip: muted,
+        active: false,
+    })
+    .unwrap();
+    let mut before = e.project().snapshot();
+    let Created::Clip(id) = e.execute(Command::GroupClips(vec![muted, c, a])).unwrap() else {
+        panic!("group")
+    };
+    let clip = e.project().midi_clip(id).unwrap();
+    assert_eq!(
+        clip.expression_lane(kind).unwrap().points,
+        [
+            hex_project::MidiLanePoint {
+                beat: BeatTime::from_raw(b(2).raw() - 1),
+                ..point
+            },
+            hex_project::MidiLanePoint {
+                beat: b(3),
+                ..point
+            },
+        ]
+    );
+    assert_eq!(
+        clip.notes()[0].expression_points(),
+        &[hex_project::NoteExpressionPoint {
+            offset: BeatTime::from_ratio(3, 4).unwrap(),
+            ..curve
+        }]
+    );
+    let after = e.project().snapshot();
+    before.next_id = after.next_id;
+    assert_eq!(
+        Project::from_snapshot(after.clone()).unwrap().snapshot(),
+        after
+    );
+    assert!(e.undo());
+    assert_eq!(e.project().snapshot(), before);
+}
