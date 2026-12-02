@@ -932,3 +932,37 @@ fn run_automated_native_allocation_probe(family: AutomatedFamily) -> Result<(), 
     control.reclaim();
     Ok(())
 }
+
+#[test]
+fn indexed_capture_with_tracks_and_return_never_allocates_on_render() -> Result<(), Box<dyn Error>>
+{
+    let (project, track, bus) = source()?;
+    let mut editor = Editor::new(project, 1)?;
+    let mut ids = vec![OutputCaptureId::Return(bus), OutputCaptureId::Track(track)];
+    for _ in 0..96 {
+        let Created::Track(id) = editor.execute(Command::AddTrack {
+            name: "extra".into(),
+        })?
+        else {
+            return Err("track expected".into());
+        };
+        ids.push(OutputCaptureId::Track(id));
+    }
+    let mut runtime = SessionPlayback::new_linear_arrangement_export(prepare(editor.project())?)?;
+    runtime.apply(SessionPlaybackCommand::Play)?;
+    let plan = runtime.output_capture_plan(&ids, 32)?;
+    assert!(
+        plan.storage_bytes() <= hex_engine::OutputCapturePlan::maximum_storage_bytes(ids.len())
+    );
+    let mut main = [[0.; 2]; 32];
+    let mut outputs = vec![main; ids.len()];
+    let mut slices: Vec<_> = outputs.iter_mut().map(|s| &mut s[..]).collect();
+    let mut capture = OutputCapture::new(&plan, &mut slices);
+    let mut result = Ok(());
+    zero(measure(|| {
+        result = runtime.render_with_capture(&mut main, &mut capture)
+    }));
+    result?;
+    assert_eq!(capture.valid_frames(), 32);
+    Ok(())
+}

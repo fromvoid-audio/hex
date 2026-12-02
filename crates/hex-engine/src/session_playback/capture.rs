@@ -19,7 +19,7 @@ pub const MAX_OUTPUT_CAPTURES: usize = hex_project::MAX_TRACKS + hex_project::MA
 pub const MAX_OUTPUT_CAPTURE_FRAMES: usize = 16_384;
 
 /// An original canonical owner, never a current track/bus array index.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum OutputCaptureId {
     Track(TrackId),
     Return(ReturnId),
@@ -270,6 +270,15 @@ pub(super) fn next_runtime() -> Result<u64, SessionPlaybackError> {
         .map_err(|_| SessionPlaybackError::Capture(OutputCaptureError::GenerationExhausted))
 }
 
+// Short linear searches outperform indirect binary lookups for small batches.
+const LINEAR_OWNER_LIMIT: usize = 96;
+
+#[derive(Debug)]
+struct OwnerSlot {
+    output: u16,
+    route: Option<u16>,
+}
+
 /// Built on control against one exact runtime, after any history inheritance.
 /// Request order is buffer order. Retired-only IDs are explicitly selectable
 /// while represented by that runtime's retained owner registry. Publication
@@ -280,10 +289,37 @@ pub struct OutputCapturePlan {
     runtime: u64,
     epoch: u64,
     ids: Vec<OutputCaptureId>,
+    by_id: Vec<OwnerSlot>,
     frame_capacity: usize,
 }
 
 impl OutputCapturePlan {
+    fn index(&self, id: OutputCaptureId) -> Option<usize> {
+        if self.by_id.is_empty() {
+            return self.ids.iter().position(|selected| *selected == id);
+        }
+        self.by_id
+            .binary_search_by_key(&id, |entry| self.ids[usize::from(entry.output)])
+            .ok()
+            .map(|i| usize::from(self.by_id[i].output))
+    }
+
+    fn owners_present(&self, runtime: &SessionPlayback) -> bool {
+        if self.by_id.is_empty() {
+            return self.ids.iter().all(|id| runtime.has_capture_owner(*id));
+        }
+        self.by_id.iter().all(|entry| {
+            let id = self.ids[usize::from(entry.output)];
+            // A hint never replaces identity validation. Retired owners
+            // must still have a live release or tail in this runtime.
+            entry
+                .route
+                .and_then(|i| runtime.routes.get(usize::from(i)))
+                .is_some_and(|r| OutputCaptureId::Track(r.id) == id)
+                || runtime.has_capture_owner(id)
+        })
+    }
+
     pub fn ids(&self) -> &[OutputCaptureId] {
         &self.ids
     }
@@ -291,9 +327,23 @@ impl OutputCapturePlan {
         self.frame_capacity
     }
 
+    /// Upper bound used before control-side allocation. Both vectors
+    /// refuse capacities above MAX_OUTPUT_CAPTURES.
+    pub const fn maximum_storage_bytes(outputs: usize) -> usize {
+        let index = if outputs > LINEAR_OWNER_LIMIT {
+            std::mem::size_of::<OwnerSlot>()
+        } else {
+            0
+        };
+        std::mem::size_of::<Self>()
+            + MAX_OUTPUT_CAPTURES * (std::mem::size_of::<OutputCaptureId>() + index)
+    }
+
     /// Actual owned plan headers/capacity, excluding the shared revision.
     pub fn storage_bytes(&self) -> usize {
-        std::mem::size_of::<Self>() + self.ids.capacity() * std::mem::size_of::<OutputCaptureId>()
+        std::mem::size_of::<Self>()
+            + self.ids.capacity() * std::mem::size_of::<OutputCaptureId>()
+            + self.by_id.capacity() * std::mem::size_of::<OwnerSlot>()
     }
 }
 
@@ -364,18 +414,13 @@ impl<'a, 'samples> OutputCapture<'a, 'samples> {
         {
             return Err(OutputCaptureError::InsufficientCapacity);
         }
-        if self
-            .plan
-            .ids
-            .iter()
-            .any(|id| !runtime.has_capture_owner(*id))
-        {
+        if !self.plan.owners_present(runtime) {
             return Err(OutputCaptureError::MissingOwner);
         }
         Ok(())
     }
     pub(super) fn selects(&self, id: OutputCaptureId) -> bool {
-        self.plan.ids.contains(&id)
+        self.plan.index(id).is_some()
     }
     pub(super) fn add(
         &mut self,
@@ -383,7 +428,7 @@ impl<'a, 'samples> OutputCapture<'a, 'samples> {
         offset: usize,
         frames: &[Frame],
     ) -> Result<(), SessionPlaybackError> {
-        let Some(index) = self.plan.ids.iter().position(|selected| *selected == id) else {
+        let Some(index) = self.plan.index(id) else {
             return Ok(());
         };
         let end = offset
@@ -436,11 +481,38 @@ impl SessionPlayback {
             return Err(OutputCaptureError::TooManyOutputs);
         }
         selected.extend_from_slice(ids);
+        // Keep small selections allocation-free beyond their request vector.
+        let mut by_id = Vec::new();
+        if ids.len() > LINEAR_OWNER_LIMIT {
+            const { assert!(MAX_OUTPUT_CAPTURES <= u16::MAX as usize) };
+            by_id
+                .try_reserve_exact(ids.len())
+                .map_err(|_| OutputCaptureError::Allocation)?;
+            if by_id.capacity() > MAX_OUTPUT_CAPTURES {
+                return Err(OutputCaptureError::TooManyOutputs);
+            }
+            for (index, id) in ids.iter().enumerate() {
+                let route = match id {
+                    OutputCaptureId::Track(track) => self
+                        .routes
+                        .iter()
+                        .position(|r| r.id == *track)
+                        .and_then(|i| u16::try_from(i).ok()),
+                    OutputCaptureId::Return(_) => None,
+                };
+                by_id.push(OwnerSlot {
+                    output: index as u16,
+                    route,
+                });
+            }
+            by_id.sort_unstable_by_key(|entry| ids[usize::from(entry.output)]);
+        }
         Ok(OutputCapturePlan {
             revision: Arc::clone(&self.revision),
             runtime: self.capture_runtime,
             epoch: self.capture_epoch,
             ids: selected,
+            by_id,
             frame_capacity,
         })
     }

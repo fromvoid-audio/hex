@@ -1160,17 +1160,31 @@ fn scene_beyond_wave_capacity_renders_last_track_and_capture() {
     assert_eq!(launched[0], [0.25, -0.5]);
     let mut playback = SessionPlayback::new_linear_arrangement_export(revision).unwrap();
     playback.apply(SessionPlaybackCommand::Play).unwrap();
-    let plan = playback
-        .output_capture_plan(&[crate::OutputCaptureId::Track(track)], 32)
-        .unwrap();
+    let mut ids: Vec<_> = f
+        .tracks
+        .iter()
+        .rev()
+        .copied()
+        .map(crate::OutputCaptureId::Track)
+        .collect();
+    ids.rotate_right(3);
+    let plan = playback.output_capture_plan(&ids, 32).unwrap();
+    assert_eq!(plan.ids(), ids);
     let mut main = [[0.; 2]; 32];
-    let mut stem = [[0.; 2]; 32];
+    let mut stems = vec![[[0.; 2]; 32]; ids.len()];
+    let mut slices: Vec<_> = stems.iter_mut().map(|s| &mut s[..]).collect();
     playback
         .render_with_capture(
             &mut main,
-            &mut crate::OutputCapture::new(&plan, &mut [&mut stem]),
+            &mut crate::OutputCapture::new(&plan, &mut slices),
         )
         .unwrap();
     assert_eq!(main[0], [0.25, -0.5]);
-    assert_eq!(main, stem);
+    assert_eq!(main, stems[3]);
+    assert!(
+        stems
+            .iter()
+            .enumerate()
+            .all(|(i, stem)| i == 3 || *stem == [[0.; 2]; 32])
+    );
 }
