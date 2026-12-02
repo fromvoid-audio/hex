@@ -938,14 +938,11 @@ fn build_spliced_envelope<P: CapturePoint>(
     };
     let previous = before.last().map(|p| p.raw_point());
     let outgoing = previous.map_or(AutomationInterpolation::Step, |p| p.outgoing);
-    // A truncated power curve cannot be represented by reusing its tension.
-    if outgoing.curve_tension_millis() != 0
-        && !suffix.is_empty()
-        && previous.is_some_and(|p| p.beat < span_end && p.value != suffix[0].raw_point().value)
-    {
-        return Err("end capture at a curve breakpoint to preserve the existing automation");
-    }
-    let right_guard = if existing.is_empty() {
+    // Restarting a power curve even one frame later changes its shape.
+    // A matching breakpoint can carry the original segment directly.
+    let matches_end =
+        previous.is_some_and(|p| p.beat == span_end && p.value == samples[samples.len() - 1].1);
+    let right_guard = if existing.is_empty() || matches_end {
         None
     } else {
         guard_beat(
@@ -956,7 +953,16 @@ fn build_spliced_envelope<P: CapturePoint>(
         )?
         .and_then(|beat| guard(beat, outgoing))
     };
-
+    if right_guard.is_some()
+        && outgoing.curve_tension_millis() != 0
+        && previous
+            .zip(suffix.first())
+            .is_some_and(|(left, right)| left.value != right.raw_point().value)
+    {
+        return Err(
+            "end capture at the original curve breakpoint and value to preserve the following automation",
+        );
+    }
     let reserved = prefix.len()
         + suffix.len()
         + usize::from(left_guard.is_some())
@@ -981,7 +987,9 @@ fn build_spliced_envelope<P: CapturePoint>(
         out.push(P::from_point(MixerAutomationPoint {
             beat,
             value,
-            outgoing: if beat == span_end && !existing.is_empty() {
+            outgoing: if beat == span_end && matches_end {
+                outgoing
+            } else if beat == span_end && !existing.is_empty() {
                 AutomationInterpolation::Step
             } else {
                 interp
