@@ -574,7 +574,8 @@ fn modulation_panel_edits_steps_and_reopens_the_exact_signed_pattern(cx: &mut Te
         assert_eq!(bank(view).routes()[0].source, source);
         assert_eq!(
             hex_storage::schema_version_for(project),
-            hex_storage::STEPS_MODULATOR_SCHEMA_VERSION,
+            hex_storage::AUTO_FIRST_SECTION_SCHEMA_VERSION
+                .max(hex_storage::STEPS_MODULATOR_SCHEMA_VERSION),
         );
         let reopened = hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap();
         assert_eq!(&reopened, project.as_ref());
@@ -605,7 +606,8 @@ fn modulation_panel_edits_steps_and_reopens_the_exact_signed_pattern(cx: &mut Te
         assert_eq!(bank(view).routes(), free.routes());
         assert_eq!(
             hex_storage::schema_version_for(project),
-            hex_storage::ARRANGEMENT_STEPS_SCHEMA_VERSION
+            hex_storage::AUTO_FIRST_SECTION_SCHEMA_VERSION
+                .max(hex_storage::ARRANGEMENT_STEPS_SCHEMA_VERSION)
         );
         let reopened = hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap();
         assert_eq!(&reopened, project.as_ref());

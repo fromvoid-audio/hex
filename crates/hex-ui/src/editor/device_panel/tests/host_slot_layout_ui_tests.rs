@@ -329,3 +329,84 @@ fn unsupported_modulator_family_renders_explicitly_without_decorative_controls(
         "unsupported source family must not expose fake enabled controls"
     );
 }
+
+#[gpui::test]
+fn expanded_macro_and_modulator_panels_grow_track_drop_card_without_overlapping_next_device(
+    cx: &mut TestAppContext,
+) {
+    let (project, track, _, _) = crate::editor::clip_drag_ui_test::midi_project();
+    let utility = hex_engine::default_native_device_state(
+        hex_lattice_contract::DeviceTypeId::from_static("hex.utility"),
+    )
+    .unwrap();
+    let mut controller = Editor::new(project, 8).unwrap();
+    controller
+        .execute(Command::InsertDevice {
+            track,
+            before: None,
+            state: utility.clone(),
+        })
+        .unwrap();
+    controller
+        .execute(Command::InsertDevice {
+            track,
+            before: None,
+            state: utility,
+        })
+        .unwrap();
+    let devices = controller.project().track(track).unwrap().devices();
+    let first = devices[0].id();
+    let second = devices[1].id();
+    let (handle, editor) = crate::editor::clip_drag_ui_test::editor_window(
+        cx,
+        controller.project().clone(),
+        Arc::default(),
+    );
+    editor.update(cx, |view, cx| {
+        view.selected_track = Some(track);
+        view.device_panel.active = true;
+        view.audio_detail.clip_view_open = true;
+        cx.notify();
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_resize(size(px(1800.0), px(700.0)));
+    visual.run_until_parked();
+
+    let first_card_sel: &'static str =
+        Box::leak(format!("device-drop-card-{}", first.value()).into_boxed_str());
+    let second_card_sel: &'static str =
+        Box::leak(format!("device-drop-card-{}", second.value()).into_boxed_str());
+    let first_body_sel: &'static str =
+        Box::leak(format!("device-body-{}", first.value()).into_boxed_str());
+
+    let collapsed_first = visual.debug_bounds(first_card_sel).unwrap();
+    let collapsed_second = visual.debug_bounds(second_card_sel).unwrap();
+    assert!(collapsed_first.right() <= collapsed_second.left());
+
+    // Open both macro and modulator panels on the first device (translate the
+    // last-painted toggle selector from the second card back to the first card).
+    for toggle in ["device-macro-toggle", "device-modulator-toggle"] {
+        let second_toggle = visual.debug_bounds(toggle).unwrap();
+        let second_now = visual.debug_bounds(second_card_sel).unwrap();
+        let first_now = visual.debug_bounds(first_card_sel).unwrap();
+        let first_toggle_pos = first_now.origin + (second_toggle.center() - second_now.origin);
+        visual.simulate_click(first_toggle_pos, Modifiers::default());
+        visual.run_until_parked();
+    }
+
+    let expanded_first = visual.debug_bounds(first_card_sel).unwrap();
+    let expanded_body = visual.debug_bounds(first_body_sel).unwrap();
+    let shifted_second = visual.debug_bounds(second_card_sel).unwrap();
+    assert!(
+        expanded_first.size.width > collapsed_first.size.width,
+        "track drop-card wrapper must grow when macro/modulator panels open"
+    );
+    assert!(
+        expanded_first.right() >= expanded_body.right(),
+        "track drop-card wrapper must cover the expanded device body"
+    );
+    assert!(
+        expanded_first.right() <= shifted_second.left(),
+        "expanded track device must push the next device right without overlapping it"
+    );
+}

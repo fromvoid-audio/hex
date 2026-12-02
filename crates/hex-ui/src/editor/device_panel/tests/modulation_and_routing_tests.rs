@@ -720,7 +720,10 @@ fn modulation_panel_maps_both_lfo_rate_modes_and_preserves_assignments_on_sync(
             } else {
                 hex_storage::TEMPO_LFO_RATE_ROUTE_SCHEMA_VERSION
             };
-            assert_eq!(hex_storage::schema_version_for(project), version);
+            assert_eq!(
+                hex_storage::schema_version_for(project),
+                hex_storage::AUTO_FIRST_SECTION_SCHEMA_VERSION.max(version)
+            );
         });
         visual.run_until_parked();
     }
@@ -778,7 +781,8 @@ fn modulation_panel_maps_both_lfo_rate_modes_and_preserves_assignments_on_sync(
         assert_eq!(mapped.sources()[0], slots.sources()[0]);
         assert_eq!(
             hex_storage::schema_version_for(project),
-            hex_storage::TEMPO_LFO_RATE_ROUTE_SCHEMA_VERSION
+            hex_storage::AUTO_FIRST_SECTION_SCHEMA_VERSION
+                .max(hex_storage::TEMPO_LFO_RATE_ROUTE_SCHEMA_VERSION)
         );
         let loaded = hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap();
         assert_eq!(loaded.device(device).unwrap().modulation(), &mapped);

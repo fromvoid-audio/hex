@@ -983,7 +983,8 @@ fn exercise_vector_modulation_mapper(cx: &mut TestAppContext, kind: Option<&str>
         assert_eq!(current.state(), &original);
         assert_eq!(
             hex_storage::schema_version_for(project),
-            hex_storage::OPERATOR_MODULATION_SCHEMA_VERSION,
+            hex_storage::AUTO_FIRST_SECTION_SCHEMA_VERSION
+                .max(hex_storage::OPERATOR_MODULATION_SCHEMA_VERSION),
         );
         let reopened = hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap();
         assert_eq!(&reopened, project.as_ref());
@@ -1869,7 +1870,8 @@ fn assert_modulation_mapping(
             let project = &view.state.as_ref().unwrap().project;
             assert_eq!(
                 hex_storage::schema_version_for(project),
-                hex_storage::BUTTON_MODULATOR_SCHEMA_VERSION
+                hex_storage::AUTO_FIRST_SECTION_SCHEMA_VERSION
+                    .max(hex_storage::BUTTON_MODULATOR_SCHEMA_VERSION)
             );
             assert_eq!(
                 hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap(),
@@ -2005,7 +2007,8 @@ fn assert_modulation_mapping(
             let project = &view.state.as_ref().unwrap().project;
             assert_eq!(
                 hex_storage::schema_version_for(project),
-                hex_storage::LFO_SHAPE_SCHEMA_VERSION
+                hex_storage::AUTO_FIRST_SECTION_SCHEMA_VERSION
+                    .max(hex_storage::LFO_SHAPE_SCHEMA_VERSION)
             );
             let reopened = hex_storage::decode(&hex_storage::encode(project).unwrap()).unwrap();
             assert_eq!(
