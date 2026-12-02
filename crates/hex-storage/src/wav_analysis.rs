@@ -25,6 +25,27 @@ pub fn cache_directory() -> Option<PathBuf> {
     Some(path)
 }
 
+/// APFS supplies inode identity and high-resolution change time. On any
+/// other volume, recheck every source page before trusting derived audio:
+/// network and removable filesystems can preserve coarse metadata across edits.
+pub fn permits_metadata_reuse(path: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        rustix::fs::statfs(path).is_ok_and(|stat| {
+            stat.f_fstypename
+                .iter()
+                .take_while(|&&c| c != 0)
+                .map(|&c| c as u8)
+                .eq(b"apfs".iter().copied())
+        })
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = path;
+        false
+    }
+}
+
 fn adjacent(path: &Path) -> PathBuf {
     let mut name = path.as_os_str().to_os_string();
     name.push(".hex-analysis");

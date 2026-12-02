@@ -93,10 +93,20 @@ impl VerifiedWavManifest {
         page_digests
             .try_reserve_exact(pages)
             .map_err(|_| ImportError::AllocationFailed)?;
+        if page_digests
+            .capacity()
+            .checked_mul(DIGEST_BYTES)
+            .is_none_or(|n| n > limits.max_manifest_bytes)
+        {
+            return Err(ImportError::LimitExceeded("analysis manifest allocation"));
+        }
         for digest in digests.chunks_exact(DIGEST_BYTES) {
             let mut item = [0; DIGEST_BYTES];
             item.copy_from_slice(digest);
             page_digests.push(item);
+        }
+        if manifest_fingerprint(&page_digests) != fingerprint {
+            return Err(ImportError::Invalid("inconsistent analysis fingerprint"));
         }
         Ok(Self {
             facts: Arc::new(SharedManifest {

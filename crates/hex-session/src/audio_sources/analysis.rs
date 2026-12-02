@@ -58,9 +58,16 @@ impl VerifiedAudioFile {
             limits,
         )
         .ok()?;
-        let reader =
+        let mut reader =
             VerifiedWavReader::open_verified_with_cancel(path, limits, manifest, &mut cancel)
                 .ok()?;
+        if !wav_analysis::permits_metadata_reuse(path) {
+            reader
+                .track_complete_verification(limits.max_manifest_bytes)
+                .ok()?
+                .finish(&mut cancel)
+                .ok()?;
+        }
         let mut source = Self::from_reader(
             path.to_owned(),
             project_rate,
