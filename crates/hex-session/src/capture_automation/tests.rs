@@ -56,16 +56,49 @@ fn stopped_clock(frame: u64) -> CaptureTransportClock {
 
 #[test]
 fn held_automation_retains_ramp_steps_and_never_aliases_switches() {
-    let samples = [
-        (BeatTime::from_raw(1), 0.0),
-        (BeatTime::from_raw(3), 0.5),
-        (BeatTime::from_raw(5), 1.0),
-    ];
-    let span = build_device_touch_span(&samples).unwrap();
+    use hex_engine::foreign_automation::{ParameterCapability, Program, QuantumProfile};
+    let project = Project::new(48_000).unwrap();
+    let map = project.tempo_map();
+    let beat = |f| map.frame_to_beat(f).unwrap();
+    let samples = [(beat(1), 0.0), (beat(3), 0.5), (beat(5), 1.0)];
+    let span = build_device_touch_span(map, &samples).unwrap();
     assert_eq!(span.steps.len(), 3);
     assert_eq!(span.steps[1].beat, samples[1].0);
     assert_eq!(span.steps[1].value, AutomationValue::new(0.5).unwrap());
-    assert_eq!(span.end, BeatTime::from_raw(6));
+    assert_eq!(span.end, beat(6));
+    let single = build_device_touch_span(map, &[(beat(8), 0.7)]).unwrap();
+    assert_eq!(single.end, beat(9));
+    let class = [1; 16];
+    let lane = hex_project::DeviceAutomation {
+        read_selection: AutomationReadSelection::Authored,
+        target: DeviceAutomationTarget::Vst3 { parameter: 0 },
+        vst3_class: Some(class),
+        points: vec![],
+        touch: vec![span, single],
+    };
+    let capability = ParameterCapability {
+        id: 0,
+        steps: 0,
+        normalized_base_bits: 0.5_f64.to_bits(),
+    };
+    let profile = QuantumProfile::for_arrangement_instrument(64, None);
+    assert!(
+        Program::prepare(&[lane], class, &[capability], map, profile)
+            .unwrap()
+            .is_some()
+    );
+    let same = BeatTime::from_raw(beat(1).raw() + 1);
+    assert!(build_device_touch_span(map, &[(beat(1), 0.0), (same, 1.0)]).is_err());
+    let held = build_device_touch_span(map, &[(beat(1), 0.0), (beat(5), 0.0)]).unwrap();
+    assert_eq!(held.steps.len(), 1);
+    assert_eq!(held.end, beat(6));
+    let dense: Vec<_> = (0..=MAX_DEVICE_AUTOMATION_POINTS_PER_LANE)
+        .map(|i| (beat(i as u64 * 256), (i % 2) as f32))
+        .collect();
+    assert_eq!(
+        build_device_touch_span(map, &dense).unwrap().steps.len(),
+        dense.len()
+    );
     let pulses = [
         (samples[0].0, 0.0),
         (samples[1].0, 0.00001),
