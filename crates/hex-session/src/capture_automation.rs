@@ -244,6 +244,54 @@ fn mixer_points(owner: &hex_project::Track, target: MixerLaneTarget) -> &[MixerA
 }
 
 impl CapturedAutomationPhrase {
+    /// An extracted phrase is an atomic set of destinations and an exact
+    /// history cutoff. Check public planner inputs before allocating commands.
+    fn validate(&self, project: &Project) -> Result<(), &'static str> {
+        const INVALID: &str = "automation capture history is inconsistent";
+        let first = self
+            .lanes
+            .first()
+            .and_then(|lane| lane.events.first())
+            .ok_or(INVALID)?;
+        if self.lanes.len() > MAX_CAPTURE_AUTOMATION_EVENTS {
+            return Err(INVALID);
+        }
+        let mut remaining = MAX_CAPTURE_AUTOMATION_EVENTS;
+        let ordered = self.lanes.is_sorted_by(|a, b| a.target < b.target);
+        let mut targets = std::collections::BTreeSet::new();
+        let mut earliest = u64::MAX;
+        let mut latest = 0;
+        for lane in &self.lanes {
+            remaining = remaining.checked_sub(lane.events.len()).ok_or(INVALID)?;
+            if lane.events.is_empty() || (!ordered && !targets.insert(lane.target)) {
+                return Err(INVALID);
+            }
+            if !target_eligible(project, lane.target) {
+                return Err("automation capture target changed");
+            }
+            let mut previous = 0;
+            for event in &lane.events {
+                if event.target != lane.target
+                    || event.generation != first.generation
+                    || event.transport.playing != self.playing
+                    || (self.playing && event.transport.sample_rate != project.sample_rate())
+                    || event.timestamp_ns < previous
+                    || (event.discrete && !lane.discrete)
+                    || !value_valid(lane.target, event.value)
+                {
+                    return Err(INVALID);
+                }
+                previous = event.timestamp_ns;
+                earliest = earliest.min(previous);
+                latest = latest.max(previous);
+            }
+        }
+        if earliest != self.earliest_event_ns || latest != self.latest_event_ns {
+            return Err(INVALID);
+        }
+        Ok(())
+    }
+
     /// Include the authored points the planner may copy to preserve the
     /// exterior of each splice. Touch lanes plan only the incoming span.
     pub fn exceeds_inline_budget(&self, project: &Project, budget: usize) -> bool {
@@ -313,16 +361,14 @@ pub fn build_capture_automation(
             .map_err(|_| CAPTURE_TIME_ERROR)?
     };
 
-    let mut commands = Vec::new();
-    let mut captured_targets = Vec::new();
+    phrase.validate(project)?;
+    let mut commands = Vec::with_capacity(phrase.lanes.len());
+    let mut captured_targets = Vec::with_capacity(phrase.lanes.len());
     let mut total_points = 0usize;
     let mut min_beat: Option<BeatTime> = None;
     let mut max_beat: Option<BeatTime> = None;
 
     for lane in &phrase.lanes {
-        if !target_eligible(project, lane.target) {
-            continue;
-        }
         let samples = map_lane_events_to_samples(
             project,
             phrase.playing,
@@ -331,7 +377,7 @@ pub fn build_capture_automation(
             &lane.events,
         )?;
         if samples.is_empty() {
-            continue;
+            return Err("automation capture lane has no samples");
         }
         let lane_start = samples[0].0;
         let lane_end = samples[samples.len() - 1].0;
@@ -340,9 +386,9 @@ pub fn build_capture_automation(
 
         match lane.target {
             CaptureAutomationTarget::TrackGain { track } => {
-                let Some(owner) = project.track(track) else {
-                    continue;
-                };
+                let owner = project
+                    .track(track)
+                    .ok_or("automation capture target changed")?;
                 if !owner.gain_lane().spans().is_empty() {
                     return Err(
                         "clear recorded gain touch spans before capturing track gain automation",
@@ -359,9 +405,9 @@ pub fn build_capture_automation(
                 captured_targets.push(lane.target);
             }
             CaptureAutomationTarget::TrackMixer { track, target } => {
-                let Some(owner) = project.track(track) else {
-                    continue;
-                };
+                let owner = project
+                    .track(track)
+                    .ok_or("automation capture target changed")?;
                 let existing = mixer_points(owner, target);
                 let discrete = lane.discrete || matches!(target, MixerLaneTarget::Mute);
                 let points =
@@ -375,9 +421,9 @@ pub fn build_capture_automation(
                 captured_targets.push(lane.target);
             }
             CaptureAutomationTarget::Device { device, target } => {
-                let Some(owner) = project.device(device) else {
-                    continue;
-                };
+                let owner = project
+                    .device(device)
+                    .ok_or("automation capture target changed")?;
                 let existing_lane = owner.automation_target(target);
                 if let Some(existing) = existing_lane
                     && !existing.touch.is_empty()

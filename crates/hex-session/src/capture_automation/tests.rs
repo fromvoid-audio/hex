@@ -994,3 +994,65 @@ fn drag_normalization_checks_each_value_and_expires_with_the_project_or_device()
     *Arc::make_mut(&mut project) = Project::new(48_000).unwrap();
     assert!(cache.normalize(&project, device, gain, value).is_none());
 }
+
+#[test]
+fn altered_or_stale_automation_phrases_cannot_partially_capture_or_consume_history() {
+    let (mut editor, track, _, _) = make_project_with_utility_and_return();
+    let Created::Track(second) = editor
+        .execute(Command::AddTrack {
+            name: "other".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let mut buffer = CaptureAutomationBuffer::new();
+    for track in [track, second] {
+        for timestamp_ns in [1, 2] {
+            buffer.push(CaptureAutomationEvent {
+                generation: 3,
+                target: CaptureAutomationTarget::TrackGain { track },
+                timestamp_ns,
+                transport: playing_clock(20 - timestamp_ns),
+                value: 0.5,
+                discrete: false,
+            });
+        }
+    }
+    let phrase = buffer.extract_latest_phrase(3, editor.project()).unwrap();
+    let changes: &[fn(&mut CapturedAutomationPhrase)] = &[
+        |p| p.lanes[1].events.clear(),
+        |p| p.lanes[1] = p.lanes[0].clone(),
+        |p| p.lanes[0].events[0].target = p.lanes[1].target,
+        |p| p.lanes[0].events[0].value = f32::NAN,
+        |p| p.lanes[0].events[0].generation += 1,
+        |p| p.lanes[0].events[0].transport.playing = false,
+        |p| p.lanes[0].events[0].transport.sample_rate = 44_100,
+        |p| p.lanes[0].events.reverse(),
+        |p| p.lanes[0].events[0].discrete = true,
+        |p| p.latest_event_ns += 1,
+        |p| p.earliest_event_ns -= 1,
+        |p| {
+            let e = p.lanes[1].events[1];
+            p.lanes[1].events.resize(MAX_CAPTURE_AUTOMATION_EVENTS, e);
+        },
+    ];
+    for change in changes {
+        let mut invalid = phrase.clone();
+        change(&mut invalid);
+        assert!(build_capture_automation(editor.project(), &invalid, 0).is_err());
+    }
+    editor.execute(Command::RemoveTrack(second)).unwrap();
+    assert!(build_capture_automation(editor.project(), &phrase, 0).is_err());
+    assert!(editor.undo());
+    assert_eq!(
+        build_capture_automation(editor.project(), &phrase, 0)
+            .unwrap()
+            .lane_count,
+        2
+    );
+    assert_eq!(
+        buffer.extract_latest_phrase(3, editor.project()),
+        Some(phrase)
+    );
+}
