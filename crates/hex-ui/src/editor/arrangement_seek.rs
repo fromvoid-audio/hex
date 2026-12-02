@@ -1185,9 +1185,6 @@ impl EditorView {
 
 impl Drop for EditorView {
     fn drop(&mut self) {
-        if let Some(import) = &self.persistence.audio_batch {
-            import.request_cancel();
-        }
         // Request cancellation before Service shutdown; native custody remains
         // with its worker even when publication admission has already won.
         self.cancel_plugin_effect();
