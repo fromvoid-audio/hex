@@ -198,10 +198,31 @@ pub(super) fn read_document(path: &Path) -> Result<Vec<u8>, StorageError> {
 /// Recovery sidecars frame a document with a header and its target file name.
 const ENVELOPE_HEADROOM: usize = 64 * 1024;
 
+/// Accept documents reached through a link, but never wait for a pipe
+/// writer. Check the opened handle so path changes cannot bypass the check.
+pub(super) fn open_document(path: &Path) -> std::io::Result<(File, fs::Metadata)> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "document is not a regular file",
+        ));
+    }
+    Ok((file, metadata))
+}
+
 /// Refuse oversized files from metadata before reading, then read at most one
 /// byte past `limit`, so a file growing after the check is refused too.
 fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, StorageError> {
-    let file = File::open(path)?;
+    let (file, metadata) = open_document(path)?;
     let too_large = || {
         std::io::Error::new(
             std::io::ErrorKind::FileTooLarge,
@@ -213,7 +234,7 @@ fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, StorageError> {
         )
     };
     let limit_u64 = u64::try_from(limit).map_err(|_| too_large())?;
-    if file.metadata()?.len() > limit_u64 {
+    if metadata.len() > limit_u64 {
         return Err(too_large().into());
     }
     let bytes = read_bytes(file.take(limit_u64.saturating_add(1)))?;
@@ -447,6 +468,37 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn documents_and_presets_refuse_pipes_but_follow_regular_links() {
+        let dir = TestDir::new();
+        let path = dir.0.join("pipe");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&path)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let (done, result) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            assert!(
+                matches!(read_document(&path), Err(StorageError::Io(e)) if e.kind() == std::io::ErrorKind::InvalidInput)
+            );
+            assert!(crate::preset::load(&path).is_err());
+            done.send(()).unwrap();
+        });
+        result
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .unwrap();
+        worker.join().unwrap();
+        let path = dir.0.join("file");
+        let link = dir.0.join("link");
+        fs::write(&path, b"bytes").unwrap();
+        std::os::unix::fs::symlink(&path, &link).unwrap();
+        assert_eq!(read_document(&link).unwrap(), b"bytes");
     }
 
     #[test]
