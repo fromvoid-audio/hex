@@ -25,6 +25,16 @@ impl EditorView {
         })
     }
 
+    fn export_project_is_current(&mut self, generation: u64, cx: &mut Context<Self>) -> bool {
+        if self.project_generation == generation {
+            return true;
+        }
+        self.persistence.export_dialog_open = false;
+        self.error = Some("project changed while choosing export options".into());
+        cx.notify();
+        false
+    }
+
     pub(super) fn export_dialog(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.persistence.export_pending {
             self.cancel_export(cx);
@@ -83,9 +93,13 @@ impl EditorView {
             ],
             cx,
         );
+        let generation = self.project_generation;
         cx.spawn(async move |this, cx| {
             let choice = scope.await;
             let _ = this.update(cx, |view, cx| {
+                if !view.export_project_is_current(generation, cx) {
+                    return;
+                }
                 match choice {
                     Ok(1) => {
                         view.export_format_dialog(handle, start, frames, ExportSignal::Main, cx)
@@ -161,9 +175,13 @@ impl EditorView {
             self.error = Some("export window closed before choosing a format".into());
             return;
         };
+        let generation = self.project_generation;
         cx.spawn(async move |this, cx| {
             let choice = prompt.await;
             let _ = this.update(cx, |view, cx| {
+                if !view.export_project_is_current(generation, cx) {
+                    return;
+                }
                 match choice.ok().and_then(format_choice) {
                     Some(format) => {
                         view.export_path_dialog(handle, start, frames, signal, format, cx)
@@ -252,10 +270,7 @@ impl EditorView {
             };
             let _ = this.update(cx, |view, cx| {
                 view.persistence.export_dialog_open = false;
-                if view.project_generation != generation {
-                    view.error =
-                        Some("project changed while choosing the export destination".into());
-                    cx.notify();
+                if !view.export_project_is_current(generation, cx) {
                     return;
                 }
                 let publication = match publication {
@@ -582,6 +597,33 @@ mod tests {
     use super::*;
     use gpui::{Modifiers, TestAppContext, VisualTestContext, size};
     use hex_session::service::ExportProgress;
+
+    #[gpui::test]
+    fn export_scope_and_format_cannot_outlive_the_selected_project(cx: &mut TestAppContext) {
+        let (project, _, _, _) = clip_drag_ui_test::midi_project();
+        let (handle, editor) =
+            clip_drag_ui_test::editor_window(cx, project, std::sync::Arc::default());
+        for format in [false, true] {
+            cx.update_window(handle, |_, window, cx| {
+                editor.update(cx, |view, cx| view.export_dialog(window, cx))
+            })
+            .unwrap();
+            cx.run_until_parked();
+            if format {
+                cx.simulate_prompt_answer("main mix");
+                cx.run_until_parked();
+            }
+            editor.update(cx, |view, _| view.project_generation += 1);
+            cx.simulate_prompt_answer(if format { "16-bit pcm" } else { "main mix" });
+            cx.run_until_parked();
+            assert!(!cx.has_pending_prompt());
+            assert!(!cx.did_prompt_for_new_path());
+            editor.read_with(cx, |view, _| {
+                assert!(!view.persistence.export_dialog_open && !view.persistence.export_pending);
+                assert!(view.error.as_ref().unwrap().contains("project changed"));
+            });
+        }
+    }
 
     #[gpui::test]
     fn export_dialog_cancel_reopen_starts_in_user_folder_and_native_save_needs_no_second_consent(
