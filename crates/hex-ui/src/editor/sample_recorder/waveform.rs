@@ -583,6 +583,18 @@ fn x_at(view: Range, bounds: Bounds<Pixels>, frame: u64) -> Pixels {
     bounds.left() + bounds.size.width * fraction as f32
 }
 
+// Bin i ends at floor((i + 1) * frames / bins). Skip every bin
+// ending at or before the first visible frame, including rounded edges.
+fn visible_peaks(view: Range, frames: u64, bins: u64) -> std::ops::Range<u64> {
+    if bins == 0 || view.start >= view.end || view.start >= frames {
+        return 0..0;
+    }
+    // The WAV reader bounds the frame count and emits at most 1,024 peaks.
+    let first = ((view.start + 1) * bins - 1) / frames;
+    let last = (view.end.min(frames) * bins).div_ceil(frames);
+    first..last
+}
+
 fn wave_canvas(
     slot: Rc<Cell<Option<Bounds<Pixels>>>>,
     peaks: Option<Rc<[f32]>>,
@@ -610,11 +622,9 @@ fn wave_canvas(
             }
             if let Some(peaks) = &peaks {
                 let bins = peaks.len() as u64;
-                let first = view.start * bins / full.end;
-                let last = (view.end * bins).div_ceil(full.end).min(bins);
                 let center = bounds.top() + bounds.size.height * 0.5;
                 let color = rgb(theme::color(theme::PaletteRole::Text));
-                for index in first..last {
+                for index in visible_peaks(view, full.end, bins) {
                     let frame = index * full.end / bins;
                     let end = (index + 1) * full.end / bins;
                     let x = x_at(view, bounds, frame);
@@ -673,6 +683,21 @@ mod tests {
     use crate::editor::clip_drag_ui_test::{audio_project, editor_window};
     use gpui::{TestAppContext, VisualTestContext};
     use hex_audio::sample_recording::Source;
+
+    #[test]
+    fn zoom_uses_exactly_the_intersecting_peak_bins() {
+        for frames in 1..=37 {
+            for bins in 1..=frames {
+                for start in 0..frames {
+                    for end in [start + 1, frames] {
+                        let expected = (0..bins)
+                            .filter(|i| i * frames / bins < end && (i + 1) * frames / bins > start);
+                        assert!(visible_peaks(Range { start, end }, frames, bins).eq(expected));
+                    }
+                }
+            }
+        }
+    }
 
     #[gpui::test]
     fn take_waveform_drag_selects_exact_original_frames(cx: &mut TestAppContext) {
