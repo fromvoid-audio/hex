@@ -366,6 +366,7 @@ fn render_arrangement_bounce_partitioned(
     let mut quiet_source_at = None;
     let mut quiet_start = None;
     let mut last_audible_block_end = frames;
+    let mut last_audible_end = None;
     let stopped_quiescent = loop {
         control.check()?;
         let boundary = if rendered < frames { frames } else { maximum };
@@ -377,17 +378,24 @@ fn render_arrangement_bounce_partitioned(
             }
             audio.extend_from_slice(&block[..count]);
             rendered += count as u64;
-            if rendered > frames
-                && block[..count]
-                    .iter()
-                    .flatten()
-                    .any(|s| s.abs() > BOUNCE_TAIL_SILENCE_PEAK)
-            {
-                last_audible_block_end = rendered;
-            }
             control.advance(count);
         }
         if rendered >= frames && include_tails {
+            // Tail trimming and provider quiescence need the same decision.
+            // Search only this block and retain the exact exclusive end.
+            let audible = if rendered > frames || inputs.foreign.is_some() {
+                block[..count]
+                    .iter()
+                    .rposition(|frame| frame.iter().any(|s| s.abs() > BOUNCE_TAIL_SILENCE_PEAK))
+            } else {
+                None
+            };
+            if rendered > frames
+                && let Some(last) = audible
+            {
+                last_audible_block_end = rendered;
+                last_audible_end = Some(audio.len() - count + last + 1);
+            }
             let was_quiescent = tail_quiescent;
             let source_quiescent = playback.arrangement_bounce_is_quiescent();
             if !source_quiescent {
@@ -396,11 +404,7 @@ fn render_arrangement_bounce_partitioned(
             tail_quiescent = source_quiescent
                 && inputs.foreign.as_ref().is_none_or(|foreign| {
                     let since = rendered - *quiet_source_at.get_or_insert(rendered);
-                    foreign.tail_is_drained(since)
-                        && block[..count]
-                            .iter()
-                            .flatten()
-                            .all(|sample| sample.abs() <= BOUNCE_TAIL_SILENCE_PEAK)
+                    foreign.tail_is_drained(since) && audible.is_none()
                 });
             if !tail_quiescent {
                 quiet_start = None;
@@ -440,22 +444,12 @@ fn render_arrangement_bounce_partitioned(
         }
         let selected = usize::try_from(frames)
             .map_err(|_| ExportError::Invalid("bounce sample offset overflows"))?;
-        let tail = audio
-            .get(selected..)
-            .ok_or(ExportError::Invalid("bounce samples are incomplete"))?;
-        let last_audible = tail.iter().rposition(|frame| {
-            frame
-                .iter()
-                .any(|sample| sample.abs() > BOUNCE_TAIL_SILENCE_PEAK)
-        });
-        let end = if let Some(last) = last_audible {
+        let end = if let Some(audible_end) = last_audible_end {
             // Round the 50 ms padding up to a whole frame, bounded by audio
             // already rendered. This never extends the original 30-second cap.
             let padding = usize::try_from(rate.div_ceil(20))
                 .map_err(|_| ExportError::Invalid("bounce tail padding overflows"))?;
-            (selected + last + 1)
-                .saturating_add(padding)
-                .min(audio.len())
+            audible_end.saturating_add(padding).min(audio.len())
         } else {
             selected
         };
