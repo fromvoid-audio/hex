@@ -721,6 +721,25 @@ impl WaveTaskSlot {
         self.stage_end = 0;
         (self.owner_index, chain, error)
     }
+
+    /// Reclaim the moved chain while letting `consume` process completed frames
+    /// directly inside `self.buffer[..count]`, avoiding an intermediate copy.
+    /// When the task recorded an error, `consume` is skipped.
+    pub fn take_result_in_place(
+        &mut self,
+        consume: &mut dyn FnMut(&mut [Frame]),
+    ) -> (usize, NativeRuntimeChain, Option<DeviceContractError>) {
+        let count = self.frames;
+        let chain = std::mem::replace(&mut self.chain, NativeRuntimeChain::empty());
+        let error = self.error.take();
+        if error.is_none() && count > 0 {
+            consume(&mut self.buffer[..count]);
+        }
+        self.frames = 0;
+        self.stage_start = 0;
+        self.stage_end = 0;
+        (self.owner_index, chain, error)
+    }
 }
 
 /// Bounded lock-free wave execution contract implemented by `hex-audio::AudioWorkerPool`
@@ -800,6 +819,25 @@ pub trait WaveExecutor {
         slot: usize,
         audio_out: &mut [Frame],
     ) -> (usize, NativeRuntimeChain, Option<DeviceContractError>);
+
+    /// Reclaim the `slot`-th completed task while consuming its processed
+    /// frames directly inside the executor's slot buffer via `consume`,
+    /// avoiding an intermediate copy when supported by the executor.
+    ///
+    /// Executors that do not override this method fall back cleanly to
+    /// `reclaim_task` into `fallback` followed by `consume(fallback)`.
+    fn reclaim_task_in_place(
+        &mut self,
+        slot: usize,
+        fallback: &mut [Frame],
+        consume: &mut dyn FnMut(&mut [Frame]),
+    ) -> (usize, NativeRuntimeChain, Option<DeviceContractError>) {
+        let (owner, chain, err) = self.reclaim_task(slot, fallback);
+        if err.is_none() && !fallback.is_empty() {
+            consume(fallback);
+        }
+        (owner, chain, err)
+    }
 
     /// Reset staged counters after all slots have been reclaimed.
     fn finish_wave(&mut self);
@@ -939,6 +977,15 @@ impl WaveExecutor for SerialWaveExecutor {
         self.slots[slot].take_result(audio_out)
     }
 
+    fn reclaim_task_in_place(
+        &mut self,
+        slot: usize,
+        _fallback: &mut [Frame],
+        consume: &mut dyn FnMut(&mut [Frame]),
+    ) -> (usize, NativeRuntimeChain, Option<DeviceContractError>) {
+        self.slots[slot].take_result_in_place(consume)
+    }
+
     fn finish_wave(&mut self) {
         self.staged = 0;
     }
@@ -985,6 +1032,42 @@ mod tests {
         assert!(err1.is_none());
         exec.finish_wave();
         assert!(exec.prepare_clock().is_some());
+    }
+
+    #[test]
+    fn reclaim_task_in_place_matches_reclaim_and_skips_consume_on_error() {
+        let mut exec = SerialWaveExecutor::new(2);
+        assert!(exec.prepare_clock().is_some());
+        let audio = [[0.25_f32, -0.5_f32]; 8];
+        let s0 = exec
+            .push_task(7, NativeRuntimeChain::empty(), &audio, 0, 0, 0, false, &[])
+            .ok()
+            .unwrap();
+        exec.execute_staged();
+
+        let mut fallback = [[0.0_f32; 2]; 8];
+        let mut observed = [[0.0_f32; 2]; 8];
+        let (owner, _chain, err) = exec.reclaim_task_in_place(s0, &mut fallback, &mut |frames| {
+            observed.copy_from_slice(frames);
+        });
+        assert_eq!(owner, 7);
+        assert!(err.is_none());
+        assert_eq!(observed, audio);
+        // Zero-copy override does not touch fallback.
+        assert_eq!(fallback, [[0.0_f32; 2]; 8]);
+
+        // Recorded slot error skips `consume` and surfaces the exact error.
+        let mut slot = WaveTaskSlot::new_idle();
+        slot.load(9, NativeRuntimeChain::empty(), &audio, 0, 0, 0, false, &[]);
+        slot.error = Some(DeviceContractError::InvalidDescriptor);
+        let mut called = false;
+        let (err_owner, _chain, slot_err) = slot.take_result_in_place(&mut |_| {
+            called = true;
+        });
+        assert_eq!(err_owner, 9);
+        assert_eq!(slot_err, Some(DeviceContractError::InvalidDescriptor));
+        assert!(!called);
+        exec.finish_wave();
     }
 
     #[test]
