@@ -229,3 +229,52 @@ fn fragmented_id_exhaustion_is_atomic_and_same_activation_does_not_split() {
     .unwrap();
     assert_eq!(e.project().clip_active(clip), Some(false));
 }
+
+#[test]
+fn partial_activation_preserves_the_reversed_loop_phase() {
+    let (mut editor, track, clip) = fixture();
+    editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+    let original = editor
+        .project()
+        .midi_clip(clip)
+        .unwrap()
+        .source_playback()
+        .unwrap();
+    let frame = |n| editor.project().tempo_map().beat_to_frame(b(n)).unwrap();
+    let range = TimeRange::new(vec![track], frame(3), frame(8)).unwrap();
+    editor
+        .execute(Command::SetTimeRangeActive {
+            range,
+            active: false,
+        })
+        .unwrap();
+    let clips = editor.project().track(track).unwrap().midi_clips();
+    assert_eq!(
+        clips.iter().map(MidiClip::active).collect::<Vec<_>>(),
+        [true, false, true]
+    );
+    for fragment in clips {
+        let played = fragment.source_playback().unwrap();
+        for offset in [0, b(1).raw(), fragment.length().raw() - 1] {
+            assert_eq!(
+                played.source_phase_at_elapsed(BeatTime::from_raw(offset)),
+                original
+                    .source_phase_at_elapsed(BeatTime::from_raw(fragment.start().raw() + offset)),
+            );
+        }
+    }
+    assert_eq!(
+        Project::from_snapshot(editor.project().snapshot()).unwrap(),
+        *editor.project()
+    );
+    assert!(editor.undo());
+    assert_eq!(
+        editor
+            .project()
+            .midi_clip(clip)
+            .unwrap()
+            .source_playback()
+            .unwrap(),
+        original
+    );
+}
