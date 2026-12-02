@@ -136,7 +136,36 @@ impl BackgroundAudioRead {
         if self.mode != DocumentAudioMode::VerifiedStreaming
             && !job.requires_file_backing(self.reservation, &mut current)?
         {
-            return job.read_resident(&mut current).map(Inputs::Resident);
+            let members = job.read_resident(&mut current)?;
+            if let Some(dir) = hex_storage::wav_analysis::cache_directory() {
+                let limits = self.reservation.map_or_else(
+                    || {
+                        hex_media::VerifiedWavReaderLimits::new(
+                            hex_media::WavReaderLimits::new(
+                                crate::resident_import::IMPORT_FILE_LIMIT as u64,
+                                crate::resident_import::IMPORT_FRAME_LIMIT as u64,
+                                128,
+                                4096,
+                            ),
+                            256 * 1024,
+                        )
+                    },
+                    |r| r.reader,
+                );
+                for member in &members {
+                    let _ = member.publish_finder_analysis(
+                        &dir,
+                        job.project.sample_rate(),
+                        limits,
+                        || {
+                            self.shutdown.load(Ordering::Acquire)
+                                || job.control.check_cancel().is_err()
+                        },
+                    );
+                }
+            }
+            job.check(&mut current)?;
+            return Ok(Inputs::Resident(members));
         }
         if job.options.warp != hex_project::AudioImportWarp::Off {
             return Err(SessionError::Invalid(
@@ -201,6 +230,9 @@ impl BackgroundAudioRead {
                             )
                         },
                     )?;
+                }
+                if let Some(dir) = hex_storage::wav_analysis::cache_directory() {
+                    let _ = source.publish_analysis(&dir, cancel);
                 }
                 budget.max_manifest_bytes = budget
                     .max_manifest_bytes

@@ -10,14 +10,28 @@ use std::{
     },
 };
 
+#[cfg(target_os = "macos")]
+mod persistent;
+
 const GIB: u64 = 1 << 30;
 const LIMIT: u64 = 64 * GIB;
 const WINDOW: usize = 4096;
 static RESERVED: AtomicU64 = AtomicU64::new(0);
 static CURRENT: Mutex<Weak<Segment>> = Mutex::new(Weak::new());
 
+fn reserve_bytes(size: u64) -> Option<()> {
+    RESERVED
+        .fetch_update(Relaxed, Relaxed, |used| {
+            used.checked_add(size).filter(|total| *total <= LIMIT)
+        })
+        .ok()
+        .map(|_| ())
+}
+
 #[derive(Debug)]
 struct Segment {
+    #[cfg(target_os = "macos")]
+    _snapshot: Option<persistent::SnapshotDescriptor>,
     file: Mutex<File>,
     reserved: AtomicU64,
 }
@@ -67,6 +81,8 @@ impl PlaybackWriter {
             Some(s) if s.reserved.load(Relaxed) + size <= 2 * GIB => s,
             _ => {
                 let s = Arc::new(Segment {
+                    #[cfg(target_os = "macos")]
+                    _snapshot: None,
                     file: Mutex::new(tempfile::tempfile().ok()?),
                     reserved: AtomicU64::new(0),
                 });
@@ -74,8 +90,10 @@ impl PlaybackWriter {
                 s
             }
         };
+        // Reopened private snapshots also draw on this budget without
+        // acquiring CURRENT. Qualify and claim the bytes in one operation.
+        reserve_bytes(size)?;
         let offset = segment.reserved.fetch_add(size, Relaxed);
-        RESERVED.fetch_add(size, Relaxed);
         Some(Self {
             cache: PlaybackCache {
                 segment,
