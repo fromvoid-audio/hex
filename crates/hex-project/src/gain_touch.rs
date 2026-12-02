@@ -123,21 +123,39 @@ impl GainTouchSpan {
             .checked_sub(1)?;
         self.steps.get(index).map(|step| step.gain)
     }
-    pub(crate) fn fragment(&self, start: BeatTime, end: BeatTime) -> Result<Self, Invalid> {
-        let index = self
-            .steps
-            .partition_point(|step| step.beat <= start)
-            .checked_sub(1)
-            .ok_or(Invalid("gain touch fragment has no held value"))?;
-        let mut first = self.steps[index];
-        first.beat = start;
-        let mut steps = vec![first];
-        steps.extend(
+    /// The first retained event owns the value at the cut, even when
+    /// its original beat precedes it. The closing edge is exclusive.
+    fn fragment_steps(&self, start: BeatTime, end: BeatTime) -> Result<&[GainTouchStep], Invalid> {
+        if start < self.start || start >= end || end > self.end {
+            return Err(Invalid("gain touch fragment is outside its span"));
+        }
+        let first = if start == self.start {
+            0
+        } else {
             self.steps
-                .iter()
-                .copied()
-                .filter(|step| step.beat > start && step.beat < end),
-        );
+                .partition_point(|step| step.beat <= start)
+                .checked_sub(1)
+                .ok_or(Invalid("gain touch fragment has no held value"))?
+        };
+        let stop = if end == self.end {
+            self.steps.len()
+        } else {
+            self.steps.partition_point(|step| step.beat < end)
+        };
+        self.steps
+            .get(first..stop)
+            .filter(|s| !s.is_empty())
+            .ok_or(Invalid("gain touch fragment has no held value"))
+    }
+
+    pub(crate) fn fragment(&self, start: BeatTime, end: BeatTime) -> Result<Self, Invalid> {
+        let retained = self.fragment_steps(start, end)?;
+        let mut steps = Vec::new();
+        steps
+            .try_reserve_exact(retained.len())
+            .map_err(|_| Invalid("could not reserve gain touch steps"))?;
+        steps.extend_from_slice(retained);
+        steps[0].beat = start;
         let fragment = Self {
             source_start: BeatTime::from_raw(
                 self.source_start
@@ -223,8 +241,8 @@ impl GainLane {
             }
         }
         let epoch = proposed.context.recording_epoch;
-        spans.push(proposed);
-        spans.sort_by_key(|span| span.start);
+        let at = spans.partition_point(|span| span.start < proposed.start);
+        spans.insert(at, proposed);
         Self::new(self.base.clone(), spans, epoch)
     }
     /// Preflight the normalized weighted result before a Project allocates it.
@@ -266,11 +284,7 @@ impl GainLane {
             };
             for (start, end) in fragments.into_iter().flatten() {
                 span_count += 1;
-                let events = 1 + old
-                    .steps
-                    .iter()
-                    .filter(|step| step.beat > start && step.beat < end)
-                    .count();
+                let events = old.fragment_steps(start, end)?.len();
                 count = count
                     .checked_add(events + 2)
                     .ok_or(Invalid("gain lane count overflow"))?;
