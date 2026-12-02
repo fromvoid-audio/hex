@@ -18,7 +18,7 @@
 use hex_project::{BeatTime, Command, NoteExpression, SceneId, TrackId};
 
 mod buffer;
-mod overdub;
+use crate::midi_overdub as overdub;
 mod pairing;
 mod planner;
 mod tempo;

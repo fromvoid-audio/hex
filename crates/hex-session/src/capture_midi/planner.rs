@@ -3,12 +3,12 @@
 use super::{
     CaptureMidiPlan, CaptureTarget, CapturedNoteBatch, CapturedPhrase, CapturedPhraseNote,
     MIN_NOTE_DURATION_NS,
-    overdub::build_overdub_or_place_command,
+    overdub::{build_overdub_or_place_command, place_clip_command},
     tempo::{capture_length, estimate_from_onsets, project_is_empty, seconds_to_beat_raw},
 };
 use hex_project::{
     BeatTime, Command, MAX_NOTE_EXPRESSION_POINTS, MidiExpressiveNoteInsert, MidiNoteInsert,
-    NoteExpression, NoteExpressionPoint, Project, Tempo, TempoMap, TrackId,
+    NoteExpression, NoteExpressionPoint, Project, Tempo, TempoMap,
 };
 
 /// Build the canonical Capture MIDI command plan for `phrase` against `project`.
@@ -412,26 +412,4 @@ fn build_expr_points(
         }
     }
     Ok(points)
-}
-
-pub(super) fn place_clip_command(
-    track: TrackId,
-    start: BeatTime,
-    length: BeatTime,
-    batch: CapturedNoteBatch,
-) -> Command {
-    match batch {
-        CapturedNoteBatch::Plain(notes) => Command::PlaceMidiClipWithNotes {
-            track,
-            start,
-            length,
-            notes,
-        },
-        CapturedNoteBatch::Expressive(notes) => Command::PlaceMidiClipWithExpressiveNotes {
-            track,
-            start,
-            length,
-            notes,
-        },
-    }
 }

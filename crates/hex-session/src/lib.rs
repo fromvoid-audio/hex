@@ -15,6 +15,7 @@ pub mod capture_automation;
 mod capture_history;
 pub mod capture_midi;
 pub mod gain_recording;
+mod midi_overdub;
 pub mod midi_recording;
 pub mod session_performance;
 

@@ -1,6 +1,6 @@
 //! Overdub clip merge command construction for overlapping Arrangement MIDI clips.
 
-use super::{CapturedNoteBatch, planner::place_clip_command};
+use hex_project::CapturedNoteBatch;
 use hex_project::{
     BeatTime, Command, MAX_NOTES, MidiExpressiveNoteInsert, MidiNoteInsert, NoteExpression,
     Project, TrackId,
@@ -248,5 +248,27 @@ fn with_default_expression(n: MidiNoteInsert) -> MidiExpressiveNoteInsert {
         velocity: n.velocity,
         expression: NoteExpression::default(),
         expression_points: Vec::new(),
+    }
+}
+
+pub(super) fn place_clip_command(
+    track: TrackId,
+    start: BeatTime,
+    length: BeatTime,
+    batch: CapturedNoteBatch,
+) -> Command {
+    match batch {
+        CapturedNoteBatch::Plain(notes) => Command::PlaceMidiClipWithNotes {
+            track,
+            start,
+            length,
+            notes,
+        },
+        CapturedNoteBatch::Expressive(notes) => Command::PlaceMidiClipWithExpressiveNotes {
+            track,
+            start,
+            length,
+            notes,
+        },
     }
 }
