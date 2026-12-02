@@ -25,7 +25,7 @@ use crate::resident_import::decode_resident_import_cancellable;
 use hex_engine::Audio;
 use hex_media::{
     ImportError, Limits, ResampleLimits, ResampleVersion, SourceFileIdentity,
-    waveform::{Waveform, summarize_peaks_cancellable},
+    waveform::{Waveform, summarize_preview},
 };
 use std::{
     collections::VecDeque,
@@ -261,22 +261,8 @@ fn waveform_from_source(
         .ok()
         .filter(|frames| *frames <= BROWSER_PREVIEW_FRAME_LIMIT)
         .ok_or_else(|| PreviewFailure::from_import(ImportError::LimitExceeded("output frames")))?;
-    let peaks =
-        summarize_peaks_cancellable(&source, BROWSER_PREVIEW_BINS.min(playback_len), cancel)
-            .map_err(PreviewFailure::from_import)?;
-    let identical_channels = peaks.has_identical_channels();
-    let waveform = Waveform::from_peaks(playback_len, peaks.into_bins())
+    let waveform = summarize_preview(&source, playback_len, BROWSER_PREVIEW_BINS, cancel)
         .map_err(PreviewFailure::from_import)?;
-    let waveform = if identical_channels {
-        waveform
-            .with_identical_channels()
-            .map_err(PreviewFailure::from_import)?
-    } else {
-        waveform
-    };
-    if cancel.load(Ordering::Relaxed) {
-        return Err(PreviewFailure::Cancelled);
-    }
     Ok(AudioPreview {
         playback_frames,
         sample_rate: project_sample_rate,

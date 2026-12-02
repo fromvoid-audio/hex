@@ -311,6 +311,53 @@ pub fn summarize_peaks_cancellable(
     summarize_slice_with_check(audio.frames(), requested_bins, || crate::cancelled(cancel))
 }
 
+/// Source-rate peaks for a preview spanning the converted playback length.
+/// The browser displays no RMS and retains no PCM in the resulting summary.
+pub fn summarize_preview(
+    audio: &Audio,
+    playback_frames: usize,
+    requested_bins: usize,
+    cancel: &AtomicBool,
+) -> Result<Waveform, ImportError> {
+    crate::cancelled(cancel)?;
+    let frames = audio.frames();
+    let count = requested_bins.min(playback_frames).min(frames.len());
+    if count == 0 || requested_bins > MAX_BINS {
+        return Err(ImportError::LimitExceeded(
+            "invalid preview waveform extent",
+        ));
+    }
+    let width = frames.len() / count;
+    let extra = frames.len() % count;
+    let mut bins = Vec::new();
+    bins.try_reserve_exact(count)
+        .map_err(|_| ImportError::AllocationFailed)?;
+    let mut identical = true;
+    let mut start = 0;
+    for i in 1..=count {
+        let end = bin_frame_boundary_with(width, extra, i);
+        let mut peaks = None;
+        for chunk in frames[start..end].chunks(crate::CANCEL_CHECK_FRAMES) {
+            crate::cancelled(cancel)?;
+            if let Some(pair) = scan_peaks_slice(chunk) {
+                include(&mut peaks, pair);
+            }
+            if identical {
+                identical = chunk
+                    .iter()
+                    .fold(0_u32, |diff, [l, r]| diff | (l.to_bits() ^ r.to_bits()))
+                    == 0;
+            }
+        }
+        bins.push(peaks.expect("each preview bin covers at least one frame"));
+        start = end;
+    }
+    let mut summary = Waveform::from_peaks(playback_frames, bins)?;
+    summary.identical_channels = identical;
+    crate::cancelled(cancel)?;
+    Ok(summary)
+}
+
 fn summarize_slice(frames: &[[f32; 2]], requested_bins: usize) -> Result<Waveform, ImportError> {
     summarize_slice_with_check(frames, requested_bins, || Ok(()))
 }

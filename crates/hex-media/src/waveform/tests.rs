@@ -646,3 +646,29 @@ fn vectorized_peak_scan_and_summary_validation_cover_remainders_and_non_finite_i
         }
     }
 }
+
+#[test]
+fn preview_scans_only_peaks_and_preserves_source_bins_at_converted_lengths() {
+    let cancel = AtomicBool::new(false);
+    for stereo in [false, true] {
+        let mut frames = vec![[0.25, 0.25]; crate::CANCEL_CHECK_FRAMES + 13];
+        frames[8] = [-1.0, -1.0];
+        frames[9] = [1.0, 1.0];
+        if stereo {
+            frames[10] = [-0.0, 0.0];
+        }
+        let audio = Audio::new(48_000, frames).unwrap();
+        for extent in [1, 97, 2 * audio.frames().len()] {
+            let old = summarize_peaks_cancellable(&audio, 4096.min(extent), &cancel).unwrap();
+            let new = summarize_preview(&audio, extent, 4096, &cancel).unwrap();
+            assert_eq!(new.bins, old.bins);
+            assert_eq!(new.identical_channels, !stereo);
+            assert_eq!(new.source_frames, extent);
+            assert!(new.rms_bins.is_none() && new.samples.is_none());
+        }
+        assert!(matches!(
+            summarize_preview(&audio, 1, 1, &AtomicBool::new(true)),
+            Err(ImportError::Cancelled)
+        ));
+    }
+}
