@@ -700,6 +700,19 @@ fn compile_track_expression_events(
         }
         let playback = clip.source_playback().map_err(|error| Invalid(error.0))?;
         let clip_start_raw = clip.start().raw();
+        let clip_end = clip_start_raw
+            .checked_add(clip.length().raw())
+            .ok_or(Invalid("midi expression clip end overflow"))?;
+        let to_frame = |beat| {
+            project
+                .tempo_map()
+                .beat_to_frame(BeatTime::from_raw(beat))
+                .map_err(|_| Invalid("midi expression exceeds frame range"))
+        };
+        let end = to_frame(clip_end)?;
+        if to_frame(clip_start_raw)? >= end {
+            continue;
+        }
 
         for lane in lanes {
             for point in &lane.points {
@@ -731,27 +744,28 @@ fn compile_track_expression_events(
                     let beat = clip_start_raw
                         .checked_add(occurrence.timeline_start().raw())
                         .ok_or(Invalid("midi expression beat overflow"))?;
-                    let frame = project
-                        .tempo_map()
-                        .beat_to_frame(BeatTime::from_raw(beat))
-                        .map_err(|_| Invalid("midi expression exceeds frame range"))?;
-                    events.push(CompiledExpressionEvent {
-                        frame,
-                        channel,
-                        kind,
-                    });
+                    // A reversed first tick can round to the exclusive end.
+                    let frame = to_frame(beat)?.min(end - 1);
+                    events.push((
+                        CompiledExpressionEvent {
+                            frame,
+                            channel,
+                            kind,
+                        },
+                        beat,
+                    ));
                 }
             }
         }
     }
-    events.sort_by_key(|event| {
+    events.sort_unstable_by_key(|(event, beat)| {
         let (rank, id) = match event.kind {
             CompiledExpressionKind::PitchBend { .. } => (0_u8, 0_u8),
             CompiledExpressionKind::ControlChange { cc, .. } => (1_u8, cc),
         };
-        (event.frame, rank, id, event.channel)
+        (event.frame, rank, id, event.channel, *beat)
     });
-    Ok(events)
+    Ok(events.into_iter().map(|(event, _)| event).collect())
 }
 
 trait DensitySpan {
@@ -1198,6 +1212,54 @@ mod onset_provenance_tests {
             );
             assert!(events.iter().all(|event| event.channel == 2
                 && event.kind == CompiledExpressionKind::ControlChange { cc: 1, value: 3 }));
+        }
+    }
+
+    #[test]
+    fn reversed_controller_ties_stay_in_played_order_on_the_last_frame() {
+        let mut editor = Editor::new(Project::new(8_000).unwrap(), 8).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::AddTrack { name: "cc".into() })
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let Created::Clip(clip) = editor
+            .execute(Command::PlaceMidiClip {
+                track,
+                start: beat(7),
+                length: beat(1),
+            })
+            .unwrap()
+        else {
+            panic!("clip")
+        };
+        editor
+            .execute(Command::SetMidiExpressionLane {
+                clip,
+                kind: hex_project::MidiLaneKind::PitchBend,
+                points: [0, 1]
+                    .map(|tick| hex_project::MidiLanePoint {
+                        beat: BeatTime::from_raw(tick),
+                        channel: 3,
+                        value: tick as i16,
+                    })
+                    .into(),
+            })
+            .unwrap();
+        for (reversed, frame, values) in [(false, 28_000, [0, 1]), (true, 31_999, [1, 0])] {
+            if reversed {
+                editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+            }
+            let project = editor.project();
+            let events =
+                compile_track_expression_events(project, project.track(track).unwrap()).unwrap();
+            assert_eq!(events.len(), 2);
+            for (event, value) in events.iter().zip(values) {
+                assert_eq!(event.frame, frame);
+                assert_eq!(event.channel, 3);
+                assert_eq!(event.kind, CompiledExpressionKind::PitchBend { value });
+            }
         }
     }
 
