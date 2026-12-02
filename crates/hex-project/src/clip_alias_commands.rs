@@ -192,11 +192,13 @@ pub(crate) fn unique(project: &mut Project, clips: Vec<ClipId>) -> Result<Create
                 }
             }
         }
-        for cell in &mut project.session.cells {
-            if let SessionCellContent::Midi(clip) = &mut cell.content
-                && let Some(content) = copies.remove(&clip.id)
-            {
-                Arc::make_mut(&mut clip.source).content = content;
+        if !copies.is_empty() {
+            for cell in &mut project.session.cells {
+                if let SessionCellContent::Midi(clip) = &mut cell.content
+                    && let Some(content) = copies.remove(&clip.id)
+                {
+                    Arc::make_mut(&mut clip.source).content = content;
+                }
             }
         }
         debug_assert!(copies.is_empty());
@@ -341,16 +343,18 @@ pub(crate) fn apply_settings(project: &mut Project, picked: ClipId) -> Result<Cr
                 }
             }
         }
-        for cell in &mut project.session.cells {
-            if let SessionCellContent::Midi(target) = &mut cell.content
-                && members.remove(&target.id)
-            {
-                target.source = Arc::clone(&original.source);
-                target.active = original.active;
-                target.name.clone_from(&original.name);
-                target.flavor = original.flavor;
-                target.volume = original.volume.clone();
-                target.playback_offset = original.playback_offset;
+        if !members.is_empty() {
+            for cell in &mut project.session.cells {
+                if let SessionCellContent::Midi(target) = &mut cell.content
+                    && members.remove(&target.id)
+                {
+                    target.source = Arc::clone(&original.source);
+                    target.active = original.active;
+                    target.name.clone_from(&original.name);
+                    target.flavor = original.flavor;
+                    target.volume = original.volume.clone();
+                    target.playback_offset = original.playback_offset;
+                }
             }
         }
     } else {
@@ -384,25 +388,27 @@ pub(crate) fn apply_settings(project: &mut Project, picked: ClipId) -> Result<Cr
                 }
             }
         }
-        for cell in &mut project.session.cells {
-            match (&original, &mut cell.content) {
-                (SessionCellContent::Midi(source), SessionCellContent::Midi(target))
-                    if members.remove(&target.id) =>
-                {
-                    *target = crate::SessionMidiClip {
-                        id: target.id,
-                        ..source.clone()
-                    };
+        if !members.is_empty() {
+            for cell in &mut project.session.cells {
+                match (&original, &mut cell.content) {
+                    (SessionCellContent::Midi(source), SessionCellContent::Midi(target))
+                        if members.remove(&target.id) =>
+                    {
+                        *target = crate::SessionMidiClip {
+                            id: target.id,
+                            ..source.clone()
+                        };
+                    }
+                    (SessionCellContent::Audio(source), SessionCellContent::Audio(target))
+                        if members.remove(&target.id) =>
+                    {
+                        *target = crate::SessionAudioClip {
+                            id: target.id,
+                            ..source.clone()
+                        };
+                    }
+                    _ => {}
                 }
-                (SessionCellContent::Audio(source), SessionCellContent::Audio(target))
-                    if members.remove(&target.id) =>
-                {
-                    *target = crate::SessionAudioClip {
-                        id: target.id,
-                        ..source.clone()
-                    };
-                }
-                _ => {}
             }
         }
     }
