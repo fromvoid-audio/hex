@@ -175,51 +175,56 @@ impl Project {
         if selected.len() != ids.len() || !selected.contains(&anchor) {
             return Err(Invalid("clip group contains duplicate ids or no anchor"));
         }
-        let source_index = self
-            .tracks()
-            .iter()
-            .position(|t| {
-                t.clips().iter().any(|c| c.id() == anchor)
-                    || t.midi_clips().iter().any(|c| c.id() == anchor)
-            })
-            .ok_or(Invalid("clip group anchor no longer exists"))?;
+        let mut source = None;
+        let mut first_audio: Option<u64> = None;
+        let mut first_midi: Option<BeatTime> = None;
+        for (index, row) in self.tracks().iter().enumerate() {
+            for clip in row.clips().iter().filter(|c| selected.contains(&c.id())) {
+                first_audio = Some(first_audio.unwrap_or(clip.start()).min(clip.start()));
+                if clip.id() == anchor {
+                    source = Some((index, ClipGroupPosition::Audio(clip.start())));
+                }
+            }
+            for clip in row
+                .midi_clips()
+                .iter()
+                .filter(|c| selected.contains(&c.id()))
+            {
+                first_midi = Some(first_midi.unwrap_or(clip.start()).min(clip.start()));
+                if clip.id() == anchor {
+                    source = Some((index, ClipGroupPosition::Midi(clip.start())));
+                }
+            }
+        }
+        let (source_index, origin) = source.ok_or(Invalid("clip group anchor no longer exists"))?;
         let target_index = self
             .tracks()
             .iter()
             .position(|t| t.id() == target)
             .ok_or(Invalid("clip group target no longer exists"))?;
-        let original_anchor = match position {
-            ClipGroupPosition::Audio(_) => self
-                .clip(anchor)
-                .ok_or(Invalid("audio anchor is stale"))?
-                .start(),
-            ClipGroupPosition::Midi(_) => self.tempo_map().beat_to_frame(
-                self.midi_clip(anchor)
-                    .ok_or(Invalid("midi anchor is stale"))?
-                    .start(),
-            )?,
-        };
-        let destination_anchor = match position {
-            ClipGroupPosition::Audio(frame) => frame,
-            ClipGroupPosition::Midi(beat) => self.tempo_map().beat_to_frame(beat)?,
-        };
-        let requested_delta = i128::from(destination_anchor) - i128::from(original_anchor);
-        let mut earliest = original_anchor;
-        for row in self.tracks() {
-            for c in row.clips().iter().filter(|c| selected.contains(&c.id())) {
-                earliest = earliest.min(c.start());
+        let (original_anchor, destination_anchor, beat_delta) = match (origin, position) {
+            (ClipGroupPosition::Audio(from), ClipGroupPosition::Audio(to)) => (from, to, None),
+            (ClipGroupPosition::Midi(from), ClipGroupPosition::Midi(to)) => {
+                let beats = first_midi
+                    .filter(|_| first_audio.is_none())
+                    .map(|earliest| midi_beat_delta(from, to, earliest));
+                (
+                    self.tempo_map().beat_to_frame(from)?,
+                    self.tempo_map().beat_to_frame(to)?,
+                    beats,
+                )
             }
-            for c in row
-                .midi_clips()
-                .iter()
-                .filter(|c| selected.contains(&c.id()))
-            {
-                earliest = earliest.min(self.tempo_map().beat_to_frame(c.start())?);
-            }
+            (_, ClipGroupPosition::Audio(_)) => return Err(Invalid("audio anchor is stale")),
+            (_, ClipGroupPosition::Midi(_)) => return Err(Invalid("midi anchor is stale")),
+        };
+        // Beat-to-frame is monotonic. Only the earliest MIDI onset can limit
+        // the shared frame delta of a mixed selection.
+        let mut earliest = first_audio.unwrap_or(original_anchor);
+        if let Some(beat) = first_midi {
+            earliest = earliest.min(self.tempo_map().beat_to_frame(beat)?);
         }
-        // Clamp one shared delta at time zero, never individual members.
+        let requested_delta = i128::from(destination_anchor) - i128::from(original_anchor);
         let delta = requested_delta.max(-i128::from(earliest));
-        let beat_delta = all_midi_beat_delta(self, &selected, anchor, position)?;
         let mut unchanged = target_index == source_index;
         let mut result = Vec::new();
         result
@@ -297,39 +302,6 @@ impl Project {
 pub(super) fn translated(frame: u64, delta: i128) -> Result<u64, Invalid> {
     u64::try_from(i128::from(frame) + delta)
         .map_err(|_| Invalid("whole clip group exceeds timeline bounds"))
-}
-
-/// An all-MIDI group moves by one exact beat delta, clamped so its earliest
-/// member stays at or after beat zero, exactly as single-clip MIDI movement
-/// does. Mixed groups return `None` and share one frame delta instead, because
-/// audio members are frame-anchored.
-fn all_midi_beat_delta(
-    project: &Project,
-    selected: &BTreeSet<ClipId>,
-    anchor: ClipId,
-    position: ClipGroupPosition,
-) -> Result<Option<i128>, Invalid> {
-    let ClipGroupPosition::Midi(destination) = position else {
-        return Ok(None);
-    };
-    let anchor = project
-        .midi_clip(anchor)
-        .ok_or(Invalid("midi anchor is stale"))?
-        .start();
-    let mut earliest = anchor;
-    for track in project.tracks() {
-        if track.clips().iter().any(|c| selected.contains(&c.id())) {
-            return Ok(None);
-        }
-        for clip in track
-            .midi_clips()
-            .iter()
-            .filter(|c| selected.contains(&c.id()))
-        {
-            earliest = earliest.min(clip.start());
-        }
-    }
-    Ok(Some(midi_beat_delta(anchor, destination, earliest)))
 }
 
 /// The requested anchor beat delta, clamped at beat zero for `earliest`.

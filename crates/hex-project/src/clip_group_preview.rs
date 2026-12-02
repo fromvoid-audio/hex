@@ -44,6 +44,7 @@ pub struct ClipGroupMovePreview {
     storage: Vec<ClipGroupPreview>,
     anchor: usize,
     earliest: u64,
+    midi_only_start: Option<BeatTime>,
     visible: bool,
 }
 
@@ -70,6 +71,7 @@ impl ClipGroupMovePreview {
             .map_err(|_| Invalid("could not reserve group preview storage"))?;
         let mut anchor_index = None;
         let mut earliest = u64::MAX;
+        let mut midi_only_start = Some(BeatTime::from_raw(u64::MAX));
         for (track_index, track) in project.tracks().iter().enumerate() {
             for (clip_index, clip) in track
                 .clips()
@@ -80,6 +82,7 @@ impl ClipGroupMovePreview {
                 if clip.id() == anchor {
                     anchor_index = Some(storage.len());
                 }
+                midi_only_start = None;
                 earliest = earliest.min(clip.start());
                 let mut preview = clip.clone();
                 if let Some(edit) = preview
@@ -114,6 +117,7 @@ impl ClipGroupMovePreview {
                     anchor_index = Some(storage.len());
                 }
                 let frame = project.tempo_map().beat_to_frame(clip.start())?;
+                midi_only_start = midi_only_start.map(|first| first.min(clip.start()));
                 earliest = earliest.min(frame);
                 originals.push(Original {
                     track: track_index,
@@ -138,6 +142,7 @@ impl ClipGroupMovePreview {
             storage,
             anchor: anchor_index.ok_or(Invalid("group anchor no longer exists"))?,
             earliest,
+            midi_only_start,
             visible: false,
         })
     }
@@ -216,20 +221,10 @@ impl ClipGroupMovePreview {
         let track_delta = target_index as i128 - anchor.track as i128;
         // Must match `Project::preview_clip_group_move`: all-MIDI groups use one
         // exact beat delta rather than a frame round trip.
-        let beat_delta = match position {
-            ClipGroupPosition::Midi(beat) if self.originals.iter().all(|o| o.midi) => {
-                let earliest = self
-                    .originals
-                    .iter()
-                    .map(|o| o.beat)
-                    .min()
-                    .unwrap_or(anchor.beat);
-                Some(super::clip_group::midi_beat_delta(
-                    anchor.beat,
-                    beat,
-                    earliest,
-                ))
-            }
+        let beat_delta = match (position, self.midi_only_start) {
+            (ClipGroupPosition::Midi(beat), Some(earliest)) => Some(
+                super::clip_group::midi_beat_delta(anchor.beat, beat, earliest),
+            ),
             _ => None,
         };
         for (index, (original, preview)) in self.originals.iter().zip(&mut self.storage).enumerate()
