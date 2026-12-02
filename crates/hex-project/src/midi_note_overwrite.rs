@@ -347,14 +347,20 @@ pub(crate) fn retain_gates(
     if source.notes.len() != gates.len() {
         return Err(Invalid("midi overwrite source changed"));
     }
-    for (note, gate) in source.notes.iter_mut().zip(gates) {
-        let duration = gate.unwrap_or(BeatTime::ZERO);
-        note.duration = duration;
-        if duration != BeatTime::ZERO {
-            note.expression_points.retain(|p| p.offset <= duration);
+    let mut gates = gates.iter();
+    source.notes.retain_mut(|note| {
+        let Some(&Some(duration)) = gates.next() else {
+            return false;
+        };
+        if duration < note.duration {
+            note.expression_points.truncate(
+                note.expression_points
+                    .partition_point(|point| point.offset <= duration),
+            );
         }
-    }
-    source.notes.retain(|note| note.duration != BeatTime::ZERO);
+        note.duration = duration;
+        duration != BeatTime::ZERO
+    });
     Ok(())
 }
 

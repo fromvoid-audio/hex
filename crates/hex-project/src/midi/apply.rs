@@ -707,7 +707,12 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
                     .notes
                     .get_mut(index)
                     .ok_or(Invalid("midi note no longer exists in target clip"))?;
-                apply_note_update(note, update);
+                // Leave the old duration for retain_gates to compare against
+                // the final overwrite gate before trimming any curve.
+                note.start = update.start;
+                note.pitch = update.pitch;
+                note.channel = update.channel;
+                note.velocity = update.velocity;
             }
             crate::midi_note_overwrite::retain_gates(target, &plan.retained)?;
             Ok(Created::None)
@@ -946,14 +951,4 @@ fn materialize_expression_lanes(
     }
     validate_expression_lanes(&materialized, right_length)?;
     Ok(materialized)
-}
-
-fn apply_note_update(note: &mut MidiNote, update: MidiNoteUpdate) {
-    note.start = update.start;
-    note.duration = update.duration;
-    note.pitch = update.pitch;
-    note.channel = update.channel;
-    note.velocity = update.velocity;
-    note.expression_points
-        .retain(|p| p.offset <= update.duration);
 }
