@@ -746,3 +746,54 @@ fn all_channel_pitch_pairs_survive_until_all_notes_off() {
         assert_eq!(note.end_ns, 300_000_000);
     }
 }
+
+#[test]
+fn all_notes_off_resets_sustain_within_and_between_captures() {
+    let (_, track) = instrument_project();
+    let transport = CaptureTransportClock {
+        playing: false,
+        arrangement_frame: 0,
+        sample_rate: 48_000,
+    };
+    let event = |kind, timestamp_ns| CaptureMidiEvent {
+        generation: 0,
+        track,
+        transport,
+        kind,
+        timestamp_ns,
+    };
+    for (start, retire_track, retire_all) in [
+        (300, false, false),
+        (6_000, false, false),
+        (300, true, false),
+        (300, false, true),
+    ] {
+        let mut buf = CaptureMidiBuffer::new();
+        buf.push(event(
+            CaptureMidiEventKind::Sustain {
+                channel: 0,
+                down: true,
+            },
+            0,
+        ));
+        push_note(&mut buf, track, 60, 100, 200, false, 0, 0);
+        buf.push(event(CaptureMidiEventKind::AllNotesOff, 250_000_000));
+        if retire_track {
+            buf.consume_track(0, track, 250_000_000);
+        }
+        if retire_all {
+            buf.mark_consumed_through(250_000_000);
+        }
+        push_note(&mut buf, track, 62, start, start + 100, false, 0, 0);
+        let phrase = buf
+            .extract_latest_phrase(0, track, 7_000_000_000, transport)
+            .unwrap();
+        assert_eq!(
+            phrase.notes.last().unwrap().end_ns,
+            (start + 100) * 1_000_000
+        );
+        if start == 300 && !retire_track && !retire_all {
+            assert_eq!(phrase.notes[0].end_ns, 250_000_000);
+        }
+    }
+}

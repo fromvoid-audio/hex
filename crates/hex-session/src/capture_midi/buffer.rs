@@ -61,10 +61,14 @@ impl CaptureMidiBuffer {
         // ahead of any notes that arrived while the capture was pending.
         let mut held = [None; 16];
         for (i, event) in self.events.iter().enumerate() {
-            if consumed(event)
-                && let CaptureMidiEventKind::Sustain { channel, down } = event.kind
-            {
-                held[usize::from(channel)] = down.then_some(i);
+            if consumed(event) {
+                match event.kind {
+                    CaptureMidiEventKind::Sustain { channel, down } => {
+                        held[usize::from(channel)] = down.then_some(i);
+                    }
+                    CaptureMidiEventKind::AllNotesOff => held.fill(None),
+                    _ => {}
+                }
             }
         }
         let mut index = 0;
@@ -143,7 +147,11 @@ impl CaptureMidiBuffer {
                 e.generation == generation
                     && e.track == track
                     && (self.is_unconsumed(e)
-                        || matches!(e.kind, CaptureMidiEventKind::Sustain { .. }))
+                        || matches!(
+                            e.kind,
+                            CaptureMidiEventKind::Sustain { .. }
+                                | CaptureMidiEventKind::AllNotesOff
+                        ))
             })
             .collect();
         let last_note_on_idx = track_events.iter().rposition(|e| {
@@ -182,10 +190,12 @@ impl CaptureMidiBuffer {
         // Carry forward any sustain pedal state already held at `phrase_start_idx`.
         let mut initial_sustain = [false; 16];
         for ev in &track_events[..phrase_start_idx] {
-            if let CaptureMidiEventKind::Sustain { channel, down } = ev.kind
-                && usize::from(channel) < initial_sustain.len()
-            {
-                initial_sustain[usize::from(channel)] = down;
+            match ev.kind {
+                CaptureMidiEventKind::Sustain { channel, down } => {
+                    initial_sustain[usize::from(channel)] = down
+                }
+                CaptureMidiEventKind::AllNotesOff => initial_sustain.fill(false),
+                _ => {}
             }
         }
 

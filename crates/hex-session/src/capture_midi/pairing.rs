@@ -178,6 +178,7 @@ pub(super) fn pair_phrase_notes(
                 }
             }
             CaptureMidiEventKind::AllNotesOff => {
+                sustain_down.fill(false);
                 for pending in channels.iter_mut().flat_map(|notes| notes.drain(..)) {
                     finalize_note(
                         pending,
