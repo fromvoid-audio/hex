@@ -131,6 +131,26 @@ fn thin_by_range(samples: &[(BeatTime, f32)], max_points: usize) -> Vec<(BeatTim
     if samples.len() <= max_points {
         return samples.to_vec();
     }
+    // Repeated values inside a flat span carry no extra information.
+    // Keep its two edges so idle samples cannot crowd out nearby motion.
+    let compacted;
+    let runs = || samples.chunk_by(|a, b| a.1 == b.1);
+    let samples = if runs().any(|run| run.len() > 2) {
+        let mut edges = Vec::with_capacity(samples.len());
+        for run in runs() {
+            edges.push(run[0]);
+            if run.len() > 1 {
+                edges.push(run[run.len() - 1]);
+            }
+        }
+        if edges.len() <= max_points {
+            return edges;
+        }
+        compacted = edges;
+        &compacted[..]
+    } else {
+        samples
+    };
     // Preserve the range of each consecutive bucket in chronological order.
     // Repeatedly relaxing RDP tolerance can flatten oscillation to a single ramp.
     let interior = &samples[1..samples.len() - 1];
@@ -169,7 +189,11 @@ fn thin_by_range(samples: &[(BeatTime, f32)], max_points: usize) -> Vec<(BeatTim
                 }
             }
             out.push(bucket[low.min(high)]);
-            if low != high {
+            if low == high {
+                // Every bucket has at least two points. A flat bucket's
+                // last point prevents an early ramp into the next one.
+                out.push(bucket[bucket.len() - 1]);
+            } else {
                 out.push(bucket[low.max(high)]);
             }
         }
