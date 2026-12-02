@@ -1,5 +1,6 @@
 //! Bounded float WAV source bounce with source loops and create-new publication.
 use super::*;
+mod buffered;
 
 /// Maximum release tail after the selected clip span, in seconds. Session
 /// preparation reserves the same allowance before rendering or adopting media.
@@ -353,13 +354,7 @@ fn render_arrangement_bounce_partitioned(
             || Ok(ExactResidentBounce { playback, control }),
         );
     }
-    let mut audio = Vec::new();
-    audio
-        .try_reserve_exact(
-            usize::try_from(maximum)
-                .map_err(|_| ExportError::Invalid("bounce allocation overflows"))?,
-        )
-        .map_err(|_| ExportError::Invalid("could not reserve bounce samples"))?;
+    let mut audio = buffered::Samples::new(frames, maximum, control)?;
     let mut rendered = 0;
     let mut quiet_frames = 0_u64;
     let mut tail_quiescent = false;
@@ -376,7 +371,7 @@ fn render_arrangement_bounce_partitioned(
             if block[..count].iter().flatten().any(|s| !s.is_finite()) {
                 return Err(ExportError::Invalid("bounce produced a non-finite sample"));
             }
-            audio.extend_from_slice(&block[..count]);
+            audio.append(&block[..count])?;
             rendered += count as u64;
             control.advance(count);
         }
@@ -457,31 +452,6 @@ fn render_arrangement_bounce_partitioned(
         rendered =
             u64::try_from(end).map_err(|_| ExportError::Invalid("bounce frame count overflows"))?;
     }
-    let mut cursor = 0;
-    struct Samples<'a> {
-        audio: &'a [hex_engine::Frame],
-        cursor: &'a mut usize,
-        control: &'a ExportControl,
-    }
-    impl BlockRenderer for Samples<'_> {
-        fn render_block(&mut self, output: &mut [hex_engine::Frame]) -> Result<(), ExportError> {
-            self.control.check()?;
-            let end = self
-                .cursor
-                .checked_add(output.len())
-                .ok_or(ExportError::Invalid("bounce sample offset overflows"))?;
-            output.copy_from_slice(
-                self.audio
-                    .get(*self.cursor..end)
-                    .ok_or(ExportError::Invalid("bounce samples are incomplete"))?,
-            );
-            *self.cursor = end;
-            Ok(())
-        }
-        fn before_publication(&mut self) -> Result<(), ExportError> {
-            self.control.check()
-        }
-    }
     publish_encoded(
         path,
         rate,
@@ -489,13 +459,7 @@ fn render_arrangement_bounce_partitioned(
         rendered,
         &Publication::CreateNew,
         ExportFormat::Float32,
-        || {
-            Ok(Samples {
-                audio: &audio,
-                cursor: &mut cursor,
-                control,
-            })
-        },
+        || Ok(audio),
     )
 }
 
