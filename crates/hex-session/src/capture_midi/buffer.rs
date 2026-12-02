@@ -54,8 +54,24 @@ impl CaptureMidiBuffer {
 
     /// Retire the captured track only. Other instruments may have older phrases.
     pub fn consume_track(&mut self, generation: u64, track: TrackId, through_ns: u64) {
+        let consumed = |e: &CaptureMidiEvent| {
+            e.generation == generation && e.track == track && e.timestamp_ns <= through_ns
+        };
+        // Keep only the last held pedal per channel, in its original position
+        // ahead of any notes that arrived while the capture was pending.
+        let mut held = [None; 16];
+        for (i, event) in self.events.iter().enumerate() {
+            if consumed(event)
+                && let CaptureMidiEventKind::Sustain { channel, down } = event.kind
+            {
+                held[usize::from(channel)] = down.then_some(i);
+            }
+        }
+        let mut index = 0;
         self.events.retain(|e| {
-            e.generation != generation || e.track != track || e.timestamp_ns > through_ns
+            let keep = !consumed(e) || matches!(e.kind, CaptureMidiEventKind::Sustain {channel,..} if held[usize::from(channel)] == Some(index));
+            index += 1;
+            keep
         });
     }
 
@@ -123,7 +139,12 @@ impl CaptureMidiBuffer {
             .events
             .iter()
             .copied()
-            .filter(|e| e.generation == generation && e.track == track && self.is_unconsumed(e))
+            .filter(|e| {
+                e.generation == generation
+                    && e.track == track
+                    && (self.is_unconsumed(e)
+                        || matches!(e.kind, CaptureMidiEventKind::Sustain { .. }))
+            })
             .collect();
         let last_note_on_idx = track_events.iter().rposition(|e| {
             matches!(

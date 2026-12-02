@@ -480,3 +480,41 @@ fn session_capture_is_one_reversible_edit_and_rejections_preserve_history() {
     assert!(editor.redo());
     assert_eq!(editor.project().session_cells().len(), 1);
 }
+
+#[test]
+fn a_consumed_phrase_keeps_held_pedals_for_notes_received_during_capture() {
+    let (editor, track) = instrument_project();
+    let clock = CaptureTransportClock {
+        playing: false,
+        arrangement_frame: 0,
+        sample_rate: 48_000,
+    };
+    let pedal = |timestamp_ns, down| CaptureMidiEvent {
+        generation: 0,
+        track,
+        timestamp_ns,
+        transport: clock,
+        kind: CaptureMidiEventKind::Sustain { channel: 0, down },
+    };
+    for global in [false, true] {
+        let mut buf = CaptureMidiBuffer::new();
+        buf.push(pedal(0, true));
+        push_note(&mut buf, track, 60, 100, 200, false, 0, 0);
+        push_note(&mut buf, track, 62, 300, 400, false, 0, 0);
+        if global {
+            buf.mark_consumed_through(200_000_000);
+        } else {
+            buf.consume_track(0, track, 200_000_000);
+        }
+        buf.push(pedal(600_000_000, false));
+        let phrase = buf
+            .extract_latest_phrase(0, track, 700_000_000, clock)
+            .unwrap();
+        assert_eq!(phrase.notes.len(), 1);
+        assert_eq!(phrase.notes[0].pitch, 62);
+        assert_eq!(phrase.notes[0].end_ns, 600_000_000);
+        buf.consume_track(0, track, phrase.latest_event_ns);
+        assert!(!buf.has_capturable_notes(0, editor.project()));
+        assert!(buf.events.is_empty());
+    }
+}
