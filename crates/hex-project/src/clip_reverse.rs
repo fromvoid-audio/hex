@@ -17,8 +17,7 @@ pub(crate) fn apply(project: &mut Project, ids: Vec<ClipId>) -> Result<Created, 
     }
     let mut rows = Vec::new();
     let mut found = 0;
-    let mut has_audio = false;
-    for track in &mut project.tracks {
+    for (index, track) in project.tracks.iter().enumerate() {
         let audio = track
             .clips()
             .iter()
@@ -31,15 +30,14 @@ pub(crate) fn apply(project: &mut Project, ids: Vec<ClipId>) -> Result<Created, 
             .count();
         if audio + midi > 0 {
             found += audio + midi;
-            has_audio |= audio > 0;
-            rows.push(track);
+            rows.push((index, track.clone()));
         }
     }
     if found != ids.len() {
         return Err(Invalid("selected arrangement clip no longer exists"));
     }
-    // Mutating a row detaches its copy-on-write track and clip storage.
-    for track in rows {
+    // Stage only selected rows. A later refusal discards the entire edit.
+    for (_, track) in &mut rows {
         for clip in &mut track.content.audio_clips {
             if !selected.contains(&clip.id) {
                 continue;
@@ -59,7 +57,13 @@ pub(crate) fn apply(project: &mut Project, ids: Vec<ClipId>) -> Result<Created, 
                     && view.base_view_end == edit.view_end
                     && view.base_placement == edit.placement;
                 edit.content_view = (!identity).then_some(view);
-                if identity && view.restore_plain && edit == AudioClipEdit::capture(clip) {
+                // An alias created after the first reversal now owns this
+                // shared domain even when the read window returns to identity.
+                if identity
+                    && view.restore_plain
+                    && project.clip_alias(clip.id).is_none()
+                    && edit == AudioClipEdit::capture(clip)
+                {
                     clip.edit = None;
                 } else {
                     clip.edit = Some(Arc::new(edit));
@@ -79,6 +83,7 @@ pub(crate) fn apply(project: &mut Project, ids: Vec<ClipId>) -> Result<Created, 
                 });
                 clip.edit = Some(Arc::new(edit));
             }
+            crate::audio_edit::validate_clip(project, clip)?;
         }
         for clip in &mut track.content.midi_clips {
             if !selected.contains(&clip.id) {
@@ -101,10 +106,8 @@ pub(crate) fn apply(project: &mut Project, ids: Vec<ClipId>) -> Result<Created, 
             clip.source_playback()?;
         }
     }
-    // MIDI changes only the window whose offset, length and direction
-    // source_playback checked above. Audio can introduce a new edit domain.
-    if has_audio {
-        Project::from_snapshot(project.snapshot())?;
+    for (index, row) in rows {
+        project.tracks[index] = row;
     }
     Ok(Created::None)
 }
@@ -113,6 +116,46 @@ pub(crate) fn apply(project: &mut Project, ids: Vec<ClipId>) -> Result<Created, 
 mod tests {
     use super::*;
     use crate::{AudioDomainClock, BeatTime, Command, Editor, WarpResampler};
+
+    #[test]
+    fn linking_reversed_audio_keeps_the_shared_root_when_returning_to_forward() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        let Created::Imported { clip, .. } = editor
+            .execute(Command::ImportAudioTrack {
+                name: "audio".into(),
+                path: "audio.wav".into(),
+                sample_rate: 48_000,
+                frames: 48_000,
+            })
+            .unwrap()
+        else {
+            panic!("audio")
+        };
+        editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+        let Created::Clips { first: copy, .. } = editor
+            .execute(Command::DuplicateAliasClips(vec![clip]))
+            .unwrap()
+        else {
+            panic!("copy")
+        };
+        let linked = editor.project().snapshot();
+        editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+        let project = editor.project();
+        let forward = project.clip(clip).unwrap().audio_edit().unwrap();
+        let reversed = project.clip(copy).unwrap().audio_edit().unwrap();
+        assert!(forward.content_view.is_none());
+        assert!(reversed.content_view.unwrap().window.reversed);
+        assert!(Arc::ptr_eq(
+            &forward.domain.content,
+            &reversed.domain.content
+        ));
+        assert_eq!(
+            Project::from_snapshot(project.snapshot()).unwrap(),
+            *project
+        );
+        assert!(editor.undo());
+        assert_eq!(editor.project().snapshot(), linked);
+    }
 
     #[test]
     fn long_plain_reverse_keeps_source_and_history() {
