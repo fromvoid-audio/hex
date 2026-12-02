@@ -126,6 +126,19 @@ pub(super) fn render_compact_window(
     }
     let source_frames = u64::try_from(source.len())
         .map_err(|_| ImportError::Invalid("source window frame count overflow"))?;
+    let (first, end) = plan::source_halo(
+        kernel.source_rate,
+        kernel.target_rate,
+        kernel.version,
+        kernel.radius,
+        source_frames,
+        global_output_start,
+        output.len(),
+    )?;
+    if silent_frames(&source[first as usize..end as usize]) {
+        output.fill([0.0; 2]);
+        return Ok(());
+    }
     let row_starts = kernel.row_starts.as_slice();
     render_window_with_table(
         kernel.source_rate,

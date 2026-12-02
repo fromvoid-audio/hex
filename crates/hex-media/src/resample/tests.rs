@@ -511,3 +511,41 @@ fn silence_scan_accepts_only_signed_zeros_including_short_tail() {
         frames[i][1] = -0.0;
     }
 }
+
+#[test]
+fn sparse_resident_windows_keep_transients_in_neighboring_halos() {
+    for (src, dst, version) in [
+        (44_100, 48_000, ResampleVersion::V1),
+        (48_000, 44_100, ResampleVersion::V2),
+    ] {
+        let window = CANCEL_CHECK_FRAMES;
+        let mut frames = vec![[0.0, -0.0]; window * 4];
+        frames[window * src as usize / dst as usize + 1] = [0.7, -0.3];
+        let source = audio(src, frames);
+        let limits = ResampleLimits {
+            max_source_frames: window * 4,
+            max_output_frames: window * 5,
+        };
+        let converted = resample_with_version(&source, dst, limits, version).unwrap();
+        let plan = ResamplePlan::with_kernel(
+            ResampleKernel::with_version(src, dst, version).unwrap(),
+            source.frames().len() as u64,
+            u64::MAX,
+            u64::MAX,
+            usize::MAX,
+        )
+        .unwrap();
+        let mut expected = vec![[0.0; 2]; plan.output_frames() as usize];
+        plan.render_window(0, source.frames(), 0, &mut expected)
+            .unwrap();
+        assert_ne!(expected[window - 1][0], 0.0);
+        assert_eq!(converted.frames().len(), expected.len());
+        assert!(
+            converted
+                .frames()
+                .iter()
+                .zip(expected)
+                .all(|(a, b)| a.map(f32::to_bits) == b.map(f32::to_bits))
+        );
+    }
+}
