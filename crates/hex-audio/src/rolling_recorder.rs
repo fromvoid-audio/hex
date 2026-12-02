@@ -121,6 +121,7 @@ pub struct Control {
 
 /// Non-audio consumer draining callback packets into [`RollingHistory`].
 pub struct Reader {
+    initial_epoch: u64,
     full: Consumer<Packet>,
     recycle: Producer<Packet>,
     dropped_blocks: Arc<AtomicU64>,
@@ -215,6 +216,7 @@ impl Control {
         self.commands = Some(cmd_tx);
         self.dropped_blocks = Some(Arc::clone(&dropped_blocks));
         Ok(Reader {
+            initial_epoch: epoch,
             full: captured,
             recycle,
             dropped_blocks,
@@ -278,6 +280,11 @@ impl Control {
 }
 
 impl Reader {
+    /// Epoch assigned when control started this reader.
+    pub fn initial_epoch(&self) -> u64 {
+        self.initial_epoch
+    }
+
     pub fn sample_rate(&self) -> u32 {
         self.rate
     }
@@ -606,6 +613,11 @@ impl RollingHistory {
         self.capacity
     }
 
+    /// Source epoch of the packets currently in history.
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
     pub fn buffered_frames(&self) -> usize {
         self.len
     }
@@ -847,7 +859,9 @@ mod tests {
         assert_eq!(history.source(), RollingSource::Main);
 
         // Toggle isolation onto track 7 -> earlier mixed Main audio is excluded!
-        control.set_source(1, RollingSource::Track(7)).unwrap();
+        assert_eq!(history.epoch(), reader.initial_epoch());
+        let next_epoch = control.set_source(1, RollingSource::Track(7)).unwrap();
+        assert_ne!(history.epoch(), next_epoch);
         callback.begin(64, Some(1), rate);
         assert_eq!(callback.track_target(), Some(7));
         // Unrelated track 9 is ignored; track 7 is captured.
@@ -855,6 +869,7 @@ mod tests {
         callback.observe_track(ProjectSignal::Track(7), 0, &[[0.25, -0.25]; 64]);
         callback.finish(true);
         history.drain(&mut reader);
+        assert_eq!(history.epoch(), next_epoch);
         let isolated = history.snapshot();
         assert_eq!(isolated.source, RollingSource::Track(7));
         assert_eq!(isolated.frames.len(), 64);
