@@ -272,9 +272,23 @@ fn slot_metadata(path: &Path) -> Result<Option<fs::Metadata>, StorageError> {
 }
 
 fn read(path: &Path) -> Result<Option<Vec<u8>>, StorageError> {
-    slot_metadata(path)?
-        .map(|_| crate::files::read_document(path))
-        .transpose()
+    let Some(metadata) = slot_metadata(path)? else {
+        return Ok(None);
+    };
+    let bytes = crate::files::read_document(path)?;
+    if !slot_unchanged(path, &metadata)? {
+        return Err(StorageError::Conflict {
+            path: path.to_owned(),
+        });
+    }
+    Ok(Some(bytes))
+}
+
+fn slot_unchanged(path: &Path, before: &fs::Metadata) -> Result<bool, StorageError> {
+    use replacement::FileFingerprint;
+    Ok(slot_metadata(path)?.is_some_and(|after| {
+        FileFingerprint::from_metadata(before) == FileFingerprint::from_metadata(&after)
+    }))
 }
 
 fn slot_matches(path: &Path, expected: Option<&[u8]>) -> Result<bool, StorageError> {
@@ -282,7 +296,13 @@ fn slot_matches(path: &Path, expected: Option<&[u8]>) -> Result<bool, StorageErr
         (None, None) => Ok(true),
         (Some(metadata), Some(bytes)) if metadata.len() == bytes.len() as u64 => {
             let (file, opened) = crate::files::open_document(path)?;
-            Ok(opened.len() == metadata.len() && crate::files::matches_bytes(file, bytes)?)
+            use replacement::FileFingerprint;
+            Ok(
+                FileFingerprint::from_metadata(&opened)
+                    == FileFingerprint::from_metadata(&metadata)
+                    && crate::files::matches_bytes(&file, bytes)?
+                    && slot_unchanged(path, &opened)?,
+            )
         }
         _ => Ok(false),
     }
@@ -635,6 +655,26 @@ mod tests {
             b"external sixteen"
         );
         assert_eq!(fs::read(&path).expect("checkpoint remains"), recreated);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_replaced_or_redirected_slot_invalidates_a_pending_read() {
+        let dir = Temp::new();
+        let path = dir.0.join("slot");
+        let moved = dir.0.join("moved");
+        fs::write(&path, b"slot").unwrap();
+        let before = fs::metadata(&path).unwrap();
+        fs::rename(&path, &moved).unwrap();
+        assert!(!slot_unchanged(&path, &before).unwrap());
+        fs::write(&path, b"slot").unwrap();
+        assert!(!slot_unchanged(&path, &before).unwrap());
+        assert!(slot_matches(&path, Some(b"slot")).unwrap());
+        fs::remove_file(&path).unwrap();
+        std::os::unix::fs::symlink(&moved, &path).unwrap();
+        assert!(slot_unchanged(&path, &before).is_err());
+        assert!(slot_matches(&path, Some(b"slot")).is_err());
+        assert!(read(&path).is_err());
     }
 
     #[test]
