@@ -935,3 +935,42 @@ fn midi_processor_slot_edits_undo_redo_and_snapshot_round_trip() {
             .is_none()
     );
 }
+
+#[test]
+fn bypass_preview_preserves_other_track_payloads() {
+    let mut editor = crate::Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let first = track_id(&mut editor, "first");
+    device_id(&mut editor, first);
+    let second = track_id(&mut editor, "second");
+    let effect = device_id(&mut editor, second);
+    let crate::Created::Device(main) = editor
+        .execute(Command::InsertMainDevice {
+            before: None,
+            state: state(vec![9]),
+        })
+        .unwrap()
+    else {
+        panic!("main")
+    };
+    for device in [effect, main] {
+        let preview = editor
+            .stage_preview(Command::ToggleDeviceBypass { device })
+            .unwrap();
+        assert!(preview.device(device).unwrap().bypassed());
+        assert!(
+            editor
+                .project()
+                .track(first)
+                .unwrap()
+                .ptr_eq(preview.track(first).unwrap())
+        );
+        assert_eq!(
+            editor
+                .project()
+                .track(second)
+                .unwrap()
+                .ptr_eq(preview.track(second).unwrap()),
+            device == main
+        );
+    }
+}

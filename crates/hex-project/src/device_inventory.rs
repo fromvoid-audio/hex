@@ -73,6 +73,10 @@ impl crate::Track {
     pub(crate) fn owned_devices(&self) -> impl Iterator<Item = &Device> {
         self.midi_processor().into_iter().chain(self.devices())
     }
+    pub(crate) fn owned_devices_mut(&mut self) -> impl Iterator<Item = &mut Device> {
+        let data = &mut **self;
+        data.midi_processor.iter_mut().chain(&mut data.devices)
+    }
 }
 
 impl Project {
