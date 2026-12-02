@@ -11,12 +11,21 @@ pub(super) enum TrackRecordKind {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CaptureArm {
+    Session,
+    Single(TrackId, TrackRecordKind),
+    Multiple,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct CaptureAttemptKey {
     generation: u64,
     revision: u64,
     transport_epoch: u64,
-    armed_count: usize,
-    first_armed: Option<TrackId>,
+    arm: CaptureArm,
+    step_enabled: bool,
+    worker_owned: bool,
+    monitor_retiring: bool,
     keyboard_enabled: bool,
     controller_live: bool,
 }
@@ -451,69 +460,29 @@ impl EditorView {
             return false;
         }
 
-        let armed: Vec<TrackId> = if self.mode == EditorMode::Arrangement {
-            let mut armed: Vec<TrackId> = self
-                .record_mode
-                .armed_tracks_for(self.project_generation)
-                .filter(|id| {
-                    state
-                        .project
-                        .track(*id)
-                        .is_some_and(|track| !track.is_group())
-                })
-                .collect();
-            if armed.is_empty()
-                && let Some(audio_track) =
-                    self.audio_recorder.armed_track_for(self.project_generation)
-                && state
-                    .project
-                    .track(audio_track)
-                    .is_some_and(|track| !track.is_group())
-            {
-                armed.push(audio_track);
-            }
-            if armed.is_empty() {
-                // Record mode stays armed cleanly while waiting for any track to be armed.
-                return false;
-            }
-            armed
-        } else {
-            Vec::new()
-        };
-
-        let attempt_key = CaptureAttemptKey {
-            generation: self.project_generation,
+        let Some(attempt_key) = self.capture_attempt(
+            &state.project,
             revision,
-            transport_epoch: status.transport_epoch.load(Acquire),
-            armed_count: armed.len(),
-            first_armed: armed.first().copied(),
-            keyboard_enabled: self.computer_keyboard.enabled,
-            controller_live: self.controller_wants_live_notes(),
+            status.transport_epoch.load(Acquire),
+        ) else {
+            return false;
         };
         if self.record_mode.blocked_capture_attempt == Some(attempt_key) {
             return false;
         }
-
-        let (kind, target_track) = match self.mode {
-            EditorMode::Session => (TrackRecordKind::Midi, None),
-            EditorMode::Arrangement => match armed.as_slice() {
-                [track_id] => {
-                    let Some(track) = state.project.track(*track_id) else {
-                        return false;
-                    };
-                    (classify_track(track), Some(*track_id))
-                }
-                _ => {
-                    self.error = Some("arm one track at a time for audio or midi recording".into());
-                    self.record_mode.blocked_capture_attempt = Some(attempt_key);
-                    return true;
-                }
-            },
+        let (kind, target_track) = match attempt_key.arm {
+            CaptureArm::Session => (TrackRecordKind::Midi, None),
+            CaptureArm::Single(track, kind) => (kind, Some(track)),
+            CaptureArm::Multiple => {
+                self.error = Some("arm one track at a time for audio or midi recording".into());
+                self.record_mode.blocked_capture_attempt = Some(attempt_key);
+                return true;
+            }
         };
 
         match kind {
             TrackRecordKind::Midi => {
-                if self.midi_editor.step.enabled || !self.worker_owns_keyboard_publication() {
+                if attempt_key.step_enabled || !attempt_key.worker_owned {
                     self.error = Some(
                         "finish pending edits and use resident playback before recording midi"
                             .into(),
@@ -521,7 +490,7 @@ impl EditorView {
                     self.record_mode.blocked_capture_attempt = Some(attempt_key);
                     return true;
                 }
-                if !self.computer_keyboard.enabled && !self.controller_wants_live_notes() {
+                if !attempt_key.keyboard_enabled && !attempt_key.controller_live {
                     self.error = Some(
                         "enable the computer midi keyboard or configure a hardware input before recording"
                             .into(),
@@ -536,7 +505,7 @@ impl EditorView {
                     self.record_mode.blocked_capture_attempt = Some(attempt_key);
                     return true;
                 }
-                if self.audio_recorder.waiting_for_monitor_retirement() {
+                if attempt_key.monitor_retiring {
                     self.error = Some("wait for software monitoring to finish stopping".into());
                     self.record_mode.blocked_capture_attempt = Some(attempt_key);
                     return true;
@@ -550,6 +519,52 @@ impl EditorView {
             self.record_mode.blocked_capture_attempt = Some(attempt_key);
         }
         true
+    }
+
+    // Capture the same prerequisites used by the checks above so a
+    // temporary refusal expires as soon as that prerequisite changes.
+    fn capture_attempt(
+        &self,
+        project: &Project,
+        revision: u64,
+        transport_epoch: u64,
+    ) -> Option<CaptureAttemptKey> {
+        let generation = self.project_generation;
+        let arm = if self.mode == EditorMode::Session {
+            CaptureArm::Session
+        } else {
+            let eligible = |id| project.track(id).filter(|t| !t.is_group());
+            let mut armed = self
+                .record_mode
+                .armed_tracks_for(generation)
+                .filter_map(eligible);
+            let first = armed.next().or_else(|| {
+                self.audio_recorder
+                    .armed_track_for(generation)
+                    .and_then(eligible)
+            })?;
+            if armed.next().is_some() {
+                CaptureArm::Multiple
+            } else {
+                CaptureArm::Single(first.id(), classify_track(first))
+            }
+        };
+        let midi = matches!(
+            arm,
+            CaptureArm::Session | CaptureArm::Single(_, TrackRecordKind::Midi)
+        );
+        Some(CaptureAttemptKey {
+            generation,
+            revision,
+            transport_epoch,
+            arm,
+            step_enabled: midi && self.midi_editor.step.enabled,
+            worker_owned: midi && self.worker_owns_keyboard_publication(),
+            monitor_retiring: matches!(arm, CaptureArm::Single(_, TrackRecordKind::Audio))
+                && self.audio_recorder.waiting_for_monitor_retirement(),
+            keyboard_enabled: midi && self.computer_keyboard.enabled,
+            controller_live: midi && self.controller_wants_live_notes(),
+        })
     }
 
     pub(super) fn tick_record_mode(&mut self) -> bool {
@@ -620,6 +635,32 @@ mod tests {
             classify_track(project.track(midi_track).unwrap()),
             TrackRecordKind::Midi
         );
+    }
+
+    #[gpui::test]
+    fn blocked_attempt_expires_on_step_exit_without_a_transport_change(cx: &mut TestAppContext) {
+        let (project, audio, midi, _) = hybrid_project();
+        let (_, editor) =
+            super::super::rendered_test_fixture::editor_window(cx, project, Arc::default());
+        editor.update(cx, |view, _| {
+            let state = Arc::clone(view.state.as_ref().unwrap());
+            let attempt =
+                |view: &EditorView| view.capture_attempt(&state.project, state.revision, 7);
+            view.mode = EditorMode::Arrangement;
+            view.record_mode.armed_tracks = vec![(view.project_generation, midi)];
+            view.midi_editor.step.enabled = true;
+            let blocked = attempt(view).unwrap();
+            assert_eq!(blocked.arm, CaptureArm::Single(midi, TrackRecordKind::Midi));
+            assert_eq!(attempt(view), Some(blocked));
+            view.midi_editor.step.enabled = false;
+            assert_ne!(attempt(view), Some(blocked));
+            view.record_mode
+                .armed_tracks
+                .push((view.project_generation, audio));
+            assert_eq!(attempt(view).unwrap().arm, CaptureArm::Multiple);
+            view.mode = EditorMode::Session;
+            assert_eq!(attempt(view).unwrap().arm, CaptureArm::Session);
+        });
     }
 
     #[gpui::test]
