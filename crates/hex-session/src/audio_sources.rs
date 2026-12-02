@@ -295,6 +295,17 @@ impl VerifiedAudioFile {
     pub fn path(&self) -> &Path {
         &self.facts.path
     }
+    /// For interactive playback only. Served pages still require their captured digests.
+    pub fn has_unchanged_source_stamp(&self) -> bool {
+        self.analysis_identity.is_some_and(|identity| {
+            identity.analysis_stamp().is_some()
+                && hex_media::SourceFileIdentity::observe(self.path())
+                    .ok()
+                    .flatten()
+                    == Some(identity)
+        })
+    }
+
     pub(crate) fn path_data_bytes(&self) -> usize {
         self.facts.path.capacity()
     }
