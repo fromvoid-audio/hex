@@ -509,6 +509,12 @@ fn splice_preserves_existing_automation_outside_captured_range_and_reenables_bas
         .unwrap()
         .automation_target(target_kind)
         .unwrap();
+    let frames: Vec<_> = lane
+        .points
+        .iter()
+        .map(|p| editor.project().tempo_map().beat_to_frame(p.beat).unwrap())
+        .collect();
+    assert_eq!(frames, [0, 47_999, 48_000, 72_000, 96_000, 96_001, 192_000]);
     assert!(lane.is_reading(), "captured lane must resume Authored read");
     assert!((lane.value_at(q(1)).unwrap().get() - 0.2).abs() < 1e-4);
     assert!((lane.value_at(q(3)).unwrap().get() - 0.9).abs() < 1e-4);
@@ -551,7 +557,15 @@ fn splicing_preserves_exterior_steps_and_refuses_one_slot_for_two_endpoints() {
         value: 0.25,
         outgoing: AutomationInterpolation::Step,
     }];
-    let out = build_spliced_envelope(&mixer, &samples, false).unwrap();
+    let out = build_spliced_envelope(tempo, &mixer, &samples, false).unwrap();
+    let frames: Vec<_> = out
+        .iter()
+        .map(|p| tempo.beat_to_frame(p.beat).unwrap())
+        .collect();
+    assert_eq!(frames, [19, 20, 40, 41, 80]);
+    let mut collision = mixer[0];
+    collision.beat = BeatTime::from_raw(b(20).raw() - 1);
+    assert!(build_spliced_envelope(tempo, &[collision], &samples, false).is_err());
     assert_eq!(eval_envelope(&out, b(19)), Some(0.25));
     assert_eq!(eval_envelope(&out, b(41)), Some(0.25));
 }
