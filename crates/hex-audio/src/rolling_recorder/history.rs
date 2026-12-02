@@ -218,7 +218,18 @@ impl RollingHistory {
     /// Copy the currently retained history (up to `capacity` frames) in exact
     /// chronological order without clearing or interrupting rolling capture.
     pub fn snapshot(&self) -> RollingSnapshot {
-        let mut out = Vec::with_capacity(self.ring.len());
+        self.copy_snapshot(Vec::with_capacity(self.ring.len()))
+    }
+
+    /// Keep the history available for retry if a PCM allocation fails.
+    pub fn try_snapshot(&self) -> Result<RollingSnapshot, Invalid> {
+        let mut out = Vec::new();
+        out.try_reserve_exact(self.ring.len())
+            .map_err(|_| Invalid("could not allocate rolling audio snapshot"))?;
+        Ok(self.copy_snapshot(out))
+    }
+
+    fn copy_snapshot(&self, mut out: Vec<Frame>) -> RollingSnapshot {
         let (head, tail) = self.ring.split_at(self.write_pos);
         out.extend_from_slice(tail);
         out.extend_from_slice(head);
@@ -240,7 +251,7 @@ fn first_fill_wrap_and_clear_reuse_reserved_storage() {
     let frames: Vec<_> = (0..8010).map(|i| [i as f32; 2]).collect();
     history.push_frames(&frames[..7998]);
     history.push_frames(&frames[7998..]);
-    assert_eq!(history.snapshot().frames, frames[10..]);
+    assert_eq!(history.try_snapshot().unwrap().frames, frames[10..]);
     history.clear();
     history.push_frames(&frames[..7]);
     assert_eq!(history.snapshot().frames, frames[..7]);
