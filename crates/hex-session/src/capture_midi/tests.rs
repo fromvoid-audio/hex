@@ -1327,3 +1327,71 @@ fn linked_overdub_requires_explicit_detachment_and_preserves_sibling_notes() {
         assert_eq!(c.notes().len(), if c.id() == clip { 2 } else { 1 });
     }
 }
+
+#[test]
+fn repeated_expression_preserves_plateau_end_before_simultaneous_axis_updates() {
+    let (_, track) = instrument_project();
+    let mut buf = CaptureMidiBuffer::new();
+    let clock = CaptureTransportClock {
+        playing: false,
+        arrangement_frame: 0,
+        sample_rate: 48_000,
+    };
+    let mut push = |ms: u64, kind| {
+        buf.push(CaptureMidiEvent {
+            generation: 0,
+            track,
+            timestamp_ns: ms * 1_000_000,
+            transport: clock,
+            kind,
+        })
+    };
+    push(
+        0,
+        CaptureMidiEventKind::NoteOn {
+            channel: 0,
+            pitch: 60,
+            velocity: 100,
+        },
+    );
+    for ms in 1..=3000 {
+        let cents = if ms <= 10 { ms as i16 } else { 100 };
+        push(
+            ms,
+            CaptureMidiEventKind::NotePitchBend {
+                channel: 0,
+                pitch: 60,
+                cents,
+            },
+        );
+    }
+    push(
+        3000,
+        CaptureMidiEventKind::PolyPressure {
+            channel: 0,
+            pitch: 60,
+            value: 70,
+        },
+    );
+    push(
+        3000,
+        CaptureMidiEventKind::NoteTimbre {
+            channel: 0,
+            pitch: 60,
+            value: 80,
+        },
+    );
+    push(3001, CaptureMidiEventKind::AllNotesOff);
+    let phrase = buf
+        .extract_latest_phrase(0, track, 3_001_000_000, clock)
+        .unwrap();
+    let points = &phrase.notes[0].expression_samples;
+    assert_eq!(points.len(), 13);
+    for (i, p) in points[..10].iter().enumerate() {
+        assert_eq!(p.1.pitch_offset_cents, i as i16 + 1);
+    }
+    assert_eq!((points[10].0, points[11].0), (11_000_000, 2_999_000_000));
+    assert_eq!(points[10].1, points[11].1);
+    assert_eq!(points[12].0, 3_000_000_000);
+    assert_eq!((points[12].1.pressure, points[12].1.timbre), (70, 80));
+}
