@@ -527,29 +527,27 @@ fn map_lane_events_to_samples(
         passes.push(current);
     }
 
-    let mut merged: Vec<(BeatTime, f32)> = Vec::new();
-    for pass in passes {
-        if merged.is_empty() {
-            merged = pass;
-            continue;
-        }
-        let pass_start = pass[0].0;
-        let pass_end = pass[pass.len() - 1].0;
-        let mut next = Vec::with_capacity(merged.len() + pass.len());
-        for &(beat, value) in &merged {
-            if beat < pass_start {
-                next.push((beat, value));
-            }
-        }
-        next.extend(pass);
-        for &(beat, value) in &merged {
-            if beat > pass_end {
-                next.push((beat, value));
-            }
-        }
-        merged = next;
+    merge_passes(passes)
+}
+
+fn merge_passes(passes: Vec<Vec<(BeatTime, f32)>>) -> Vec<(BeatTime, f32)> {
+    let mut passes = passes.into_iter();
+    let first = passes.next().unwrap_or_default();
+    if passes.len() == 0 {
+        return first;
     }
-    merged
+    // Only erase the ticks covered by a later pass. Each inserted tick
+    // can be erased at most once, bounding total work to O(n log n).
+    let mut merged: BTreeMap<_, _> = first.into_iter().collect();
+    for pass in passes {
+        let start = pass[0].0;
+        let end = pass[pass.len() - 1].0;
+        while let Some((&beat, _)) = merged.range(start..=end).next() {
+            merged.remove(&beat);
+        }
+        merged.extend(pass);
+    }
+    merged.into_iter().collect()
 }
 
 /// Thin a strictly beat-ordered curve using collinear Ramer-Douglas-Peucker
@@ -1106,6 +1104,25 @@ mod tests {
             arrangement_frame: frame,
             sample_rate: 48_000,
         }
+    }
+
+    #[test]
+    fn repeated_backwards_jumps_keep_every_uncovered_tick() {
+        let sample = |n: usize| (BeatTime::from_raw(n as u64), n as f32);
+        let count = MAX_CAPTURE_AUTOMATION_EVENTS;
+        let passes = (0..count).rev().map(|i| vec![sample(i)]).collect();
+        assert_eq!(
+            merge_passes(passes),
+            (0..count).map(sample).collect::<Vec<_>>()
+        );
+        let replacement = (sample(1).0, 0.75);
+        assert_eq!(
+            merge_passes(vec![
+                (0..5).map(sample).collect(),
+                vec![replacement, sample(3)]
+            ]),
+            vec![sample(0), replacement, sample(3), sample(4)]
+        );
     }
 
     #[test]
