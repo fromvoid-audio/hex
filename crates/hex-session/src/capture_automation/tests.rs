@@ -1118,3 +1118,32 @@ fn retired_targets_do_not_split_phrases_or_bridge_gaps() {
     assert_eq!(phrase.lanes.len(), 1);
     assert_eq!(phrase.lanes[0].events, [old]);
 }
+
+#[test]
+fn one_wrap_reuses_storage_and_preserves_uncovered_prefix_and_tail() {
+    let first = [10, 20, 30, 40];
+    for second in [
+        &[1, 2][..],
+        &[5, 15],
+        &[20],
+        &[15, 25, 35],
+        &[25, 45],
+        &[1, 50],
+        &[40, 41],
+    ] {
+        let mut input: Vec<_> = first
+            .iter()
+            .map(|&tick| (BeatTime::from_raw(tick), 0.0))
+            .collect();
+        let mut expected = input.clone();
+        let latest = second.iter().map(|&tick| (BeatTime::from_raw(tick), 1.0));
+        input.extend(latest.clone());
+        expected.retain(|(b, _)| b.raw() < second[0] || b.raw() > *second.last().unwrap());
+        expected.extend(latest);
+        expected.sort_by_key(|&(beat, _)| beat);
+        let storage = input.as_ptr();
+        let out = merge_passes(input);
+        assert_eq!(out.as_ptr(), storage);
+        assert_eq!(out, expected);
+    }
+}

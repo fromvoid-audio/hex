@@ -597,10 +597,23 @@ fn merge_passes(mut samples: Vec<(BeatTime, f32)>) -> Vec<(BeatTime, f32)> {
         samples.reverse();
         return samples;
     }
+    // A single loop wrap is two increasing runs. Remove the covered
+    // portion of the first run and move the second ahead of its tail.
+    let Some(second) = passes.next() else {
+        return samples;
+    };
+    if first.len() + second.len() == samples.len() {
+        let from = first.partition_point(|p| p.0 < second[0].0);
+        let through = first.partition_point(|p| p.0 <= second[second.len() - 1].0);
+        let incoming = second.len();
+        samples.drain(from..through);
+        samples[from..].rotate_right(incoming);
+        return samples;
+    }
     // Only erase the ticks covered by a later pass. Each inserted tick
     // can be erased at most once, bounding total work to O(n log n).
     let mut merged: BTreeMap<_, _> = first.iter().copied().collect();
-    for pass in passes {
+    for pass in std::iter::once(second).chain(passes) {
         if let &[(beat, value)] = pass {
             merged.insert(beat, value);
             continue;
