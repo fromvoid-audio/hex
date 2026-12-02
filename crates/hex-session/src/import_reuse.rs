@@ -5,7 +5,7 @@
 //! instead of adding a duplicate `ResidentAsset` and duplicate resident PCM.
 //!
 //! A member reuses a resident asset only when all of these match exactly:
-//! the asset's saved path spelling, the file's byte length and modified time
+//! the asset's saved path spelling, the observed file identity
 //! ([`hex_media::SourceFileIdentity`], captured by the decode on both sides),
 //! the source sample rate, source frame count, conversion version and playback
 //! frame count. The asset must also be placeable by an import (online, not a
@@ -13,8 +13,8 @@
 //! as a new asset. The identity is in memory only: a reopened project fills it
 //! in from its own decode, and nothing here changes the saved format.
 //!
-//! The identity is not a content fingerprint; an edit that preserves both
-//! length and modified time is not detected (see `hex_media::file_identity`).
+//! Unix also compares device, inode and change time. Other platforms use length
+//! and modification time. Edits preserving all observed fields may be missed.
 //!
 //! Before decoding, the service import paths ask
 //! [`Session::unchanged_resident_import`] whether the file at a path still has
@@ -61,7 +61,7 @@ impl Session {
     /// A prepared member for the file at `path` built from a matching resident
     /// asset without reading the file's contents, or `None` when the file must
     /// be decoded. A match needs the asset's saved path spelling to equal
-    /// `path`, the file's current length and modified time to equal the
+    /// `path`, the file's current metadata identity to equal the
     /// identity captured by the asset's decode, and the asset to use the
     /// conversion a fresh import at the project rate would choose. The member
     /// shares the resident PCM and waveform, so committing it adds no media.

@@ -1,12 +1,11 @@
 //! Bounded control-side random-access audio source decoding (WAV, RF64/BW64, AIFF/AIFC, FLAC).
-use crate::file_identity::{check_metadata, open_source};
+use crate::file_identity::{Observation, check_metadata, open_source};
 use crate::{ImportError, aiff, flac, media, wav};
 use hex_engine::Frame;
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
     path::{Path, PathBuf},
-    time::SystemTime,
 };
 
 const SCRATCH_BYTES: usize = 32 * 1024;
@@ -47,8 +46,7 @@ pub struct WavFrameReader {
     path: PathBuf,
     layout: media::MediaLayout,
     flac_cursor: flac::FlacStreamCursor,
-    captured_len: u64,
-    captured_modified: SystemTime,
+    identity: crate::SourceFileIdentity,
     max_window_frames: usize,
     scratch: Vec<u8>,
 }
@@ -61,13 +59,19 @@ impl WavFrameReader {
         if captured_len > limits.max_file_bytes {
             return Err(ImportError::LimitExceeded("input bytes"));
         }
-        let captured_modified = before.modified()?;
+        let identity = Observation::of(&before)
+            .identity()
+            .ok_or(ImportError::Invalid(
+                "audio source has no modification time",
+            ))?;
         let layout = media::scan(&mut file, captured_len, limits.max_header_count)?;
         layout.require_seekable()?;
         if layout.frames() > limits.max_source_frames {
             return Err(ImportError::LimitExceeded("source frames"));
         }
-        check_metadata(&file, captured_len, captured_modified)?;
+        if Observation::of(&file.metadata()?).identity() != Some(identity) {
+            return Err(ImportError::SourceChanged);
+        }
         let mut scratch = Vec::new();
         scratch
             .try_reserve_exact(SCRATCH_BYTES)
@@ -78,8 +82,7 @@ impl WavFrameReader {
             path,
             layout,
             flac_cursor: flac::FlacStreamCursor::default(),
-            captured_len,
-            captured_modified,
+            identity,
             max_window_frames: limits.max_window_frames,
             scratch,
         })
@@ -89,39 +92,17 @@ impl WavFrameReader {
         &self.path
     }
 
-    /// Compare this reader's open-handle metadata with a decoded file identity.
-    ///
-    /// Missing identities do not match. This comparison uses only file length
-    /// and modification time; it is not a content fingerprint and cannot
-    /// detect a replacement preserving both values.
+    /// Compare the identity at reader creation with the decoded source.
     pub fn matches_file_identity(&self, identity: Option<crate::SourceFileIdentity>) -> bool {
-        identity.is_some_and(|identity| {
-            identity.len() == self.captured_len && identity.modified() == self.captured_modified
-        })
+        identity == Some(self.identity)
     }
 
-    /// Check whether the supplied path still names this open source.
-    ///
-    /// Unix compares the device and inode as well as captured length and
-    /// modification time. Other platforms currently compare metadata only.
-    /// Neither check detects an in-place edit that preserves those values or
-    /// makes the pathname stable after this observation.
+    /// Both the open handle and the path must still match the original file.
     pub fn path_matches_open_file(&self) -> Result<bool, ImportError> {
-        let path = std::fs::metadata(&self.path)?;
-        let open = self.file.metadata()?;
-        let metadata_matches = path.len() == self.captured_len
-            && open.len() == self.captured_len
-            && path.modified()? == self.captured_modified
-            && open.modified()? == self.captured_modified;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::MetadataExt;
-            Ok(metadata_matches && path.dev() == open.dev() && path.ino() == open.ino())
-        }
-        #[cfg(not(unix))]
-        {
-            Ok(metadata_matches)
-        }
+        Ok(
+            self.matches_file_identity(crate::SourceFileIdentity::observe(&self.path)?)
+                && self.matches_file_identity(Observation::of(&self.file.metadata()?).identity()),
+        )
     }
 
     pub const fn sample_rate(&self) -> u32 {
@@ -209,14 +190,14 @@ impl WavFrameReader {
         if start_frame > self.layout.frames() {
             return Err(ImportError::Invalid("window starts beyond source end"));
         }
-        check_metadata(&self.file, self.captured_len, self.captured_modified)?;
+        check_metadata(&self.file, self.identity.len(), self.identity.modified())?;
 
         let decode_count = match &self.layout {
             media::MediaLayout::Flac(flac_layout) => flac::read_window(
                 &mut self.file,
                 flac_layout,
                 &mut self.flac_cursor,
-                self.captured_len,
+                self.identity.len(),
                 start_frame,
                 output,
                 || false,
@@ -226,7 +207,7 @@ impl WavFrameReader {
                 read_pcm_window(
                     &mut self.file,
                     &mut self.scratch,
-                    self.captured_len,
+                    self.identity.len(),
                     wav_layout.frames,
                     wav_layout.data_offset,
                     format.block_align,
@@ -241,7 +222,7 @@ impl WavFrameReader {
                 read_pcm_window(
                     &mut self.file,
                     &mut self.scratch,
-                    self.captured_len,
+                    self.identity.len(),
                     aiff_layout.frames,
                     aiff_layout.data_offset,
                     format.block_align,
@@ -252,7 +233,7 @@ impl WavFrameReader {
                 )?
             }
         };
-        check_metadata(&self.file, self.captured_len, self.captured_modified)?;
+        check_metadata(&self.file, self.identity.len(), self.identity.modified())?;
         let _ = requested_end;
         Ok(decode_count)
     }
@@ -657,7 +638,7 @@ mod tests {
             .write(true)
             .open(original.path())
             .unwrap()
-            .set_modified(SystemTime::now() + Duration::from_secs(5))
+            .set_modified(std::time::SystemTime::now() + Duration::from_secs(5))
             .unwrap();
         assert!(!reader.path_matches_open_file().unwrap());
         let changed =
@@ -687,7 +668,7 @@ mod tests {
             .expect("seek first sample");
         changed.write_all(&[0xff, 0x7f]).expect("change sample");
         changed
-            .set_modified(SystemTime::now() + Duration::from_secs(5))
+            .set_modified(std::time::SystemTime::now() + Duration::from_secs(5))
             .expect("set distinct mtime");
         let mut output = [[0.75, 0.25]; 64];
         assert!(reader.read_frames_into(0, &mut output).is_err());
