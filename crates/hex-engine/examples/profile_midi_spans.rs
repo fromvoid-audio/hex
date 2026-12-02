@@ -15,6 +15,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Created::Track(track) => track,
         _ => return Err("expected instrument track".into()),
     };
+    editor.execute(Command::InsertInstrument {
+        track,
+        state: hex_project::default_instrument_state()?,
+    })?;
     let source_length = BeatTime::from_quarters(8)?;
     let clip = match editor.execute(Command::PlaceMidiClip {
         track,
