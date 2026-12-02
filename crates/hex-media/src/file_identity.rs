@@ -120,6 +120,22 @@ impl Observation {
         }
     }
 
+    /// The file may have been rewritten or the pathname rebound while
+    /// decoding the already-read bytes. Retain the original observation.
+    pub(crate) fn confirm_path(self, path: &Path) -> Result<(), ImportError> {
+        let metadata = match std::fs::metadata(path) {
+            Ok(metadata) => metadata,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Err(ImportError::SourceChanged);
+            }
+            Err(error) => return Err(error.into()),
+        };
+        if !metadata.is_file() || Self::of(&metadata) != self {
+            return Err(ImportError::SourceChanged);
+        }
+        Ok(())
+    }
+
     pub(crate) fn identity(self) -> Option<SourceFileIdentity> {
         Some(SourceFileIdentity {
             len: self.len,
@@ -180,6 +196,26 @@ mod tests {
             .open(path)
             .and_then(|file| file.set_modified(time))
             .expect("set modification time");
+    }
+
+    #[test]
+    fn completed_decode_must_still_name_the_file_that_was_read() {
+        let path = temp_path();
+        std::fs::write(&path, wav(4)).unwrap();
+        let (_, metadata) = super::open_source(&path).unwrap();
+        let before = super::Observation::of(&metadata);
+        before.confirm_path(&path).unwrap();
+        std::fs::remove_file(&path).unwrap();
+        assert!(matches!(
+            before.confirm_path(&path),
+            Err(ImportError::SourceChanged)
+        ));
+        std::fs::write(&path, wav(8)).unwrap();
+        assert!(matches!(
+            before.confirm_path(&path),
+            Err(ImportError::SourceChanged)
+        ));
+        std::fs::remove_file(&path).unwrap();
     }
 
     #[test]

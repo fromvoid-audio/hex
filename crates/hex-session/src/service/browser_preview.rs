@@ -364,9 +364,7 @@ pub(super) fn decode_probed_source(
         .as_ref()
         .is_some_and(|reader| !reader.matches_file_identity(decoded.file_identity()))
     {
-        return Err(PreviewFailure::Failed(
-            "audio file changed while preparing preview · retry".into(),
-        ));
+        return Err(PreviewFailure::SourceChanged);
     }
     let identity = decoded.file_identity();
     Ok((decoded.into_audio(), identity))

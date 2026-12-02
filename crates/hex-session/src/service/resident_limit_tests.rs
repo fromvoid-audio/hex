@@ -222,8 +222,9 @@ fn preview_refuses_source_replaced_after_fixed_frame_probe() {
     let error =
         super::browser_preview::decode_probed_source(&path, Some(reader), &AtomicBool::new(false))
             .map(|_| ())
-            .unwrap_err()
-            .to_string();
+            .unwrap_err();
+    assert_eq!(error, super::browser_preview::PreviewFailure::SourceChanged);
+    let error = error.to_string();
     assert!(
         error.contains("audio file changed") && error.contains("retry"),
         "{error}"
