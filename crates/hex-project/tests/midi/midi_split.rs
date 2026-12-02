@@ -335,3 +335,100 @@ fn exhausted_id_space_refuses_split_without_mutating_history() {
     assert_eq!(editor.project(), &before);
     assert!(!editor.can_undo());
 }
+
+#[test]
+fn split_limit_counts_only_the_repeats_materialized_on_the_right() {
+    let length = MAX_NOTES as u64 + 2;
+    let (mut editor, clip) = editor_with_clip(true, 0, 1, length);
+    let kind = hex_project::MidiLaneKind::PitchBend;
+    let point = hex_project::MidiLanePoint {
+        beat: BeatTime::ZERO,
+        channel: 0,
+        value: 120,
+    };
+    editor
+        .execute(Command::SetMidiExpressionLane {
+            clip,
+            kind,
+            points: vec![point],
+        })
+        .unwrap();
+    let Created::Clip(right) = editor
+        .execute(Command::SplitMidiClip {
+            clip,
+            beat: beat(10 + length - 1),
+        })
+        .unwrap()
+    else {
+        panic!("right clip")
+    };
+    let right = editor.project().midi_clip(right).unwrap();
+    assert_eq!(right.notes().len(), 1);
+    assert_eq!(right.notes()[0].start(), BeatTime::ZERO);
+    assert_eq!(right.notes()[0].duration(), beat(1));
+    assert_eq!(right.expression_lane(kind).unwrap().points, [point]);
+    assert!(editor.undo());
+    assert_eq!(
+        editor.project().midi_clip(clip).unwrap().length(),
+        beat(length)
+    );
+    assert!(
+        editor
+            .execute(Command::SplitMidiClip {
+                clip,
+                beat: beat(11)
+            })
+            .is_err()
+    );
+    assert!(editor.can_redo());
+}
+
+#[test]
+fn splitting_an_already_chased_gate_rebases_expression_from_the_authored_onset() {
+    let (mut editor, clip) = editor_with_clip(false, 0, 8, 4);
+    let note = editor.project().midi_clip(clip).unwrap().notes()[0].id();
+    let half = BeatTime::from_ratio(1, 2).unwrap();
+    let offset = BeatTime::from_ratio(3, 2).unwrap();
+    let point = hex_project::NoteExpressionPoint {
+        offset,
+        pitch_offset_cents: 25,
+        pressure: 54,
+        timbre: 70,
+    };
+    editor
+        .execute(Command::SetMidiNoteExpression {
+            clip,
+            note,
+            expression: Default::default(),
+            points: vec![point],
+        })
+        .unwrap();
+    let mut snapshot = editor.project().snapshot();
+    let clips = match &mut snapshot.tracks[0].content {
+        TrackContentSnapshot::Instrument(clips)
+        | TrackContentSnapshot::Hybrid {
+            midi_clips: clips, ..
+        } => clips,
+        _ => panic!("midi clips"),
+    };
+    clips[0].playback_offset_raw = offset.raw();
+    let mut editor = Editor::new(Project::from_snapshot(snapshot).unwrap(), 8).unwrap();
+    let Created::Clip(right) = editor
+        .execute(Command::SplitMidiClip {
+            clip,
+            beat: BeatTime::from_ratio(21, 2).unwrap(),
+        })
+        .unwrap()
+    else {
+        panic!("right clip")
+    };
+    let carry = &editor.project().midi_clip(right).unwrap().notes()[0];
+    assert_eq!(carry.duration(), beat(1));
+    assert_eq!(
+        carry.expression_points(),
+        &[hex_project::NoteExpressionPoint {
+            offset: half,
+            ..point
+        }]
+    );
+}
