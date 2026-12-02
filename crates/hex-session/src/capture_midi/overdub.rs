@@ -172,6 +172,13 @@ pub(super) fn build_overdub_or_place_command(
                 .map_err(|_| "overlapping midi note cannot be projected for capture overdub")?;
             let mut keeps_full_note = false;
             for occ in occurrences.iter() {
+                // A plain note has an authored attack. It cannot represent a
+                // leading tail whose playback depends on Note Chase.
+                if occ.starts_inside_gate() {
+                    return Err(
+                        "capture overdub would retrigger a trimmed note · move the clip edge and retry",
+                    );
+                }
                 let start_raw = offset
                     .checked_add(occ.timeline_start().raw())
                     .ok_or("capture overdub note start overflow")?;

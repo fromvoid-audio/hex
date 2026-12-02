@@ -471,4 +471,25 @@ fn overdub_does_not_flatten_muted_clips_or_drop_cropped_source_notes() {
         assert!(notes[0].active());
         assert_eq!(notes[0].duration(), q(2));
     }
+    editor
+        .execute(Command::SetMidiClipSource {
+            clip,
+            source_length: q(4),
+            source_start: q(0),
+            loop_start: q(0),
+            loop_end: q(4),
+            looping: true,
+            length: q(8),
+        })
+        .unwrap();
+    assert!(plan(editor.project()).is_ok());
+    // A full repeat remains, but the leading tail must retain Note Chase.
+    editor
+        .execute(Command::TrimMidiClipEdge {
+            clip,
+            edge: hex_project::TrimEdge::Left,
+            beat: q(3),
+        })
+        .unwrap();
+    assert!(plan(editor.project()).unwrap_err().contains("retrigger"));
 }
