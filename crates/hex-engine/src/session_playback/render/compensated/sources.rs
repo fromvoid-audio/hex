@@ -878,18 +878,15 @@ impl SessionPlayback {
     /// `IncomingStamps::Uniform` run (when canonical-aligned within a single
     /// constant-tempo segment and constant meter) or as a materialized slice in
     /// `out`.
-    pub(in super::super) fn fill_compensated_stamps_incoming<'a>(
+    pub(in super::super) fn try_uniform_stamps_run(
         &self,
         performance_frame: u64,
         arrangement_frame: u64,
         loop_pass: u64,
-        out: &'a mut [Option<TransportStamp>],
-        arr_beats: &mut [hex_project::BeatTime; 256],
-        perf_beats: &mut [hex_project::BeatTime; 256],
-    ) -> Result<(IncomingStamps<'a>, Option<IncomingStampSummary>), SessionPlaybackError> {
-        let count = out.len();
+        count: usize,
+    ) -> Result<Option<UniformStampRun>, SessionPlaybackError> {
         if count == 0 {
-            return Ok((IncomingStamps::Slice(out), None));
+            return Ok(None);
         }
         performance_frame
             .checked_add((count - 1) as u64)
@@ -904,8 +901,7 @@ impl SessionPlayback {
         let cycle_last = self
             .periodic_tempo_at(arrangement_frame + (count - 1) as u64)
             .map(|cycle| cycle.beat_range_raw());
-        if count <= 256
-            && cycle_first == cycle_last
+        if cycle_first == cycle_last
             && self.periodic_tempo().is_none()
             && self.anchor.is_none()
             && performance_frame == arrangement_frame
@@ -917,7 +913,7 @@ impl SessionPlayback {
                     .single_constant_tempo_beat_formula(arrangement_frame, count)
             {
                 let meter = meter_map.meter_at(hex_project::BeatTime::ZERO);
-                let run = UniformStampRun {
+                return Ok(Some(UniformStampRun {
                     len: count,
                     authored_clock_epoch: Some(self.authored_clock_epoch),
                     tempo_micro_bpm: micro_bpm,
@@ -927,9 +923,30 @@ impl SessionPlayback {
                     loop_pass,
                     start_frame: arrangement_frame,
                     beats,
-                };
-                return Ok((IncomingStamps::Uniform(run), Some(run.summary())));
+                }));
             }
+        }
+        Ok(None)
+    }
+
+    pub(in super::super) fn fill_compensated_stamps_incoming<'a>(
+        &self,
+        performance_frame: u64,
+        arrangement_frame: u64,
+        loop_pass: u64,
+        out: &'a mut [Option<TransportStamp>],
+        arr_beats: &mut [hex_project::BeatTime; 256],
+        perf_beats: &mut [hex_project::BeatTime; 256],
+    ) -> Result<(IncomingStamps<'a>, Option<IncomingStampSummary>), SessionPlaybackError> {
+        let count = out.len();
+        if count == 0 {
+            return Ok((IncomingStamps::Slice(out), None));
+        }
+        if count <= 256
+            && let Some(run) =
+                self.try_uniform_stamps_run(performance_frame, arrangement_frame, loop_pass, count)?
+        {
+            return Ok((IncomingStamps::Uniform(run), Some(run.summary())));
         }
         let summary = self.fill_compensated_stamps(
             performance_frame,

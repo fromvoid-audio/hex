@@ -15,8 +15,13 @@ pub use hex_lattice::NativeRuntimeChain;
 pub use hex_lattice_contract::DeviceContractError;
 use std::num::NonZeroU64;
 
-/// Maximum stereo frame count processed in a single wave dispatch.
+/// Maximum stereo frame count processed in a single wave dispatch on the real-time path.
 pub const WAVE_MAX_FRAMES: usize = 256;
+
+/// Wide block width (in frames) supported by offline parallel wave executors
+/// (such as `hex-export::OfflineWaveExecutor`) to amortize cross-core barriers,
+/// PDC delay-line transactions, and per-block device setup over longer runs.
+pub const OFFLINE_WIDE_WAVE_FRAMES: usize = 1024;
 
 /// Maximum inline low-delay compensation lookback frames carried by a wave clock snapshot.
 pub const WAVE_CLOCK_HISTORY_FRAMES: usize = 256;
@@ -236,7 +241,7 @@ impl WaveClockWindow {
         self.uniform_history = Some(history);
         match incoming {
             Some(inc) => {
-                self.incoming_len = inc.len.min(WAVE_MAX_FRAMES);
+                self.incoming_len = inc.len;
                 self.uniform_incoming = Some(inc);
             }
             None => {
@@ -804,7 +809,7 @@ pub struct WaveStageArrival {
 pub struct WaveTaskSlot {
     pub owner_index: usize,
     pub chain: NativeRuntimeChain,
-    pub buffer: Box<[Frame; WAVE_MAX_FRAMES]>,
+    pub buffer: Box<[Frame]>,
     pub frames: usize,
     pub frame_offset: usize,
     pub stage_start: usize,
@@ -815,12 +820,17 @@ pub struct WaveTaskSlot {
 }
 
 impl WaveTaskSlot {
-    /// Allocate an idle task slot on the control thread.
+    /// Allocate an idle task slot on the control thread sized for `WAVE_MAX_FRAMES`.
     pub fn new_idle() -> Self {
+        Self::new_idle_with_frames(WAVE_MAX_FRAMES)
+    }
+
+    /// Allocate an idle task slot on the control thread sized for `max_frames`.
+    pub fn new_idle_with_frames(max_frames: usize) -> Self {
         Self {
             owner_index: 0,
             chain: NativeRuntimeChain::empty(),
-            buffer: Box::new([[0.0; 2]; WAVE_MAX_FRAMES]),
+            buffer: vec![[0.0; 2]; max_frames.max(1)].into_boxed_slice(),
             frames: 0,
             frame_offset: 0,
             stage_start: 0,
@@ -1142,26 +1152,42 @@ pub trait WaveExecutor {
     fn slot_capacity(&self) -> usize {
         0
     }
+
+    /// Maximum frames accepted per staged task slot. Real-time executors
+    /// default to `WAVE_MAX_FRAMES` (`256`); offline export executors may
+    /// allocate wider slot buffers (e.g. `OFFLINE_WIDE_WAVE_FRAMES`) to
+    /// amortize cross-core barriers across longer uniform blocks.
+    fn max_wave_frames(&self) -> usize {
+        WAVE_MAX_FRAMES
+    }
 }
 
 /// Deterministic single-threaded `WaveExecutor` used for testing and serial fallback.
 pub struct SerialWaveExecutor {
     clock: Box<WaveClockWindow>,
     slots: Vec<WaveTaskSlot>,
+    max_frames: usize,
     staged: usize,
 }
 
 impl SerialWaveExecutor {
     /// Allocate a serial wave executor on control with `capacity` (`<= MAX_WAVE_TASKS`) slots.
     pub fn new(capacity: usize) -> Self {
+        Self::with_max_frames(capacity, WAVE_MAX_FRAMES)
+    }
+
+    /// Allocate a serial wave executor with `capacity` slots sized for up to `max_frames` each.
+    pub fn with_max_frames(capacity: usize, max_frames: usize) -> Self {
         let cap = capacity.min(MAX_WAVE_TASKS);
+        let max_frames = max_frames.max(WAVE_MAX_FRAMES);
         let mut slots = Vec::with_capacity(cap);
         for _ in 0..cap {
-            slots.push(WaveTaskSlot::new_idle());
+            slots.push(WaveTaskSlot::new_idle_with_frames(max_frames));
         }
         Self {
             clock: WaveClockWindow::boxed_default(),
             slots,
+            max_frames,
             staged: 0,
         }
     }
@@ -1197,7 +1223,7 @@ impl WaveExecutor for SerialWaveExecutor {
         stage_arrivals: &[WaveStageArrival],
     ) -> Result<usize, NativeRuntimeChain> {
         if self.staged >= self.slots.len()
-            || audio.len() > WAVE_MAX_FRAMES
+            || audio.len() > self.max_frames
             || stage_end.saturating_sub(stage_start) > MAX_WAVE_STAGES
             || (compensated && stage_arrivals.len() < stage_end.saturating_sub(stage_start))
         {
@@ -1232,7 +1258,7 @@ impl WaveExecutor for SerialWaveExecutor {
     ) -> Result<usize, NativeRuntimeChain> {
         let frames = fallback.len();
         if self.staged >= self.slots.len()
-            || frames > WAVE_MAX_FRAMES
+            || frames > self.max_frames
             || stage_end.saturating_sub(stage_start) > MAX_WAVE_STAGES
             || (compensated && stage_arrivals.len() < stage_end.saturating_sub(stage_start))
         {
@@ -1286,6 +1312,10 @@ impl WaveExecutor for SerialWaveExecutor {
 
     fn slot_capacity(&self) -> usize {
         self.slots.len()
+    }
+
+    fn max_wave_frames(&self) -> usize {
+        self.max_frames
     }
 }
 

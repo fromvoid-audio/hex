@@ -375,6 +375,64 @@ impl Clip {
         })
     }
 
+    /// Pure precondition check matching [`Self::render_neutral_overwrite`],
+    /// used to verify wide offline wave blocks before mutating any PDC edges.
+    pub(crate) fn can_render_neutral_overwrite(
+        &self,
+        position: u64,
+        phase: u64,
+        len: usize,
+    ) -> bool {
+        if !self.active {
+            return false;
+        }
+        if let Some(metadata) = self.metadata.as_deref()
+            && (metadata.gain != 1.0
+                || metadata.reversed
+                || metadata.fade.is_some()
+                || metadata.sparse.is_some())
+        {
+            return false;
+        }
+        let Some(request_end) = position.checked_add(len as u64) else {
+            return false;
+        };
+        if request_end > self.end {
+            return false;
+        }
+        let Some(source) = self.audio.as_ref().and_then(|audio| {
+            self.source_offset
+                .checked_add(self.source_length)
+                .and_then(|end| audio.frames().get(self.source_offset..end))
+        }) else {
+            return false;
+        };
+        let Ok(length) = u64::try_from(source.len()) else {
+            return false;
+        };
+        if length == 0 || phase >= length {
+            return false;
+        }
+        let Some(relative) = position.checked_sub(self.start) else {
+            return false;
+        };
+        let offset = if self.looping {
+            let relative = relative % length;
+            let until_wrap = length - phase;
+            if relative >= until_wrap {
+                relative - until_wrap
+            } else {
+                relative + phase
+            }
+        } else {
+            relative
+        };
+        let Ok(index) = usize::try_from(offset) else {
+            return false;
+        };
+        index < source.len() && (self.looping || len <= source.len() - index)
+    }
+
     // Track supplies an intersected, neutral, uncaptured interval. Admit the
     // source view before writing, then visit each contiguous piece in order.
     // No PCM owner is cloned or reclaimed, and no position modulo is needed

@@ -17,8 +17,15 @@ struct CountingWaveExecutor {
 
 impl CountingWaveExecutor {
     fn new(workers: usize) -> Self {
+        Self::with_max_frames(workers, crate::wave_executor::WAVE_MAX_FRAMES)
+    }
+
+    fn with_max_frames(workers: usize, max_frames: usize) -> Self {
         Self {
-            inner: SerialWaveExecutor::default(),
+            inner: SerialWaveExecutor::with_max_frames(
+                crate::wave_executor::MAX_WAVE_TASKS,
+                max_frames,
+            ),
             workers,
             waves_started: 0,
             tasks_pushed: 0,
@@ -31,6 +38,10 @@ impl CountingWaveExecutor {
 impl WaveExecutor for CountingWaveExecutor {
     fn worker_count(&self) -> usize {
         self.workers
+    }
+
+    fn max_wave_frames(&self) -> usize {
+        self.inner.max_wave_frames()
     }
 
     fn prepare_clock(&mut self) -> Option<&mut WaveClockWindow> {
@@ -724,6 +735,13 @@ impl PipelinedCountingWaveExecutor {
             slot_cap,
         }
     }
+
+    fn new_wide(workers: usize, slot_cap: usize, max_frames: usize) -> Self {
+        Self {
+            inner: CountingWaveExecutor::with_max_frames(workers, max_frames),
+            slot_cap,
+        }
+    }
 }
 
 impl WaveExecutor for PipelinedCountingWaveExecutor {
@@ -733,6 +751,10 @@ impl WaveExecutor for PipelinedCountingWaveExecutor {
 
     fn slot_capacity(&self) -> usize {
         self.slot_cap
+    }
+
+    fn max_wave_frames(&self) -> usize {
+        self.inner.max_wave_frames()
     }
 
     fn prepare_clock(&mut self) -> Option<&mut WaveClockWindow> {
@@ -998,5 +1020,89 @@ fn pipelined_compensated_blocks_reclaim_chains_on_capture_error() {
             b.map(f32::to_bits),
             "post-rollback frame {i} diverged"
         );
+    }
+}
+
+#[test]
+fn wide_pipelined_compensated_blocks_match_serial_and_fallback_at_clip_end() {
+    use crate::wave_executor::OFFLINE_WIDE_WAVE_FRAMES;
+
+    // Clips end mid-batch (after 3 full wide blocks + 400 frames past warmup) so a single
+    // wide render call exercises:
+    // 1) 3 full wide (`OFFLINE_WIDE_WAVE_FRAMES`) pipelined blocks,
+    // 2) clean pre-edge mid-batch drain when clips end inside wide block 4, and
+    // 3) 256-frame + tail fallback across the clip boundary and trailing silence.
+    let warmup_frames = 512;
+    let clip_frames = warmup_frames + 3 * OFFLINE_WIDE_WAVE_FRAMES + 400;
+    let span = 4 * OFFLINE_WIDE_WAVE_FRAMES + 300;
+    let (revision, tracks, ret_a, ret_b) = build_pipelined_compensated_revision(clip_frames);
+
+    let mut serial = SessionPlayback::new_linear_arrangement_export(Arc::clone(&revision)).unwrap();
+    let mut wide = SessionPlayback::new_linear_arrangement_export(Arc::clone(&revision)).unwrap();
+    serial.apply(SessionPlaybackCommand::Play).unwrap();
+    wide.apply(SessionPlaybackCommand::Play).unwrap();
+    serial.enable_offline_direct_commit();
+    wide.enable_offline_direct_commit();
+
+    let mut warm_s = vec![[0.0; 2]; warmup_frames];
+    let mut warm_w = vec![[0.0; 2]; warmup_frames];
+    serial.render(&mut warm_s).unwrap();
+    wide.render(&mut warm_w).unwrap();
+
+    let ids = [
+        crate::OutputCaptureId::Track(tracks[0]),
+        crate::OutputCaptureId::Track(tracks[2]),
+        crate::OutputCaptureId::Return(ret_a),
+        crate::OutputCaptureId::Return(ret_b),
+    ];
+    let plan_s = serial.output_capture_plan(&ids, span).unwrap();
+    let plan_w = wide.output_capture_plan(&ids, span).unwrap();
+
+    let mut main_s = vec![[0.0; 2]; span];
+    let mut main_w = vec![[0.0; 2]; span];
+    let mut cap_bufs_s = vec![vec![[0.0; 2]; span]; ids.len()];
+    let mut cap_bufs_w = vec![vec![[0.0; 2]; span]; ids.len()];
+    let mut slices_s: Vec<&mut [Frame]> = cap_bufs_s.iter_mut().map(Vec::as_mut_slice).collect();
+    let mut slices_w: Vec<&mut [Frame]> = cap_bufs_w.iter_mut().map(Vec::as_mut_slice).collect();
+    let mut cap_s = crate::OutputCapture::new(&plan_s, &mut slices_s);
+    let mut cap_w = crate::OutputCapture::new(&plan_w, &mut slices_w);
+    let mut exec = PipelinedCountingWaveExecutor::new_wide(3, 16, OFFLINE_WIDE_WAVE_FRAMES);
+
+    serial.render_with_capture(&mut main_s, &mut cap_s).unwrap();
+    wide.render_with_capture_and_wave(&mut main_w, &mut cap_w, Some(&mut exec))
+        .unwrap();
+
+    // 3 wide blocks -> 5 waves (3 + 2 drain), then the remaining 1324 frames fall back to
+    // 5 x 256-frame pipelined blocks (7 waves) + 44-frame tail (2 waves) = 14 waves total
+    // (vs 20+ waves without wide blocks).
+    assert_eq!(exec.inner.waves_started, exec.inner.waves_finished);
+    assert_eq!(exec.inner.tasks_pushed, exec.inner.tasks_reclaimed);
+    assert!(
+        exec.inner.waves_started <= 16,
+        "expected wide waves to cut total wave count, got {}",
+        exec.inner.waves_started
+    );
+
+    for (i, (a, b)) in main_w.iter().zip(&main_s).enumerate() {
+        assert_eq!(
+            a.map(f32::to_bits),
+            b.map(f32::to_bits),
+            "wide main frame {i} diverged"
+        );
+    }
+    for idx in 0..ids.len() {
+        for (i, (a, b)) in cap_w
+            .output(idx)
+            .unwrap()
+            .iter()
+            .zip(cap_s.output(idx).unwrap())
+            .enumerate()
+        {
+            assert_eq!(
+                a.map(f32::to_bits),
+                b.map(f32::to_bits),
+                "wide capture {idx} frame {i} diverged"
+            );
+        }
     }
 }

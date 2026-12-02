@@ -26,13 +26,13 @@ use std::{
 pub(crate) const MIN_PIPELINED_WAV_FRAMES: u64 = 8_192;
 
 /// Stereo frames accumulated per handoff to the background Main/CapturedMix WAV writer.
-pub(crate) const PIPELINE_CHUNK_FRAMES: usize = 8_192;
+pub(crate) const PIPELINE_CHUNK_FRAMES: usize = 16_384;
 
 /// Stereo frames per stem accumulated per handoff to the background Stem WAV writer.
-pub(crate) const STEM_PIPELINE_CHUNK_FRAMES: usize = 4_096;
+pub(crate) const STEM_PIPELINE_CHUNK_FRAMES: usize = 8_192;
 
 /// Maximum stem count eligible for pipelined WAV writing (keeps double-buffer
-/// memory bounded to `<= 1 MiB` and accounted in `control_storage_allowance`).
+/// memory bounded to `<= 2 MiB` and accounted in `control_storage_allowance`).
 pub(crate) const MAX_PIPELINED_STEMS: usize = 16;
 
 /// Upper bound on heap storage owned by one pipelined Main/CapturedMix WAV writer.
