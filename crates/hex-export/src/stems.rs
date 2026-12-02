@@ -1,7 +1,7 @@
 //! One-pass capture and exclusive publication of a new batch directory.
 use super::*;
 use hex_engine::{Frame, OutputCapture, OutputCaptureId};
-use std::{cell::RefCell, io::Seek, rc::Rc};
+use std::{cell::RefCell, io::Seek, rc::Rc, sync::OnceLock};
 
 /// Upper bound on simultaneously open stem `File` handles during a batch export,
 /// kept well below macOS's default soft `RLIMIT_NOFILE = 256` even when
@@ -14,6 +14,8 @@ pub(super) fn pool_storage_bound(count: usize) -> usize {
         + count
             * (std::mem::size_of::<StemFileSlot>()
                 + std::mem::size_of::<StagedStem>()
+                + std::mem::size_of::<OnceLock<fs::Metadata>>()
+                + 2 * std::mem::size_of::<usize>() // shared stamp reference counts
                 + std::mem::size_of::<Vec<u8>>()
                 + std::mem::size_of::<PooledStemWriter>())
 }
@@ -27,6 +29,7 @@ struct StemFileSlot {
     pos: u64,
     writer: Option<BufWriter<File>>,
     evicted: Option<fs::Metadata>,
+    completed: Arc<OnceLock<fs::Metadata>>,
     last_use: u64,
 }
 
@@ -136,6 +139,7 @@ impl StemFilePool {
             pos: 0,
             writer: Some(BufWriter::with_capacity(self.writer_capacity(), file)),
             evicted: None,
+            completed: Arc::default(),
             last_use: tick,
         });
         self.open_count += 1;
@@ -155,6 +159,7 @@ impl StemFilePool {
         staging.files.push(StagedStem {
             path,
             identity: StemIdentity::of(&metadata),
+            completed: Arc::clone(&self.slots[index].completed),
             expected_len,
         });
         Ok(index)
@@ -223,13 +228,23 @@ impl StemFilePool {
     fn sync_and_close(&mut self, index: usize) -> io::Result<()> {
         self.flush_pending(index)?;
         let slot = self.ensure_open(index)?;
-        let result = if let Some(mut writer) = slot.writer.take() {
-            writer.flush().and_then(|()| writer.get_ref().sync_all())
-        } else {
-            Ok(())
-        };
-        self.open_count = self.open_count.saturating_sub(1);
-        result
+        let mut writer = slot
+            .writer
+            .take()
+            .ok_or_else(|| io::Error::other("stem file is already closed"))?;
+        self.open_count -= 1;
+        writer.flush()?;
+        writer.get_ref().sync_all()?;
+        // On Windows the last write timestamp can settle on handle close.
+        #[cfg(not(windows))]
+        let metadata = writer.get_ref().metadata()?;
+        drop(writer);
+        #[cfg(windows)]
+        let metadata = fs::symlink_metadata(&self.slots[index].path)?;
+        self.slots[index]
+            .completed
+            .set(metadata)
+            .map_err(|_| io::Error::other("stem file already finalized"))
     }
 }
 
@@ -1044,6 +1059,7 @@ impl StemIdentity {
 struct StagedStem {
     path: PathBuf,
     identity: StemIdentity,
+    completed: Arc<OnceLock<fs::Metadata>>,
     expected_len: u64,
 }
 impl StagedStem {
@@ -1051,6 +1067,13 @@ impl StagedStem {
         let current = fs::symlink_metadata(&self.path)?;
         if !current.is_file() || StemIdentity::of(&current) != self.identity {
             return Err(io::Error::other("staged stem replaced"));
+        }
+        if self
+            .completed
+            .get()
+            .is_some_and(|before| !publication::unchanged_metadata(before, &current))
+        {
+            return Err(io::Error::other("completed stem changed"));
         }
         Ok(current)
     }
@@ -1072,6 +1095,9 @@ impl Staging {
             return Err(io::Error::other("staged stem directory replaced"));
         }
         for file in &self.files {
+            if file.completed.get().is_none() {
+                return Err(io::Error::other("stem was not finalized"));
+            }
             if file.metadata()?.len() != file.expected_len {
                 return Err(io::Error::other("staged stem length changed"));
             }
@@ -1226,10 +1252,11 @@ mod tests {
     #[test]
     fn changed_staged_batch_never_publishes_or_removes_foreign_files() {
         let (revision, stems) = fixture();
-        for change in ["missing", "short", "extra", "replace"] {
+        for change in ["missing", "short", "extra", "replace", "rewrite"] {
             let dir = crate::test_temp::TempDir::new("hex-stems-change");
             let path = dir.path().join("out");
             let mut foreign = None;
+            let mut rewritten = None;
             let result = render_stems_with_hook(
                 &path,
                 Arc::clone(&revision),
@@ -1251,6 +1278,15 @@ mod tests {
                         .unwrap()
                         .path();
                     match change {
+                        "rewrite" => {
+                            let mut file = OpenOptions::new().write(true).open(&stem).unwrap();
+                            file.write_all(b"keep").unwrap();
+                            file.set_modified(
+                                std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000),
+                            )
+                            .unwrap();
+                            rewritten = Some(stem);
+                        }
                         "missing" => fs::remove_file(stem).unwrap(),
                         "short" => fs::write(stem, b"short").unwrap(),
                         "extra" => {
@@ -1268,6 +1304,9 @@ mod tests {
             );
             assert!(result.is_err());
             assert!(!path.exists());
+            if let Some(file) = rewritten {
+                assert!(fs::read(file).unwrap().starts_with(b"keep"));
+            }
             if let Some(other) = foreign {
                 assert_eq!(fs::read(other).unwrap(), b"keep");
             }
