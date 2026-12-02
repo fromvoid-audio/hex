@@ -96,6 +96,9 @@ pub(super) fn build_overdub_or_place_command(
             },
         });
     }
+    if overlapping.iter().any(|clip| !clip.volume().is_unity()) {
+        return Err("capture overdub cannot preserve clip volume across these clip boundaries");
+    }
     if overlapping
         .iter()
         .any(|clip| !clip.expression_lanes().is_empty())
