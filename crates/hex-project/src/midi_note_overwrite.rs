@@ -17,23 +17,39 @@ pub(crate) fn validate_occupancy(notes: &[MidiNote]) -> Result<(), Invalid> {
     if notes.len() > MAX_NOTES {
         return Err(Invalid("midi note limit reached"));
     }
-    if notes.len() < 2 {
-        return Ok(());
+    // Recordings are normally chronological within each pitch. Adjacent
+    // gates are valid. A backwards step may be a legitimate reordered
+    // source, so fall back to the order-independent check in that case.
+    let mut ends = [0; 128];
+    for note in notes {
+        let (pitch, start, end) = occupancy_interval(note)?;
+        let previous = &mut ends[usize::from(pitch)];
+        if start < *previous {
+            return validate_unordered_occupancy(notes);
+        }
+        *previous = end;
     }
+    Ok(())
+}
+
+fn occupancy_interval(note: &MidiNote) -> Result<(u8, u64, u64), Invalid> {
+    if note.pitch > 127 || note.duration == BeatTime::ZERO {
+        return Err(Invalid("invalid midi note occupancy"));
+    }
+    let start = note.start.raw();
+    let end = start
+        .checked_add(note.duration.raw())
+        .ok_or(Invalid("midi note end overflow"))?;
+    Ok((note.pitch, start, end))
+}
+
+fn validate_unordered_occupancy(notes: &[MidiNote]) -> Result<(), Invalid> {
     let mut intervals = Vec::new();
     intervals
         .try_reserve_exact(notes.len())
         .map_err(|_| Invalid("could not reserve midi note occupancy validation"))?;
     for note in notes {
-        if note.pitch > 127 || note.duration == BeatTime::ZERO {
-            return Err(Invalid("invalid midi note occupancy"));
-        }
-        let end = note
-            .start
-            .raw()
-            .checked_add(note.duration.raw())
-            .ok_or(Invalid("midi note end overflow"))?;
-        intervals.push((note.pitch, note.start.raw(), end));
+        intervals.push(occupancy_interval(note)?);
     }
     intervals.sort_unstable();
     if intervals.windows(2).any(|pair| {
@@ -383,6 +399,39 @@ mod tests {
             channel: 0,
             velocity: 100,
         }
+    }
+
+    #[test]
+    fn chronological_occupancy_matches_sorted_validation() {
+        let mut notes: Vec<_> = (0..512)
+            .map(|i| MidiNote {
+                id: NoteId(i + 1),
+                start: BeatTime::from_raw(i / 16),
+                duration: BeatTime::from_raw(1),
+                pitch: (i % 16) as u8,
+                channel: 0,
+                velocity: 100,
+                active: true,
+                expression: Default::default(),
+                expression_points: vec![],
+            })
+            .collect();
+        for rotation in [0, 19, 235] {
+            notes.rotate_left(rotation);
+            assert_eq!(validate_occupancy(&notes), Ok(()));
+            for i in [0, 23, 498] {
+                notes[i].duration = BeatTime::from_raw(2);
+                assert_eq!(
+                    validate_occupancy(&notes),
+                    validate_unordered_occupancy(&notes)
+                );
+                notes[i].duration = BeatTime::from_raw(1);
+            }
+        }
+        notes[0].start = BeatTime::from_raw(u64::MAX);
+        assert!(validate_occupancy(&notes[..1]).is_err());
+        notes[0].pitch = 128;
+        assert!(validate_occupancy(&notes).is_err());
     }
 
     #[test]
