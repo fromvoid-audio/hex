@@ -106,17 +106,6 @@ pub(crate) fn finish_ordered_take(
         ..
     } = &binding.target
     {
-        let remove: Vec<_> = if *overdub {
-            Vec::new()
-        } else {
-            project
-                .midi_source(*clip)
-                .ok_or("console midi recording source is missing")?
-                .notes()
-                .iter()
-                .map(|n| n.id())
-                .collect()
-        };
         let latest = binding.latest_grid_onset(
             *anchor_source_beat,
             pass_source_end.raw(),
@@ -144,6 +133,16 @@ pub(crate) fn finish_ordered_take(
             },
             |frame| binding.grid_beat(frame).map(BeatTime::raw),
         )?;
+        let mut remove = Vec::new();
+        if !*overdub {
+            let source = project
+                .midi_source(*clip)
+                .ok_or("console midi recording source is missing")?;
+            remove
+                .try_reserve_exact(source.notes().len())
+                .map_err(|_| "could not reserve console midi note replacements")?;
+            remove.extend(source.notes().iter().map(|note| note.id()));
+        }
         return Ok(Some(edit_clip_notes(*clip, remove, batch)));
     }
     // The recording window can start before the selected placement after
