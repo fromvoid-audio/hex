@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, Receiver, TryRecvError},
     },
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -58,7 +58,8 @@ struct RollingCollector {
     sample_rate: u32,
     history: Arc<Mutex<RollingHistory>>,
     buffered_frames: Arc<AtomicUsize>,
-    clear_requested: Arc<AtomicBool>,
+    epoch: u64,
+    buffered_epoch: Arc<AtomicU64>,
     stop: Arc<AtomicBool>,
     wake: Arc<(Mutex<bool>, Condvar)>,
 }
@@ -68,15 +69,22 @@ impl RollingCollector {
         if self.sample_rate == 0 {
             0.0
         } else {
-            self.buffered_frames.load(Ordering::Acquire) as f64 / f64::from(self.sample_rate)
+            self.current_frames() as f64 / f64::from(self.sample_rate)
         }
     }
 
-    /// Signal the background drain worker to clear the ring buffer without
-    /// acquiring `self.history` on the GPUI UI thread.
-    fn request_clear(&self) {
-        self.clear_requested.store(true, Ordering::Release);
-        self.buffered_frames.store(0, Ordering::Release);
+    fn current_frames(&self) -> usize {
+        if self.buffered_epoch.load(Ordering::Acquire) == self.epoch {
+            self.buffered_frames.load(Ordering::Acquire)
+        } else {
+            0
+        }
+    }
+
+    fn switched(&mut self, generation: u64, source: RollingSource, epoch: u64) {
+        self.generation = generation;
+        self.source = source;
+        self.epoch = epoch;
         self.notify_worker(false);
     }
 
@@ -376,12 +384,13 @@ impl EditorView {
                 {
                     let history = Arc::new(Mutex::new(history));
                     let buffered_frames = Arc::new(AtomicUsize::new(0));
-                    let clear_requested = Arc::new(AtomicBool::new(false));
+                    let epoch = reader.initial_epoch();
+                    let buffered_epoch = Arc::new(AtomicU64::new(0));
                     let stop = Arc::new(AtomicBool::new(false));
                     let wake = Arc::new((Mutex::new(false), Condvar::new()));
                     let thread_history = Arc::clone(&history);
                     let thread_buffered = Arc::clone(&buffered_frames);
-                    let thread_clear = Arc::clone(&clear_requested);
+                    let thread_epoch = Arc::clone(&buffered_epoch);
                     let thread_stop = Arc::clone(&stop);
                     let thread_wake = Arc::clone(&wake);
                     if std::thread::Builder::new()
@@ -389,12 +398,11 @@ impl EditorView {
                         .spawn(move || {
                             while !thread_stop.load(Ordering::Acquire) {
                                 if let Ok(mut guard) = thread_history.lock() {
-                                    if thread_clear.swap(false, Ordering::AcqRel) {
-                                        guard.clear();
-                                    }
+                                    // History resets on the first packet of each epoch.
                                     guard.drain(&mut reader);
                                     thread_buffered
                                         .store(guard.buffered_frames(), Ordering::Release);
+                                    thread_epoch.store(guard.epoch(), Ordering::Release);
                                 }
                                 if reader.is_disconnected() || thread_stop.load(Ordering::Acquire) {
                                     break;
@@ -402,7 +410,6 @@ impl EditorView {
                                 let (lock, cvar) = &*thread_wake;
                                 if let Ok(stopped) = lock.lock()
                                     && !*stopped
-                                    && !thread_clear.load(Ordering::Acquire)
                                 {
                                     let _ = cvar.wait_timeout(stopped, Duration::from_millis(15));
                                 }
@@ -417,7 +424,8 @@ impl EditorView {
                             sample_rate: rate,
                             history,
                             buffered_frames,
-                            clear_requested,
+                            epoch,
+                            buffered_epoch,
                             stop,
                             wake,
                         });
@@ -458,12 +466,14 @@ impl EditorView {
             } else {
                 desired_source
             };
-            if let Some(audio) = self.audio.as_mut() {
-                let _ = audio.control.set_rolling_source(generation, next_source);
-            }
-            collector.request_clear();
-            collector.generation = generation;
-            collector.source = next_source;
+            let Some(audio) = self.audio.as_mut() else {
+                return changed;
+            };
+            let Ok(epoch) = audio.control.set_rolling_source(generation, next_source) else {
+                // Retry on the next poll without relabeling the old audio.
+                return changed;
+            };
+            collector.switched(generation, next_source, epoch);
             self.device_panel.sample_recorder.rolling_source = Some(next_source);
             changed = true;
         }
@@ -486,18 +496,25 @@ impl EditorView {
         } else {
             RollingSource::Track(selected.value())
         };
+        if let Some(collector) = self.device_panel.sample_recorder.rolling.as_mut() {
+            let Some(audio) = self.audio.as_mut() else {
+                self.device_panel.sample_recorder.error =
+                    Some("rolling audio output unavailable".into());
+                return;
+            };
+            match audio
+                .control
+                .set_rolling_source(self.project_generation, next)
+            {
+                Ok(epoch) => collector.switched(self.project_generation, next, epoch),
+                Err(error) => {
+                    self.device_panel.sample_recorder.error = Some(error.0.into());
+                    return;
+                }
+            }
+        }
         self.device_panel.sample_recorder.rolling_source = Some(next);
         self.device_panel.sample_recorder.error = None;
-        if let Some(collector) = self.device_panel.sample_recorder.rolling.as_mut() {
-            if let Some(audio) = self.audio.as_mut() {
-                let _ = audio
-                    .control
-                    .set_rolling_source(self.project_generation, next);
-            }
-            collector.request_clear();
-            collector.source = next;
-            collector.generation = self.project_generation;
-        }
     }
 
     pub(super) fn keep_rolling_capture(&mut self) {
@@ -515,7 +532,7 @@ impl EditorView {
                 Some("rolling audio recorder is waiting for active audio output".into());
             return;
         };
-        if collector.buffered_frames.load(Ordering::Acquire) == 0 {
+        if collector.generation != self.project_generation || collector.current_frames() == 0 {
             self.device_panel.sample_recorder.visible = true;
             self.device_panel.sample_recorder.error = Some("rolling audio buffer is empty".into());
             return;
@@ -527,6 +544,7 @@ impl EditorView {
                 |name| format!("rolling · {name}"),
             ),
         };
+        let epoch = collector.epoch;
         let history = Arc::clone(&collector.history);
         let document = self
             .state
@@ -543,10 +561,15 @@ impl EditorView {
                 let result = (|| {
                     // Snapshot on the background worker so the GPUI UI thread
                     // never locks `history` or copies 23-92 MB of PCM.
-                    let snapshot = history
-                        .lock()
-                        .map_err(|_| "rolling audio buffer is unavailable".to_owned())?
-                        .snapshot();
+                    let snapshot = {
+                        let history = history
+                            .lock()
+                            .map_err(|_| "rolling audio buffer is unavailable".to_owned())?;
+                        if history.epoch() != epoch {
+                            return Err("rolling audio source changed before keep".into());
+                        }
+                        history.snapshot()
+                    };
                     if snapshot.frames.is_empty() {
                         return Err("rolling audio buffer is empty".into());
                     }
@@ -1107,11 +1130,25 @@ mod tests {
                 sample_rate: 48_000,
                 history: Arc::clone(&shared_history),
                 buffered_frames: Arc::new(AtomicUsize::new(128)),
-                clear_requested: Arc::new(AtomicBool::new(false)),
+                epoch: 0,
+                buffered_epoch: Arc::new(AtomicU64::new(0)),
                 stop: Arc::new(AtomicBool::new(true)),
                 wake: Arc::new((Mutex::new(true), Condvar::new())),
             });
             cx.notify();
+        });
+        editor.update(&mut visual, |view, _| {
+            let collector = view.device_panel.sample_recorder.rolling.as_mut().unwrap();
+            collector.epoch = 1;
+            assert_eq!(collector.buffered_seconds(), 0.0);
+            view.keep_rolling_capture();
+            assert!(view.device_panel.sample_recorder.keep_job.is_none());
+            view.device_panel
+                .sample_recorder
+                .rolling
+                .as_mut()
+                .unwrap()
+                .epoch = 0;
         });
         visual.simulate_keystrokes("cmd-shift-k");
         visual.run_until_parked();
@@ -1189,7 +1226,8 @@ mod tests {
                 sample_rate: 48_000,
                 history: Arc::clone(&shared_history),
                 buffered_frames: Arc::new(AtomicUsize::new(4800)),
-                clear_requested: Arc::new(AtomicBool::new(false)),
+                epoch: 0,
+                buffered_epoch: Arc::new(AtomicU64::new(0)),
                 stop,
                 wake,
             });
