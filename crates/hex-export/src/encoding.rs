@@ -68,9 +68,7 @@ pub(crate) fn write_wav(
             let bytes = &mut encoded_block[..count * frame_bytes];
             clipped += format::encode_wav_block(encoding, quantiser, slice, position, bytes)?;
             write_all(&mut writer, bytes, "write samples")?;
-            if apply_gain {
-                buffered.control.advance(count);
-            }
+            buffered.control.advance(count);
             offset += count;
             position = position.wrapping_add(count as u64);
         }
@@ -208,9 +206,7 @@ pub(crate) fn write_flac(
             )?;
             flac.write_stereo_frames(&pcm_block[..count])
                 .map_err(map_flac_encode_error)?;
-            if apply_gain {
-                buffered.control.advance(count);
-            }
+            buffered.control.advance(count);
             offset += count;
             position = position.wrapping_add(count as u64);
         }

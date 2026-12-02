@@ -209,6 +209,13 @@ pub fn render_prepared_with_options(
         buffers,
         control: control.clone(),
     };
+    // Buffered export always makes a final encoding pass, even at unity
+    // gain. Budget it and any conversion before rendering can appear complete.
+    control.add_total(
+        conversion
+            .as_ref()
+            .map_or(frames, |plan| plan.output_frames() * 2),
+    );
     discard_latency(&mut renderer, latency)?;
 
     let mut rendered_peak = 0.0_f32;
@@ -248,9 +255,6 @@ pub fn render_prepared_with_options(
     control.check()?;
 
     let output_frames = processed.len() as u64;
-    if applied_gain.linear != 1.0 {
-        control.add_total(output_frames);
-    }
     let output_start = if target_rate == source_rate { start } else { 0 };
     publish_encoded_with_gain(
         path,
@@ -288,10 +292,10 @@ impl BlockRenderer for BufferedExportRenderer {
             .ok_or(ExportError::Invalid("buffered export underrun"))?;
         if self.gain != 1.0 {
             crate::post::apply_gain_into(&self.frames[self.offset..end], out, self.gain);
-            self.control.advance(out.len());
         } else {
             out.copy_from_slice(&self.frames[self.offset..end]);
         }
+        self.control.advance(out.len());
         self.offset = end;
         Ok(())
     }
