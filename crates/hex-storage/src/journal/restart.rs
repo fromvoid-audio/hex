@@ -110,8 +110,8 @@ fn restart_with_hooks(
         bytes.extend_from_slice(&next.to_le_bytes());
         let mut temp = replacement::prepare_temp(parent(&token.path), &bytes, None)?;
         outcome.preserved_path = Some(preserve(&token.path, &token.bytes)?);
-        check()?;
         before_publish()?;
+        check()?;
         fs::rename(&temp.path, &token.path)?;
         temp.disarm();
         change = JournalChange::CheckpointPublished;
@@ -292,6 +292,25 @@ mod tests {
         ));
         assert!(outcome.journal.is_none() && outcome.preserved_path.is_none());
         assert_eq!(fs::read(&path).unwrap(), foreign);
+    }
+
+    #[test]
+    fn restart_refuses_intervening_edits_after_preserving_the_original() {
+        let fixture = Fixture::new();
+        let (path, original, token) = fixture.unsupported();
+        let outcome = restart_with_hooks(
+            &token,
+            &Project::new(48_000).unwrap(),
+            || fs::write(&path, b"replaced"),
+            |_| Ok(()),
+        );
+        assert!(matches!(
+            outcome.result,
+            Err(StorageError::JournalConflict { .. })
+        ));
+        assert!(outcome.journal.is_none());
+        assert_eq!(fs::read(path).unwrap(), b"replaced");
+        assert_eq!(fs::read(outcome.preserved_path.unwrap()).unwrap(), original);
     }
 
     #[test]

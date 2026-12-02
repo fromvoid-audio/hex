@@ -454,3 +454,60 @@ fn missing_history_rate_uses_even_a_low_transport_rate() {
         assert_eq!(phrase.notes[0].end_frame, 100 + u64::from(expected));
     }
 }
+
+#[test]
+fn a_new_clock_cannot_relabel_earlier_playing_anchors() {
+    let (editor, track) = instrument_project();
+    let mut buf = CaptureMidiBuffer::new();
+    let release = CaptureTransportClock {
+        playing: true,
+        arrangement_frame: 4800,
+        sample_rate: 48000,
+    };
+    buf.push(CaptureMidiEvent {
+        generation: 0,
+        track,
+        timestamp_ns: 0,
+        transport: CaptureTransportClock {
+            playing: true,
+            arrangement_frame: 0,
+            sample_rate: 44100,
+        },
+        kind: CaptureMidiEventKind::NoteOn {
+            channel: 0,
+            pitch: 60,
+            velocity: 100,
+        },
+    });
+    buf.push(CaptureMidiEvent {
+        generation: 0,
+        track,
+        timestamp_ns: 100_000_000,
+        transport: release,
+        kind: CaptureMidiEventKind::NoteOff {
+            channel: 0,
+            pitch: 60,
+        },
+    });
+    let old = buf
+        .extract_latest_phrase(0, track, 100_000_000, release)
+        .unwrap();
+    assert_eq!(old.sample_rate, 44_100);
+    assert_eq!(old.notes[0].end_frame, 4410);
+    let target = CaptureTarget::Arrangement {
+        cursor_frame: 0,
+        overdub: false,
+    };
+    assert_eq!(
+        build_capture_midi(editor.project(), &old, target).err(),
+        Some("captured midi timeline sample rate changed")
+    );
+    push_note(&mut buf, track, 64, 200, 300, true, 9600, 14400);
+    let current = buf
+        .extract_latest_phrase(0, track, 300_000_000, release)
+        .unwrap();
+    assert_eq!(current.sample_rate, 48_000);
+    assert_eq!(current.notes.len(), 1);
+    assert_eq!(current.notes[0].start_frame, 9600);
+    assert_eq!(current.notes[0].pitch, 64);
+}
