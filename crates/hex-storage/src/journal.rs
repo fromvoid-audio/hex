@@ -1,5 +1,5 @@
 //! One complete checkpoint per slot; no backup history or implicit recovery.
-use crate::{FileToken, JournalChange, StorageError, encode, replacement};
+use crate::{JournalChange, StorageError, encode, replacement};
 mod restart;
 mod slot_lock;
 mod untitled_slot;
@@ -293,25 +293,19 @@ fn decode(path: &Path, bytes: &[u8]) -> Result<Project, StorageError> {
     if bytes.get(..8) != Some(MAGIC) {
         return Err(StorageError::Invalid("unrecognized recovery journal"));
     }
-    let _generation = generation(bytes)?;
-    let mut envelope = bytes[..bytes.len() - 8].to_vec();
-    envelope[..8].copy_from_slice(b"HEXRCVY\0");
-    let (project, _token): (Project, FileToken) =
-        replacement::decode_envelope(&envelope, &bound_name(path, &envelope)?)?;
-    Ok(project)
-}
-
-/// The target name a journal at `path` may carry. A case-only or Unicode-
-/// normalization rename leaves the old name inside the checkpoint; adopt it only
-/// when that stored name still reaches this same file on this filesystem.
-fn bound_name(path: &Path, envelope: &[u8]) -> Result<String, StorageError> {
-    let name = basename(path)?;
-    let (stored, _) = replacement::parse_envelope(envelope)?;
-    let plain_component = Path::new(stored).file_name() == Some(stored.as_ref());
-    if stored != name && plain_component && same_file(path, &parent(path).join(stored)) {
-        return Ok(stored.to_owned());
+    generation(bytes)?;
+    let (stored, payload) = replacement::parse_framed_payload(&bytes[..bytes.len() - 8], MAGIC)?;
+    // Case or Unicode normalization can change a filename without changing
+    // the file. Never trust an alias unless it still resolves to this slot.
+    if stored != basename(path)?
+        && (Path::new(stored).file_name() != Some(stored.as_ref())
+            || !same_file(path, &parent(path).join(stored)))
+    {
+        return Err(StorageError::Invalid(
+            "recovery sidecar belongs to a different project target; use save as",
+        ));
     }
-    Ok(name)
+    crate::decode(payload)
 }
 
 fn same_file(left: &Path, right: &Path) -> bool {
@@ -914,4 +908,19 @@ mod tests {
             .expect("checkpoint under new name");
         assert_eq!(load_journal(&renamed).expect("new checkpoint"), second);
     }
+}
+
+#[test]
+fn journal_framing_borrows_payload_and_keeps_sidecar_magic_distinct() {
+    let mut bytes = replacement::encode_envelope("song", b"payload").unwrap();
+    assert!(replacement::parse_framed_payload(&bytes, MAGIC).is_err());
+    bytes[..8].copy_from_slice(MAGIC);
+    assert!(replacement::parse_envelope(&bytes).is_err());
+    let (name, payload) = replacement::parse_framed_payload(&bytes, MAGIC).unwrap();
+    assert_eq!(name, "song");
+    assert_eq!(payload, b"payload");
+    assert_eq!(
+        payload.as_ptr(),
+        bytes[bytes.len() - payload.len()..].as_ptr()
+    );
 }
