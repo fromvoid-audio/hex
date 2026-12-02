@@ -57,31 +57,3 @@ pub(super) fn project_session_note(
     };
     Ok((start, end - start, raw_start))
 }
-
-pub(super) fn project_expression_points(
-    samples: &[RecordedExpressionSample],
-    duration_raw: u64,
-    mut offset_raw: impl FnMut(u64) -> Result<u64, &'static str>,
-) -> Result<Vec<hex_project::NoteExpressionPoint>, &'static str> {
-    let mut out: Vec<hex_project::NoteExpressionPoint> = Vec::with_capacity(samples.len());
-    for sample in samples {
-        let off = offset_raw(sample.frame)?.min(duration_raw);
-        let point = hex_project::NoteExpressionPoint {
-            offset: BeatTime::from_raw(off),
-            pitch_offset_cents: sample.pitch_offset_cents,
-            timbre: sample.timbre,
-            pressure: sample.pressure,
-        };
-        if let Some(last) = out.last_mut() {
-            if off == last.offset.raw() {
-                *last = point;
-                continue;
-            }
-            if off < last.offset.raw() {
-                return Err("midi expression beat offsets are not ascending");
-            }
-        }
-        out.push(point);
-    }
-    Ok(out)
-}

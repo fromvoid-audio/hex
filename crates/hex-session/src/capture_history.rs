@@ -66,3 +66,38 @@ pub(crate) fn compact_expression_plateau<T>(
         samples.remove(samples.len() - 2);
     }
 }
+
+/// Projected offsets are relative to the gate. Equal offsets keep the last
+/// controller value, even when the curve has reached its point limit.
+pub(crate) fn expression_points(
+    duration: u64,
+    samples: impl ExactSizeIterator<Item = Result<(u64, hex_project::NoteExpression), &'static str>>,
+) -> Result<Vec<hex_project::NoteExpressionPoint>, &'static str> {
+    use hex_project::{BeatTime, MAX_NOTE_EXPRESSION_POINTS, NoteExpressionPoint};
+    let mut points: Vec<NoteExpressionPoint> =
+        Vec::with_capacity(samples.len().min(MAX_NOTE_EXPRESSION_POINTS));
+    for sample in samples {
+        let (raw, expr) = sample?;
+        let offset = BeatTime::from_raw(raw.min(duration));
+        let point = NoteExpressionPoint {
+            offset,
+            pitch_offset_cents: expr.pitch_offset_cents,
+            timbre: expr.timbre,
+            pressure: expr.pressure,
+        };
+        if let Some(last) = points.last_mut() {
+            if last.offset == offset {
+                *last = point;
+                continue;
+            }
+            if last.offset > offset {
+                return Err("midi expression beat offsets are not ascending");
+            }
+        }
+        if points.len() == MAX_NOTE_EXPRESSION_POINTS {
+            return Err("too many captured expression points");
+        }
+        points.push(point);
+    }
+    Ok(points)
+}
