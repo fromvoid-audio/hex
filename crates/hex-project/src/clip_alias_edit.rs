@@ -203,7 +203,7 @@ impl Plan {
                     writes.push(Write {
                         source,
                         clip,
-                        command: edit.command(project, clip, false)?,
+                        command: edit.audio_command(project, clip)?,
                         before_audio: project.clip(clip).cloned(),
                         prefix: BeatTime::ZERO,
                     });

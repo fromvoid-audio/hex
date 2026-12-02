@@ -178,17 +178,12 @@ impl ClipEdit {
             Self::Active { .. } | Self::Flavor { .. } | Self::Rename { .. } | Self::Delete
         )
     }
-    pub(crate) fn command(
+    pub(crate) fn audio_command(
         &self,
         project: &Project,
         clip: ClipId,
-        midi: bool,
     ) -> Result<Command, Invalid> {
         Ok(match self {
-            Self::Active { active } => Command::SetClipActive {
-                clip,
-                active: *active,
-            },
             Self::GainBy { millidb } => Command::SetAudioClipGain {
                 clip,
                 millidb: project
@@ -274,19 +269,9 @@ impl ClipEdit {
                 clip,
                 looping: *looping,
             },
-            Self::Flavor { flavor } => Command::SetClipFlavor {
-                clip,
-                flavor: *flavor,
-            },
-            Self::Rename { name } => {
-                crate::edit::name_valid(name)?;
-                Command::RenameClip {
-                    clip,
-                    name: name.clone(),
-                }
+            Self::Active { .. } | Self::Flavor { .. } | Self::Rename { .. } | Self::Delete => {
+                return Err(Invalid("expected an audio-only clip edit"));
             }
-            Self::Delete if midi => Command::RemoveMidiClip(clip),
-            Self::Delete => Command::RemoveClip(clip),
         })
     }
 }
@@ -362,6 +347,35 @@ pub(crate) fn apply(
     }
 
     match edit {
+        ClipEdit::Delete => {
+            for track in &mut project.tracks {
+                let mut ids = track
+                    .clips()
+                    .iter()
+                    .map(|clip| clip.id())
+                    .chain(track.midi_clips().iter().map(|clip| clip.id()));
+                if !ids.any(|id| selected.contains(&id)) {
+                    continue;
+                }
+                // Copy only survivors. History may still own the complete original row.
+                track.content = TrackContent {
+                    audio_clips: track
+                        .clips()
+                        .iter()
+                        .filter(|clip| !selected.contains(&clip.id()))
+                        .cloned()
+                        .collect(),
+                    midi_clips: track
+                        .midi_clips()
+                        .iter()
+                        .filter(|clip| !selected.contains(&clip.id()))
+                        .cloned()
+                        .collect(),
+                }
+                .into();
+            }
+            return Ok(Created::None);
+        }
         ClipEdit::Active { active } => {
             edit_metadata(
                 project,
@@ -411,54 +425,14 @@ pub(crate) fn apply(
                 .try_reserve(1)
                 .map_err(|_| Invalid("could not reserve clip edit member"))?;
             row(&mut candidate, index)?.audio_clips.push(source.clone());
-            let command = edit.command(&candidate, source.id(), false)?;
+            let command = edit.audio_command(&candidate, source.id())?;
             candidate.apply(command)?;
             let active = &mut row(&mut candidate, index)?.audio_clips;
-            if matches!(edit, ClipEdit::Delete) {
-                if !active.is_empty() {
-                    return Err(Invalid("clip deletion retained an unexpected member"));
-                }
-            } else {
-                let changed = active.pop().ok_or(Invalid("clip edit lost its member"))?;
-                if !active.is_empty() || changed.id() != source.id() {
-                    return Err(Invalid("clip edit changed member identity"));
-                }
-                *source = changed;
+            let changed = active.pop().ok_or(Invalid("clip edit lost its member"))?;
+            if !active.is_empty() || changed.id() != source.id() {
+                return Err(Invalid("clip edit changed member identity"));
             }
-        }
-        if !edit.audio_only() {
-            for source in &mut original.midi_clips {
-                if !selected.contains(&source.id()) {
-                    continue;
-                }
-                row(&mut candidate, index)?
-                    .midi_clips
-                    .try_reserve(1)
-                    .map_err(|_| Invalid("could not reserve clip edit member"))?;
-                row(&mut candidate, index)?.midi_clips.push(source.clone());
-                let command = edit.command(&candidate, source.id(), true)?;
-                candidate.apply(command)?;
-                let active = &mut row(&mut candidate, index)?.midi_clips;
-                if matches!(edit, ClipEdit::Delete) {
-                    if !active.is_empty() {
-                        return Err(Invalid("clip deletion retained an unexpected member"));
-                    }
-                } else {
-                    let changed = active.pop().ok_or(Invalid("clip edit lost its member"))?;
-                    if !active.is_empty() || changed.id() != source.id() {
-                        return Err(Invalid("clip edit changed member identity"));
-                    }
-                    *source = changed;
-                }
-            }
-        }
-        if matches!(edit, ClipEdit::Delete) {
-            original
-                .audio_clips
-                .retain(|clip| !selected.contains(&clip.id()));
-            original
-                .midi_clips
-                .retain(|clip| !selected.contains(&clip.id()));
+            *source = changed;
         }
     }
     for (track, original) in candidate.tracks.iter_mut().zip(rows) {
