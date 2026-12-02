@@ -153,7 +153,7 @@ impl Waveform {
         if self.bins.len() != layout.bin_count {
             return None;
         }
-        // Only a peak-only browser preview can have bins in another time
+        // Only a peak-only preview can have bins in another time
         // domain. Round outwards so a narrow query never drops a transient.
         let grid_frames = layout.boundary(layout.bin_count);
         let (start, end) = if grid_frames == self.source_frames {

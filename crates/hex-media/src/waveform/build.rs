@@ -134,6 +134,23 @@ impl Waveform {
         Self::build_peaks_unchecked(source_frames, bins)
     }
 
+    /// Keep the original peak-bin geometry when displaying a preview
+    /// across a converted playback extent. No source PCM is retained.
+    pub fn from_preview_peaks(
+        original_frames: usize,
+        playback_frames: usize,
+        bins: Vec<[Peak; 2]>,
+    ) -> Result<Self, ImportError> {
+        if bins.len() > playback_frames {
+            return Err(ImportError::LimitExceeded(
+                "invalid preview waveform extent",
+            ));
+        }
+        let mut waveform = Self::from_peaks(original_frames, bins)?;
+        waveform.source_frames = playback_frames;
+        Ok(waveform)
+    }
+
     fn build_peaks_unchecked(
         source_frames: usize,
         bins: Vec<[Peak; 2]>,
