@@ -237,6 +237,7 @@ struct TrackRoute {
 
 #[derive(Clone, Copy)]
 struct TransitionMoment {
+    has_midi_routes: bool,
     target_frame: u64,
     target_beat: BeatTime,
     immediate: bool,
