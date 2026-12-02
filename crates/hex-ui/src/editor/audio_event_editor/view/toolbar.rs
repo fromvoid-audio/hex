@@ -1,0 +1,198 @@
+//! Audio event editor toolbar and retained-source navigation controls.
+
+use super::super::*;
+use crate::editor::{waveform, zoom_fit};
+use crate::theme;
+use gpui::{Context, Div, div, prelude::*, px, rgb};
+
+pub(super) fn toolbar(
+    view: &EditorView,
+    preview: &hex_project::AudioEvents,
+    cx: &mut Context<EditorView>,
+) -> Div {
+    let retained = view
+        .audio_detail
+        .event
+        .selected
+        .and_then(|id| preview.events.iter().find(|event| event.id == id))
+        .and_then(|event| preview.sources.iter().find(|root| root.id == event.source));
+    let retained_label = view
+        .audio_detail
+        .event
+        .retained_selection
+        .as_ref()
+        .and_then(|(path, id)| {
+            let root = retained.filter(|root| Some(&root.id) == path.first())?;
+            let events = retained_events(&root.clip, &path[1..])?;
+            let event = events.events.iter().find(|event| event.id == *id)?;
+            Some(format!(
+                "source level {} · event {} · {}",
+                path.len(),
+                id,
+                if event.active { "active" } else { "inactive" }
+            ))
+        });
+    let retained_controls = retained.map(|_| {
+        div()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(
+                waveform::button(
+                    "src",
+                    "select retained source events · / toggles activation",
+                    ("audio-retained-source", 0),
+                )
+                .debug_selector(|| "audio-retained-source".into())
+                .on_click(cx.listener(|view, _, window, cx| {
+                    view.audio_detail.focus.focus(window);
+                    if view.activation_gesture_blocked()
+                        || view.audio_detail.event.pending.is_some()
+                        || view.audio_detail.event.gesture.is_some()
+                    {
+                        return;
+                    }
+                    if view.audio_detail.event.retained_selection.is_some() {
+                        view.audio_detail.event.retained_selection = None;
+                    } else {
+                        view.event_retained_step(true);
+                    }
+                    cx.notify();
+                })),
+            )
+            .children(retained_label.as_ref().map(|label| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_1()
+                    .child(
+                        waveform::button("↑", "parent retained source", ("audio-retained-up", 0))
+                            .debug_selector(|| "audio-retained-up".into())
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.audio_detail.focus.focus(window);
+                                view.event_retained_depth(false);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        waveform::button(
+                            "‹",
+                            "previous retained source event",
+                            ("audio-retained-prev", 0),
+                        )
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.audio_detail.focus.focus(window);
+                            view.event_retained_step(false);
+                            cx.notify();
+                        })),
+                    )
+                    .child(
+                        waveform::button("↓", "open retained source", ("audio-retained-down", 0))
+                            .debug_selector(|| "audio-retained-down".into())
+                            .on_click(cx.listener(|view, _, window, cx| {
+                                view.audio_detail.focus.focus(window);
+                                view.event_retained_depth(true);
+                                cx.notify();
+                            })),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(rgb(theme::color(theme::PaletteRole::SecondaryText)))
+                            .child(theme::text(label.clone())),
+                    )
+                    .child(
+                        waveform::button(
+                            "›",
+                            "next retained source event",
+                            ("audio-retained-next", 0),
+                        )
+                        .on_click(cx.listener(|view, _, window, cx| {
+                            view.audio_detail.focus.focus(window);
+                            view.event_retained_step(true);
+                            cx.notify();
+                        })),
+                    )
+            }))
+    });
+    let grid = view.audio_detail.event.grid;
+    div()
+        .h(px(22.0))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .gap_1()
+        .child(
+            waveform::button("✂", "split audio event · e", ("audio-event-split", 0)).on_click(
+                cx.listener(|view, _, window, cx| {
+                    view.audio_detail.focus.focus(window);
+                    view.event_split();
+                    cx.notify();
+                }),
+            ),
+        )
+        .child(
+            waveform::button(
+                "−",
+                "delete audio event or time range",
+                ("audio-event-delete", 0),
+            )
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.audio_detail.focus.focus(window);
+                view.event_delete();
+                cx.notify();
+            })),
+        )
+        .child(
+            waveform::button(
+                grid.label(),
+                "event grid · cmd+4 toggle · hold cmd to invert snap",
+                ("audio-event-grid", 0),
+            )
+            .w(px(72.0))
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.audio_detail.focus.focus(window);
+                view.audio_detail.event.grid = view.audio_detail.event.grid.toggled();
+                view.audio_detail.event.gesture = None;
+                cx.notify();
+            })),
+        )
+        .child(
+            waveform::button(
+                "+",
+                "zoom audio events · cmd+plus",
+                ("audio-event-zoom-in", 0),
+            )
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.audio_detail.focus.focus(window);
+                view.event_zoom(true);
+                cx.notify();
+            })),
+        )
+        .child(
+            waveform::button(
+                "−",
+                "zoom out audio events · cmd+minus",
+                ("audio-event-zoom-out", 0),
+            )
+            .on_click(cx.listener(|view, _, window, cx| {
+                view.audio_detail.focus.focus(window);
+                view.event_zoom(false);
+                cx.notify();
+            })),
+        )
+        .child(view.zoom_fit_button(zoom_fit::Target::Audio, false, cx))
+        .child(view.zoom_fit_button(zoom_fit::Target::Audio, true, cx))
+        .children(retained_controls)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .truncate()
+                .text_xs()
+                .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                .child(theme::text(
+                    "drag ruler for time · drag event to move · cmd for free",
+                )),
+        )
+}
