@@ -119,6 +119,10 @@ impl CaptureMidiIngress {
             self.report_loss();
             return;
         };
+        self.push_in_context(kind, context);
+    }
+
+    fn push_in_context(&self, kind: CaptureMidiEventKind, context: CaptureContext) {
         let CaptureContext {
             generation,
             track: Some(track),
@@ -159,15 +163,6 @@ impl CaptureMidiIngress {
         self.has_pending.store(true, Release);
     }
 
-    pub(super) fn hardware_input_lost(&self) {
-        if self
-            .snapshot()
-            .is_none_or(|s| s.track.is_some() && !s.recording_midi)
-        {
-            self.report_loss();
-        }
-    }
-
     #[cfg(test)]
     pub(super) fn missed_input(&self) -> bool {
         self.incomplete.load(Acquire)
@@ -180,65 +175,10 @@ impl CaptureMidiIngress {
         }
         self.has_pending.store(true, Release);
     }
-
-    /// Map a decoded hardware MIDI wire event into a Capture MIDI event.
-    pub(super) fn push_hardware_note_event(&self, event: hex_midi::NoteEvent) {
-        let kind = match event {
-            hex_midi::NoteEvent::On {
-                channel,
-                pitch,
-                velocity,
-            } => CaptureMidiEventKind::NoteOn {
-                channel,
-                pitch,
-                velocity,
-            },
-            hex_midi::NoteEvent::Off { channel, pitch, .. } => {
-                CaptureMidiEventKind::NoteOff { channel, pitch }
-            }
-            hex_midi::NoteEvent::ControlChange {
-                channel,
-                cc: 64,
-                value,
-            } => CaptureMidiEventKind::Sustain {
-                channel,
-                down: value >= 64,
-            },
-            hex_midi::NoteEvent::PolyPressure {
-                channel,
-                pitch,
-                value,
-            } => CaptureMidiEventKind::PolyPressure {
-                channel,
-                pitch,
-                value,
-            },
-            hex_midi::NoteEvent::NotePitchBend {
-                channel,
-                pitch,
-                cents,
-            } => CaptureMidiEventKind::NotePitchBend {
-                channel,
-                pitch,
-                cents,
-            },
-            hex_midi::NoteEvent::NoteTimbre {
-                channel,
-                pitch,
-                value,
-            } => CaptureMidiEventKind::NoteTimbre {
-                channel,
-                pitch,
-                value,
-            },
-            hex_midi::NoteEvent::AllNotesOff => CaptureMidiEventKind::AllNotesOff,
-            hex_midi::NoteEvent::ControlChange { .. } | hex_midi::NoteEvent::InputLost(_) => {
-                return;
-            }
-        };
-        self.push_live_event(kind);
-    }
 }
+
+mod hardware;
+pub(super) use hardware::HardwareCapture;
 
 pub(super) struct CaptureMidiState {
     ingress: Arc<CaptureMidiIngress>,

@@ -67,6 +67,7 @@ pub(super) struct ControllerInput {
     note_only: bool,
     note_only_state: Option<hex_lattice_contract::NativeDeviceState>,
     failed_expression_revision: Option<(u64, hex_project::TrackId, hex_project::DeviceId, u64)>,
+    note_capture: Option<Arc<super::capture_midi::HardwareCapture>>,
     note_input: Option<(
         Arc<hex_engine::computer_keyboard::ComputerKeyboardInput>,
         hex_engine::computer_keyboard::LiveNoteActivation,
@@ -269,6 +270,9 @@ impl ControllerInput {
         self.expression_prepared = false;
         self.note_only = false;
         self.note_only_state = None;
+        if let Some(capture) = self.note_capture.take() {
+            capture.close();
+        }
         if let Some((input, activation)) = self.note_input.take()
             && let Some(notes) = input.live_notes()
         {
