@@ -1,4 +1,5 @@
 //! Content-verified random-access audio reads (WAV, RF64/BW64, AIFF/AIFC, FLAC) over captured raw-file pages.
+use crate::file_identity::{check_metadata, open_source};
 use crate::{ImportError, WavReaderLimits, aiff, flac, media, wav};
 use hex_engine::Frame;
 use sha2::{Digest, Sha256};
@@ -138,8 +139,10 @@ impl VerifiedWavReader {
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<Self, ImportError> {
         let path = path.as_ref().to_path_buf();
-        let mut file = File::open(&path)?;
-        let before = file.metadata()?;
+        if cancelled() {
+            return Err(ImportError::Cancelled);
+        }
+        let (mut file, before) = open_source(&path)?;
         let captured_len = before.len();
         if captured_len > limits.reader.max_file_bytes {
             return Err(ImportError::LimitExceeded("input bytes"));
@@ -262,8 +265,8 @@ impl VerifiedWavReader {
         if cancelled() {
             return Err(ImportError::Cancelled);
         }
-        let file = File::open(&path)?;
-        check_metadata(&file, manifest.file_len(), manifest.modified())?;
+        let (file, before) = open_source(&path)?;
+        crate::file_identity::check_observation(&before, manifest.file_len(), manifest.modified())?;
         if manifest.file_len() > limits.reader.max_file_bytes {
             return Err(ImportError::LimitExceeded("input bytes"));
         }
@@ -912,19 +915,6 @@ fn page_len(file_len: u64, start: u64) -> Result<usize, ImportError> {
     }
     usize::try_from((file_len - start).min(PAGE_BYTES as u64))
         .map_err(|_| ImportError::Invalid("verified page length overflow"))
-}
-
-fn check_metadata(
-    file: &File,
-    captured_len: u64,
-    captured_modified: SystemTime,
-) -> Result<(), ImportError> {
-    let current = file.metadata()?;
-    let modified = current.modified()?;
-    if current.len() != captured_len || modified != captured_modified {
-        return Err(ImportError::SourceChanged);
-    }
-    Ok(())
 }
 
 fn source_changed_io() -> io::Error {

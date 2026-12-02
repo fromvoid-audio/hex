@@ -17,6 +17,9 @@ hex-engine = { path = "../hex-engine" }
 hex-project = { path = "../hex-project" }
 sha2 = "=0.11.0"
 
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.190"
+
 [dev-dependencies]
 hex-devices = { path = "../hex-devices" }
 hex-lattice = { path = "../hex-lattice" }

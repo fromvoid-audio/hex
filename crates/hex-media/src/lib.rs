@@ -11,7 +11,6 @@
 use hex_engine::Audio;
 use std::{
     fmt,
-    fs::File,
     io::{self, Read},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
@@ -231,8 +230,8 @@ pub fn decode_wav_file_cancellable(
 ) -> Result<DecodedAudio, ImportError> {
     cancelled(cancel)?;
     let path = path.as_ref().to_path_buf();
-    let mut file = File::open(&path)?;
-    let before = file_identity::Observation::of(&file.metadata()?);
+    let (mut file, metadata) = file_identity::open_source(&path)?;
+    let before = file_identity::Observation::of(&metadata);
     let bytes = read_bounded(&mut file, limits.max_file_bytes, cancel)?;
     let after = file_identity::Observation::of(&file.metadata()?);
     let file_identity = file_identity::stable_identity(before, after, bytes.len())?;
@@ -273,8 +272,8 @@ pub fn recover_wav_file(
     limits: Limits,
 ) -> Result<(DecodedAudio, Option<WavTruncation>), ImportError> {
     let path = path.as_ref().to_path_buf();
-    let mut file = File::open(&path)?;
-    let before = file_identity::Observation::of(&file.metadata()?);
+    let (mut file, metadata) = file_identity::open_source(&path)?;
+    let before = file_identity::Observation::of(&metadata);
     let bytes = read_bounded(&mut file, limits.max_file_bytes, &NOT_CANCELLED)?;
     let after = file_identity::Observation::of(&file.metadata()?);
     let file_identity = file_identity::stable_identity(before, after, bytes.len())?;
@@ -443,6 +442,43 @@ mod tests {
             floats(&decode_wav(&file, LIMITS).expect("valid padded chunk"), 1),
             [[0.5, 0.5]]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn source_readers_accept_audio_links_but_never_wait_for_pipe_writers() {
+        let dir = crate::test_temp::TestTempDir::new("hex-media-open");
+        let real = dir.join("real.wav");
+        let link = dir.join("link.wav");
+        std::fs::write(&real, wav(1, 1, 16, &[0, 64])).unwrap();
+        std::os::unix::fs::symlink(real, &link).unwrap();
+        assert_eq!(decode_wav_file(&link, LIMITS).unwrap().path(), link);
+        let reader = crate::WavReaderLimits::new(4096, 64, 64, 64);
+        let verified = crate::VerifiedWavReaderLimits::new(reader, 4096);
+        let pipe = dir.join("pipe.wav");
+        assert!(matches!(
+            crate::VerifiedWavReader::open_with_cancel(&pipe, verified, || true),
+            Err(crate::ImportError::Cancelled)
+        ));
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&pipe)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let (done, result) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            assert!(decode_wav_file(&pipe, LIMITS).is_err());
+            assert!(crate::recover_wav_file(&pipe, LIMITS).is_err());
+            assert!(crate::WavFrameReader::open(&pipe, reader).is_err());
+            assert!(crate::VerifiedWavReader::open(&pipe, verified).is_err());
+            done.send(()).unwrap();
+        });
+        result
+            .recv_timeout(std::time::Duration::from_secs(1))
+            .expect("media open must not block");
+        worker.join().unwrap();
     }
 
     #[test]

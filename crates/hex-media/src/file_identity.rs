@@ -7,7 +7,48 @@
 //! time is not detected. A decode whose file changed while it was being read
 //! is refused instead of reporting an identity.
 use crate::ImportError;
-use std::{fs::Metadata, path::Path, time::SystemTime};
+use std::{
+    fs::{File, Metadata},
+    path::Path,
+    time::SystemTime,
+};
+
+/// Follow links to audio files, but never wait for a writer on a named pipe.
+/// Inspect the open handle and reuse its metadata for the reader's baseline.
+pub(crate) fn open_source(path: &Path) -> Result<(File, Metadata), ImportError> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(path)?;
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(ImportError::Invalid("audio source is not a regular file"));
+    }
+    Ok((file, metadata))
+}
+
+pub(crate) fn check_metadata(
+    file: &File,
+    len: u64,
+    modified: SystemTime,
+) -> Result<(), ImportError> {
+    check_observation(&file.metadata()?, len, modified)
+}
+
+pub(crate) fn check_observation(
+    current: &Metadata,
+    len: u64,
+    modified: SystemTime,
+) -> Result<(), ImportError> {
+    if current.modified()? != modified || current.len() != len {
+        return Err(ImportError::SourceChanged);
+    }
+    Ok(())
+}
 
 /// Byte length and modification time of the file a decode actually read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
