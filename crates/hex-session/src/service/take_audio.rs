@@ -41,10 +41,10 @@ fn read_block(
     Ok(())
 }
 
-fn open(take: TakeSource<'_>, window: usize) -> Result<WavFrameReader, String> {
+fn open(take: TakeSource<'_>) -> Result<WavFrameReader, String> {
     let source = WavFrameReader::open(
         take.path,
-        WavReaderLimits::new(u64::from(u32::MAX) + 8, take.frames, 32, window),
+        WavReaderLimits::new(u64::from(u32::MAX) + 8, take.frames, 32, READ_BLOCK),
     )
     .map_err(|error| error.to_string())?;
     if source.source_frames() != take.frames
@@ -60,7 +60,7 @@ pub fn peaks(take: TakeSource<'_>, cancel: &AtomicBool) -> Result<Vec<f32>, Stri
     if cancel.load(Ordering::Relaxed) {
         return Err("take overview canceled".into());
     }
-    let mut source = open(take, READ_BLOCK)?;
+    let mut source = open(take)?;
     let bins = BINS.min(take.frames);
     let mut peak = vec![0.0_f32; bins as usize];
     let mut buffer = [[0.0; 2]; READ_BLOCK];
@@ -126,7 +126,7 @@ pub fn decode_cancellable(
     if converted > MAX_PREVIEW_FRAMES as u64 {
         return Err("select a shorter range to audition".into());
     }
-    let mut source = open(take, READ_BLOCK)?;
+    let mut source = open(take)?;
     let mut pcm = Vec::new();
     pcm.try_reserve_exact(count).map_err(|e| e.to_string())?;
     while pcm.len() < count {
@@ -168,8 +168,11 @@ pub fn preview_excerpt(
     project_rate: u32,
     cancel: &AtomicBool,
 ) -> Result<super::AudioPreview, String> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err("take preview canceled".into());
+    }
     let mut summary = excerpt_summary(take, &range, project_rate)?;
-    let mut source = open(take, READ_BLOCK)?;
+    let mut source = open(take)?;
     let mut buffer = [[0.0; 2]; READ_BLOCK];
     let frames = range.end - range.start;
     while (summary.processed() as u64) < frames {
@@ -242,11 +245,11 @@ pub fn prepare_excerpt(
     };
 
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    if range.start >= range.end || range.end > take.frames {
-        return Err("select a nonempty range inside the retained take".into());
+    if cancel.load(Ordering::Relaxed) {
+        return Err(super::export_error_text(&ExportError::Cancelled));
     }
-    let mut source = open(take, READ_BLOCK)?;
     let mut summary = excerpt_summary(take, &range, project_rate)?;
+    let mut source = open(take)?;
     let frames = range.end - range.start;
     let playback_frames = summary.playback_frames() as u64;
     let stem = take
@@ -437,6 +440,18 @@ mod tests {
             decode(take, 0..take.frames, 96_000)
                 .unwrap_err()
                 .contains("shorter")
+        );
+        let canceled = AtomicBool::new(true);
+        assert!(
+            preview_excerpt(take, 0..1, 48_000, &canceled)
+                .unwrap_err()
+                .contains("canceled")
+        );
+        assert_eq!(
+            prepare_excerpt(take, 0..1, 48_000, &canceled)
+                .err()
+                .unwrap(),
+            super::super::export_error_text(&hex_export::ExportError::Cancelled)
         );
         let pcm: Vec<i16> = (0..8200).collect();
         std::fs::write(&path, wav_mono(&pcm)).unwrap();
@@ -780,8 +795,10 @@ mod tests {
             frames: u64::from(frames),
             sample_rate: 48_000,
         };
-        let error = preview_excerpt(take, 0..u64::from(frames), 48_000, &AtomicBool::new(true))
-            .unwrap_err();
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let signal = cancel.clone();
+        let _hook = take_block_hook::install(move || signal.store(true, Ordering::Relaxed));
+        let error = preview_excerpt(take, 0..u64::from(frames), 48_000, &cancel).unwrap_err();
         assert!(error.contains("canceled"), "{error}");
         assert_eq!(std::fs::read_dir(&dir.0).unwrap().count(), 1);
     }
