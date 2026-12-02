@@ -111,7 +111,27 @@ pub fn build_capture_midi(
         let last_end = phrase.notes.iter().map(|n| n.end_ns).max().unwrap_or(t0_ns);
         // A late onset can round to the bar's final audio frame. Retain
         // its minimum gate before allowing a short tail to be trimmed.
-        let minimum_end = tick_at(last_start.saturating_add(MIN_NOTE_DURATION_NS))?;
+        // A release may spill past a bar, but moving a bend or pressure
+        // change back to the bar seam changes the recorded performance.
+        let last_change = phrase
+            .notes
+            .iter()
+            .filter_map(|n| {
+                let samples = &n.expression_samples;
+                let &(first, initial) = samples.first()?;
+                samples
+                    .windows(2)
+                    .rfind(|pair| pair[0].1 != pair[1].1)
+                    .map(|pair| pair[1].0)
+                    .or((initial != n.expression).then_some(first))
+            })
+            .max()
+            .unwrap_or(t0_ns);
+        let minimum_end = tick_at(
+            last_start
+                .saturating_add(MIN_NOTE_DURATION_NS)
+                .max(last_change),
+        )?;
         let last_required_tick = tick_at(last_start)?.max(minimum_end.saturating_sub(1));
         let (bars, clip_length_raw) = capture_length(
             project,
