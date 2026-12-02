@@ -67,35 +67,27 @@ impl Waveform {
             merge(&mut peaks, rest);
             return Some(peaks);
         }
-        let count = self.bins.len();
-        let width = self.source_frames / count;
-        let extra = self.source_frames % count;
-        let wide_frames = (width + 1).saturating_mul(extra);
-        let bin_at = |frame: usize| {
-            if frame < wide_frames {
-                frame / (width + 1)
-            } else {
-                extra + (frame - wide_frames) / width
-            }
-        };
-        let boundary = |bin: usize| bin * width + bin.min(extra);
-        let first = bin_at(start);
-        let last = bin_at(end - 1);
+        let layout = &self.bin_layout;
+        if self.bins.len() != layout.bin_count {
+            return None;
+        }
+        let first = layout.bin_at(start);
+        let last = layout.bin_at(end - 1);
         if first == last {
-            if start == boundary(first) && end == boundary(first + 1) {
+            if start == layout.boundary(first) && end == layout.boundary(first + 1) {
                 return self.bins.get(first).copied();
             }
             return self.exact_peaks_for_frames(start, end, max_pcm_frames);
         }
-        let whole_start = if start == boundary(first) {
+        let whole_start = if start == layout.boundary(first) {
             start
         } else {
-            boundary(first + 1)
+            layout.boundary(first + 1)
         };
-        let whole_end = if end == boundary(last + 1) {
+        let whole_end = if end == layout.boundary(last + 1) {
             end
         } else {
-            boundary(last)
+            layout.boundary(last)
         };
         let partial = self
             .pcm_frames(start..whole_start)
@@ -157,18 +149,11 @@ impl Waveform {
             }
             return Some(peaks);
         }
-        let count = self.bins.len();
-        let width = self.source_frames / count;
-        let extra = self.source_frames % count;
-        let wide_frames = (width + 1).saturating_mul(extra);
-        let bin_at = |frame: usize| {
-            if frame < wide_frames {
-                frame / (width + 1)
-            } else {
-                extra + (frame - wide_frames) / width
-            }
-        };
-        self.cached_peaks_for_bins(bin_at(start), bin_at(end - 1) + 1)
+        let layout = &self.bin_layout;
+        if self.bins.len() != layout.bin_count {
+            return None;
+        }
+        self.cached_peaks_for_bins(layout.bin_at(start), layout.bin_at(end - 1) + 1)
     }
 
     /// Root-mean-square amplitude per channel for a half-open source range.
@@ -213,19 +198,16 @@ impl Waveform {
                     .sqrt() as f32,
             ]);
         }
-        let count = self.bins.len();
-        let width = self.source_frames / count;
-        let extra = self.source_frames % count;
-        let wide_frames = (width + 1).saturating_mul(extra);
-        let bin_at = |frame: usize| {
-            if frame < wide_frames {
-                frame / (width + 1)
-            } else {
-                extra + (frame - wide_frames) / width
-            }
-        };
-        let ms =
-            self.cached_mean_square_for_bins(bin_at(start), bin_at(end - 1) + 1, width, extra)?;
+        let layout = &self.bin_layout;
+        if self.bins.len() != layout.bin_count {
+            return None;
+        }
+        let ms = self.cached_mean_square_for_bins(
+            layout.bin_at(start),
+            layout.bin_at(end - 1) + 1,
+            layout.width,
+            layout.extra,
+        )?;
         Some([ms[0].max(0.0).sqrt(), ms[1].max(0.0).sqrt()])
     }
 
@@ -287,6 +269,7 @@ impl Waveform {
         ])
     }
 
+    #[inline]
     pub(super) fn cached_mean_square_for_bins(
         &self,
         mut left: usize,
@@ -296,34 +279,48 @@ impl Waveform {
     ) -> Option<[f32; 2]> {
         let rms_bins = self.rms_bins.as_deref()?;
         let bin_count = rms_bins.len();
+        let level_count = usize::from(self.level_count).min(MAX_PYRAMID_LEVELS);
         let mut level = 0_usize;
         let mut weighted = [0.0_f64; 2];
         let mut total_frames = 0_usize;
+        // `bin_count <= MAX_BINS` and `level <= MAX_PYRAMID_LEVELS`, so shifts
+        // and `(end_bin - start_bin) * width` stay strictly within `source_frames`.
+        let node_frames = |index: usize, level: usize| -> usize {
+            let start_bin = (index << level).min(bin_count);
+            let end_bin = ((index + 1) << level).min(bin_count);
+            let bins = end_bin - start_bin;
+            bins * width + (end_bin.min(extra) - start_bin.min(extra))
+        };
         while left < right {
             let nodes = if level == 0 {
                 rms_bins
             } else {
-                self.rms_levels.get(level - 1)?.as_slice()
+                let idx = level - 1;
+                if idx >= level_count {
+                    return None;
+                }
+                let start = self.level_offsets[idx];
+                let end = self.level_offsets[idx + 1];
+                self.rms_levels.get(start..end)?
             };
-            let span = 1_usize.checked_shl(level as u32).unwrap_or(usize::MAX);
-            if left % 2 == 1 {
+            if left & 1 == 1 {
                 let node = *nodes.get(left)?;
-                let w = node_frame_count_with(width, extra, bin_count, span, left);
+                let w = node_frames(left, level);
                 weighted[0] += f64::from(node[0]) * w as f64;
                 weighted[1] += f64::from(node[1]) * w as f64;
                 total_frames += w;
                 left += 1;
             }
-            if right % 2 == 1 {
+            if right & 1 == 1 {
                 right -= 1;
                 let node = *nodes.get(right)?;
-                let w = node_frame_count_with(width, extra, bin_count, span, right);
+                let w = node_frames(right, level);
                 weighted[0] += f64::from(node[0]) * w as f64;
                 weighted[1] += f64::from(node[1]) * w as f64;
                 total_frames += w;
             }
-            left /= 2;
-            right /= 2;
+            left >>= 1;
+            right >>= 1;
             level += 1;
         }
         if total_frames == 0 {
@@ -335,29 +332,37 @@ impl Waveform {
         ])
     }
 
+    #[inline]
     pub(super) fn cached_peaks_for_bins(
         &self,
         mut left: usize,
         mut right: usize,
     ) -> Option<[Peak; 2]> {
+        let level_count = usize::from(self.level_count).min(MAX_PYRAMID_LEVELS);
         let mut level = 0;
         let mut result = None;
         while left < right {
             let nodes = if level == 0 {
                 self.bins.as_slice()
             } else {
-                self.levels.get(level - 1)?.as_slice()
+                let idx = level - 1;
+                if idx >= level_count {
+                    return None;
+                }
+                let start = self.level_offsets[idx];
+                let end = self.level_offsets[idx + 1];
+                self.levels.get(start..end)?
             };
-            if left % 2 == 1 {
+            if left & 1 == 1 {
                 include(&mut result, *nodes.get(left)?);
                 left += 1;
             }
-            if right % 2 == 1 {
+            if right & 1 == 1 {
                 right -= 1;
                 include(&mut result, *nodes.get(right)?);
             }
-            left /= 2;
-            right /= 2;
+            left >>= 1;
+            right >>= 1;
             level += 1;
         }
         result

@@ -21,8 +21,8 @@ mod summarize;
 mod tests;
 
 use scan::{
-    SumSqTree, accumulate_peaks_rms_and_diff, bin_frame_boundary_with, include, merge,
-    node_frame_count_with, scan_peaks_slice, scan_sum_sq_slice,
+    BinLayout, MAX_PYRAMID_LEVELS, SumSqTree, accumulate_peaks_rms_and_diff,
+    bin_frame_boundary_with, include, merge, scan_peaks_slice, scan_sum_sq_slice,
 };
 use summarize::sparse_peaks;
 #[cfg(test)]
@@ -42,14 +42,18 @@ pub struct Peak {
 pub struct Waveform {
     source_frames: usize,
     bins: Vec<[Peak; 2]>,
+    bin_layout: BinLayout,
     identical_channels: bool,
-    // Pairwise extrema above the leaf bins; built once on the control worker.
-    levels: Vec<Vec<[Peak; 2]>>,
+    /// Flattened pairwise extrema above `bins`, sliced by `level_offsets[..=level_count]`.
+    levels: Vec<[Peak; 2]>,
+    level_offsets: [usize; MAX_PYRAMID_LEVELS + 1],
+    level_count: u8,
     /// Per-bin mean-square energy (`sum(x^2) / bin_frames`) for inner RMS bands.
     /// Absent for peak-only fixtures constructed via [`Waveform::from_peaks`].
     rms_bins: Option<Vec<[f32; 2]>>,
-    /// Frame-count-weighted mean-square pyramid above `rms_bins`.
-    rms_levels: Vec<Vec<[f32; 2]>>,
+    /// Flattened frame-count-weighted mean-square pyramid above `rms_bins`,
+    /// sharing `level_offsets[..=level_count]`.
+    rms_levels: Vec<[f32; 2]>,
     samples: Option<Audio>,
     sparse: Option<Arc<SparseFrameMap>>,
     /// Present when summary frame `f` reads `samples[offset + (phase + f) % period]`.
