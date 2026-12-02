@@ -523,3 +523,27 @@ fn arrangement_audio_clip_scope_matches_full_validation_and_preserves_noop_redo(
     assert_eq!(after.clip(clip).unwrap().start(), 2_000);
     Project::from_snapshot(after.snapshot()).unwrap();
 }
+
+#[test]
+fn fade_preview_on_later_track_keeps_earlier_rows_shared() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+    let import = |name: &str| Command::ImportAudioTrack {
+        name: name.into(),
+        path: format!("{name}.wav").into(),
+        sample_rate: 48_000,
+        frames: 24_000,
+    };
+    editor.execute(import("first")).unwrap();
+    let Created::Imported { clip, .. } = editor.execute(import("second")).unwrap() else {
+        panic!("import")
+    };
+    let preview = editor
+        .stage_preview(Command::SetClipFades {
+            clip,
+            fade_in: 200,
+            fade_out: 100,
+        })
+        .unwrap();
+    assert!(editor.project().tracks()[0].ptr_eq(&preview.tracks()[0]));
+    assert_ne!(editor.project().clip(clip), preview.clip(clip));
+}
