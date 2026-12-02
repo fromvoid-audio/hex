@@ -9,7 +9,6 @@ use std::{
     fs::{self, File, Metadata, OpenOptions, Permissions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::Arc,
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -72,7 +71,7 @@ pub fn prepare_replacement_within<'a>(
 ) -> Result<PreparedReplacement<'a>, StorageError> {
     let bytes = encode(project)?;
     let requires_confirmation = expected.requires_schema_upgrade_for(project)
-        || (expected.0.len() <= limit && bytes.len() > limit);
+        || (expected.bytes().len() <= limit && bytes.len() > limit);
     Ok(PreparedReplacement {
         target,
         expected,
@@ -229,7 +228,7 @@ fn replace_encoded_with_hooks(
         }
     };
     let new_bytes = encode_project()?;
-    let header = envelope_header(&basename, expected.0.len())?;
+    let header = envelope_header(&basename, expected.bytes().len())?;
 
     let mut project_temp = prepare_temp(&parent, &new_bytes, Some(target_permissions.clone()))?;
     // Best effort: lost attributes are reported, never a reason to refuse the save.
@@ -237,7 +236,7 @@ fn replace_encoded_with_hooks(
     let mut recovery_temp = prepare_temp_with(&parent, Some(target_permissions.clone()), |file| {
         file.write_all(&header)?;
         file.write_all(basename.as_bytes())?;
-        file.write_all(&expected.0)
+        file.write_all(expected.bytes())
     })?;
 
     // Refresh both paths before committing the recovery copy using lightweight
@@ -286,7 +285,7 @@ fn replace_encoded_with_hooks(
     })?;
     project_temp.disarm();
 
-    let token = FileToken::from_validated_bytes(Arc::from(new_bytes));
+    let token = FileToken::from_validated_bytes(new_bytes.into());
     let warning = sync_project_directory(&parent)
         .err()
         .map(|source| ReplaceWarning {
@@ -399,7 +398,7 @@ fn check_target_initial(
     expected: &FileToken,
 ) -> Result<(Permissions, FileFingerprint), StorageError> {
     let metadata = inspect_target_metadata(path)?;
-    if metadata.len() != expected.0.len() as u64 {
+    if metadata.len() != expected.bytes().len() as u64 {
         return Err(StorageError::Conflict {
             path: path.to_path_buf(),
         });
@@ -425,7 +424,7 @@ fn recheck_target_fast(
     if current_fingerprint == *initial_fingerprint {
         return Ok(());
     }
-    if metadata.len() != expected.0.len() as u64 {
+    if metadata.len() != expected.bytes().len() as u64 {
         return Err(StorageError::Conflict {
             path: path.to_path_buf(),
         });
@@ -663,7 +662,7 @@ pub(crate) fn decode_envelope(
         ));
     }
     let project = decode(payload)?;
-    Ok((project, FileToken::from_validated_bytes(Arc::from(payload))))
+    Ok((project, FileToken::from_validated_bytes(payload.into())))
 }
 
 /// Validate envelope framing and return its bound target name and payload.
@@ -934,7 +933,7 @@ mod tests {
         let recovered = load_recovery(&target).expect("validated old project");
         assert_eq!(recovered.target, target);
         assert_eq!(recovered.project, previous);
-        assert_eq!(recovered.token.0.as_ref(), token.0.as_ref());
+        assert_eq!(recovered.token.bytes(), token.bytes());
         assert_eq!(recovered.recovery_path, outcome.recovery_path);
         assert_eq!(fs::read_dir(&directory.0).expect("list files").count(), 2);
     }
@@ -998,7 +997,7 @@ mod tests {
         assert_eq!(load(&target).expect("latest project"), third);
         let recovered = load_recovery(&target).expect("latest prior generation");
         assert_eq!(recovered.project, second);
-        assert_eq!(recovered.token.0.as_ref(), second_outcome.token.0.as_ref());
+        assert_eq!(recovered.token.bytes(), second_outcome.token.bytes());
         third_outcome
             .token
             .check_unchanged(&target)
@@ -1056,7 +1055,7 @@ mod tests {
         assert_eq!(fs::read(moved).expect("set aside"), foreign);
 
         let (_, token) = load_with_token(&target).expect("token");
-        let previous_bytes = token.0.to_vec();
+        let previous_bytes = token.bytes().to_vec();
         fs::write(
             &sidecar,
             encode_envelope("strict.hex", b"not a project").expect("envelope"),
@@ -1066,7 +1065,7 @@ mod tests {
         replace_existing(&target, &token, &replacement).expect("save past owned");
         assert_eq!(load(&target).expect("saved"), replacement);
         let recovered = load_recovery(&target).expect("fresh generation");
-        assert_eq!(recovered.token.0.as_ref(), previous_bytes);
+        assert_eq!(recovered.token.bytes(), previous_bytes);
         assert_eq!(recovered.project, project(44_100));
     }
 
@@ -1082,31 +1081,31 @@ mod tests {
             b"unrelated contents".to_vec(),
             vec![0_u8; RECOVERY_HEADER_BYTES],
             {
-                let mut future = encode_envelope("owned.hex", &token.0).expect("envelope");
+                let mut future = encode_envelope("owned.hex", token.bytes()).expect("envelope");
                 future[8..12].copy_from_slice(&2_u32.to_le_bytes());
                 future
             },
             {
-                let mut overflow = encode_envelope("owned.hex", &token.0).expect("envelope");
+                let mut overflow = encode_envelope("owned.hex", token.bytes()).expect("envelope");
                 overflow[16..24].copy_from_slice(&u64::MAX.to_le_bytes());
                 overflow
             },
             {
-                let mut truncated = encode_envelope("owned.hex", &token.0).expect("envelope");
+                let mut truncated = encode_envelope("owned.hex", token.bytes()).expect("envelope");
                 truncated.pop();
                 truncated
             },
         ] {
             fs::write(&sidecar, &bytes).expect("unrecognized sidecar");
             assert!(replace_existing(&target, &token, &project(44_100)).is_err());
-            assert_eq!(fs::read(&target).expect("old target"), token.0.as_ref());
+            assert_eq!(fs::read(&target).expect("old target"), token.bytes());
             assert_eq!(fs::read(&sidecar).expect("preserved sidecar"), bytes);
         }
         fs::remove_file(&sidecar).expect("remove own fixture");
         fs::create_dir(&sidecar).expect("directory at sidecar path");
         assert!(replace_existing(&target, &token, &project(44_100)).is_err());
         assert!(sidecar.is_dir());
-        assert_eq!(fs::read(&target).expect("old target"), token.0.as_ref());
+        assert_eq!(fs::read(&target).expect("old target"), token.bytes());
         fs::remove_dir(&sidecar).expect("remove own directory fixture");
         fs::write(&target, vec![b' '; crate::LEGACY_READER_DOCUMENT_BYTES + 1])
             .expect("oversized current file");
@@ -1124,7 +1123,7 @@ mod tests {
         let original = project(48_000);
         save_new(&target, &original).expect("initial project");
         let (_, token) = load_with_token(&target).expect("token");
-        let envelope = encode_envelope("other.hex", &token.0).expect("valid envelope");
+        let envelope = encode_envelope("other.hex", token.bytes()).expect("valid envelope");
         let sidecar = recovery_path(&target).expect("sidecar path");
         fs::write(&sidecar, &envelope).expect("foreign recovery fixture");
         let replacement = project(44_100);
@@ -1140,7 +1139,7 @@ mod tests {
             envelope
         );
         let (_, token) = load_with_token(&target).expect("token after replacement");
-        let original_bytes = token.0.to_vec();
+        let original_bytes = token.bytes().to_vec();
 
         let too_long = directory.0.join(format!("{}.hex", "x".repeat(245)));
         assert!(matches!(
@@ -1275,7 +1274,7 @@ mod tests {
             .expect("original token remains valid");
         let recovered = load_recovery(&target).expect("published recovery is valid");
         assert_eq!(recovered.project, previous);
-        assert_eq!(recovered.token.0.as_ref(), original_bytes);
+        assert_eq!(recovered.token.bytes(), original_bytes);
         let recovery_bytes = fs::read(&sidecar).expect("published recovery bytes");
         let mut paths: Vec<_> = fs::read_dir(&directory.0)
             .expect("list files after failure")

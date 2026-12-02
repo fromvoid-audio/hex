@@ -126,7 +126,7 @@ impl CompletedDraft {
         self.identity
     }
     #[cfg(test)]
-    pub(super) fn source_token_weak(&self) -> std::sync::Weak<[u8]> {
+    pub(super) fn source_token_weak(&self) -> std::sync::Weak<crate::files::TokenData> {
         std::sync::Arc::downgrade(&self.reader.token.0)
     }
     pub fn end_clock(&self) -> DraftClock {
