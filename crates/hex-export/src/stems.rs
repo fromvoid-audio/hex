@@ -129,6 +129,18 @@ impl StemFilePool {
     }
 }
 
+impl crate::wav_pipeline::StemWavSink for StemFilePool {
+    fn stem_count(&self) -> usize {
+        self.slots.len()
+    }
+    fn write_stem_bytes(&mut self, index: usize, bytes: &[u8]) -> io::Result<()> {
+        self.write_all_slot(index, bytes)
+    }
+    fn sync_and_close_stem(&mut self, index: usize) -> io::Result<()> {
+        self.sync_and_close(index)
+    }
+}
+
 struct PooledStemWriter {
     pool: Rc<RefCell<StemFilePool>>,
     index: usize,
@@ -438,179 +450,385 @@ fn render_stems_with_resources_and_hook(
         .output_capture_plan(&ids, block_frames)
         .map_err(|_| ExportError::Invalid("invalid stem owner selection"))?;
     let mut staging = Staging::new(path)?;
-    enum StemWriter {
-        Wav(PooledStemWriter),
-        Flac(Box<hex_media::FlacStreamWriter<PooledStemWriter>>),
-    }
-    let file_pool = Rc::new(RefCell::new(StemFilePool::new(max_open_files)));
-    let mut writers = Vec::with_capacity(ordered.len());
-    for stem in &ordered {
-        control.check()?;
-        let filename = filename(stem, format);
-        let target = staging.path.join(filename);
-        let slot_index = file_pool
-            .try_borrow_mut()
-            .map_err(|_| ExportError::Invalid("stem file pool already borrowed"))?
-            .create_slot(target.clone())
-            .map_err(|source| ExportError::Io {
-                operation: "create a staged stem",
-                source,
-            })?;
-        staging.files.push(target);
-        let mut writer = PooledStemWriter {
-            pool: Rc::clone(&file_pool),
-            index: slot_index,
-        };
-        if format.is_flac() {
-            let flac = Box::new(
-                hex_media::FlacStreamWriter::new(writer, rate, 2, format.bits_per_sample(), frames)
-                    .map_err(map_flac_encode_error)?,
-            );
-            writers.push(StemWriter::Flac(flac));
-        } else {
-            write_header_encoded(&mut writer, rate, bytes, byte_rate, format)?;
-            writers.push(StemWriter::Wav(writer));
-        }
-    }
     let mut wave = if foreign.is_none() {
         crate::wave_pool::OfflineWaveExecutor::for_playback(&playback, frames)
     } else {
         None
     };
-    let mut buffers = vec![[[0.0; 2]; FRAMES_PER_BLOCK]; ordered.len()];
-    let mut main = [[0.0; 2]; FRAMES_PER_BLOCK];
-    let mut clipped_samples = 0_u64;
     let quantisers: Vec<_> = ordered
         .iter()
         .map(|stem| dither::Pcm16Quantiser::stem(stem.id))
         .collect();
-    let frame_bytes = frame_bytes as usize;
-    let mut encoded = [0_u8; FRAMES_PER_BLOCK * crate::format::MAX_FRAME_BYTES];
-    let mut pcm = [[0_i32; 2]; FRAMES_PER_BLOCK];
-    let mut position = start;
-    let mut remaining = frames;
+    let mut main = [[0.0; 2]; FRAMES_PER_BLOCK];
+    let mut clipped_samples = 0_u64;
+    let mut max_flac_bytes = 0_u64;
     const STACK_STEM_SLICE_CAP: usize = 32;
-    let stem_count = buffers.len();
-    while remaining > 0 {
-        control.check()?;
-        let count = remaining.min(block_frames as u64) as usize;
-        let mut stack_slices: [&mut [Frame]; STACK_STEM_SLICE_CAP] =
-            std::array::from_fn(|_| &mut [][..]);
-        let mut heap_slices: Vec<&mut [Frame]> = Vec::new();
-        let slices: &mut [&mut [Frame]] = if stem_count <= STACK_STEM_SLICE_CAP {
-            for (slot, buffer) in stack_slices.iter_mut().zip(buffers.iter_mut()) {
-                *slot = &mut buffer[..count];
-            }
-            &mut stack_slices[..stem_count]
-        } else {
-            heap_slices.reserve_exact(stem_count);
-            for buffer in &mut buffers {
-                heap_slices.push(&mut buffer[..count]);
-            }
-            heap_slices.as_mut_slice()
-        };
-        let mut capture = OutputCapture::new(&plan, slices);
-        if let Some(provider) = foreign.as_deref_mut() {
-            if let Some(pages) = pages.as_deref_mut() {
-                pages.prepare_chunk(&playback, count, control)?;
-                let mut view = crate::pages::PageView(pages);
-                provider.render_block_with_capture(
-                    &mut playback,
-                    &mut main[..count],
-                    Some(&mut view),
-                    &mut capture,
-                    control,
-                )?;
-                pages.complete_chunk()?;
-            } else {
-                provider.render_block_with_capture(
-                    &mut playback,
-                    &mut main[..count],
-                    None,
-                    &mut capture,
-                    control,
-                )?;
-            }
-        } else if let Some(pages) = pages.as_deref_mut() {
-            pages.prepare_chunk(&playback, count, control)?;
-            let wave_exec = wave
-                .as_mut()
-                .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
-            playback
-                .render_with_pages_capture_and_wave(
-                    &mut main[..count],
-                    &mut crate::pages::PageView(pages),
-                    &mut capture,
-                    wave_exec,
-                )
-                .map_err(ExportError::SessionRender)?;
-            pages.complete_chunk()?;
-        } else {
-            let wave_exec = wave
-                .as_mut()
-                .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
-            playback
-                .render_with_capture_and_wave(&mut main[..count], &mut capture, wave_exec)
-                .map_err(ExportError::SessionRender)?;
+    let stem_count = ordered.len();
+
+    let use_pipelined_wav = !format.is_flac()
+        && frames >= crate::wav_pipeline::MIN_PIPELINED_WAV_FRAMES
+        && stem_count <= crate::wav_pipeline::MAX_PIPELINED_STEMS;
+
+    if use_pipelined_wav {
+        let mut pool = StemFilePool::new(max_open_files);
+        let mut header_bytes = Vec::with_capacity(FLOAT32_WAV_HEADER_BYTES as usize);
+        write_header_encoded(&mut header_bytes, rate, bytes, byte_rate, format)?;
+        for stem in &ordered {
+            control.check()?;
+            let filename = filename(stem, format);
+            let target = staging.path.join(filename);
+            let slot_index =
+                pool.create_slot(target.clone())
+                    .map_err(|source| ExportError::Io {
+                        operation: "create a staged stem",
+                        source,
+                    })?;
+            staging.files.push(target);
+            pool.write_all_slot(slot_index, &header_bytes)
+                .map_err(|source| ExportError::Io {
+                    operation: "write a staged stem header",
+                    source,
+                })?;
         }
-        if format.is_flac() {
-            for ((index, writer), quantiser) in writers.iter_mut().enumerate().zip(&quantisers) {
-                let output = capture
-                    .output(index)
-                    .ok_or(ExportError::Invalid("stem capture was not committed"))?;
-                if let StemWriter::Flac(flac_writer) = writer {
-                    clipped_samples += crate::format::quantise_integer_block(
-                        format,
-                        *quantiser,
-                        output,
-                        position,
-                        &mut pcm[..count],
-                    )?;
-                    flac_writer
-                        .write_stereo_frames(&pcm[..count])
-                        .map_err(map_flac_encode_error)?;
+        match crate::wav_pipeline::PipelinedStemWavWriter::spawn(pool, format, quantisers.clone()) {
+            Ok((mut pipelined, mut chunk)) => {
+                let mut chunk_used = 0_usize;
+                let mut chunk_start = start;
+                let mut remaining = frames;
+                while remaining > 0 {
+                    control.check()?;
+                    let count = remaining.min(block_frames as u64) as usize;
+                    if chunk_used + count > crate::wav_pipeline::STEM_PIPELINE_CHUNK_FRAMES {
+                        chunk = pipelined.submit_and_recycle(chunk, chunk_used, chunk_start)?;
+                        chunk_start = chunk_start.wrapping_add(chunk_used as u64);
+                        chunk_used = 0;
+                    }
+                    let mut stack_slices: [&mut [Frame]; crate::wav_pipeline::MAX_PIPELINED_STEMS] =
+                        std::array::from_fn(|_| &mut [][..]);
+                    for (slot, stem_buf) in stack_slices.iter_mut().zip(
+                        chunk.chunks_exact_mut(crate::wav_pipeline::STEM_PIPELINE_CHUNK_FRAMES),
+                    ) {
+                        *slot = &mut stem_buf[chunk_used..chunk_used + count];
+                    }
+                    let mut capture = OutputCapture::new(&plan, &mut stack_slices[..stem_count]);
+                    if let Some(provider) = foreign.as_deref_mut() {
+                        if let Some(pages) = pages.as_deref_mut() {
+                            pages.prepare_chunk(&playback, count, control)?;
+                            let mut view = crate::pages::PageView(pages);
+                            provider.render_block_with_capture(
+                                &mut playback,
+                                &mut main[..count],
+                                Some(&mut view),
+                                &mut capture,
+                                control,
+                            )?;
+                            pages.complete_chunk()?;
+                        } else {
+                            provider.render_block_with_capture(
+                                &mut playback,
+                                &mut main[..count],
+                                None,
+                                &mut capture,
+                                control,
+                            )?;
+                        }
+                    } else if let Some(pages) = pages.as_deref_mut() {
+                        pages.prepare_chunk(&playback, count, control)?;
+                        let wave_exec = wave
+                            .as_mut()
+                            .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
+                        playback
+                            .render_with_pages_capture_and_wave(
+                                &mut main[..count],
+                                &mut crate::pages::PageView(pages),
+                                &mut capture,
+                                wave_exec,
+                            )
+                            .map_err(ExportError::SessionRender)?;
+                        pages.complete_chunk()?;
+                    } else {
+                        let wave_exec = wave
+                            .as_mut()
+                            .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
+                        playback
+                            .render_with_capture_and_wave(
+                                &mut main[..count],
+                                &mut capture,
+                                wave_exec,
+                            )
+                            .map_err(ExportError::SessionRender)?;
+                    }
+                    for index in 0..stem_count {
+                        if capture.output(index).is_none() {
+                            return Err(ExportError::Invalid("stem capture was not committed"));
+                        }
+                    }
+                    chunk_used += count;
+                    control.advance(count);
+                    remaining -= count as u64;
                 }
+                control.check()?;
+                clipped_samples = pipelined.finish(chunk, chunk_used, chunk_start)?;
             }
-        } else {
-            let mut pool = file_pool
-                .try_borrow_mut()
-                .map_err(|_| ExportError::Invalid("stem file pool already borrowed"))?;
-            for ((index, writer), quantiser) in writers.iter().enumerate().zip(&quantisers) {
-                let output = capture
-                    .output(index)
-                    .ok_or(ExportError::Invalid("stem capture was not committed"))?;
-                if let StemWriter::Wav(wav_writer) = writer {
-                    let bytes = &mut encoded[..count * frame_bytes];
-                    clipped_samples += crate::format::encode_wav_block(
-                        format, *quantiser, output, position, bytes,
-                    )?;
-                    pool.write_all_slot(wav_writer.index, bytes)
+            Err(mut pool) => {
+                // Fallback to synchronous stem WAV writing if thread spawn fails.
+                let mut buffers = vec![[[0.0; 2]; FRAMES_PER_BLOCK]; stem_count];
+                let frame_bytes = frame_bytes as usize;
+                let mut encoded = [0_u8; FRAMES_PER_BLOCK * crate::format::MAX_FRAME_BYTES];
+                let mut position = start;
+                let mut remaining = frames;
+                while remaining > 0 {
+                    control.check()?;
+                    let count = remaining.min(block_frames as u64) as usize;
+                    let mut stack_slices: [&mut [Frame]; crate::wav_pipeline::MAX_PIPELINED_STEMS] =
+                        std::array::from_fn(|_| &mut [][..]);
+                    for (slot, buffer) in stack_slices.iter_mut().zip(buffers.iter_mut()) {
+                        *slot = &mut buffer[..count];
+                    }
+                    let mut capture = OutputCapture::new(&plan, &mut stack_slices[..stem_count]);
+                    if let Some(provider) = foreign.as_deref_mut() {
+                        if let Some(pages) = pages.as_deref_mut() {
+                            pages.prepare_chunk(&playback, count, control)?;
+                            let mut view = crate::pages::PageView(pages);
+                            provider.render_block_with_capture(
+                                &mut playback,
+                                &mut main[..count],
+                                Some(&mut view),
+                                &mut capture,
+                                control,
+                            )?;
+                            pages.complete_chunk()?;
+                        } else {
+                            provider.render_block_with_capture(
+                                &mut playback,
+                                &mut main[..count],
+                                None,
+                                &mut capture,
+                                control,
+                            )?;
+                        }
+                    } else if let Some(pages) = pages.as_deref_mut() {
+                        pages.prepare_chunk(&playback, count, control)?;
+                        let wave_exec = wave
+                            .as_mut()
+                            .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
+                        playback
+                            .render_with_pages_capture_and_wave(
+                                &mut main[..count],
+                                &mut crate::pages::PageView(pages),
+                                &mut capture,
+                                wave_exec,
+                            )
+                            .map_err(ExportError::SessionRender)?;
+                        pages.complete_chunk()?;
+                    } else {
+                        let wave_exec = wave
+                            .as_mut()
+                            .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
+                        playback
+                            .render_with_capture_and_wave(
+                                &mut main[..count],
+                                &mut capture,
+                                wave_exec,
+                            )
+                            .map_err(ExportError::SessionRender)?;
+                    }
+                    for (index, quantiser) in quantisers.iter().enumerate() {
+                        let output = capture
+                            .output(index)
+                            .ok_or(ExportError::Invalid("stem capture was not committed"))?;
+                        let bytes = &mut encoded[..count * frame_bytes];
+                        clipped_samples += crate::format::encode_wav_block(
+                            format, *quantiser, output, position, bytes,
+                        )?;
+                        pool.write_all_slot(index, bytes)
+                            .map_err(|source| ExportError::Io {
+                                operation: "write staged stem samples",
+                                source,
+                            })?;
+                    }
+                    control.advance(count);
+                    remaining -= count as u64;
+                    position = position.wrapping_add(count as u64);
+                }
+                for index in 0..stem_count {
+                    control.check()?;
+                    pool.sync_and_close(index)
                         .map_err(|source| ExportError::Io {
-                            operation: "write staged stem samples",
+                            operation: "synchronize a staged stem",
                             source,
                         })?;
                 }
             }
         }
-        control.advance(count);
-        remaining -= count as u64;
-        position = position.wrapping_add(count as u64);
-    }
-    let mut max_flac_bytes = 0_u64;
-    for writer in writers {
-        control.check()?;
-        let pooled = match writer {
-            StemWriter::Wav(w) => w,
-            StemWriter::Flac(f) => {
-                let (w, bytes_written) = f.finish().map_err(map_flac_encode_error)?;
-                max_flac_bytes = max_flac_bytes.max(bytes_written);
-                w
+    } else {
+        enum StemWriter {
+            Wav(PooledStemWriter),
+            Flac(Box<hex_media::FlacStreamWriter<PooledStemWriter>>),
+        }
+        let file_pool = Rc::new(RefCell::new(StemFilePool::new(max_open_files)));
+        let mut writers = Vec::with_capacity(ordered.len());
+        for stem in &ordered {
+            control.check()?;
+            let filename = filename(stem, format);
+            let target = staging.path.join(filename);
+            let slot_index = file_pool
+                .try_borrow_mut()
+                .map_err(|_| ExportError::Invalid("stem file pool already borrowed"))?
+                .create_slot(target.clone())
+                .map_err(|source| ExportError::Io {
+                    operation: "create a staged stem",
+                    source,
+                })?;
+            staging.files.push(target);
+            let mut writer = PooledStemWriter {
+                pool: Rc::clone(&file_pool),
+                index: slot_index,
+            };
+            if format.is_flac() {
+                let flac = Box::new(
+                    hex_media::FlacStreamWriter::new(
+                        writer,
+                        rate,
+                        2,
+                        format.bits_per_sample(),
+                        frames,
+                    )
+                    .map_err(map_flac_encode_error)?,
+                );
+                writers.push(StemWriter::Flac(flac));
+            } else {
+                write_header_encoded(&mut writer, rate, bytes, byte_rate, format)?;
+                writers.push(StemWriter::Wav(writer));
             }
-        };
-        pooled.sync_and_close().map_err(|source| ExportError::Io {
-            operation: "synchronize a staged stem",
-            source,
-        })?;
+        }
+        let mut buffers = vec![[[0.0; 2]; FRAMES_PER_BLOCK]; stem_count];
+        let frame_bytes = frame_bytes as usize;
+        let mut encoded = [0_u8; FRAMES_PER_BLOCK * crate::format::MAX_FRAME_BYTES];
+        let mut pcm = [[0_i32; 2]; FRAMES_PER_BLOCK];
+        let mut position = start;
+        let mut remaining = frames;
+        while remaining > 0 {
+            control.check()?;
+            let count = remaining.min(block_frames as u64) as usize;
+            let mut stack_slices: [&mut [Frame]; STACK_STEM_SLICE_CAP] =
+                std::array::from_fn(|_| &mut [][..]);
+            let mut heap_slices: Vec<&mut [Frame]> = Vec::new();
+            let slices: &mut [&mut [Frame]] = if stem_count <= STACK_STEM_SLICE_CAP {
+                for (slot, buffer) in stack_slices.iter_mut().zip(buffers.iter_mut()) {
+                    *slot = &mut buffer[..count];
+                }
+                &mut stack_slices[..stem_count]
+            } else {
+                heap_slices.reserve_exact(stem_count);
+                for buffer in &mut buffers {
+                    heap_slices.push(&mut buffer[..count]);
+                }
+                heap_slices.as_mut_slice()
+            };
+            let mut capture = OutputCapture::new(&plan, slices);
+            if let Some(provider) = foreign.as_deref_mut() {
+                if let Some(pages) = pages.as_deref_mut() {
+                    pages.prepare_chunk(&playback, count, control)?;
+                    let mut view = crate::pages::PageView(pages);
+                    provider.render_block_with_capture(
+                        &mut playback,
+                        &mut main[..count],
+                        Some(&mut view),
+                        &mut capture,
+                        control,
+                    )?;
+                    pages.complete_chunk()?;
+                } else {
+                    provider.render_block_with_capture(
+                        &mut playback,
+                        &mut main[..count],
+                        None,
+                        &mut capture,
+                        control,
+                    )?;
+                }
+            } else if let Some(pages) = pages.as_deref_mut() {
+                pages.prepare_chunk(&playback, count, control)?;
+                let wave_exec = wave
+                    .as_mut()
+                    .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
+                playback
+                    .render_with_pages_capture_and_wave(
+                        &mut main[..count],
+                        &mut crate::pages::PageView(pages),
+                        &mut capture,
+                        wave_exec,
+                    )
+                    .map_err(ExportError::SessionRender)?;
+                pages.complete_chunk()?;
+            } else {
+                let wave_exec = wave
+                    .as_mut()
+                    .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
+                playback
+                    .render_with_capture_and_wave(&mut main[..count], &mut capture, wave_exec)
+                    .map_err(ExportError::SessionRender)?;
+            }
+            if format.is_flac() {
+                for ((index, writer), quantiser) in writers.iter_mut().enumerate().zip(&quantisers)
+                {
+                    let output = capture
+                        .output(index)
+                        .ok_or(ExportError::Invalid("stem capture was not committed"))?;
+                    if let StemWriter::Flac(flac_writer) = writer {
+                        clipped_samples += crate::format::quantise_integer_block(
+                            format,
+                            *quantiser,
+                            output,
+                            position,
+                            &mut pcm[..count],
+                        )?;
+                        flac_writer
+                            .write_stereo_frames(&pcm[..count])
+                            .map_err(map_flac_encode_error)?;
+                    }
+                }
+            } else {
+                let mut pool = file_pool
+                    .try_borrow_mut()
+                    .map_err(|_| ExportError::Invalid("stem file pool already borrowed"))?;
+                for ((index, writer), quantiser) in writers.iter().enumerate().zip(&quantisers) {
+                    let output = capture
+                        .output(index)
+                        .ok_or(ExportError::Invalid("stem capture was not committed"))?;
+                    if let StemWriter::Wav(wav_writer) = writer {
+                        let bytes = &mut encoded[..count * frame_bytes];
+                        clipped_samples += crate::format::encode_wav_block(
+                            format, *quantiser, output, position, bytes,
+                        )?;
+                        pool.write_all_slot(wav_writer.index, bytes)
+                            .map_err(|source| ExportError::Io {
+                                operation: "write staged stem samples",
+                                source,
+                            })?;
+                    }
+                }
+            }
+            control.advance(count);
+            remaining -= count as u64;
+            position = position.wrapping_add(count as u64);
+        }
+        for writer in writers {
+            control.check()?;
+            let pooled = match writer {
+                StemWriter::Wav(w) => w,
+                StemWriter::Flac(f) => {
+                    let (w, bytes_written) = f.finish().map_err(map_flac_encode_error)?;
+                    max_flac_bytes = max_flac_bytes.max(bytes_written);
+                    w
+                }
+            };
+            pooled.sync_and_close().map_err(|source| ExportError::Io {
+                operation: "synchronize a staged stem",
+                source,
+            })?;
+        }
     }
     let report_bytes = if format.is_flac() {
         max_flac_bytes
