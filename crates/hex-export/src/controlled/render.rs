@@ -161,6 +161,8 @@ pub fn render_prepared_with_options(
             "post-processed export frame count exceeds bounded limit",
         ))?;
 
+    control.check()?;
+    let conversion = crate::post::plan_export_conversion(source_rate, target_rate, frames)?;
     control.claim()?;
     let latency = main_compensation(&revision, &signal, frames);
     let rendered_frames = compensated_frames(start, frames, latency)?;
@@ -225,12 +227,13 @@ pub fn render_prepared_with_options(
     control.check()?;
 
     // Perform deterministic windowed-sinc target SRC if requested, polling live cancellation.
-    let (processed, precomputed_peak) = if target_rate == source_rate {
-        (rendered, Some(rendered_peak))
+    let (processed, precomputed_peak) = if let Some(plan) = conversion {
+        (
+            crate::post::resample_export_frames(plan, rendered, control)?,
+            None,
+        )
     } else {
-        let resampled =
-            crate::post::resample_export_frames(source_rate, target_rate, rendered, control)?;
-        (resampled, None)
+        (rendered, Some(rendered_peak))
     };
     control.check()?;
 
