@@ -1269,12 +1269,9 @@ impl Project {
         let device = self
             .tracks
             .iter_mut()
-            .flat_map(|t| {
-                let data = &mut **t;
-                data.midi_processor
-                    .iter_mut()
-                    .chain(data.devices.iter_mut())
-            })
+            // Check the owner before making its shared track payload mutable.
+            .filter(|track| track.owned_devices().any(|device| device.id == id))
+            .flat_map(Track::owned_devices_mut)
             .chain(self.returns.iter_mut().flat_map(|t| t.devices.iter_mut()))
             .chain(self.main_devices.iter_mut())
             .find(|d| d.id == id)

@@ -16,10 +16,7 @@ fn direct_devices_mut(project: &mut Project) -> impl Iterator<Item = &mut Device
     project
         .tracks
         .iter_mut()
-        .flat_map(|track| {
-            let data = &mut **track;
-            data.midi_processor.iter_mut().chain(&mut data.devices)
-        })
+        .flat_map(crate::Track::owned_devices_mut)
         .chain(
             project
                 .returns
