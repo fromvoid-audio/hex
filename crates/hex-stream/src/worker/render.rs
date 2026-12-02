@@ -122,7 +122,6 @@ pub(super) fn render_page(
     if source_count > source_scratch.len() || source_count > reader.max_window_frames() {
         return Err(StreamFailureKind::CapacityExhausted);
     }
-    let input = &mut source_scratch[..source_count];
     #[cfg(test)]
     let read_gate = read_gate.filter(|gate| gate.key == key && !gate.used.get());
     #[cfg(test)]
@@ -131,40 +130,78 @@ pub(super) fn render_page(
     }
     #[cfg(test)]
     let mut checks = 0;
-    reader
-        .read_frames_into_with_cancel(source_start, input, || {
-            #[cfg(test)]
-            if let Some(gate) = read_gate.filter(|gate| gate.key == key) {
-                checks += 1;
-                if checks == gate.after_checks {
-                    gate.wait(stop);
+    let identity_direct = source.plan.source_rate() == source.plan.target_rate()
+        && source_start == output_start
+        && source_count == count;
+    if identity_direct {
+        if let Err(error) =
+            reader.read_frames_into_with_cancel(source_start, &mut page.frames[..count], || {
+                #[cfg(test)]
+                if let Some(gate) = read_gate.filter(|gate| gate.key == key) {
+                    checks += 1;
+                    if checks == gate.after_checks {
+                        gate.wait(stop);
+                    }
                 }
-            }
-            stop.load(Ordering::Acquire)
-        })
-        .map_err(map_import_error)?;
-    if let Err(error) =
-        source
-            .plan
-            .render_window(source_start, input, output_start, &mut page.frames[..count])
-    {
-        page.frames.fill([0.0; 2]);
-        return Err(map_import_error(error));
+                stop.load(Ordering::Acquire)
+            })
+        {
+            page.frames.fill([0.0; 2]);
+            return Err(map_import_error(error));
+        }
+    } else {
+        let input = &mut source_scratch[..source_count];
+        reader
+            .read_frames_into_with_cancel(source_start, input, || {
+                #[cfg(test)]
+                if let Some(gate) = read_gate.filter(|gate| gate.key == key) {
+                    checks += 1;
+                    if checks == gate.after_checks {
+                        gate.wait(stop);
+                    }
+                }
+                stop.load(Ordering::Acquire)
+            })
+            .map_err(map_import_error)?;
+        if let Err(error) =
+            source
+                .plan
+                .render_window(source_start, input, output_start, &mut page.frames[..count])
+        {
+            page.frames.fill([0.0; 2]);
+            return Err(map_import_error(error));
+        }
     }
     if count < page.frames.len() {
         page.frames[count..].fill([0.0; 2]);
     }
-    if page.frames[..count]
-        .iter()
-        .flatten()
-        .any(|sample| !sample.is_finite())
-    {
+    if !frames_all_finite(&page.frames[..count]) {
         page.frames.fill([0.0; 2]);
         return Err(StreamFailureKind::DecodeFailed);
     }
     page.key = Some(key.into());
     page.valid_frames = count;
     Ok(())
+}
+
+/// Branchless 8-float-wide finiteness check (exact across all 2^32 f32 bit patterns).
+#[inline]
+fn frames_all_finite(frames: &[[f32; 2]]) -> bool {
+    let mut chunks = frames.chunks_exact(4);
+    for chunk in &mut chunks {
+        let mut bad = 0_u32;
+        for frame in chunk {
+            bad |= (frame[0].to_bits() & 0x7fff_ffff).wrapping_add(0x0080_0000);
+            bad |= (frame[1].to_bits() & 0x7fff_ffff).wrapping_add(0x0080_0000);
+        }
+        if (bad & 0x8000_0000) != 0 {
+            return false;
+        }
+    }
+    chunks
+        .remainder()
+        .iter()
+        .all(|frame| frame[0].is_finite() && frame[1].is_finite())
 }
 
 pub(super) fn map_pitch_error(error: hex_warp::Error) -> StreamFailureKind {

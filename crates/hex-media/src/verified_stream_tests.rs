@@ -1007,3 +1007,61 @@ fn finite_proof_requires_complete_decode_and_belongs_only_to_the_verified_manife
     assert_eq!(&original, fresh.manifest());
     assert!(!fresh.manifest().has_finite_samples());
 }
+
+#[test]
+fn single_pass_finite_open_verifies_page_straddling_floats_and_direct_decode() {
+    // 10,000 stereo f32 frames = 80,000 payload bytes (> 64 KiB, straddling page 0/1).
+    let frames: Vec<[f32; 2]> = (0..10_000)
+        .map(|i| [(i as f32 - 5_000.0) * 1e-4, -(i as f32) * 5e-5])
+        .collect();
+    let finite_file = TempFile::create(&float32_wav(&frames));
+    let mut reader = VerifiedWavReader::open_verifying_finite_with_progress(
+        finite_file.path(),
+        limits(4096),
+        || false,
+        |_, _| {},
+    )
+    .unwrap();
+    assert!(reader.manifest().has_finite_samples());
+    assert_eq!(
+        reader.raw_page_reads(),
+        2,
+        "single pass hashes the 2 raw pages once without a second read"
+    );
+
+    // Verify direct zero-bounce decode across the 64 KiB boundary and EOF suffix zeroing.
+    let mut page0 = vec![[9.0; 2]; 4096];
+    let mut page1 = vec![[9.0; 2]; 4096];
+    let mut tail = vec![[9.0; 2]; 4096];
+    assert_eq!(reader.read_frames_into(0, &mut page0).unwrap(), 4096);
+    assert_eq!(reader.read_frames_into(4096, &mut page1).unwrap(), 4096);
+    assert_eq!(reader.read_frames_into(8192, &mut tail).unwrap(), 1808);
+    assert_eq!(page0.as_slice(), &frames[0..4096]);
+    assert_eq!(page1.as_slice(), &frames[4096..8192]);
+    assert_eq!(&tail[..1808], &frames[8192..10_000]);
+    assert!(tail[1808..].iter().all(|f| *f == [0.0; 2]));
+
+    // A non-finite sample (straddling or inside page 1) must leave has_finite_samples() false.
+    let mut bad_frames = frames.clone();
+    bad_frames[8191][1] = f32::NAN;
+    let nan_file = TempFile::create(&float32_wav(&bad_frames));
+    let nan_reader = VerifiedWavReader::open_verifying_finite_with_progress(
+        nan_file.path(),
+        limits(4096),
+        || false,
+        |_, _| {},
+    )
+    .unwrap();
+    assert!(!nan_reader.manifest().has_finite_samples());
+
+    bad_frames[8191][1] = f32::NEG_INFINITY;
+    let inf_file = TempFile::create(&float32_wav(&bad_frames));
+    let inf_reader = VerifiedWavReader::open_verifying_finite_with_progress(
+        inf_file.path(),
+        limits(4096),
+        || false,
+        |_, _| {},
+    )
+    .unwrap();
+    assert!(!inf_reader.manifest().has_finite_samples());
+}

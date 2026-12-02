@@ -169,6 +169,7 @@ impl VerifiedWavManifest {
 /// never served; pages never read are never checked.
 pub struct VerifiedWavReader {
     file: File,
+    file_pos: Option<u64>,
     path: PathBuf,
     layout: media::MediaLayout,
     flac_cursor: flac::FlacStreamCursor,
@@ -212,8 +213,33 @@ impl VerifiedWavReader {
     pub fn open_with_progress(
         path: impl AsRef<Path>,
         limits: VerifiedWavReaderLimits,
+        cancelled: impl FnMut() -> bool,
+        progress: impl FnMut(usize, usize),
+    ) -> Result<Self, ImportError> {
+        Self::open_with_progress_inner(path, limits, cancelled, progress, false)
+    }
+
+    /// Control-side verification that also checks IEEE float WAV payload
+    /// finiteness during the single initial page-hashing pass. When every
+    /// decoded float sample in the verified layout is finite, the returned
+    /// manifest reports `has_finite_samples() == true` without requiring a
+    /// second full-file read; non-finite samples leave `has_finite_samples()`
+    /// false so callers retain their existing refusal path.
+    pub fn open_verifying_finite_with_progress(
+        path: impl AsRef<Path>,
+        limits: VerifiedWavReaderLimits,
+        cancelled: impl FnMut() -> bool,
+        progress: impl FnMut(usize, usize),
+    ) -> Result<Self, ImportError> {
+        Self::open_with_progress_inner(path, limits, cancelled, progress, true)
+    }
+
+    fn open_with_progress_inner(
+        path: impl AsRef<Path>,
+        limits: VerifiedWavReaderLimits,
         mut cancelled: impl FnMut() -> bool,
         mut progress: impl FnMut(usize, usize),
+        check_finite: bool,
     ) -> Result<Self, ImportError> {
         let path = path.as_ref().to_path_buf();
         if cancelled() {
@@ -251,16 +277,35 @@ impl VerifiedWavReader {
             return Err(ImportError::LimitExceeded("verified page manifest bytes"));
         }
 
+        let mut float_scanner = if check_finite {
+            match preliminary_layout {
+                media::MediaLayout::Wav(wav_layout) if wav_layout.format.encoding == 3 => {
+                    FloatFiniteScanner::new(
+                        wav_layout.data_offset,
+                        wav_layout.data_bytes,
+                        wav_layout.format.bits_per_sample,
+                    )
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+
         let mut scratch = [0_u8; PAGE_BYTES];
         let mut raw_page_reads = 0_u64;
         let mut verified_page0_layout: Option<media::MediaLayout> = None;
+        file.seek(SeekFrom::Start(0))?;
+        let mut file_pos = Some(0_u64);
         for page in 0..page_count {
             if cancelled() {
                 return Err(ImportError::Cancelled);
             }
             let page_start = page_start(page)?;
             let page_len = page_len(captured_len, page_start)?;
-            file.seek(SeekFrom::Start(page_start))?;
+            if file_pos != Some(page_start) {
+                file.seek(SeekFrom::Start(page_start))?;
+            }
             if let Err(error) = file.read_exact(&mut scratch[..page_len]) {
                 return Err(if error.kind() == io::ErrorKind::UnexpectedEof {
                     ImportError::SourceChanged
@@ -268,6 +313,7 @@ impl VerifiedWavReader {
                     ImportError::Io(error)
                 });
             }
+            file_pos = page_start.checked_add(page_len as u64);
             raw_page_reads += 1;
             check_metadata(&file, captured_len, captured_modified)?;
             let page_digest: [u8; DIGEST_BYTES] = Sha256::digest(&scratch[..page_len]).into();
@@ -283,11 +329,17 @@ impl VerifiedWavReader {
                     verified_page0_layout = Some(layout);
                 }
             }
+            if let Some(scanner) = float_scanner.as_mut() {
+                scanner.observe_page(page_start, &scratch[..page_len]);
+            }
             page_digests.push(page_digest);
             progress(page + 1, page_count);
         }
         check_metadata(&file, captured_len, captured_modified)?;
         let fingerprint = manifest_fingerprint(&page_digests);
+        let finite_verified = float_scanner
+            .as_ref()
+            .is_some_and(FloatFiniteScanner::is_complete_and_finite);
         let manifest = VerifiedWavManifest {
             facts: Arc::new(SharedManifest {
                 finite: AtomicBool::new(false),
@@ -307,8 +359,12 @@ impl VerifiedWavReader {
             if layout.frames() > limits.reader.max_source_frames {
                 return Err(ImportError::LimitExceeded("source frames"));
             }
+            if finite_verified {
+                manifest.facts.finite.store(true, Ordering::Relaxed);
+            }
             return Ok(Self {
                 file,
+                file_pos,
                 path,
                 layout,
                 flac_cursor: flac::FlacStreamCursor::default(),
@@ -325,6 +381,9 @@ impl VerifiedWavReader {
         reader.raw_page_reads += raw_page_reads;
         if reader.layout != preliminary_layout {
             return Err(ImportError::SourceChanged);
+        }
+        if finite_verified {
+            reader.manifest.facts.finite.store(true, Ordering::Relaxed);
         }
         Ok(reader)
     }
@@ -373,6 +432,7 @@ impl VerifiedWavReader {
         let (captured_len, captured_modified) = (manifest.file_len(), manifest.modified());
         let mut scratch = [0_u8; PAGE_BYTES];
         let mut cached_page = None;
+        let mut file_pos = None;
         let mut raw_page_reads = 0_u64;
         #[cfg(feature = "test-support")]
         let mut page_read_failure_after = None;
@@ -380,6 +440,7 @@ impl VerifiedWavReader {
             check_metadata(&file, captured_len, captured_modified)?;
             let mut verified = VerifiedPageReader::new(
                 &mut file,
+                &mut file_pos,
                 manifest.page_digests(),
                 &mut scratch,
                 &mut cached_page,
@@ -406,6 +467,7 @@ impl VerifiedWavReader {
         }
         Ok(Self {
             file,
+            file_pos,
             path,
             layout,
             flac_cursor: flac::FlacStreamCursor::default(),
@@ -560,12 +622,19 @@ impl VerifiedWavReader {
         output: &mut [Frame],
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<usize, ImportError> {
-        output.fill([0.0; 2]);
         let result = self.read_frames_inner(start_frame, output, &mut cancelled, None);
-        if result.is_err() {
-            output.fill([0.0; 2]);
+        match result {
+            Ok(decoded) => {
+                if decoded < output.len() {
+                    output[decoded..].fill([0.0; 2]);
+                }
+                Ok(decoded)
+            }
+            Err(error) => {
+                output.fill([0.0; 2]);
+                Err(error)
+            }
         }
-        result
     }
 
     pub fn read_frames(
@@ -625,6 +694,7 @@ impl VerifiedWavReader {
         let decode_count = {
             let mut verified = VerifiedPageReader::new(
                 &mut self.file,
+                &mut self.file_pos,
                 self.manifest.page_digests(),
                 &mut self.scratch,
                 &mut self.cached_page,
@@ -659,13 +729,6 @@ impl VerifiedWavReader {
                         ImportError::Invalid("window frame count exceeds address space")
                     })?;
                     let block_align = wav_layout.format.block_align;
-                    let frames_per_batch = DECODE_BATCH_BYTES
-                        .checked_div(block_align)
-                        .filter(|count| *count > 0)
-                        .ok_or(ImportError::Invalid(
-                            "decoder batch cannot hold a complete frame",
-                        ))?;
-                    let mut frame_bytes = [0_u8; DECODE_BATCH_BYTES];
                     let byte_offset = start_frame
                         .checked_mul(block_align as u64)
                         .and_then(|offset| wav_layout.data_offset.checked_add(offset))
@@ -676,19 +739,11 @@ impl VerifiedWavReader {
                     let decoded_output = output
                         .get_mut(..decode_count)
                         .ok_or(ImportError::Invalid("decoded window exceeds output"))?;
-                    for destinations in decoded_output.chunks_mut(frames_per_batch) {
-                        let byte_count = destinations
-                            .len()
-                            .checked_mul(block_align)
-                            .ok_or(ImportError::Invalid("decoded batch byte count overflow"))?;
-                        let bytes = frame_bytes
-                            .get_mut(..byte_count)
-                            .ok_or(ImportError::Invalid("decoded batch exceeds scratch"))?;
-                        // Preserve the verified reader's exact page/hash/metadata path;
-                        // only amortize calls over a bounded group of complete frames.
-                        verified.read_exact(bytes).map_err(map_io_error)?;
-                        wav::decode_chunk_into(bytes, wav_layout.format, destinations)?;
-                    }
+                    verified.decode_fixed_frames_into(
+                        block_align,
+                        decoded_output,
+                        |bytes, dst| wav::decode_chunk_into(bytes, wav_layout.format, dst),
+                    )?;
                     decode_count
                 }
                 media::MediaLayout::Aiff(aiff_layout) => {
@@ -697,13 +752,6 @@ impl VerifiedWavReader {
                         ImportError::Invalid("window frame count exceeds address space")
                     })?;
                     let block_align = aiff_layout.format.block_align;
-                    let frames_per_batch = DECODE_BATCH_BYTES
-                        .checked_div(block_align)
-                        .filter(|count| *count > 0)
-                        .ok_or(ImportError::Invalid(
-                            "decoder batch cannot hold a complete frame",
-                        ))?;
-                    let mut frame_bytes = [0_u8; DECODE_BATCH_BYTES];
                     let byte_offset = start_frame
                         .checked_mul(block_align as u64)
                         .and_then(|offset| aiff_layout.data_offset.checked_add(offset))
@@ -714,17 +762,11 @@ impl VerifiedWavReader {
                     let decoded_output = output
                         .get_mut(..decode_count)
                         .ok_or(ImportError::Invalid("decoded window exceeds output"))?;
-                    for destinations in decoded_output.chunks_mut(frames_per_batch) {
-                        let byte_count = destinations
-                            .len()
-                            .checked_mul(block_align)
-                            .ok_or(ImportError::Invalid("decoded batch byte count overflow"))?;
-                        let bytes = frame_bytes
-                            .get_mut(..byte_count)
-                            .ok_or(ImportError::Invalid("decoded batch exceeds scratch"))?;
-                        verified.read_exact(bytes).map_err(map_io_error)?;
-                        aiff::decode_chunk_into(bytes, aiff_layout.format, destinations)?;
-                    }
+                    verified.decode_fixed_frames_into(
+                        block_align,
+                        decoded_output,
+                        |bytes, dst| aiff::decode_chunk_into(bytes, aiff_layout.format, dst),
+                    )?;
                     decode_count
                 }
             }
@@ -796,6 +838,7 @@ impl VerifiedWavCoverage<'_> {
         {
             let mut verified = VerifiedPageReader::new(
                 &mut reader.file,
+                &mut reader.file_pos,
                 reader.manifest.page_digests(),
                 &mut reader.scratch,
                 &mut reader.cached_page,
@@ -855,8 +898,154 @@ struct PageReadAccounting<'a> {
     coverage: Option<&'a mut [u8]>,
 }
 
+/// Single-pass IEEE float finiteness scanner for verified WAV opening.
+/// Checks every sample byte within `[data_offset .. data_offset + data_bytes]`
+/// as pages are read and hashed, including samples straddling 64 KiB boundaries.
+struct FloatFiniteScanner {
+    data_start: u64,
+    data_end: u64,
+    sample_bytes: usize,
+    checked_bytes: u64,
+    carry: [u8; 8],
+    carry_len: usize,
+    all_finite: bool,
+}
+
+impl FloatFiniteScanner {
+    fn new(data_offset: u64, data_bytes: u64, bits_per_sample: u16) -> Option<Self> {
+        let sample_bytes = match bits_per_sample {
+            32 => 4,
+            64 => 8,
+            _ => return None,
+        };
+        if !data_bytes.is_multiple_of(sample_bytes as u64) {
+            return None;
+        }
+        let data_end = data_offset.checked_add(data_bytes)?;
+        Some(Self {
+            data_start: data_offset,
+            data_end,
+            sample_bytes,
+            checked_bytes: 0,
+            carry: [0; 8],
+            carry_len: 0,
+            all_finite: true,
+        })
+    }
+
+    fn observe_page(&mut self, page_start: u64, page: &[u8]) {
+        if !self.all_finite {
+            return;
+        }
+        let Some(page_end) = page_start.checked_add(page.len() as u64) else {
+            self.all_finite = false;
+            return;
+        };
+        let overlap_start = page_start.max(self.data_start);
+        let overlap_end = page_end.min(self.data_end);
+        if overlap_start >= overlap_end {
+            return;
+        }
+        let Some(expected_pos) = self.data_start.checked_add(self.checked_bytes) else {
+            self.all_finite = false;
+            return;
+        };
+        if overlap_start != expected_pos {
+            self.all_finite = false;
+            return;
+        }
+        let start_idx = (overlap_start - page_start) as usize;
+        let end_idx = (overlap_end - page_start) as usize;
+        let mut slice = &page[start_idx..end_idx];
+        self.checked_bytes = self.checked_bytes.saturating_add(slice.len() as u64);
+
+        if self.carry_len > 0 {
+            let need = self.sample_bytes - self.carry_len;
+            if slice.len() < need {
+                self.carry[self.carry_len..self.carry_len + slice.len()].copy_from_slice(slice);
+                self.carry_len += slice.len();
+                return;
+            }
+            self.carry[self.carry_len..self.sample_bytes].copy_from_slice(&slice[..need]);
+            self.carry_len = 0;
+            slice = &slice[need..];
+            if !self.sample_is_finite(&self.carry[..self.sample_bytes]) {
+                self.all_finite = false;
+                return;
+            }
+        }
+
+        if self.sample_bytes == 4 {
+            let mut chunks = slice.chunks_exact(32);
+            for chunk in &mut chunks {
+                let mut bad = 0_u32;
+                for offset in [0, 4, 8, 12, 16, 20, 24, 28] {
+                    let bits = u32::from_le_bytes([
+                        chunk[offset],
+                        chunk[offset + 1],
+                        chunk[offset + 2],
+                        chunk[offset + 3],
+                    ]);
+                    // Adding 0x0080_0000 to `(bits & 0x7fff_ffff)` sets bit 31 iff
+                    // exponent == 0xff (NaN or +/-Inf), with zero branches.
+                    bad |= (bits & 0x7fff_ffff).wrapping_add(0x0080_0000);
+                }
+                if (bad & 0x8000_0000) != 0 {
+                    self.all_finite = false;
+                    return;
+                }
+            }
+            let mut singles = chunks.remainder().chunks_exact(4);
+            for bytes in &mut singles {
+                if !self.sample_is_finite(bytes) {
+                    self.all_finite = false;
+                    return;
+                }
+            }
+            let rem = singles.remainder();
+            if !rem.is_empty() {
+                self.carry[..rem.len()].copy_from_slice(rem);
+                self.carry_len = rem.len();
+            }
+        } else {
+            let mut singles = slice.chunks_exact(8);
+            for bytes in &mut singles {
+                if !self.sample_is_finite(bytes) {
+                    self.all_finite = false;
+                    return;
+                }
+            }
+            let rem = singles.remainder();
+            if !rem.is_empty() {
+                self.carry[..rem.len()].copy_from_slice(rem);
+                self.carry_len = rem.len();
+            }
+        }
+    }
+
+    #[inline]
+    fn sample_is_finite(&self, bytes: &[u8]) -> bool {
+        if self.sample_bytes == 4 {
+            let bits = u32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]);
+            (bits & 0x7f80_0000) != 0x7f80_0000
+        } else {
+            let value = f64::from_le_bytes([
+                bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7],
+            ]);
+            (value as f32).is_finite()
+        }
+    }
+
+    fn is_complete_and_finite(&self) -> bool {
+        self.all_finite
+            && self.carry_len == 0
+            && self.checked_bytes == self.data_end.saturating_sub(self.data_start)
+    }
+}
+
 struct VerifiedPageReader<'a> {
     file: &'a mut File,
+    file_pos: &'a mut Option<u64>,
     digests: &'a [[u8; DIGEST_BYTES]],
     scratch: &'a mut [u8; PAGE_BYTES],
     captured_len: u64,
@@ -874,6 +1063,7 @@ impl<'a> VerifiedPageReader<'a> {
     #[allow(clippy::too_many_arguments)]
     fn new(
         file: &'a mut File,
+        file_pos: &'a mut Option<u64>,
         digests: &'a [[u8; DIGEST_BYTES]],
         scratch: &'a mut [u8; PAGE_BYTES],
         cached_page: &'a mut Option<usize>,
@@ -885,6 +1075,7 @@ impl<'a> VerifiedPageReader<'a> {
     ) -> Self {
         Self {
             file,
+            file_pos,
             digests,
             scratch,
             captured_len,
@@ -916,12 +1107,16 @@ impl<'a> VerifiedPageReader<'a> {
             .ok_or_else(source_changed_io)?;
         let length = usize::try_from((self.captured_len - page_start).min(PAGE_BYTES as u64))
             .map_err(|_| source_changed_io())?;
-        self.file.seek(SeekFrom::Start(page_start))?;
+        if *self.file_pos != Some(page_start) {
+            *self.file_pos = None;
+            self.file.seek(SeekFrom::Start(page_start))?;
+        }
         #[cfg(feature = "test-support")]
         if *self.page_read_failure_after == Some(0) {
             *self.page_read_failure_after = None;
             return Err(io::ErrorKind::Other.into());
         }
+        *self.file_pos = None;
         if let Err(error) = self.file.read_exact(&mut self.scratch[..length]) {
             return Err(if error.kind() == io::ErrorKind::UnexpectedEof {
                 source_changed_io()
@@ -929,6 +1124,7 @@ impl<'a> VerifiedPageReader<'a> {
                 error
             });
         }
+        *self.file_pos = page_start.checked_add(length as u64);
         #[cfg(feature = "test-support")]
         if let Some(remaining) = self.page_read_failure_after.as_mut() {
             // Zero was consumed above; only a successful raw read advances it.
@@ -945,6 +1141,64 @@ impl<'a> VerifiedPageReader<'a> {
             *coverage.get_mut(page).ok_or_else(source_changed_io)? = 1;
         }
         *self.cached_page = Some(page);
+        Ok(())
+    }
+
+    /// Decode fixed-size PCM/float frames directly from verified raw page slices,
+    /// avoiding the 8 KiB intermediate copy for contiguous frames while keeping
+    /// the exact cancellation check cadence and straddling-frame boundary safety.
+    fn decode_fixed_frames_into(
+        &mut self,
+        block_align: usize,
+        mut destinations: &mut [Frame],
+        mut decode_chunk: impl FnMut(&[u8], &mut [Frame]) -> Result<(), ImportError>,
+    ) -> Result<(), ImportError> {
+        let frames_per_batch = DECODE_BATCH_BYTES
+            .checked_div(block_align)
+            .filter(|count| *count > 0)
+            .ok_or(ImportError::Invalid(
+                "decoder batch cannot hold a complete frame",
+            ))?;
+        let mut straddle = [0_u8; 32];
+        if block_align > straddle.len() {
+            return Err(ImportError::Invalid("unsupported frame alignment"));
+        }
+        while !destinations.is_empty() {
+            let page = usize::try_from(self.position / PAGE_BYTES as u64)
+                .map_err(|_| ImportError::SourceChanged)?;
+            self.load_page(page).map_err(map_io_error)?;
+            let within_page = usize::try_from(self.position % PAGE_BYTES as u64)
+                .map_err(|_| ImportError::SourceChanged)?;
+            let page_size = usize::try_from(
+                (self.captured_len - page as u64 * PAGE_BYTES as u64).min(PAGE_BYTES as u64),
+            )
+            .map_err(|_| ImportError::SourceChanged)?;
+            let avail = page_size.saturating_sub(within_page);
+            if avail >= block_align {
+                let batch_frames = (avail / block_align)
+                    .min(destinations.len())
+                    .min(frames_per_batch);
+                let byte_count = batch_frames
+                    .checked_mul(block_align)
+                    .ok_or(ImportError::Invalid("decoded batch byte count overflow"))?;
+                let (dst_chunk, rest) = destinations.split_at_mut(batch_frames);
+                decode_chunk(
+                    &self.scratch[within_page..within_page + byte_count],
+                    dst_chunk,
+                )?;
+                self.position = self
+                    .position
+                    .checked_add(byte_count as u64)
+                    .ok_or(ImportError::SourceChanged)?;
+                destinations = rest;
+            } else {
+                let bytes = &mut straddle[..block_align];
+                self.read_exact(bytes).map_err(map_io_error)?;
+                let (dst_one, rest) = destinations.split_at_mut(1);
+                decode_chunk(bytes, dst_one)?;
+                destinations = rest;
+            }
+        }
         Ok(())
     }
 }
@@ -1087,6 +1341,7 @@ impl VerifiedWavReader {
     pub fn control_data_layout(&self) -> VerifiedReaderDataLayout {
         let Self {
             file: _,
+            file_pos: _,
             path,
             layout: _,
             flac_cursor: _,
