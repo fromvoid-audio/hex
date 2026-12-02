@@ -28,10 +28,19 @@ pub fn build_capture_midi(
         return Err("capture midi requires an instrument on the target track");
     }
 
-    let empty_project = project_is_empty(project)
-        && project.tempo_map().points().len() == 1
-        && project.meter_map().points().len() == 1;
     if !phrase.was_playing || matches!(target, CaptureTarget::Session { .. }) {
+        // A clip-free document may already have an authored timeline.
+        let empty_project = !phrase.was_playing
+            && project.tempo_map().points().len() == 1
+            && project.meter_map().points().len() == 1
+            && project.loop_region().is_none()
+            && project.arrangement_locators().is_empty()
+            && project.arrangement_sections().is_empty()
+            && project_is_empty(project)
+            && !project.tracks().iter().any(|t| t.is_frozen())
+            && !project.has_gain_automation()
+            && !project.has_mixer_automation()
+            && !project.has_device_automation();
         let clip_start = match target {
             CaptureTarget::Arrangement { cursor_frame, .. } if !empty_project => {
                 let cursor = project
@@ -53,7 +62,7 @@ pub fn build_capture_midi(
             .map(|n| n.start_ns)
             .min()
             .ok_or("no recent midi notes to capture")?;
-        let detected_tempo_bpm = if empty_project && !phrase.was_playing {
+        let detected_tempo_bpm = if empty_project {
             estimate_from_onsets(
                 phrase
                     .notes

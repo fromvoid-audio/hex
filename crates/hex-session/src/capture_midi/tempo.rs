@@ -6,7 +6,7 @@ use hex_project::{BeatTime, Project};
 const CHORD_CLUSTER_SEC: f64 = 0.035;
 
 /// Returns true when the project has no audio or MIDI clips on any track or session slot
-/// (the Ableton Live condition for Capture MIDI to automatically set project tempo & loop).
+/// (necessary but insufficient for automatic tempo and loop initialization).
 pub fn project_is_empty(project: &Project) -> bool {
     project
         .tracks()
