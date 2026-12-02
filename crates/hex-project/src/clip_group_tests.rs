@@ -1731,3 +1731,52 @@ fn group_move_and_paste_can_replace_linked_audio_and_midi() {
         assert_eq!(f.editor.project().snapshot(), before);
     }
 }
+
+#[test]
+fn overwrite_detaches_a_materialized_linked_suffix_but_keeps_a_prefix_linked() {
+    let mut f = fixture();
+    let track = f.tracks[1];
+    let position =
+        |halves| ClipGroupPosition::Midi(BeatTime::from_raw(BeatTime::ONE.raw() / 2 * halves));
+    let Created::Clips { first: linked, .. } = f
+        .editor
+        .execute(Command::DuplicateAliasClipsAt {
+            clips: vec![f.midi],
+            anchor: f.midi,
+            track,
+            position: position(32u64),
+        })
+        .unwrap()
+    else {
+        panic!("alias placement")
+    };
+    for (start, prefix) in [(29, false), (35, true)] {
+        let mut before = f.editor.project().snapshot();
+        f.editor
+            .execute(Command::MoveClipsWithOverwrite {
+                clips: vec![f.midi],
+                anchor: f.midi,
+                track,
+                position: position(start),
+                copy: false,
+            })
+            .unwrap();
+        let project = f.editor.project();
+        let remaining = project.midi_clip(linked).unwrap();
+        assert_eq!(remaining.length().raw(), BeatTime::ONE.raw() * 3 / 2);
+        assert_eq!(project.clip_alias(linked).is_some(), prefix);
+        assert!(project.clip_alias(f.midi).is_some());
+        assert_eq!(
+            remaining.notes()[0].id() == project.midi_clip(f.midi).unwrap().notes()[0].id(),
+            prefix
+        );
+        let after = project.snapshot();
+        before.next_id = after.next_id;
+        assert_eq!(
+            Project::from_snapshot(after.clone()).unwrap().snapshot(),
+            after
+        );
+        assert!(f.editor.undo());
+        assert_eq!(f.editor.project().snapshot(), before);
+    }
+}
