@@ -1087,3 +1087,98 @@ fn looped_overdub_bounds_expansion_and_preserves_plain_and_expressive_repeats() 
         }
     }
 }
+
+#[test]
+fn stopped_releases_and_held_notes_ignore_a_moved_cursor() {
+    use CaptureMidiEventKind::*;
+    let (_, track) = instrument_project();
+    let mut buf = CaptureMidiBuffer::new();
+    let start = CaptureTransportClock {
+        playing: true,
+        arrangement_frame: 1000,
+        sample_rate: 48_000,
+    };
+    let stopped = CaptureTransportClock {
+        playing: false,
+        arrangement_frame: 4_800_000,
+        ..start
+    };
+    let mut push = |kind, ms: u64, transport| {
+        buf.push(CaptureMidiEvent {
+            generation: 0,
+            track,
+            timestamp_ns: ms * 1_000_000,
+            transport,
+            kind,
+        })
+    };
+    push(
+        Sustain {
+            channel: 0,
+            down: true,
+        },
+        0,
+        start,
+    );
+    push(
+        NoteOn {
+            channel: 0,
+            pitch: 60,
+            velocity: 100,
+        },
+        0,
+        start,
+    );
+    push(
+        ComputerKey {
+            pitch: 62,
+            velocity: 100,
+        },
+        0,
+        start,
+    );
+    push(
+        ComputerKey {
+            pitch: 64,
+            velocity: 100,
+        },
+        0,
+        start,
+    );
+    push(
+        NoteOff {
+            channel: 0,
+            pitch: 60,
+        },
+        100,
+        start,
+    );
+    push(
+        ComputerKey {
+            pitch: 62,
+            velocity: 0,
+        },
+        250,
+        stopped,
+    );
+    push(
+        Sustain {
+            channel: 0,
+            down: false,
+        },
+        500,
+        stopped,
+    );
+    let phrase = buf
+        .extract_latest_phrase(0, track, 750_000_000, stopped)
+        .unwrap();
+    assert!(phrase.was_playing);
+    assert_eq!(
+        phrase
+            .notes
+            .iter()
+            .map(|n| (n.pitch, n.end_frame))
+            .collect::<Vec<_>>(),
+        [(60, 25_000), (62, 13_000), (64, 37_000)]
+    );
+}

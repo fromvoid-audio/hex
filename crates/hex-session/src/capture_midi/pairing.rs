@@ -35,15 +35,17 @@ pub(super) fn pair_phrase_notes(
 
     let finalize_note = |pending: PendingCaptureNote,
                          end_ns: u64,
-                         end_frame: u64,
+                         clock: CaptureTransportClock,
                          out: &mut Vec<CapturedPhraseNote>| {
         if out.len() >= MAX_NOTES {
             return;
         }
         let end_ns = end_ns.max(pending.start_ns.saturating_add(min_dur_ns));
         let end_frame = if was_playing {
-            let inferred = if end_frame > pending.start_frame {
-                end_frame
+            // A stopped cursor may have moved independently of the key or
+            // pedal release. As across a wrap, retain the elapsed performance.
+            let inferred = if clock.playing && clock.arrangement_frame > pending.start_frame {
+                clock.arrangement_frame
             } else {
                 let dt_sec = end_ns.saturating_sub(pending.start_ns) as f64 / 1_000_000_000.0;
                 pending
@@ -95,12 +97,7 @@ pub(super) fn pair_phrase_notes(
                         active[pos].key_released = true;
                     } else {
                         let done = active.swap_remove(pos);
-                        finalize_note(
-                            done,
-                            ev.timestamp_ns,
-                            ev.transport.arrangement_frame,
-                            &mut completed,
-                        );
+                        finalize_note(done, ev.timestamp_ns, ev.transport, &mut completed);
                     }
                 }
             }
@@ -117,12 +114,7 @@ pub(super) fn pair_phrase_notes(
                 // Close any previous still-active note on the same channel+pitch.
                 if let Some(pos) = active.iter().position(|n| n.pitch == pitch) {
                     let old = active.swap_remove(pos);
-                    finalize_note(
-                        old,
-                        ev.timestamp_ns,
-                        ev.transport.arrangement_frame,
-                        &mut completed,
-                    );
+                    finalize_note(old, ev.timestamp_ns, ev.transport, &mut completed);
                 }
                 active.push(PendingCaptureNote {
                     start_ns: ev.timestamp_ns,
@@ -143,12 +135,7 @@ pub(super) fn pair_phrase_notes(
                     while i < active.len() {
                         if active[i].key_released {
                             let done = active.swap_remove(i);
-                            finalize_note(
-                                done,
-                                ev.timestamp_ns,
-                                ev.transport.arrangement_frame,
-                                &mut completed,
-                            );
+                            finalize_note(done, ev.timestamp_ns, ev.transport, &mut completed);
                         } else {
                             i += 1;
                         }
@@ -191,27 +178,15 @@ pub(super) fn pair_phrase_notes(
             CaptureMidiEventKind::AllNotesOff => {
                 sustain_down.fill(false);
                 for pending in channels.iter_mut().flat_map(|notes| notes.drain(..)) {
-                    finalize_note(
-                        pending,
-                        ev.timestamp_ns,
-                        ev.transport.arrangement_frame,
-                        &mut completed,
-                    );
+                    finalize_note(pending, ev.timestamp_ns, ev.transport, &mut completed);
                 }
             }
         }
     }
 
     // Close any notes still held down when Capture MIDI was pressed.
-    let close_frame = if now_transport.playing {
-        now_transport.arrangement_frame
-    } else {
-        events.last().map_or(now_transport.arrangement_frame, |e| {
-            e.transport.arrangement_frame
-        })
-    };
     for pending in channels.into_iter().flatten().chain(keyboard) {
-        finalize_note(pending, close_ns, close_frame, &mut completed);
+        finalize_note(pending, close_ns, now_transport, &mut completed);
     }
 
     completed.sort_by_key(|n| (n.start_ns, n.pitch, n.channel));
