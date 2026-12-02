@@ -2,6 +2,15 @@
 
 use super::*;
 
+// Track recording chooses a clip by position, without explicit permission
+// to edit the other placements of a shared source.
+fn require_unique_target(project: &Project, clip: ClipId) -> Result<(), &'static str> {
+    if project.clip_alias(clip).is_some() {
+        return Err("midi recording overlaps a linked clip · make it unique and retry");
+    }
+    Ok(())
+}
+
 impl MidiTakeBinding {
     pub fn capture(project: &Project, track: TrackId, clip: ClipId) -> Result<Self, &'static str> {
         Self::capture_existing(
@@ -82,6 +91,7 @@ impl MidiTakeBinding {
                     continue;
                 };
                 if first < end && (first..end).contains(&start_frame) {
+                    require_unique_target(project, candidate.id())?;
                     return Self::capture_existing(
                         project,
                         track,
@@ -552,8 +562,12 @@ impl MidiTakeBinding {
                 source_start,
                 playback_offset,
                 audible_end,
+                extend,
                 ..
             } => {
+                if *extend {
+                    require_unique_target(project, *clip_id)?;
+                }
                 let clip = owner
                     .midi_clips()
                     .iter()
