@@ -307,6 +307,21 @@ fn release_tail_trimming_never_moves_a_late_expression_change() {
             overdub: false,
         },
     ] {
+        let mut seam = phrase.clone();
+        seam.notes[0].expression_samples[1] = (
+            2_000_000_000,
+            NoteExpression {
+                pressure: 100,
+                ..base
+            },
+        );
+        for (release, expected) in [(2_100_000_000, 2), (2_000_000_000, 1)] {
+            seam.notes[0].end_ns = release;
+            match build_capture_midi(editor.project(), &seam, target).unwrap() {
+                CaptureMidiPlan::Session { bar_count, .. }
+                | CaptureMidiPlan::Arrangement { bar_count, .. } => assert_eq!(bar_count, expected),
+            }
+        }
         for (cents, bars) in [(0, 1), (100, 2)] {
             phrase.notes[0].expression_samples[1].1.pitch_offset_cents = cents;
             match build_capture_midi(editor.project(), &phrase, target).unwrap() {

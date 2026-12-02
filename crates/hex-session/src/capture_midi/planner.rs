@@ -146,37 +146,30 @@ pub fn build_capture_midi(
                 .map(|b| b.raw().saturating_sub(clip_start.raw()))
                 .map_err(|e| e.0)
         };
-        let last_start = phrase
-            .notes
-            .iter()
-            .map(|n| n.start_ns)
-            .max()
-            .unwrap_or(t0_ns);
-        let last_end = phrase.notes.iter().map(|n| n.end_ns).max().unwrap_or(t0_ns);
-        // A late onset can round to the bar's final audio frame. Retain
-        // its minimum gate before allowing a short tail to be trimmed.
-        // A release may spill past a bar, but moving a bend or pressure
-        // change back to the bar seam changes the recorded performance.
-        let last_change = phrase
-            .notes
-            .iter()
-            .filter_map(|n| {
-                let samples = &n.expression_samples;
-                let &(first, initial) = samples.first()?;
-                samples
-                    .windows(2)
-                    .rfind(|pair| pair[0].1 != pair[1].1)
-                    .map(|pair| pair[1].0)
-                    .or((initial != n.expression).then_some(first))
-            })
-            .max()
-            .unwrap_or(t0_ns);
-        let minimum_end = tick_at(
-            last_start
-                .saturating_add(MIN_NOTE_DURATION_NS)
-                .max(last_change),
-        )?;
-        let last_required_tick = tick_at(last_start)?.max(minimum_end.saturating_sub(1));
+        // Onsets and changes during a sounding note need a tick inside
+        // the clip. A release or final expression endpoint may sit on its
+        // exclusive end. Preserve the minimum gate of late onsets too.
+        let mut last_inside = t0_ns;
+        let mut required_end = t0_ns;
+        let mut last_end = t0_ns;
+        for note in &phrase.notes {
+            last_inside = last_inside.max(note.start_ns);
+            required_end = required_end.max(note.start_ns.saturating_add(MIN_NOTE_DURATION_NS));
+            last_end = last_end.max(note.end_ns);
+            let mut previous = note.expression;
+            for &(ts, value) in &note.expression_samples {
+                if value != previous {
+                    if ts < note.end_ns {
+                        last_inside = last_inside.max(ts);
+                    } else {
+                        required_end = required_end.max(ts);
+                    }
+                    previous = value;
+                }
+            }
+        }
+        let last_required_tick =
+            tick_at(last_inside)?.max(tick_at(required_end)?.saturating_sub(1));
         let (bars, clip_length_raw) = capture_length(
             project,
             clip_start,
