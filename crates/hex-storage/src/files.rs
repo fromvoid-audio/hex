@@ -224,20 +224,13 @@ pub(super) fn open_document(path: &Path) -> std::io::Result<(File, fs::Metadata)
     Ok((file, metadata))
 }
 
-/// Refuse oversized files from metadata before reading, then read at most one
-/// byte past `limit`, so a file growing after the check is refused too.
+/// Refuse oversized documents before reserving memory.
 fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, StorageError> {
     let (file, metadata) = open_document(path)?;
-    let too_large = || document_too_large(path, limit);
-    let limit_u64 = u64::try_from(limit).map_err(|_| too_large())?;
-    if metadata.len() > limit_u64 {
-        return Err(too_large().into());
+    if metadata.len() > limit as u64 {
+        return Err(document_too_large(path, limit).into());
     }
-    let bytes = read_bytes(file.take(limit_u64.saturating_add(1)))?;
-    if bytes.len() > limit {
-        return Err(too_large().into());
-    }
-    Ok(bytes)
+    Ok(read_sized(file, metadata.len() as usize)?)
 }
 
 fn document_too_large(path: &Path, limit: usize) -> std::io::Error {
@@ -269,20 +262,30 @@ pub(super) fn matches_bytes(mut reader: impl Read, mut expected: &[u8]) -> std::
     }
 }
 
-/// Grow owned I/O buffers fallibly in chunks; callers bound the reader.
-fn read_bytes(mut reader: impl Read) -> Result<Vec<u8>, StorageError> {
+/// The caller has bounded `size` from the open handle. Never grow beyond
+/// it, even if another writer appends data while the file is being read.
+pub(super) fn read_sized(mut reader: impl Read, size: usize) -> std::io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    let mut chunk = [0_u8; 64 * 1024];
+    bytes
+        .try_reserve_exact(size)
+        .map_err(std::io::Error::other)?;
+    while bytes.len() < size {
+        let start = bytes.len();
+        bytes.resize(start + (size - start).min(64 * 1024), 0);
+        reader.read_exact(&mut bytes[start..])?;
+    }
     loop {
-        let count = match reader.read(&mut chunk) {
+        match reader.read(&mut [0]) {
+            Ok(0) => return Ok(bytes),
+            Ok(_) => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "document grew while reading · retry",
+                ));
+            }
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
-            result => result?,
-        };
-        if count == 0 {
-            return Ok(bytes);
+            Err(error) => return Err(error),
         }
-        bytes.try_reserve(count).map_err(std::io::Error::other)?;
-        bytes.extend_from_slice(&chunk[..count]);
     }
 }
 
@@ -493,6 +496,23 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn sized_read_handles_short_reads_and_refuses_length_changes() {
+        let data = vec![42; 131_073];
+        let reader = (&data[..77]).chain(&data[77..]);
+        assert_eq!(read_sized(reader, data.len()).unwrap(), data);
+        assert_eq!(
+            read_sized(&data[..], data.len() + 1).unwrap_err().kind(),
+            std::io::ErrorKind::UnexpectedEof
+        );
+        let mut reader = &data[..];
+        assert_eq!(
+            read_sized(&mut reader, 16).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidData
+        );
+        assert_eq!(reader.len(), data.len() - 17);
     }
 
     #[test]
