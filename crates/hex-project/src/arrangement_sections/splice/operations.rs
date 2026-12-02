@@ -340,7 +340,7 @@ fn apply_transform(
             &mut next_id,
             &mut clip_count,
         )?;
-        audio.sort_by_key(|clip| clip.start());
+        crate::arrangement_sections::finish_audio_row(&mut audio, &new_tempo)?;
         let mut midi = transform_midi(
             source.midi_clips(),
             transform,

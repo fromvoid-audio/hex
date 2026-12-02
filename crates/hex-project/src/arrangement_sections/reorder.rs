@@ -330,60 +330,8 @@ fn reorder_audio(
             fragments.push(fragment);
         }
     }
-    fragments.sort_by_key(|c| c.start());
-    fit_rounded_edges(&mut fragments, new)?;
+    super::finish_audio_row(&mut fragments, new)?;
     Ok(fragments)
-}
-
-/// A permutation can leave touching beat spans one or two samples apart
-/// in the wrong direction. Move within the existing residual allowance only.
-/// A reverse pass handles a right neighbor already at its latest legal start.
-fn fit_rounded_edges(clips: &mut [crate::Clip], tempo: &TempoMap) -> Result<(), Invalid> {
-    for forward in [true, false] {
-        for offset in 1..clips.len() {
-            let index = if forward {
-                offset
-            } else {
-                clips.len() - offset
-            };
-            let (left, right) = clips.split_at_mut(index);
-            let left = &mut left[index - 1];
-            let right = &mut right[0];
-            let end = left.start() + left.duration();
-            if end <= right.start() || end - right.start() > 2 {
-                continue;
-            }
-            let nominal_end = i128::from(end)
-                - i128::from(left.audio_edit().map_or(0, |e| e.placement_end_offset));
-            let nominal_start = i128::from(right.start())
-                - i128::from(right.audio_edit().map_or(0, |e| e.placement_start_offset));
-            if nominal_end > nominal_start
-                || crate::arrangement_occupancy::crossfade_covers(left, right, tempo)?
-            {
-                continue;
-            }
-            let (clip, candidate) = if forward {
-                (right, end)
-            } else {
-                let start = right.start().saturating_sub(left.duration());
-                (left, start)
-            };
-            if let Some(edit) = clip
-                .edit
-                .as_mut()
-                .filter(|edit| edit.live_musical_start().is_some())
-            {
-                let duration = clip.duration;
-                clip.start = std::sync::Arc::make_mut(edit)
-                    .retain_moved_frame_span(candidate, duration, tempo)?;
-                crate::audio_edit::project_clip(clip, tempo)?;
-                if clip.duration != duration {
-                    return Err(Invalid("rounded section placement changed sample length"));
-                }
-            }
-        }
-    }
-    Ok(())
 }
 
 fn reorder_midi(
