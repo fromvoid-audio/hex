@@ -166,7 +166,12 @@ impl FileToken {
     /// still race any future publication; this method is not a compare-and-swap.
     pub fn check_unchanged(&self, path: impl AsRef<Path>) -> Result<(), StorageError> {
         let path = path.as_ref();
-        if read_document(path)?.as_slice() == self.0.as_ref() {
+        let (file, metadata) = open_document(path)?;
+        let limit = crate::MAX_PROJECT_DOCUMENT_BYTES + ENVELOPE_HEADROOM;
+        if metadata.len() > limit as u64 {
+            return Err(document_too_large(path, limit).into());
+        }
+        if metadata.len() == self.0.len() as u64 && matches_bytes(file, &self.0)? {
             Ok(())
         } else {
             Err(StorageError::Conflict {
@@ -223,16 +228,7 @@ pub(super) fn open_document(path: &Path) -> std::io::Result<(File, fs::Metadata)
 /// byte past `limit`, so a file growing after the check is refused too.
 fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, StorageError> {
     let (file, metadata) = open_document(path)?;
-    let too_large = || {
-        std::io::Error::new(
-            std::io::ErrorKind::FileTooLarge,
-            format!(
-                "{} exceeds the {} mib project document limit",
-                crate::text::verbatim(path.display()),
-                limit / (1024 * 1024)
-            ),
-        )
-    };
+    let too_large = || document_too_large(path, limit);
     let limit_u64 = u64::try_from(limit).map_err(|_| too_large())?;
     if metadata.len() > limit_u64 {
         return Err(too_large().into());
@@ -242,6 +238,35 @@ fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, StorageError> {
         return Err(too_large().into());
     }
     Ok(bytes)
+}
+
+fn document_too_large(path: &Path, limit: usize) -> std::io::Error {
+    std::io::Error::new(
+        std::io::ErrorKind::FileTooLarge,
+        format!(
+            "{} exceeds the {} mib project document limit",
+            crate::text::verbatim(path.display()),
+            limit / (1024 * 1024)
+        ),
+    )
+}
+
+/// Compare all bytes, including EOF, with fixed scratch and early mismatch.
+fn matches_bytes(mut reader: impl Read, mut expected: &[u8]) -> std::io::Result<bool> {
+    let mut buffer = [0; 64 * 1024];
+    loop {
+        let count = match reader.read(&mut buffer) {
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            result => result?,
+        };
+        if count == 0 {
+            return Ok(expected.is_empty());
+        }
+        let Some(rest) = expected.strip_prefix(&buffer[..count]) else {
+            return Ok(false);
+        };
+        expected = rest;
+    }
 }
 
 /// Grow owned I/O buffers fallibly in chunks; callers bound the reader.
@@ -468,6 +493,20 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn streamed_token_comparison_requires_exact_content_and_eof() {
+        let data = vec![55; 128 * 1024 + 17];
+        let short = &data[..data.len() - 1];
+        assert!(matches_bytes(data.as_slice(), &data).unwrap());
+        assert!(!matches_bytes(short, &data).unwrap());
+        assert!(!matches_bytes(data.as_slice(), short).unwrap());
+        let mut changed = data.clone();
+        changed[64 * 1024] = 17;
+        let mut reader = changed.as_slice();
+        assert!(!matches_bytes(&mut reader, &data).unwrap());
+        assert_eq!(reader.len(), 17, "stop at the first changed chunk");
     }
 
     #[cfg(unix)]
