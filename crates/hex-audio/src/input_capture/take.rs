@@ -224,7 +224,7 @@ fn run_from<S: Source, W: Output>(
                 .checked_add(count as u32)
                 .is_some_and(|n| n <= super::MAX_CALLBACK_FRAMES as u32)
             && block.sequence == sequence
-            && block.pcm[..count].iter().flatten().all(|v| v.is_finite());
+            && hex_engine::all_finite_frames(&block.pcm[..count]);
         let new_callback = block.offset_frames == 0;
         let first_packet = timing.is_empty();
         let ordered = match timing.last() {

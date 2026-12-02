@@ -45,7 +45,7 @@ impl RollingSnapshot {
         if !(MIN_ROLLING_SAMPLE_RATE..=MAX_ROLLING_SAMPLE_RATE).contains(&self.sample_rate)
             || self.frames.len() as u64
                 > u64::from(self.sample_rate) * u64::from(ROLLING_WINDOW_SECONDS)
-            || !self.frames.as_flattened().iter().all(|s| s.is_finite())
+            || !hex_engine::all_finite_frames(&self.frames)
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
