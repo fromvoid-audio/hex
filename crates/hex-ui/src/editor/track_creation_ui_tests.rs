@@ -90,6 +90,26 @@ fn section_focus_keeps_new_active_track_through_authoring_then_filters_on_select
 ) {
     let (mut visual, editor, _environment, _) = fixture(cx);
     let original = editor.read_with(&visual, |v, _| v.selected_track.unwrap());
+    let existing_sections: Vec<_> = editor.read_with(&visual, |v, _| {
+        v.state
+            .as_ref()
+            .unwrap()
+            .project
+            .arrangement_sections()
+            .iter()
+            .map(|s| s.id())
+            .collect()
+    });
+    for id in existing_sections {
+        editor.update(&mut visual, |v, _| {
+            assert!(v.enqueue(Request::EditArrangementSection {
+                project_generation: v.project_generation,
+                revision: v.state.as_ref().unwrap().revision,
+                command: Command::RemoveArrangementSection(id),
+            }));
+        });
+        pump(&editor, &mut visual);
+    }
     editor.update(&mut visual, |v, _| {
         assert!(v.enqueue(Request::EditArrangementSection {
             project_generation: v.project_generation,

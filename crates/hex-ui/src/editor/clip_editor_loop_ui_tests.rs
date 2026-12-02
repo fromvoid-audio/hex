@@ -78,7 +78,7 @@ fn check_midi_loop_keys(cx: &mut TestAppContext, console: bool) {
     let selection = editor.read_with(&visual, |v, _| v.midi_time_selection_bounds().unwrap());
     assert_eq!(selection, (BeatTime::ONE.raw(), BeatTime::ONE.raw() * 3));
     for (key, enabled) in [("w", true), ("l", false)] {
-        visual.simulate_keystrokes(key);
+        crate::editor::section_launch::test_tap_loop_shortcut(&mut visual, key);
         midi_canvas::creation_tests::pump(&editor, &mut visual);
         editor.read_with(&visual, |v, _| {
             assert!(v.error.is_none(), "{:?}", v.error);
@@ -159,7 +159,7 @@ fn clip_editor_audio_w_l_and_brace_align_scope_and_keep_released_paint(cx: &mut 
     // A legacy source loop remains that same canonical loop when no range is
     // selected; toggling must not capture its already-repeated output as a view.
     for (key, enabled) in [("w", true), ("l", false)] {
-        visual.simulate_keystrokes(key);
+        crate::editor::section_launch::test_tap_loop_shortcut(&mut visual, key);
         clip_drag_ui_test::pump_move(&editor, &mut visual);
         editor.read_with(&visual, |v, _| {
             assert!(v.error.is_none(), "{:?}", v.error);
@@ -304,7 +304,7 @@ fn clip_editor_audio_w_l_and_brace_align_scope_and_keep_released_paint(cx: &mut 
     });
     visual.simulate_keystrokes("cmd-z");
     clip_drag_ui_test::pump_move(&editor, &mut visual);
-    visual.simulate_keystrokes("l");
+    crate::editor::section_launch::test_tap_loop_shortcut(&mut visual, "l");
     clip_drag_ui_test::pump_move(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
         let c = v.state.as_ref().unwrap().project.clip(clip).unwrap();
@@ -348,7 +348,8 @@ fn clip_editor_audio_w_l_and_brace_align_scope_and_keep_released_paint(cx: &mut 
     let source_tab = visual.debug_bounds("audio-source-tab").unwrap();
     visual.simulate_click(source_tab.center(), Modifiers::default());
     visual.run_until_parked();
-    visual.simulate_keystrokes("w l");
+    visual.simulate_keystrokes("w");
+    crate::editor::section_launch::test_tap_loop_shortcut(&mut visual, "l");
     clip_drag_ui_test::pump_move(&editor, &mut visual);
     editor.read_with(&visual, |v, _| {
         assert_eq!(
