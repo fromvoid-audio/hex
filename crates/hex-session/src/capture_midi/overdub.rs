@@ -11,7 +11,7 @@ pub(super) fn build_overdub_or_place_command(
     track_id: TrackId,
     clip_start: BeatTime,
     clip_end_raw: u64,
-    batch: CapturedNoteBatch,
+    mut batch: CapturedNoteBatch,
 ) -> Result<Command, &'static str> {
     let clip_len = BeatTime::from_raw(clip_end_raw.saturating_sub(clip_start.raw()).max(1));
     let Some(track) = project.track(track_id) else {
@@ -46,6 +46,64 @@ pub(super) fn build_overdub_or_place_command(
         .checked_sub(merged_start_raw)
         .filter(|d| *d > 0)
         .ok_or("captured overdub clip has invalid length")?;
+
+    let shift = clip_start
+        .raw()
+        .checked_sub(merged_start_raw)
+        .ok_or("capture overdub shift underflow")?;
+    let shift_start = |start: &mut BeatTime| -> Result<(), &'static str> {
+        *start = BeatTime::from_raw(
+            start
+                .raw()
+                .checked_add(shift)
+                .ok_or("capture overdub note start overflow")?,
+        );
+        Ok(())
+    };
+    match &mut batch {
+        CapturedNoteBatch::Plain(notes) => notes
+            .iter_mut()
+            .try_for_each(|n| shift_start(&mut n.start))?,
+        CapturedNoteBatch::Expressive(notes) => notes
+            .iter_mut()
+            .try_for_each(|n| shift_start(&mut n.start))?,
+    }
+
+    // Keep original IDs and controller lanes when source and timeline
+    // coordinates agree and extending cannot expose hidden source material.
+    if let [clip] = overlapping.as_slice()
+        && clip.start().raw() == merged_start_raw
+        && clip.active()
+        && !clip.looping()
+        && clip.content_view().is_none()
+        && clip.source_start() == BeatTime::ZERO
+        && clip.playback_offset() == BeatTime::ZERO
+        && clip.source_length() == clip.length()
+        && project.clip_alias(clip.id()).is_none()
+    {
+        let clip = clip.id();
+        let length = BeatTime::from_raw(merged_len_raw);
+        return Ok(match batch {
+            CapturedNoteBatch::Plain(notes) => Command::ExtendMidiClipWithNotes {
+                clip,
+                length,
+                notes,
+            },
+            CapturedNoteBatch::Expressive(notes) => Command::ExtendMidiClipWithExpressiveNotes {
+                clip,
+                length,
+                notes,
+            },
+        });
+    }
+    if overlapping
+        .iter()
+        .any(|clip| !clip.expression_lanes().is_empty())
+    {
+        return Err(
+            "capture overdub cannot preserve controller lanes across these clip boundaries",
+        );
+    }
 
     let mut any_expr = matches!(batch, CapturedNoteBatch::Expressive(_));
     let incoming_len = match &batch {
@@ -102,10 +160,6 @@ pub(super) fn build_overdub_or_place_command(
         }
     }
 
-    let shift = clip_start
-        .raw()
-        .checked_sub(merged_start_raw)
-        .ok_or("capture overdub shift underflow")?;
     let total = existing
         .len()
         .checked_add(incoming_len)
@@ -127,15 +181,7 @@ pub(super) fn build_overdub_or_place_command(
             });
         }
         if let CapturedNoteBatch::Plain(new_notes) = batch {
-            for mut n in new_notes {
-                n.start = BeatTime::from_raw(
-                    n.start
-                        .raw()
-                        .checked_add(shift)
-                        .ok_or("capture overdub note start overflow")?,
-                );
-                out.push(n);
-            }
+            out.extend(new_notes);
         }
         return Ok(Command::PlaceMidiClipWithNotes {
             track: track_id,
@@ -152,15 +198,9 @@ pub(super) fn build_overdub_or_place_command(
     match batch {
         CapturedNoteBatch::Plain(new_notes) => {
             for n in new_notes {
-                let start = BeatTime::from_raw(
-                    n.start
-                        .raw()
-                        .checked_add(shift)
-                        .ok_or("capture overdub note start overflow")?,
-                );
                 out.push(MidiExpressiveNoteInsert {
                     active: n.active,
-                    start,
+                    start: n.start,
                     duration: n.duration,
                     pitch: n.pitch,
                     channel: n.channel,
@@ -171,15 +211,7 @@ pub(super) fn build_overdub_or_place_command(
             }
         }
         CapturedNoteBatch::Expressive(new_notes) => {
-            for mut n in new_notes {
-                n.start = BeatTime::from_raw(
-                    n.start
-                        .raw()
-                        .checked_add(shift)
-                        .ok_or("capture overdub note start overflow")?,
-                );
-                out.push(n);
-            }
+            out.extend(new_notes);
         }
     }
     Ok(Command::PlaceMidiClipWithExpressiveNotes {

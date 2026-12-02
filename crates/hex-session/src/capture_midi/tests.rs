@@ -267,6 +267,62 @@ fn playing_capture_aligns_to_timeline_and_respects_overdub_mode() {
         "phrase played while transport was running must stay timeline-aligned even if stopped before capture"
     );
 
+    let original = &editor.project().track(track).unwrap().midi_clips()[0];
+    let clip = original.id();
+    let original_note = original.notes()[0].id();
+    let kind = hex_project::MidiLaneKind::ControlChange(1);
+    editor
+        .execute(Command::SetMidiExpressionLane {
+            clip,
+            kind,
+            points: vec![hex_project::MidiLanePoint {
+                beat: BeatTime::ZERO,
+                channel: 0,
+                value: 42,
+            }],
+        })
+        .unwrap();
+    let mut extended = phrase.clone();
+    extended.notes[0].start_frame = 0;
+    assert!(
+        build_capture_midi(
+            editor.project(),
+            &extended,
+            CaptureTarget::Arrangement {
+                cursor_frame: 0,
+                overdub: true
+            }
+        )
+        .is_err()
+    );
+    let mut expressive = phrase.clone();
+    expressive.notes[0].expression.pitch_offset_cents = 100;
+    let CaptureMidiPlan::Arrangement { commands, .. } = build_capture_midi(
+        editor.project(),
+        &expressive,
+        CaptureTarget::Arrangement {
+            cursor_frame: 0,
+            overdub: true,
+        },
+    )
+    .unwrap() else {
+        panic!("arrangement")
+    };
+    editor
+        .execute(Command::RetrospectiveCapture {
+            commands,
+            session_notes: None,
+        })
+        .unwrap();
+    let retained = editor.project().midi_clip(clip).unwrap();
+    assert!(retained.expression_lane(kind).is_some());
+    assert!(
+        retained
+            .notes()
+            .iter()
+            .any(|n| n.expression().pitch_offset_cents == 100)
+    );
+    assert!(editor.undo());
     // Overdub ON merges pitch 67 into bar 2 alongside existing pitch 60.
     let plan = build_capture_midi(
         editor.project(),
@@ -297,6 +353,9 @@ fn playing_capture_aligns_to_timeline_and_respects_overdub_mode() {
     let mut pitches: Vec<u8> = clips[0].notes().iter().map(|n| n.pitch()).collect();
     pitches.sort_unstable();
     assert_eq!(pitches, vec![60, 67]);
+    assert_eq!(clips[0].id(), clip);
+    assert!(clips[0].notes().iter().any(|n| n.id() == original_note));
+    assert!(clips[0].expression_lane(kind).is_some());
 
     // Undo and test Overdub OFF replaces bar 2 with only pitch 67.
     assert!(editor.undo());
