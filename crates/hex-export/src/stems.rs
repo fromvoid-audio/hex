@@ -542,7 +542,6 @@ fn render_stems_with_resources_and_hook(
     let mut main = vec![[0.0; 2]; stem_render_batch];
     let mut clipped_samples = 0_u64;
     let mut max_flac_bytes = 0_u64;
-    const STACK_STEM_SLICE_CAP: usize = 32;
 
     if use_pipelined_wav {
         let mut pool = StemFilePool::new(max_open_files);
@@ -790,27 +789,18 @@ fn render_stems_with_resources_and_hook(
         let frame_bytes = frame_bytes as usize;
         let mut encoded = [0_u8; FRAMES_PER_BLOCK * crate::format::MAX_FRAME_BYTES];
         let mut pcm = [[0_i32; 2]; FRAMES_PER_BLOCK];
+        // The capture contract commits just the rendered prefix, so even
+        // the final short block can reuse these full-capacity views.
+        let mut slices: Vec<_> = buffers
+            .iter_mut()
+            .map(|buffer| &mut buffer[..block_frames])
+            .collect();
         let mut position = start;
         let mut remaining = frames;
         while remaining > 0 {
             control.check()?;
             let count = remaining.min(block_frames as u64) as usize;
-            let mut stack_slices: [&mut [Frame]; STACK_STEM_SLICE_CAP] =
-                std::array::from_fn(|_| &mut [][..]);
-            let mut heap_slices: Vec<&mut [Frame]> = Vec::new();
-            let slices: &mut [&mut [Frame]] = if stem_count <= STACK_STEM_SLICE_CAP {
-                for (slot, buffer) in stack_slices.iter_mut().zip(buffers.iter_mut()) {
-                    *slot = &mut buffer[..count];
-                }
-                &mut stack_slices[..stem_count]
-            } else {
-                heap_slices.reserve_exact(stem_count);
-                for buffer in &mut buffers {
-                    heap_slices.push(&mut buffer[..count]);
-                }
-                heap_slices.as_mut_slice()
-            };
-            let mut capture = OutputCapture::new(&plan, slices);
+            let mut capture = OutputCapture::new(&plan, &mut slices);
             if let Some(provider) = foreign.as_deref_mut() {
                 if let Some(pages) = pages.as_deref_mut() {
                     pages.prepare_chunk(&playback, count, control)?;
