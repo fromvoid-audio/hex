@@ -3543,9 +3543,7 @@ fn grouped_event_warp_marker_drag_forks_only_the_selected_source(cx: &mut TestAp
 }
 
 #[gpui::test]
-fn event_fade_shift_fine_drag_stays_continuous_without_a_drag_tooltip(
-    cx: &mut TestAppContext,
-) {
+fn event_fade_shift_fine_drag_stays_continuous_without_a_drag_tooltip(cx: &mut TestAppContext) {
     let (_files, mut visual, editor, clip) = open(cx);
     focus_events(&mut visual);
     fade_key(&mut visual, true);
