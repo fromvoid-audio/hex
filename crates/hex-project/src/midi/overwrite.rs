@@ -33,6 +33,32 @@ pub(crate) fn overwrite_occurrence_count(clip: &MidiClip) -> Result<usize, Inval
     })
 }
 
+/// Section edits materialize only this beat window. Each overlapping
+/// occurrence contributes one gate, even when a boundary crops it.
+pub(crate) fn materialize_section_range(
+    clip: &MidiClip,
+    start: u64,
+    end: u64,
+    mut remaining: usize,
+) -> Result<MidiClip, Invalid> {
+    let left = start
+        .checked_sub(clip.start().raw())
+        .ok_or(Invalid("midi section precedes clip"))?;
+    let right = end
+        .checked_sub(clip.start().raw())
+        .ok_or(Invalid("midi section precedes clip"))?;
+    let playback = clip.source_playback()?;
+    for note in clip.notes() {
+        let occurrences = playback.note_occurrences(note.start, note.duration)?;
+        remaining = remaining
+            .checked_sub(occurrences.overlapping(left, right)?.len())
+            .ok_or(Invalid("midi section expansion exceeds note limit"))?;
+    }
+    materialize_overwrite_ranges(clip, &[(start, end)])?
+        .pop()
+        .ok_or(Invalid("midi section produced no range"))
+}
+
 /// Materialize all retained non-prefix ranges in one bounded occurrence pass.
 /// The caller accounts enumeration separately from notes actually retained.
 pub(crate) fn materialize_overwrite_ranges(
