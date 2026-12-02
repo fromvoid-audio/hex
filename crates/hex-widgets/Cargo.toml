@@ -7,11 +7,11 @@ publish.workspace = true
 
 [dependencies]
 unicode-segmentation = "=1.13.3"
-gpui = { version = "=0.2.2", default-features = false, features = ["font-kit", "macos-blade"] }
+gpui = { version = "=0.2.2", default-features = false, features = ["font-kit", "macos-blade", "windows-manifest"] }
 
 [dev-dependencies]
 lyon = "=1.0.19"
-gpui = { version = "=0.2.2", default-features = false, features = ["font-kit", "macos-blade", "test-support"] }
+gpui = { version = "=0.2.2", default-features = false, features = ["font-kit", "macos-blade", "windows-manifest", "test-support"] }
 
 [lints]
 workspace = true
