@@ -160,6 +160,21 @@ impl MissVoice<'_> {
             self.voice.next_source_frame = self.voice.next_source_frame.saturating_add(1);
         }
     }
+    /// Advance an entirely present, unshaped forward span at unity.
+    pub(crate) fn continue_unfaded_forward(&mut self, frames: &[Frame]) -> bool {
+        let Some(&last) = frames.last() else {
+            return false;
+        };
+        if self.voice.reversed || self.voice.gain < 1.0 {
+            return false;
+        }
+        self.voice.held = last;
+        self.voice.next_source_frame = self
+            .voice
+            .next_source_frame
+            .saturating_add(frames.len() as u64);
+        true
+    }
     /// A present frame: returns it under the (rising) miss gain.
     pub(crate) fn present(&mut self, sample: Frame) -> Frame {
         self.voice.held = sample;
