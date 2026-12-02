@@ -153,14 +153,13 @@ fn place_incoming(
     alias: bool,
     protect_originals: bool,
 ) -> Result<Created, Invalid> {
-    let created = if alias {
+    if alias {
         for member in &mut incoming {
             crate::clip_alias_commands::prepare_link(project, member)?;
         }
-        crate::clip_group::place_linked_copy(project, incoming, protect_originals)?
-    } else {
-        crate::clip_group::place_batch(project, incoming, &[])?
-    };
+        return crate::clip_group::place_linked_copy(project, incoming, protect_originals);
+    }
+    let created = crate::clip_group::place_batch(project, incoming, &[])?;
     crate::clip_group::validate_replacement(project)?;
     Ok(created)
 }
