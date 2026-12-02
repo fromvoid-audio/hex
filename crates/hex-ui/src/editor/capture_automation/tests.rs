@@ -570,3 +570,89 @@ fn paired_and_sparse_snapshot_capture_share_time_and_values(cx: &mut TestAppCont
         assert_eq!(sample(view), pair);
     });
 }
+
+fn accepted(request: &GestureRequest) -> GestureAck {
+    GestureAck {
+        key: request.key(),
+        phase: request.phase(),
+        sequence: request.sequence(),
+        accepted: true,
+        preview_retained: false,
+        source_lost: false,
+        reason: None,
+    }
+}
+
+impl EditorView {
+    fn record_capture_automation_gesture(&mut self, request: &GestureRequest) {
+        self.stage_capture_gesture(request);
+        self.settle_capture_gesture(&accepted(request));
+    }
+}
+
+#[gpui::test]
+fn refused_updates_keep_only_accepted_movements_at_the_submission_clock(cx: &mut TestAppContext) {
+    let (mut visual, editor, _env, track, _) = live_utility_window(cx);
+    editor.update(&mut visual, |view, _| {
+        let key = GestureKey {
+            generation: view.project_generation,
+            token: 1,
+        };
+        let begin = GestureRequest::Begin {
+            key,
+            target: GestureTarget::TrackGain { track },
+        };
+        let change = GestureRequest::Change {
+            key,
+            sequence: 1,
+            value: ParameterValue::Float(0.5),
+        };
+        let commit = GestureRequest::Commit {
+            manual_edit: true,
+            key,
+            sequence: 2,
+            value: ParameterValue::Float(1.5),
+        };
+        view.record_capture_automation_gesture(&begin);
+        view.stage_capture_gesture(&change);
+        assert!(!view.has_capturable_automation());
+        view.settle_capture_gesture(&GestureAck {
+            accepted: false,
+            ..accepted(&change)
+        });
+        assert!(!view.has_capturable_automation());
+        view.stage_capture_gesture(&change);
+        let first = view.capture_automation.submitted[0];
+        view.settle_capture_gesture(&accepted(&change));
+        view.stage_capture_gesture(&commit);
+        view.settle_capture_gesture(&GestureAck {
+            accepted: false,
+            preview_retained: true,
+            ..accepted(&commit)
+        });
+        let phrase = |v: &EditorView| {
+            v.capture_automation
+                .buffer
+                .extract_latest_phrase(key.generation, &v.state.as_ref().unwrap().project)
+                .unwrap()
+        };
+        assert_eq!(phrase(view).lanes[0].events, [first]);
+        view.record_capture_automation_gesture(&commit);
+        assert_eq!(phrase(view).lanes[0].events.len(), 2);
+        view.capture_automation.reset();
+        view.record_capture_automation_gesture(&begin);
+        view.record_capture_automation_gesture(&change);
+        view.record_capture_automation_request(&Request::Edit(Command::ToggleMute(track)));
+        view.stage_capture_gesture(&commit);
+        view.settle_capture_gesture(&GestureAck {
+            accepted: false,
+            source_lost: true,
+            ..accepted(&commit)
+        });
+        assert_eq!(phrase(view).lanes.len(), 1);
+        assert!(matches!(
+            phrase(view).lanes[0].target,
+            CaptureAutomationTarget::TrackMixer { .. }
+        ));
+    });
+}

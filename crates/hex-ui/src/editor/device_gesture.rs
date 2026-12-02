@@ -291,13 +291,14 @@ impl EditorView {
         };
         match self.service.submit(Request::device_gesture(gesture)) {
             Ok(()) => {
-                self.record_capture_automation_gesture(&gesture);
+                self.stage_capture_gesture(&gesture);
                 self.device_panel.gesture.mark_submitted();
                 self.worker_submitted();
                 true
             }
             Err(SubmitError::Full(_)) => false,
             Err(SubmitError::Busy(_, reason)) => {
+                self.discard_capture_gesture(gesture.key());
                 self.device_panel.gesture.reset();
                 self.refuse_device_gesture_barriers(super::user_errors::busy(reason));
                 self.retire_tuning_library_device_terminal();
@@ -306,6 +307,7 @@ impl EditorView {
                 true
             }
             Err(SubmitError::Closed(_)) => {
+                self.discard_capture_gesture(gesture.key());
                 self.device_panel.gesture.reset();
                 self.refuse_device_gesture_barriers("project worker stopped");
                 self.retire_tuning_library_device_terminal();
@@ -359,6 +361,7 @@ impl EditorView {
             );
             return false;
         }
+        self.settle_capture_gesture(ack);
         if let Some(snapshot) = committed_plugin {
             self.accept_touched_vst3_commit(snapshot);
         }
