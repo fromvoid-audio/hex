@@ -518,3 +518,79 @@ fn a_consumed_phrase_keeps_held_pedals_for_notes_received_during_capture() {
         assert!(buf.events.is_empty());
     }
 }
+
+#[test]
+fn dense_expression_keeps_onset_late_bend_and_final_value() {
+    let (mut editor, track) = instrument_project();
+    let mut buf = CaptureMidiBuffer::new();
+    let clock = CaptureTransportClock {
+        playing: false,
+        arrangement_frame: 0,
+        sample_rate: 48_000,
+    };
+    let mut push = |ms: u64, kind| {
+        buf.push(CaptureMidiEvent {
+            generation: 0,
+            track,
+            timestamp_ns: ms * 1_000_000,
+            transport: clock,
+            kind,
+        })
+    };
+    for pitch in [60, 62] {
+        push(
+            0,
+            CaptureMidiEventKind::NoteOn {
+                channel: 0,
+                pitch,
+                velocity: 100,
+            },
+        );
+    }
+    push(
+        0,
+        CaptureMidiEventKind::NotePitchBend {
+            channel: 0,
+            pitch: 62,
+            cents: 50,
+        },
+    );
+    for i in 1..=240 {
+        push(
+            i,
+            CaptureMidiEventKind::NotePitchBend {
+                channel: 0,
+                pitch: 60,
+                cents: if i == 180 { 1200 } else { i as i16 },
+            },
+        );
+    }
+    push(250, CaptureMidiEventKind::AllNotesOff);
+    let phrase = buf
+        .extract_latest_phrase(0, track, 250_000_000, clock)
+        .unwrap();
+    assert_eq!(phrase.notes[0].expression.pitch_offset_cents, 0);
+    assert_eq!(phrase.notes[1].expression.pitch_offset_cents, 50);
+    let samples = &phrase.notes[0].expression_samples;
+    assert_eq!(samples.len(), hex_project::MAX_NOTE_EXPRESSION_POINTS);
+    assert!(
+        samples
+            .iter()
+            .any(|(_, expr)| expr.pitch_offset_cents == 1200)
+    );
+    assert_eq!(samples.last().unwrap().1.pitch_offset_cents, 240);
+    let CaptureMidiPlan::Arrangement { commands, .. } = build_capture_midi(
+        editor.project(),
+        &phrase,
+        CaptureTarget::Arrangement {
+            cursor_frame: 0,
+            overdub: false,
+        },
+    )
+    .unwrap() else {
+        panic!("arrangement")
+    };
+    for cmd in commands {
+        editor.execute(cmd).unwrap();
+    }
+}
