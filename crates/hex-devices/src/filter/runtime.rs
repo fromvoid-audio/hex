@@ -9,7 +9,10 @@ use crate::auto_pan::Waveform;
 use hex_dsp::{OnePoleSmoother, SvfFilter, SvfFrame, SvfMode, SvfSection, flush_quiet};
 use hex_lattice::{
     DeviceResources, NativeInstrumentClock, NativeParameterAutomation, NativeProcessorRuntime,
-    OutputTail, StereoFrame,
+    OutputTail, PreparedNativeProcessor, StereoFrame,
+};
+use hex_lattice_contract::{
+    DeviceContractError, ParameterDescriptor, ParameterId, ParameterSemantics,
 };
 use std::{
     any::Any,
