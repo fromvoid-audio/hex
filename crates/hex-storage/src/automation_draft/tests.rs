@@ -907,3 +907,35 @@ fn test_wait_observes_actual_shared_lock_and_does_not_hide_a_retained_owner() {
     assert_eq!(reader.outcome(), DraftOutcome::Interrupted);
     release.join().unwrap();
 }
+
+#[test]
+fn sequential_record_reads_stay_within_the_prefix_budget() {
+    struct Input<'a> {
+        bytes: &'a [u8],
+        calls: usize,
+    }
+    impl std::io::Read for Input<'_> {
+        fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+            self.calls += 1;
+            self.bytes.read(out)
+        }
+    }
+    let limit = 129 * RECORD_BYTES + 1;
+    let bytes = vec![7; limit + 100];
+    let mut source = Input {
+        bytes: &bytes,
+        calls: 0,
+    };
+    let mut input = super::buffered_records(&mut source, limit as u64);
+    let mut record = [0; RECORD_BYTES];
+    for _ in 0..129 {
+        assert_eq!(
+            super::read_record(&mut input, &mut record).unwrap(),
+            RECORD_BYTES
+        );
+    }
+    assert_eq!(super::read_record(&mut input, &mut record).unwrap(), 1);
+    drop(input);
+    assert_eq!(source.bytes.len(), 100);
+    assert_eq!(source.calls, 3);
+}
