@@ -14,7 +14,7 @@ use hex_lattice_contract::{
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, OpenOptions},
-    io::{Read, Write},
+    io::Write,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -284,10 +284,15 @@ pub fn load(path: &Path) -> Result<Preset, Error> {
 }
 
 fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, Error> {
-    let mut bytes = Vec::new();
-    let (file, _) = crate::files::open_document(path)?;
-    file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
-    Ok(bytes)
+    let (file, metadata) = crate::files::open_document(path)?;
+    if metadata.len() > limit as u64 {
+        return Err(Error::Invalid(if limit == MAX_PRESET_BYTES {
+            "device preset exceeds byte limit"
+        } else {
+            "portable device preset exceeds byte limit"
+        }));
+    }
+    Ok(crate::files::read_sized(file, metadata.len() as usize)?)
 }
 
 struct Temporary(PathBuf);
