@@ -43,6 +43,9 @@ const MAX_RECOVERY_NOTICES: usize = 32;
 const MAX_JOURNAL_BYTES: usize = 512 * 1024;
 const SCHEMA_TAG: &str = "v1";
 const NOTICE_FILENAME: &str = "export-recovery-notices.log";
+// Different session owners can share a journal. Serialize rare disk mutations
+// across instances without holding a service or in-memory notice lock during I/O.
+static JOURNAL_WRITER: Mutex<()> = Mutex::new(());
 static NEXT_TEMP: AtomicU64 = AtomicU64::new(0);
 
 /// Classification of an undelivered export recovery notice.
@@ -401,6 +404,9 @@ impl ExportRecoveryJournal {
         revision: u64,
         staging_path: Option<&Path>,
     ) -> Result<bool, String> {
+        let _writer = JOURNAL_WRITER
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let mut notices = Self::load_notices(path)?;
         let before = notices.len();
         notices.retain(|item| {
@@ -409,12 +415,18 @@ impl ExportRecoveryJournal {
         if notices.len() == before {
             return Ok(false);
         }
+        if before - notices.len() != 1 {
+            return Err("multiple export recovery notices match this dismissal".into());
+        }
         write_notices_atomic(path, &notices).map_err(|error| error.to_string())?;
         Ok(true)
     }
 }
 
 fn append_notice_durable(path: &Path, notice: &ExportRecoveryNotice) -> io::Result<()> {
+    let _writer = JOURNAL_WRITER
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut existing = match ExportRecoveryJournal::load_notices(path) {
         Ok(entries) => entries,
         Err(_) => return Err(io::Error::other("refusing invalid export recovery log")),
@@ -588,6 +600,35 @@ mod tests {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn concurrent_journals_keep_distinct_failures_with_the_same_revision() {
+        let dir = Dir::new();
+        let path = dir.0.join("notices");
+        let gate = std::sync::Barrier::new(4);
+        std::thread::scope(|scope| {
+            for index in 0..4 {
+                let path = &path;
+                let gate = &gate;
+                scope.spawn(move || {
+                    let notice = ExportRecoveryNotice {
+                        revision: 7,
+                        kind: ExportRecoveryKind::ExportFailed,
+                        destination_path: format!("{index}.wav").into(),
+                        staging_path: None,
+                        recovery_path: None,
+                        message: "write failed".into(),
+                    };
+                    gate.wait();
+                    append_notice_durable(path, &notice).unwrap();
+                });
+            }
+        });
+        let before = ExportRecoveryJournal::load_notices(&path).unwrap();
+        assert_eq!(before.len(), 4);
+        assert!(ExportRecoveryJournal::clear_notice(&path, 7, None).is_err());
+        assert_eq!(ExportRecoveryJournal::load_notices(&path).unwrap(), before);
     }
 
     #[test]
