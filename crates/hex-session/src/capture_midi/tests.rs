@@ -861,3 +861,39 @@ fn playing_expression_and_bar_count_follow_tempo_and_meter_changes() {
         editor.execute(cmd).unwrap();
     }
 }
+
+#[test]
+fn stopped_capture_rounds_to_destination_bars_including_partial_bars() {
+    let (mut editor, _) = instrument_project();
+    let q = |n| BeatTime::from_quarters(n).unwrap();
+    editor
+        .execute(Command::SetMeterPoint {
+            beat: q(3),
+            meter: hex_project::Meter::new(2, 4).unwrap(),
+        })
+        .unwrap();
+    let length = |arr, start, end| {
+        super::tempo::capture_length(
+            editor.project(),
+            BeatTime::ZERO,
+            arr,
+            q(start).raw(),
+            q(end).raw(),
+        )
+        .unwrap()
+    };
+    assert_eq!(length(true, 4, 5), (2, q(5).raw()));
+    assert_eq!(length(true, 5, 6), (3, q(7).raw()));
+    assert_eq!(length(false, 4, 5), (2, q(8).raw()));
+    assert_eq!(
+        super::tempo::capture_length(
+            editor.project(),
+            BeatTime::ZERO,
+            true,
+            q(4).raw(),
+            q(5).raw() + BeatTime::ONE.raw() / 4
+        )
+        .unwrap(),
+        (2, q(5).raw())
+    );
+}

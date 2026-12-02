@@ -4,10 +4,7 @@ use super::{
     CaptureMidiPlan, CaptureTarget, CapturedNoteBatch, CapturedPhrase, CapturedPhraseNote,
     MIN_NOTE_DURATION_SEC,
     overdub::build_overdub_or_place_command,
-    tempo::{
-        bar_length_beats, estimate_tempo_bpm, musical_bar_count, project_is_empty,
-        seconds_to_beat_raw,
-    },
+    tempo::{capture_length, estimate_tempo_bpm, project_is_empty, seconds_to_beat_raw},
 };
 use hex_project::{
     BeatTime, Command, MAX_NOTE_EXPRESSION_POINTS, MidiExpressiveNoteInsert, MidiNoteInsert,
@@ -79,11 +76,6 @@ pub fn build_capture_midi(
             .iter()
             .map(|n| n.end_ns.saturating_sub(t0_ns) as f64 / 1_000_000_000.0)
             .fold(0.0_f64, f64::max);
-        let phrase_beats = last_end_sec * effective_bpm / 60.0;
-        let bar_len = bar_length_beats(project, clip_start);
-        let bar_beats = bar_len.raw() as f64 / BeatTime::ONE.raw() as f64;
-        // Bar rounding can shorten a release just beyond the bar line,
-        // but it must never pull a new onset back onto the preceding tick.
         let last_ns = phrase
             .notes
             .iter()
@@ -91,16 +83,13 @@ pub fn build_capture_midi(
             .max()
             .unwrap_or(t0_ns);
         let last_tick = seconds_to_beat_raw((last_ns - t0_ns) as f64 / 1e9, effective_bpm);
-        let onset_bar = (last_tick / bar_len.raw()).saturating_add(1);
-        if onset_bar > super::tempo::MAX_CAPTURE_BARS {
-            return Err("captured midi onsets exceed the 64-bar clip limit");
-        }
-        let bars = musical_bar_count(phrase_beats, bar_beats).max(onset_bar);
-        let clip_length_raw = bar_len
-            .raw()
-            .checked_mul(bars)
-            .filter(|len| *len > 0)
-            .ok_or("captured midi clip length overflow")?;
+        let (bars, clip_length_raw) = capture_length(
+            project,
+            clip_start,
+            matches!(target, CaptureTarget::Arrangement { .. }),
+            last_tick,
+            seconds_to_beat_raw(last_end_sec, effective_bpm),
+        )?;
         let clip_length = BeatTime::from_raw(clip_length_raw);
 
         let batch = build_free_time_notes(&phrase.notes, t0_ns, effective_bpm, clip_length_raw)?;

@@ -135,21 +135,46 @@ pub(super) fn bar_length_beats(project: &Project, beat: BeatTime) -> BeatTime {
 
 pub(super) const MAX_CAPTURE_BARS: u64 = 64;
 
-pub(super) fn musical_bar_count(phrase_beats: f64, bar_beats: f64) -> u64 {
-    if !phrase_beats.is_finite() || !bar_beats.is_finite() || bar_beats <= 0.0 {
-        return 1;
+/// Round a phrase to complete bars. A short release tail can spill into
+/// the next bar, but a new onset there must always get its own bar.
+pub(super) fn capture_length(
+    project: &Project,
+    start: BeatTime,
+    arrangement: bool,
+    last_onset: u64,
+    last_release: u64,
+) -> Result<(u64, u64), &'static str> {
+    let fixed = bar_length_beats(project, start).raw();
+    let mut length = 0u64;
+    for bars in 1..=MAX_CAPTURE_BARS {
+        let bar = if arrangement && project.meter_map().points().len() > 1 {
+            let at = BeatTime::from_raw(
+                start
+                    .raw()
+                    .checked_add(length)
+                    .ok_or("captured midi clip end overflow")?,
+            );
+            let pos = project.meter_map().position(at).map_err(|e| e.0)?;
+            pos.bar_end().map_or_else(
+                || bar_length_beats(project, at).raw(),
+                |end| end.raw() - at.raw(),
+            )
+        } else {
+            fixed
+        };
+        if last_onset < length
+            && u128::from(last_release.saturating_sub(length)) * 100 <= u128::from(bar) * 18
+        {
+            return Ok((bars - 1, length));
+        }
+        length = length
+            .checked_add(bar)
+            .ok_or("captured midi clip length overflow")?;
+        if last_onset < length && (last_release <= length || bars == MAX_CAPTURE_BARS) {
+            return Ok((bars, length));
+        }
     }
-    let raw_bars = phrase_beats / bar_beats;
-    if raw_bars <= 0.15 {
-        return 1;
-    }
-    let floored = raw_bars.floor();
-    let bars = if floored >= 1.0 && raw_bars - floored <= 0.18 {
-        floored as u64
-    } else {
-        raw_bars.ceil() as u64
-    };
-    bars.clamp(1, MAX_CAPTURE_BARS)
+    Err("captured midi onsets exceed the 64-bar clip limit")
 }
 
 pub(super) fn seconds_to_beat_raw(seconds: f64, bpm: f64) -> u64 {
