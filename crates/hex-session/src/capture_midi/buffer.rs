@@ -61,25 +61,12 @@ impl CaptureMidiBuffer {
         if !event_valid(event.kind) {
             return;
         }
-        if self.events.len() >= MAX_CAPTURE_EVENTS {
-            if self.events[0].timestamp_ns > event.timestamp_ns {
-                return;
-            }
-            carry_pedal(&mut self.held, &self.events[0]);
-            self.events.pop_front();
-        }
-        // Hardware and keyboard inputs may reach the UI in different batches.
-        if self
-            .events
-            .back()
-            .is_some_and(|last| last.timestamp_ns > event.timestamp_ns)
+        if let Some(evicted) =
+            crate::capture_history::insert(&mut self.events, event, MAX_CAPTURE_EVENTS, |e| {
+                e.timestamp_ns
+            })
         {
-            let index = self
-                .events
-                .partition_point(|e| e.timestamp_ns <= event.timestamp_ns);
-            self.events.insert(index, event);
-        } else {
-            self.events.push_back(event);
+            carry_pedal(&mut self.held, &evicted);
         }
     }
 
@@ -158,7 +145,7 @@ impl CaptureMidiBuffer {
                 && self.is_unconsumed(e)
                 && is_onset(e.kind)
         });
-        super::first_eligible(candidates.map(|e| e.track), track_eligible)
+        crate::capture_history::first_eligible(candidates.map(|e| e.track), track_eligible)
     }
 
     /// Extract the latest continuous musical phrase for `(generation, track)`.

@@ -751,7 +751,7 @@ fn stopped_capture_keeps_elapsed_time_across_a_tempo_change() {
 #[test]
 fn removed_targets_are_checked_once_and_restored_targets_are_reconsidered() {
     let mut checked = Vec::new();
-    let found = crate::capture_midi::first_eligible([3, 2, 3, 2, 1, 4].into_iter(), |target| {
+    let found = crate::capture_history::first_eligible([3, 2, 3, 2, 1, 4].into_iter(), |target| {
         checked.push(target);
         target == 1
     });
@@ -899,4 +899,39 @@ fn a_single_move_on_a_dense_authored_lane_exceeds_the_inline_budget() {
     assert!(phrase.exceeds_inline_budget(editor.project(), 512));
     assert!(!phrase.exceeds_inline_budget(editor.project(), 513));
     assert!(build_capture_automation(editor.project(), &phrase, 0).is_ok());
+}
+
+#[test]
+fn delayed_automation_preserves_playback_order_and_consumption() {
+    let (editor, track, _, _) = make_project_with_utility_and_return();
+    let mut buf = CaptureAutomationBuffer::new();
+    let event = |timestamp_ns, value| CaptureAutomationEvent {
+        generation: 1,
+        target: CaptureAutomationTarget::TrackGain { track },
+        timestamp_ns,
+        value,
+        transport: playing_clock(timestamp_ns),
+        discrete: false,
+    };
+    for (t, v) in [(10, 0.1), (30, 0.3), (20, 0.2), (20, 0.25)] {
+        buf.push(event(t, v));
+    }
+    let phrase = buf.extract_latest_phrase(1, editor.project()).unwrap();
+    assert_eq!((phrase.earliest_event_ns, phrase.latest_event_ns), (10, 30));
+    assert_eq!(
+        phrase.lanes[0]
+            .events
+            .iter()
+            .map(|e| e.value)
+            .collect::<Vec<_>>(),
+        [0.1, 0.2, 0.25, 0.3]
+    );
+    buf.mark_consumed_through(phrase.latest_event_ns);
+    assert!(!buf.has_capturable_automation(1, editor.project()));
+    for i in 0..MAX_CAPTURE_AUTOMATION_EVENTS {
+        buf.push(event(i as u64 + 100, 0.1));
+    }
+    buf.push(event(99, 0.9));
+    assert_eq!(buf.events.front().unwrap().0.timestamp_ns, 100);
+    assert_eq!(buf.events.len(), MAX_CAPTURE_AUTOMATION_EVENTS);
 }

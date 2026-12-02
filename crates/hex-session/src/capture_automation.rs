@@ -108,10 +108,12 @@ impl CaptureAutomationBuffer {
         if !value_valid(event.target, event.value) || !self.is_unconsumed(&event) {
             return;
         }
-        if self.events.len() >= MAX_CAPTURE_AUTOMATION_EVENTS {
-            self.events.pop_front();
-        }
-        self.events.push_back((event, gesture));
+        crate::capture_history::insert(
+            &mut self.events,
+            (event, gesture),
+            MAX_CAPTURE_AUTOMATION_EVENTS,
+            |(e, _)| e.timestamp_ns,
+        );
     }
 
     pub fn clear(&mut self) {
@@ -150,7 +152,7 @@ impl CaptureAutomationBuffer {
             .iter()
             .rev()
             .filter_map(|(event, _)| (event.generation == generation).then_some(event.target));
-        crate::capture_midi::first_eligible(targets, |target| target_eligible(project, target))
+        crate::capture_history::first_eligible(targets, |target| target_eligible(project, target))
             .is_some()
     }
 
