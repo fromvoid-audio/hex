@@ -11,6 +11,46 @@ use hex_project::{
     NoteExpressionPoint, Project, Tempo, TempoMap,
 };
 
+fn validate_phrase(
+    phrase: &CapturedPhrase,
+    timeline: bool,
+    sample_rate: u32,
+) -> Result<(), &'static str> {
+    if timeline && phrase.sample_rate != sample_rate {
+        return Err("captured midi timeline sample rate changed");
+    }
+    // Each retained note and expression sample required its own input event.
+    const LIMIT: &str = "captured midi exceeds the history limit";
+    let mut remaining = super::MAX_CAPTURE_EVENTS
+        .checked_sub(phrase.notes.len())
+        .ok_or(LIMIT)?;
+    for note in &phrase.notes {
+        if note.start_ns > phrase.latest_event_ns
+            || note.end_ns <= note.start_ns
+            || (timeline && note.end_frame <= note.start_frame)
+            || note.pitch > 127
+            || note.channel > 15
+            || !(1..=127).contains(&note.velocity)
+        {
+            return Err("invalid captured midi note");
+        }
+        note.expression.validate().map_err(|e| e.0)?;
+        // The per-note point limit applies after equal offsets are merged.
+        remaining = remaining
+            .checked_sub(note.expression_samples.len())
+            .ok_or(LIMIT)?;
+        let mut previous = note.start_ns;
+        for &(ts, expr) in &note.expression_samples {
+            if ts < previous || ts > note.end_ns || ts > phrase.latest_event_ns {
+                return Err("invalid captured expression time");
+            }
+            expr.validate().map_err(|e| e.0)?;
+            previous = ts;
+        }
+    }
+    Ok(())
+}
+
 /// Build the canonical Capture MIDI command plan for `phrase` against `project`.
 pub fn build_capture_midi(
     project: &Project,
@@ -28,7 +68,9 @@ pub fn build_capture_midi(
         return Err("capture midi requires an instrument on the target track");
     }
 
-    if !phrase.was_playing || matches!(target, CaptureTarget::Session { .. }) {
+    let timeline = phrase.was_playing && matches!(target, CaptureTarget::Arrangement { .. });
+    validate_phrase(phrase, timeline, project.sample_rate())?;
+    if !timeline {
         // A clip-free document may already have an authored timeline.
         let empty_project = !phrase.was_playing
             && project.tempo_map().points().len() == 1
@@ -225,7 +267,7 @@ pub fn build_capture_midi(
             .frame_to_beat(note.start_frame)
             .map_err(|_| "captured midi note start cannot be projected")?;
         let end_beat = tempo_map
-            .frame_to_beat(note.end_frame.max(note.start_frame.saturating_add(1)))
+            .frame_to_beat(note.end_frame)
             .map_err(|_| "captured midi note end cannot be projected")?;
         let end_raw = end_beat.raw().max(start_beat.raw().saturating_add(1));
         min_beat_raw = min_beat_raw.min(start_beat.raw());
@@ -397,13 +439,9 @@ fn build_expr_points(
     dur_raw: u64,
     offset_fn: impl Fn(u64) -> Result<u64, &'static str>,
 ) -> Result<Vec<NoteExpressionPoint>, &'static str> {
-    let mut previous = note.start_ns;
-    let samples = note.expression_samples.iter().map(|&(ts, expr)| {
-        if ts < previous || ts > note.end_ns {
-            return Err("invalid captured expression time");
-        }
-        previous = ts;
-        Ok((offset_fn(ts)?, expr))
-    });
+    let samples = note
+        .expression_samples
+        .iter()
+        .map(|&(ts, expr)| Ok((offset_fn(ts)?, expr)));
     crate::capture_history::expression_points(dur_raw, samples)
 }
