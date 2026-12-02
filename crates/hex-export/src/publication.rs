@@ -1,5 +1,6 @@
 //! Safe OS publication operations, isolated from rendering and UI consent.
 use super::*;
+use sha2::{Digest, Sha256};
 
 /// Maximum file size hashed completely by [`OverwriteConsent`]. Files larger
 /// than this ceiling hash bounded head, middle, and tail windows plus file
@@ -222,8 +223,8 @@ use std::io::{Read, Seek, SeekFrom};
 
 fn digest_regular_file(path: &Path, expected_len: u64) -> io::Result<ContentDigest> {
     let mut file = File::open(path)?;
-    let mut hasher = crate::stale_temporary::Sha256::new();
-    hasher.update(&expected_len.to_le_bytes());
+    let mut hasher = Sha256::new();
+    hasher.update(expected_len.to_le_bytes());
     let mut buf = [0_u8; 16 * 1024];
     if expected_len <= FULL_DIGEST_LIMIT_BYTES {
         let mut total = 0_u64;
@@ -242,7 +243,7 @@ fn digest_regular_file(path: &Path, expected_len: u64) -> io::Result<ContentDige
             return Err(io::Error::other("file shrank during consent fingerprint"));
         }
         return Ok(ContentDigest {
-            sha256: hasher.finalize(),
+            sha256: hasher.finalize().into(),
             full_file: true,
         });
     }
@@ -269,7 +270,7 @@ fn digest_regular_file(path: &Path, expected_len: u64) -> io::Result<ContentDige
         }
     }
     Ok(ContentDigest {
-        sha256: hasher.finalize(),
+        sha256: hasher.finalize().into(),
         full_file: false,
     })
 }
@@ -1030,4 +1031,23 @@ fn sampled_overwrite_detects_an_edit_outside_digest_windows() {
         .unwrap();
     assert!(consent.validate(&path).is_err());
     assert!(digest_regular_file(&path, FULL_DIGEST_LIMIT_BYTES + 2).is_err());
+}
+
+#[test]
+fn streamed_fingerprint_preserves_length_prefix_and_padding() {
+    let dir = crate::test_temp::TempDir::new("hex-export-sha");
+    let path = dir.join("content");
+    const LEN: usize = 16 * 1024 + 48;
+    fs::write(&path, vec![0xab; LEN]).unwrap();
+    let digest = digest_regular_file(&path, LEN as u64).unwrap();
+    assert!(digest.full_file);
+    // SHA-256 of the little-endian length and payload, checked with hashlib.
+    assert_eq!(
+        digest.sha256,
+        [
+            0xdf, 0x15, 0x69, 0xa, 0x67, 0x98, 0x4c, 0xef, 0xe7, 0xd, 0xf6, 0x32, 0xcf, 0x12, 0x63,
+            0x28, 0x45, 0xd6, 0x7d, 0xce, 0x10, 0x8a, 0x59, 0x3d, 0x5e, 0x45, 0x15, 0x92, 0xfe,
+            0x92, 0x19, 0x1b
+        ]
+    );
 }
