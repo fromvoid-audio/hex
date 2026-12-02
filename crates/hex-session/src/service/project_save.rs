@@ -115,7 +115,7 @@ impl Image {
         recovery_path: Option<&Path>,
     ) -> Result<Self, String> {
         let mut samples = Vec::new();
-        let project = if root.is_some() {
+        let project = if let Some(root) = root {
             let generated = GeneratedRoots::new(recovery_path);
             let mut has_generated = false;
             for asset in project.assets() {
@@ -126,11 +126,17 @@ impl Image {
             }
             if has_generated {
                 let mut snapshot = project.snapshot();
+                let offline: std::collections::BTreeSet<_> =
+                    project.offline_assets().map(|id| id.value()).collect();
                 for asset in &mut snapshot.assets {
                     if let Some(relative) = generated.relative(&asset.path)? {
                         let source =
                             std::mem::replace(&mut asset.path, Path::new(SAMPLES).join(&relative));
-                        samples.push((source, relative));
+                        // An intentionally offline sample already in this folder
+                        // must retain its relative reference without a copy.
+                        if !offline.contains(&asset.id) || source != root.join(&asset.path) {
+                            samples.push((source, relative));
+                        }
                     }
                 }
                 Arc::new(Project::from_snapshot(snapshot).map_err(display)?)

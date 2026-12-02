@@ -128,10 +128,27 @@ pub(super) fn project_for_save_with_capture(
     if !captures.is_empty() && cancellation.is_cancelled() {
         return Err("project save cancelled".into());
     }
-    if captures.is_empty() {
-        return Ok(project);
+    let project = if captures.is_empty() {
+        project
+    } else {
+        Arc::new(project_with_captures(
+            Arc::unwrap_or_clone(project),
+            captures,
+        )?)
+    };
+    // Materializing a snapshot drops transient offline flags. Collection
+    // needs them to distinguish an offline reference from a lost sample.
+    if session
+        .project()
+        .offline_assets()
+        .any(|id| !project.asset_offline(id))
+    {
+        return Arc::unwrap_or_clone(project)
+            .with_offline_assets(session.project().offline_assets())
+            .map(Arc::new)
+            .map_err(|e| e.to_string());
     }
-    project_with_captures((*project).clone(), captures).map(Arc::new)
+    Ok(project)
 }
 
 /// Snapshot current hosted state into an isolated export projection without

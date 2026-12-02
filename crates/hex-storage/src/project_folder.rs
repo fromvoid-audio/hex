@@ -707,13 +707,14 @@ pub fn collect_sample(
         .ok_or(StorageError::Invalid("project sample needs a parent"))?;
     let directory = sample_directory(root, parent)?;
     let target = directory.join(name);
-    if target == source {
-        return Ok(());
-    }
     if !fs::symlink_metadata(source)?.is_file() {
         return Err(StorageError::Invalid(
             "generated sample is not a regular file",
         ));
+    }
+    if target == source {
+        check_cancelled(&cancelled)?;
+        return Ok(());
     }
     let mut input = File::open(source)?;
     match fs::symlink_metadata(&target) {
@@ -790,6 +791,17 @@ fn copy_sample(input: &File, file: &mut File, cancelled: &impl Fn() -> bool) -> 
 fn same_bytes(a: &mut File, b: File, cancelled: &impl Fn() -> bool) -> io::Result<bool> {
     let left = a.metadata()?;
     let right = b.metadata()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // Both descriptors are live, so the same device/inode proves
+        // identical contents even when the paths differ.
+        if left.is_file() && left.dev() == right.dev() && left.ino() == right.ino() {
+            check_cancelled(cancelled)?;
+            verify_sample_unchanged(a, &left)?;
+            return Ok(true);
+        }
+    }
     let mut a = BufReader::with_capacity(SAMPLE_IO_BYTES, a.take(left.len()));
     let mut b = BufReader::with_capacity(SAMPLE_IO_BYTES, b.take(right.len()));
     loop {
@@ -845,6 +857,32 @@ mod tests {
     impl Drop for Files {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn collecting_in_place_requires_a_regular_sample_and_respects_cancellation() {
+        let files = Files::new();
+        let root = &files.0;
+        let rel = Path::new("recorded/take.wav");
+        let target = root.join("samples").join(rel);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        assert!(collect_sample(root, rel, &target, || false).is_err());
+        fs::create_dir(&target).unwrap();
+        assert!(collect_sample(root, rel, &target, || false).is_err());
+        fs::remove_dir(&target).unwrap();
+        fs::write(&target, b"sample").unwrap();
+        assert!(collect_sample(root, rel, &target, || true).is_err());
+        collect_sample(root, rel, &target, || false).unwrap();
+        #[cfg(unix)]
+        {
+            let alias = root.join("alias.wav");
+            fs::hard_link(&target, &alias).unwrap();
+            collect_sample(root, rel, &alias, || false).unwrap();
+            assert!(collect_sample(root, rel, &alias, || true).is_err());
+            fs::remove_file(&target).unwrap();
+            std::os::unix::fs::symlink(&alias, &target).unwrap();
+            assert!(collect_sample(root, rel, &target, || false).is_err());
         }
     }
 
