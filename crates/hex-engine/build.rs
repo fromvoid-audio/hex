@@ -3,16 +3,21 @@
 mod pcm_clippy;
 #[path = "build_support/pcm_gate.rs"]
 mod pcm_gate;
+#[path = "build_support/pcm_sccache.rs"]
+mod pcm_sccache;
 use std::{
-    env, fs,
+    env,
+    ffi::OsStr,
+    fs,
     path::{Path, PathBuf},
     process::Command,
 };
 fn nonempty(name: &str) -> bool {
     env::var_os(name).is_some_and(|value| !value.is_empty())
 }
-fn invoke(compiler: &Path, args: &[&str], evidence: &mut String) -> Option<String> {
-    evidence.push_str(&format!("command: {compiler:?} {args:?}\n"));
+fn invoke<S: AsRef<OsStr>>(compiler: &Path, args: &[S], evidence: &mut String) -> Option<String> {
+    let displayed: Vec<_> = args.iter().map(AsRef::as_ref).collect();
+    evidence.push_str(&format!("command: {compiler:?} {displayed:?}\n"));
     match Command::new(compiler).args(args).output() {
         Ok(output) => {
             evidence.push_str(&format!(
@@ -69,6 +74,7 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=build_support/pcm_gate.rs");
     println!("cargo:rerun-if-changed=build_support/pcm_clippy.rs");
+    println!("cargo:rerun-if-changed=build_support/pcm_sccache.rs");
     let host = env::var("HOST").unwrap_or_default();
     let target = env::var("TARGET").unwrap_or_default();
     let target_flags = format!(
@@ -107,8 +113,11 @@ fn main() {
     {
         println!("cargo:rerun-if-env-changed={input}");
     }
+    let rustc_wrapper = env::var_os("RUSTC_WRAPPER").filter(|s| !s.is_empty());
+    let cargo_rustc_wrapper = env::var_os("CARGO_BUILD_RUSTC_WRAPPER").filter(|s| !s.is_empty());
+    let mismatched_cargo_wrapper =
+        cargo_rustc_wrapper.is_some() && cargo_rustc_wrapper != rustc_wrapper;
     let unsupported = [
-        "RUSTC_WRAPPER",
         "RUSTFLAGS",
         "CARGO_ENCODED_RUSTFLAGS",
         "CARGO_BUILD_RUSTFLAGS",
@@ -119,12 +128,12 @@ fn main() {
         "RUSTC_STAGE",
         "CARGO_UNSTABLE_BUILD_STD",
         "CARGO_UNSTABLE_BUILD_STD_FEATURES",
-        "CARGO_BUILD_RUSTC_WRAPPER",
         "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
     ]
     .into_iter()
     .chain(std::iter::once(target_flags.as_str()))
     .any(nonempty)
+        || mismatched_cargo_wrapper
         || !pcm_clippy::benign_args(env::var_os("CLIPPY_ARGS").as_deref());
     let compiler = env::var_os("RUSTC").map(PathBuf::from);
     let mut evidence = format!(
@@ -147,7 +156,49 @@ fn main() {
                 ordinary_install: installed,
                 unsupported_inputs: unsupported,
             })?;
-            if let Some(wrapper) = env::var_os("RUSTC_WORKSPACE_WRAPPER").filter(|s| !s.is_empty()) {
+            let qualified_rustc_wrapper = if let Some(wrapper) = rustc_wrapper.as_deref() {
+                let wrapper = PathBuf::from(wrapper);
+                if !pcm_sccache::is_sccache_binary(&wrapper) {
+                    return Err("unqualified_rustc_wrapper");
+                }
+                let version = invoke(&wrapper, &["--version"], &mut evidence)
+                    .ok_or("rustc_wrapper_version_command_failed")?;
+                if !pcm_sccache::valid_version(&version) {
+                    return Err("unqualified_rustc_wrapper_version");
+                }
+                let wrapped_verbose = invoke(
+                    &wrapper,
+                    &[compiler.as_os_str(), OsStr::new("-Vv")],
+                    &mut evidence,
+                )
+                .ok_or("rustc_wrapper_compiler_metadata_failed")?;
+                let wrapped_sysroot = invoke(
+                    &wrapper,
+                    &[
+                        compiler.as_os_str(),
+                        OsStr::new("--print"),
+                        OsStr::new("sysroot"),
+                    ],
+                    &mut evidence,
+                )
+                .ok_or("rustc_wrapper_sysroot_failed")?;
+                if !pcm_sccache::matching_passthrough(
+                    &verbose,
+                    &wrapped_verbose,
+                    &wrapped_sysroot,
+                    root,
+                ) {
+                    return Err("rustc_wrapper_compiler_or_sysroot_mismatch");
+                }
+                evidence.push_str(
+                    "qualified sccache RUSTC_WRAPPER passthrough for pinned rustc; declared storage layout only\n",
+                );
+                Some(wrapper)
+            } else {
+                None
+            };
+            if let Some(wrapper) = env::var_os("RUSTC_WORKSPACE_WRAPPER").filter(|s| !s.is_empty())
+            {
                 let wrapper = PathBuf::from(wrapper);
                 // Watch missing/repaired installation entries too, before qualification.
                 for path in [
@@ -169,8 +220,25 @@ fn main() {
                     .ok_or("clippy_sysroot_command_failed")?;
                 let driver_version = invoke(&wrapper, &["--version"], &mut evidence)
                     .ok_or("clippy_version_command_failed")?;
-                if !pcm_clippy::matching_driver(&verbose, &driver_verbose, &driver_sysroot, root, &driver_version) {
+                if !pcm_clippy::matching_driver(
+                    &verbose,
+                    &driver_verbose,
+                    &driver_sysroot,
+                    root,
+                    &driver_version,
+                ) {
                     return Err("clippy_compiler_or_sysroot_mismatch");
+                }
+                if let Some(rustc_wrapper) = qualified_rustc_wrapper.as_deref() {
+                    let wrapped_driver_verbose = invoke(
+                        rustc_wrapper,
+                        &[wrapper.as_os_str(), OsStr::new("-Vv")],
+                        &mut evidence,
+                    )
+                    .ok_or("rustc_wrapper_clippy_metadata_failed")?;
+                    if wrapped_driver_verbose.trim() != verbose.trim() {
+                        return Err("rustc_wrapper_clippy_mismatch");
+                    }
                 }
                 if !files.unchanged() {
                     return Err("clippy_installation_changed_during_probes");

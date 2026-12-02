@@ -76,6 +76,9 @@ mod build_clippy_tests;
 #[path = "../build_support/pcm_gate.rs"]
 mod build_gate_tests;
 #[cfg(test)]
+#[path = "../build_support/pcm_sccache.rs"]
+mod build_sccache_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     #[test]
