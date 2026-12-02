@@ -113,16 +113,13 @@ impl CaptureMidiBuffer {
         {
             return Some(pref);
         }
-        self.events
-            .iter()
-            .rev()
-            .find(|e| {
-                e.generation == generation
-                    && self.is_unconsumed(e)
-                    && is_onset(e.kind)
-                    && track_eligible(e.track)
-            })
-            .map(|e| e.track)
+        let candidates = self.events.iter().rev().filter(|e| {
+            e.generation == generation
+                && Some(e.track) != preferred
+                && self.is_unconsumed(e)
+                && is_onset(e.kind)
+        });
+        super::first_eligible(candidates.map(|e| e.track), track_eligible)
     }
 
     /// Extract the latest continuous musical phrase for `(generation, track)`.
