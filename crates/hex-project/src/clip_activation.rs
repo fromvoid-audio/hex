@@ -217,12 +217,16 @@ pub(crate) fn set_range(
                 };
                 fragment.start = BeatTime::from_raw(from);
                 fragment.length = BeatTime::from_raw(to - from);
-                fragment.playback_offset = BeatTime::from_raw(
-                    clip.playback_offset
-                        .raw()
-                        .checked_add(from - start)
-                        .ok_or(Invalid("midi playback window offset overflow"))?,
-                );
+                if let Some(window) = clip.content_view {
+                    fragment.content_view = Some(window.cropped(from - start..to - start)?);
+                } else {
+                    fragment.playback_offset = BeatTime::from_raw(
+                        clip.playback_offset
+                            .raw()
+                            .checked_add(from - start)
+                            .ok_or(Invalid("midi playback window offset overflow"))?,
+                    );
+                }
                 if from >= left && to <= right {
                     fragment.active = active;
                 }
