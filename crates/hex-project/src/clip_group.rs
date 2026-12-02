@@ -140,6 +140,12 @@ pub(crate) fn replace_midi(project: &mut Project, incoming: MidiClip) -> Result<
     }
     place_one(project, track, ClipGroupContent::Midi(incoming), false)
 }
+struct GroupMove {
+    projected: Vec<ClipGroupPreview>,
+    selected: BTreeSet<ClipId>,
+    unchanged: bool,
+}
+
 impl Project {
     /// Validate the complete group before returning any preview. All ordinary
     /// tracks are hybrid; vertical movement preserves their relative indices.
@@ -150,6 +156,18 @@ impl Project {
         target: TrackId,
         position: ClipGroupPosition,
     ) -> Result<Vec<ClipGroupPreview>, Invalid> {
+        Ok(self
+            .plan_group_move(ids, anchor, target, position)?
+            .projected)
+    }
+
+    fn plan_group_move(
+        &self,
+        ids: &[ClipId],
+        anchor: ClipId,
+        target: TrackId,
+        position: ClipGroupPosition,
+    ) -> Result<GroupMove, Invalid> {
         if ids.is_empty() || ids.len() > MAX_CLIPS {
             return Err(Invalid("clip group exceeds project limits"));
         }
@@ -202,6 +220,7 @@ impl Project {
         // Clamp one shared delta at time zero, never individual members.
         let delta = requested_delta.max(-i128::from(earliest));
         let beat_delta = all_midi_beat_delta(self, &selected, anchor, position)?;
+        let mut unchanged = target_index == source_index;
         let mut result = Vec::new();
         result
             .try_reserve_exact(ids.len())
@@ -223,6 +242,7 @@ impl Project {
                     .start()
                     .checked_add(projected.duration())
                     .ok_or(Invalid("group audio end overflow"))?;
+                unchanged = unchanged && projected == *clip;
                 result.push(ClipGroupPreview {
                     track: destination_track()?,
                     content: ClipGroupContent::Audio(projected),
@@ -258,6 +278,7 @@ impl Project {
                 self.tempo_map().beat_to_frame(end)?;
                 let mut projected = clip.clone();
                 projected.start = start;
+                unchanged &= start == clip.start();
                 result.push(ClipGroupPreview {
                     track: destination_track()?,
                     content: ClipGroupContent::Midi(projected),
@@ -267,7 +288,11 @@ impl Project {
         if result.len() != ids.len() {
             return Err(Invalid("selected arrangement clip no longer exists"));
         }
-        Ok(result)
+        Ok(GroupMove {
+            projected: result,
+            selected,
+            unchanged,
+        })
     }
 }
 pub(super) fn translated(frame: u64, delta: i128) -> Result<u64, Invalid> {
@@ -348,17 +373,14 @@ pub(crate) fn apply(
     position: ClipGroupPosition,
     copy: bool,
 ) -> Result<Created, Invalid> {
-    let planned = project.preview_clip_group_move(&ids, anchor, track, position)?;
-    let noop = planned.iter().all(|p| {
-        project.track(p.track).is_some_and(|t| match &p.content {
-            ClipGroupContent::Audio(c) => t.clips().iter().any(|old| old == c),
-            ClipGroupContent::Midi(c) => t.midi_clips().iter().any(|old| old == c),
-        })
-    });
-    if noop {
+    let GroupMove {
+        projected: planned,
+        selected,
+        unchanged,
+    } = project.plan_group_move(&ids, anchor, track, position)?;
+    if unchanged {
         return Ok(Created::None);
     }
-    let selected = ids.into_iter().collect::<BTreeSet<_>>();
     if !copy {
         for member in &planned {
             if let ClipGroupContent::Audio(clip) = &member.content {
