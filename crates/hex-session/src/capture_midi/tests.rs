@@ -797,3 +797,67 @@ fn all_notes_off_resets_sustain_within_and_between_captures() {
         }
     }
 }
+
+#[test]
+fn playing_expression_and_bar_count_follow_tempo_and_meter_changes() {
+    let (mut editor, track) = instrument_project();
+    let q = |n| BeatTime::from_quarters(n).unwrap();
+    editor
+        .execute(Command::SetTempoPoint {
+            beat: q(4),
+            tempo: hex_project::Tempo::new(60_000_000).unwrap(),
+        })
+        .unwrap();
+    editor
+        .execute(Command::SetMeterPoint {
+            beat: q(4),
+            meter: hex_project::Meter::new(3, 4).unwrap(),
+        })
+        .unwrap();
+    let mut buf = CaptureMidiBuffer::new();
+    push_note(&mut buf, track, 60, 0, 5_000, true, 0, 240_000);
+    let clock = CaptureTransportClock {
+        playing: true,
+        arrangement_frame: 240_000,
+        sample_rate: 48_000,
+    };
+    let mut phrase = buf
+        .extract_latest_phrase(0, track, 5_000_000_000, clock)
+        .unwrap();
+    let note = &mut phrase.notes[0];
+    for (second, pressure) in [(1, 10), (2, 20), (3, 30)] {
+        note.expression_samples.push((
+            second * 1_000_000_000,
+            hex_project::NoteExpression {
+                pressure,
+                ..note.expression
+            },
+        ));
+    }
+    let target = CaptureTarget::Arrangement {
+        cursor_frame: 0,
+        overdub: false,
+    };
+    let CaptureMidiPlan::Arrangement {
+        bar_count,
+        commands,
+        ..
+    } = build_capture_midi(editor.project(), &phrase, target).unwrap()
+    else {
+        panic!("arrangement")
+    };
+    assert_eq!(bar_count, 2);
+    let Command::PlaceMidiClipWithExpressiveNotes { notes, .. } = &commands[0] else {
+        panic!("expressive notes")
+    };
+    assert_eq!(notes[0].duration, q(7));
+    let offsets: Vec<_> = notes[0]
+        .expression_points
+        .iter()
+        .map(|p| p.offset)
+        .collect();
+    assert_eq!(offsets, [q(2), q(4), q(5)]);
+    for cmd in commands {
+        editor.execute(cmd).unwrap();
+    }
+}

@@ -216,9 +216,8 @@ pub fn build_capture_midi(
         .ok_or("captured midi clip has no positive length")?;
     let clip_length = BeatTime::from_raw(clip_length_raw);
 
-    let bar_len = bar_length_beats(project, clip_start);
-    let bar_count = (clip_length_raw / bar_len.raw().max(1)).max(1);
-    let batch = build_timeline_notes(&projected, clip_start.raw(), clip_end_raw)?;
+    let bar_count = last_pos.bar() - first_pos.bar() + 1;
+    let batch = build_timeline_notes(tempo_map, &projected, clip_start.raw(), clip_end_raw)?;
     let note_count = projected.len();
 
     let clip_cmd = if overdub {
@@ -288,8 +287,8 @@ fn build_free_time_notes(
         let dur_raw = end_raw.saturating_sub(start_raw).max(1);
         let points = build_expr_points(n, dur_raw, |ts| {
             let dt = ts.saturating_sub(n.start_ns) as f64 / 1_000_000_000.0;
-            seconds_to_beat_raw(dt, bpm)
-        });
+            Ok(seconds_to_beat_raw(dt, bpm))
+        })?;
         out.push(MidiExpressiveNoteInsert {
             active: true,
             start: BeatTime::from_raw(start_raw),
@@ -305,6 +304,7 @@ fn build_free_time_notes(
 }
 
 fn build_timeline_notes(
+    tempo: &TempoMap,
     projected: &[(BeatTime, BeatTime, &CapturedPhraseNote)],
     clip_start_raw: u64,
     clip_end_raw: u64,
@@ -353,10 +353,24 @@ fn build_timeline_notes(
             .min(clip_len_raw);
         let dur_raw = rel_end.saturating_sub(rel_start).max(1);
         let note_span_ns = n.end_ns.saturating_sub(n.start_ns).max(1);
+        // Across tempo changes a fraction of elapsed time is not the
+        // same fraction of the note's beat length.
+        let crosses_tempo = tempo.points().partition_point(|p| p.beat() <= start_b)
+            < tempo.points().partition_point(|p| p.beat() < end_b);
         let points = build_expr_points(n, dur_raw, |ts| {
-            let frac = (ts.saturating_sub(n.start_ns) as f64 / note_span_ns as f64).clamp(0.0, 1.0);
-            (frac * dur_raw as f64).round() as u64
-        });
+            let elapsed = ts.saturating_sub(n.start_ns).min(note_span_ns);
+            if !crosses_tempo {
+                let frac = elapsed as f64 / note_span_ns as f64;
+                return Ok((frac * dur_raw as f64).round() as u64);
+            }
+            let frames = n.end_frame.saturating_sub(n.start_frame);
+            let delta = (u128::from(frames) * u128::from(elapsed) + u128::from(note_span_ns / 2))
+                / u128::from(note_span_ns);
+            tempo
+                .frame_to_beat(n.start_frame + delta as u64)
+                .map(|beat| beat.raw().saturating_sub(start_b.raw()))
+                .map_err(|e| e.0)
+        })?;
         out.push(MidiExpressiveNoteInsert {
             active: true,
             start: BeatTime::from_raw(rel_start),
@@ -374,11 +388,11 @@ fn build_timeline_notes(
 fn build_expr_points(
     note: &CapturedPhraseNote,
     dur_raw: u64,
-    offset_fn: impl Fn(u64) -> u64,
-) -> Vec<NoteExpressionPoint> {
+    offset_fn: impl Fn(u64) -> Result<u64, &'static str>,
+) -> Result<Vec<NoteExpressionPoint>, &'static str> {
     let mut points: Vec<NoteExpressionPoint> = Vec::new();
     for &(ts, expr) in &note.expression_samples {
-        let offset = BeatTime::from_raw(offset_fn(ts).min(dur_raw));
+        let offset = BeatTime::from_raw(offset_fn(ts)?.min(dur_raw));
         let pt = NoteExpressionPoint {
             offset,
             pitch_offset_cents: expr.pitch_offset_cents,
@@ -395,7 +409,7 @@ fn build_expr_points(
             points.push(pt);
         }
     }
-    points
+    Ok(points)
 }
 
 pub(super) fn place_clip_command(
