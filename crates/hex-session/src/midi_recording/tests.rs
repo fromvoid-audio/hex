@@ -2121,3 +2121,43 @@ fn overdub_starting_outside_or_extending_across_existing_clips_merges_into_one_c
     assert!(editor.project().midi_clip(clip1).is_some());
     assert!(editor.project().midi_clip(clip2).is_some());
 }
+
+#[test]
+fn automatic_overdub_requires_a_unique_source_at_admission_and_commit() {
+    let (project, track, clip) = fixture();
+    let mut editor = Editor::new(project, 16).unwrap();
+    let bind = |p: &Project| {
+        MidiTakeBinding::capture_track(p, track, 8_000, hex_project::ResolvedInputGrid::off())
+    };
+    let binding = bind(editor.project()).unwrap();
+    assert_eq!(binding.clip(), Some(clip));
+    editor
+        .execute(Command::DuplicateAliasClips(vec![clip]))
+        .unwrap();
+    assert!(
+        bind(editor.project())
+            .err()
+            .unwrap()
+            .contains("linked clip")
+    );
+    MidiTakeBinding::capture(editor.project(), track, clip).unwrap();
+    let notes = [note(8_000, 10_000, 67)];
+    assert!(
+        finish_take(editor.project(), &binding, &notes, 10_000)
+            .unwrap_err()
+            .contains("linked clip")
+    );
+    editor
+        .execute(Command::MakeClipsUnique(vec![clip]))
+        .unwrap();
+    let unique = bind(editor.project()).unwrap();
+    let command = finish_take(editor.project(), &unique, &notes, 10_000)
+        .unwrap()
+        .unwrap();
+    editor.execute(command).unwrap();
+    let clips = editor.project().track(track).unwrap().midi_clips();
+    assert_eq!(clips.len(), 2);
+    for placement in clips {
+        assert_eq!(placement.notes().len(), usize::from(placement.id() == clip));
+    }
+}
