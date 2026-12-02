@@ -218,36 +218,20 @@ impl BlockRenderer for ForeignCapturedRenderer<'_, '_, '_> {
                 .map(|buffer| &mut buffer[..chunk.len()])
                 .collect();
             let mut capture = OutputCapture::new(&self.plan, &mut slices);
-            if let Some(pages) = self.inputs.pages.as_deref_mut() {
-                pages.prepare_chunk(&self.playback, chunk.len(), &self.control)?;
-                let mut view = crate::pages::PageView(pages);
-                let foreign = self
-                    .inputs
-                    .foreign
-                    .as_deref_mut()
-                    .ok_or(ExportError::Invalid("offline vst3 renderer unavailable"))?;
-                foreign.render_block_with_capture(
-                    &mut self.playback,
-                    chunk,
-                    Some(&mut view),
-                    &mut capture,
-                    &self.control,
-                )?;
-                pages.complete_chunk()?;
-            } else {
-                let foreign = self
-                    .inputs
-                    .foreign
-                    .as_deref_mut()
-                    .ok_or(ExportError::Invalid("offline vst3 renderer unavailable"))?;
-                foreign.render_block_with_capture(
-                    &mut self.playback,
-                    chunk,
-                    None,
-                    &mut capture,
-                    &self.control,
-                )?;
-            }
+            let provider = self
+                .inputs
+                .foreign
+                .as_deref_mut()
+                .ok_or(ExportError::Invalid("offline vst3 renderer unavailable"))?;
+            crate::bounce::render_capture(
+                &mut self.playback,
+                chunk,
+                &mut capture,
+                self.inputs.pages.as_deref_mut(),
+                Some(provider),
+                None,
+                &self.control,
+            )?;
             chunk.fill([0.0; 2]);
             for index in 0..self.plan.ids().len() {
                 let output = capture

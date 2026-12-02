@@ -481,43 +481,6 @@ fn render_stems_with_hook(
     )
 }
 
-/// Page preparation and completion enclose the same capture for every writer.
-fn render_capture(
-    playback: &mut SessionPlayback,
-    output: &mut [Frame],
-    capture: &mut OutputCapture<'_, '_>,
-    pages: Option<&mut (dyn PreparedExportPages + '_)>,
-    foreign: Option<&mut (dyn crate::ForeignBounceRenderer + '_)>,
-    wave: Option<&mut dyn hex_engine::WaveExecutor>,
-    control: &ExportControl,
-) -> Result<(), ExportError> {
-    if let Some(pages) = pages {
-        pages.prepare_chunk(playback, output.len(), control)?;
-        let mut view = crate::pages::PageView(pages);
-        if let Some(provider) = foreign {
-            provider.render_block_with_capture(
-                playback,
-                output,
-                Some(&mut view),
-                capture,
-                control,
-            )?;
-        } else {
-            playback
-                .render_with_pages_capture_and_wave(output, &mut view, capture, wave)
-                .map_err(ExportError::SessionRender)?;
-        }
-        pages.complete_chunk()?;
-    } else if let Some(provider) = foreign {
-        provider.render_block_with_capture(playback, output, None, capture, control)?;
-    } else {
-        playback
-            .render_with_capture_and_wave(output, capture, wave)
-            .map_err(ExportError::SessionRender)?;
-    }
-    Ok(())
-}
-
 fn render_stems_with_resources_and_hook(
     spec: StemBatchSpec<'_>,
     max_open_files: usize,
@@ -666,7 +629,7 @@ fn render_stems_with_resources_and_hook(
     let mut max_flac_bytes = 0_u64;
 
     let mut render_block = |count: usize, capture: &mut OutputCapture<'_, '_>| {
-        render_capture(
+        crate::bounce::render_capture(
             &mut playback,
             &mut main[..count],
             capture,
@@ -725,11 +688,6 @@ fn render_stems_with_resources_and_hook(
                     }
                     let mut capture = OutputCapture::new(&plan, &mut stack_slices[..stem_count]);
                     render_block(count, &mut capture)?;
-                    for index in 0..stem_count {
-                        if capture.output(index).is_none() {
-                            return Err(ExportError::Invalid("stem capture was not committed"));
-                        }
-                    }
                     chunk_used += count;
                     control.advance(count);
                     remaining -= count as u64;
