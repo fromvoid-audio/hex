@@ -5,11 +5,32 @@
 use super::*;
 use sha2::{Digest, Sha256};
 use std::fs::{self, OpenOptions};
-use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 
 const CAP: u64 = 16 * GIB;
 const ENTRIES: usize = 512;
+
+// Leave descriptor headroom for original WAV readers, plugins and the editor.
+// Once these slots are in use, copy from the verified local snapshot into
+// the same packed segments as a cold import, bypassing decode and resampling.
+static SNAPSHOTS: AtomicU64 = AtomicU64::new(0);
+
+#[derive(Debug)]
+pub(super) struct SnapshotDescriptor;
+impl SnapshotDescriptor {
+    fn claim(limit: u64) -> Option<Self> {
+        SNAPSHOTS
+            .fetch_update(Relaxed, Relaxed, |n| (n < limit).then_some(n + 1))
+            .ok()?;
+        Some(Self)
+    }
+}
+impl Drop for SnapshotDescriptor {
+    fn drop(&mut self) {
+        SNAPSHOTS.fetch_sub(1, Relaxed);
+    }
+}
 
 fn name(key: PlaybackKey) -> String {
     let mut hash = Sha256::new();
@@ -69,7 +90,22 @@ fn verified(dir: &Path, key: PlaybackKey) -> Option<(File, [u8; 32])> {
 }
 
 impl PlaybackCache {
-    pub fn reopen_local(dir: &Path, key: PlaybackKey) -> Option<Self> {
+    pub fn reopen_local(
+        dir: &Path,
+        key: PlaybackKey,
+        cancel: impl FnMut() -> bool,
+    ) -> Option<Self> {
+        Self::reopen_with_limit(dir, key, 64, cancel)
+    }
+    fn reopen_with_limit(
+        dir: &Path,
+        key: PlaybackKey,
+        fd_limit: u64,
+        mut cancel: impl FnMut() -> bool,
+    ) -> Option<Self> {
+        if cancel() {
+            return None;
+        }
         let size = key.frames.checked_mul(8).filter(|n| *n > 0 && *n <= CAP)?;
         let (file, before) = verified(dir, key)?;
         let scratch = tempfile::tempdir().ok()?;
@@ -85,10 +121,30 @@ impl PlaybackCache {
             return None;
         }
         let copy = regular(&path).ok()?;
+        let Some(slot) = SnapshotDescriptor::claim(fd_limit) else {
+            let mut writer = PlaybackWriter::new(key)?;
+            let target = writer.cache.segment.file.lock().ok()?.try_clone().ok()?;
+            let mut bytes = vec![0; 256 * 1024];
+            let mut cursor = 0;
+            while cursor < size {
+                if cancel() {
+                    return None;
+                }
+                let take = (size - cursor).min(bytes.len() as u64) as usize;
+                copy.read_exact_at(&mut bytes[..take], cursor).ok()?;
+                target
+                    .write_all_at(&bytes[..take], writer.cache.offset + cursor)
+                    .ok()?;
+                cursor += take as u64;
+            }
+            writer.written = key.frames;
+            return writer.finish();
+        };
         reserve_bytes(size)?;
         Some(Self {
             segment: Arc::new(Segment {
                 file: Mutex::new(copy),
+                _snapshot: Some(slot),
                 reserved: AtomicU64::new(size),
             }),
             offset: 0,
@@ -187,6 +243,12 @@ impl PlaybackCache {
             .map_err(|e| e.error)?;
         let mut stage = io::BufWriter::new(stage);
         let result = (|| {
+            let original = self
+                .segment
+                .file
+                .lock()
+                .map_err(|_| io::ErrorKind::Other)?
+                .try_clone()?;
             let mut cursor = 0u64;
             let mut bytes = vec![0; 256 * 1024];
             while cursor < size {
@@ -194,11 +256,7 @@ impl PlaybackCache {
                     return Err(io::ErrorKind::Interrupted.into());
                 }
                 let take = (size - cursor).min(bytes.len() as u64) as usize;
-                {
-                    let mut file = self.segment.file.lock().map_err(|_| io::ErrorKind::Other)?;
-                    file.seek(SeekFrom::Start(self.offset + cursor))?;
-                    file.read_exact(&mut bytes[..take])?;
-                }
+                original.read_exact_at(&mut bytes[..take], self.offset + cursor)?;
                 stage.write_all(&bytes[..take])?;
                 cursor += take as u64;
             }
@@ -237,17 +295,20 @@ mod tests {
         };
         let a = make(1);
         a.retain_with_cap(dir.path(), 16, || false).unwrap();
-        let snapshot = PlaybackCache::reopen_local(dir.path(), a.key()).unwrap();
+        let snapshot = PlaybackCache::reopen_local(dir.path(), a.key(), || false).unwrap();
+        let packed = PlaybackCache::reopen_with_limit(dir.path(), a.key(), 0, || false).unwrap();
         fs::write(dir.path().join(name(a.key())), [0u8; 16]).unwrap();
-        assert!(PlaybackCache::reopen_local(dir.path(), a.key()).is_none());
+        assert!(PlaybackCache::reopen_local(dir.path(), a.key(), || false).is_none());
         let b = make(2);
         b.retain_with_cap(dir.path(), 16, || false).unwrap();
-        assert!(PlaybackCache::reopen_local(dir.path(), b.key()).is_some());
+        assert!(PlaybackCache::reopen_local(dir.path(), b.key(), || false).is_some());
         assert!(!dir.path().join(name(a.key())).exists());
         let mut frames = [[0.; 2]; 2];
         snapshot.read(0, &mut frames).unwrap();
         assert_eq!(frames, [[1.; 2]; 2]);
+        packed.read(0, &mut frames).unwrap();
+        assert_eq!(frames, [[1.; 2]; 2]);
         assert!(a.retain_with_cap(dir.path(), 32, || true).is_err());
-        assert!(PlaybackCache::reopen_local(dir.path(), a.key()).is_none());
+        assert!(PlaybackCache::reopen_local(dir.path(), a.key(), || false).is_none());
     }
 }

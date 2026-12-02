@@ -30,6 +30,8 @@ fn reserve_bytes(size: u64) -> Option<()> {
 
 #[derive(Debug)]
 struct Segment {
+    #[cfg(target_os = "macos")]
+    _snapshot: Option<persistent::SnapshotDescriptor>,
     file: Mutex<File>,
     reserved: AtomicU64,
 }
@@ -79,6 +81,8 @@ impl PlaybackWriter {
             Some(s) if s.reserved.load(Relaxed) + size <= 2 * GIB => s,
             _ => {
                 let s = Arc::new(Segment {
+                    #[cfg(target_os = "macos")]
+                    _snapshot: None,
                     file: Mutex::new(tempfile::tempfile().ok()?),
                     reserved: AtomicU64::new(0),
                 });

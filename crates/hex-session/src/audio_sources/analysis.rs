@@ -113,8 +113,9 @@ impl VerifiedAudioFile {
                     rate,
                     conversion: law,
                 };
-                source.playback_cache = PlaybackCache::reopen_local(&dir.join("prepared-v1"), key)
-                    .map(|cache| (identity, cache));
+                source.playback_cache =
+                    PlaybackCache::reopen_local(&dir.join("prepared-v1"), key, &mut cancel)
+                        .map(|cache| (identity, cache));
             }
         }
         Some(source)
