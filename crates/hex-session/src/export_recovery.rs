@@ -321,6 +321,13 @@ impl ExportRecoveryJournal {
         *slot = path;
     }
 
+    pub(crate) fn path(&self) -> Option<PathBuf> {
+        self.path
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
     /// Record an undelivered [`ExportEvent`] in memory and, when a durable path
     /// is configured, atomically append it to the bounded notice file.
     /// Never blocks on channels and never deletes/modifies any staged export file.
@@ -339,12 +346,7 @@ impl ExportRecoveryJournal {
                 }
             }
         }
-        let target_path = self
-            .path
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        if let Some(path) = target_path {
+        if let Some(path) = self.path() {
             let _ = append_notice_durable(&path, &notice);
         }
         Some(notice)

@@ -141,7 +141,13 @@ pub(crate) fn run_export_worker_with_recovery(
         }
         let (id, mut event) = {
             let ExportWork::Render(mut job) = work;
-            let result = if let Some(streamed) = job.streamed.take() {
+            let reserved_log = recovery
+                .as_ref()
+                .and_then(|journal| journal.path())
+                .is_some_and(|path| matches_reserved_paths(&job.path, [path]));
+            let result = if reserved_log {
+                Err("export destination is recovery data; choose another path".into())
+            } else if let Some(streamed) = job.streamed.take() {
                 if job.sources.is_some() {
                     Err("export cannot combine streamed pages with private constructor source scopes".into())
                 } else {
