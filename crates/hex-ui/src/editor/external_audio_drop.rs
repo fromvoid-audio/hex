@@ -10,7 +10,7 @@ use std::path::PathBuf;
 mod preview;
 pub(super) use preview::AudioHover;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct AudioTarget {
     destination: AudioBatchDestination,
     lane: super::drag::LaneBounds,
@@ -19,6 +19,14 @@ struct AudioTarget {
 }
 
 impl AudioTarget {
+    fn rows(self, files: usize) -> usize {
+        if self.stacked { files } else { 1 }
+    }
+
+    fn fits(self, tracks: usize, files: usize) -> bool {
+        !self.new_lane() || self.rows(files) <= hex_project::MAX_TRACKS.saturating_sub(tracks)
+    }
+
     fn new_lane(self) -> bool {
         matches!(self.destination, AudioBatchDestination::NewTracks { .. })
     }
@@ -168,6 +176,11 @@ impl EditorView {
             cx.notify();
             return;
         };
+        if !target.fits(state.project.tracks().len(), paths.len()) {
+            self.error = Some("audio drop refused · track limit reached".into());
+            cx.notify();
+            return;
+        }
         let context = AudioBatchContext {
             project_generation: self.project_generation,
             revision: state.revision,

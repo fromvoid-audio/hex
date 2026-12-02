@@ -1,14 +1,6 @@
 //! Owned-path control-side audio batches, with bounded polling and cancellation.
 //! Decode and conversion calls are not internally interruptible. No UI, worker
 //! protocol, callback, source-file mutation or partial project event lives here.
-/// Best-effort header probe for external drag feedback. Run off the UI thread.
-/// Import independently reopens and validates every member before publication.
-pub fn preview_frames(path: &std::path::Path, rate: u32) -> Option<u64> {
-    let limits = hex_media::WavReaderLimits::new(u64::MAX, u64::MAX, 4096, 1);
-    let reader = hex_media::WavFrameReader::open(path, limits).ok()?;
-    hex_project::converted_frame_count(reader.source_frames(), reader.sample_rate(), rate).ok()
-}
-
 use crate::{PreparedImport, Session, SessionError, import_batch::AudioBatchDestination};
 use hex_media::ResampleLimits;
 use hex_project::{Created, Project};
@@ -20,6 +12,13 @@ use std::{
         atomic::{AtomicU8, AtomicU64, Ordering},
     },
 };
+
+/// Best-effort header probe for external drag feedback. Run off the UI thread.
+/// Import independently reopens and validates every member before publication.
+pub fn preview_frames(path: &std::path::Path, rate: u32) -> Option<u64> {
+    let (frames, source_rate) = hex_media::source_duration(path).ok()?;
+    hex_project::converted_frame_count(frames, source_rate, rate).ok()
+}
 
 const SOURCE_FRAMES: usize = crate::resident_import::IMPORT_FRAME_LIMIT;
 const RETAINED_FRAMES: u64 = 8_000_000;

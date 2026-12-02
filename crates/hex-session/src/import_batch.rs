@@ -83,7 +83,7 @@ impl AudioImportOptions {
 }
 
 /// Captured Arrangement destination; paths and members retain input order.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioBatchDestination {
     /// Import one audio source into a Console cell or a new scene atomically.
     Console(ConsoleDestination),
