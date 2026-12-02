@@ -1255,7 +1255,21 @@ fn desktop_export_refuses_open_project_and_source_media_including_aliases_withou
         (journal.clone(), "recovery data"),
         (lock, "recovery data"),
     ]);
+    let notices = directory.0.join("custom-notices.log");
+    let notices_alias = directory.0.join("alias-notices.wav");
+    fs::write(&notices, b"preserve notices").unwrap();
+    fs::hard_link(&notices, &notices_alias).unwrap();
+    service.set_export_recovery_path(Some(notices.clone()));
+    let future = directory.0.join("future-notices.log");
+    protected.extend([
+        (notices_alias, "recovery data"),
+        (future.clone(), "recovery data"),
+    ]);
     for (destination, expected) in protected {
+        if destination == future {
+            assert_eq!(fs::read(&notices).unwrap(), b"preserve notices");
+            service.set_export_recovery_path(Some(future.clone()));
+        }
         service
             .submit(Request::ExportRange {
                 path: destination.clone(),
