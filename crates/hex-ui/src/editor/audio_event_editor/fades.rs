@@ -17,11 +17,11 @@ pub(super) const CONTENT_TOP: f32 = 16.0;
 
 #[derive(Clone, Copy)]
 pub(super) struct FadeGesture {
-    event: AudioEvent,
-    handle: Handle,
+    pub(super) event: AudioEvent,
+    pub(super) handle: Handle,
     original: ClipFade,
     source_frame_start: u64,
-    pointer_source_frame: f64,
+    precision: fade_handles::FadeDragPrecision,
     // Source-frame displacement between the authored knot and its shown handle.
     source_adjustment: i128,
     origin_y: f32,
@@ -209,11 +209,74 @@ fn frame_coordinate(root: &AudioClipEdit, raw: f64, tempo: &TempoMap) -> Option<
     let step = at(low + 1)?.checked_sub(first)?;
     (step > 0).then_some(low as f64 + (raw - first as f64) / step as f64)
 }
+pub(super) fn event_fade_samples(
+    root: &AudioClipEdit,
+    event: AudioEvent,
+    projected: AudioEventFade,
+    visible: Range<u64>,
+    tempo: &TempoMap,
+) -> Vec<(f32, f32)> {
+    let shape = projected.shape();
+    if visible.start >= visible.end || shape.is_neutral() {
+        return Vec::new();
+    }
+    let length = visible.end - visible.start;
+    let base_count = length.min(32) as usize;
+    let mut frames = Vec::with_capacity(base_count + 256);
+    for index in 0..base_count {
+        let frame = visible.start
+            + crate::editor::waveform::fraction_u64(
+                length.saturating_sub(1),
+                index,
+                base_count.saturating_sub(1),
+            );
+        frames.push(frame);
+    }
+    frames.push(visible.start);
+    frames.push(visible.end - 1);
+    let origin = projected.source_start();
+    for pos in crate::editor::waveform::fade_domain_positions(shape) {
+        let Some(source_frame) = origin.checked_add(pos) else {
+            continue;
+        };
+        let Some(frame) = destination_frame(root, event, tempo, source_frame, 0.0) else {
+            continue;
+        };
+        for candidate in [frame.saturating_sub(1), frame, frame.saturating_add(1)] {
+            if visible.contains(&candidate) {
+                frames.push(candidate);
+            }
+        }
+    }
+    frames.sort_unstable();
+    frames.dedup();
+    let denom = length.saturating_sub(1).max(1) as f32;
+    frames
+        .into_iter()
+        .map(|frame| {
+            let x = (frame - visible.start) as f32 / denom;
+            let gain = root
+                .root_position_at(frame, tempo)
+                .ok()
+                .and_then(|at| {
+                    event
+                        .source_start
+                        .checked_add(at.saturating_sub(event.start))
+                })
+                .and_then(|at| root.event_source_frame_at(event.source, at, tempo).ok())
+                .map_or(1.0, |at| {
+                    at.checked_sub(origin).map_or(0.0, |p| shape.gain_at(p))
+                });
+            (x, gain)
+        })
+        .collect()
+}
+
 impl EditorView {
     pub(in crate::editor) fn event_fade_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if event.keystroke.key == "escape"
@@ -225,6 +288,17 @@ impl EditorView {
                 .is_some_and(|g| matches!(g.kind, Kind::Fade(_)))
         {
             self.audio_detail.event.gesture = None;
+            self.audio_detail.event.fade_handle_hover = None;
+            let owner = cx.entity_id();
+            let entity = cx.entity().downgrade();
+            window.defer(cx, move |window, cx| {
+                if entity
+                    .read_with(cx, |view, _| view.audio_detail.event.gesture.is_none())
+                    .unwrap_or(true)
+                {
+                    window.cancel_pointer_capture_for(owner, cx);
+                }
+            });
             cx.notify();
             cx.stop_propagation();
             return true;
@@ -270,39 +344,54 @@ impl EditorView {
             + (i128::from(event.source_start) - i128::from(event.start)) as f64;
         frame_coordinate(root, raw, tempo).filter(|frame| frame.is_finite())
     }
-    pub(super) fn event_update_fade_pointer(&mut self, x: f32, y: f32, platform: bool) {
+    pub(super) fn event_update_fade_pointer(
+        &mut self,
+        x: f32,
+        y: f32,
+        platform: bool,
+        fine: bool,
+    ) -> bool {
         if !x.is_finite() || !y.is_finite() || !self.event_context_current() || self.edit_pending()
         {
-            self.audio_detail.event.gesture = None;
-            return;
+            self.audio_detail.event.fade_handle_hover = None;
+            return self.audio_detail.event.gesture.take().is_some();
         }
         let Some(mut gesture) = self.audio_detail.event.gesture.clone() else {
-            return;
+            return false;
         };
         let Kind::Fade(mut fade) = gesture.kind else {
-            return;
+            return false;
         };
         let Some((_, root, _)) = self.event_context() else {
-            return;
+            return false;
         };
         let Some(state) = self.state.as_ref() else {
-            return;
+            return false;
         };
         let Some(pointer) = self.fade_pointer_source_frame(&root, fade.event, x) else {
             self.audio_detail.event.gesture = None;
-            return;
+            self.audio_detail.event.fade_handle_hover = None;
+            return true;
         };
-        let delta = pointer - fade.pointer_source_frame;
-        let dy = y - fade.origin_y;
+        let Some((delta, dy)) = fade.precision.update(pointer, f64::from(y), fine) else {
+            self.audio_detail.event.gesture = None;
+            self.audio_detail.event.fade_handle_hover = None;
+            return true;
+        };
+        let raw_dy = y - fade.origin_y;
         let height = self
             .audio_detail
             .event
             .bounds
             .map_or(8.0, |b| (f32::from(b.size.height) - 44.0).max(8.0));
-        let bend = (dy * 2002.0 / height).round().clamp(-2000.0, 2000.0) as i16;
+        let bend = (dy * 2002.0 / f64::from(height))
+            .round()
+            .clamp(-2000.0, 2000.0) as i16;
+        let before_moved = gesture.moved;
+        let before_operation = gesture.operation.clone();
         gesture.pointer_x = x;
         fade.last_y = y;
-        gesture.moved |= (x - gesture.origin_x).abs() >= 1.0 || dy.abs() >= 1.0;
+        gesture.moved |= (x - gesture.origin_x).abs() >= 1.0 || raw_dy.abs() >= 1.0;
         gesture.operation = if matches!(fade.handle, Handle::InBottom | Handle::OutBottom) {
             if delta.round() == 0.0 {
                 None
@@ -323,7 +412,7 @@ impl EditorView {
                     })
                     .ok()
                 else {
-                    return;
+                    return false;
                 };
                 let frame = (i128::from(fade.source_frame_start) + i128::from(relative))
                     .saturating_add(fade.source_adjustment)
@@ -333,7 +422,7 @@ impl EditorView {
                     .event_source_position_at(fade.event.source, frame, state.project.tempo_map())
                     .ok()
                 else {
-                    return;
+                    return false;
                 };
                 let at = (i128::from(fade.event.start) + i128::from(raw)
                     - i128::from(fade.event.source_start))
@@ -416,13 +505,16 @@ impl EditorView {
                 })
             })
         };
+        let changed = gesture.moved != before_moved || gesture.operation != before_operation;
         gesture.kind = Kind::Fade(fade);
         self.audio_detail.event.gesture = Some(gesture);
+        changed
     }
     pub(in crate::editor) fn update_audio_event_fade_pointer(
         &mut self,
         position: Point<gpui::Pixels>,
         platform: bool,
+        fine: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -439,22 +531,30 @@ impl EditorView {
         // current focus immediately, even before the deferred blur listener.
         if !self.audio_detail.focus.is_focused(window) {
             self.audio_detail.event.gesture = None;
+            self.audio_detail.event.fade_handle_hover = None;
             self.audio_detail.event.fade_key_held = false;
             cx.notify();
             return true;
         }
-        self.event_update_fade_pointer(f32::from(position.x), f32::from(position.y), platform);
-        cx.notify();
+        if self.event_update_fade_pointer(
+            f32::from(position.x),
+            f32::from(position.y),
+            platform,
+            fine,
+        ) {
+            cx.notify();
+        }
         true
     }
     pub(in crate::editor) fn finish_audio_event_fade_pointer(
         &mut self,
         position: Point<gpui::Pixels>,
         platform: bool,
+        fine: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.update_audio_event_fade_pointer(position, platform, window, cx) {
+        if !self.update_audio_event_fade_pointer(position, platform, fine, window, cx) {
             return false;
         }
         if let Some(operation) = self
@@ -481,6 +581,15 @@ impl EditorView {
         cx: &mut Context<Self>,
     ) -> Vec<gpui::AnyElement> {
         let held = self.audio_detail.event.fade_key_held;
+        let held_fade = self
+            .audio_detail
+            .event
+            .gesture
+            .as_ref()
+            .and_then(|g| match g.kind {
+                Kind::Fade(f) if f.event.id == event.id => Some(f),
+                _ => None,
+            });
         let captured = self
             .audio_detail
             .event
@@ -499,7 +608,12 @@ impl EditorView {
                     .and_then(|p| p.fade_handle)
             });
         let active = captured.is_some_and(|(id, _)| id == event.id);
-        let hovered = self.audio_detail.event.fade_hover == Some(event.id);
+        let hovered = self.audio_detail.event.fade_hover == Some(event.id)
+            || self
+                .audio_detail
+                .event
+                .fade_handle_hover
+                .is_some_and(|(id, _)| id == event.id);
         if !held && !active && !hovered && event.fade.is_none_or(|fade| fade.shape().is_neutral()) {
             return Vec::new();
         }
@@ -515,82 +629,84 @@ impl EditorView {
             f32::from(bounds.size.width) * (visible_end - visible_start) as f32
                 / viewport_length.max(1) as f32
         });
-        let projected = event.fade.map(|_| geometry);
+        let projected = event
+            .fade
+            .filter(|fade| !fade.shape().is_neutral())
+            .map(|_| geometry);
         let controls = geometry.shape();
         let origin = geometry.source_start();
-        // Shade uses the canvas's current bounds, including the first paint.
-        // Capture only a bounded curve, without retaining the project for paint.
-        let count = (width.ceil() as usize).clamp(2, 96);
-        let mut gains = [1.0; 96];
-        for (index, gain) in gains.iter_mut().take(count).enumerate() {
-            let frame = visible_start
-                + ((visible_end - visible_start - 1) as u128 * index as u128 / (count - 1) as u128)
-                    as u64;
-            *gain = root
-                .root_position_at(frame, state.project.tempo_map())
-                .ok()
-                .and_then(|at| {
-                    event
-                        .source_start
-                        .checked_add(at.saturating_sub(event.start))
-                })
-                .and_then(|at| {
-                    root.event_source_frame_at(event.source, at, state.project.tempo_map())
-                        .ok()
-                })
-                .map_or(1.0, |at| {
-                    projected.map_or(1.0, |f| {
-                        at.checked_sub(f.source_start())
-                            .map_or(0.0, |p| f.shape().gain_at(p))
-                    })
-                });
-        }
         let event_id = event.id;
-        let mut elements = vec![
-            div()
-                .debug_selector(move || format!("audio-event-fade-shade-{event_id}"))
-                .child(
-                    canvas(
-                        |_, _, _| (),
-                        move |b, _, window, _| {
-                            let mut path = PathBuilder::stroke(px(1.0));
-                            let mut shade = PathBuilder::fill();
-                            shade.move_to(b.origin);
-                            for (index, gain) in gains.into_iter().take(count).enumerate() {
-                                let p = point(
-                                    b.left() + b.size.width * (index as f32 / (count - 1) as f32),
-                                    b.top() + b.size.height * (1.0 - gain),
-                                );
-                                shade.line_to(p);
-                                if index == 0 {
-                                    path.move_to(p);
-                                } else {
-                                    path.line_to(p);
-                                }
-                            }
-                            shade.line_to(point(b.right(), b.top()));
-                            shade.close();
-                            if let Ok(shade) = shade.build() {
-                                window.paint_path(shade, rgba(theme::CLIP_FADE_SHADE));
-                            }
-                            if let Ok(path) = path.build() {
-                                window.paint_path(
-                                    path,
-                                    rgb(theme::color(theme::PaletteRole::Primary)),
-                                );
-                            }
-                        },
-                    )
-                    .absolute()
-                    .inset_0(),
-                )
-                .absolute()
-                .top(px(CONTENT_TOP))
-                .bottom_0()
-                .left_0()
-                .right_0()
-                .into_any_element(),
-        ];
+        let mut elements = Vec::new();
+        // Shade uses adaptive gain-spaced breakpoints inside each fade ramp so
+        // short curved fades on long events stay smooth without painting a
+        // full-width line across neutral fade-free events.
+        if let Some(projected) = projected {
+            let samples = event_fade_samples(
+                root,
+                event,
+                projected,
+                visible.clone(),
+                state.project.tempo_map(),
+            );
+            if samples.len() >= 2 {
+                let stroke_width = if active || hovered || held { 1.25 } else { 1.0 };
+                elements.push(
+                    div()
+                        .debug_selector(move || format!("audio-event-fade-shade-{event_id}"))
+                        .child(
+                            canvas(
+                                |_, _, _| (),
+                                move |b, _, window, _| {
+                                    let mut path = PathBuilder::stroke(px(stroke_width));
+                                    let mut shade = PathBuilder::fill();
+                                    if let Some(&(first_x, _)) = samples.first() {
+                                        shade.move_to(point(
+                                            b.left() + b.size.width * first_x,
+                                            b.top(),
+                                        ));
+                                    }
+                                    for (index, &(x, gain)) in samples.iter().enumerate() {
+                                        let p = point(
+                                            b.left() + b.size.width * x,
+                                            b.top() + b.size.height * (1.0 - gain),
+                                        );
+                                        shade.line_to(p);
+                                        if index == 0 {
+                                            path.move_to(p);
+                                        } else {
+                                            path.line_to(p);
+                                        }
+                                    }
+                                    if let Some(&(last_x, _)) = samples.last() {
+                                        shade.line_to(point(
+                                            b.left() + b.size.width * last_x,
+                                            b.top(),
+                                        ));
+                                    }
+                                    shade.close();
+                                    if let Ok(shade) = shade.build() {
+                                        window.paint_path(shade, rgba(theme::CLIP_FADE_SHADE));
+                                    }
+                                    if let Ok(path) = path.build() {
+                                        window.paint_path(
+                                            path,
+                                            rgb(theme::color(theme::PaletteRole::Primary)),
+                                        );
+                                    }
+                                },
+                            )
+                            .absolute()
+                            .inset_0(),
+                        )
+                        .absolute()
+                        .top(px(CONTENT_TOP))
+                        .bottom_0()
+                        .left_0()
+                        .right_0()
+                        .into_any_element(),
+                );
+            }
+        }
         let Some(bounds) = self.audio_detail.event.bounds else {
             return elements;
         };
@@ -697,6 +813,9 @@ impl EditorView {
                         if state.owner != owner || state.revision != revision {
                             return;
                         }
+                        if *hovered && state.gesture.is_some() {
+                            return;
+                        }
                         let target = (event.id, handle);
                         let next = if *hovered {
                             Some(target)
@@ -709,19 +828,23 @@ impl EditorView {
                         }
                     }))
                     .tooltip(move |_, cx| {
+                        let reset_hint = match handle {
+                            Handle::InCurve if controls.ramp_is_curved(false) => {
+                                " · double click to straighten"
+                            }
+                            Handle::OutCurve if controls.ramp_is_curved(true) => {
+                                " · double click to straighten"
+                            }
+                            Handle::InTop if controls.fade_in() > 0 => " · double click to reset",
+                            Handle::OutTop if controls.fade_out() > 0 => " · double click to reset",
+                            _ => "",
+                        };
                         cx.new(|_| crate::editor::waveform::ClipTooltip {
                             kind: crate::tooltips::Kind::control(handle.name().replace('-', " ")),
                             name: format!(
-                                "{} · double click to {}",
+                                "{}{} · shift for fine",
                                 handle.name().replace('-', " "),
-                                if handle.curve_side().is_some_and(|out| {
-                                    controls.curve_laws()[usize::from(out)]
-                                        == ClipFade::DEFAULT_S_CURVE
-                                }) {
-                                    "straighten"
-                                } else {
-                                    "reset event fades"
-                                }
+                                reset_hint,
                             ),
                         })
                         .into()
@@ -740,20 +863,23 @@ impl EditorView {
                                 v.audio_detail.event.selected = Some(event.id);
                                 v.audio_detail.event.range = None;
                                 if e.click_count >= 2 {
-                                    let straightened = event.fade.and_then(|fade| {
-                                        let out = handle.curve_side()?;
-                                        let shape = fade.shape();
-                                        if shape.curve_laws()[usize::from(out)]
-                                            != ClipFade::DEFAULT_S_CURVE
-                                        {
-                                            return None;
-                                        }
-                                        Some(fade.straighten_ramp(out))
-                                    });
-                                    v.event_commit(AudioEventEdit::SetFade {
-                                        event: event.id,
-                                        fade: straightened,
-                                    });
+                                    if let Some(fade) = event.fade
+                                        && let Some(next_shape) =
+                                            fade_handles::double_click_fade(fade.shape(), handle)
+                                    {
+                                        let next_fade = (!next_shape.is_neutral())
+                                            .then(|| {
+                                                AudioEventFade::new(fade.source_start(), next_shape)
+                                                    .ok()
+                                            })
+                                            .flatten();
+                                        v.audio_detail.event.fade_hover = None;
+                                        v.audio_detail.event.fade_handle_hover = None;
+                                        v.event_commit(AudioEventEdit::SetFade {
+                                            event: event.id,
+                                            fade: next_fade,
+                                        });
+                                    }
                                 } else if let Some((_, root, _)) = v.event_context()
                                     && let Some(anchor) = v.fade_pointer_source_frame(
                                         &root,
@@ -766,7 +892,10 @@ impl EditorView {
                                         handle,
                                         original: controls,
                                         source_frame_start: origin,
-                                        pointer_source_frame: anchor,
+                                        precision: fade_handles::FadeDragPrecision::new(
+                                            anchor,
+                                            f64::from(f32::from(e.position.y)),
+                                        ),
                                         source_adjustment,
                                         origin_y: f32::from(e.position.y),
                                         last_y: f32::from(e.position.y),
@@ -776,6 +905,7 @@ impl EditorView {
                                         return;
                                     }
                                     v.audio_detail.event.fade_hover = None;
+                                    v.audio_detail.event.fade_handle_hover = None;
                                     v.audio_detail.event.gesture = Some(Gesture {
                                         anchor: 0,
                                         pointer_x: f32::from(e.position.x),
@@ -794,6 +924,34 @@ impl EditorView {
                     .on_click(|_, _, cx| cx.stop_propagation())
                     .into_any_element(),
             );
+        }
+        if let Some(fade) = held_fade {
+            let label = crate::editor::fade_calculation::fade_handle_readout(
+                controls,
+                fade.handle,
+                state.project.sample_rate(),
+            );
+            let mut pill = div()
+                .id(("audio-event-fade-readout", event_id))
+                .debug_selector(move || format!("audio-event-fade-readout-{event_id}"))
+                .absolute()
+                .px(px(4.0))
+                .py(px(1.0))
+                .rounded(px(2.0))
+                .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+                .border_1()
+                .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                .text_xs()
+                .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                .whitespace_nowrap()
+                .child(theme::text(label));
+            pill = match fade.handle {
+                Handle::InTop | Handle::InCurve => pill.left(px(6.0)).bottom(px(4.0)),
+                Handle::OutTop | Handle::OutCurve => pill.right(px(6.0)).bottom(px(4.0)),
+                Handle::InBottom => pill.left(px(6.0)).top(px(CONTENT_TOP + 4.0)),
+                Handle::OutBottom => pill.right(px(6.0)).top(px(CONTENT_TOP + 4.0)),
+            };
+            elements.push(pill.into_any_element());
         }
         elements
     }

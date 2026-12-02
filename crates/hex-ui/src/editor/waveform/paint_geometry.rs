@@ -51,7 +51,7 @@ pub(in crate::editor) fn peak_vertical_bounds(
 
 // Sample inside each fade as well as across the viewport, so a short curved fade
 // on a long clip never collapses to a straight line between its endpoint knots.
-fn fade_domain_positions(fade: ClipFade) -> impl Iterator<Item = u64> {
+pub(in crate::editor) fn fade_domain_positions(fade: ClipFade) -> impl Iterator<Item = u64> {
     // Invert the canonical two-axis law for drawing coordinates only. Uniform
     // gain spacing resolves steep bends; playback still uses gain_at directly.
     let at_gain = move |length: u64, index: usize, out: bool| {

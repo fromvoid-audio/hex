@@ -186,8 +186,7 @@ impl EditorView {
         )
     }
 
-    // Renew the active Arrangement clip fade pointer lease each paint while
-    // held and keep audio-event fallback dispatch until its dedicated cleanup.
+    // Renew the active Arrangement clip fade pointer lease each paint while held.
     pub(super) fn fade_pointer_events(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let entity = cx.entity();
         gpui::canvas(
@@ -196,36 +195,6 @@ impl EditorView {
                 if entity.read(cx).active_clip_fade_captured(window) {
                     window.renew_pointer_capture(entity.entity_id(), gpui::CursorStyle::Arrow);
                 }
-                let release_entity = entity.clone();
-                window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
-                    if phase.capture() && event.button == MouseButton::Left {
-                        release_entity.update(cx, |view, cx| {
-                            if view.finish_audio_event_fade_pointer(
-                                event.position,
-                                event.modifiers.platform,
-                                window,
-                                cx,
-                            ) {
-                                cx.stop_propagation();
-                            }
-                        });
-                    }
-                });
-                let entity = entity.clone();
-                window.on_mouse_event(move |event: &gpui::MouseMoveEvent, phase, window, cx| {
-                    if phase.capture() {
-                        entity.update(cx, |view, cx| {
-                            if view.update_audio_event_fade_pointer(
-                                event.position,
-                                event.modifiers.platform,
-                                window,
-                                cx,
-                            ) {
-                                cx.stop_propagation();
-                            }
-                        });
-                    }
-                });
             },
         )
         .absolute()

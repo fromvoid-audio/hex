@@ -93,6 +93,7 @@ impl EditorView {
                             view.update_audio_event_fade_pointer(
                                 event.position,
                                 event.modifiers.platform,
+                                event.modifiers.shift,
                                 window,
                                 cx,
                             );
@@ -114,6 +115,7 @@ impl EditorView {
                             view.finish_audio_event_fade_pointer(
                                 event.position,
                                 event.modifiers.platform,
+                                event.modifiers.shift,
                                 window,
                                 cx,
                             );

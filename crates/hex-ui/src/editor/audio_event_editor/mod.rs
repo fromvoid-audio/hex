@@ -169,6 +169,17 @@ impl State {
         true
     }
 
+    pub(in crate::editor) fn release_fade_key(&mut self) -> bool {
+        if !self.fade_key_held {
+            return false;
+        }
+        self.fade_key_held = false;
+        if self.fade_hover.is_none() {
+            self.fade_handle_hover = None;
+        }
+        true
+    }
+
     pub(super) fn clear_fit_back(&mut self) {
         self.fit_back = None;
         self.fit_back_negative = 0;
@@ -847,7 +858,7 @@ impl EditorView {
     }
     fn event_update_pointer(&mut self, x: f32, platform: bool) {
         if let Some(Kind::Fade(fade)) = self.audio_detail.event.gesture.as_ref().map(|g| g.kind) {
-            self.event_update_fade_pointer(x, fade.last_y, platform);
+            self.event_update_fade_pointer(x, fade.last_y, platform, false);
             return;
         }
         let recovering_play_start = self
@@ -1178,16 +1189,19 @@ impl EditorView {
             events,
         });
     }
-    pub(super) fn refresh_audio_event_modifiers(&mut self, platform: bool) -> bool {
-        let Some(pointer) = self
+    pub(super) fn refresh_audio_event_modifiers(&mut self, platform: bool, shift: bool) -> bool {
+        let Some((pointer, kind)) = self
             .audio_detail
             .event
             .gesture
             .as_ref()
-            .map(|g| g.pointer_x)
+            .map(|g| (g.pointer_x, g.kind))
         else {
             return false;
         };
+        if let Kind::Fade(fade) = kind {
+            return self.event_update_fade_pointer(pointer, fade.last_y, platform, shift);
+        }
         self.event_update_pointer(pointer, platform);
         true
     }
