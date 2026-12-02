@@ -1246,3 +1246,24 @@ fn one_point_over_budget_preserves_all_but_one_alternating_sample() {
         );
     }
 }
+
+#[test]
+fn long_hold_does_not_crowd_out_short_changes() {
+    let mut samples: Vec<_> = (0..2048).map(|i| (BeatTime::from_raw(i), 0.0)).collect();
+    samples.extend((2048..2560).map(|i| (BeatTime::from_raw(i), (1 - i % 2) as f32)));
+    let points = thin_samples(&samples, false, 514).unwrap();
+    assert_eq!(points[0], samples[0]);
+    assert_eq!(&points[1..], &samples[2047..]);
+}
+
+#[test]
+fn a_flat_bucket_keeps_both_edges_when_the_lane_is_full() {
+    let samples: Vec<_> = [1., 0., 0., 1., 0., 1., 0., 1., 0.]
+        .into_iter()
+        .enumerate()
+        .map(|(i, value)| (BeatTime::from_raw(i as u64), value))
+        .collect();
+    let points = thin_samples(&samples, false, 8).unwrap();
+    assert_eq!(&points[..4], &samples[..4]);
+    assert_eq!(points.len(), 8);
+}
