@@ -241,40 +241,15 @@ impl EditorView {
         let draw_groups = self.displayed_midi_group_previews();
         let draw_stroke = self.displayed_midi_stroke_preview();
         let draw_creation = self.displayed_midi_creation();
-        let draw_live_recorded: Vec<(hex_project::MidiNoteInsert, bool)> = arrangement
-            .and_then(|clip_ref| {
-                self.live_midi_recording_preview_for_clip(clip_id)
-                    .map(|preview| (clip_ref, preview))
-            })
-            .map(|(clip_ref, preview)| {
-                let tempo = state.project.tempo_map();
-                let clip_start_raw = i128::from(clip_ref.start().raw());
-                preview
-                    .notes()
-                    .filter_map(|(n_start, n_end, pitch, held)| {
-                        let start_beat = tempo.frame_to_beat(n_start).ok()?;
-                        let end_beat = tempo.frame_to_beat(n_end).ok()?;
-                        let rel_start = i128::from(start_beat.raw()).checked_sub(clip_start_raw)?;
-                        let rel_end = i128::from(end_beat.raw()).checked_sub(clip_start_raw)?;
-                        if rel_start < 0 || rel_end <= rel_start {
-                            return None;
-                        }
-                        let start = BeatTime::from_raw(u64::try_from(rel_start).ok()?);
-                        let duration =
-                            BeatTime::from_raw(u64::try_from(rel_end - rel_start).ok()?.max(1));
-                        Some((
-                            hex_project::MidiNoteInsert {
-                                active: true,
-                                start,
-                                duration,
-                                pitch,
-                                channel: 0,
-                                velocity: 100,
-                            },
-                            held,
-                        ))
-                    })
-                    .collect()
+        let draw_live_recorded = arrangement
+            .and_then(|clip| {
+                let preview = self.live_midi_recording_preview_for_clip(clip_id)?;
+                Some(preview.piano_notes(
+                    clip,
+                    state.project.tempo_map(),
+                    pitch,
+                    beat_start..beat_start + i128::from(beat_span.raw()),
+                ))
             })
             .unwrap_or_default();
         let draw_marquee = self.midi_editor.marquee.clone();

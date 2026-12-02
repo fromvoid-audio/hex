@@ -3,6 +3,53 @@
 use super::*;
 
 impl LiveMidiRecordingPreview<'_> {
+    /// The piano roll shows source beats. Recording targets an active
+    /// forward one-shot and the live overlay shows its unquantized timing.
+    pub(in crate::editor) fn piano_notes(
+        &self,
+        clip: &hex_project::MidiClip,
+        tempo: &hex_project::TempoMap,
+        pitches: crate::editor::PitchViewport,
+        visible: std::ops::Range<i128>,
+    ) -> Vec<(hex_project::MidiNoteInsert, bool)> {
+        let timeline = clip.start().raw();
+        let Some(origin) = clip
+            .source_start()
+            .raw()
+            .checked_add(clip.playback_offset().raw())
+        else {
+            return Vec::new();
+        };
+        let position = |frame| {
+            let beat = tempo.frame_to_beat(frame).ok()?;
+            origin.checked_add(beat.raw().saturating_sub(timeline))
+        };
+        self.notes()
+            .filter_map(|(first, last, pitch, held)| {
+                pitches.note_top(pitch)?;
+                let start = position(first)?;
+                if i128::from(start) >= visible.end {
+                    return None;
+                }
+                let end = position(last)?;
+                if end <= start || i128::from(end) <= visible.start {
+                    return None;
+                }
+                Some((
+                    hex_project::MidiNoteInsert {
+                        active: true,
+                        start: hex_project::BeatTime::from_raw(start),
+                        duration: hex_project::BeatTime::from_raw(end - start),
+                        pitch,
+                        channel: 0,
+                        velocity: 100,
+                    },
+                    held,
+                ))
+            })
+            .collect()
+    }
+
     /// (start, end, pitch, held) in Arrangement frames. Keep the held
     /// cursor independent of completed notes from earlier loop passes.
     pub(in crate::editor) fn notes(&self) -> impl Iterator<Item = (u64, u64, u8, bool)> + '_ {
