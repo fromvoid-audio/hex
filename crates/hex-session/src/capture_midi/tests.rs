@@ -831,6 +831,27 @@ fn rounded_bars_trim_only_tails_and_never_collapse_new_onsets() {
         };
         assert_eq!(start, BeatTime::from_quarters(4).unwrap());
     }
+    phrase.notes[1].start_ns = 1_999_999_000;
+    let CaptureMidiPlan::Session {
+        bar_count,
+        notes: CapturedNoteBatch::Expressive(notes),
+        ..
+    } = build_capture_midi(editor.project(), &phrase, target).unwrap()
+    else {
+        panic!("expressive scene")
+    };
+    assert_eq!(bar_count, 2);
+    let map = editor.project().tempo_map();
+    let start = notes[1].start;
+    let end = BeatTime::from_raw(start.raw() + notes[1].duration.raw());
+    assert!(map.beat_to_frame(end).unwrap() - map.beat_to_frame(start).unwrap() >= 1440);
+    phrase.notes[1].end_ns = 129_000_000_000;
+    assert!(build_capture_midi(editor.project(), &phrase, target).is_err());
+    phrase.notes[1].end_ns = 128_100_000_000;
+    assert!(matches!(
+        build_capture_midi(editor.project(), &phrase, target).unwrap(),
+        CaptureMidiPlan::Session { bar_count: 64, .. }
+    ));
     phrase.notes[1].start_ns = 128_000_000_000;
     phrase.notes[1].end_ns = 128_100_000_000;
     assert!(build_capture_midi(editor.project(), &phrase, target).is_err());
