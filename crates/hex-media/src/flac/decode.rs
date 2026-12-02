@@ -256,7 +256,11 @@ pub(super) fn decode_frame_into(
     let sample_number = if variable_block_size {
         Some(coded_num)
     } else if layout.min_block_size == layout.max_block_size {
-        coded_num.checked_mul(u64::from(layout.min_block_size))
+        Some(
+            coded_num
+                .checked_mul(u64::from(layout.min_block_size))
+                .ok_or(ImportError::Invalid("FLAC sample position overflow"))?,
+        )
     } else {
         None
     };
