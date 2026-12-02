@@ -1018,18 +1018,13 @@ pub(super) fn paste(
         }
         audio.sort_by_key(|clip| clip.start());
 
-        let mut midi = Vec::new();
-        for clip in source.midi_clips() {
-            let fragments =
-                super::splice::transform_midi(clip, transform, &mut next_id, &mut note_count)?;
-            clip_count = clip_count
-                .checked_add(fragments.len())
-                .filter(|&count| count <= crate::MAX_CLIPS)
-                .ok_or(Invalid("clip limit reached"))?;
-            midi.try_reserve(fragments.len())
-                .map_err(|_| Invalid("could not reserve pasted section midi"))?;
-            midi.extend(fragments);
-        }
+        let mut midi = super::splice::transform_midi(
+            source.midi_clips(),
+            transform,
+            &mut next_id,
+            &mut note_count,
+            &mut clip_count,
+        )?;
         if let Some(cap) = captured {
             for item in &cap.midi {
                 let mut fragment = item.clip.clone();

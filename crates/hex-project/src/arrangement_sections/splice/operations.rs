@@ -351,17 +351,13 @@ fn apply_transform(
             audio.extend(fragments);
         }
         audio.sort_by_key(|clip| clip.start());
-        let mut midi = Vec::new();
-        for clip in source.midi_clips() {
-            let fragments = transform_midi(clip, transform, &mut next_id, &mut note_count)?;
-            clip_count = clip_count
-                .checked_add(fragments.len())
-                .filter(|count| *count <= crate::MAX_CLIPS)
-                .ok_or(Invalid("clip limit reached"))?;
-            midi.try_reserve(fragments.len())
-                .map_err(|_| Invalid("could not reserve section midi result"))?;
-            midi.extend(fragments);
-        }
+        let mut midi = transform_midi(
+            source.midi_clips(),
+            transform,
+            &mut next_id,
+            &mut note_count,
+            &mut clip_count,
+        )?;
         midi.sort_by_key(|clip| clip.start());
         track.content = crate::midi::TrackContent {
             audio_clips: audio,
