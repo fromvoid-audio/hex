@@ -1,6 +1,23 @@
 //! Reconstruction, capture, and domain/root projection queries for `AudioClipEdit`.
 use super::*;
 
+impl Clip {
+    /// Preserve the original processing clock before a section transformation.
+    pub(crate) fn freeze_processing(&mut self, tempo: &Arc<TempoMap>) -> Result<(), Invalid> {
+        if let Some(edit) = &mut self.edit
+            && edit.live_musical_start().is_some()
+            && edit.processing_projection.is_none()
+        {
+            let origin_beat_raw = edit.projection_origin()?;
+            Arc::make_mut(edit).processing_projection = Some(Arc::new(AudioProcessingProjection {
+                tempo: Arc::clone(tempo),
+                origin_beat_raw,
+            }));
+        }
+        Ok(())
+    }
+}
+
 impl AudioClipEdit {
     /// Reconstruct an exact V2 plain-pitch edit from a plain clip. This does not
     /// establish asset extent or source custody; normal project validation does.
@@ -247,15 +264,6 @@ impl AudioClipEdit {
             .ok_or(Invalid("audio placement frame overflow"))?;
         self.retain_frame_bounds(placed, placed_end, tempo)?;
         Ok(placed)
-    }
-    pub(crate) fn freeze_processing(&mut self, tempo: Arc<TempoMap>) -> Result<(), Invalid> {
-        if self.live_musical_start().is_some() && self.processing_projection.is_none() {
-            self.processing_projection = Some(Arc::new(AudioProcessingProjection {
-                tempo,
-                origin_beat_raw: self.projection_origin()?,
-            }));
-        }
-        Ok(())
     }
     pub fn projected_fade<'a>(
         &'a self,

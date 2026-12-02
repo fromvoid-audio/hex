@@ -215,9 +215,7 @@ pub(super) fn capture_interval(
                 continue;
             }
             let mut root = clip.clone();
-            if let Some(edit) = root.audio_edit_mut() {
-                edit.freeze_processing(Arc::clone(&old_tempo))?;
-            }
+            root.freeze_processing(&old_tempo)?;
             let fragment =
                 crate::edit::retained_audio_fragment(&root, a, b, clip.id(), &old_tempo)?;
             let frame_offset = if a == s_fenced {
@@ -989,8 +987,8 @@ pub(super) fn paste(
                 let mut destination = start_frame
                     .checked_add(item.frame_offset)
                     .ok_or(Invalid("pasted section audio start overflow"))?;
-                if let Some(edit) = fragment.audio_edit_mut()
-                    && let Some(beat_offset) = item.musical_beat_offset
+                if let Some(beat_offset) = item.musical_beat_offset
+                    && let Some(edit) = fragment.audio_edit_mut()
                 {
                     let destination_beat = BeatTime::from_raw(
                         at.raw()

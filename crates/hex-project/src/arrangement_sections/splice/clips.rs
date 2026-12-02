@@ -65,9 +65,7 @@ pub(in crate::arrangement_sections) fn transform_audio(
     cuts.sort_unstable();
     cuts.dedup();
     let mut root = original.clone();
-    if let Some(edit) = root.audio_edit_mut() {
-        edit.freeze_processing(std::sync::Arc::clone(old))?;
-    }
+    root.freeze_processing(old)?;
     let mut fragments = Vec::new();
     fragments
         .try_reserve_exact(cuts.len())
@@ -145,7 +143,7 @@ pub(in crate::arrangement_sections) fn transform_audio(
             fragment.id = id;
             let duration = end - source_start;
             let mut destination = destination;
-            if let Some(edit) = fragment.audio_edit_mut()
+            if let Some(edit) = &mut fragment.edit
                 && let Some(musical_start) = edit.live_musical_start()
             {
                 let source_beat = if source_start == start_frame {
@@ -172,6 +170,7 @@ pub(in crate::arrangement_sections) fn transform_audio(
                 } else {
                     transform.map_position(source_beat)?
                 };
+                let edit = std::sync::Arc::make_mut(edit);
                 edit.timing = crate::AudioClipTiming::Musical(destination_beat);
                 destination = edit.retain_moved_frame_span(destination, duration, new)?;
             }
