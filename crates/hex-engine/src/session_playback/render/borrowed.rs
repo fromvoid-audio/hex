@@ -1,0 +1,332 @@
+//! Core borrowed-block render pipeline for stopped, paused, and playing transport states.
+
+use super::*;
+
+impl SessionPlayback {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn render_internal_borrowed<P: MediaPages + ?Sized>(
+        &mut self,
+        output: &mut [Frame],
+        pages: Option<&mut P>,
+        observer: Option<&mut crate::NodeSignalObserver<'_>>,
+        mut capture: Option<&mut dyn CaptureSink>,
+        foreign: &mut dyn hex_lattice::ForeignProcessors,
+        inputs: RenderBlockInputs<'_>,
+        mut wave: Option<&mut dyn crate::wave_executor::WaveExecutor>,
+    ) -> Result<(), SessionPlaybackError> {
+        let RenderBlockInputs {
+            sources,
+            live_audio,
+            pending_monitor_pcm,
+        } = inputs;
+        if let Some(state) = self.native_parameter_state.as_deref_mut() {
+            state.application = None;
+            state.processing = state.input.filter(|_| self.playing).map(|input| {
+                crate::native_parameter_input::Processing::new(
+                    input,
+                    self.performance_frame,
+                    self.revision.arrangement().main_latency_frames(),
+                )
+            });
+        }
+        self.begin_midi_capture_render(output.len());
+        if self.revision.resource_scope.is_some()
+            && self.revision.resource_scope != sources.map(|s| s.id())
+        {
+            self.fail_midi_capture_render();
+            return Err(SessionPlaybackError::MutableInstrumentDiagnostic(
+                "sampler requires its exact source scope",
+            ));
+        }
+        output.fill([0.0; 2]);
+        let stopped_edit_tails = self.stopped_edit_tails();
+        let pending_monitor_pcm = pending_monitor_pcm
+            || (live_audio.is_none()
+                && self.stopped_input_has_history()
+                && self
+                    .compensation
+                    .as_ref()
+                    .is_some_and(|runtime| !runtime.delays.pcm_history_is_silent()));
+        if output.is_empty()
+            || (live_audio.is_none() && self.renders_no_device_chains())
+            || (!self.playing
+                && live_audio.is_none()
+                && !pending_monitor_pcm
+                && !self.foreign_arrangement.has_started()
+                && !self.foreign_arrangement.has_keyboard()
+                && self.computer_keyboard.is_none()
+                && self.current_sampler_keyboards.is_empty()
+                && !self
+                    .return_effect_tails
+                    .slots()
+                    .iter()
+                    .flatten()
+                    .any(|tail| tail.output_active)
+                && self
+                    .mutable_instruments
+                    .iter()
+                    .flatten()
+                    .all(|runtime| runtime.committed_is_quiescent())
+                && !self.has_analytic_release_output()
+                && !self.source_effects.has_monitor_tail()
+                && self
+                    .device_chains
+                    .iter()
+                    .all(|chain| chain.committed_range_is_quiescent(0..chain.len()))
+                && self
+                    .return_chains
+                    .iter()
+                    .all(|chain| chain.committed_range_is_quiescent(0..chain.len()))
+                && self
+                    .main_chain
+                    .committed_range_is_quiescent(0..self.main_chain.len())
+                && !self.tail_output_active.iter().any(|active| *active)
+                && self
+                    .tail_mutable_instruments
+                    .iter()
+                    .flatten()
+                    .all(|tail| tail.committed_is_quiescent()))
+        {
+            if let Some(capture) = capture.as_mut() {
+                capture.commit(output.len());
+            }
+            return Ok(());
+        }
+        // A handoff can occupy a sparse set of slots. Rendering may drain
+        // them, but only a handoff can install a new detached owner (which
+        // refreshes `detached_tail_group_limit`). Shrink monotonically so
+        // blocks with no active tails touch zero detached-tail storage.
+        while self.detached_tail_group_limit > 0 {
+            let last = self.detached_tail_group_limit - 1;
+            if self.tail_groups[last].is_some()
+                || self.tail_mutable_instruments[last].is_some()
+                || self.tail_output_active[last]
+            {
+                break;
+            }
+            self.tail_output_scratch[last] = false;
+            self.detached_tail_group_limit = last;
+        }
+        let tail_limit = self.detached_tail_group_limit;
+        let selected = self
+            .live_expression
+            .as_ref()
+            .map(|input| (input.track, input.instrument, input.snapshot()));
+        let source_selected = self.live_expression.as_ref().and_then(|input| {
+            input
+                .published_snapshot()
+                .map(|snapshot| (input.track, input.instrument, snapshot))
+        });
+        for (route, runtime) in self.routes.iter().zip(self.mutable_instruments.iter_mut()) {
+            if let Some(runtime) = runtime {
+                runtime.expression = match if runtime.is_source_owner() {
+                    source_selected
+                } else {
+                    selected
+                } {
+                    Some((track, instrument, snapshot))
+                        if (track == route.id
+                            || self.revision.source_routing().receiver(track)
+                                == Some(route.id))
+                            && runtime.expression_identity == Some(instrument) =>
+                    {
+                        Some(snapshot)
+                    }
+                    _ => runtime.expression,
+                };
+            }
+        }
+        for tail in self.tail_mutable_instruments[..tail_limit]
+            .iter_mut()
+            .flatten()
+        {
+            if tail.is_powering_off() {
+                continue;
+            }
+            tail.runtime.expression = match if tail.runtime.is_source_owner() {
+                source_selected
+            } else {
+                selected
+            } {
+                Some((track, instrument, snapshot))
+                    if track == tail.track_id
+                        && tail.runtime.expression_identity == Some(instrument) =>
+                {
+                    Some(snapshot)
+                }
+                _ => tail.runtime.expression,
+            };
+        }
+        if let Some(keyboard) = self.computer_keyboard.as_mut() {
+            keyboard.set_expression(selected);
+        }
+        let mut observer = observer;
+        if let Some(compensation) = self.compensation.as_mut()
+            && compensation.delays.begin_transaction().is_err()
+        {
+            self.fail_midi_capture_render();
+            return Err(SessionPlaybackError::DeviceRuntime);
+        }
+        if let Some(keyboard) = &mut self.computer_keyboard {
+            keyboard.begin_block();
+        }
+        for keyboard in &mut self.current_sampler_keyboards {
+            keyboard.begin_block();
+        }
+        self.foreign_arrangement.begin();
+        let main_tails_only = !self.playing
+            && live_audio.is_none()
+            && !self.foreign_arrangement.has_started()
+            && !self.foreign_arrangement.has_keyboard()
+            && stopped_edit_tails
+            && !self.monitor_source_releases
+            && !self.stopped_input_has_history()
+            && self.computer_keyboard.is_none()
+            && self.current_sampler_keyboards.is_empty()
+            && !self
+                .return_effect_tails
+                .slots()
+                .iter()
+                .flatten()
+                .any(|tail| tail.output_active && tail.return_id().is_some());
+        let ordinary_monitor = !self.playing && !main_tails_only;
+        let audition_before = self.browser_audition.voices;
+        let track_count = self.routes.len();
+        self.track_fader_scratch[..track_count].copy_from_slice(&self.track_faders[..track_count]);
+        for fader in &mut self.track_fader_scratch[..track_count] {
+            fader.reset_mute_touched();
+        }
+        self.return_fade_scratch = self.return_fade;
+        self.live_gain_scratch = self.live_gain;
+        let result = if self.playing {
+            self.render_playing(
+                output,
+                pages,
+                &mut observer,
+                &mut capture,
+                &mut wave,
+                foreign,
+                inputs,
+            )
+        } else if main_tails_only {
+            // No admitted source monitoring can still feed the current chain.
+            // Its flag survives input removal until an explicit discontinuity.
+            // Detached Main output has no input for the new current chain.
+            // Drain only its original owners; do not advance a newly restored
+            // plugin's DSP clock by feeding it invented monitoring callbacks.
+            self.render_stopped_main_tails(output, foreign)
+        } else {
+            self.render_keyboard_monitor(
+                output,
+                &mut observer,
+                &mut capture,
+                sources,
+                foreign,
+                live_audio,
+            )
+        };
+        if result.is_err() {
+            self.browser_audition.voices = audition_before;
+            self.fail_midi_capture_render();
+            for chain in self
+                .device_chains
+                .iter_mut()
+                .chain(self.source_effects.chains_mut())
+                .chain(self.return_chains.iter_mut())
+                .chain(std::iter::once(&mut self.main_chain))
+            {
+                chain.rollback_block();
+            }
+            for chain in self.tail_groups[..tail_limit].iter_mut().flatten() {
+                chain.rollback_block();
+            }
+            if let Some(keyboard) = &mut self.computer_keyboard {
+                keyboard.rollback();
+            }
+            for keyboard in &mut self.current_sampler_keyboards {
+                keyboard.rollback();
+            }
+            if let Some(compensation) = self.compensation.as_mut() {
+                let _ = compensation.delays.rollback_transaction();
+            }
+            output.fill([0.0; 2]);
+            for runtime in self.mutable_instruments.iter_mut().flatten() {
+                runtime.rollback_block();
+            }
+            for tail in self.tail_mutable_instruments[..tail_limit]
+                .iter_mut()
+                .flatten()
+            {
+                tail.rollback_block();
+            }
+            self.return_effect_tails.rollback_block();
+            if let Some(capture) = capture.as_mut() {
+                capture.invalidate();
+            }
+        } else {
+            if let Some(compensation) = self.compensation.as_mut()
+                && compensation.delays.commit_transaction().is_err()
+            {
+                self.browser_audition.voices = audition_before;
+                self.fail_midi_capture_render();
+                if let Some(keyboard) = &mut self.computer_keyboard {
+                    keyboard.rollback();
+                }
+                for keyboard in &mut self.current_sampler_keyboards {
+                    keyboard.rollback();
+                }
+                output.fill([0.0; 2]);
+                return Err(SessionPlaybackError::DeviceRuntime);
+            }
+            self.foreign_arrangement.commit();
+            if self.playing {
+                for fader in &mut self.track_fader_scratch[..track_count] {
+                    if fader.mute_active() && !fader.mute_touched() {
+                        fader.advance_mute_silent(output.len());
+                    }
+                    fader.reset_mute_touched();
+                }
+            }
+            self.track_faders[..track_count]
+                .copy_from_slice(&self.track_fader_scratch[..track_count]);
+            self.return_fade = self.return_fade_scratch.filter(|fade| fade.fader.active());
+            self.live_gain = self.live_gain_scratch;
+            if ordinary_monitor {
+                // Main-only draining never staged these source/tail buffers.
+                std::mem::swap(&mut self.releases, &mut self.release_scratch);
+                if tail_limit > 0 {
+                    self.tail_output_active[..tail_limit]
+                        .copy_from_slice(&self.tail_output_scratch[..tail_limit]);
+                }
+            }
+            if let Some(keyboard) = &mut self.computer_keyboard {
+                keyboard.commit();
+            }
+            for keyboard in &mut self.current_sampler_keyboards {
+                keyboard.commit();
+            }
+            // The ordinary current context already owns the target endpoint.
+            // Retire only after the whole block commits; detached voices retain
+            // their own captured transition, and refused blocks keep this state.
+            for transition in &mut self.analytic_continuations {
+                if transition.as_ref().is_some_and(|transition| {
+                    transition
+                        .elapsed_at(self.performance_frame)
+                        .is_ok_and(|elapsed| elapsed == transition.duration())
+                }) {
+                    *transition = None;
+                }
+            }
+            if let Some(capture) = capture.as_mut() {
+                capture.commit(output.len());
+            }
+        }
+        if result.is_ok() {
+            if let Some(state) = self.native_parameter_state.as_deref_mut() {
+                state.application = state.processing.as_ref().and_then(|input| input.applied);
+            }
+            self.seal_midi_capture_render();
+        }
+        result
+    }
+}
