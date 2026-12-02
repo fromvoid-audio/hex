@@ -26,9 +26,24 @@ impl CaptureMidiBuffer {
             return;
         }
         if self.events.len() >= MAX_CAPTURE_EVENTS {
+            if self.events[0].timestamp_ns > event.timestamp_ns {
+                return;
+            }
             self.events.pop_front();
         }
-        self.events.push_back(event);
+        // Hardware and keyboard inputs may reach the UI in different batches.
+        if self
+            .events
+            .back()
+            .is_some_and(|last| last.timestamp_ns > event.timestamp_ns)
+        {
+            let index = self
+                .events
+                .partition_point(|e| e.timestamp_ns <= event.timestamp_ns);
+            self.events.insert(index, event);
+        } else {
+            self.events.push_back(event);
+        }
     }
 
     pub fn clear(&mut self) {
@@ -183,10 +198,7 @@ impl CaptureMidiBuffer {
         }
 
         let slice = &track_events[phrase_start_idx..];
-        let latest_event_ns = slice
-            .last()
-            .map_or(now_ns, |e| e.timestamp_ns)
-            .max(track_events[last_note_on_idx].timestamp_ns);
+        let latest_event_ns = track_events.last()?.timestamp_ns;
         let close_ns = now_ns.max(latest_event_ns);
         let sample_rate = slice
             .iter()

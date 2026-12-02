@@ -435,7 +435,32 @@ fn buffer_evicts_oldest_events_at_capacity_without_panicking() {
             },
         });
     }
+    let oldest = buf.events[0];
+    buf.push(CaptureMidiEvent {
+        timestamp_ns: 0,
+        ..oldest
+    });
+    assert_eq!(buf.events[0].timestamp_ns, oldest.timestamp_ns);
     assert_eq!(buf.events.len(), MAX_CAPTURE_EVENTS);
+}
+
+#[test]
+fn delayed_input_preserves_timestamp_ties_and_consumes_both_notes() {
+    let (editor, track) = instrument_project();
+    let mut buf = CaptureMidiBuffer::new();
+    push_note(&mut buf, track, 60, 300, 400, false, 0, 0);
+    push_note(&mut buf, track, 61, 100, 300, false, 0, 0);
+    assert!(matches!(
+        buf.events[1].kind,
+        CaptureMidiEventKind::NoteOn { pitch: 60, .. }
+    ));
+    let phrase = buf
+        .extract_latest_phrase(0, track, 450_000_000, buf.events[0].transport)
+        .unwrap();
+    assert_eq!(phrase.latest_event_ns, 400_000_000);
+    assert_eq!(phrase.notes.len(), 2);
+    buf.consume_track(0, track, phrase.latest_event_ns);
+    assert!(!buf.has_capturable_notes(0, editor.project()));
 }
 
 #[test]
