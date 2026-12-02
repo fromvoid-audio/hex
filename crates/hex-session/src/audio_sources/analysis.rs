@@ -8,6 +8,14 @@ use hex_storage::wav_analysis;
 const MAX_BINS: usize = 1024;
 const HEADER: usize = 32 + 1 + 4 + 4 + 4 + 8 + 1 + 4;
 
+fn wav_path(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["wav", "wave", "rf64", "bw64"]
+            .iter()
+            .any(|suffix| e.eq_ignore_ascii_case(suffix))
+    })
+}
+
 fn take<const N: usize>(bytes: &mut &[u8]) -> Option<[u8; N]> {
     let (a, b) = bytes.split_at_checked(N)?;
     *bytes = b;
@@ -23,7 +31,7 @@ impl VerifiedAudioFile {
         limits: VerifiedWavReaderLimits,
         mut cancel: impl FnMut() -> bool,
     ) -> Option<Self> {
-        if cancel() {
+        if cancel() || !wav_path(path) {
             return None;
         }
         let identity = hex_media::SourceFileIdentity::observe(path).ok()??;
@@ -117,6 +125,9 @@ impl VerifiedAudioFile {
         dir: &Path,
         mut cancel: impl FnMut() -> bool,
     ) -> Option<()> {
+        if !wav_path(self.path()) {
+            return None;
+        }
         let identity = self.analysis_identity?;
         if hex_media::SourceFileIdentity::observe(self.path()).ok()? != Some(identity) {
             return None;
@@ -178,6 +189,9 @@ impl crate::PreparedImport {
         limits: VerifiedWavReaderLimits,
         mut cancel: impl FnMut() -> bool,
     ) -> Option<()> {
+        if !wav_path(&self.path) {
+            return None;
+        }
         let identity = self.file_identity?;
         if hex_media::SourceFileIdentity::observe(&self.path).ok()? != Some(identity) {
             return None;
@@ -233,26 +247,43 @@ mod tests {
             hex_media::WavReaderLimits::new(1 << 32, 1 << 29, 128, 4096),
             32 << 20,
         );
+        let rate = std::env::var("HEX_ANALYSIS_BENCH_RATE")
+            .ok()
+            .map_or(44_100, |r| r.parse().unwrap());
         let cold = std::time::Instant::now();
-        let mut source =
-            VerifiedAudioFile::inspect(path.clone(), 44_100, limits, || false).unwrap();
+        let mut source = VerifiedAudioFile::inspect(path.clone(), rate, limits, || false).unwrap();
         source
             .prepare_waveform_with_progress(true, || false, |_, _| {})
             .unwrap();
         source.publish_analysis(&cache, || false).unwrap();
         let cold = cold.elapsed();
         let expected = source.cached_waveform().unwrap().bins().to_vec();
+        let cursor = source.playback_frames() - 128;
+        let mut expected_pcm = [[0.; 2]; 128];
+        source
+            .playback_cache()
+            .unwrap()
+            .1
+            .read(cursor, &mut expected_pcm)
+            .unwrap();
         drop(source);
         let warm = std::time::Instant::now();
         let source =
-            VerifiedAudioFile::load_analysis(&cache, &path, 44_100, None, limits, || false)
-                .unwrap();
+            VerifiedAudioFile::load_analysis(&cache, &path, rate, None, limits, || false).unwrap();
         #[cfg(target_os = "macos")]
         assert!(
             source.playback_cache().is_some(),
             "repeat import must restore playable data"
         );
         let warm = warm.elapsed();
+        let mut pcm = [[0.; 2]; 128];
+        source
+            .playback_cache()
+            .unwrap()
+            .1
+            .read(cursor, &mut pcm)
+            .unwrap();
+        assert_eq!(expected_pcm, pcm);
         assert_eq!(expected, source.cached_waveform().unwrap().bins());
         eprintln!(
             "{} playback frames, first analysis and publish {cold:?}, reopen {warm:?}",
