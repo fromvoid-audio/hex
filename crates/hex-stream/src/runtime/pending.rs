@@ -870,6 +870,8 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
         }
+        assert!(pending.catalog_checks() > 0);
+
         let weak = Arc::downgrade(&pending.runtime.control.as_ref().unwrap().owner);
         assert!(matches!(
             pending.try_seal_on_control(),
