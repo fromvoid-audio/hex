@@ -249,16 +249,44 @@ fn build_looped_fill(
     Ok(incoming)
 }
 
+/// Count placements whose offsets use the tile clock. A partial last tile
+/// includes only onsets strictly before its end.
+pub(crate) fn tile_capacity(
+    span: u64,
+    period: u64,
+    offsets: impl Iterator<Item = u64>,
+) -> Result<usize, Invalid> {
+    let full = span
+        .checked_div(period)
+        .ok_or(Invalid("tile duration must be positive"))?;
+    let tail = span % period;
+    let mut count = 0_u64;
+    for offset in offsets.filter(|offset| *offset < period) {
+        count = count
+            .saturating_add(full)
+            .saturating_add(u64::from(offset < tail));
+        if count > MAX_CLIPS as u64 {
+            return Err(Invalid("clip limit reached"));
+        }
+    }
+    Ok(count as usize)
+}
+
 fn build_tiled_fill(
     project: &Project,
     period: u64,
     target: &TimeRange,
     rows: &[FillRow<'_>],
 ) -> Result<Vec<ClipGroupPreview>, Invalid> {
-    if period == 0 {
-        return Err(Invalid("time clipboard duration must be positive"));
-    }
+    let offsets = rows.iter().flat_map(|row| {
+        row.audio
+            .iter()
+            .map(|(_, clip)| clip.start())
+            .chain(row.midi.iter().map(|fragment| fragment.start))
+    });
+    let count = tile_capacity(target.end() - target.start(), period, offsets)?;
     let mut incoming = Vec::new();
+    reserve(&mut incoming, count)?;
     let mut total_notes = 0_usize;
     let mut tile_start = target.start();
 
@@ -894,6 +922,16 @@ mod tests {
             .unwrap();
         assert_eq!(editor.project().track(t1).unwrap().clips().len(), 3);
         assert!(editor.project().track(t2).unwrap().clips().is_empty());
+    }
+
+    #[test]
+    fn tile_capacity_counts_partial_onsets_and_checks_overflow() {
+        let count = |span| tile_capacity(span, 10, [0, 5].into_iter());
+        assert_eq!(count(25), Ok(5));
+        assert_eq!(count(26), Ok(6));
+        assert_eq!(count(5 * MAX_CLIPS as u64), Ok(MAX_CLIPS));
+        assert!(count(5 * MAX_CLIPS as u64 + 1).is_err());
+        assert!(tile_capacity(u64::MAX, 1, [0].into_iter()).is_err());
     }
 
     #[test]
