@@ -701,6 +701,9 @@ fn interrupted_stem_import_keeps_only_acknowledged_tracks_and_one_undo(cx: &mut 
             );
             assert!(view.status.contains("tracks kept"), "{}", view.status);
             assert_eq!(view.error.is_some(), !cancel);
+            if let Some(error) = &view.error {
+                assert!(error.contains("file 3"), "{error:?}");
+            }
             assert!(view.enqueue(hex_session::service::Request::Undo));
         });
         receive_worker(&editor, cx, false);

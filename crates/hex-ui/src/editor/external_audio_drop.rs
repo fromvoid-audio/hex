@@ -234,12 +234,19 @@ impl EditorView {
         }
         self.persistence.audio_batch_progress = Some(progress);
         let phase = progress::phase_name(progress.phase);
+        let ready = self
+            .persistence
+            .import_display
+            .as_ref()
+            .map_or(progress.completed_members, |display| {
+                display.ready_count(progress)
+            });
         self.status = if progress.cancellation_requested {
             "audio import cancellation requested · waiting for worker".into()
         } else {
             format!(
                 "audio import · {phase} {}/{} · {} ready",
-                progress.member, progress.total_members, progress.completed_members
+                progress.member, progress.total_members, ready
             )
         };
         true

@@ -213,6 +213,11 @@ impl EditorView {
                 .import_display
                 .take()
                 .map(|display| (display, event.error.is_none()));
+            if let (Some((display, _)), Some(failure)) =
+                (&import_receipt, &mut event.audio_batch_failure)
+            {
+                failure.member += display.installed_count();
+            }
             self.persistence.audio_batch = None;
             self.persistence.audio_batch_progress = None;
         }

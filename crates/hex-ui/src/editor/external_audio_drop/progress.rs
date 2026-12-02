@@ -76,6 +76,18 @@ impl ImportDisplay {
         p
     }
 
+    pub(in crate::editor) fn installed_count(&self) -> usize {
+        self.installed
+    }
+
+    pub(super) fn ready_count(&self, progress: AudioBatchProgress) -> usize {
+        if self.parts.is_some() {
+            self.installed
+        } else {
+            progress.completed_members
+        }
+    }
+
     pub(super) fn stop_parts(&mut self) {
         if let Some(parts) = &mut self.parts {
             parts.stopped = true;
@@ -190,6 +202,11 @@ impl EditorView {
             self.status = format!("{} tracks imported · one undo", display.rows);
             return;
         }
+        // A short file may finish between polls. Count its full weight at
+        // acknowledgement even if no preparation ticks reached the UI.
+        display.preparing.get_or_insert(display.began);
+        display.fraction = display.weights[display.installed] / display.weights[display.rows];
+        display.last_change = Instant::now();
         let Some(state) = self.state.as_ref() else {
             return;
         };
