@@ -232,7 +232,7 @@ pub fn decode_wav_file_cancellable(
     let path = path.as_ref().to_path_buf();
     let (mut file, metadata) = file_identity::open_source(&path)?;
     let before = file_identity::Observation::of(&metadata);
-    let bytes = read_bounded(&mut file, limits.max_file_bytes, cancel)?;
+    let bytes = read_bounded(&mut file, metadata.len(), limits.max_file_bytes, cancel)?;
     let after = file_identity::Observation::of(&file.metadata()?);
     let file_identity = file_identity::stable_identity(before, after, bytes.len())?;
     let (audio, sample_rate, frames) = media::decode(&bytes, limits.max_frames, cancel)?;
@@ -274,7 +274,12 @@ pub fn recover_wav_file(
     let path = path.as_ref().to_path_buf();
     let (mut file, metadata) = file_identity::open_source(&path)?;
     let before = file_identity::Observation::of(&metadata);
-    let bytes = read_bounded(&mut file, limits.max_file_bytes, &NOT_CANCELLED)?;
+    let bytes = read_bounded(
+        &mut file,
+        metadata.len(),
+        limits.max_file_bytes,
+        &NOT_CANCELLED,
+    )?;
     let after = file_identity::Observation::of(&file.metadata()?);
     let file_identity = file_identity::stable_identity(before, after, bytes.len())?;
     let ((audio, sample_rate, frames), truncation) =
@@ -306,30 +311,41 @@ pub fn decode_audio(bytes: &[u8], limits: Limits) -> Result<Audio, ImportError> 
 
 fn read_bounded(
     reader: &mut impl Read,
+    observed_len: u64,
     max_bytes: usize,
     cancel: &AtomicBool,
 ) -> Result<Vec<u8>, ImportError> {
+    cancelled(cancel)?;
+    let expected = usize::try_from(observed_len)
+        .ok()
+        .filter(|&size| size <= max_bytes)
+        .ok_or(ImportError::LimitExceeded("input bytes"))?;
     let mut bytes = Vec::new();
-    let mut chunk = [0_u8; READ_CHUNK_BYTES];
+    bytes
+        .try_reserve_exact(expected)
+        .map_err(|_| ImportError::AllocationFailed)?;
+    let mut filled = 0;
+    let mut sentinel = [0];
     loop {
         cancelled(cancel)?;
-        let remaining = max_bytes.saturating_sub(bytes.len());
-        let read_limit = remaining.saturating_add(1).min(chunk.len());
-        let count = reader.read(&mut chunk[..read_limit])?;
-        if count == 0 {
-            return Ok(bytes);
+        let dst = if filled == expected {
+            &mut sentinel[..]
+        } else {
+            // Initialize only the next window, and finish any short read
+            // before exposing more of the reservation.
+            if filled == bytes.len() {
+                bytes.resize(filled + (expected - filled).min(READ_CHUNK_BYTES), 0);
+            }
+            &mut bytes[filled..]
+        };
+        match reader.read(dst) {
+            Ok(0) if filled == expected => return Ok(bytes),
+            Ok(0) => return Err(ImportError::SourceChanged),
+            Ok(_) if filled == expected => return Err(ImportError::SourceChanged),
+            Ok(count) => filled += count,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error.into()),
         }
-        let new_len = bytes
-            .len()
-            .checked_add(count)
-            .ok_or(ImportError::LimitExceeded("input bytes"))?;
-        if new_len > max_bytes {
-            return Err(ImportError::LimitExceeded("input bytes"));
-        }
-        bytes
-            .try_reserve(count)
-            .map_err(|_| ImportError::AllocationFailed)?;
-        bytes.extend_from_slice(&chunk[..count]);
     }
 }
 
@@ -338,6 +354,36 @@ mod tests {
     use super::*;
 
     const LIMITS: Limits = Limits::new(4096, 32);
+
+    #[test]
+    fn resident_reads_refuse_oversize_up_front_and_stay_within_observed_length() {
+        let data = [42; READ_CHUNK_BYTES + 5];
+        let mut input = &data[..];
+        let size = data.len() as u64;
+        assert!(matches!(
+            read_bounded(&mut input, size, 1, &NOT_CANCELLED),
+            Err(ImportError::LimitExceeded("input bytes"))
+        ));
+        assert_eq!(input.len(), data.len());
+        assert!(matches!(
+            read_bounded(&mut input, 3, usize::MAX, &NOT_CANCELLED),
+            Err(ImportError::SourceChanged)
+        ));
+        assert_eq!(input.len(), data.len() - 4);
+        assert!(matches!(
+            read_bounded(&mut input, size, usize::MAX, &NOT_CANCELLED),
+            Err(ImportError::SourceChanged)
+        ));
+        let mut split = (&data[..7]).chain(&data[7..]);
+        assert_eq!(
+            read_bounded(&mut split, size, usize::MAX, &NOT_CANCELLED).unwrap(),
+            data
+        );
+        assert!(matches!(
+            read_bounded(&mut input, 0, 0, &AtomicBool::new(true)),
+            Err(ImportError::Cancelled)
+        ));
+    }
 
     fn wav(encoding: u16, channels: u16, bits: u16, samples: &[u8]) -> Vec<u8> {
         let align = channels * (bits / 8);
