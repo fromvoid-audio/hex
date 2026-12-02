@@ -582,13 +582,166 @@ impl Endpoint {
                     && extent.end <= page.valid_frames && page.valid_frames <= page.payload_len())
             })
     }
+    /// Clear `mask` only on the listed extents in O(K), returning any slot
+    /// whose pin bitmask drops to zero to the unpinned MRU tail.
+    pub(crate) fn clear_protection_for(
+        &mut self,
+        mask: u8,
+        extents: &[crate::StreamResourceExtent],
+    ) {
+        for extent in extents {
+            self.clear_protection_key(
+                mask,
+                ResourcePageKey {
+                    source: extent.source,
+                    page_index: extent.page_index,
+                },
+            );
+        }
+    }
+
+    /// Clear `mask` only on extents in `old` that are not present in `keep`.
+    /// Both slices must be strictly sorted by `(source, page_index)`.
+    pub(crate) fn clear_protection_excluding_sorted(
+        &mut self,
+        mask: u8,
+        old: &[crate::StreamResourceExtent],
+        keep: &[crate::StreamResourceExtent],
+    ) {
+        let mut i = 0;
+        let mut j = 0;
+        while i < old.len() && j < keep.len() {
+            let old_key = (old[i].source, old[i].page_index);
+            let keep_key = (keep[j].source, keep[j].page_index);
+            match old_key.cmp(&keep_key) {
+                std::cmp::Ordering::Equal => {
+                    i += 1;
+                    j += 1;
+                }
+                std::cmp::Ordering::Less => {
+                    self.clear_protection_key(
+                        mask,
+                        ResourcePageKey {
+                            source: old[i].source,
+                            page_index: old[i].page_index,
+                        },
+                    );
+                    i += 1;
+                }
+                std::cmp::Ordering::Greater => {
+                    j += 1;
+                }
+            }
+        }
+        for extent in &old[i..] {
+            self.clear_protection_key(
+                mask,
+                ResourcePageKey {
+                    source: extent.source,
+                    page_index: extent.page_index,
+                },
+            );
+        }
+    }
+
+    /// Update `mask` from `old` to `new` in O(|old| + |new|) without scanning
+    /// the cache table or disturbing unchanged pages. Both slices must be
+    /// strictly sorted by `(source, page_index)`.
+    pub(crate) fn replace_protection_sorted(
+        &mut self,
+        mask: u8,
+        old: &[crate::StreamResourceExtent],
+        new: &[crate::StreamResourceExtent],
+    ) {
+        let mut i = 0;
+        let mut j = 0;
+        while i < old.len() && j < new.len() {
+            let old_key = (old[i].source, old[i].page_index);
+            let new_key = (new[j].source, new[j].page_index);
+            match old_key.cmp(&new_key) {
+                std::cmp::Ordering::Equal => {
+                    i += 1;
+                    j += 1;
+                }
+                std::cmp::Ordering::Less => {
+                    self.clear_protection_key(
+                        mask,
+                        ResourcePageKey {
+                            source: old[i].source,
+                            page_index: old[i].page_index,
+                        },
+                    );
+                    i += 1;
+                }
+                std::cmp::Ordering::Greater => {
+                    self.set_protection_key(
+                        mask,
+                        ResourcePageKey {
+                            source: new[j].source,
+                            page_index: new[j].page_index,
+                        },
+                    );
+                    j += 1;
+                }
+            }
+        }
+        for extent in &old[i..] {
+            self.clear_protection_key(
+                mask,
+                ResourcePageKey {
+                    source: extent.source,
+                    page_index: extent.page_index,
+                },
+            );
+        }
+        for extent in &new[j..] {
+            self.set_protection_key(
+                mask,
+                ResourcePageKey {
+                    source: extent.source,
+                    page_index: extent.page_index,
+                },
+            );
+        }
+    }
+
+    fn clear_protection_key(&mut self, mask: u8, key: ResourcePageKey) {
+        if let Some(index) = self.cache_lookup(key) {
+            let mut became_unpinned = false;
+            if let CacheSlot::Occupied { pinned, .. } = &mut self.cache[index] {
+                let was_pinned = *pinned != 0;
+                *pinned &= !mask;
+                became_unpinned = was_pinned && *pinned == 0;
+            }
+            if became_unpinned {
+                self.lru_push_mru(index);
+            }
+        }
+    }
+
+    fn set_protection_key(&mut self, mask: u8, key: ResourcePageKey) {
+        if let Some(index) = self.cache_lookup(key) {
+            let mut became_pinned = false;
+            if let CacheSlot::Occupied { pinned, .. } = &mut self.cache[index] {
+                let was_unpinned = *pinned == 0;
+                *pinned |= mask;
+                became_pinned = was_unpinned && *pinned != 0;
+            }
+            if became_pinned {
+                self.lru_unlink(index);
+            }
+        }
+    }
+
     /// The caller validates the entire extent set before this nonfallible role
     /// replacement. Other roles and legacy pins remain independent.
+    #[cfg(test)]
     pub(crate) fn replace_protection(&mut self, mask: u8, extents: &[crate::StreamResourceExtent]) {
         self.replace_protection_union(mask, [extents]);
     }
 
     /// Rebuild one cache bit from the union of independently held extents.
+    #[cfg(test)]
     pub(crate) fn replace_protection_union<const N: usize>(
         &mut self,
         mask: u8,
@@ -740,21 +893,66 @@ fn probe_distance(home: usize, slot: usize, mask: usize) -> usize {
     slot.wrapping_sub(home) & mask
 }
 
+const FX_SEED: u64 = 0x517c_c1b7_2722_0a95;
+
+#[inline]
+fn fx_mix(state: u64, word: u64) -> u64 {
+    (state.rotate_left(5) ^ word).wrapping_mul(FX_SEED)
+}
+
+#[inline]
 fn page_slot(key: impl Into<ResourcePageKey>, mask: usize) -> usize {
     let key = key.into();
     struct FastHasher(u64);
     impl Hasher for FastHasher {
+        #[inline]
         fn finish(&self) -> u64 {
-            self.0
+            let mut h = self.0;
+            h ^= h >> 33;
+            h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+            h ^= h >> 33;
+            h
         }
+        #[inline]
         fn write(&mut self, bytes: &[u8]) {
-            for byte in bytes {
-                self.0 ^= u64::from(*byte);
-                self.0 = self.0.wrapping_mul(0x100_0000_01b3);
+            let mut chunks = bytes.chunks_exact(8);
+            for chunk in &mut chunks {
+                let word = u64::from_ne_bytes([
+                    chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
+                ]);
+                self.0 = fx_mix(self.0, word);
+            }
+            let rem = chunks.remainder();
+            if !rem.is_empty() {
+                let mut tail = 0_u64;
+                for &byte in rem {
+                    tail = (tail << 8) | u64::from(byte);
+                }
+                self.0 = fx_mix(self.0, tail);
             }
         }
+        #[inline]
+        fn write_u8(&mut self, i: u8) {
+            self.0 = fx_mix(self.0, u64::from(i));
+        }
+        #[inline]
+        fn write_u16(&mut self, i: u16) {
+            self.0 = fx_mix(self.0, u64::from(i));
+        }
+        #[inline]
+        fn write_u32(&mut self, i: u32) {
+            self.0 = fx_mix(self.0, u64::from(i));
+        }
+        #[inline]
+        fn write_u64(&mut self, i: u64) {
+            self.0 = fx_mix(self.0, i);
+        }
+        #[inline]
+        fn write_usize(&mut self, i: usize) {
+            self.0 = fx_mix(self.0, i as u64);
+        }
     }
-    let mut hasher = FastHasher(0xcbf2_9ce4_8422_2325);
+    let mut hasher = FastHasher(0);
     key.hash(&mut hasher);
     hasher.finish() as usize & mask
 }

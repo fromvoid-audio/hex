@@ -1067,3 +1067,83 @@ fn o1_intrusive_lru_victim_and_prefetch_avoid_linear_scans_at_1024_page_scale() 
     );
     assert!(requests.pop().is_ok());
 }
+
+#[test]
+fn targeted_protection_updates_preserve_pins_and_lru_in_ok_probes() {
+    let source = source();
+    let mut test = endpoint(1024, 64, 1024);
+    for page_index in 0..32_u64 {
+        let mut buf = PageBuffer::new().expect("page buffer");
+        buf.key = Some(ResourcePageKey {
+            source: source.into(),
+            page_index,
+        });
+        buf.valid_frames = STREAM_PAGE_FRAMES;
+        assert!(test.endpoint.insert_ready(buf));
+    }
+    assert_eq!(test.endpoint.unpinned_count, 32);
+
+    let ext = |page_index: u64| crate::StreamResourceExtent {
+        source: source.into(),
+        page_index,
+        start: 0,
+        end: STREAM_PAGE_FRAMES,
+    };
+    let set_a = [ext(1), ext(2), ext(3), ext(4)];
+    let set_b = [ext(2), ext(3), ext(4), ext(5)];
+
+    test.endpoint.replace_protection_sorted(1, &[], &set_a);
+    assert_eq!(test.endpoint.unpinned_count, 28);
+
+    // Identical sorted sets perform zero cache lookups.
+    test.endpoint.cache_probe_count.set(0);
+    test.endpoint.replace_protection_sorted(1, &set_a, &set_a);
+    assert_eq!(test.endpoint.cache_probe_count.get(), 0);
+    assert_eq!(test.endpoint.unpinned_count, 28);
+
+    // Shifting [1,2,3,4] -> [2,3,4,5] probes only the two changed keys (1 and 5).
+    test.endpoint.cache_probe_count.set(0);
+    test.endpoint.replace_protection_sorted(1, &set_a, &set_b);
+    assert!(
+        test.endpoint.cache_probe_count.get() <= 8,
+        "expected O(delta) probes, got {}",
+        test.endpoint.cache_probe_count.get()
+    );
+    assert_eq!(test.endpoint.unpinned_count, 28);
+
+    // Overlapping render holds: protect current [2,3] and fade [3,6], then release current.
+    let current = [ext(2), ext(3)];
+    let fade = [ext(3), ext(6)];
+    test.endpoint.protect_present(RENDER_HOLD_PIN, &current);
+    test.endpoint.protect_present(RENDER_HOLD_PIN, &fade);
+    assert_eq!(test.endpoint.unpinned_count, 27); // page 6 became pinned
+
+    test.endpoint
+        .clear_protection_excluding_sorted(RENDER_HOLD_PIN, &current, &fade);
+    // Page 3 keeps both role-1 and RENDER_HOLD_PIN; page 2 keeps role-1; page 6 keeps RENDER_HOLD_PIN.
+    let pinned_of = |endpoint: &Endpoint, p| {
+        let slot = endpoint
+            .cache_lookup(PageKey {
+                source,
+                page_index: p,
+            })
+            .unwrap();
+        match endpoint.cache[slot] {
+            CacheSlot::Occupied { pinned, .. } => pinned,
+            CacheSlot::Empty => panic!("missing page {p}"),
+        }
+    };
+    assert_eq!(pinned_of(&test.endpoint, 1), 0);
+    assert_eq!(pinned_of(&test.endpoint, 2), 1);
+    assert_eq!(pinned_of(&test.endpoint, 3), 1 | RENDER_HOLD_PIN);
+    assert_eq!(pinned_of(&test.endpoint, 5), 1);
+    assert_eq!(pinned_of(&test.endpoint, 6), RENDER_HOLD_PIN);
+
+    // Clearing fade and role-1 returns all pages to unpinned LRU cleanly.
+    test.endpoint.clear_protection_for(RENDER_HOLD_PIN, &fade);
+    test.endpoint.clear_protection_for(1, &set_b);
+    assert_eq!(test.endpoint.unpinned_count, 32);
+    for p in 0..32_u64 {
+        assert_eq!(pinned_of(&test.endpoint, p), 0);
+    }
+}

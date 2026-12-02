@@ -192,8 +192,21 @@ struct Role {
     wanted: Vec<StreamResourceExtent>,
     protected: Vec<StreamResourceExtent>,
     pending: Option<ReadinessStamp>,
+    pending_protected: bool,
     installed: Option<ReadinessStamp>,
     unread: bool,
+}
+
+impl Role {
+    fn same_pages_as_installed(&self) -> bool {
+        self.installed.is_some()
+            && self.protected.len() == self.wanted.len()
+            && self
+                .protected
+                .iter()
+                .zip(&self.wanted)
+                .all(|(old, new)| old.source == new.source && old.page_index == new.page_index)
+    }
 }
 #[derive(Default)]
 struct RenderHold {
@@ -310,9 +323,86 @@ impl PreparedReadiness {
         {
             return false;
         }
-        extents
-            .iter()
-            .all(|extent| self.catalog_covers_extent(extent, Some(stamp.device_rate)))
+        let sources = &self.catalog.catalog.sources;
+        let scalar_sources = &self.catalog.catalog.scalar_sources;
+        let mut audio_cursor = 0usize;
+        let mut scalar_cursor = 0usize;
+        let rate = stamp.device_rate;
+        extents.iter().all(|extent| {
+            if extent.start >= extent.end || extent.end > hex_engine::STREAM_PAGE_FRAMES {
+                return false;
+            }
+            let Some(page_start) = extent
+                .page_index
+                .checked_mul(hex_engine::STREAM_PAGE_FRAMES as u64)
+            else {
+                return false;
+            };
+            let (Some(frame_start), Some(frame_end)) = (
+                page_start.checked_add(extent.start as u64),
+                page_start.checked_add(extent.end as u64),
+            ) else {
+                return false;
+            };
+            let metadata = match extent.source {
+                StreamResourceKey::Audio(key) => {
+                    let index = if sources.get(audio_cursor).is_some_and(|s| s.key() == key) {
+                        Some(audio_cursor)
+                    } else if sources
+                        .get(audio_cursor.saturating_add(1))
+                        .is_some_and(|s| s.key() == key)
+                    {
+                        audio_cursor += 1;
+                        Some(audio_cursor)
+                    } else {
+                        sources[audio_cursor..]
+                            .binary_search_by_key(&key, hex_engine::StreamedSourceMetadata::key)
+                            .ok()
+                            .map(|offset| {
+                                audio_cursor += offset;
+                                audio_cursor
+                            })
+                    };
+                    index.map(|i| {
+                        let source = &sources[i];
+                        (source.project_rate(), 0, source.playback_frames())
+                    })
+                }
+                StreamResourceKey::Scalar(key) => {
+                    let index = if scalar_sources
+                        .get(scalar_cursor)
+                        .is_some_and(|s| s.key() == key)
+                    {
+                        Some(scalar_cursor)
+                    } else if scalar_sources
+                        .get(scalar_cursor.saturating_add(1))
+                        .is_some_and(|s| s.key() == key)
+                    {
+                        scalar_cursor += 1;
+                        Some(scalar_cursor)
+                    } else {
+                        scalar_sources[scalar_cursor..]
+                            .binary_search_by_key(&key, hex_engine::ScalarSourceMetadata::key)
+                            .ok()
+                            .map(|offset| {
+                                scalar_cursor += offset;
+                                scalar_cursor
+                            })
+                    };
+                    index.map(|i| {
+                        let source = &scalar_sources[i];
+                        (
+                            source.project_rate(),
+                            source.start_frame(),
+                            source.end_frame(),
+                        )
+                    })
+                }
+            };
+            metadata.is_some_and(|(source_rate, start, end)| {
+                source_rate == rate && frame_start >= start && frame_end <= end
+            })
+        })
     }
 
     fn catalog_covers_extent(&self, extent: StreamResourceExtent, rate: Option<u32>) -> bool {
@@ -441,17 +531,22 @@ impl PreparedReadiness {
         // Pending pins protect only complete extents already present. They do
         // not publish a receipt or replace any installed role. Mark new pages
         // during the same bounded pump, before a later insertion can evict them.
+        // When a pending role covers the exact same page keys already pinned by
+        // its own installed mask, those pages already carry INSTALLED_PINS and
+        // need neither pending-pin marking nor subsequent pending-pin clearing.
         let roles = [
             ProtectionRole::Active,
             ProtectionRole::Candidate,
             ProtectionRole::Transition,
         ];
         for current in roles {
-            let slot = &self.roles[current.index()];
-            if slot.pending.is_some() {
+            let slot = &mut self.roles[current.index()];
+            if slot.pending.is_some() && (slot.pending_protected || !slot.same_pages_as_installed())
+            {
                 pages
                     .endpoint
                     .protect_present(current.pending_mask(), &slot.wanted);
+                slot.pending_protected = true;
             }
         }
         let pending = roles.map(|current| {
@@ -474,44 +569,45 @@ impl PreparedReadiness {
             .iter()
             .filter(|extent| !pages.endpoint.has_extent(**extent))
             .count();
-        // A full cache otherwise feeds the worker one returned page per pump.
-        // Release only stale, unprotected victims before submitting demand.
-        pages.endpoint.reclaim_for_missing(missing, request_limit);
-        let mut requests = 0;
-        let mut complete = true;
-        for extent in &slot.wanted {
-            if !pages.endpoint.has_extent(*extent) {
-                complete = false;
-                if requests < request_limit {
-                    pages.endpoint.queue_readiness_demand(
-                        crate::ResourcePageKey {
-                            source: extent.source,
-                            page_index: extent.page_index,
-                        },
-                        role.pending_mask(),
-                    );
-                    requests += 1;
+        if missing > 0 {
+            slot.pending_protected = true;
+            // A full cache otherwise feeds the worker one returned page per pump.
+            // Release only stale, unprotected victims before submitting demand.
+            pages.endpoint.reclaim_for_missing(missing, request_limit);
+            let mut requests = 0;
+            for extent in &slot.wanted {
+                if !pages.endpoint.has_extent(*extent) {
+                    if requests < request_limit {
+                        pages.endpoint.queue_readiness_demand(
+                            crate::ResourcePageKey {
+                                source: extent.source,
+                                page_index: extent.page_index,
+                            },
+                            role.pending_mask(),
+                        );
+                        requests += 1;
+                    } else {
+                        break;
+                    }
                 }
             }
-        }
-        if !complete {
             return Ok(ReadinessProgress::Pending);
         }
         // All validation precedes the role mask/backing/stamp commit. Other role
         // protections survive this replacement, including overlapping pages.
         // Protection is page-granular. After validating the new sample
         // extents above, keep the installed pins for in-page advancement.
-        let same_pages = slot.installed.is_some()
-            && slot.protected.len() == slot.wanted.len()
-            && slot
-                .protected
-                .iter()
-                .zip(&slot.wanted)
-                .all(|(old, new)| old.source == new.source && old.page_index == new.page_index);
-        if !same_pages {
-            pages.endpoint.replace_protection(role.mask(), &slot.wanted);
+        if !slot.same_pages_as_installed() {
+            pages
+                .endpoint
+                .replace_protection_sorted(role.mask(), &slot.protected, &slot.wanted);
         }
-        pages.endpoint.replace_protection(role.pending_mask(), &[]);
+        if slot.pending_protected {
+            pages
+                .endpoint
+                .clear_protection_for(role.pending_mask(), &slot.wanted);
+            slot.pending_protected = false;
+        }
         slot.protected.clear();
         slot.protected.extend_from_slice(&slot.wanted);
         slot.installed = Some(stamp);
@@ -562,13 +658,20 @@ impl PreparedReadiness {
         {
             return false;
         }
+        pages
+            .endpoint
+            .clear_protection_for(role.mask(), &slot.protected);
+        if slot.pending_protected {
+            pages
+                .endpoint
+                .clear_protection_for(role.pending_mask(), &slot.wanted);
+            slot.pending_protected = false;
+        }
         slot.pending = None;
         slot.installed = None;
         slot.unread = false;
         slot.wanted.clear();
         slot.protected.clear();
-        pages.endpoint.replace_protection(role.mask(), &[]);
-        pages.endpoint.replace_protection(role.pending_mask(), &[]);
         pages.endpoint.cancel_readiness_demand(role.pending_mask());
         true
     }
@@ -876,16 +979,24 @@ impl ConstructorPageLoan {
 
     fn clear_render_hold(&mut self, kind: RenderPageKind) -> bool {
         let holds = &mut self.readiness.render_holds;
-        let hold = &mut holds[kind.index()];
-        if hold.epoch.take().is_none() {
+        let idx = kind.index();
+        let other_idx = 1 - idx;
+        if holds[idx].epoch.take().is_none() {
             return false;
         }
-        hold.complete = false;
-        hold.extents.clear();
-        self.pages.endpoint.replace_protection_union(
-            crate::endpoint::RENDER_HOLD_PIN,
-            [&holds[0].extents, &holds[1].extents],
-        );
+        holds[idx].complete = false;
+        if holds[other_idx].extents.is_empty() {
+            self.pages
+                .endpoint
+                .clear_protection_for(crate::endpoint::RENDER_HOLD_PIN, &holds[idx].extents);
+        } else {
+            self.pages.endpoint.clear_protection_excluding_sorted(
+                crate::endpoint::RENDER_HOLD_PIN,
+                &holds[idx].extents,
+                &holds[other_idx].extents,
+            );
+        }
+        holds[idx].extents.clear();
         true
     }
 
@@ -1158,18 +1269,28 @@ impl ConstructorPageLoan {
         true
     }
     fn commit_promotion(&mut self, from: ProtectionRole) {
-        self.readiness
-            .roles
-            .swap(from.index(), ProtectionRole::Active.index());
-        self.pages.endpoint.replace_protection(
+        let from_idx = from.index();
+        let active_idx = ProtectionRole::Active.index();
+        if self.readiness.roles[from_idx].pending_protected {
+            self.pages
+                .endpoint
+                .clear_protection_for(from.pending_mask(), &self.readiness.roles[from_idx].wanted);
+            self.readiness.roles[from_idx].pending_protected = false;
+        }
+        self.pages.endpoint.replace_protection_sorted(
             ProtectionRole::Active.mask(),
-            &self.readiness.roles[ProtectionRole::Active.index()].protected,
+            &self.readiness.roles[active_idx].protected,
+            &self.readiness.roles[from_idx].protected,
         );
-        self.pages.endpoint.replace_protection(from.mask(), &[]);
-        let old = &mut self.readiness.roles[from.index()];
+        self.pages
+            .endpoint
+            .clear_protection_for(from.mask(), &self.readiness.roles[from_idx].protected);
+        self.readiness.roles.swap(from_idx, active_idx);
+        let old = &mut self.readiness.roles[from_idx];
         old.wanted.clear();
         old.protected.clear();
         old.pending = None;
+        old.pending_protected = false;
         old.installed = None;
         old.unread = false;
     }
