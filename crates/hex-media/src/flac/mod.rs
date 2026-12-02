@@ -365,15 +365,15 @@ pub(super) fn read_window<R: Read + Seek>(
 
     let mut written = 0_usize;
 
+    if cancelled() {
+        return Err(ImportError::Cancelled);
+    }
+    if pos_offset >= file_len {
+        return Err(ImportError::Invalid("truncated FLAC audio stream"));
+    }
+    reader.seek(SeekFrom::Start(pos_offset))?;
+    let mut bit_reader = StreamBitReader::new(reader, file_len - pos_offset);
     while written < decode_count {
-        if cancelled() {
-            return Err(ImportError::Cancelled);
-        }
-        if pos_offset >= file_len {
-            return Err(ImportError::Invalid("truncated FLAC audio stream"));
-        }
-        reader.seek(SeekFrom::Start(pos_offset))?;
-        let mut bit_reader = StreamBitReader::new(reader, file_len - pos_offset);
         let frame_info = {
             let scratch = stream_cursor.scratch_mut(usize::from(layout.max_block_size))?;
             decode_frame_into(&mut bit_reader, layout, scratch)?
@@ -427,6 +427,13 @@ pub(super) fn read_window<R: Read + Seek>(
         if frame_end >= target_end {
             break;
         }
+        if cancelled() {
+            return Err(ImportError::Cancelled);
+        }
+        if pos_offset >= file_len {
+            return Err(ImportError::Invalid("truncated FLAC audio stream"));
+        }
+        bit_reader.next_frame();
     }
 
     if written != decode_count {

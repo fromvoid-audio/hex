@@ -1107,3 +1107,60 @@ fn overlapping_windows_without_seektable_do_not_rescan_the_prefix() {
     }
     assert!(blocks <= 61 * 4, "decoded {blocks} FLAC blocks");
 }
+
+#[test]
+fn contiguous_flac_blocks_share_read_ahead_and_reset_checksums() {
+    struct Input<'a> {
+        data: Cursor<&'a [u8]>,
+        cap: usize,
+        seeks: usize,
+        read: usize,
+    }
+    impl Read for Input<'_> {
+        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+            let size = out.len().min(self.cap);
+            let n = self.data.read(&mut out[..size])?;
+            self.read += n;
+            Ok(n)
+        }
+    }
+    impl Seek for Input<'_> {
+        fn seek(&mut self, at: SeekFrom) -> io::Result<u64> {
+            self.seeks += 1;
+            self.data.seek(at)
+        }
+    }
+    let samples: Vec<i32> = (0..4097).collect();
+    let bytes = encode_test_flac(48_000, 1, 16, 32, &[samples], false, false);
+    let len = bytes.len() as u64;
+    let layout = scan(
+        &mut Cursor::new(&bytes),
+        len,
+        crate::MAX_RESIDENT_HEADER_COUNT,
+    )
+    .unwrap();
+    for cap in [13, 4096] {
+        let mut reader = Input {
+            data: Cursor::new(&bytes),
+            cap,
+            seeks: 0,
+            read: 0,
+        };
+        let mut out = vec![[0.0; 2]; 4097];
+        read_window(
+            &mut reader,
+            &layout,
+            &mut FlacStreamCursor::default(),
+            len,
+            0,
+            &mut out,
+            || false,
+        )
+        .unwrap();
+        assert_eq!(reader.seeks, 1);
+        assert_eq!(reader.read as u64, len - layout.first_frame_offset);
+        for (i, frame) in out.iter().enumerate() {
+            assert_eq!(*frame, [i as f32 / 32768.0; 2]);
+        }
+    }
+}
