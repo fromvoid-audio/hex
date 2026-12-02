@@ -386,6 +386,38 @@ mod tests {
     }
 
     #[test]
+    fn note_indices_preserve_selection_priority_across_gaps_and_reordering() {
+        use crate::midi::note_indices;
+        let mut source = MidiSource::defaults(BeatTime::ONE);
+        for pitch in 0..32 {
+            source.notes.push(crate::MidiNote {
+                id: NoteId(100 + u64::from(pitch)),
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                active: true,
+                pitch,
+                channel: 0,
+                velocity: 90,
+                expression: Default::default(),
+                expression_points: vec![],
+            });
+        }
+        for sparse in [false, true] {
+            if sparse {
+                source.notes.remove(8);
+                source.notes.swap(0, 20);
+            }
+            for stride in [1, 2, 7] {
+                let positions: Vec<_> = (0..source.notes.len()).step_by(stride).rev().collect();
+                let ids = positions.iter().map(|&i| source.notes[i].id);
+                assert_eq!(note_indices(&source, ids).unwrap(), positions);
+            }
+            assert!(note_indices(&source, [NoteId(100), NoteId(100)].into_iter()).is_err());
+            assert!(note_indices(&source, [NoteId(100), NoteId(132)].into_iter()).is_err());
+        }
+    }
+
+    #[test]
     fn overwrite_geometry_trims_earlier_same_pitch_and_preserves_distinct_pitch() {
         let geometry =
             MidiNoteOverwriteGeometry::new(&[insert(0, 4, 60), insert(2, 2, 60), insert(1, 3, 64)])

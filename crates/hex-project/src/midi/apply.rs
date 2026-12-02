@@ -855,20 +855,40 @@ pub(crate) fn note_indices(
         return Err(Invalid("midi note batch exceeds note limit"));
     }
 
-    let mut sorted_ids = Vec::new();
-    sorted_ids
-        .try_reserve_exact(count)
-        .map_err(|_| Invalid("could not reserve midi note batch validation storage"))?;
-    sorted_ids.extend(ids.clone());
-    sorted_ids.sort_unstable();
-    if sorted_ids.windows(2).any(|pair| pair[0] == pair[1]) {
-        return Err(Invalid("midi note batch contains duplicate ids"));
+    if !ids.clone().is_sorted_by(|a, b| a < b) {
+        let mut sorted_ids = Vec::new();
+        sorted_ids
+            .try_reserve_exact(count)
+            .map_err(|_| Invalid("could not reserve midi note batch validation storage"))?;
+        sorted_ids.extend(ids.clone());
+        sorted_ids.sort_unstable();
+        if sorted_ids.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(Invalid("midi note batch contains duplicate ids"));
+        }
     }
-
     let mut indices = Vec::new();
     indices
         .try_reserve_exact(count)
         .map_err(|_| Invalid("could not reserve midi note batch indices"))?;
+    // A freshly authored batch has consecutive IDs. Check each proposed
+    // source position so gaps or reordered snapshots cannot misdirect an edit.
+    if let Some(first) = clip.notes.first() {
+        for id in ids.clone() {
+            let Some(index) = id
+                .value()
+                .checked_sub(first.id.value())
+                .and_then(|delta| usize::try_from(delta).ok())
+                .filter(|&index| clip.notes.get(index).is_some_and(|n| n.id == id))
+            else {
+                break;
+            };
+            indices.push(index);
+        }
+        if indices.len() == count {
+            return Ok(indices);
+        }
+        indices.clear();
+    }
     if count <= 8 {
         for id in ids {
             let index = clip
