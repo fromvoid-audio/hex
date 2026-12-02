@@ -13,6 +13,7 @@ struct Held {
     source: MidiCaptureSource,
     occurrence: u64,
     start_pass: u64,
+    clamped_onset: bool,
     note: RecordedMidiNote,
     current_expression: hex_project::NoteExpression,
     expression_points: Vec<RecordedExpressionSample>,
@@ -175,7 +176,15 @@ impl MidiTake {
                 if self.onsets == MAX_MIDI_TAKE_NOTES || self.held.len() == MAX_HELD {
                     return Err("midi take capacity reached");
                 }
+                // On the initial frame, only preroll maps the next delivery
+                // tick onto the same audible frame and pass.
+                let clamped_onset = self.can_clamp_preroll(frame, expected_pass)
+                    && event
+                        .performance_frame
+                        .checked_add(1)
+                        .is_some_and(|next| self.position_at(next) == Ok((frame, expected_pass)));
                 self.held.push(Held {
+                    clamped_onset,
                     source: event.source,
                     occurrence: event.occurrence_id,
                     start_pass: expected_pass,
@@ -208,7 +217,7 @@ impl MidiTake {
                     // Accepted onsets are strictly inside the take and pass,
                     // so a one-frame gate fits. Keep omitting pairs collapsed
                     // onto the first frame by preroll compensation.
-                    if close_frame == start && !self.can_clamp_preroll(start, expected_pass) {
+                    if close_frame == start && !self.held[index].clamped_onset {
                         close_frame += 1;
                     }
                     let mut held = self.held.swap_remove(index);
@@ -614,14 +623,14 @@ mod preview_tests {
     }
 
     #[test]
-    fn compensated_downbeat_ties_survive_after_the_initial_pass() {
+    fn compensated_downbeat_ties_survive_on_the_initial_and_later_passes() {
         let (source, origin) = hardware_origin();
         let mut take =
             MidiTake::new_with_latency_and_loop(0, 100, origin, 10, Some((0, 100))).unwrap();
-        for (occurrence_id, performance_frame) in [(1, 5), (2, 110)] {
+        for (occurrence_id, start, end) in [(1, 5, 5), (2, 9, 10), (3, 10, 10), (4, 110, 110)] {
             for event in [
                 MidiCaptureEvent::On {
-                    pitch: 60,
+                    pitch: 60 + occurrence_id as u8,
                     velocity: 100,
                 },
                 MidiCaptureEvent::Off,
@@ -630,7 +639,11 @@ mod preview_tests {
                     AcceptedMidiNote {
                         source,
                         occurrence_id,
-                        performance_frame,
+                        performance_frame: if matches!(event, MidiCaptureEvent::Off) {
+                            end
+                        } else {
+                            start
+                        },
                         event,
                     },
                     0,
@@ -644,11 +657,11 @@ mod preview_tests {
             loop_pass: 1,
         };
         assert_eq!(take.finish(stop), Ok(100));
-        assert_eq!(take.notes().len(), 1);
-        assert_eq!(
-            (take.notes()[0].start_frame, take.notes()[0].end_frame),
-            (0, 1)
-        );
+        assert_eq!(take.notes().len(), 2);
+        for (note, pitch) in take.notes().iter().zip([63, 64]) {
+            assert_eq!(note.pitch, pitch);
+            assert_eq!((note.start_frame, note.end_frame), (0, 1));
+        }
     }
 
     #[test]

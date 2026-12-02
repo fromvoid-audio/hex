@@ -16,7 +16,7 @@ use std::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering},
         mpsc::{self, Receiver, TryRecvError},
     },
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 mod beat_guides;
@@ -415,7 +415,7 @@ impl EditorView {
                                 if let Ok(stopped) = lock.lock()
                                     && !*stopped
                                 {
-                                    let _ = cvar.wait_timeout(stopped, Duration::from_millis(15));
+                                    let _ = cvar.wait_timeout(stopped, reader.poll_interval());
                                 }
                             }
                         })
@@ -914,6 +914,7 @@ mod tests {
     use super::*;
     use crate::editor::clip_drag_ui_test::{audio_project, editor_window};
     use gpui::{Modifiers, TestAppContext, VisualTestContext};
+    use std::time::Duration;
 
     #[gpui::test]
     fn failed_take_reports_the_case_sensitive_recovery_location(cx: &mut TestAppContext) {
