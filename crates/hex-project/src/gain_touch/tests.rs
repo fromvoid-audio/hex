@@ -500,3 +500,36 @@ fn later_pass_capacity_refusal_leaves_original_lane_history_and_redo_intact() {
     assert!(editor.can_redo());
     assert!(!editor.can_undo());
 }
+
+#[test]
+fn merged_provenance_matches_all_cross_fragment_event_pairs() {
+    let steps = |mask: u32, shift: u64, gain: f32| {
+        (1..=5)
+            .filter(|i| mask & (1 << (i - 1)) != 0)
+            .map(|i| GainTouchStep {
+                beat: beat(i),
+                origin_beat: beat(2 * i + shift),
+                source_sequence: i,
+                gain,
+            })
+            .collect::<Vec<_>>()
+    };
+    for a in 1..32 {
+        let left = steps(a, 0, 0.0);
+        for b in 1..32 {
+            for (shift, gain) in [(0, 0.0), (0, -0.0), (1, 0.0), (2, 0.0), (5, 0.0)] {
+                let right = steps(b, shift, gain);
+                let expected = left.iter().all(|x| {
+                    right.iter().all(|y| {
+                        x.source_sequence.cmp(&y.source_sequence)
+                            == x.origin_beat.cmp(&y.origin_beat)
+                            && (x.source_sequence != y.source_sequence
+                                || x.gain.to_bits() == y.gain.to_bits())
+                    })
+                });
+                assert_eq!(compatible_steps(&left, &right), expected);
+                assert_eq!(compatible_steps(&right, &left), expected);
+            }
+        }
+    }
+}

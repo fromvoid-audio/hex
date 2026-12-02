@@ -317,27 +317,42 @@ pub fn validate_gain_lane_parts(
                 if old.context != span.context {
                     return Err(Invalid("gain touch epoch has conflicting context"));
                 }
-                for step in &span.steps {
-                    for prior in &old.steps {
-                        if (step.source_sequence < prior.source_sequence
-                            && step.origin_beat >= prior.origin_beat)
-                            || (step.source_sequence > prior.source_sequence
-                                && step.origin_beat <= prior.origin_beat)
-                            || (step.source_sequence == prior.source_sequence
-                                && (step.origin_beat != prior.origin_beat
-                                    || step.gain.to_bits() != prior.gain.to_bits()))
-                        {
-                            return Err(Invalid(
-                                "gain touch fragments have inconsistent event provenance",
-                            ));
-                        }
-                    }
+                if !compatible_steps(&old.steps, &span.steps) {
+                    return Err(Invalid(
+                        "gain touch fragments have inconsistent event provenance",
+                    ));
                 }
             }
         }
     }
     Ok(units)
 }
+
+/// Both lists are already strictly increasing in sequence and origin. Once
+/// the earlier event precedes the other head in both orders, it necessarily
+/// precedes the entire remainder of that list.
+fn compatible_steps(mut left: &[GainTouchStep], mut right: &[GainTouchStep]) -> bool {
+    use std::cmp::Ordering;
+    while let (Some(a), Some(b)) = (left.first(), right.first()) {
+        let order = a.source_sequence.cmp(&b.source_sequence);
+        if order != a.origin_beat.cmp(&b.origin_beat) {
+            return false;
+        }
+        match order {
+            Ordering::Less => left = &left[1..],
+            Ordering::Greater => right = &right[1..],
+            Ordering::Equal => {
+                if a.gain.to_bits() != b.gain.to_bits() {
+                    return false;
+                }
+                left = &left[1..];
+                right = &right[1..];
+            }
+        }
+    }
+    true
+}
+
 impl crate::Project {
     pub(crate) fn retain_gain_touch_epochs_from(&mut self, newer: &Self) {
         for track in &mut self.tracks {
