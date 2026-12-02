@@ -259,12 +259,16 @@ fn shift_midi_source_exact(
         .raw()
         .checked_add(original.length.raw())
         .ok_or(Invalid("shifted midi end overflow"))?;
+    let exact = map.exact_frame_shift(delta_raw, frame_delta);
     let mut projected = *expanded_notes;
     for note in original.notes() {
         let occurrences = playback.note_occurrences(note.start(), note.duration())?;
         let count = usize::try_from(occurrences.count())
             .map_err(|_| Invalid("midi insert expansion overflow"))?;
         projected = charge_notes(projected, count)?;
+        if exact {
+            continue;
+        }
         for occurrence in occurrences.iter() {
             let onset = original
                 .start

@@ -122,6 +122,17 @@ impl TempoMap {
         })
     }
 
+    /// An integral translation before Q32 truncation and frame rounding
+    /// shifts every representable event by the same number of frames.
+    pub(crate) fn exact_frame_shift(&self, ticks: u64, frames: u64) -> bool {
+        let [point] = self.points() else {
+            return false;
+        };
+        let scaled = u128::from(ticks) * u128::from(self.sample_rate) * FRAME_FACTOR_NUMERATOR;
+        let denominator = u128::from(point.tempo.micro_bpm()) << FRAME_FRACTION_BITS;
+        scaled == u128::from(frames) * denominator
+    }
+
     pub fn points(&self) -> &[TempoPoint] {
         &self.points
     }
@@ -498,6 +509,16 @@ mod tests {
 
     fn tempo(micro_bpm: u32) -> Tempo {
         Tempo::new(micro_bpm).expect("test tempo is canonical")
+    }
+
+    #[test]
+    fn exact_frame_shift_rejects_deltas_that_only_round_to_the_right_frame() {
+        let map = TempoMap::constant(48_000, tempo(120_000_000)).unwrap();
+        let beat = BeatTime::ONE.raw();
+        assert!(map.exact_frame_shift(beat, 24_000));
+        assert!(!map.exact_frame_shift(beat + 1, 24_000));
+        assert!(!map.exact_frame_shift(beat - 1, 24_000));
+        assert!(!map.exact_frame_shift(u64::MAX, u64::MAX));
     }
 
     fn assert_lower_bound(map: &TempoMap, frame: u64, expected: u128) {
