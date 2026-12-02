@@ -65,7 +65,22 @@ pub(crate) fn place_batch(
     incoming: Vec<ClipGroupPreview>,
     cuts: &[(TrackId, u64, u64)],
 ) -> Result<Created, Invalid> {
-    Ok(batch::apply_with_cuts(project, incoming, &BTreeSet::new(), true, cuts)?.created)
+    Ok(batch::apply_with_cuts(project, incoming, batch::Mode::Copy, cuts)?.created)
+}
+
+/// A dragged alias copy must leave every original placement intact.
+pub(crate) fn place_protected_copy(
+    project: &mut Project,
+    incoming: Vec<ClipGroupPreview>,
+) -> Result<Created, Invalid> {
+    let protected = incoming.iter().map(ClipGroupPreview::id).collect();
+    Ok(batch::apply_with_cuts(
+        project,
+        incoming,
+        batch::Mode::ProtectOriginals(&protected),
+        &[],
+    )?
+    .created)
 }
 
 /// Cold validation happens before staging reconciles links. A complete

@@ -126,22 +126,38 @@ pub(super) struct Placement {
     pub overwrote: bool,
 }
 
+pub(super) enum Mode<'a> {
+    Move(&'a BTreeSet<ClipId>),
+    Copy,
+    ProtectOriginals(&'a BTreeSet<ClipId>),
+}
+
 pub(super) fn apply(
     project: &mut Project,
     incoming: Vec<ClipGroupPreview>,
     selected: &BTreeSet<ClipId>,
     copy: bool,
 ) -> Result<Placement, Invalid> {
-    apply_with_cuts(project, incoming, selected, copy, &[])
+    let mode = if copy {
+        Mode::Copy
+    } else {
+        Mode::Move(selected)
+    };
+    apply_with_cuts(project, incoming, mode, &[])
 }
 
 pub(super) fn apply_with_cuts(
     project: &mut Project,
     mut incoming: Vec<ClipGroupPreview>,
-    selected: &BTreeSet<ClipId>,
-    copy: bool,
+    mode: Mode<'_>,
     cuts: &[(crate::TrackId, u64, u64)],
 ) -> Result<Placement, Invalid> {
+    let empty = BTreeSet::new();
+    let (copy, selected, protected) = match mode {
+        Mode::Move(ids) => (false, ids, &empty),
+        Mode::Copy => (true, &empty, &empty),
+        Mode::ProtectOriginals(ids) => (true, &empty, ids),
+    };
     let mut overwrote = false;
     let mut rows = Vec::new();
     rows.try_reserve_exact(project.tracks.len())
@@ -276,6 +292,11 @@ pub(super) fn apply_with_cuts(
                 .checked_add(original.duration())
                 .ok_or(Invalid("timeline end overflow"))?;
             if let Some(pieces) = remainder(original.start(), end, &row.frames)? {
+                if protected.contains(&original.id()) {
+                    return Err(Invalid(
+                        "alias destination would overwrite an original clip",
+                    ));
+                }
                 overwrote = true;
                 for (index, (start, end)) in pieces.into_iter().enumerate() {
                     count.clip(0)?;
@@ -304,6 +325,11 @@ pub(super) fn apply_with_cuts(
                 push(&mut row.midi, original.clone())?;
                 continue;
             };
+            if protected.contains(&original.id()) {
+                return Err(Invalid(
+                    "alias destination would overwrite an original clip",
+                ));
+            }
             overwrote = true;
             // Match single-interval positive integer-frame fragment eligibility.
             let mut kept = 0;

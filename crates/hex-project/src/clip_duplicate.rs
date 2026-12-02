@@ -177,47 +177,11 @@ fn place_incoming(
             }
         }
     }
-    // Capture after alias admission, which may install an equivalent audio root.
-    // A copy is refused if overwrite planning would trim or remove any source.
-    let protected: Vec<_> = if protect_originals {
-        originals
-            .iter()
-            .map(|id| {
-                let track = project
-                    .tracks()
-                    .iter()
-                    .find(|track| {
-                        track.clips().iter().any(|clip| clip.id() == *id)
-                            || track.midi_clips().iter().any(|clip| clip.id() == *id)
-                    })
-                    .map(|track| track.id());
-                (
-                    *id,
-                    track,
-                    project.clip(*id).cloned(),
-                    project.midi_clip(*id).cloned(),
-                )
-            })
-            .collect()
+    let created = if protect_originals {
+        crate::clip_group::place_protected_copy(project, incoming)?
     } else {
-        Vec::new()
+        crate::clip_group::place_batch(project, incoming, &[])?
     };
-    let created = crate::clip_group::place_batch(project, incoming, &[])?;
-    for (id, track, audio, midi) in protected {
-        let still_on_track = project.tracks().iter().any(|row| {
-            Some(row.id()) == track
-                && (row.clips().iter().any(|clip| clip.id() == id)
-                    || row.midi_clips().iter().any(|clip| clip.id() == id))
-        });
-        if !still_on_track
-            || project.clip(id) != audio.as_ref()
-            || project.midi_clip(id) != midi.as_ref()
-        {
-            return Err(Invalid(
-                "alias destination would overwrite an original clip",
-            ));
-        }
-    }
     if alias {
         let Created::Clips { first, last } = created else {
             return Err(Invalid("alias duplication returned no placements"));
