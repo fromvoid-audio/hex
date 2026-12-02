@@ -204,3 +204,23 @@ fn unordered_gain_batch_follows_identity_after_tracks_move() {
     );
     assert_eq!(project, before);
 }
+
+#[test]
+fn reordered_preview_matches_only_the_frozen_projection() {
+    let (editor, ids) = fixture(&[0.5, 1.5, 0.7, f32::from_bits(1)]);
+    let mut project = editor.project().clone();
+    let group = RelativeTrackGains::capture(&project, ids[0], &[ids[3], ids[1], ids[0]]).unwrap();
+    project.tracks.reverse();
+    assert!(group.validate_current(&project).is_ok());
+    project
+        .apply(group.command(&project, 1.0).unwrap())
+        .unwrap();
+    assert!(group.matches_preview(&project, 1.0));
+    assert!(!group.matches_preview(&project, f32::NAN));
+    project.track_mut(ids[2]).unwrap().gain = 0.2;
+    assert!(group.matches_preview(&project, 1.0));
+    project.track_mut(ids[3]).unwrap().gain = 0.0;
+    assert!(!group.matches_preview(&project, 1.0));
+    project.tracks.retain(|track| track.id() != ids[3]);
+    assert!(!group.matches_preview(&project, 1.0));
+}
