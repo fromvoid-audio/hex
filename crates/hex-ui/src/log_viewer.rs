@@ -679,7 +679,9 @@ impl Render for Viewer {
                     .flex()
                     .items_center()
                     .gap(px(6.0))
-                    .children(crate::window_chrome::windows_drag_region(window, 34.0))
+                    .children(crate::window_chrome::windows_drag_region(
+                        window, 34.0, None,
+                    ))
                     .child(theme::text("diagnostic log · utc"))
                     .child(
                         control("previous session")
@@ -709,7 +711,7 @@ impl Render for Viewer {
                             })),
                     )
                     .children(crate::window_chrome::windows_caption_controls(
-                        window, 34.0, None,
+                        window, 34.0, None, None,
                     )),
             )
             .child(

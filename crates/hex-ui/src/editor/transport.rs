@@ -426,6 +426,7 @@ impl EditorView {
             .children(crate::window_chrome::windows_drag_region(
                 window,
                 header::TOOLBAR_HEIGHT,
+                Some(&self.playback_subviews.window_controls),
             ))
             .h(px(header::toolbar_height(f32::from(
                 window.viewport_size().width,
@@ -557,6 +558,7 @@ impl EditorView {
         crate::window_chrome::windows_caption_controls(
             window,
             header::TOOLBAR_HEIGHT,
+            Some(&self.playback_subviews.window_controls),
             Some(Box::new(cx.listener(|view, _, window, cx| {
                 if view.request_window_close(window, cx) {
                     window.remove_window();

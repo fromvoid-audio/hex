@@ -193,19 +193,21 @@ pub(crate) struct EditorWindowRoot {
     editor: Entity<EditorView>,
     overlay: Entity<PlaybackOverlayView>,
     use_sibling_overlay: Rc<Cell<bool>>,
+    window_controls: crate::window_chrome::WindowsControlHitboxCache,
     overlay_epoch: u64,
     _editor_observer: Subscription,
 }
 
 impl EditorWindowRoot {
     pub(crate) fn new(editor: Entity<EditorView>, cx: &mut Context<Self>) -> Self {
-        let (overlay, use_sibling_overlay) = editor.update(cx, |view, cx| {
+        let (overlay, use_sibling_overlay, window_controls) = editor.update(cx, |view, cx| {
             view.playback_subviews.hosted = true;
             view.refresh_sibling_overlay_flag();
             view.sync_all_playback_subviews(cx, false);
             (
                 view.playback_subviews.overlay.clone(),
                 Rc::clone(&view.playback_subviews.use_sibling_overlay),
+                view.playback_subviews.window_controls.clone(),
             )
         });
         let _editor_observer = cx.observe(&editor, |root, editor, cx| {
@@ -219,6 +221,7 @@ impl EditorWindowRoot {
             editor,
             overlay,
             use_sibling_overlay,
+            window_controls,
             overlay_epoch: 0,
             _editor_observer,
         }
@@ -232,6 +235,7 @@ impl EditorWindowRoot {
 
 impl Render for EditorWindowRoot {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.window_controls.begin_frame();
         let use_overlay = self.use_sibling_overlay.get();
         let editor_element: AnyElement = if use_overlay {
             let mut style = div().size_full();
@@ -248,7 +252,7 @@ impl Render for EditorWindowRoot {
                 .cached_with_epoch(overlay_style.style().clone(), self.overlay_epoch)
                 .into_any_element()]);
         }
-        root
+        root.children(self.window_controls.replay_if_cached())
     }
 }
 
@@ -256,6 +260,7 @@ impl Render for EditorWindowRoot {
 pub(super) struct PlaybackSubviews {
     pub(super) slots: Rc<RefCell<PlaybackOverlaySlots>>,
     pub(super) use_sibling_overlay: Rc<Cell<bool>>,
+    pub(super) window_controls: crate::window_chrome::WindowsControlHitboxCache,
     pub(super) hosted: bool,
     pub(super) position_readout: Entity<TransportReadoutView>,
     pub(super) cpu_meter: Entity<CpuMeterView>,
@@ -302,6 +307,7 @@ impl PlaybackSubviews {
         Self {
             slots,
             use_sibling_overlay,
+            window_controls: crate::window_chrome::WindowsControlHitboxCache::default(),
             hosted: false,
             position_readout,
             cpu_meter,

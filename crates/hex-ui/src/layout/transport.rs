@@ -49,6 +49,7 @@ impl Daw {
             .children(crate::window_chrome::windows_drag_region(
                 window,
                 HEADER_HEIGHT,
+                None,
             ))
             .child(
                 div()
@@ -177,6 +178,7 @@ impl Daw {
             .children(crate::window_chrome::windows_caption_controls(
                 window,
                 HEADER_HEIGHT,
+                None,
                 None,
             ))
     }
