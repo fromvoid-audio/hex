@@ -75,21 +75,11 @@ fn activation_beats(
 
 pub(crate) fn set(project: &mut Project, id: ClipId, active: bool) -> Result<Created, Invalid> {
     for track in &mut project.tracks {
-        if let Some(clip) = track
-            .content
-            .audio_clips
-            .iter_mut()
-            .find(|clip| clip.id == id)
-        {
+        if let Some(clip) = track.audio_clip_mut(id) {
             clip.active = active;
             return Ok(Created::None);
         }
-        if let Some(clip) = track
-            .content
-            .midi_clips
-            .iter_mut()
-            .find(|clip| clip.id == id)
-        {
+        if let Some(clip) = track.midi_clip_mut(id) {
             clip.active = active;
             return Ok(Created::None);
         }

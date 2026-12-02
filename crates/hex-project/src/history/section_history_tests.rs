@@ -525,7 +525,7 @@ fn arrangement_audio_clip_scope_matches_full_validation_and_preserves_noop_redo(
 }
 
 #[test]
-fn fade_preview_on_later_track_keeps_earlier_rows_shared() {
+fn clip_previews_on_later_track_keeps_earlier_rows_shared() {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
     let import = |name: &str| Command::ImportAudioTrack {
         name: name.into(),
@@ -537,13 +537,21 @@ fn fade_preview_on_later_track_keeps_earlier_rows_shared() {
     let Created::Imported { clip, .. } = editor.execute(import("second")).unwrap() else {
         panic!("import")
     };
-    let preview = editor
-        .stage_preview(Command::SetClipFades {
+    let flavor = editor.project().clip(clip).unwrap().flavor().toggled();
+    for command in [
+        Command::SetClipFades {
             clip,
             fade_in: 200,
             fade_out: 100,
-        })
-        .unwrap();
-    assert!(editor.project().tracks()[0].ptr_eq(&preview.tracks()[0]));
-    assert_ne!(editor.project().clip(clip), preview.clip(clip));
+        },
+        Command::SetClipActive {
+            clip,
+            active: false,
+        },
+        Command::SetClipFlavor { clip, flavor },
+    ] {
+        let preview = editor.stage_preview(command).unwrap();
+        assert!(editor.project().tracks()[0].ptr_eq(&preview.tracks()[0]));
+        assert_ne!(editor.project().clip(clip), preview.clip(clip));
+    }
 }
