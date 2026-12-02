@@ -90,7 +90,464 @@ pub(super) struct Runtime {
     pub(super) active_filter: FilterCoeffs,
 }
 
+static SILENT_TABLE: [f32; operator_waveform::TABLE_LEN] = [0.0; operator_waveform::TABLE_LEN];
+
+#[inline]
+fn resolve_osc_table(
+    config: &Config,
+    osc_index: usize,
+    step: u64,
+    cap: u8,
+) -> &'static [f32; operator_waveform::TABLE_LEN] {
+    if step == 0 {
+        return &SILENT_TABLE;
+    }
+    match config.waves[osc_index] {
+        Waveform::Sine => config.sine.samples(),
+        wave => config
+            .bank
+            .table_slice(wave.operator_waveform(), cap)
+            .unwrap_or(&SILENT_TABLE),
+    }
+}
+
+#[inline(always)]
+fn sample_table(table: &[f32; operator_waveform::TABLE_LEN], phase: u64) -> f64 {
+    let index = (phase >> 53) as usize;
+    let fraction = (((phase >> 29) & 0x00ff_ffff) as u32 as f32) * (1.0 / 16_777_216.0);
+    let first = table[index];
+    let second = table[index + 1];
+    f64::from(first + (second - first) * fraction)
+}
+
+#[inline(always)]
+#[allow(clippy::too_many_arguments)]
+fn step_voice_filter(
+    t0: &[f32; operator_waveform::TABLE_LEN],
+    t1: &[f32; operator_waveform::TABLE_LEN],
+    p0: &mut u64,
+    p1: &mut u64,
+    step0: u64,
+    step1: u64,
+    f0: &mut SvfSection,
+    f1: &mut SvfSection,
+    level0: f64,
+    level1: f64,
+    fc: FilterCoeffs,
+) -> f64 {
+    let s0 = sample_table(t0, *p0);
+    let s1 = sample_table(t1, *p1);
+    *p0 = p0.wrapping_add(step0);
+    *p1 = p1.wrapping_add(step1);
+    let dry = s0 * level0 + s1 * level1;
+    let stage1 = f0.process_outputs_precomputed(dry, fc.g, fc.k, fc.norm).low;
+    f1.process_outputs_precomputed(stage1, fc.g, fc.k, fc.norm)
+        .low
+}
+
+#[inline(always)]
+fn step_pair_filter(
+    dry: [f64; 2],
+    s1_0: &mut [f64; 2],
+    s2_0: &mut [f64; 2],
+    s1_1: &mut [f64; 2],
+    s2_1: &mut [f64; 2],
+    fc: FilterCoeffs,
+) -> [f64; 2] {
+    let (stage1, _, _) =
+        SvfSection::step_stereo_outputs_precomputed(dry, s1_0, s2_0, fc.g, fc.k, fc.norm);
+    let (filtered, _, _) =
+        SvfSection::step_stereo_outputs_precomputed(stage1, s1_1, s2_1, fc.g, fc.k, fc.norm);
+    filtered
+}
+
+#[derive(Clone, Copy)]
+struct VoiceTables {
+    t0: &'static [f32; operator_waveform::TABLE_LEN],
+    t1: &'static [f32; operator_waveform::TABLE_LEN],
+}
+
+#[derive(Clone, Copy)]
+struct SustainPair {
+    t0: [&'static [f32; operator_waveform::TABLE_LEN]; 2],
+    t1: [&'static [f32; operator_waveform::TABLE_LEN]; 2],
+    p0: [u64; 2],
+    p1: [u64; 2],
+    s0: [u64; 2],
+    s1: [u64; 2],
+    s1_0: [f64; 2],
+    s2_0: [f64; 2],
+    s1_1: [f64; 2],
+    s2_1: [f64; 2],
+    vel: [f64; 2],
+}
+
+impl SustainPair {
+    const EMPTY: Self = Self {
+        t0: [&SILENT_TABLE; 2],
+        t1: [&SILENT_TABLE; 2],
+        p0: [0; 2],
+        p1: [0; 2],
+        s0: [0; 2],
+        s1: [0; 2],
+        s1_0: [0.0; 2],
+        s2_0: [0.0; 2],
+        s1_1: [0.0; 2],
+        s2_1: [0.0; 2],
+        vel: [0.0; 2],
+    };
+}
+
+#[derive(Clone, Copy)]
+struct ReleasePair {
+    sustain: SustainPair,
+    rs: [f64; 2],
+    rc: [f64; 2],
+    ra: [u64; 2],
+}
+
+impl ReleasePair {
+    const EMPTY: Self = Self {
+        sustain: SustainPair::EMPTY,
+        rs: [0.0; 2],
+        rc: [1.0; 2],
+        ra: [0; 2],
+    };
+}
+
 impl Runtime {
+    #[allow(clippy::too_many_arguments)]
+    fn render_sustain_span(
+        voices: &mut [Voice; VOICES],
+        active_indices: &[usize],
+        voice_tables: &[VoiceTables],
+        level0: f64,
+        level1: f64,
+        fc: FilterCoeffs,
+        sustain: f64,
+        frames: &mut [StereoFrame],
+    ) {
+        let pair_count = active_indices.len() / 2;
+        if pair_count <= 2 {
+            Self::render_sustain_span_cap::<2>(
+                voices,
+                active_indices,
+                voice_tables,
+                level0,
+                level1,
+                fc,
+                sustain,
+                frames,
+            );
+        } else if pair_count <= 8 {
+            Self::render_sustain_span_cap::<8>(
+                voices,
+                active_indices,
+                voice_tables,
+                level0,
+                level1,
+                fc,
+                sustain,
+                frames,
+            );
+        } else {
+            Self::render_sustain_span_cap::<{ VOICES / 2 }>(
+                voices,
+                active_indices,
+                voice_tables,
+                level0,
+                level1,
+                fc,
+                sustain,
+                frames,
+            );
+        }
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn render_sustain_span_cap<const CAP: usize>(
+        voices: &mut [Voice; VOICES],
+        active_indices: &[usize],
+        voice_tables: &[VoiceTables],
+        level0: f64,
+        level1: f64,
+        fc: FilterCoeffs,
+        sustain: f64,
+        frames: &mut [StereoFrame],
+    ) {
+        let pair_count = active_indices.len() / 2;
+        let has_odd = active_indices.len() % 2 == 1;
+        let mut pairs = [SustainPair::EMPTY; CAP];
+        for p in 0..pair_count {
+            let i0 = active_indices[p * 2];
+            let i1 = active_indices[p * 2 + 1];
+            let v0 = &voices[i0];
+            let v1 = &voices[i1];
+            let [f0a_s1, f0a_s2] = v0.filter[0].state();
+            let [f0b_s1, f0b_s2] = v0.filter[1].state();
+            let [f1a_s1, f1a_s2] = v1.filter[0].state();
+            let [f1b_s1, f1b_s2] = v1.filter[1].state();
+            pairs[p] = SustainPair {
+                t0: [voice_tables[p * 2].t0, voice_tables[p * 2 + 1].t0],
+                t1: [voice_tables[p * 2].t1, voice_tables[p * 2 + 1].t1],
+                p0: [v0.phases[0], v1.phases[0]],
+                p1: [v0.phases[1], v1.phases[1]],
+                s0: [v0.steps[0], v1.steps[0]],
+                s1: [v0.steps[1], v1.steps[1]],
+                s1_0: [f0a_s1, f1a_s1],
+                s2_0: [f0a_s2, f1a_s2],
+                s1_1: [f0b_s1, f1b_s1],
+                s2_1: [f0b_s2, f1b_s2],
+                vel: [v0.vel_norm, v1.vel_norm],
+            };
+        }
+        let mut odd = if has_odd {
+            let k = active_indices.len() - 1;
+            let v = &voices[active_indices[k]];
+            Some((
+                voice_tables[k],
+                v.phases[0],
+                v.phases[1],
+                v.steps[0],
+                v.steps[1],
+                v.filter[0],
+                v.filter[1],
+                v.vel_norm,
+            ))
+        } else {
+            None
+        };
+
+        let active_pairs = &mut pairs[..pair_count];
+        for slot in frames.iter_mut() {
+            let mut sum = 0.0_f64;
+            for pair in active_pairs.iter_mut() {
+                let dry = [
+                    sample_table(pair.t0[0], pair.p0[0]) * level0
+                        + sample_table(pair.t1[0], pair.p1[0]) * level1,
+                    sample_table(pair.t0[1], pair.p0[1]) * level0
+                        + sample_table(pair.t1[1], pair.p1[1]) * level1,
+                ];
+                pair.p0[0] = pair.p0[0].wrapping_add(pair.s0[0]);
+                pair.p0[1] = pair.p0[1].wrapping_add(pair.s0[1]);
+                pair.p1[0] = pair.p1[0].wrapping_add(pair.s1[0]);
+                pair.p1[1] = pair.p1[1].wrapping_add(pair.s1[1]);
+                let y = step_pair_filter(
+                    dry,
+                    &mut pair.s1_0,
+                    &mut pair.s2_0,
+                    &mut pair.s1_1,
+                    &mut pair.s2_1,
+                    fc,
+                );
+                let o0 = 0.5 * y[0] * sustain * pair.vel[0];
+                let o1 = 0.5 * y[1] * sustain * pair.vel[1];
+                sum = (sum + o0) + o1;
+            }
+            if let Some((tbl, p0, p1, s0, s1, f0, f1, vel)) = &mut odd {
+                let y =
+                    step_voice_filter(tbl.t0, tbl.t1, p0, p1, *s0, *s1, f0, f1, level0, level1, fc);
+                sum += 0.5 * y * sustain * *vel;
+            }
+            let out = if sum.is_finite() { sum as f32 } else { 0.0 };
+            *slot = [out, out];
+        }
+
+        let n = frames.len() as u64;
+        for (p, pair) in active_pairs.iter().enumerate() {
+            let i0 = active_indices[p * 2];
+            let i1 = active_indices[p * 2 + 1];
+            voices[i0].phases = [pair.p0[0], pair.p1[0]];
+            voices[i0].filter[0].set_state([pair.s1_0[0], pair.s2_0[0]]);
+            voices[i0].filter[1].set_state([pair.s1_1[0], pair.s2_1[0]]);
+            voices[i0].age = voices[i0].age.saturating_add(n);
+            voices[i1].phases = [pair.p0[1], pair.p1[1]];
+            voices[i1].filter[0].set_state([pair.s1_0[1], pair.s2_0[1]]);
+            voices[i1].filter[1].set_state([pair.s1_1[1], pair.s2_1[1]]);
+            voices[i1].age = voices[i1].age.saturating_add(n);
+        }
+        if let Some((_, p0, p1, _, _, f0, f1, _)) = odd {
+            let idx = active_indices[active_indices.len() - 1];
+            voices[idx].phases = [p0, p1];
+            voices[idx].filter = [f0, f1];
+            voices[idx].age = voices[idx].age.saturating_add(n);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_release_span(
+        voices: &mut [Voice; VOICES],
+        active_indices: &[usize],
+        voice_tables: &[VoiceTables],
+        level0: f64,
+        level1: f64,
+        fc: FilterCoeffs,
+        frames: &mut [StereoFrame],
+    ) {
+        let pair_count = active_indices.len() / 2;
+        if pair_count <= 2 {
+            Self::render_release_span_cap::<2>(
+                voices,
+                active_indices,
+                voice_tables,
+                level0,
+                level1,
+                fc,
+                frames,
+            );
+        } else if pair_count <= 8 {
+            Self::render_release_span_cap::<8>(
+                voices,
+                active_indices,
+                voice_tables,
+                level0,
+                level1,
+                fc,
+                frames,
+            );
+        } else {
+            Self::render_release_span_cap::<{ VOICES / 2 }>(
+                voices,
+                active_indices,
+                voice_tables,
+                level0,
+                level1,
+                fc,
+                frames,
+            );
+        }
+    }
+
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn render_release_span_cap<const CAP: usize>(
+        voices: &mut [Voice; VOICES],
+        active_indices: &[usize],
+        voice_tables: &[VoiceTables],
+        level0: f64,
+        level1: f64,
+        fc: FilterCoeffs,
+        frames: &mut [StereoFrame],
+    ) {
+        let pair_count = active_indices.len() / 2;
+        let has_odd = active_indices.len() % 2 == 1;
+        let mut pairs = [ReleasePair::EMPTY; CAP];
+        for p in 0..pair_count {
+            let i0 = active_indices[p * 2];
+            let i1 = active_indices[p * 2 + 1];
+            let v0 = &voices[i0];
+            let v1 = &voices[i1];
+            let [f0a_s1, f0a_s2] = v0.filter[0].state();
+            let [f0b_s1, f0b_s2] = v0.filter[1].state();
+            let [f1a_s1, f1a_s2] = v1.filter[0].state();
+            let [f1b_s1, f1b_s2] = v1.filter[1].state();
+            pairs[p] = ReleasePair {
+                sustain: SustainPair {
+                    t0: [voice_tables[p * 2].t0, voice_tables[p * 2 + 1].t0],
+                    t1: [voice_tables[p * 2].t1, voice_tables[p * 2 + 1].t1],
+                    p0: [v0.phases[0], v1.phases[0]],
+                    p1: [v0.phases[1], v1.phases[1]],
+                    s0: [v0.steps[0], v1.steps[0]],
+                    s1: [v0.steps[1], v1.steps[1]],
+                    s1_0: [f0a_s1, f1a_s1],
+                    s2_0: [f0a_s2, f1a_s2],
+                    s1_1: [f0b_s1, f1b_s1],
+                    s2_1: [f0b_s2, f1b_s2],
+                    vel: [v0.vel_norm, v1.vel_norm],
+                },
+                rs: [v0.release_start_amp, v1.release_start_amp],
+                rc: [v0.release_ceiling as f64, v1.release_ceiling as f64],
+                ra: [
+                    v0.age.saturating_sub(v0.gate.unwrap_or(0)),
+                    v1.age.saturating_sub(v1.gate.unwrap_or(0)),
+                ],
+            };
+        }
+        let mut odd = if has_odd {
+            let k = active_indices.len() - 1;
+            let v = &voices[active_indices[k]];
+            Some((
+                voice_tables[k],
+                v.phases[0],
+                v.phases[1],
+                v.steps[0],
+                v.steps[1],
+                v.filter[0],
+                v.filter[1],
+                v.vel_norm,
+                v.release_start_amp,
+                v.release_ceiling as f64,
+                v.age.saturating_sub(v.gate.unwrap_or(0)),
+            ))
+        } else {
+            None
+        };
+
+        let active_pairs = &mut pairs[..pair_count];
+        for slot in frames.iter_mut() {
+            let mut sum = 0.0_f64;
+            for rp in active_pairs.iter_mut() {
+                let a0 = rp.rs[0] * (1.0 - rp.ra[0] as f64 / rp.rc[0]);
+                let a1 = rp.rs[1] * (1.0 - rp.ra[1] as f64 / rp.rc[1]);
+                rp.ra[0] += 1;
+                rp.ra[1] += 1;
+                let pair = &mut rp.sustain;
+                let dry = [
+                    sample_table(pair.t0[0], pair.p0[0]) * level0
+                        + sample_table(pair.t1[0], pair.p1[0]) * level1,
+                    sample_table(pair.t0[1], pair.p0[1]) * level0
+                        + sample_table(pair.t1[1], pair.p1[1]) * level1,
+                ];
+                pair.p0[0] = pair.p0[0].wrapping_add(pair.s0[0]);
+                pair.p0[1] = pair.p0[1].wrapping_add(pair.s0[1]);
+                pair.p1[0] = pair.p1[0].wrapping_add(pair.s1[0]);
+                pair.p1[1] = pair.p1[1].wrapping_add(pair.s1[1]);
+                let y = step_pair_filter(
+                    dry,
+                    &mut pair.s1_0,
+                    &mut pair.s2_0,
+                    &mut pair.s1_1,
+                    &mut pair.s2_1,
+                    fc,
+                );
+                let o0 = 0.5 * y[0] * a0 * pair.vel[0];
+                let o1 = 0.5 * y[1] * a1 * pair.vel[1];
+                sum = (sum + o0) + o1;
+            }
+            if let Some((tbl, p0, p1, s0, s1, f0, f1, vel, rs, rc, ra)) = &mut odd {
+                let amp = *rs * (1.0 - *ra as f64 / *rc);
+                *ra += 1;
+                let y =
+                    step_voice_filter(tbl.t0, tbl.t1, p0, p1, *s0, *s1, f0, f1, level0, level1, fc);
+                sum += 0.5 * y * amp * *vel;
+            }
+            let out = if sum.is_finite() { sum as f32 } else { 0.0 };
+            *slot = [out, out];
+        }
+
+        let n = frames.len() as u64;
+        for (p, rp) in active_pairs.iter().enumerate() {
+            let pair = &rp.sustain;
+            let i0 = active_indices[p * 2];
+            let i1 = active_indices[p * 2 + 1];
+            voices[i0].phases = [pair.p0[0], pair.p1[0]];
+            voices[i0].filter[0].set_state([pair.s1_0[0], pair.s2_0[0]]);
+            voices[i0].filter[1].set_state([pair.s1_1[0], pair.s2_1[0]]);
+            voices[i0].advance_metadata(n);
+            voices[i1].phases = [pair.p0[1], pair.p1[1]];
+            voices[i1].filter[0].set_state([pair.s1_0[1], pair.s2_0[1]]);
+            voices[i1].filter[1].set_state([pair.s1_1[1], pair.s2_1[1]]);
+            voices[i1].advance_metadata(n);
+        }
+        if let Some((_, p0, p1, _, _, f0, f1, _, _, _, _)) = odd {
+            let idx = active_indices[active_indices.len() - 1];
+            voices[idx].phases = [p0, p1];
+            voices[idx].filter = [f0, f1];
+            voices[idx].advance_metadata(n);
+        }
+    }
+
     pub(super) fn new(config: Config) -> Self {
         Self {
             voices: [Voice::default(); VOICES],
@@ -330,59 +787,96 @@ impl Runtime {
             }
 
             if self.smoothers_settled() {
-                // Keep frame-outer, active-voice-inner so independent voices' cascaded
-                // SVF feedback chains execute with full out-of-order ILP across voices,
-                // while skipping all empty voice slots and hoisting settled coefficients.
                 let level0 = self.levels[0].current;
                 let level1 = self.levels[1].current;
                 let fc = self.active_filter;
                 let env = self.config.envelope;
                 let config = &self.config;
+                let mut voice_tables = [VoiceTables {
+                    t0: &SILENT_TABLE,
+                    t1: &SILENT_TABLE,
+                }; VOICES];
+                for k in 0..active_len {
+                    let voice = &self.voices[active_indices[k]];
+                    voice_tables[k] = VoiceTables {
+                        t0: resolve_osc_table(config, 0, voice.steps[0], voice.caps[0]),
+                        t1: resolve_osc_table(config, 1, voice.steps[1], voice.caps[1]),
+                    };
+                }
                 if !has_gains {
-                    for slot in &mut frames[span_start..span_end] {
-                        let mut sum = 0.0_f64;
-                        for &idx in &active_indices[..active_len] {
-                            let voice = &mut self.voices[idx];
-                            if voice.id == 0 {
-                                continue;
-                            }
-                            let amp = voice_envelope_amplitude(
-                                env,
-                                voice.age,
-                                voice.gate,
-                                voice.release_ceiling,
-                                voice.release_start_amp,
-                            );
-                            if amp > 0.0 || voice.gate.is_none() {
-                                let s0 = Self::sample_oscillator(
-                                    config,
-                                    0,
-                                    voice.phases[0],
-                                    voice.steps[0],
-                                    voice.caps[0],
+                    let sustain_start = env.attack.saturating_add(env.decay);
+                    let span_frames = &mut frames[span_start..span_end];
+                    let span_u64 = span_frames.len() as u64;
+                    let active_slice = &active_indices[..active_len];
+                    let tables_slice = &voice_tables[..active_len];
+                    let all_sustain = active_slice.iter().all(|&idx| {
+                        let v = &self.voices[idx];
+                        v.id != 0 && v.gate.is_none() && v.age >= sustain_start
+                    });
+                    if all_sustain {
+                        Self::render_sustain_span(
+                            &mut self.voices,
+                            active_slice,
+                            tables_slice,
+                            level0,
+                            level1,
+                            fc,
+                            env.sustain,
+                            span_frames,
+                        );
+                    } else if active_slice.iter().all(|&idx| {
+                        let v = &self.voices[idx];
+                        v.id != 0
+                            && v.release_start_amp > 0.0
+                            && v.gate.is_some_and(|gate| {
+                                let rel = v.age.saturating_sub(gate);
+                                rel.saturating_add(span_u64) <= v.release_ceiling
+                            })
+                    }) {
+                        Self::render_release_span(
+                            &mut self.voices,
+                            active_slice,
+                            tables_slice,
+                            level0,
+                            level1,
+                            fc,
+                            span_frames,
+                        );
+                    } else {
+                        for slot in span_frames.iter_mut() {
+                            let mut sum = 0.0_f64;
+                            for k in 0..active_len {
+                                let voice = &mut self.voices[active_indices[k]];
+                                if voice.id == 0 {
+                                    continue;
+                                }
+                                let amp = voice_envelope_amplitude(
+                                    env,
+                                    voice.age,
+                                    voice.gate,
+                                    voice.release_ceiling,
+                                    voice.release_start_amp,
                                 );
-                                let s1 = Self::sample_oscillator(
-                                    config,
-                                    1,
-                                    voice.phases[1],
-                                    voice.steps[1],
-                                    voice.caps[1],
-                                );
-                                let dry = s0 * level0 + s1 * level1;
-                                let stage1 = voice.filter[0]
-                                    .process_outputs_precomputed(dry, fc.g, fc.k, fc.norm)
-                                    .low;
-                                let filtered = voice.filter[1]
-                                    .process_outputs_precomputed(stage1, fc.g, fc.k, fc.norm)
-                                    .low;
-                                sum += 0.5 * filtered * amp * voice.vel_norm;
+                                if amp > 0.0 || voice.gate.is_none() {
+                                    let tbl = voice_tables[k];
+                                    let s0 = sample_table(tbl.t0, voice.phases[0]);
+                                    let s1 = sample_table(tbl.t1, voice.phases[1]);
+                                    let dry = s0 * level0 + s1 * level1;
+                                    let stage1 = voice.filter[0]
+                                        .process_outputs_precomputed(dry, fc.g, fc.k, fc.norm)
+                                        .low;
+                                    let filtered = voice.filter[1]
+                                        .process_outputs_precomputed(stage1, fc.g, fc.k, fc.norm)
+                                        .low;
+                                    sum += 0.5 * filtered * amp * voice.vel_norm;
+                                }
+                                voice.phases[0] = voice.phases[0].wrapping_add(voice.steps[0]);
+                                voice.phases[1] = voice.phases[1].wrapping_add(voice.steps[1]);
+                                voice.advance_metadata(1);
                             }
-                            voice.phases[0] = voice.phases[0].wrapping_add(voice.steps[0]);
-                            voice.phases[1] = voice.phases[1].wrapping_add(voice.steps[1]);
-                            voice.advance_metadata(1);
+                            let out = if sum.is_finite() { sum as f32 } else { 0.0 };
+                            *slot = [out, out];
                         }
-                        let out = if sum.is_finite() { sum as f32 } else { 0.0 };
-                        *slot = [out, out];
                     }
                 } else {
                     for (offset, slot) in frames[span_start..span_end].iter_mut().enumerate() {
@@ -401,20 +895,9 @@ impl Runtime {
                                 voice.release_start_amp,
                             );
                             if amp > 0.0 || voice.gate.is_none() {
-                                let s0 = Self::sample_oscillator(
-                                    config,
-                                    0,
-                                    voice.phases[0],
-                                    voice.steps[0],
-                                    voice.caps[0],
-                                );
-                                let s1 = Self::sample_oscillator(
-                                    config,
-                                    1,
-                                    voice.phases[1],
-                                    voice.steps[1],
-                                    voice.caps[1],
-                                );
+                                let tbl = voice_tables[k];
+                                let s0 = sample_table(tbl.t0, voice.phases[0]);
+                                let s1 = sample_table(tbl.t1, voice.phases[1]);
                                 let dry = s0 * level0 + s1 * level1;
                                 let stage1 = voice.filter[0]
                                     .process_outputs_precomputed(dry, fc.g, fc.k, fc.norm)

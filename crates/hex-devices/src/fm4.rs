@@ -172,6 +172,19 @@ impl Routing {
         self.mod_mask != [0; OPERATORS]
     }
 
+    /// Returns the single carrier index when exactly one carrier has non-zero
+    /// output weight and receives zero incoming modulation.
+    #[inline(always)]
+    pub(super) fn single_unmodulated_carrier(&self) -> Option<usize> {
+        if self.carrier_mask.count_ones() == 1 {
+            let op = self.carrier_mask.trailing_zeros() as usize;
+            if self.mod_mask[op] == 0 {
+                return Some(op);
+            }
+        }
+        None
+    }
+
     #[inline]
     pub(super) fn set_carriers(&mut self, carriers: [f64; OPERATORS]) {
         self.carriers = carriers;

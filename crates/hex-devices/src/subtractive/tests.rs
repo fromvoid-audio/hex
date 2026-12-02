@@ -625,3 +625,113 @@ fn span_rendering_release_and_retarget_are_bit_exact_across_block_partitions() {
     assert!(pair_whole.committed_is_quiescent());
     assert!(pair_part.committed_is_quiescent());
 }
+
+#[test]
+fn polyphonic_sustain_and_release_spans_match_scalar_oracle_bit_for_bit() {
+    let rate = 48_000_u32;
+    let tuning = TuningTable::default();
+    let mut settings = SubtractiveSettings::defaults();
+    settings.attack_s = 0.0;
+    settings.decay_s = 0.0;
+    settings.sustain = 0.7;
+    settings.release_s = 0.25;
+    let state = NativeDeviceState::new(
+        SUBTRACTIVE_TYPE_ID,
+        SUBTRACTIVE_STATE_VERSION,
+        settings.encode(),
+    )
+    .unwrap();
+    let ctx = hex_lattice::DevicePreparationContext {
+        sample_rate: rate,
+        tuning: &tuning,
+        resources: &EMPTY_DEVICE_RESOURCES,
+    };
+    let factory = SUBTRACTIVE_DEFINITION
+        .prepare_instrument(&state, &ctx)
+        .unwrap()
+        .prepare_mutable_runtime()
+        .unwrap()
+        .unwrap();
+
+    // Exercise CAP=2 (1, 3, 4 voices), CAP=8 (5, 16 voices), and CAP=32 (17 voices)
+    // including odd tail voices in both steady sustain and active release spans.
+    for voice_count in [1_usize, 3, 5, 17] {
+        let mut fast = factory.create_runtime();
+        let mut scalar = factory.create_runtime();
+        let note_ons: Vec<_> = (0..voice_count)
+            .map(|i| NativeInstrumentEvent::NoteOn {
+                frame_offset: 0,
+                occurrence_id: (i + 1) as u64,
+                pitch: 48 + (i as u8 * 2) % 36,
+                velocity: 70 + (i as u8 * 3) % 55,
+            })
+            .collect();
+        let unity_gains: Vec<_> = (0..voice_count)
+            .map(|i| NativeInstrumentOccurrenceGain::new((i + 1) as u64, 1.0, 1.0, 1, 0).unwrap())
+            .collect();
+        let block_len = 129_usize;
+        let mut fast_sustain = vec![[0.0_f32; 2]; block_len];
+        let mut scalar_sustain = vec![[0.0_f32; 2]; block_len];
+
+        fast.preflight_events(&note_ons, block_len, &EMPTY_DEVICE_RESOURCES)
+            .unwrap();
+        fast.process_block(&note_ons, &mut fast_sustain, &EMPTY_DEVICE_RESOURCES);
+
+        scalar
+            .preflight_events(&note_ons, block_len, &EMPTY_DEVICE_RESOURCES)
+            .unwrap();
+        scalar
+            .preflight_occurrence_gains(&note_ons, &unity_gains)
+            .unwrap();
+        scalar.process_block_with_clock_and_occurrence_gains(
+            &note_ons,
+            &mut scalar_sustain,
+            None,
+            &unity_gains,
+            &EMPTY_DEVICE_RESOURCES,
+        );
+        for i in 0..block_len {
+            assert_eq!(
+                fast_sustain[i][0].to_bits(),
+                scalar_sustain[i][0].to_bits(),
+                "sustain mismatch voices={voice_count} frame={i}"
+            );
+        }
+
+        // Now release all voices and verify release-span fast path matches scalar path bit-exact.
+        let note_offs: Vec<_> = (0..voice_count)
+            .map(|i| NativeInstrumentEvent::NoteOff {
+                frame_offset: 0,
+                occurrence_id: (i + 1) as u64,
+            })
+            .collect();
+        let mut fast_rel = vec![[0.0_f32; 2]; block_len];
+        let mut scalar_rel = vec![[0.0_f32; 2]; block_len];
+        fast.preflight_events(&note_offs, block_len, &EMPTY_DEVICE_RESOURCES)
+            .unwrap();
+        fast.process_block(&note_offs, &mut fast_rel, &EMPTY_DEVICE_RESOURCES);
+
+        scalar
+            .preflight_events(&note_offs, block_len, &EMPTY_DEVICE_RESOURCES)
+            .unwrap();
+        scalar
+            .preflight_occurrence_gains(&note_offs, &unity_gains)
+            .unwrap();
+        scalar.process_block_with_clock_and_occurrence_gains(
+            &note_offs,
+            &mut scalar_rel,
+            None,
+            &unity_gains,
+            &EMPTY_DEVICE_RESOURCES,
+        );
+        for i in 0..block_len {
+            assert_eq!(
+                fast_rel[i][0].to_bits(),
+                scalar_rel[i][0].to_bits(),
+                "release mismatch voices={voice_count} frame={i}"
+            );
+        }
+        assert!(fast_sustain.iter().flatten().any(|&s| s.abs() > 1e-3));
+        assert!(fast_rel.iter().flatten().any(|&s| s.abs() > 1e-3));
+    }
+}

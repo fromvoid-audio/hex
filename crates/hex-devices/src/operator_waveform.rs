@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 const TABLE_BITS: u32 = 11;
 const TABLE_SIZE: usize = 1 << TABLE_BITS;
 const TABLE_MASK: u64 = TABLE_SIZE as u64 - 1;
-const TABLE_LEN: usize = TABLE_SIZE + 1;
+pub(crate) const TABLE_LEN: usize = TABLE_SIZE + 1;
 const HARMONIC_CAPS: [u16; 10] = [1, 2, 4, 8, 16, 32, 64, 128, 256, 512];
 const PERIODIC_SHAPES: usize = 20;
 const BANK_SAMPLES: usize = PERIODIC_SHAPES * HARMONIC_CAPS.len() * TABLE_LEN;
@@ -178,23 +178,31 @@ impl OperatorWaveformBank {
         self.sample_phase(waveform, cap, phase)
     }
     pub(crate) fn sample_phase(&self, waveform: OperatorWaveform, cap: u8, phase: u64) -> f32 {
-        let Some(shape) = waveform.bank_index() else {
+        let Some(table) = self.table_slice(waveform, cap) else {
             return 0.0;
         };
-        if usize::from(cap) >= HARMONIC_CAPS.len() {
-            return 0.0;
-        }
-        let table = (shape * HARMONIC_CAPS.len() + usize::from(cap)) * TABLE_LEN;
         let index = ((phase >> (64 - TABLE_BITS)) & TABLE_MASK) as usize;
         let fraction_bits = (phase >> (64 - TABLE_BITS - 24)) & 0x00ff_ffff;
-        let fraction = fraction_bits as f32 / 16_777_216.0;
-        let Some(first) = self.samples.get(table + index).copied() else {
-            return 0.0;
-        };
-        let Some(second) = self.samples.get(table + index + 1).copied() else {
-            return 0.0;
-        };
+        let fraction = fraction_bits as f32 * (1.0 / 16_777_216.0);
+        let first = table[index];
+        let second = table[index + 1];
         first + (second - first) * fraction
+    }
+
+    /// Resolve the fixed-size `TABLE_LEN` periodic table slice once per voice/span
+    /// so hot synth loops avoid per-sample waveform matching and bounds checks.
+    #[inline]
+    pub(crate) fn table_slice(
+        &self,
+        waveform: OperatorWaveform,
+        cap: u8,
+    ) -> Option<&[f32; TABLE_LEN]> {
+        let shape = waveform.bank_index()?;
+        if usize::from(cap) >= HARMONIC_CAPS.len() {
+            return None;
+        }
+        let start = (shape * HARMONIC_CAPS.len() + usize::from(cap)) * TABLE_LEN;
+        self.samples.get(start..start + TABLE_LEN)?.try_into().ok()
     }
     pub(crate) fn sample_frame_policy(
         &self,

@@ -979,3 +979,55 @@ fn pitch_bend_and_mpe_note_pitch_bend_preserve_phase_continuity_across_block_bou
         phase = phase.wrapping_add(step);
     }
 }
+
+#[test]
+fn single_unmodulated_carrier_chunked_fast_path_matches_inline_source_bit_for_bit() {
+    let resources = BorrowedDeviceResources(&[]);
+    let tuning = hex_lattice::TuningTable::default();
+    let rate = 48_000_u32;
+    let notes = [
+        (1_u64, 52_u8, 80_u8),
+        (2, 60, 100),
+        (3, 67, 120),
+        (4, 72, 95),
+        (5, 76, 110),
+    ];
+    for carrier_idx in 0..OPERATORS {
+        let mut settings = Fm4Settings::defaults();
+        settings.carriers = [0.0; OPERATORS];
+        settings.carriers[carrier_idx] = if carrier_idx % 2 == 0 { 0.85 } else { -0.75 };
+        settings.envelope = [0.0, 0.0, 0.7, 0.05];
+        let (factory, source) = prepared(rate, settings, &tuning);
+        let inline_notes: Vec<_> = notes
+            .iter()
+            .map(|&(_, pitch, vel)| source.prepare_note(pitch, vel).unwrap())
+            .collect();
+
+        let mut pair = NativeInstrumentRuntimePair::new(factory.as_ref(), LIMITS).unwrap();
+        let events: Vec<_> = notes
+            .iter()
+            .map(|&(id, pitch, vel)| on(id, 0, pitch, vel))
+            .collect();
+        let block_len = 263_usize; // > CHUNK (256) and non-4-aligned
+        let mut frames = vec![[0.0_f32; 2]; block_len];
+        pair.begin_block();
+        pair.process_block(&events, &mut frames, &resources)
+            .unwrap();
+        pair.commit_block();
+
+        for (age, actual) in frames.iter().enumerate() {
+            let mut sum = 0.0_f64;
+            for note in &inline_notes {
+                let s = note.sample(age as u64, u64::MAX, &resources)[0];
+                sum += f64::from(s);
+            }
+            let expected = sum as f32;
+            assert_eq!(
+                actual[0].to_bits(),
+                expected.to_bits(),
+                "carrier={carrier_idx} age={age}"
+            );
+            assert_eq!(actual[1].to_bits(), expected.to_bits());
+        }
+    }
+}

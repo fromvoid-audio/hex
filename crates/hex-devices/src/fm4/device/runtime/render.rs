@@ -495,7 +495,7 @@ impl Runtime {
         slots: &mut [usize; VOICES],
         mut active_count: usize,
     ) {
-        const CHUNK: usize = 64;
+        const CHUNK: usize = 256;
         let total_frames = frames.len();
         if total_frames == 0 {
             return;
@@ -587,14 +587,52 @@ impl Runtime {
                 if voice.gate.is_none() && age0 >= sustain_start {
                     let amplitude = base_envelope.sustain * vel_scale;
                     if amplitude != 0.0 {
-                        for acc in &mut sum_chunk[..chunk_len] {
-                            let output = cfg.routed_output_at_phases(table, &phase_acc);
-                            let sample = (output * amplitude) as f32;
-                            *acc += f64::from(sample);
-                            phase_acc[0] = phase_acc[0].wrapping_add(steps[0]);
-                            phase_acc[1] = phase_acc[1].wrapping_add(steps[1]);
-                            phase_acc[2] = phase_acc[2].wrapping_add(steps[2]);
-                            phase_acc[3] = phase_acc[3].wrapping_add(steps[3]);
+                        if let Some(op) = cfg.routing.single_unmodulated_carrier() {
+                            let level = cfg.levels[op];
+                            if level != 0.0 {
+                                let carrier = cfg.routing.carriers[op];
+                                let mut p = phase_acc[op];
+                                let step = steps[op];
+                                let mut chunks = sum_chunk[..chunk_len].chunks_exact_mut(4);
+                                for chunk in &mut chunks {
+                                    let p0 = p;
+                                    let p1 = p0.wrapping_add(step);
+                                    let p2 = p1.wrapping_add(step);
+                                    let p3 = p2.wrapping_add(step);
+                                    p = p3.wrapping_add(step);
+
+                                    let s0 = f64::from(table.sample_phase(p0)) * level;
+                                    let s1 = f64::from(table.sample_phase(p1)) * level;
+                                    let s2 = f64::from(table.sample_phase(p2)) * level;
+                                    let s3 = f64::from(table.sample_phase(p3)) * level;
+
+                                    let o0 = 0.0 + s0 * carrier;
+                                    let o1 = 0.0 + s1 * carrier;
+                                    let o2 = 0.0 + s2 * carrier;
+                                    let o3 = 0.0 + s3 * carrier;
+
+                                    chunk[0] += f64::from((o0 * amplitude) as f32);
+                                    chunk[1] += f64::from((o1 * amplitude) as f32);
+                                    chunk[2] += f64::from((o2 * amplitude) as f32);
+                                    chunk[3] += f64::from((o3 * amplitude) as f32);
+                                }
+                                for acc in chunks.into_remainder() {
+                                    let output =
+                                        0.0 + (f64::from(table.sample_phase(p)) * level) * carrier;
+                                    *acc += f64::from((output * amplitude) as f32);
+                                    p = p.wrapping_add(step);
+                                }
+                            }
+                        } else {
+                            for acc in &mut sum_chunk[..chunk_len] {
+                                let output = cfg.routed_output_at_phases(table, &phase_acc);
+                                let sample = (output * amplitude) as f32;
+                                *acc += f64::from(sample);
+                                phase_acc[0] = phase_acc[0].wrapping_add(steps[0]);
+                                phase_acc[1] = phase_acc[1].wrapping_add(steps[1]);
+                                phase_acc[2] = phase_acc[2].wrapping_add(steps[2]);
+                                phase_acc[3] = phase_acc[3].wrapping_add(steps[3]);
+                            }
                         }
                     }
                     voice.age = age0.saturating_add(chunk_len as u64);
