@@ -13,6 +13,10 @@ use std::{
     },
 };
 
+mod background;
+use background::Inputs;
+pub use background::{AudioBatchWork, BackgroundAudioRead, PreparedAudioRead};
+
 /// Best-effort header probe for external drag feedback. Run off the UI thread.
 /// Import independently reopens and validates every member before publication.
 pub fn preview_frames(path: &std::path::Path, rate: u32) -> Option<u64> {
@@ -246,7 +250,8 @@ pub struct AudioBatchImport {
     destination: AudioBatchDestination,
     options: crate::import_batch::AudioImportOptions,
     context: AudioBatchContext,
-    project: Project,
+    project: Arc<Project>,
+    inputs: Option<Inputs>,
     resident_frames: u64,
     resident_assets: usize,
     max_resident_frames: u64,
@@ -340,7 +345,8 @@ impl AudioBatchImport {
             destination,
             options,
             context,
-            project: session.project().clone(),
+            project: session.project_arc(),
+            inputs: None,
             resident_frames: session.resident_frames(),
             resident_assets: session.media.len(),
             max_resident_frames: session.max_resident_frames(),
@@ -360,10 +366,10 @@ impl AudioBatchImport {
 
     fn requires_file_backing(
         &self,
-        session: &Session,
+        reservation: Option<crate::SourcePlanReservation>,
         current: &mut impl FnMut() -> AudioBatchContext,
     ) -> Result<bool, AudioBatchError> {
-        let Some(reservation) = session.source_plan_reservation() else {
+        let Some(reservation) = reservation else {
             return Ok(false);
         };
         let mut required = 0u64;
@@ -379,10 +385,10 @@ impl AudioBatchImport {
             let output = hex_project::converted_frame_count(
                 reader.source_frames(),
                 reader.sample_rate(),
-                session.project().sample_rate(),
+                self.project.sample_rate(),
             )
             .map_err(SessionError::from)?;
-            let frames = if reader.sample_rate() == session.project().sample_rate() {
+            let frames = if reader.sample_rate() == self.project.sample_rate() {
                 reader.source_frames()
             } else {
                 reader
@@ -477,7 +483,7 @@ impl AudioBatchImport {
         ) -> Result<Arc<hex_engine::PreparedRevision>, SessionError>,
     ) -> Result<(Vec<Created>, Arc<hex_engine::PreparedRevision>), AudioBatchError> {
         self.check(current)?;
-        if session.project() != &self.project
+        if session.project() != self.project.as_ref()
             || session.resident_frames() != self.resident_frames
             || session.media.len() != self.resident_assets
             || session.max_resident_frames() != self.max_resident_frames
@@ -485,8 +491,10 @@ impl AudioBatchImport {
         {
             return Err(AudioBatchError::ContextChanged);
         }
-        if session.audio_mode() == crate::DocumentAudioMode::VerifiedStreaming
-            || self.requires_file_backing(session, current)?
+        if matches!(&self.inputs, Some(Inputs::Verified(_)))
+            || self.inputs.is_none()
+                && (session.audio_mode() == crate::DocumentAudioMode::VerifiedStreaming
+                    || self.requires_file_backing(session.source_plan_reservation(), current)?)
         {
             if self.options.warp != hex_project::AudioImportWarp::Off {
                 return Err(SessionError::Invalid(
@@ -497,6 +505,61 @@ impl AudioBatchImport {
             storage(session, &[])?;
             return self.run_verified(session, previous, current, prepare);
         }
+        let prepared = match self.inputs.take() {
+            Some(Inputs::Resident(members)) => members,
+            Some(Inputs::Verified(_)) => return Err(AudioBatchError::ContextChanged),
+            None => self.read_resident(current)?,
+        };
+        let retained = prepared.iter().try_fold(0u64, |sum, member| {
+            sum.checked_add(member.retained_pcm_frames()?)
+                .ok_or(SessionError::Invalid("import frame count overflow"))
+        })?;
+        if retained > self.pcm_frame_allowance {
+            return Err(SessionError::Invalid("resident import no longer fits").into());
+        }
+        self.check(current)?;
+        storage(session, &prepared)?;
+        self.control.publish(4, self.paths.len(), self.paths.len());
+        // The canonical backend admits twice: before candidate construction and
+        // after its single compile, immediately before history/media commit.
+        let mut admissions = 0;
+        let mut admission_error = None;
+        let result = session.import_prepared_batch_revision_using(
+            prepared,
+            self.destination,
+            &self.project,
+            previous,
+            self.options,
+            || {
+                if let Err(error) = self.check(current) {
+                    admission_error = Some(error);
+                    return Err(SessionError::Invalid(
+                        "audio batch canceled · context or cancellation changed",
+                    ));
+                }
+                admissions += 1;
+                if admissions == 2
+                    && let Err(error) = self.control.claim_commit()
+                {
+                    admission_error = Some(AudioBatchError::Canceled);
+                    return Err(error);
+                }
+                Ok(())
+            },
+            prepare,
+        );
+        match result {
+            Ok(value) => Ok(value),
+            Err(_) if self.control.state.load(Ordering::Acquire) == CANCEL_REQUESTED => {
+                Err(AudioBatchError::Canceled)
+            }
+            Err(error) => Err(admission_error.unwrap_or_else(|| error.into())),
+        }
+    }
+    fn read_resident(
+        &self,
+        current: &mut impl FnMut() -> AudioBatchContext,
+    ) -> Result<Vec<PreparedImport>, AudioBatchError> {
         let mut remaining = self.pcm_frame_allowance;
         let mut prepared = Vec::new();
         prepared
@@ -561,55 +624,14 @@ impl AudioBatchImport {
             prepared.push(member);
             self.control.publish(3, index + 1, index + 1);
         }
-        self.check(current)?;
-        storage(session, &prepared)?;
-        self.control.publish(4, self.paths.len(), self.paths.len());
-        // The canonical backend admits twice: before candidate construction and
-        // after its single compile, immediately before history/media commit.
-        let mut admissions = 0;
-        let mut admission_error = None;
-        let result = session.import_prepared_batch_revision_using(
-            prepared,
-            self.destination,
-            &self.project,
-            previous,
-            self.options,
-            || {
-                if let Err(error) = self.check(current) {
-                    admission_error = Some(error);
-                    return Err(SessionError::Invalid(
-                        "audio batch canceled · context or cancellation changed",
-                    ));
-                }
-                admissions += 1;
-                if admissions == 2
-                    && let Err(error) = self.control.claim_commit()
-                {
-                    admission_error = Some(AudioBatchError::Canceled);
-                    return Err(error);
-                }
-                Ok(())
-            },
-            prepare,
-        );
-        match result {
-            Ok(value) => Ok(value),
-            Err(_) if self.control.state.load(Ordering::Acquire) == CANCEL_REQUESTED => {
-                Err(AudioBatchError::Canceled)
-            }
-            Err(error) => Err(admission_error.unwrap_or_else(|| error.into())),
-        }
+        Ok(prepared)
     }
-    fn run_verified(
+
+    fn read_verified(
         &self,
-        session: &mut Session,
-        previous: Option<&hex_engine::PreparedRevision>,
+        session: &Session,
         current: &mut impl FnMut() -> AudioBatchContext,
-        prepare: impl FnOnce(
-            crate::import_batch::Preparation<'_>,
-            &mut dyn FnMut() -> Result<(), SessionError>,
-        ) -> Result<Arc<hex_engine::PreparedRevision>, SessionError>,
-    ) -> Result<(Vec<Created>, Arc<hex_engine::PreparedRevision>), AudioBatchError> {
+    ) -> Result<Vec<crate::VerifiedAudioFile>, AudioBatchError> {
         let mut sources = Vec::new();
         sources
             .try_reserve_exact(self.paths.len())
@@ -649,6 +671,23 @@ impl AudioBatchImport {
             sources.push(source);
             self.control.publish(3, index + 1, index + 1);
         }
+        Ok(sources)
+    }
+    fn run_verified(
+        &mut self,
+        session: &mut Session,
+        previous: Option<&hex_engine::PreparedRevision>,
+        current: &mut impl FnMut() -> AudioBatchContext,
+        prepare: impl FnOnce(
+            crate::import_batch::Preparation<'_>,
+            &mut dyn FnMut() -> Result<(), SessionError>,
+        ) -> Result<Arc<hex_engine::PreparedRevision>, SessionError>,
+    ) -> Result<(Vec<Created>, Arc<hex_engine::PreparedRevision>), AudioBatchError> {
+        let sources = match self.inputs.take() {
+            Some(Inputs::Verified(sources)) => sources,
+            Some(Inputs::Resident(_)) => return Err(AudioBatchError::ContextChanged),
+            None => self.read_verified(session, current)?,
+        };
         self.check(current)?;
         self.control.publish(4, self.paths.len(), self.paths.len());
         let mut admissions = 0;

@@ -56,8 +56,10 @@ impl Editor {
         self.execute_grouped_audio_imports_prepared(commands, warp, new_track_gain, None, prepare)
     }
 
-    /// Consecutive parts of a progressive Arrangement import share one undo edge.
-    /// Any intervening history mutation closes the group. Refusal never extends it.
+    /// The parts of a Finder drop share one undo edge at the original drop.
+    /// Later independent edits keep their chronological position. Imports that
+    /// overwrite existing clips can cross an edit only when the Finder reader
+    /// has checked that its destination stayed unchanged during preparation.
     pub fn execute_grouped_audio_imports_prepared<T, E: From<Invalid>>(
         &mut self,
         commands: Vec<Command>,
@@ -126,6 +128,57 @@ impl Editor {
         results
             .try_reserve_exact(commands.len())
             .map_err(|_| E::from(Invalid("could not reserve batch results")))?;
+        let track_group = group.filter(|group| {
+            self.track_import_start
+                .as_ref()
+                .is_some_and(|(active, _)| active == group)
+                || !commands.is_empty()
+                    && commands.iter().all(|c| {
+                        matches!(
+                            c,
+                            Command::ImportPreparedAudioTrackAt { .. }
+                                | Command::ImportExistingAudio {
+                                    placement: crate::ExistingAudioPlacement::NewTrack { .. },
+                                    ..
+                                }
+                        )
+                    })
+        });
+        // A later part must not silently resurrect an import the user undid.
+        if track_group
+            .is_some_and(|id| self.redo.iter().any(|entry| entry.track_import == Some(id)))
+        {
+            return Err(E::from(Invalid("audio import was undone")));
+        }
+        let edge = track_group.and_then(|id| {
+            self.undo
+                .iter()
+                .rposition(|entry| entry.track_import == Some(id))
+        });
+        let mut insert_before = None;
+        if edge.is_none()
+            && let Some((_, start)) = self
+                .track_import_start
+                .as_ref()
+                .filter(|(id, _)| Some(*id) == track_group)
+        {
+            let start = start
+                .as_ref()
+                .and_then(std::sync::Weak::upgrade)
+                .ok_or_else(|| E::from(Invalid("audio import is outside retained undo history")))?;
+            if !Arc::ptr_eq(&start, &self.project) {
+                insert_before = Some(
+                    self.undo
+                        .iter()
+                        .rposition(|e| Arc::ptr_eq(&start, &e.project))
+                        .ok_or_else(|| E::from(Invalid("audio import start was undone")))?,
+                );
+            }
+        }
+        let history_start = edge.map(|index| index + 1).or(insert_before);
+        let historical_commands = history_start
+            .filter(|&index| index < self.undo.len() || !self.redo.is_empty())
+            .map(|_| commands.clone());
         let mut candidate = (*self.project).clone();
         if let Some((warp, new_track_gain)) = arrangement_import {
             results = candidate.apply_audio_imports(commands, warp, new_track_gain)?;
@@ -164,13 +217,75 @@ impl Editor {
         } else {
             Arc::clone(&self.project)
         };
+        // Prepare replacement snapshots before admission. Replaying the admitted
+        // import through the project owner preserves each snapshot's prior
+        // edits, insertion anchor and routing. Use the live high-water mark
+        // so Undo/Redo address exactly the same track, asset and clip IDs.
+        let mut replacements = Vec::new();
+        if let (Some(index), Some(commands), Some((warp, gain))) = (
+            history_start,
+            historical_commands.as_ref(),
+            arrangement_import,
+        ) {
+            let entries = self.undo.iter().skip(index).chain(&self.redo);
+            replacements
+                .try_reserve_exact(self.undo.len() - index + self.redo.len())
+                .map_err(|_| E::from(Invalid("could not reserve import history")))?;
+            for entry in entries {
+                let mut snapshot = (*entry.project).clone();
+                snapshot.next_id = self.project.next_id;
+                if snapshot.apply_audio_imports(commands.clone(), warp, gain)? != results {
+                    return Err(E::from(Invalid("audio import history identities changed")));
+                }
+                snapshot.sync_auto_first_section()?;
+                replacements.push(Arc::new(snapshot));
+            }
+        }
         let prepared = prepare(&candidate, &results)?;
         if changed {
-            if group.is_some() && self.import_group == group && !self.undo.is_empty() {
+            if let Some(index) = history_start {
+                let initial = insert_before.map(|index| Arc::clone(&self.undo[index].project));
+                for (entry, snapshot) in self
+                    .undo
+                    .iter_mut()
+                    .skip(index)
+                    .chain(&mut self.redo)
+                    .zip(replacements)
+                {
+                    entry.project = snapshot;
+                }
+                if let Some(project) = initial {
+                    self.undo.insert(
+                        index,
+                        HistoryEntry {
+                            track_import: track_group,
+                            project,
+                            midi_effect: None,
+                            section_publication,
+                            stopped_bounce: false,
+                        },
+                    );
+                    if self.undo.len() > self.capacity {
+                        self.undo.pop_front();
+                    }
+                }
+                self.project = candidate;
+                self.advance_history_revision();
+            } else if group.is_some() && self.import_group == group && !self.undo.is_empty() {
                 self.project = candidate;
                 self.advance_history_revision();
             } else {
                 self.commit_candidate(candidate, None, section_publication, false);
+                if let Some(entry) = self.undo.back_mut() {
+                    entry.track_import = track_group;
+                }
+            }
+            if let Some((_, start)) = self
+                .track_import_start
+                .as_mut()
+                .filter(|(id, _)| Some(*id) == track_group)
+            {
+                *start = None;
             }
             self.import_group = group;
         }

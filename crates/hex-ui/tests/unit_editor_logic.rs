@@ -6,6 +6,10 @@ use hex_ui_kit::{output_meter, theme};
 mod editor;
 
 #[allow(dead_code)]
+#[path = "../src/test_temp.rs"]
+mod test_temp;
+
+#[allow(dead_code)]
 #[path = "../src/test_wait.rs"]
 mod test_wait;
 

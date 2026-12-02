@@ -12,6 +12,7 @@ impl Editor {
             project.retain_gain_touch_epochs_from(&self.project);
         }
         self.redo.push(HistoryEntry {
+            track_import: previous.track_import,
             project: std::mem::replace(&mut self.project, previous.project),
             midi_effect: previous.midi_effect,
             section_publication: previous.section_publication,
@@ -56,6 +57,7 @@ impl Editor {
             project.retain_gain_touch_epochs_from(&self.project);
         }
         self.undo.push_back(HistoryEntry {
+            track_import: next.track_import,
             project: std::mem::replace(&mut self.project, next.project),
             midi_effect: next.midi_effect,
             section_publication: next.section_publication,

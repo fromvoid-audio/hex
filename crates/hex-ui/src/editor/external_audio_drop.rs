@@ -205,12 +205,16 @@ impl EditorView {
             cx.notify();
             return;
         }
-        // Only path metadata crosses the UI queue; PCM stays on the worker.
-        if self.enqueue(request) {
-            self.persistence.audio_batch = Some(control);
-            self.persistence.audio_batch_progress = None;
-            self.error = None;
-            self.poll_audio_batch();
+        let request = match self.capture_audio_import_policy(request) {
+            Ok(request) => request,
+            Err(error) => {
+                self.error = Some(error.into());
+                cx.notify();
+                return;
+            }
+        };
+        if let Some(display) = self.capture_import_display(&request) {
+            self.start_background_read(request, control, display);
         }
         cx.notify();
     }

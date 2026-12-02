@@ -65,6 +65,7 @@ impl EditorView {
         visible_change |= self.tick_controller_input(cx);
         visible_change |= self.tick_midi_activity();
         visible_change |= self.tick_midi_pitch_feedback();
+        visible_change |= self.poll_background_import(cx);
         visible_change |= self.poll_audio_batch();
         visible_change |= self.drain_service_events_for_tick(cx);
         // Earlier terminals may have been queued when this paste committed.

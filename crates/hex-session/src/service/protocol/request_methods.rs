@@ -134,6 +134,16 @@ impl Request {
         )
     }
 
+    pub fn plans_background_import(&self) -> bool {
+        matches!(
+            self,
+            Self::ImportAudioBatch {
+                work: crate::import_batch_decode::AudioBatchWork::Plan(_),
+                ..
+            }
+        )
+    }
+
     /// Construct bounded owned-path metadata without decoding on the UI thread.
     pub fn audio_batch(
         paths: Vec<PathBuf>,
@@ -143,6 +153,7 @@ impl Request {
         let control = Arc::new(AudioBatchControl::new(paths.len()).map_err(|e| e.to_string())?);
         Ok((
             Self::ImportAudioBatch {
+                work: crate::import_batch_decode::AudioBatchWork::Inline,
                 paths,
                 destination,
                 context,
