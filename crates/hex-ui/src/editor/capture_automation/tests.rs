@@ -4,8 +4,10 @@ use super::*;
 use gpui::{AppContext, Modifiers, TestAppContext, VisualTestContext};
 use hex_lattice_contract::{DeviceTypeId, ParameterId};
 use hex_project::BeatTime;
+use hex_project::RelativeTrackGains;
 use hex_session::capture_automation::normalize_device_parameter_value;
 use hex_session::capture_midi::CaptureTransportClock;
+use hex_session::device_gesture::{GestureAck, GestureRequest, GestureTarget};
 use hex_session::service::Service;
 use std::sync::Arc;
 
@@ -655,5 +657,88 @@ fn refused_updates_keep_only_accepted_movements_at_the_submission_clock(cx: &mut
             phrase(view).lanes[0].target,
             CaptureAutomationTarget::TrackMixer { .. }
         ));
+    });
+}
+
+#[gpui::test]
+fn scalar_and_plugin_staging_preserves_targets_and_suppresses_recording(cx: &mut TestAppContext) {
+    let (mut visual, editor, _env, track, device) = live_utility_window(cx);
+    editor.update(&mut visual, |view, _| {
+        let key = GestureKey {
+            generation: view.project_generation,
+            token: 1,
+        };
+        let mut project =
+            hex_project::Editor::new((*view.state.as_ref().unwrap().project).clone(), 4).unwrap();
+        let hex_project::Created::ReturnTrack(bus) = project
+            .execute(Command::AddReturnTrack { name: "bus".into() })
+            .unwrap()
+        else {
+            panic!("return")
+        };
+        for (target, lane) in [
+            (
+                GestureTarget::TrackBalance { track },
+                MixerLaneTarget::Balance,
+            ),
+            (
+                GestureTarget::ReturnSend {
+                    track,
+                    return_track: bus,
+                },
+                MixerLaneTarget::Send(bus),
+            ),
+        ] {
+            view.record_capture_automation_gesture(&GestureRequest::Begin { key, target });
+            view.stage_capture_gesture(&GestureRequest::Change {
+                key,
+                sequence: 1,
+                value: ParameterValue::Float(0.25),
+            });
+            let event = view.capture_automation.submitted[0];
+            assert_eq!(
+                event.target,
+                CaptureAutomationTarget::TrackMixer {
+                    track,
+                    target: lane
+                }
+            );
+            assert_eq!(event.value, 0.25);
+            view.discard_capture_gesture(key);
+        }
+        let origin = hex_session::device_gesture::PluginParameterOrigin {
+            context: hex_engine::AudioSourceContext {
+                project_generation: key.generation,
+                editor_revision: 1,
+            },
+            device,
+            parameter: 7,
+            page_first: 0,
+            metadata_revision: 1,
+            initial: PluginParameterValue::new(0.0).unwrap(),
+        };
+        for recording in [false, true] {
+            view.record_capture_automation_gesture(&GestureRequest::BeginPlugin {
+                key,
+                origin,
+                recording,
+            });
+            view.stage_capture_gesture(&GestureRequest::ChangePlugin {
+                key,
+                sequence: 1,
+                value: PluginParameterValue::new(0.5).unwrap(),
+            });
+            assert_eq!(view.capture_automation.submitted.is_empty(), recording);
+            if !recording {
+                assert_eq!(
+                    view.capture_automation.submitted[0].target,
+                    CaptureAutomationTarget::Device {
+                        device,
+                        target: DeviceAutomationTarget::Vst3 { parameter: 7 }
+                    }
+                );
+            }
+            view.discard_capture_gesture(key);
+        }
     });
 }
