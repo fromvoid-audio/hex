@@ -291,11 +291,14 @@ fn a_waiting_job_receives_the_in_flight_decode() {
     {
         let mut cache = sources.lock();
         cache.loading.clear();
-        cache.insert(Entry {
-            path: path.clone(),
-            identity: identity.unwrap(),
-            audio,
-        });
+        cache.insert(
+            Entry {
+                path: path.clone(),
+                identity: identity.unwrap(),
+                audio,
+            },
+            SOURCE_CACHE_BYTES,
+        );
     }
     sources.shared.loaded.notify_all();
     assert_eq!(waiter.join().unwrap().unwrap().playback_frames, 64);
@@ -621,4 +624,32 @@ fn windowed_preview_matches_whole_preview_across_rf64_aiff_and_flac() {
             }
         }
     }
+}
+
+#[test]
+fn cache_charges_spare_pcm_capacity_and_returns_retired_owners() {
+    let dir = TestDir::new();
+    let path = dir.0.join("test.wav");
+    fs::write(&path, wav_mono(&[1])).unwrap();
+    let identity = SourceFileIdentity::observe(&path).unwrap().unwrap();
+    let entry = |name: &str, capacity| {
+        let mut frames = Vec::with_capacity(capacity);
+        frames.push([0.0; 2]);
+        Entry {
+            path: name.into(),
+            identity,
+            audio: Audio::new(48_000, frames).unwrap(),
+        }
+    };
+    let mut cache = Cache::default();
+    let budget = 8 * 8;
+    assert!(cache.insert(entry("a", 4), budget).is_empty());
+    assert!(cache.insert(entry("b", 4), budget).is_empty());
+    let retired = cache.insert(entry("a", 9), budget);
+    assert_eq!(retired.len(), 2);
+    assert_eq!(cache.entries.len(), 1);
+    assert_eq!(cache.entries[0].path, Path::new("b"));
+    let retired = cache.insert(entry("c", 5), budget);
+    assert_eq!(retired[0].path, Path::new("b"));
+    assert_eq!(cache.entries.len(), 1);
 }
