@@ -341,6 +341,7 @@ pub fn render_prepared_new(
         playback
             .apply(SessionPlaybackCommand::Play)
             .map_err(ExportError::SessionRender)?;
+        playback.enable_offline_direct_commit();
         let mut renderer = PreparedBlockRenderer(Box::new(playback));
         discard_latency(&mut renderer, latency)?;
         Ok(renderer)
