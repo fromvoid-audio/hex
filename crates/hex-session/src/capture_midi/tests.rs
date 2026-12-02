@@ -1,0 +1,346 @@
+use super::*;
+use hex_project::{Created, Editor, Project};
+
+fn instrument_project() -> (Editor, TrackId) {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::AddTrack {
+            name: "synth".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track");
+    };
+    editor
+        .execute(Command::InsertInstrument {
+            track,
+            state: hex_project::default_instrument_state().unwrap(),
+        })
+        .unwrap();
+    (editor, track)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_note(
+    buf: &mut CaptureMidiBuffer,
+    track: TrackId,
+    pitch: u8,
+    start_ms: u64,
+    end_ms: u64,
+    playing: bool,
+    start_frame: u64,
+    end_frame: u64,
+) {
+    buf.push(CaptureMidiEvent {
+        generation: 0,
+        track,
+        timestamp_ns: start_ms * 1_000_000,
+        transport: CaptureTransportClock {
+            playing,
+            arrangement_frame: start_frame,
+            sample_rate: 48_000,
+        },
+        kind: CaptureMidiEventKind::NoteOn {
+            channel: 0,
+            pitch,
+            velocity: 100,
+        },
+    });
+    buf.push(CaptureMidiEvent {
+        generation: 0,
+        track,
+        timestamp_ns: end_ms * 1_000_000,
+        transport: CaptureTransportClock {
+            playing,
+            arrangement_frame: end_frame,
+            sample_rate: 48_000,
+        },
+        kind: CaptureMidiEventKind::NoteOff { channel: 0, pitch },
+    });
+}
+
+#[test]
+fn stopped_free_time_capture_detects_tempo_creates_bar_aligned_loop_and_starts_playback() {
+    let (mut editor, track) = instrument_project();
+    let mut buf = CaptureMidiBuffer::new();
+
+    // Play an 8-beat (2-bar) quarter-note groove at 100 BPM (600 ms per beat)
+    // with realistic chord onset spread (10 ms) and subtle human timing.
+    let beat_ms = 600_u64;
+    for step in 0..8_u64 {
+        let start = 1_000 + step * beat_ms;
+        let pitch = if step % 2 == 0 { 60 } else { 64 };
+        push_note(&mut buf, track, pitch, start, start + 350, false, 0, 0);
+        if step % 4 == 0 {
+            // Downbeat chord note 12 ms later.
+            push_note(&mut buf, track, 67, start + 12, start + 400, false, 0, 0);
+        }
+    }
+
+    assert!(buf.has_capturable_notes(0, editor.project()));
+    let phrase = buf
+        .extract_latest_phrase(
+            0,
+            track,
+            10_000_000_000,
+            CaptureTransportClock {
+                playing: false,
+                arrangement_frame: 0,
+                sample_rate: 48_000,
+            },
+        )
+        .unwrap();
+    assert!(!phrase.was_playing);
+    assert_eq!(phrase.notes.len(), 10);
+
+    let plan = build_capture_midi(
+        editor.project(),
+        &phrase,
+        CaptureTarget::Arrangement {
+            cursor_frame: 0,
+            overdub: false,
+        },
+    )
+    .unwrap();
+    let CaptureMidiPlan::Arrangement {
+        commands,
+        detected_tempo_bpm,
+        start_playback,
+        note_count,
+        bar_count,
+        ..
+    } = plan
+    else {
+        panic!("arrangement plan");
+    };
+
+    let bpm = detected_tempo_bpm.expect("empty stopped project must detect tempo");
+    assert!((bpm - 100.0).abs() <= 1.0, "expected ~100 BPM, got {bpm}");
+    assert!(start_playback);
+    assert_eq!(note_count, 10);
+    assert_eq!(bar_count, 2);
+
+    for cmd in commands {
+        editor.execute(cmd).unwrap();
+    }
+    let detected_micro = editor
+        .project()
+        .tempo_map()
+        .tempo_at(BeatTime::ZERO)
+        .micro_bpm();
+    assert!((f64::from(detected_micro) / 1e6 - 100.0).abs() <= 1.0);
+    let loop_region = editor
+        .project()
+        .loop_region()
+        .expect("loop must be enabled");
+    assert!(loop_region.enabled());
+    assert_eq!(loop_region.start(), 0);
+    assert!(loop_region.end() > 0);
+    let clips = editor.project().track(track).unwrap().midi_clips();
+    assert_eq!(clips.len(), 1);
+    assert_eq!(clips[0].start(), BeatTime::ZERO);
+    assert_eq!(clips[0].length(), BeatTime::from_quarters(8).unwrap());
+    assert_eq!(clips[0].notes().len(), 10);
+}
+
+#[test]
+fn phrase_segmentation_sustain_pedal_and_consumed_cutoff_work_like_ableton_live() {
+    let (editor, track) = instrument_project();
+    let mut buf = CaptureMidiBuffer::new();
+
+    // Old phrase at t = 1s.
+    push_note(&mut buf, track, 48, 1_000, 1_500, false, 0, 0);
+
+    // 5-second idle gap -> new phrase starts at t = 6.5s with sustain pedal held.
+    buf.push(CaptureMidiEvent {
+        generation: 0,
+        track,
+        timestamp_ns: 6_450_000_000,
+        transport: CaptureTransportClock {
+            playing: false,
+            arrangement_frame: 0,
+            sample_rate: 48_000,
+        },
+        kind: CaptureMidiEventKind::Sustain {
+            channel: 0,
+            down: true,
+        },
+    });
+    push_note(&mut buf, track, 60, 6_500, 6_700, false, 0, 0);
+    // Release sustain pedal at t = 7.5s -> note should ring for 1 full second.
+    buf.push(CaptureMidiEvent {
+        generation: 0,
+        track,
+        timestamp_ns: 7_500_000_000,
+        transport: CaptureTransportClock {
+            playing: false,
+            arrangement_frame: 0,
+            sample_rate: 48_000,
+        },
+        kind: CaptureMidiEventKind::Sustain {
+            channel: 0,
+            down: false,
+        },
+    });
+
+    let phrase = buf
+        .extract_latest_phrase(
+            0,
+            track,
+            8_000_000_000,
+            CaptureTransportClock {
+                playing: false,
+                arrangement_frame: 0,
+                sample_rate: 48_000,
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        phrase.notes.len(),
+        1,
+        "old phrase before 4s gap must be excluded"
+    );
+    assert_eq!(phrase.notes[0].pitch, 60);
+    assert_eq!(phrase.notes[0].start_ns, 6_500_000_000);
+    assert_eq!(
+        phrase.notes[0].end_ns, 7_500_000_000,
+        "sustain pedal must hold note"
+    );
+
+    buf.mark_consumed_through(phrase.latest_event_ns);
+    assert!(!buf.has_capturable_notes(0, editor.project()));
+}
+
+#[test]
+fn playing_capture_aligns_to_timeline_and_respects_overdub_mode() {
+    let (mut editor, track) = instrument_project();
+    // Existing clip at beat 4..8 (bar 2) with pitch 60.
+    editor
+        .execute(Command::PlaceMidiClipWithNotes {
+            track,
+            start: BeatTime::from_quarters(4).unwrap(),
+            length: BeatTime::from_quarters(4).unwrap(),
+            notes: vec![MidiNoteInsert {
+                active: true,
+                start: BeatTime::ZERO,
+                duration: BeatTime::ONE,
+                pitch: 60,
+                channel: 0,
+                velocity: 100,
+            }],
+        })
+        .unwrap();
+
+    let tempo = editor.project().tempo_map().clone();
+    let frame_at = |q: u64| {
+        tempo
+            .beat_to_frame(BeatTime::from_quarters(q).unwrap())
+            .unwrap()
+    };
+
+    let mut buf = CaptureMidiBuffer::new();
+    // Jammed pitch 67 at beat 5..6 while playing, then stopped before pressing Capture.
+    push_note(
+        &mut buf,
+        track,
+        67,
+        2_500,
+        3_000,
+        true,
+        frame_at(5),
+        frame_at(6),
+    );
+    let phrase = buf
+        .extract_latest_phrase(
+            0,
+            track,
+            3_500_000_000,
+            CaptureTransportClock {
+                playing: false,
+                arrangement_frame: frame_at(6),
+                sample_rate: 48_000,
+            },
+        )
+        .unwrap();
+    assert!(
+        phrase.was_playing,
+        "phrase played while transport was running must stay timeline-aligned even if stopped before capture"
+    );
+
+    // Overdub ON merges pitch 67 into bar 2 alongside existing pitch 60.
+    let plan = build_capture_midi(
+        editor.project(),
+        &phrase,
+        CaptureTarget::Arrangement {
+            cursor_frame: 0,
+            overdub: true,
+        },
+    )
+    .unwrap();
+    let CaptureMidiPlan::Arrangement {
+        commands,
+        detected_tempo_bpm,
+        start_playback,
+        ..
+    } = plan
+    else {
+        panic!("arrangement plan");
+    };
+    assert!(detected_tempo_bpm.is_none());
+    assert!(!start_playback);
+    for cmd in commands {
+        editor.execute(cmd).unwrap();
+    }
+    let clips = editor.project().track(track).unwrap().midi_clips();
+    assert_eq!(clips.len(), 1);
+    assert_eq!(clips[0].start(), BeatTime::from_quarters(4).unwrap());
+    let mut pitches: Vec<u8> = clips[0].notes().iter().map(|n| n.pitch()).collect();
+    pitches.sort_unstable();
+    assert_eq!(pitches, vec![60, 67]);
+
+    // Undo and test Overdub OFF replaces bar 2 with only pitch 67.
+    assert!(editor.undo());
+    let replace_plan = build_capture_midi(
+        editor.project(),
+        &phrase,
+        CaptureTarget::Arrangement {
+            cursor_frame: 0,
+            overdub: false,
+        },
+    )
+    .unwrap();
+    let CaptureMidiPlan::Arrangement { commands, .. } = replace_plan else {
+        panic!("arrangement plan");
+    };
+    for cmd in commands {
+        editor.execute(cmd).unwrap();
+    }
+    let clips = editor.project().track(track).unwrap().midi_clips();
+    assert_eq!(clips.len(), 1);
+    let pitches: Vec<u8> = clips[0].notes().iter().map(|n| n.pitch()).collect();
+    assert_eq!(pitches, vec![67]);
+}
+
+#[test]
+fn buffer_evicts_oldest_events_at_capacity_without_panicking() {
+    let (_editor, track) = instrument_project();
+    let mut buf = CaptureMidiBuffer::new();
+    for i in 0..(MAX_CAPTURE_EVENTS as u64 + 200) {
+        buf.push(CaptureMidiEvent {
+            generation: 0,
+            track,
+            timestamp_ns: i * 1_000_000,
+            transport: CaptureTransportClock {
+                playing: false,
+                arrangement_frame: 0,
+                sample_rate: 48_000,
+            },
+            kind: CaptureMidiEventKind::NoteOn {
+                channel: 0,
+                pitch: 60,
+                velocity: 90,
+            },
+        });
+    }
+    assert_eq!(buf.events.len(), MAX_CAPTURE_EVENTS);
+}
