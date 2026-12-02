@@ -808,8 +808,8 @@ pub(super) use render::{body, pending_body};
 pub(in crate::editor) use render::{refresh, refresh_after_gesture};
 #[cfg(feature = "ui-test-support")]
 pub(in crate::editor) use render::{test_state, test_touch_state};
-pub(in crate::editor) use touch::touched;
 use touch::*;
+pub(in crate::editor) use touch::{hosted_control_is_discrete, touched};
 
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests;
