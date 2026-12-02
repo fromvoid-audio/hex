@@ -90,20 +90,11 @@ pub(super) fn build_overdub_or_place_command(
         && clip.playback_offset() == BeatTime::ZERO
         && clip.source_length() == clip.length()
     {
-        let clip = clip.id();
-        let length = BeatTime::from_raw(merged_len_raw);
-        return Ok(match batch {
-            CapturedNoteBatch::Plain(notes) => Command::ExtendMidiClipWithNotes {
-                clip,
-                length,
-                notes,
-            },
-            CapturedNoteBatch::Expressive(notes) => Command::ExtendMidiClipWithExpressiveNotes {
-                clip,
-                length,
-                notes,
-            },
-        });
+        return Ok(extend_clip_command(
+            clip.id(),
+            BeatTime::from_raw(merged_len_raw),
+            batch,
+        ));
     }
     if overlapping.iter().any(|clip| !clip.volume().is_unity()) {
         return Err("capture overdub cannot preserve clip volume across these clip boundaries");
@@ -271,4 +262,40 @@ pub(super) fn place_clip_command(
             notes,
         },
     }
+}
+
+pub(super) fn extend_clip_command(
+    clip: hex_project::ClipId,
+    length: BeatTime,
+    batch: CapturedNoteBatch,
+) -> Command {
+    match batch {
+        CapturedNoteBatch::Plain(notes) => Command::ExtendMidiClipWithNotes {
+            clip,
+            length,
+            notes,
+        },
+        CapturedNoteBatch::Expressive(notes) => Command::ExtendMidiClipWithExpressiveNotes {
+            clip,
+            length,
+            notes,
+        },
+    }
+}
+
+pub(super) fn reserve_notes(
+    len: usize,
+    expressive: bool,
+) -> Result<CapturedNoteBatch, &'static str> {
+    let mut batch = if expressive {
+        CapturedNoteBatch::Expressive(Vec::new())
+    } else {
+        CapturedNoteBatch::Plain(Vec::new())
+    };
+    match &mut batch {
+        CapturedNoteBatch::Plain(notes) => notes.try_reserve_exact(len),
+        CapturedNoteBatch::Expressive(notes) => notes.try_reserve_exact(len),
+    }
+    .map_err(|_| "could not reserve captured midi notes")?;
+    Ok(batch)
 }
