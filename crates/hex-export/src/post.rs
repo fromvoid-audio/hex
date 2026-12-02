@@ -579,7 +579,7 @@ fn measure_true_peak_4x_with_hook(
 
         // Interior frames (indices 5..len-6):
         // 1. 64-frame Hölder L1 tile skip (skips quiet/body tiles in O(1) NEON scan).
-        // 2. Active tiles run two-stage Center-4 / Outer-8 `f32` screening with a
+        // 2. Active tiles run two-stage Center-6 / Full-12 `f32` screening with a
         //    1e-4*tile_max conservative margin (~25x the rigorous worst-case f32
         //    FIR rounding error), verifying only candidate peak frames in exact `f64`.
         let int_start = chunk_start.max(5);
@@ -591,6 +591,16 @@ fn measure_true_peak_4x_with_hook(
             let (tile_max_l, tile_max_r) = scan_tile_max_stereo(window);
             let win_len = window.len();
             let tile_len = tile_end - tile_start;
+            // Near overflow, even a verified f64 peak can become infinity
+            // in the f32 screening threshold, hiding larger peaks.
+            let bound = f64::from(tile_max_l.max(tile_max_r)) * max_phase_l1;
+            if bound > f64::from(f32::MAX) * (1.0 - 1e-4) {
+                for i in tile_start..tile_end {
+                    true_peak = eval_true_peak_boundary(frames, i, &phases, true_peak);
+                }
+                tile_start = tile_end;
+                continue;
+            }
             if f64::from(tile_max_l) * max_phase_l1 > true_peak {
                 for (dst, &[l, _]) in buf[..win_len].iter_mut().zip(window) {
                     *dst = l;
@@ -1432,6 +1442,14 @@ mod tests {
     #[test]
     fn true_peak_4x_matches_naive_reference_bit_for_bit_across_edges_and_signals() {
         let cases: Vec<Vec<Frame>> = vec![
+            {
+                let mut frames = vec![[0.0; 2]; 160];
+                frames[24..26].fill([f32::MAX, 0.0]);
+                for (frame, tap) in frames[100..112].iter_mut().zip(TRUE_PEAK_KERNEL.phases[1]) {
+                    frame[1] = f32::MAX.copysign(tap as f32);
+                }
+                frames
+            },
             // Short / edge-only buffers (len < 12, peaks at leading and trailing edges)
             vec![[0.9, -0.9], [0.9, 0.9]],
             vec![
