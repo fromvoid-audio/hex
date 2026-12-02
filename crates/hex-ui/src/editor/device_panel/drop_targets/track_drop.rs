@@ -1,0 +1,266 @@
+//! Drop handling onto ordinary track device chains.
+use super::*;
+
+impl EditorView {
+    pub(in crate::editor) fn drop_native_device(
+        &mut self,
+        drag: &drag::NativeDeviceDrag,
+        drop_target: drag::NativeDeviceDropTarget,
+        window: &mut Window,
+        cx: &mut Context<EditorView>,
+    ) {
+        cx.set_active_drag_cursor_style(gpui::CursorStyle::Arrow, window);
+        let owns_drag = self
+            .device_panel
+            .active_native_drag
+            .as_ref()
+            .is_some_and(|active| {
+                active.project_generation == drag.project_generation
+                    && active.revision == drag.revision
+                    && active.source == drag.source
+                    && std::rc::Rc::ptr_eq(&active.destination, &drag.destination)
+            });
+        let stale = !owns_drag || !self.native_device_drag_is_current(drag);
+        if stale {
+            self.error = Some("device drag canceled · project or source changed".into());
+            self.device_panel.message =
+                Some("device drag canceled · project or source changed".into());
+            self.clear_native_device_drag(drag);
+            cx.notify();
+            return;
+        }
+
+        let pending_edit = self.persistence.opening_project
+            || self.persistence.close_prompt_open
+            || self.persistence.export_pending
+            || self.worker_requests_pending != 0
+            || !self.pending_requests.is_empty()
+            || !self.device_panel.gesture_barriers.is_empty()
+            || self.device_panel.gesture.snapshot().is_some()
+            || self.device_panel.has_pending_draft(cx);
+        if pending_edit {
+            let _ = finalize_controls(self, cx);
+            let message = "device edit is still applying; drag again";
+            self.error = Some(message.into());
+            self.device_panel.message = Some(message.into());
+            self.clear_native_device_drag(drag);
+            cx.notify();
+            return;
+        }
+        if !finalize_controls(self, cx) {
+            self.clear_native_device_drag(drag);
+            cx.notify();
+            return;
+        }
+
+        let still_current = self.native_device_drag_is_current(drag)
+            && self.state.as_ref().is_some_and(|state| {
+                state.revision == drag.revision && state.project.track(drop_target.track).is_some()
+            });
+        if !still_current {
+            self.error = Some("device drag canceled · project or source changed".into());
+            self.device_panel.message =
+                Some("device drag canceled · project or source changed".into());
+            self.clear_native_device_drag(drag);
+            cx.notify();
+            return;
+        }
+
+        let Some(track) = self.selected_track else {
+            self.error = Some("select a track before dropping a device".into());
+            self.device_panel.message = self.error.as_ref().map(ToString::to_string);
+            self.clear_native_device_drag(drag);
+            cx.notify();
+            return;
+        };
+        let Some(state) = self.state.as_ref() else {
+            self.clear_native_device_drag(drag);
+            return;
+        };
+        let Some(target_track) = state.project.track(track) else {
+            self.error = Some("device drop target is no longer available".into());
+            self.device_panel.message = self.error.as_ref().map(ToString::to_string);
+            self.clear_native_device_drag(drag);
+            cx.notify();
+            return;
+        };
+        if let Some(anchor) = drop_target.before
+            && !target_track.ordered_device_chain().any(|node| match node {
+                hex_project::TrackDeviceRef::MidiProcessor(device)
+                | hex_project::TrackDeviceRef::Instrument(device)
+                | hex_project::TrackDeviceRef::Effect(device) => device.id() == anchor,
+            })
+        {
+            self.error = Some("device drop target changed; drag again".into());
+            self.device_panel.message = self.error.as_ref().map(ToString::to_string);
+            self.clear_native_device_drag(drag);
+            cx.notify();
+            return;
+        }
+
+        let is_instrument_drag = matches!(
+            drag.source,
+            drag::NativeDeviceDragSource::Browser {
+                class: NativeDeviceClass::Instrument,
+                ..
+            }
+        ) || drag.source.is_catalog_vst3_instrument();
+        let before = if is_instrument_drag && drop_target.replace.is_none() {
+            target_track
+                .ordered_device_chain()
+                .next()
+                .map(|node| match node {
+                    hex_project::TrackDeviceRef::MidiProcessor(device)
+                    | hex_project::TrackDeviceRef::Instrument(device)
+                    | hex_project::TrackDeviceRef::Effect(device) => device.id(),
+                })
+        } else {
+            drop_target.before
+        };
+        if is_instrument_drag
+            && target_track.instrument().is_some()
+            && drop_target.replace.is_none()
+        {
+            self.error = Some("instrument slot is already occupied".into());
+            self.device_panel.message = self.error.as_ref().map(ToString::to_string);
+            self.clear_native_device_drag(drag);
+            cx.notify();
+            return;
+        }
+        if drag.source.is_catalog_vst3_instrument()
+            && (target_track.is_group()
+                || (target_track.instrument().is_some() && !target_track.receives_source_audio()))
+        {
+            self.error = Some("select an ordinary receiving track for the vst3 instrument".into());
+            self.device_panel.message = self.error.as_ref().map(ToString::to_string);
+            self.clear_native_device_drag(drag);
+            cx.notify();
+            return;
+        }
+        if let Some(replacement) = drop_target.replace {
+            let (valid_target, message) = if drag.source.is_catalog_vst3_effect() {
+                (
+                    track == drop_target.track
+                        && is_track_vst3_replacement_leaf(target_track, replacement),
+                    "effect replacement target changed · drag again",
+                )
+            } else {
+                (
+                    is_instrument_drag
+                        && target_track
+                            .instrument()
+                            .is_some_and(|instrument| instrument.id() == replacement),
+                    "instrument replacement target changed; drag again",
+                )
+            };
+            if !valid_target || drop_target.before.is_some() {
+                self.error = Some(message.into());
+                self.device_panel.message = self.error.as_ref().map(ToString::to_string);
+                self.clear_native_device_drag(drag);
+                cx.notify();
+                return;
+            }
+        }
+        if window.modifiers().alt
+            && matches!(drag.source, drag::NativeDeviceDragSource::Existing { .. })
+        {
+            let request = self.duplicate_device_drag_request(
+                drag,
+                hex_project::DeviceChainOwner::Track(track),
+                before,
+            );
+            self.clear_native_device_drag(drag);
+            match request {
+                Ok(request) => {
+                    if self.enqueue_device_barrier(request) {
+                        self.error = None;
+                        self.status = "copying devices".into();
+                    }
+                }
+                Err(reason) => self.error = Some(reason.into()),
+            }
+            cx.notify();
+            return;
+        }
+        if self.reorder_selected_devices_on_drop(drag, DevicePanelOwner::Track(track), before, cx) {
+            return;
+        }
+        if let drag::NativeDeviceDragSource::Existing { device, .. } = drag.source
+            && self.state.as_ref().is_some_and(|state| {
+                device_move_would_be_noop(&state.project, device, track, before)
+            })
+        {
+            self.status = "device order unchanged".into();
+            self.clear_native_device_drag(drag);
+            cx.notify();
+            return;
+        }
+
+        let source = match drag.source {
+            drag::NativeDeviceDragSource::Browser { class, type_id } => {
+                NativeDeviceDropSource::Browser { class, type_id }
+            }
+            drag::NativeDeviceDragSource::PluginEffect(ref selection) => {
+                use hex_plugin_catalog::PluginRole;
+                use hex_session::service::PluginEffectDestination;
+                let (destination, insert_before) = match (selection.role, drop_target.replace) {
+                    (PluginRole::Instrument, Some(instrument)) => (
+                        PluginEffectDestination::ReplaceInstrument {
+                            track: drop_target.track,
+                            instrument,
+                        },
+                        None,
+                    ),
+                    (PluginRole::Instrument, None) => {
+                        (PluginEffectDestination::Instrument(drop_target.track), None)
+                    }
+                    (PluginRole::Effect, Some(replacing)) => (
+                        PluginEffectDestination::ReplaceTrackEffect {
+                            track: drop_target.track,
+                            replacing,
+                        },
+                        None,
+                    ),
+                    (PluginRole::Effect, None) => {
+                        (PluginEffectDestination::Track(drop_target.track), before)
+                    }
+                };
+                self.clear_native_device_drag(drag);
+                self.insert_plugin_effect(selection, destination, insert_before, cx);
+                cx.notify();
+                return;
+            }
+            drag::NativeDeviceDragSource::Existing {
+                device,
+                class,
+                type_id,
+            } => NativeDeviceDropSource::Existing {
+                device,
+                class,
+                type_id,
+            },
+        };
+        let request = Request::DropNativeDevice {
+            project_generation: drag.project_generation,
+            revision: drag.revision,
+            source,
+            track,
+            before,
+            replace: drop_target.replace,
+            control: None,
+        };
+        self.clear_native_device_drag(drag);
+        if self.enqueue_catalog_device(request) {
+            self.error = None;
+            self.device_panel.message = None;
+            self.status = match source {
+                NativeDeviceDropSource::Browser { .. } if drop_target.replace.is_some() => {
+                    "replacing instrument".into()
+                }
+                NativeDeviceDropSource::Browser { .. } => "adding device".into(),
+                NativeDeviceDropSource::Existing { .. } => "moving device".into(),
+            };
+        }
+        cx.notify();
+    }
+}
