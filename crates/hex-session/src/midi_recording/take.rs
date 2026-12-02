@@ -420,6 +420,10 @@ fn push_expression_sample(held: &mut Held, sample_frame: u64) -> Result<(), &'st
             return Ok(());
         }
     }
+    crate::capture_history::compact_expression_plateau(
+        &mut held.expression_points,
+        RecordedExpressionSample::expression,
+    );
     if held.expression_points.len() >= hex_project::MAX_NOTE_EXPRESSION_POINTS {
         return Err("midi take expression point limit reached");
     }
@@ -436,11 +440,7 @@ fn finalize_held_expression(
     let initial = points
         .first()
         .filter(|p| p.frame == start_frame)
-        .map(|p| hex_project::NoteExpression {
-            pitch_offset_cents: p.pitch_offset_cents,
-            timbre: p.timbre,
-            pressure: p.pressure,
-        })
+        .map(RecordedExpressionSample::expression)
         .unwrap_or_default();
     RecordedNoteExpression { initial, points }
 }
@@ -509,6 +509,45 @@ mod preview_tests {
             loop_pass: 0,
         };
         (source, origin)
+    }
+
+    #[test]
+    fn repeated_pressure_retains_both_plateau_ends_and_simultaneous_changes() {
+        let (source, origin) = hardware_origin();
+        let mut take = MidiTake::new(0, 1000, origin).unwrap();
+        let mut push = |time, event| {
+            take.push(
+                AcceptedMidiNote {
+                    source,
+                    occurrence_id: 1,
+                    performance_frame: time,
+                    event,
+                },
+                time,
+            )
+            .unwrap()
+        };
+        push(
+            0,
+            MidiCaptureEvent::On {
+                pitch: 60,
+                velocity: 100,
+            },
+        );
+        for time in 0..=500 {
+            push(time, MidiCaptureEvent::Pressure { value: 80 });
+        }
+        push(500, MidiCaptureEvent::Timbre { value: 42 });
+        push(600, MidiCaptureEvent::Off);
+        let expr = &take.note_expressions()[0];
+        assert_eq!(expr.initial.pressure, 80);
+        assert_eq!(
+            expr.points
+                .iter()
+                .map(|p| (p.frame, p.timbre))
+                .collect::<Vec<_>>(),
+            [(0, 0), (499, 0), (500, 42)]
+        );
     }
 
     #[test]

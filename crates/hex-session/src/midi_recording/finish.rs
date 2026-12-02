@@ -66,13 +66,10 @@ pub fn finish_take_with_expression(
                 {
                     return Err("midi take contains invalid or unordered expression timestamps");
                 }
-                hex_project::NoteExpression {
-                    pitch_offset_cents: point.pitch_offset_cents,
-                    timbre: point.timbre,
-                    pressure: point.pressure,
-                }
-                .validate()
-                .map_err(|_| "midi take contains invalid per-note expression point")?;
+                point
+                    .expression()
+                    .validate()
+                    .map_err(|_| "midi take contains invalid per-note expression point")?;
                 prev_frame = Some(point.frame);
             }
         }

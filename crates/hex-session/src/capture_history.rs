@@ -1,4 +1,4 @@
-//! Common control-thread history operations for retrospective capture.
+//! Common control-thread history operations for capture and recording.
 use std::collections::VecDeque;
 
 /// Keep the newest events, preserving delivery order at equal timestamps.
@@ -45,4 +45,18 @@ pub(crate) fn first_eligible<T: Ord + Copy>(
         rejected.insert(target);
     }
     None
+}
+
+/// Call only when advancing to a new timestamp. The most recent point
+/// may still change if another controller reports at the same instant.
+pub(crate) fn compact_expression_plateau<T>(
+    samples: &mut Vec<T>,
+    value: impl Fn(&T) -> hex_project::NoteExpression,
+) {
+    if let [.., a, b, c] = samples.as_slice()
+        && value(a) == value(b)
+        && value(b) == value(c)
+    {
+        samples.remove(samples.len() - 2);
+    }
 }
