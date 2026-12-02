@@ -1,6 +1,7 @@
 """Exercise the real build script with isolated output and explicit compiler inputs."""
 from pathlib import Path
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -13,6 +14,7 @@ UNSUPPORTED = (
     "CARGO_BUILD_RUSTC_WRAPPER", "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER",
 )
 STRICT_ARGS = "-D__CLIPPY_HACKERY__warnings__CLIPPY_HACKERY__"
+EXE = ".exe" if os.name == "nt" else ""
 
 
 class PcmBuildGateTests(unittest.TestCase):
@@ -21,12 +23,16 @@ class PcmBuildGateTests(unittest.TestCase):
         cls.scratch = tempfile.TemporaryDirectory(prefix="hex-pcm-build-gate-")
         cls.base = Path(cls.scratch.name)
         cls.sysroot = Path(subprocess.check_output(["rustc", "--print", "sysroot"], text=True).strip())
-        cls.compiler = cls.sysroot / "bin/rustc"
-        cls.driver = cls.sysroot / "bin/clippy-driver"
+        cls.compiler = cls.sysroot / f"bin/rustc{EXE}"
+        cls.driver = cls.sysroot / f"bin/clippy-driver{EXE}"
         cls.verbose = subprocess.check_output([str(cls.compiler), "-Vv"], text=True)
         cls.host = next(s.removeprefix("host: ") for s in cls.verbose.splitlines() if s.startswith("host: "))
-        cls.supported = cls.host in {"x86_64-unknown-linux-gnu", "aarch64-apple-darwin"} and "commit-hash: 4a4ef493e3a1488c6e321570238084b38948f6db\n" in cls.verbose
-        cls.binary = cls.base / "build-gate"
+        cls.supported = cls.host in {
+            "x86_64-unknown-linux-gnu",
+            "aarch64-apple-darwin",
+            "x86_64-pc-windows-msvc",
+        } and "commit-hash: 4a4ef493e3a1488c6e321570238084b38948f6db\n" in cls.verbose
+        cls.binary = cls.base / f"build-gate{EXE}"
         subprocess.run([str(cls.compiler), "--edition=2024", "--deny=warnings", str(ROOT / "crates/hex-engine/build.rs"), "-o", str(cls.binary)], check=True)
 
     @classmethod
@@ -81,3 +87,26 @@ class PcmBuildGateTests(unittest.TestCase):
         output, _ = self.run_gate(writable=False)
         self.assertIn("HEX_PCM_ARC_LAYOUT_KNOWN=0", output)
         self.assertIn("cargo:warning=PCM declared Arc layout Unknown:", output)
+
+    def test_sccache_wrapper_qualifies_only_when_real_and_consistent(self):
+        fake = self.base / f"sccache{EXE}"
+        fake.write_text("not a real sccache binary")
+        output, evidence = self.run_gate({"RUSTC_WRAPPER": str(fake)})
+        self.assertIn("HEX_PCM_ARC_LAYOUT_KNOWN=0", output)
+        self.assertIn("decision: Err(", evidence)
+
+        sccache = shutil.which("sccache")
+        if sccache is None:
+            return
+        for changes in (
+            {"RUSTC_WRAPPER": sccache},
+            {"RUSTC_WRAPPER": sccache, "CARGO_BUILD_RUSTC_WRAPPER": sccache},
+            {"RUSTC_WRAPPER": sccache, "RUSTC_WORKSPACE_WRAPPER": str(self.driver), "CLIPPY_ARGS": STRICT_ARGS},
+        ):
+            output, evidence = self.run_gate(changes)
+            self.assertIn("HEX_PCM_ARC_LAYOUT_KNOWN=" + str(int(self.supported)), output)
+            if self.supported:
+                self.assertNotIn("cargo:warning=", output)
+                self.assertIn("qualified sccache RUSTC_WRAPPER passthrough", evidence)
+        output, _ = self.run_gate({"RUSTC_WRAPPER": sccache, "CARGO_BUILD_RUSTC_WRAPPER": "other"})
+        self.assertIn("HEX_PCM_ARC_LAYOUT_KNOWN=0", output)
