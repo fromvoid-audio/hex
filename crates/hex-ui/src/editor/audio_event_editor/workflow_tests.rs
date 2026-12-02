@@ -1855,6 +1855,7 @@ fn event_fade_escape_blur_stale_and_nonfinite_capture_never_commit(cx: &mut Test
                     assert!(v.update_audio_event_fade_pointer(
                         point(px(f32::NAN), target.y),
                         false,
+                        false,
                         window,
                         cx
                     ));
@@ -1879,7 +1880,17 @@ fn event_fade_escape_blur_stale_and_nonfinite_capture_never_commit(cx: &mut Test
             );
             assert!(v.test_probes.last_enqueued_edit.is_none());
         });
-        assert!(visual.debug_bounds("audio-event-fade-out-top-1").is_none());
+        let (held_f, fade_hover, handle_hover) = editor.read_with(&visual, |v, _| {
+            (
+                v.audio_detail.event.fade_key_held,
+                v.audio_detail.event.fade_hover,
+                v.audio_detail.event.fade_handle_hover,
+            )
+        });
+        assert!(
+            visual.debug_bounds("audio-event-fade-out-top-1").is_none(),
+            "cancel {cancel}: held_f={held_f} fade_hover={fade_hover:?} handle_hover={handle_hover:?}"
+        );
     }
 }
 
@@ -2520,7 +2531,13 @@ fn event_fade_lower_pointer_extremes_clamp_and_recover_without_canonical_edits(
     for x in [f32::MAX, -f32::MAX] {
         visual.update(|window, cx| {
             editor.update(cx, |v, cx| {
-                assert!(v.update_audio_event_fade_pointer(point(px(x), down.y), false, window, cx));
+                assert!(v.update_audio_event_fade_pointer(
+                    point(px(x), down.y),
+                    false,
+                    false,
+                    window,
+                    cx
+                ));
                 assert!(v.audio_detail.event.gesture.is_some());
                 assert!(v.audio_detail.event.pending.is_none());
                 assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
@@ -3521,4 +3538,350 @@ fn grouped_event_warp_marker_drag_forks_only_the_selected_source(cx: &mut TestAp
         pump(&editor, &mut visual);
     }
     editor.read_with(&visual, |view, _| assert_eq!(events(view), after));
+}
+
+#[gpui::test]
+fn event_fade_shift_fine_drag_toggles_without_jumping_and_shows_live_readout(
+    cx: &mut TestAppContext,
+) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    focus_events(&mut visual);
+    fade_key(&mut visual, true);
+    assert!(
+        visual.debug_bounds("audio-event-fade-shade-1").is_none(),
+        "neutral fade-free event must not paint an extraneous fade stroke"
+    );
+    assert!(
+        visual.debug_bounds("audio-event-fade-readout-1").is_none(),
+        "readout is hidden while idle"
+    );
+    let down = visual
+        .debug_bounds("audio-event-fade-in-top-1")
+        .unwrap()
+        .center();
+    visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(
+        visual.debug_bounds("audio-event-fade-readout-1").is_some(),
+        "readout appears while dragging an event fade handle"
+    );
+
+    let mid = point(down.x + px(50.0), down.y);
+    visual.simulate_mouse_move(mid, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    let read_fade_in = |v: &EditorView| match v
+        .audio_detail
+        .event
+        .gesture
+        .as_ref()
+        .and_then(|g| g.operation.as_ref())
+    {
+        Some(AudioEventEdit::SetFade {
+            event: 1,
+            fade: Some(f),
+        }) => f.shape().fade_in(),
+        other => panic!("expected held event fade preview, got {other:?}"),
+    };
+    let coarse_in = editor.read_with(&visual, |v, _| read_fade_in(v));
+    assert!(coarse_in > 0);
+
+    // Engage Shift and drag another 50 px: delta must be ~0.2x without jumping.
+    let shift = Modifiers {
+        shift: true,
+        ..Modifiers::default()
+    };
+    let end = point(mid.x + px(50.0), down.y);
+    visual.simulate_mouse_move(end, MouseButton::Left, shift);
+    visual.run_until_parked();
+    let fine_in = editor.read_with(&visual, |v, _| read_fade_in(v));
+    let fine_delta = fine_in.saturating_sub(coarse_in);
+    let expected_fine = (coarse_in as f64 * 0.2).round() as u64;
+    assert!(
+        fine_delta.abs_diff(expected_fine) <= 2,
+        "expected ~0.2x fine step ({expected_fine}), got {fine_delta} (coarse={coarse_in}, fine={fine_in})"
+    );
+
+    // Releasing Shift at a stationary pointer must not jump the preview.
+    visual.simulate_modifiers_change(Modifiers::default());
+    visual.run_until_parked();
+    assert_eq!(editor.read_with(&visual, |v, _| read_fade_in(v)), fine_in);
+
+    visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    assert!(
+        visual.debug_bounds("audio-event-fade-readout-1").is_none(),
+        "readout hides on release"
+    );
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let fade = v
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events()
+            .events[0]
+            .fade
+            .expect("committed event fade")
+            .shape();
+        assert_eq!(fade.fade_in(), fine_in);
+    });
+}
+
+#[gpui::test]
+fn event_fade_double_click_straightens_bent_curve_and_resets_single_ramp_preserving_peer(
+    cx: &mut TestAppContext,
+) {
+    let (_files, mut visual, editor, clip) = open(cx);
+    focus_events(&mut visual);
+    // Author a dual-sided fade: user-bent fade-in (non-S-curve) + S-curve fade-out.
+    let authored = editor.update(&mut visual, |v, _| {
+        let event = v
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events()
+            .events[0];
+        let base = hex_project::ClipFade::new(event.length(), 0, 12_000, 10_000).unwrap();
+        let bent_shape = crate::editor::fade_handles::edited_fade(
+            base.with_curve_laws([
+                base.straighten_ramp(false).curve_laws()[0],
+                hex_project::ClipFade::DEFAULT_S_CURVE,
+            ]),
+            crate::editor::fade_handles::Handle::InCurve,
+            0.0,
+            500,
+        )
+        .unwrap();
+        assert!(bent_shape.ramp_is_curved(false));
+        assert_ne!(
+            bent_shape.curve_laws()[0],
+            hex_project::ClipFade::DEFAULT_S_CURVE
+        );
+        let fade = hex_project::AudioEventFade::new(event.source_start, bent_shape).unwrap();
+        v.event_commit(AudioEventEdit::SetFade {
+            event: event.id,
+            fade: Some(fade),
+        });
+        fade
+    });
+    pump(&editor, &mut visual);
+    fade_key(&mut visual, true);
+
+    // 1. Double-clicking InCurve straightens the user-bent curve while holding
+    // the frozen preview in Pending until worker ACK, preserving fade_out.
+    let diamond = visual
+        .debug_bounds("audio-event-fade-in-curve-1")
+        .unwrap()
+        .center();
+    visual.simulate_event(gpui::MouseDownEvent {
+        position: diamond,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    visual.simulate_mouse_up(diamond, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        let pending = v
+            .audio_detail
+            .event
+            .pending
+            .as_ref()
+            .expect("pending straighten");
+        let preview = pending.preview.events[0]
+            .fade
+            .expect("straightened preview")
+            .shape();
+        assert!(!preview.ramp_is_curved(false));
+        assert_eq!(preview.fade_in(), authored.shape().fade_in());
+        assert_eq!(preview.fade_out(), authored.shape().fade_out());
+        assert_eq!(
+            preview.curve_laws()[1],
+            hex_project::ClipFade::DEFAULT_S_CURVE
+        );
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let fade = v
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events()
+            .events[0]
+            .fade
+            .unwrap()
+            .shape();
+        assert!(!fade.ramp_is_curved(false));
+        assert_eq!(fade.fade_in(), authored.shape().fade_in());
+        assert_eq!(fade.fade_out(), authored.shape().fade_out());
+        assert_eq!(fade.curve_laws()[1], hex_project::ClipFade::DEFAULT_S_CURVE);
+    });
+
+    // 2. Double-clicking InTop resets ONLY fade_in to 0, preserving fade_out.
+    let in_top = visual
+        .debug_bounds("audio-event-fade-in-top-1")
+        .unwrap()
+        .center();
+    visual.simulate_event(gpui::MouseDownEvent {
+        position: in_top,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    visual.simulate_mouse_up(in_top, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        let pending = v
+            .audio_detail
+            .event
+            .pending
+            .as_ref()
+            .expect("pending top reset");
+        let preview = pending.preview.events[0]
+            .fade
+            .expect("fade_out preserved in pending preview")
+            .shape();
+        assert_eq!(preview.fade_in(), 0);
+        assert_eq!(preview.fade_out(), authored.shape().fade_out());
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |v, _| {
+        let fade = v
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events()
+            .events[0]
+            .fade
+            .expect("fade_out preserved after commit")
+            .shape();
+        assert_eq!(fade.fade_in(), 0);
+        assert_eq!(fade.fade_out(), authored.shape().fade_out());
+        assert_eq!(fade.curve_laws()[1], hex_project::ClipFade::DEFAULT_S_CURVE);
+    });
+
+    // 3. Double-clicking OutBottom is a no-op and must not wipe fade_out.
+    let out_bottom = visual
+        .debug_bounds("audio-event-fade-out-bottom-1")
+        .unwrap()
+        .center();
+    visual.simulate_event(gpui::MouseDownEvent {
+        position: out_bottom,
+        button: MouseButton::Left,
+        modifiers: Modifiers::default(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    visual.simulate_mouse_up(out_bottom, MouseButton::Left, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(v.audio_detail.event.pending.is_none());
+        let fade = v
+            .state
+            .as_ref()
+            .unwrap()
+            .project
+            .clip(clip)
+            .unwrap()
+            .audio_events()
+            .events[0]
+            .fade
+            .expect("fade_out untouched")
+            .shape();
+        assert_eq!(fade.fade_out(), authored.shape().fade_out());
+    });
+}
+
+#[gpui::test]
+fn event_fade_sticky_handle_hover_survives_content_top_seam_graze(cx: &mut TestAppContext) {
+    let (_files, mut visual, editor, _clip) = open(cx);
+    focus_events(&mut visual);
+    let event_bounds = visual.debug_bounds("audio-event-1").unwrap();
+    // Hover inside event content to reveal fade handles.
+    let body = point(event_bounds.center().x, event_bounds.bottom() - px(8.0));
+    visual.simulate_mouse_move(body, None, Modifiers::default());
+    visual.run_until_parked();
+    let knob = visual
+        .debug_bounds("audio-event-fade-in-top-1")
+        .expect("handles revealed on content hover")
+        .center();
+    visual.simulate_mouse_move(knob, None, Modifiers::default());
+    visual.run_until_parked();
+    // Simulate content hover clearing at the CONTENT_TOP seam while handle hover holds.
+    editor.update(&mut visual, |v, cx| {
+        assert_eq!(
+            v.audio_detail.event.fade_handle_hover,
+            Some((1, crate::editor::fade_handles::Handle::InTop))
+        );
+        v.audio_detail.event.fade_hover = None;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    assert!(
+        visual.debug_bounds("audio-event-fade-in-top-1").is_some(),
+        "event fade handle must stay visible while hovered even if content hover clears"
+    );
+}
+
+#[test]
+fn event_fade_adaptive_curve_samples_resolve_short_curved_fade_on_long_event() {
+    let mut model =
+        hex_project::Editor::new(hex_project::Project::new(48_000).unwrap(), 4).unwrap();
+    let hex_project::Created::Imported { clip, .. } = model
+        .execute(Command::ImportAudioTrack {
+            name: "long".into(),
+            path: "long.wav".into(),
+            sample_rate: 48_000,
+            frames: 480_000,
+        })
+        .unwrap()
+    else {
+        panic!("import long clip");
+    };
+    let clip_ref = model.project().clip(clip).unwrap();
+    let root = clip_ref.audio_event_root();
+    let mut event = clip_ref.audio_events().events[0];
+    // 20 ms curved fade-in (960 frames) on a 10 s (480_000 frame) event.
+    let shape = hex_project::ClipFade::new(480_000, 0, 960, 0)
+        .unwrap()
+        .with_curve_laws([hex_project::ClipFade::DEFAULT_S_CURVE; 2]);
+    let projected = hex_project::AudioEventFade::new(0, shape).unwrap();
+    event.fade = Some(projected);
+    let samples = fades::event_fade_samples(
+        &root,
+        event,
+        projected,
+        0..480_000,
+        model.project().tempo_map(),
+    );
+    let ramp_interior: Vec<(f32, f32)> = samples
+        .iter()
+        .copied()
+        .filter(|&(x, g)| x > 0.0 && x < 0.0025 && g > 0.01 && g < 0.99)
+        .collect();
+    assert!(
+        ramp_interior.len() >= 16,
+        "expected >= 16 adaptive interior samples inside 20 ms ramp, got {}",
+        ramp_interior.len()
+    );
+    assert!(
+        ramp_interior
+            .windows(2)
+            .all(|w| w[0].0 < w[1].0 && w[0].1 <= w[1].1),
+        "adaptive ramp samples must be strictly ordered in x and monotonic in gain"
+    );
 }

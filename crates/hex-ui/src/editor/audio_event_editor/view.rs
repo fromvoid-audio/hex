@@ -433,7 +433,10 @@ pub(in crate::editor) fn view(
                 fallback
             };
             if let Some(displayed) = displayed {
-                let body = waveform::timeline_waveform_view_cached(
+                let transient_fade = view.audio_detail.event.gesture.as_ref().is_some_and(
+                    |g| matches!(g.kind, Kind::Fade(fade) if fade.event.id == event.id),
+                );
+                let body = waveform::timeline_waveform_view_cached_transient(
                     displayed.waveform,
                     displayed.mapping,
                     displayed.visible.start,
@@ -441,6 +444,7 @@ pub(in crate::editor) fn view(
                     Rc::clone(&view.audio_detail.waveform_geometry_cache),
                     None,
                     ink,
+                    transient_fade,
                 );
                 let waveform = waveform::clip_waveform_activity(body, waveform_active)
                     .debug_selector(move || format!("audio-event-waveform-{event_id}"));

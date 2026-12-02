@@ -18,8 +18,8 @@ pub(super) use super::waveform_source::{
 
 mod paint_geometry;
 pub(super) use paint_geometry::{
-    WaveformAmplitudeScale, fade_envelope_samples, fraction_u64, peak_vertical_bounds,
-    projected_fade_envelope_samples,
+    WaveformAmplitudeScale, fade_domain_positions, fade_envelope_samples, fraction_u64,
+    peak_vertical_bounds, projected_fade_envelope_samples,
 };
 
 /// Same-revision accepted peaks and the original/prospective metadata view.
