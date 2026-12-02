@@ -799,7 +799,7 @@ fn all_notes_off_resets_sustain_within_and_between_captures() {
 }
 
 #[test]
-fn playing_expression_and_bar_count_follow_tempo_and_meter_changes() {
+fn expression_and_bar_count_follow_tempo_and_meter_changes() {
     let (mut editor, track) = instrument_project();
     let q = |n| BeatTime::from_quarters(n).unwrap();
     editor
@@ -838,25 +838,46 @@ fn playing_expression_and_bar_count_follow_tempo_and_meter_changes() {
         cursor_frame: 0,
         overdub: false,
     };
-    let CaptureMidiPlan::Arrangement {
-        bar_count,
-        commands,
-        ..
-    } = build_capture_midi(editor.project(), &phrase, target).unwrap()
+    for playing in [true, false] {
+        phrase.was_playing = playing;
+        let CaptureMidiPlan::Arrangement {
+            bar_count,
+            commands,
+            ..
+        } = build_capture_midi(editor.project(), &phrase, target).unwrap()
+        else {
+            panic!("arrangement")
+        };
+        assert_eq!(bar_count, 2);
+        let Command::PlaceMidiClipWithExpressiveNotes { notes, .. } = &commands[0] else {
+            panic!("expressive notes")
+        };
+        assert_eq!(notes[0].duration, q(7));
+        let offsets: Vec<_> = notes[0]
+            .expression_points
+            .iter()
+            .map(|p| p.offset)
+            .collect();
+        assert_eq!(offsets, [q(2), q(4), q(5)]);
+        let mut applied = Editor::new(editor.project().clone(), 16).unwrap();
+        for cmd in commands {
+            applied.execute(cmd).unwrap();
+        }
+    }
+    phrase.notes[0].expression_samples.clear();
+    let mut late = phrase.notes[0].clone();
+    late.pitch = 62;
+    late.start_ns = 3_000_000_000;
+    phrase.notes.push(late);
+    let CaptureMidiPlan::Arrangement { commands, .. } =
+        build_capture_midi(editor.project(), &phrase, target).unwrap()
     else {
         panic!("arrangement")
     };
-    assert_eq!(bar_count, 2);
-    let Command::PlaceMidiClipWithExpressiveNotes { notes, .. } = &commands[0] else {
-        panic!("expressive notes")
+    let Command::PlaceMidiClipWithNotes { notes, .. } = &commands[0] else {
+        panic!("plain notes")
     };
-    assert_eq!(notes[0].duration, q(7));
-    let offsets: Vec<_> = notes[0]
-        .expression_points
-        .iter()
-        .map(|p| p.offset)
-        .collect();
-    assert_eq!(offsets, [q(2), q(4), q(5)]);
+    assert_eq!((notes[1].start, notes[1].duration), (q(5), q(2)));
     for cmd in commands {
         editor.execute(cmd).unwrap();
     }
