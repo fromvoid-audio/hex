@@ -228,6 +228,7 @@ pub(super) struct CaptureMidiState {
     pending: Option<(u64, TrackId, u64, String)>,
     keyboard_notes: Vec<(u8, TrackId)>,
     planning: bool,
+    stopped_during_planning: bool,
     pending_auto_play: bool,
     last_has_capturable: bool,
 }
@@ -250,6 +251,7 @@ impl CaptureMidiState {
             pending: None,
             keyboard_notes: Vec::new(),
             planning: false,
+            stopped_during_planning: false,
             pending_auto_play: false,
             last_has_capturable: false,
         }
@@ -269,6 +271,12 @@ impl CaptureMidiState {
         self.pending = None;
         self.pending_auto_play = false;
         self.last_has_capturable = false;
+    }
+
+    /// Stop cancels playback intent, not the pending clip transaction.
+    pub(super) fn stop_auto_play(&mut self) {
+        self.stopped_during_planning = self.planning;
+        self.pending_auto_play = false;
     }
 
     pub(super) fn cancel_pending(&mut self) {
@@ -513,6 +521,7 @@ impl EditorView {
             }
         };
 
+        self.capture_midi.stopped_during_planning = false;
         let through = phrase.latest_event_ns;
         if phrase.notes.len() > 512 {
             let generation = self.project_generation;
@@ -612,7 +621,8 @@ impl EditorView {
             return;
         }
         self.capture_midi.pending = Some((self.project_generation, track, through, status));
-        self.capture_midi.pending_auto_play = auto_play;
+        self.capture_midi.pending_auto_play =
+            auto_play && !self.capture_midi.stopped_during_planning;
         self.status = "capturing midi".into();
         self.wake_poll();
     }
@@ -834,6 +844,58 @@ mod tests {
             view.release_capture_keys();
             assert!(!view.capture_midi.needs_poll());
         });
+    }
+
+    #[gpui::test]
+    fn stop_overrides_deferred_play_without_discarding_the_capture(cx: &mut TestAppContext) {
+        for count in [1, 513] {
+            let (mut visual, editor, _env, track) = live_instrument_window(cx, None);
+            editor.update(&mut visual, |view, cx| {
+                view.selected_track = Some(track);
+                for i in 0..count {
+                    view.capture_midi.buffer.push(CaptureMidiEvent {
+                        generation: view.project_generation,
+                        track,
+                        timestamp_ns: i * 125_000_000,
+                        transport: CaptureTransportClock {
+                            playing: false,
+                            arrangement_frame: 0,
+                            sample_rate: 48_000,
+                        },
+                        kind: CaptureMidiEventKind::NoteOn {
+                            channel: 0,
+                            pitch: 60,
+                            velocity: 100,
+                        },
+                    });
+                }
+                view.capture_midi(cx);
+                assert!(view.capture_midi.planning || view.capture_midi.pending_auto_play);
+                view.stop();
+            });
+            visual.run_until_parked();
+            for _ in 0..4 {
+                pump(&editor, &mut visual);
+            }
+            editor.read_with(&visual, |view, _| {
+                assert!(!view.capture_midi.pending_auto_play);
+                assert!(!view.has_capturable_midi());
+                assert_ne!(
+                    view.test_probes.last_transport_command,
+                    Some(hex_engine::PlaybackCommand::PlayFrom(0))
+                );
+                let clips = view
+                    .state
+                    .as_ref()
+                    .unwrap()
+                    .project
+                    .track(track)
+                    .unwrap()
+                    .midi_clips();
+                assert_eq!(clips.len(), 1);
+                assert_eq!(clips[0].notes().len(), count as usize);
+            });
+        }
     }
 
     #[gpui::test]
