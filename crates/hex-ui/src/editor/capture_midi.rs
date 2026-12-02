@@ -1,10 +1,10 @@
-//! Ableton Live-style retrospective Capture MIDI state, lock-free live ingress,
+//! Ableton Live-style retrospective Capture MIDI state, nonblocking live ingress,
 //! and canonical command execution in `hex-ui`.
 //!
 //! Hardware MIDI (`controller_input/monitoring.rs`) and computer MIDI keyboard
 //! (`computer_keyboard.rs`) feed a bounded non-blocking `SyncSender` (`4096`
 //! events) using a shared monotonic nanosecond clock and atomic transport
-//! snapshot. Nothing here touches audio callbacks or blocks CoreMIDI.
+//! snapshot publication. Nothing here touches audio callbacks or blocks CoreMIDI.
 use super::{EditorMode, EditorView};
 use hex_project::{Command, TrackId};
 use hex_session::{
@@ -16,9 +16,9 @@ use hex_session::{
 };
 use std::{
     sync::{
-        Arc,
+        Arc, RwLock,
         atomic::{
-            AtomicBool, AtomicU32, AtomicU64,
+            AtomicBool, AtomicUsize,
             Ordering::{AcqRel, Acquire, Relaxed, Release},
         },
         mpsc::{self, Receiver, SyncSender},
@@ -29,45 +29,38 @@ use std::{
 const MAX_DRAIN_PER_TICK: usize = 512;
 const MAX_INTERPOLATION_NS: u64 = 250_000_000;
 
-/// Raw wire event queued from CoreMIDI or computer keyboard before resolving
-/// `TrackId` against the canonical `Project` on the UI thread.
-struct QueuedCaptureEvent {
+#[derive(Clone, Copy, Default)]
+struct CaptureContext {
     generation: u64,
-    raw_track_id: u64,
-    timestamp_ns: u64,
-    transport: CaptureTransportClock,
-    kind: CaptureMidiEventKind,
+    track: Option<TrackId>,
+    playing: bool,
+    anchor_frame: u64,
+    anchor_ns: u64,
+    sample_rate: u32,
+    recording_midi: bool,
 }
 
-/// Lock-free, bounded ingress handle shared with hardware MIDI monitoring
-/// callbacks and computer-keyboard input. Never blocks or waits on locks.
+/// The UI publishes to the inactive slot. A producer only tries a read
+/// lock, never waits for the UI, and releases it before enqueueing.
 pub(super) struct CaptureMidiIngress {
     epoch: Instant,
-    tx: SyncSender<QueuedCaptureEvent>,
+    tx: SyncSender<CaptureMidiEvent>,
     has_pending: AtomicBool,
-    generation: AtomicU64,
-    track_id: AtomicU64,
-    playing: AtomicBool,
-    anchor_frame: AtomicU64,
-    anchor_ns: AtomicU64,
-    sample_rate: AtomicU32,
-    recording_midi: AtomicBool,
+    incomplete: AtomicBool,
+    current: AtomicUsize,
+    snapshots: [RwLock<CaptureContext>; 2],
 }
 
 impl CaptureMidiIngress {
-    fn new() -> (Arc<Self>, Receiver<QueuedCaptureEvent>) {
+    fn new() -> (Arc<Self>, Receiver<CaptureMidiEvent>) {
         let (tx, rx) = mpsc::sync_channel(MAX_CAPTURE_EVENTS);
         let ingress = Arc::new(Self {
             epoch: Instant::now(),
             tx,
             has_pending: AtomicBool::new(false),
-            generation: AtomicU64::new(0),
-            track_id: AtomicU64::new(0),
-            playing: AtomicBool::new(false),
-            anchor_frame: AtomicU64::new(0),
-            anchor_ns: AtomicU64::new(0),
-            sample_rate: AtomicU32::new(48_000),
-            recording_midi: AtomicBool::new(false),
+            incomplete: AtomicBool::new(false),
+            current: AtomicUsize::new(0),
+            snapshots: Default::default(),
         });
         (ingress, rx)
     }
@@ -86,33 +79,53 @@ impl CaptureMidiIngress {
         sample_rate: u32,
         recording_midi: bool,
     ) {
-        let now = self.now_ns();
-        self.generation.store(generation, Relaxed);
-        self.track_id
-            .store(track.map_or(0, TrackId::value), Relaxed);
-        self.sample_rate.store(sample_rate.max(1), Relaxed);
-        self.anchor_frame.store(arrangement_frame, Relaxed);
-        self.anchor_ns.store(now, Relaxed);
-        self.recording_midi.store(recording_midi, Relaxed);
-        self.playing.store(playing, Release);
+        let next = 1 - self.current.load(Relaxed);
+        *self.snapshots[next]
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = CaptureContext {
+            generation,
+            track,
+            playing,
+            anchor_frame: arrangement_frame,
+            anchor_ns: self.now_ns(),
+            sample_rate: sample_rate.max(1),
+            recording_midi,
+        };
+        self.current.store(next, Release);
     }
 
-    /// Push one live MIDI event from any thread (CoreMIDI or UI) without
-    /// blocking. Silently skips events while active MIDI recording is capturing
-    /// a take or when no valid target instrument track is resolved.
+    fn snapshot(&self) -> Option<CaptureContext> {
+        // Retry if the UI cycled through both slots while we were preempted.
+        for _ in 0..2 {
+            let index = self.current.load(Acquire);
+            if let Ok(context) = self.snapshots[index].try_read()
+                && index == self.current.load(Acquire)
+            {
+                return Some(*context);
+            }
+        }
+        None
+    }
+
     pub(super) fn push_live_event(&self, kind: CaptureMidiEventKind) {
-        if self.recording_midi.load(Acquire) {
+        let Some(context) = self.snapshot() else {
+            self.incomplete.store(true, Release);
+            self.has_pending.store(true, Release);
             return;
-        }
-        let raw_track_id = self.track_id.load(Relaxed);
-        if raw_track_id == 0 {
+        };
+        let CaptureContext {
+            generation,
+            track: Some(track),
+            recording_midi: false,
+            playing,
+            anchor_frame,
+            anchor_ns,
+            sample_rate,
+        } = context
+        else {
             return;
-        }
+        };
         let now_ns = self.now_ns();
-        let playing = self.playing.load(Acquire);
-        let sample_rate = self.sample_rate.load(Relaxed).max(1);
-        let anchor_frame = self.anchor_frame.load(Relaxed);
-        let anchor_ns = self.anchor_ns.load(Relaxed);
         let arrangement_frame = if playing {
             let delta_ns = now_ns.saturating_sub(anchor_ns).min(MAX_INTERPOLATION_NS);
             let delta_frames =
@@ -121,9 +134,9 @@ impl CaptureMidiIngress {
         } else {
             anchor_frame
         };
-        let event = QueuedCaptureEvent {
-            generation: self.generation.load(Relaxed),
-            raw_track_id,
+        let event = CaptureMidiEvent {
+            generation,
+            track,
             timestamp_ns: now_ns,
             transport: CaptureTransportClock {
                 playing,
@@ -132,9 +145,10 @@ impl CaptureMidiIngress {
             },
             kind,
         };
-        if self.tx.try_send(event).is_ok() {
-            self.has_pending.store(true, Release);
+        if self.tx.try_send(event).is_err() {
+            self.incomplete.store(true, Release);
         }
+        self.has_pending.store(true, Release);
     }
 
     /// Map a decoded hardware MIDI wire event into a Capture MIDI event.
@@ -198,7 +212,7 @@ impl CaptureMidiIngress {
 
 pub(super) struct CaptureMidiState {
     ingress: Arc<CaptureMidiIngress>,
-    rx: Receiver<QueuedCaptureEvent>,
+    rx: Receiver<CaptureMidiEvent>,
     buffer: CaptureMidiBuffer,
     pending: Option<(u64, TrackId, u64, String)>,
     pending_auto_play: bool,
@@ -230,8 +244,9 @@ impl CaptureMidiState {
 
     pub(super) fn reset(&mut self) {
         self.buffer.clear();
-        while self.rx.try_recv().is_ok() {}
+        self.ingress.incomplete.store(false, Release);
         self.ingress.has_pending.store(false, Release);
+        for _ in self.rx.try_iter().take(MAX_CAPTURE_EVENTS) {}
         self.pending = None;
         self.pending_auto_play = false;
         self.last_has_capturable = false;
@@ -246,32 +261,27 @@ impl CaptureMidiState {
         self.ingress.has_pending.load(Acquire) || self.pending.is_some() || self.pending_auto_play
     }
 
-    fn drain_ingress(&mut self, project: Option<&hex_project::Project>) -> bool {
-        let _ = self.ingress.has_pending.swap(false, AcqRel);
-        let mut drained = false;
-        for _ in 0..MAX_DRAIN_PER_TICK {
-            match self.rx.try_recv() {
-                Ok(queued) => {
-                    if let Some(track) = project.and_then(|p| {
-                        p.tracks()
-                            .iter()
-                            .find(|t| t.id().value() == queued.raw_track_id)
-                            .map(|t| t.id())
-                    }) {
-                        self.buffer.push(CaptureMidiEvent {
-                            generation: queued.generation,
-                            track,
-                            timestamp_ns: queued.timestamp_ns,
-                            transport: queued.transport,
-                            kind: queued.kind,
-                        });
-                        drained = true;
-                    }
-                }
-                Err(_) => break,
+    fn drain_ingress(&mut self, generation: u64, limit: usize) -> Result<bool, &'static str> {
+        self.ingress.has_pending.swap(false, AcqRel);
+        let mut count = 0;
+        for event in self.rx.try_iter().take(limit) {
+            if event.generation == generation {
+                self.buffer.push(event);
             }
+            count += 1;
         }
-        drained
+        if count == limit {
+            self.ingress.has_pending.store(true, Release);
+        }
+        if self.ingress.incomplete.swap(false, AcqRel) {
+            // A lost release or sustain change makes note pairing unreliable.
+            self.buffer.clear();
+            for _ in self.rx.try_iter().take(MAX_CAPTURE_EVENTS) {}
+            return Err(
+                "midi capture missed input · incomplete history cleared · play the phrase again",
+            );
+        }
+        Ok(count != 0)
     }
 }
 
@@ -331,8 +341,16 @@ impl EditorView {
 
     pub(super) fn tick_capture_midi(&mut self) -> bool {
         self.sync_capture_midi_snapshot();
-        let project = self.state.as_ref().map(|s| Arc::clone(&s.project));
-        let mut changed = self.capture_midi.drain_ingress(project.as_deref());
+        let mut changed = match self
+            .capture_midi
+            .drain_ingress(self.project_generation, MAX_DRAIN_PER_TICK)
+        {
+            Ok(changed) => changed,
+            Err(reason) => {
+                self.error = Some(reason.into());
+                true
+            }
+        };
 
         let audio_settled = self.audio.is_none()
             || (self.audio_pub.pending_playback.is_none()
@@ -369,8 +387,13 @@ impl EditorView {
 
     pub(super) fn capture_midi(&mut self) {
         self.sync_capture_midi_snapshot();
-        let project = self.state.as_ref().map(|s| Arc::clone(&s.project));
-        self.capture_midi.drain_ingress(project.as_deref());
+        if let Err(reason) = self
+            .capture_midi
+            .drain_ingress(self.project_generation, MAX_CAPTURE_EVENTS)
+        {
+            self.error = Some(reason.into());
+            return;
+        }
         if self.midi_editor.recorder.blocks_edits()
             || self.audio_recorder.blocks_edits()
             || self.gain_recorder.blocks_edits()
@@ -591,6 +614,83 @@ mod tests {
         let visual = VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
         (visual, editor, environment, track)
+    }
+
+    #[test]
+    fn capture_context_is_coherent_during_concurrent_publication() {
+        let (input, _rx) = CaptureMidiIngress::new();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for generation in 1..10_000 {
+                    input.update_snapshot(generation, None, true, generation * 64, 48000, false);
+                }
+            });
+            for _ in 0..10_000 {
+                if let Some(context) = input.snapshot() {
+                    assert_eq!(context.anchor_frame, context.generation * 64);
+                }
+            }
+        });
+        assert_eq!(input.snapshot().unwrap().generation, 9999);
+    }
+
+    #[test]
+    fn overflow_rejects_partial_notes_and_a_full_drain_keeps_the_release() {
+        let mut editor =
+            hex_project::Editor::new(hex_project::Project::new(48000).unwrap(), 2).unwrap();
+        let hex_project::Created::Track(track) = editor
+            .execute(Command::AddTrack {
+                name: "keys".into(),
+            })
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let mut state = CaptureMidiState::new();
+        let input = state.ingress();
+        input.update_snapshot(4, Some(track), false, 0, 48000, false);
+        let on = CaptureMidiEventKind::NoteOn {
+            channel: 0,
+            pitch: 60,
+            velocity: 99,
+        };
+        let off = CaptureMidiEventKind::NoteOff {
+            channel: 0,
+            pitch: 60,
+        };
+        for _ in 0..MAX_CAPTURE_EVENTS {
+            input.push_live_event(on);
+        }
+        input.push_live_event(off);
+        assert!(state.drain_ingress(4, MAX_DRAIN_PER_TICK).is_err());
+        assert!(state.rx.try_recv().is_err());
+        input.push_live_event(on);
+        for _ in 0..MAX_DRAIN_PER_TICK {
+            input.push_live_event(CaptureMidiEventKind::Sustain {
+                channel: 0,
+                down: false,
+            });
+        }
+        input.push_live_event(off);
+        assert!(state.drain_ingress(4, MAX_DRAIN_PER_TICK).unwrap());
+        assert!(state.needs_poll());
+        assert!(state.drain_ingress(4, MAX_CAPTURE_EVENTS).unwrap());
+        let now = input.now_ns() + 1_000_000_000;
+        let phrase = state
+            .buffer
+            .extract_latest_phrase(
+                4,
+                track,
+                now,
+                CaptureTransportClock {
+                    playing: false,
+                    arrangement_frame: 0,
+                    sample_rate: 48000,
+                },
+            )
+            .unwrap();
+        assert_eq!(phrase.notes.len(), 1);
+        assert!(phrase.notes[0].end_ns < now);
     }
 
     #[gpui::test]
