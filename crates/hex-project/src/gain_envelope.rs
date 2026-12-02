@@ -74,6 +74,21 @@ impl Project {
         }
         Ok(())
     }
+    pub(crate) fn available_gain_units(&self, track: TrackId) -> Result<usize, Invalid> {
+        let other = self
+            .tracks()
+            .iter()
+            .filter(|owner| owner.id() != track)
+            .try_fold(0_usize, |count, owner| {
+                count
+                    .checked_add(owner.gain_lane.units()?)
+                    .ok_or(Invalid("gain lane count overflow"))
+            })?;
+        MAX_GAIN_POINTS
+            .checked_sub(other)
+            .ok_or(Invalid("project gain lane limit reached"))
+    }
+
     pub(crate) fn replace_gain_envelope(
         &mut self,
         track: TrackId,
@@ -84,19 +99,7 @@ impl Project {
             return Err(Invalid(crate::GAIN_TOUCH_UNSUPPORTED));
         }
         validate_gain_envelope(&points)?;
-        let other = self
-            .tracks()
-            .iter()
-            .filter(|owner| owner.id() != track)
-            .try_fold(0_usize, |count, owner| {
-                count
-                    .checked_add(owner.gain_lane.units()?)
-                    .ok_or(Invalid("gain point count overflow"))
-            })?;
-        if other
-            .checked_add(points.len())
-            .is_none_or(|count| count > MAX_GAIN_POINTS)
-        {
+        if points.len() > self.available_gain_units(track)? {
             return Err(Invalid("project gain envelope point limit reached"));
         }
         self.track_mut(track)?.gain_lane.base = points;
