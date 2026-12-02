@@ -143,9 +143,6 @@ impl ManualPersistenceTracker {
             .binary_search_by_key(&id, |parameter| parameter.id)
             .ok()
             .map(|index| f64::from_bits(authored.parameters()[index].normalized_base_bits))?;
-        if fingerprint == state_fingerprint(original_state) {
-            return Some(constructor);
-        }
         if let Some((observed_fp, bases)) = &self.observed_canonical
             && *observed_fp == fingerprint
             && let Some((_, bits)) = bases
@@ -153,7 +150,15 @@ impl ManualPersistenceTracker {
                 .flatten()
                 .find(|(candidate, _)| *candidate == id)
         {
-            return Some(f64::from_bits(*bits));
+            // Hash the constructor only when its identity can change the
+            // decision between two different bases for this parameter.
+            if *bits != constructor.to_bits()
+                && (fingerprint.0 != original_state.state_version()
+                    || fingerprint.1 != original_state.payload().len()
+                    || fingerprint != state_fingerprint(original_state))
+            {
+                return Some(f64::from_bits(*bits));
+            }
         }
         Some(constructor)
     }
@@ -443,6 +448,30 @@ mod tests {
             &[0; MAX_FOREIGN_AUTOMATION_TARGETS],
         )
         .unwrap()
+    }
+
+    #[test]
+    fn only_a_matching_nonconstructor_observation_overrides_the_original_base() {
+        let original = state(b"init");
+        let authored = caps(&[(7, 0.25)]);
+        let observed = caps(&[(7, 0.75)]);
+        let mut tracker = ManualPersistenceTracker::default();
+        for (bytes, expected) in [
+            (b"init".as_slice(), 0.25),
+            (b"edit", 0.75),
+            (b"longer", 0.75),
+        ] {
+            let canonical = state(bytes);
+            tracker.observe_canonical_bases(&authored, &canonical, &observed);
+            assert_eq!(
+                tracker.base_for(&original, &authored, state_fingerprint(&canonical), 7),
+                Some(expected)
+            );
+            assert_eq!(
+                tracker.base_for(&original, &authored, state_fingerprint(&state(b"else")), 7),
+                Some(0.25)
+            );
+        }
     }
 
     #[test]

@@ -53,6 +53,17 @@ struct ColdFallback {
 }
 
 impl FlushPlan {
+    /// Only single manual edits need a processing-state fingerprint.
+    fn manual_id(&self) -> Option<u32> {
+        if self.exact_readback || self.cohorts.len() != 1 {
+            return None;
+        }
+        match self.cohorts[0].as_slice() {
+            [point] => Some(point.id),
+            _ => None,
+        }
+    }
+
     fn manual_point(id: u32, normalized: f64) -> Result<Self, String> {
         let mut parameters = Parameters::default();
         parameters
@@ -123,8 +134,7 @@ pub struct ManualBaseCapture {
     identity: hex_plugin_state::Identity,
     presentation: PresentationPlan,
     flushes: FlushPlan,
-    before_fingerprint: state_approval::StateFingerprint,
-    manual_point_id: Option<u32>,
+    manual_point: Option<(u32, state_approval::StateFingerprint)>,
     flushed_normalized: Option<f64>,
     phase: Phase,
 }
@@ -306,11 +316,9 @@ impl Hosting {
                 )?;
                 (scratch, false, false, None, None, Phase::Prepare)
             };
-        let before_fingerprint = state_approval::state_fingerprint(canonical);
-        let manual_point_id = (!flushes.exact_readback
-            && flushes.cohorts.len() == 1
-            && flushes.cohorts[0].as_slice().len() == 1)
-            .then(|| flushes.cohorts[0].as_slice()[0].id);
+        let manual_point = flushes
+            .manual_id()
+            .map(|id| (id, state_approval::state_fingerprint(canonical)));
         Ok(ManualBaseCapture {
             binding: scratch,
             output_identity: source.output_identity,
@@ -326,8 +334,7 @@ impl Hosting {
             identity,
             presentation: original.presentation,
             flushes,
-            before_fingerprint,
-            manual_point_id,
+            manual_point,
             flushed_normalized: None,
             phase,
         })
@@ -478,8 +485,7 @@ impl Hosting {
             identity,
             presentation: original.presentation,
             flushes,
-            before_fingerprint: state_approval::state_fingerprint(canonical),
-            manual_point_id: None,
+            manual_point: None,
             flushed_normalized: None,
             phase,
         })
@@ -690,7 +696,7 @@ impl ManualBaseCapture {
                         });
                         let reply =
                             verified.ok_or("native manual base input was not acknowledged")?;
-                        if let Some(id) = self.manual_point_id {
+                        if let Some((id, _)) = self.manual_point {
                             self.flushed_normalized = reply
                                 .as_slice()
                                 .iter()
@@ -771,12 +777,14 @@ impl ManualBaseCapture {
     ) -> Option<Result<NativeDeviceState, ManualBaseCaptureError>> {
         match (result, self.original_binding, self.source) {
             (Ok(state), Some(binding), Some(source)) => {
-                let manual_flush = self.manual_point_id.zip(self.flushed_normalized).map(
-                    |(id, flushed_normalized)| state_approval::ManualFlushObservation {
-                        id,
-                        flushed_normalized,
-                        before_fingerprint: self.before_fingerprint,
-                        after_fingerprint: state_approval::state_fingerprint(&state),
+                let manual_flush = self.manual_point.zip(self.flushed_normalized).map(
+                    |((id, before_fingerprint), flushed_normalized)| {
+                        state_approval::ManualFlushObservation {
+                            id,
+                            flushed_normalized,
+                            before_fingerprint,
+                            after_fingerprint: state_approval::state_fingerprint(&state),
+                        }
                     },
                 );
                 self.phase = Phase::Approve(CompletedManualBase {
@@ -792,5 +800,27 @@ impl ManualBaseCapture {
                 Some(result)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_single_manual_flushes_request_a_persistence_fingerprint() {
+        assert_eq!(
+            FlushPlan::manual_point(7, 0.4).unwrap().manual_id(),
+            Some(7)
+        );
+        assert_eq!(
+            FlushPlan::ordered(&[vec![(7, 0.4)]]).unwrap().manual_id(),
+            None
+        );
+        assert_eq!(
+            FlushPlan::ordered(&[vec![(7, 0.4)], vec![(8, 0.2)]])
+                .unwrap()
+                .manual_id(),
+            None
+        );
     }
 }
