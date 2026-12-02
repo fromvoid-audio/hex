@@ -1,0 +1,526 @@
+//! Recovery, project sample-rate changes, undo/redo, and media relinking worker handlers.
+
+use super::*;
+
+pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) {
+    match request {
+        Request::ContinueRecovery => {}
+
+        Request::ChangeProjectSampleRate {
+            project_generation: captured,
+            revision: captured_revision,
+            ..
+        } if captured != ctx.worker.project_generation
+            || super::super::reconcile_barrier_revision(
+                captured_revision,
+                ctx.outcome.revision_before_request,
+                ctx.worker.revision,
+            ) != ctx.worker.revision =>
+        {
+            ctx.outcome.error = Some("project changed · sample rate request cancelled".into());
+        }
+
+        Request::ChangeProjectSampleRate { .. } | Request::Undo | Request::Redo
+            if ctx.outcome.rate_transition.is_some() =>
+        {
+            let admission = ctx.worker.export_lane.admission_with_resident_owners(
+                ctx.worker.compiled.as_ref().map(|(_, p)| {
+                    hex_engine::native_device_resources::ControlSamplerSelection {
+                        sources: ctx.worker.current_sources.as_ref(),
+                        prepared: Some(p.as_ref()),
+                    }
+                }),
+                ctx.worker.resident_seek.as_ref(),
+                ctx.worker.resident_preview.as_ref(),
+            );
+            if let Some(transition) = ctx.outcome.rate_transition.take() {
+                let cancellation = RequestCancellation::new(
+                    Arc::clone(&ctx.worker.session.shutdown),
+                    Arc::clone(&ctx.worker.document_intent),
+                    ctx.worker.document_intent.load(Ordering::Acquire),
+                );
+                match project_rate::replace(
+                    &mut ctx.worker.session,
+                    transition,
+                    ctx.worker.history_capacity,
+                    ctx.worker.media_base.as_deref(),
+                    hex_engine::AudioSourceContext {
+                        project_generation: ctx.worker.project_generation,
+                        editor_revision: ctx.worker.revision,
+                    },
+                    &cancellation,
+                    &mut ctx.worker.events,
+                    ctx.worker.resident_snapshot.as_ref(),
+                    admission,
+                ) {
+                    Ok(Some(prepared)) => {
+                        resident_audio::adopt_document_snapshot(
+                            &mut ctx.worker.resident_snapshot,
+                            prepared.resident,
+                        );
+                        ctx.worker.unsaved = true;
+                        ctx.outcome.project_replaced = true;
+                        ctx.outcome.replacement_revision = Some(prepared.prepared);
+                        ctx.outcome.replacement_sources = Some(prepared.sources);
+                        ctx.outcome.status = Some("project sample rate updated".into());
+                    }
+                    Ok(None) => {
+                        ctx.outcome.status = Some("project sample rate already selected".into())
+                    }
+                    Err(reason) => ctx.outcome.error = Some(reason),
+                }
+            }
+        }
+
+        Request::ChangeProjectSampleRate { .. } => {
+            ctx.outcome.error = Some("project sample rate choice could not be resolved".into());
+        }
+        // `truncated_import::admit` unwraps every recovery at receipt.
+        Request::RecoverTruncatedImport(_) => {
+            ctx.outcome.error = Some("truncated import recovery was not admitted".into());
+        }
+
+        Request::RestartRecovery(intent) => {
+            let result = if ctx.worker.device_gesture.snapshot().is_some()
+                || ctx.worker.tuning_gesture.snapshot().is_some()
+            {
+                Err("finish the active value edit before restarting recovery".into())
+            } else if let Some(untitled) = ctx.worker.recovery.as_deref() {
+                ctx.worker.recovery_tracker.restart(
+                    recovery::RecoveryContext {
+                        session: &ctx.worker.session,
+                        base: ctx.worker.media_base.as_deref(),
+                        document: ctx.worker.document.as_ref(),
+                        untitled,
+                        journal: &mut ctx.worker.journal,
+                        generation: ctx.worker.project_generation,
+                    },
+                    ctx.worker.revision,
+                    intent,
+                )
+            } else {
+                Err("automatic recovery is not enabled".into())
+            };
+            match result {
+                Ok(()) => {
+                    ctx.outcome.status =
+                        Some("automatic recovery restarted · previous journal preserved".into())
+                }
+                Err(reason) => ctx.outcome.error = Some(reason),
+            }
+        }
+
+        Request::RelinkMedia(relinks) => {
+            let count = relinks.len();
+            let result = if ctx.worker.events.resident_publication_enabled() {
+                ctx.worker
+                    .events
+                    .resident_audio()
+                    .ok_or(SessionError::Invalid("native worker unavailable"))
+                    .and_then(|sink| {
+                        resident_audio::relink_files(
+                            &mut ctx.worker.session,
+                            relinks,
+                            hex_engine::AudioSourceContext {
+                                project_generation: ctx.worker.project_generation,
+                                editor_revision: ctx.worker.revision.saturating_add(1),
+                            },
+                            sink,
+                            ctx.worker.export_lane.admission_with_resident_owners(
+                                ctx.worker.compiled.as_ref().map(|(_, prepared)| {
+                                    hex_engine::native_device_resources::ControlSamplerSelection {
+                                        sources: ctx.worker.current_sources.as_ref(),
+                                        prepared: Some(prepared),
+                                    }
+                                }),
+                                ctx.worker.resident_seek.as_ref(),
+                                ctx.worker.resident_preview.as_ref(),
+                            ),
+                            &mut ctx.worker.resident_snapshot,
+                        )
+                    })
+            } else {
+                let allowance = ctx
+                    .worker
+                    .session
+                    .max_resident_frames()
+                    .saturating_sub(ctx.worker.session.resident_frames());
+                resident_audio::decode_relinks(&ctx.worker.session, relinks, allowance).and_then(
+                    |prepared| {
+                        let expected = ctx.worker.session.project().clone();
+                        ctx.worker.session.relink_offline_media_revision(
+                            prepared,
+                            &expected,
+                            ctx.worker
+                                .compiled
+                                .as_ref()
+                                .map(|(_, artifact)| artifact.as_ref()),
+                        )
+                    },
+                )
+            };
+            match result {
+                Ok(prepared) => {
+                    ctx.worker.unsaved = true;
+                    ctx.outcome.replacement_revision = Some(prepared);
+                    ctx.outcome.status = Some(format!("relinked {count} files"));
+                }
+                Err(reason) => ctx.outcome.error = Some(reason.to_string()),
+            }
+        }
+
+        request @ (Request::Undo | Request::Redo)
+            if ctx.worker.events.resident_publication_enabled()
+                && (ctx.worker.session.uses_ordinary_worker_publication()
+                    || ctx.worker.resident_snapshot.is_some())
+                && ctx
+                    .worker
+                    .session
+                    .editor
+                    .next_history_requires_stopped_bounce(matches!(&request, Request::Redo)) =>
+        {
+            let context = hex_engine::AudioSourceContext {
+                project_generation: ctx.worker.project_generation,
+                editor_revision: ctx.worker.revision.saturating_add(1),
+            };
+            let admission = ctx.worker.export_lane.admission_with_resident_owners(
+                ctx.worker.compiled.as_ref().map(|(_, p)| {
+                    hex_engine::native_device_resources::ControlSamplerSelection {
+                        sources: ctx.worker.current_sources.as_ref(),
+                        prepared: Some(p),
+                    }
+                }),
+                ctx.worker.resident_seek.as_ref(),
+                ctx.worker.resident_preview.as_ref(),
+            );
+            let prefence = ctx
+                .worker
+                .events
+                .take_stopped_fence(hex_engine::AudioSourceContext {
+                    project_generation: ctx.worker.project_generation,
+                    editor_revision: ctx.worker.revision,
+                });
+            let result = ctx
+                .worker
+                .events
+                .resident_audio()
+                .ok_or(SessionError::Invalid("native worker unavailable"))
+                .and_then(|sink| {
+                    resident_audio::bounce_history(
+                        &mut ctx.worker.session,
+                        matches!(request, Request::Redo),
+                        context,
+                        sink,
+                        admission,
+                        &mut ctx.worker.resident_snapshot,
+                        prefence,
+                    )
+                });
+            match result {
+                Ok(Some(prepared)) => {
+                    ctx.worker.unsaved = true;
+                    ctx.outcome.replacement_revision = Some(prepared);
+                    ctx.outcome.status = Some("bounce history committed".into());
+                }
+                Ok(None) => ctx.outcome.status = Some("no history change".into()),
+                Err(reason) => ctx.outcome.error = Some(reason.to_string()),
+            }
+        }
+
+        request @ (Request::Undo | Request::Redo)
+            if ctx.worker.events.resident_publication_enabled()
+                && (ctx.worker.session.uses_ordinary_worker_publication()
+                    || ctx.worker.resident_snapshot.is_some())
+                && ctx
+                    .worker
+                    .session
+                    .section_history_requires_publication(matches!(&request, Request::Redo)) =>
+        {
+            let context = hex_engine::AudioSourceContext {
+                project_generation: ctx.worker.project_generation,
+                editor_revision: ctx.worker.revision.saturating_add(1),
+            };
+            let admission = ctx.worker.export_lane.admission_with_resident_owners(
+                ctx.worker.compiled.as_ref().map(|(_, prepared)| {
+                    hex_engine::native_device_resources::ControlSamplerSelection {
+                        sources: ctx.worker.current_sources.as_ref(),
+                        prepared: Some(prepared),
+                    }
+                }),
+                ctx.worker.resident_seek.as_ref(),
+                ctx.worker.resident_preview.as_ref(),
+            );
+            match arrangement_sections::history(
+                &mut ctx.worker.session,
+                matches!(request, Request::Redo),
+                context,
+                &mut ctx.worker.events,
+                &mut ctx.worker.resident_snapshot,
+                admission,
+            ) {
+                Ok(Some(prepared)) => {
+                    ctx.worker.unsaved = true;
+                    ctx.outcome.replacement_revision = Some(prepared);
+                    ctx.outcome.status = Some("section history committed".into());
+                }
+                Ok(None) => ctx.outcome.status = Some("no history change".into()),
+                Err(reason) => ctx.outcome.error = Some(reason.to_string()),
+            }
+        }
+
+        request @ (Request::Undo | Request::Redo)
+            if ctx.worker.events.resident_publication_enabled()
+                && (ctx.worker.session.uses_ordinary_worker_publication()
+                    || ctx.worker.resident_snapshot.is_some())
+                && ctx.worker.resident_snapshot.is_some()
+                && ctx
+                    .worker
+                    .session
+                    .section_history_marker_only(matches!(&request, Request::Redo)) =>
+        {
+            let admission = ctx.worker.export_lane.admission_with_resident_owners(
+                ctx.worker.compiled.as_ref().map(|(_, prepared)| {
+                    hex_engine::native_device_resources::ControlSamplerSelection {
+                        sources: ctx.worker.current_sources.as_ref(),
+                        prepared: Some(prepared),
+                    }
+                }),
+                ctx.worker.resident_seek.as_ref(),
+                ctx.worker.resident_preview.as_ref(),
+            );
+            match arrangement_sections::marker_history(
+                &mut ctx.worker.session,
+                matches!(request, Request::Redo),
+                hex_engine::AudioSourceContext {
+                    project_generation: ctx.worker.project_generation,
+                    editor_revision: ctx.worker.revision.saturating_add(1),
+                },
+                &mut ctx.worker.events,
+                &mut ctx.worker.resident_snapshot,
+                admission,
+            ) {
+                Ok(Some(prepared)) => {
+                    ctx.worker.unsaved = true;
+                    ctx.outcome.replacement_revision = Some(prepared);
+                    ctx.outcome.status = Some("section history committed".into());
+                }
+                Ok(None) => ctx.outcome.status = Some("no history change".into()),
+                Err(reason) => ctx.outcome.error = Some(reason.to_string()),
+            }
+        }
+
+        request @ (Request::Undo | Request::Redo)
+            if ctx.worker.events.resident_publication_enabled()
+                && (ctx.worker.session.uses_ordinary_worker_publication()
+                    || ctx.worker.resident_snapshot.is_some()) =>
+        {
+            let redo = matches!(request, Request::Redo);
+            let context = hex_engine::AudioSourceContext {
+                project_generation: ctx.worker.project_generation,
+                editor_revision: ctx.worker.revision,
+            };
+            let admission = ctx.worker.export_lane.admission_with_resident_owners(
+                ctx.worker.compiled.as_ref().map(|(_, prepared)| {
+                    hex_engine::native_device_resources::ControlSamplerSelection {
+                        sources: ctx.worker.current_sources.as_ref(),
+                        prepared: Some(prepared),
+                    }
+                }),
+                ctx.worker.resident_seek.as_ref(),
+                ctx.worker.resident_preview.as_ref(),
+            );
+            let mut pending_history = None;
+            let result = ctx
+                .worker
+                .events
+                .resident_audio()
+                .ok_or(SessionError::Invalid("native worker unavailable"))
+                .and_then(|sink| {
+                    pending_history = ctx.worker.session.stage_resident_graph_history(
+                        redo,
+                        context,
+                        sink,
+                        admission,
+                        ctx.worker.resident_snapshot.as_ref(),
+                        ctx.outcome.request_document_intent,
+                    )?;
+                    if pending_history.is_some() {
+                        return Ok(None);
+                    }
+                    ctx.worker.session.history_resident_snapshot(
+                        redo,
+                        hex_engine::AudioSourceContext {
+                            editor_revision: ctx.worker.revision.saturating_add(1),
+                            ..context
+                        },
+                        sink,
+                        admission,
+                        ctx.worker.resident_snapshot.as_ref(),
+                    )
+                });
+            match result {
+                Ok(Some(snapshot)) => {
+                    ctx.worker.unsaved = true;
+                    ctx.outcome.replacement_revision = Some(Arc::clone(&snapshot.prepared));
+                    ctx.worker.resident_snapshot = Some(snapshot);
+                    ctx.outcome.status = Some("history committed".into());
+                }
+                Ok(None) if pending_history.is_some() => {
+                    ctx.worker.pending_device_insert = pending_history;
+                    ctx.outcome.request_complete = false;
+                    ctx.outcome.status = Some("history pending · waiting for audio".into());
+                }
+                Ok(None) => ctx.outcome.status = Some("no history change".into()),
+                Err(reason) => ctx.outcome.error = Some(reason.to_string()),
+            }
+        }
+
+        request @ (Request::Undo | Request::Redo)
+            if ctx.worker.session.audio_mode() == DocumentAudioMode::VerifiedStreaming
+                && ctx
+                    .worker
+                    .session
+                    .has_verified_hosted_history(matches!(request, Request::Redo))
+                && ctx
+                    .worker
+                    .events
+                    .resident_audio()
+                    .is_some_and(|sink| sink.confirms_verified_device_inserts()) =>
+        {
+            let result = ctx
+                .worker
+                .events
+                .resident_audio()
+                .ok_or(SessionError::Invalid("native worker unavailable"))
+                .and_then(|sink| {
+                    ctx.worker.session.stage_verified_hosted_history(
+                        matches!(request, Request::Redo),
+                        &ctx.worker.state,
+                        ctx.worker
+                            .compiled
+                            .as_ref()
+                            .map(|(_, prepared)| prepared.as_ref()),
+                        sink,
+                        ctx.outcome.request_document_intent,
+                    )
+                });
+            match result {
+                Ok(staged) => {
+                    ctx.worker.pending_device_insert = Some(staged);
+                    ctx.outcome.request_complete = false;
+                    ctx.outcome.status = Some("history pending · waiting for audio".into());
+                }
+                Err(reason) => ctx.outcome.error = Some(reason.to_string()),
+            }
+        }
+
+        request @ (Request::Undo | Request::Redo) => {
+            let redo = matches!(request, Request::Redo);
+            let group_history = if ctx.worker.session.audio_mode()
+                == DocumentAudioMode::VerifiedStreaming
+                && let Some(sink) = ctx.worker.events.resident_audio()
+                && sink.confirms_verified_device_inserts()
+            {
+                ctx.worker.session.stage_verified_group_history(
+                    redo,
+                    &ctx.worker.state,
+                    ctx.worker
+                        .compiled
+                        .as_ref()
+                        .map(|(_, prepared)| prepared.as_ref()),
+                    sink,
+                    ctx.outcome.request_document_intent,
+                )
+            } else {
+                Ok(None)
+            };
+            match group_history {
+                Ok(Some(staged)) => {
+                    ctx.worker.pending_device_insert = Some(staged);
+                    ctx.outcome.request_complete = false;
+                    ctx.outcome.status = Some("history pending · waiting for audio".into());
+                }
+                Err(reason) => ctx.outcome.error = Some(reason.to_string()),
+                Ok(None) => {
+                    let previous = ctx
+                        .worker
+                        .compiled
+                        .as_ref()
+                        .filter(|_| ctx.worker.comparison_binding.is_some())
+                        .map(|(_, artifact)| artifact);
+                    let finish =
+                        |source: &Project, target: &Project, prepared: &Arc<PreparedRevision>| {
+                            prepare_tuning_input_publication(
+                                source,
+                                target,
+                                prepared,
+                                ctx.worker.project_generation,
+                                ctx.worker.revision,
+                                ctx.worker.keyboard_activation.as_ref(),
+                                ctx.worker.keyboard_tuning_hint.as_ref(),
+                                ctx.worker.audition_activation.as_ref(),
+                                false,
+                            )
+                        };
+                    let history_result = if ctx.worker.session.audio_mode()
+                        == DocumentAudioMode::VerifiedStreaming
+                        && let Some(sink) = ctx.worker.events.resident_audio()
+                    {
+                        ctx.worker.session.comparison_history_verified(
+                            redo,
+                            previous,
+                            hex_engine::AudioSourceContext {
+                                project_generation: ctx.worker.project_generation,
+                                editor_revision: ctx.worker.revision.saturating_add(1),
+                            },
+                            sink,
+                            finish,
+                        )
+                    } else {
+                        ctx.worker
+                            .session
+                            .comparison_history(redo, previous, finish)
+                    };
+                    match history_result {
+                        Ok(Some(outcome)) => {
+                            ctx.worker.unsaved = true;
+                            if outcome.metadata_only {
+                                ctx.outcome.comparison_changed = true;
+                            } else {
+                                ctx.outcome.replacement_revision = Some(outcome.prepared);
+                            }
+                            ctx.outcome.tuning_input_publication = outcome.completed.flatten();
+                            ctx.outcome.status = Some(
+                                if redo {
+                                    "redo committed"
+                                } else {
+                                    "undo committed"
+                                }
+                                .into(),
+                            );
+                        }
+                        Ok(None) => {
+                            ctx.outcome.status = Some(
+                                if redo {
+                                    "nothing to redo"
+                                } else {
+                                    "nothing to undo"
+                                }
+                                .into(),
+                            )
+                        }
+                        Err(reason) => {
+                            ctx.outcome.error = Some(hex_storage::text::lowercase_outside_verbatim(
+                                &reason.to_string(),
+                            ))
+                        }
+                    }
+                }
+            }
+        }
+
+        _ => {
+            ctx.outcome.error = Some("unexpected worker dispatch route".into());
+        }
+    }
+}
