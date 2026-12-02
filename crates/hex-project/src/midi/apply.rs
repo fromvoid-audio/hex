@@ -311,7 +311,15 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             // region. This includes a clipped occurrence already sounding at
             // the cut and every later loop onset, without repeating the carry
             // note at subsequent loop iterations.
-            let playback = original.source_playback()?;
+            let right_offset = original
+                .playback_offset
+                .raw()
+                .checked_add(left_length.raw())
+                .ok_or(Invalid("midi split source window overflow"))?;
+            let playback = original
+                .source()
+                .playback_for_duration(right_length)?
+                .with_playback_offset(BeatTime::from_raw(right_offset))?;
             let mut occurrence_bound = 0_usize;
             for note in original.notes() {
                 let count = usize::try_from(
@@ -341,67 +349,69 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
             for note in original.notes() {
                 let occurrences = playback.note_occurrences(note.start, note.duration)?;
                 for occurrence in occurrences.iter() {
-                    let absolute_start = original
-                        .start
+                    let kept_start = beat
                         .raw()
                         .checked_add(occurrence.timeline_start().raw())
                         .ok_or(Invalid("midi note timeline overflow"))?;
-                    let absolute_end = absolute_start
+                    let kept_end = kept_start
                         .checked_add(occurrence.gate_duration().raw())
                         .ok_or(Invalid("midi note gate overflow"))?;
-                    let kept_start = absolute_start.max(beat.raw());
-                    let kept_end = absolute_end.min(end);
-                    if kept_start < kept_end {
-                        // Materializing a clipped carry as a new authored note
-                        // loses the fact that its gate was clipped. A positive
-                        // sub-frame fragment would then be rejected as an
-                        // unplayable authored note. Retain the existing finite
-                        // source window instead, so playback can distinguish
-                        // the clipped occurrence without dropping its data.
-                        let clipped = kept_end - kept_start < note.duration.raw();
-                        if note.active
-                            && clipped
-                            && project
+                    // Materializing a clipped carry as a new authored note
+                    // loses the fact that its gate was clipped. A positive
+                    // sub-frame fragment would then be rejected as an
+                    // unplayable authored note. Retain the existing finite
+                    // source window instead, so playback can distinguish
+                    // the clipped occurrence without dropping its data.
+                    let clipped = kept_end - kept_start < note.duration.raw();
+                    if note.active
+                        && clipped
+                        && project
+                            .tempo_map()
+                            .beat_to_frame(BeatTime::from_raw(kept_start))?
+                            == project
                                 .tempo_map()
-                                .beat_to_frame(BeatTime::from_raw(kept_start))?
-                                == project
-                                    .tempo_map()
-                                    .beat_to_frame(BeatTime::from_raw(kept_end))?
-                        {
-                            let mut retained = original.clone();
-                            let window_start = retained.playback_offset.raw();
-                            let window_end = window_start
-                                .checked_add(retained.length.raw())
-                                .ok_or(Invalid("midi split source window overflow"))?;
-                            retained.content_view =
-                                Some(crate::ContentWindow::new(window_start, window_end, false)?);
-                            return crate::clip_reverse::split_midi(project, track, retained, beat);
-                        }
-                        let lead_trim = kept_start - absolute_start;
-                        let new_duration = BeatTime::from_raw(kept_end - kept_start);
-                        let expression_points: Vec<NoteExpressionPoint> = note
-                            .expression_points
-                            .iter()
-                            .filter_map(|p| {
-                                let shifted = p.offset.raw().checked_sub(lead_trim)?;
-                                (shifted <= new_duration.raw()).then_some(NoteExpressionPoint {
-                                    offset: BeatTime::from_raw(shifted),
-                                    ..*p
-                                })
-                            })
-                            .collect();
-                        notes.push(MidiNote {
-                            id: NoteId(0),
-                            active: note.active,
-                            start: BeatTime::from_raw(kept_start - beat.raw()),
-                            duration: new_duration,
-                            pitch: note.pitch,
-                            channel: note.channel,
-                            velocity: note.velocity,
-                            expression: note.expression,
-                            expression_points,
-                        });
+                                .beat_to_frame(BeatTime::from_raw(kept_end))?
+                    {
+                        let mut retained = original.clone();
+                        let window_start = retained.playback_offset.raw();
+                        let window_end = window_start
+                            .checked_add(retained.length.raw())
+                            .ok_or(Invalid("midi split source window overflow"))?;
+                        retained.content_view =
+                            Some(crate::ContentWindow::new(window_start, window_end, false)?);
+                        return crate::clip_reverse::split_midi(project, track, retained, beat);
                     }
+                    let lead_trim = if occurrence.starts_inside_gate() {
+                        playback
+                            .source_phase_at_elapsed(BeatTime::ZERO)
+                            .and_then(|phase| phase.raw().checked_sub(note.start.raw()))
+                            .ok_or(Invalid("midi split carry has no source phase"))?
+                    } else {
+                        0
+                    };
+                    let new_duration = occurrence.gate_duration();
+                    let expression_points: Vec<NoteExpressionPoint> = note
+                        .expression_points
+                        .iter()
+                        .filter_map(|p| {
+                            let shifted = p.offset.raw().checked_sub(lead_trim)?;
+                            (shifted <= new_duration.raw()).then_some(NoteExpressionPoint {
+                                offset: BeatTime::from_raw(shifted),
+                                ..*p
+                            })
+                        })
+                        .collect();
+                    notes.push(MidiNote {
+                        id: NoteId(0),
+                        active: note.active,
+                        start: occurrence.timeline_start(),
+                        duration: new_duration,
+                        pitch: note.pitch,
+                        channel: note.channel,
+                        velocity: note.velocity,
+                        expression: note.expression,
+                        expression_points,
+                    });
                 }
             }
             let final_notes = note_count(project)
@@ -437,12 +447,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
                 left_length,
                 original.length,
             )?;
-            let right_lanes = materialize_expression_lanes(
-                original.expression_lanes(),
-                original.source_playback()?,
-                left_length,
-                original.length,
-            )?;
+            let right_lanes = materialize_expression_lanes(original.expression_lanes(), playback)?;
             let mut left = original;
             left.length = left_length;
             let right = MidiClip {
@@ -932,29 +937,9 @@ pub(crate) fn note_indices(
 
 fn materialize_expression_lanes(
     lanes: &[MidiExpressionLane],
-    playback: MidiSourcePlayback,
-    start: BeatTime,
-    end: BeatTime,
+    projected: MidiSourcePlayback,
 ) -> Result<Vec<MidiExpressionLane>, Invalid> {
-    if lanes.is_empty() {
-        return Ok(Vec::new());
-    }
-    let length = end
-        .raw()
-        .checked_sub(start.raw())
-        .filter(|&n| n > 0)
-        .ok_or(Invalid("midi split expression interval must be positive"))?;
-    let right_length = BeatTime::from_raw(length);
-    let Some(phase) = playback.source_phase_at_elapsed(start) else {
-        return Ok(Vec::new());
-    };
-    let projected = MidiSourcePlayback::new_with_initial_end(
-        playback.source_length(),
-        phase,
-        playback.loop_range(),
-        right_length,
-        playback.initial_end(),
-    )?;
+    let right_length = projected.arrangement_duration();
     let mut materialized = Vec::new();
     let mut total_points = 0usize;
     for lane in lanes {
