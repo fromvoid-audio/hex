@@ -2,7 +2,7 @@
 //! task staging, and slot reclamation for native device chains.
 
 use super::super::*;
-use super::mix::{TrackMixOptions, advance_release_range};
+use super::mix::{TrackMixOptions, advance_release_range, with_zeroed_track_buffer};
 use super::source::{
     RouteSourceContext, SourceStage, render_release_raw, render_route_source_chunk,
 };
@@ -138,42 +138,47 @@ impl SessionPlayback {
                 continue;
             }
             let work_start = self.render_work.track(index);
-            let mut track_buffer = [[0.0; 2]; 256];
-            let render_output = &mut track_buffer[..ctx.frame_count];
-            let prep_res = self.prepare_parallel_track_source(
-                ctx,
-                index,
-                track,
-                release_range,
-                render_output,
-                pages.as_deref_mut(),
-            );
-            self.render_work.finish(work_start);
-            if let Err(err) = prep_res {
-                prep_err = Some(err);
-                break;
-            }
-            let effect_count = self.device_chains[index].len();
-            let moved = std::mem::replace(
-                &mut self.device_chains[index],
-                hex_lattice::NativeRuntimeChain::empty(),
-            );
-            match exec.push_task(
-                index,
-                moved,
-                render_output,
-                ctx.chunk_timing.frame_offset,
-                0,
-                effect_count,
-                false,
-                &[],
-            ) {
-                Ok(slot) => staged_slots[index] = Some(slot),
-                Err(returned) => {
-                    self.device_chains[index] = returned;
-                    prep_err = Some(SessionPlaybackError::DeviceRuntime);
-                    break;
+            let mut failed = false;
+            with_zeroed_track_buffer(ctx.frame_count, |render_output| {
+                let prep_res = self.prepare_parallel_track_source(
+                    ctx,
+                    index,
+                    track,
+                    release_range,
+                    render_output,
+                    pages.as_deref_mut(),
+                );
+                self.render_work.finish(work_start);
+                if let Err(err) = prep_res {
+                    prep_err = Some(err);
+                    failed = true;
+                    return;
                 }
+                let effect_count = self.device_chains[index].len();
+                let moved = std::mem::replace(
+                    &mut self.device_chains[index],
+                    hex_lattice::NativeRuntimeChain::empty(),
+                );
+                match exec.push_task(
+                    index,
+                    moved,
+                    render_output,
+                    ctx.chunk_timing.frame_offset,
+                    0,
+                    effect_count,
+                    false,
+                    &[],
+                ) {
+                    Ok(slot) => staged_slots[index] = Some(slot),
+                    Err(returned) => {
+                        self.device_chains[index] = returned;
+                        prep_err = Some(SessionPlaybackError::DeviceRuntime);
+                        failed = true;
+                    }
+                }
+            });
+            if failed {
+                break;
             }
         }
         if let Some(err) = prep_err {
@@ -429,56 +434,56 @@ impl SessionPlayback {
         release_cursor: &mut usize,
         wave_err: &mut Option<SessionPlaybackError>,
     ) {
-        let mut track_buffer = [[0.0; 2]; 256];
-        let render_output = &mut track_buffer[..output.len()];
-        let Some(exec) = wave.as_deref_mut() else {
-            if wave_err.is_none() {
-                *wave_err = Some(SessionPlaybackError::DeviceRuntime);
+        with_zeroed_track_buffer(output.len(), |render_output| {
+            let Some(exec) = wave.as_deref_mut() else {
+                if wave_err.is_none() {
+                    *wave_err = Some(SessionPlaybackError::DeviceRuntime);
+                }
+                return;
+            };
+            let (owner_index, chain, err) = exec.reclaim_task(slot, render_output);
+            self.device_chains[owner_index] = chain;
+            let _ = advance_release_range(&self.release_scratch, release_cursor, index);
+            if wave_err.is_some() {
+                return;
             }
-            return;
-        };
-        let (owner_index, chain, err) = exec.reclaim_task(slot, render_output);
-        self.device_chains[owner_index] = chain;
-        let _ = advance_release_range(&self.release_scratch, release_cursor, index);
-        if wave_err.is_some() {
-            return;
-        }
-        if err.is_some() {
-            *wave_err = Some(SessionPlaybackError::DeviceRuntime);
-            return;
-        }
-        let work_start = self.render_work.track(index);
-        let finish_res = (|| {
-            let track = revision
-                .arrangement()
-                .tracks()
-                .get(index)
-                .ok_or(SessionPlaybackError::UnknownTrack)?;
-            let recording_track =
-                self.revision.gain_recording_track() == Some(self.route_scratch[index].id);
-            let recording_override = self.gain_recording_override.filter(|_| recording_track);
-            let smoothing = self.track_fader_scratch[index].active()
-                && !track.has_gain_automation()
-                && recording_override.is_none();
-            self.mix_rendered_track_chunk(
-                index,
-                track,
-                revision.arrangement().sample_rate(),
-                arrangement_frame,
-                frame_offset,
-                render_output,
-                output,
-                capture,
-                TrackMixOptions {
-                    live_target: false,
-                    already_mixed: false,
-                    smoothing,
-                },
-            )
-        })();
-        if let Err(err) = finish_res {
-            *wave_err = Some(err);
-        }
-        self.render_work.finish(work_start);
+            if err.is_some() {
+                *wave_err = Some(SessionPlaybackError::DeviceRuntime);
+                return;
+            }
+            let work_start = self.render_work.track(index);
+            let finish_res = (|| {
+                let track = revision
+                    .arrangement()
+                    .tracks()
+                    .get(index)
+                    .ok_or(SessionPlaybackError::UnknownTrack)?;
+                let recording_track =
+                    self.revision.gain_recording_track() == Some(self.route_scratch[index].id);
+                let recording_override = self.gain_recording_override.filter(|_| recording_track);
+                let smoothing = self.track_fader_scratch[index].active()
+                    && !track.has_gain_automation()
+                    && recording_override.is_none();
+                self.mix_rendered_track_chunk(
+                    index,
+                    track,
+                    revision.arrangement().sample_rate(),
+                    arrangement_frame,
+                    frame_offset,
+                    render_output,
+                    output,
+                    capture,
+                    TrackMixOptions {
+                        live_target: false,
+                        already_mixed: false,
+                        smoothing,
+                    },
+                )
+            })();
+            if let Err(err) = finish_res {
+                *wave_err = Some(err);
+            }
+            self.render_work.finish(work_start);
+        });
     }
 }

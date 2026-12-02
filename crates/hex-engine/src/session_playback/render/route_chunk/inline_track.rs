@@ -2,7 +2,7 @@
 //! and top-level `SessionPlayback::render_route_chunk` orchestration.
 
 use super::super::*;
-use super::mix::{TrackMixOptions, advance_release_range};
+use super::mix::{TrackMixOptions, advance_release_range, with_zeroed_track_buffer};
 use super::parallel_wave::ParallelWaveContext;
 use super::source::{
     RouteSourceContext, SourceStage, render_release_captured, render_release_raw,
@@ -269,58 +269,58 @@ impl SessionPlayback {
         if (buffered || ordered)
             && (has_current_route || has_current_release || has_current_effect_work || live_target)
         {
-            let mut track_buffer = [[0.0; 2]; 256];
-            let render_output = &mut track_buffer[..output.len()];
-            if ordered {
-                self.render_ordered_track_buffer(
-                    ctx,
+            return with_zeroed_track_buffer(output.len(), |render_output| {
+                if ordered {
+                    self.render_ordered_track_buffer(
+                        ctx,
+                        index,
+                        track,
+                        midi_route,
+                        audition,
+                        OrderedTrackFlags {
+                            stateful_effects,
+                            has_source_effects,
+                            live_target,
+                            shared_source,
+                            smoothing,
+                            power_off_slot,
+                        },
+                        release_range,
+                        render_output,
+                        pages,
+                        observer,
+                        external,
+                    )?;
+                } else {
+                    self.render_unordered_track_buffer(
+                        ctx,
+                        index,
+                        track,
+                        already_mixed,
+                        metered_instrument,
+                        release_range,
+                        render_output,
+                        pages,
+                        observer,
+                        external,
+                    )?;
+                }
+                self.mix_rendered_track_chunk(
                     index,
                     track,
-                    midi_route,
-                    audition,
-                    OrderedTrackFlags {
-                        stateful_effects,
-                        has_source_effects,
+                    self.revision.arrangement().sample_rate(),
+                    arrangement_frame,
+                    frame_offset,
+                    render_output,
+                    output,
+                    capture,
+                    TrackMixOptions {
                         live_target,
-                        shared_source,
+                        already_mixed,
                         smoothing,
-                        power_off_slot,
                     },
-                    release_range,
-                    render_output,
-                    pages,
-                    observer,
-                    external,
-                )?;
-            } else {
-                self.render_unordered_track_buffer(
-                    ctx,
-                    index,
-                    track,
-                    already_mixed,
-                    metered_instrument,
-                    release_range,
-                    render_output,
-                    pages,
-                    observer,
-                    external,
-                )?;
-            }
-            return self.mix_rendered_track_chunk(
-                index,
-                track,
-                self.revision.arrangement().sample_rate(),
-                arrangement_frame,
-                frame_offset,
-                render_output,
-                output,
-                capture,
-                TrackMixOptions {
-                    live_target,
-                    already_mixed,
-                    smoothing,
-                },
-            );
+                )
+            });
         }
 
         let selected = capture
@@ -813,6 +813,9 @@ impl SessionPlayback {
             .device_chains
             .get_mut(index)
             .ok_or(SessionPlaybackError::UnknownTrack)?;
+        if chain.is_empty() {
+            return Ok(());
+        }
         let range = 0..chain.len();
         crate::native_parameter_input::process_range_with_external(
             self.native_parameter_state
