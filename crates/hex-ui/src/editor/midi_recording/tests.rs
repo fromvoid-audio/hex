@@ -270,7 +270,7 @@ fn live_midi_recording_paints_completed_and_held_notes_on_arrangement_lane(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::editor::midi_canvas::creation_tests::{fixture, pump};
-    let (mut visual, editor, _environment, _clip) = fixture(cx);
+    let (mut visual, editor, _environment, clip_id) = fixture(cx);
     editor.update(&mut visual, |view, _| {
         let track = view.selected_track.unwrap();
         assert!(view.enqueue(Request::Edit(Command::InsertInstrument {
@@ -362,6 +362,39 @@ fn live_midi_recording_paints_completed_and_held_notes_on_arrangement_lane(
         assert_eq!(notes[1].0, 19_200);
         assert_eq!(notes[1].2, 64);
         assert!(notes[1].3);
+        // The live piano overlay and an unquantized commit use the same
+        // source origin when the beginning of the clip has been slipped.
+        let mut slipped = hex_project::Editor::new((*state.project).clone(), 8).unwrap();
+        let q = |n| hex_project::BeatTime::from_quarters(n).unwrap();
+        slipped
+            .execute(Command::SetMidiClipSource {
+                clip: clip_id,
+                source_length: q(8),
+                source_start: q(2),
+                loop_start: q(0),
+                loop_end: q(8),
+                looping: false,
+                length: q(4),
+            })
+            .unwrap();
+        let project = slipped.project();
+        let clip = project.midi_clip(clip_id).unwrap();
+        let pitch = crate::editor::PitchViewport::default_for_height(480.0);
+        let drawn = preview.piano_notes(clip, project.tempo_map(), pitch, 0..i128::MAX);
+        let target = MidiTakeBinding::capture(project, track, clip_id).unwrap();
+        let Some(Command::AddMidiNotes { notes, .. }) =
+            hex_session::midi_recording::finish_take(project, &target, preview.completed, 19_200)
+                .unwrap()
+        else {
+            panic!("add notes")
+        };
+        assert_eq!(drawn[0].0.start, notes[0].start);
+        assert_eq!(drawn[0].0.duration, notes[0].duration);
+        assert!(
+            preview
+                .piano_notes(clip, project.tempo_map(), pitch, 0..i128::from(q(2).raw()))
+                .is_empty()
+        );
         let prior = [RecordedMidiNote {
             end_frame: 48_000,
             ..preview.completed[0]
