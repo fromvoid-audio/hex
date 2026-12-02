@@ -2151,7 +2151,7 @@ fn hover_after_splitting_faded_clip_keeps_corner_handles_visible_on_both_halves(
 }
 
 #[gpui::test]
-fn shift_fine_fade_drag_toggles_without_jumping_and_shows_live_readout(cx: &mut TestAppContext) {
+fn shift_fine_fade_drag_stays_continuous_without_a_drag_tooltip(cx: &mut TestAppContext) {
     let (project, _, _, clip) = super::super::clip_drag_ui_test::audio_project();
     let (handle, editor) =
         super::super::clip_drag_ui_test::editor_window(cx, project, Arc::default());
@@ -2161,21 +2161,17 @@ fn shift_fine_fade_drag_toggles_without_jumping_and_shows_live_readout(cx: &mut 
         Box::leak(format!("fade-in-top-{}", clip.value()).into_boxed_str());
     let readout_sel: &'static str =
         Box::leak(format!("fade-drag-readout-{}", clip.value()).into_boxed_str());
-    assert!(
-        visual.debug_bounds(readout_sel).is_none(),
-        "readout is hidden while idle"
-    );
     let origin = visual.debug_bounds(handle_sel).unwrap().center();
     visual.simulate_mouse_down(origin, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    assert!(
-        visual.debug_bounds(readout_sel).is_some(),
-        "readout appears during active fade drag"
-    );
 
     let mid = point(origin.x + px(50.0), origin.y);
     visual.simulate_mouse_move(mid, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
+    assert!(
+        visual.debug_bounds(readout_sel).is_none(),
+        "drag leaves the waveform unobscured"
+    );
     let coarse_in = editor.read_with(&visual, |v, _| {
         v.fade_preview(clip).expect("coarse preview").fade_in()
     });
@@ -2211,10 +2207,6 @@ fn shift_fine_fade_drag_toggles_without_jumping_and_shows_live_readout(cx: &mut 
 
     visual.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    assert!(
-        visual.debug_bounds(readout_sel).is_none(),
-        "readout hides on release"
-    );
     editor.read_with(&visual, |v, _| {
         assert!(v.interaction.active_fade_drag.is_none());
         assert!(matches!(

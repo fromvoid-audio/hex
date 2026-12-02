@@ -670,11 +670,10 @@ impl EditorView {
                 viewport,
                 cx,
             );
-            let readout = self.fade_drag_readout(state, clip_id);
             if raise_fade {
-                foreground = foreground.children(handles).children(readout);
+                foreground = foreground.children(handles);
             } else {
-                content = content.children(handles).children(readout);
+                content = content.children(handles);
             }
         }
         let foreground = raise_fade.then(|| {
