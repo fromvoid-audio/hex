@@ -220,7 +220,7 @@ pub(super) fn restore_tracks(
                 active: clip.active,
                 playback_offset: crate::BeatTime::from_raw(clip.playback_offset_raw),
                 volume: clip.volume.clone(),
-                name: clip.name.clone(),
+                name: clip.name.as_str().into(),
                 flavor: clip.flavor,
                 id: ClipId(clip.id),
                 start,

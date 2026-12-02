@@ -422,7 +422,7 @@ pub(crate) fn apply(
                 project,
                 &selected,
                 |clip| clip.name = label.clone(),
-                |clip| clip.name.clone_from(&name),
+                |clip| clip.name = label.clone(),
             );
             return Ok(Created::None);
         }

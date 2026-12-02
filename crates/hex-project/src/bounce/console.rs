@@ -100,10 +100,10 @@ pub(super) fn adopt(
             }
             match &cell.content {
                 SessionCellContent::Midi(c) if c.id() == clip => {
-                    Some((c.active(), c.flavor(), c.name().to_owned()))
+                    Some((c.active(), c.flavor(), c.name.clone()))
                 }
                 SessionCellContent::Audio(c) if c.id() == clip => {
-                    Some((c.active(), c.flavor(), c.name().to_owned()))
+                    Some((c.active(), c.flavor(), c.name.clone()))
                 }
                 _ => None,
             }

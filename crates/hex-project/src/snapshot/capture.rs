@@ -286,7 +286,7 @@ impl Project {
                                 playback_offset_raw: clip.playback_offset.raw(),
                                 one_shot_boundary: clip.source.one_shot_boundary,
                                 volume: clip.volume.clone(),
-                                name: clip.name.clone(),
+                                name: clip.name().to_owned(),
                                 flavor: clip.flavor,
                                 id: clip.id.0,
                                 start_raw: clip.start.raw(),
@@ -380,7 +380,7 @@ impl Project {
                                     volume: clip.volume.clone(),
                                     flavor: clip.flavor,
                                     id: clip.id.value(),
-                                    name: clip.name.clone(),
+                                    name: clip.name().to_owned(),
                                     source: MidiSourceSnapshot {
                                         one_shot_boundary: clip.source.one_shot_boundary,
                                         source_length_raw: clip.source.source_length.raw(),

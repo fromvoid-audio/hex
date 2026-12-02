@@ -956,7 +956,7 @@ fn birth_source(
     length: BeatTime,
 ) -> bool {
     if let Some(original) = copied.and_then(|id| project.midi_clip(id)) {
-        name == original.name
+        name == original.name()
             && flavor == original.flavor
             && source_shell(source, &original.source)
             && source.notes.len() == original.notes().len()

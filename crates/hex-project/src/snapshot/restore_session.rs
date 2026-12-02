@@ -156,7 +156,7 @@ pub(super) fn restore_session(
                     volume: clip.volume,
                     flavor: clip.flavor,
                     id: ClipId(clip.id),
-                    name: clip.name,
+                    name: clip.name.into(),
                     source: std::sync::Arc::new(crate::MidiSource {
                         content: alias_content.unwrap_or_else(|| {
                             std::sync::Arc::new(crate::MidiContent {
@@ -199,7 +199,7 @@ pub(super) fn restore_session(
                     active: clip.active,
                     flavor: clip.flavor,
                     id: ClipId(clip.id),
-                    name: clip.name,
+                    name: clip.name.into(),
                     asset: AssetId(clip.asset),
                     source_start: clip.source_start,
                     source_end: clip.source_end,
