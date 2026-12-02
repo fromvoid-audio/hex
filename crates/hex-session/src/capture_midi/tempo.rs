@@ -108,19 +108,22 @@ fn beat_grid_score(rel: f64) -> f64 {
     let d = (rel - rel.round()).abs();
     let whole = || (-(d / 0.085).powi(2)).exp();
     let eighth = || 0.62 * (-((0.5 - d) / 0.060).powi(2)).exp();
-    // When several grids round to the same beat, the coarser grid
-    // has both the larger weight and the wider tolerance.
-    if d <= 0.125 {
+    // On each side of 0.25, one competing score rises as the other
+    // falls. Bracket each crossing and compare both only inside it.
+    if d <= 0.17 {
         return whole();
     }
-    if d >= 0.375 {
-        // The eighth is within 1/8 beat and the whole is at least 3/8
-        // away, so even the minimum eighth score beats the whole.
+    if d >= 0.355 {
         return eighth();
     }
     let sixteenth = 0.30 * (-((d - 0.25) / 0.045).powi(2)).exp();
-    let best = whole().max(sixteenth);
-    if d <= 0.25 { best } else { best.max(eighth()) }
+    if d < 0.175 {
+        whole().max(sixteenth)
+    } else if d > 0.35 {
+        eighth().max(sixteenth)
+    } else {
+        sixteenth
+    }
 }
 
 const INTERVALS: &[(f64, f64)] = &[
@@ -234,8 +237,10 @@ fn interval_pruning_matches_exhaustive_scores() {
 
 #[test]
 fn beat_grid_pruning_matches_exhaustive_subdivisions() {
-    for step in 0..=8192 {
-        let at = f64::from(step) / 1024.0;
+    for at in (0..=8192)
+        .map(|step| f64::from(step) / 1024.0)
+        .chain([0.17, 0.175, 0.35, 0.355])
+    {
         for rel in [at.next_down(), at, at.next_up()] {
             let exhaustive = {
                 let d_whole = (rel - rel.round()).abs();
