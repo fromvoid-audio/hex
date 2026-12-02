@@ -5,13 +5,49 @@ use super::{
     MAX_CAPTURE_EVENTS, PHRASE_GAP_NS, pairing::pair_phrase_notes,
 };
 use hex_project::{Project, TrackId};
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
+
+// The pedal state immediately before the first retained event per instrument.
+// A release or disconnect removes the entry once no channels remain held.
+type HeldPedals = BTreeMap<(u64, TrackId), u16>;
+
+fn carry_pedal(held: &mut HeldPedals, event: &CaptureMidiEvent) {
+    let key = (event.generation, event.track);
+    match event.kind {
+        CaptureMidiEventKind::Sustain {
+            channel,
+            down: true,
+        } => {
+            // Bound stale owners even across repeated track creation and deletion.
+            if held.len() == MAX_CAPTURE_EVENTS && !held.contains_key(&key) {
+                held.pop_first();
+            }
+            *held.entry(key).or_default() |= 1 << channel;
+        }
+        CaptureMidiEventKind::Sustain {
+            channel,
+            down: false,
+        } => {
+            if let Some(mask) = held.get_mut(&key) {
+                *mask &= !(1 << channel);
+                if *mask == 0 {
+                    held.remove(&key);
+                }
+            }
+        }
+        CaptureMidiEventKind::AllNotesOff => {
+            held.remove(&key);
+        }
+        _ => {}
+    }
+}
 
 /// Bounded retrospective MIDI event ring buffer owned on the control/UI side.
 /// Never accessed by the real-time audio callback.
 #[derive(Default)]
 pub struct CaptureMidiBuffer {
     pub(super) events: VecDeque<CaptureMidiEvent>,
+    held: HeldPedals,
     consumed_through_ns: Option<u64>,
 }
 
@@ -29,6 +65,7 @@ impl CaptureMidiBuffer {
             if self.events[0].timestamp_ns > event.timestamp_ns {
                 return;
             }
+            carry_pedal(&mut self.held, &self.events[0]);
             self.events.pop_front();
         }
         // Hardware and keyboard inputs may reach the UI in different batches.
@@ -48,11 +85,13 @@ impl CaptureMidiBuffer {
 
     pub fn clear(&mut self) {
         self.events.clear();
+        self.held.clear();
         self.consumed_through_ns = None;
     }
 
     pub fn clear_for_generation(&mut self, generation: u64) {
         self.events.retain(|e| e.generation != generation);
+        self.held.retain(|(owner, _), _| *owner != generation);
         if self.events.is_empty() {
             self.consumed_through_ns = None;
         }
@@ -69,28 +108,13 @@ impl CaptureMidiBuffer {
 
     /// Retire the captured track only. Other instruments may have older phrases.
     pub fn consume_track(&mut self, generation: u64, track: TrackId, through_ns: u64) {
-        let consumed = |e: &CaptureMidiEvent| {
-            e.generation == generation && e.track == track && e.timestamp_ns <= through_ns
-        };
-        // Keep only the last held pedal per channel, in its original position
-        // ahead of any notes that arrived while the capture was pending.
-        let mut held = [None; 16];
-        for (i, event) in self.events.iter().enumerate() {
-            if consumed(event) {
-                match event.kind {
-                    CaptureMidiEventKind::Sustain { channel, down } => {
-                        held[usize::from(channel)] = down.then_some(i);
-                    }
-                    CaptureMidiEventKind::AllNotesOff => held.fill(None),
-                    _ => {}
-                }
-            }
-        }
-        let mut index = 0;
         self.events.retain(|e| {
-            let keep = !consumed(e) || matches!(e.kind, CaptureMidiEventKind::Sustain {channel,..} if held[usize::from(channel)] == Some(index));
-            index += 1;
-            keep
+            if e.generation == generation && e.track == track && e.timestamp_ns <= through_ns {
+                carry_pedal(&mut self.held, e);
+                false
+            } else {
+                true
+            }
         });
     }
 
@@ -186,7 +210,13 @@ impl CaptureMidiBuffer {
         }
 
         // Carry forward any sustain pedal state already held at `phrase_start_idx`.
-        let mut initial_sustain = [false; 16];
+        let held = self
+            .held
+            .get(&(generation, track))
+            .copied()
+            .unwrap_or_default();
+        let mut initial_sustain: [bool; 16] =
+            std::array::from_fn(|channel| held & (1 << channel) != 0);
         for ev in &track_events[..phrase_start_idx] {
             match ev.kind {
                 CaptureMidiEventKind::Sustain { channel, down } => {
