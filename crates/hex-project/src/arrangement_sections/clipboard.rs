@@ -191,24 +191,8 @@ pub(super) fn capture_interval(
                 .start()
                 .checked_add(clip.duration())
                 .ok_or(Invalid("audio section clip end overflow"))?;
-            let fence = |frame: u64| {
-                let Some(edit) = clip
-                    .audio_edit()
-                    .filter(|edit| edit.live_musical_start().is_some())
-                else {
-                    return frame;
-                };
-                let nominal = |actual: u64, offset: i8| i128::from(actual) - i128::from(offset);
-                if i128::from(frame) == nominal(clip.start(), edit.placement_start_offset) {
-                    clip.start()
-                } else if i128::from(frame) == nominal(clip_end, edit.placement_end_offset) {
-                    clip_end
-                } else {
-                    frame
-                }
-            };
-            let s_fenced = fence(start_frame);
-            let e_fenced = fence(end_frame);
+            let s_fenced = audio_fence(clip, clip_end, start_frame);
+            let e_fenced = audio_fence(clip, clip_end, end_frame);
             let a = clip.start().max(s_fenced);
             let b = clip_end.min(e_fenced);
             if a >= b {
