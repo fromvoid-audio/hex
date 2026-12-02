@@ -347,8 +347,12 @@ pub fn build_capture_automation(
                         "clear recorded gain touch spans before capturing track gain automation",
                     );
                 }
-                let points =
-                    build_spliced_gain_envelope(owner.gain_envelope(), &samples, lane.discrete)?;
+                let points = build_spliced_gain_envelope(
+                    project.tempo_map(),
+                    owner.gain_envelope(),
+                    &samples,
+                    lane.discrete,
+                )?;
                 total_points += captured_count(&points, lane_start, lane_end, |p| p.beat);
                 commands.push(Command::ReplaceTrackGainEnvelope { track, points });
                 captured_targets.push(lane.target);
@@ -704,7 +708,7 @@ fn eval_gain_envelope(points: &[GainPoint], beat: BeatTime) -> Option<f32> {
     let first = points.first()?;
     let next = points.partition_point(|point| point.beat <= beat);
     if next == 0 {
-        return Some(first.incoming_gain.unwrap_or(first.gain));
+        return Some(first.gain);
     }
     let left = &points[next - 1];
     if beat == left.beat {
@@ -786,6 +790,7 @@ fn eval_envelope<P: CapturePoint>(points: &[P], beat: BeatTime) -> Option<f32> {
 }
 
 fn build_spliced_gain_envelope(
+    tempo: &hex_project::TempoMap,
     existing: &[GainPoint],
     samples: &[(BeatTime, f32)],
     discrete: bool,
@@ -795,22 +800,55 @@ fn build_spliced_gain_envelope(
     let prefix = &existing[..existing.partition_point(|p| p.beat < span_start)];
     let (before, suffix) = existing.split_at(existing.partition_point(|p| p.beat <= span_end));
 
-    let right_guard = span_end
-        .raw()
-        .checked_add(1)
-        .map(BeatTime::from_raw)
-        .filter(|beat| suffix.first().is_none_or(|next| next.beat > *beat))
-        .and_then(|beat| {
+    // Playback holds the first point's gain before its frame. Its incoming
+    // value only affects a preceding linear segment.
+    let left_guard = existing
+        .first()
+        .filter(|p| prefix.is_empty() && span_start != BeatTime::ZERO && p.gain != samples[0].1)
+        .map(|p| GainPoint {
+            beat: BeatTime::ZERO,
+            gain: p.gain,
+            incoming_gain: None,
+            outgoing: GainInterpolation::Step,
+        });
+
+    // A one-tick restoration would usually replace the captured endpoint
+    // during frame quantization and redirect the entire preceding ramp.
+    let right_guard = if existing.is_empty() || span_end.raw() == u64::MAX {
+        None
+    } else {
+        let frame = tempo
+            .beat_to_frame(span_end)
+            .map_err(|_| CAPTURE_TIME_ERROR)?;
+        let next_frame = frame.checked_add(1).ok_or(CAPTURE_TIME_ERROR)?;
+        let suffix_frame = suffix
+            .first()
+            .map(|p| tempo.beat_to_frame(p.beat))
+            .transpose()
+            .map_err(|_| CAPTURE_TIME_ERROR)?;
+        if suffix_frame == Some(frame) {
+            return Err("gain capture ends on the same audio frame as existing automation");
+        }
+        if suffix_frame == Some(next_frame) {
+            None
+        } else {
+            let beat = tempo
+                .frame_to_beat(next_frame)
+                .map_err(|_| CAPTURE_TIME_ERROR)?;
             Some(GainPoint {
                 beat,
-                gain: eval_gain_envelope(existing, beat)?,
+                gain: eval_gain_envelope(existing, beat).ok_or(CAPTURE_TIME_ERROR)?,
                 incoming_gain: None,
                 outgoing: before
                     .last()
                     .map_or(GainInterpolation::Step, |p| p.outgoing),
             })
-        });
-    let reserved = prefix.len() + suffix.len() + usize::from(right_guard.is_some());
+        }
+    };
+    let reserved = prefix.len()
+        + suffix.len()
+        + usize::from(left_guard.is_some())
+        + usize::from(right_guard.is_some());
     if reserved + samples.len().min(2) > MAX_GAIN_POINTS_PER_TRACK {
         return Err("track gain automation point limit reached");
     }
@@ -830,14 +868,19 @@ fn build_spliced_gain_envelope(
         GainInterpolation::Linear
     };
 
-    let mut out = Vec::with_capacity(prefix.len() + thinned.len() + suffix.len() + 1);
+    let mut out = Vec::with_capacity(reserved + thinned.len());
+    out.extend(left_guard);
     out.extend_from_slice(prefix);
     for (idx, &(beat, gain)) in thinned.iter().enumerate() {
         out.push(GainPoint {
             incoming_gain: if idx == 0 { incoming_at_start } else { None },
             beat,
             gain: gain.clamp(0.0, 2.0),
-            outgoing: interp,
+            outgoing: if beat == span_end && !existing.is_empty() {
+                GainInterpolation::Step
+            } else {
+                interp
+            },
         });
     }
     out.extend(right_guard);
