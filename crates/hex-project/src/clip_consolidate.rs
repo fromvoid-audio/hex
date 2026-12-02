@@ -140,6 +140,7 @@ fn group(
     {
         return Err(Invalid("midi note limit reached"));
     }
+    let lanes = grouped_lanes(&clips, start)?;
     let mut notes = Vec::new();
     notes
         .try_reserve_exact(count)
@@ -149,23 +150,34 @@ fn group(
         .iter()
         .any(|clip| !clip.volume().points().is_empty() || clip.volume().clip_gain() != merged_gain);
     for clip in &clips {
-        let offset = clip.start().raw() - start;
+        let offset = clip
+            .start()
+            .raw()
+            .checked_sub(start)
+            .ok_or(Invalid("grouped midi placement precedes selection"))?;
         let playback = clip.source_playback()?;
         for note in clip.notes() {
             for occurrence in playback
                 .note_occurrences(note.start(), note.duration())?
                 .iter()
             {
-                let mut copy = note.clone();
-                copy.id = NoteId(0);
-                copy.active &= clip.active();
-                copy.start = BeatTime::from_raw(
-                    offset
-                        .checked_add(occurrence.timeline_start().raw())
-                        .ok_or(Invalid("grouped note start overflow"))?,
-                );
-                copy.duration = occurrence.gate_duration();
-                notes.push(copy);
+                notes.push(crate::MidiNote {
+                    id: NoteId(0),
+                    active: note.active() && clip.active(),
+                    start: BeatTime::from_raw(
+                        offset
+                            .checked_add(occurrence.timeline_start().raw())
+                            .ok_or(Invalid("grouped note start overflow"))?,
+                    ),
+                    duration: occurrence.gate_duration(),
+                    expression_points: crate::midi::materialize_note_expression(
+                        note,
+                        playback,
+                        occurrence.timeline_start(),
+                        occurrence.gate_duration(),
+                    )?,
+                    ..*note
+                });
             }
         }
         // Implicit unity must stay implicit: ordinary MIDI preparation does
@@ -239,11 +251,54 @@ fn group(
     for note in &mut notes {
         note.id = NoteId(project.allocate_id()?);
     }
-    Arc::make_mut(&mut merged.source).notes = notes;
+    let source = Arc::make_mut(&mut merged.source);
+    source.notes = notes;
+    source.expression_lanes = lanes;
     let result = merged.id;
     project.track_mut(track)?.content.midi_clips.push(merged);
     validate_grouped_placements(project)?;
     Ok(Created::Clip(result))
+}
+
+/// Selected clips arrive in non-overlapping song order. Points within each
+/// lane can therefore be appended without sorting the combined timeline.
+fn grouped_lanes(
+    clips: &[&MidiClip],
+    start: u64,
+) -> Result<Vec<crate::MidiExpressionLane>, Invalid> {
+    let mut lanes: Vec<crate::MidiExpressionLane> = Vec::new();
+    let mut remaining = crate::MAX_MIDI_EXPRESSION_POINTS;
+    for clip in clips.iter().filter(|clip| clip.active()) {
+        for mut lane in crate::midi::retained_lanes(clip, 0, clip.length().raw())? {
+            remaining = remaining
+                .checked_sub(lane.points.len())
+                .ok_or(Invalid("grouped midi expression point limit reached"))?;
+            let offset = clip
+                .start()
+                .raw()
+                .checked_sub(start)
+                .ok_or(Invalid("grouped midi placement precedes selection"))?;
+            for point in &mut lane.points {
+                point.beat = BeatTime::from_raw(offset + point.beat.raw());
+            }
+            match lanes.binary_search_by_key(&lane.kind, |item| item.kind) {
+                Ok(index) => {
+                    let points = &mut lanes[index].points;
+                    points
+                        .try_reserve(lane.points.len())
+                        .map_err(|_| Invalid("could not reserve grouped midi expression points"))?;
+                    points.append(&mut lane.points);
+                }
+                Err(index) => {
+                    if lanes.len() == crate::MAX_MIDI_CC_LANES {
+                        return Err(Invalid("grouped midi expression lane limit reached"));
+                    }
+                    lanes.insert(index, lane);
+                }
+            }
+        }
+    }
+    Ok(lanes)
 }
 
 fn audio(
