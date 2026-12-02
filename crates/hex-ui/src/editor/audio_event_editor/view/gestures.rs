@@ -149,22 +149,14 @@ pub(super) fn attach_pointer_handlers(
                         last_y: f32::from(event.position.y),
                         value: f64::from(target.gain.millidb()),
                     }
-                } else if target == RangeSelectionTarget::Move && event.modifiers.alt {
-                    Kind::Duplicate {
+                } else if target == RangeSelectionTarget::Move {
+                    Kind::Move {
                         event: hit,
                         limits: state
                             .project
                             .audio_event_drag_bounds(clip_id, hit.start, hit.end)
                             .ok(),
-                    }
-                } else if target == RangeSelectionTarget::Move {
-                    if let Ok(limits) = state
-                        .project
-                        .audio_event_drag_bounds(clip_id, hit.start, hit.end)
-                    {
-                        Kind::FreeMove { event: hit, limits }
-                    } else {
-                        Kind::Move(hit)
+                        duplicate: event.modifiers.alt,
                     }
                 } else {
                     Kind::Select

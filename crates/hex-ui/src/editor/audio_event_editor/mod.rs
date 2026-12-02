@@ -233,14 +233,10 @@ enum Kind {
         end: u64,
         limits: (i64, i64),
     },
-    Move(AudioEvent),
-    Duplicate {
+    Move {
         event: AudioEvent,
         limits: Option<(i64, i64)>,
-    },
-    FreeMove {
-        event: AudioEvent,
-        limits: (i64, i64),
+        duplicate: bool,
     },
     WarpMarker {
         source_frame: u64,
@@ -728,8 +724,8 @@ impl EditorView {
     }
     // Releasing outside the waveform ends the same edit as releasing
     // inside it. Only explicit cancellation discards held input.
-    fn event_release_pointer(&mut self, x: f32, platform: bool) {
-        self.event_update_pointer(x, platform);
+    fn event_release_pointer(&mut self, x: f32, modifiers: gpui::Modifiers) {
+        self.event_update_pointer(x, modifiers);
         if let Some(gesture) = self.audio_detail.event.gesture.take() {
             if let Kind::PlayStart { position, .. } = gesture.kind {
                 if position != gesture.anchor
@@ -856,7 +852,8 @@ impl EditorView {
                 .as_ref()
                 .is_some_and(|gesture| matches!(gesture.kind, Kind::Gain { .. }))
     }
-    fn event_update_pointer(&mut self, x: f32, platform: bool) {
+    fn event_update_pointer(&mut self, x: f32, modifiers: gpui::Modifiers) {
+        let platform = modifiers.platform;
         if let Some(Kind::Fade(fade)) = self.audio_detail.event.gesture.as_ref().map(|g| g.kind) {
             self.event_update_fade_pointer(x, fade.last_y, platform, false);
             return;
@@ -875,9 +872,18 @@ impl EditorView {
             self.sync_held_play_start_audition();
             return;
         }
-        let Some(mut gesture) = self.audio_detail.event.gesture.clone() else {
+        let Some(held) = self.audio_detail.event.gesture.as_mut() else {
             return;
         };
+        if let Kind::Move { duplicate, .. } = &mut held.kind
+            && *duplicate != modifiers.alt
+        {
+            *duplicate = modifiers.alt;
+            // A refused destination must never commit a preview from the previous mode.
+            held.operation = None;
+            held.placement = None;
+        }
+        let mut gesture = held.clone();
         gesture.pointer_x = x;
         if !matches!(gesture.kind, Kind::Select) && !gesture.moved {
             if (x - gesture.origin_x).abs() < 3.0 {
@@ -960,15 +966,14 @@ impl EditorView {
                     destination,
                 });
             }
-            Kind::FreeMove { .. }
-            | Kind::FreeRangeMove { .. }
-            | Kind::Duplicate {
+            Kind::FreeRangeMove { .. }
+            | Kind::Move {
                 limits: Some(_), ..
             } => self.update_free_event_placement(&mut gesture, x, platform),
-            Kind::Move(event)
-            | Kind::Duplicate {
+            Kind::Move {
                 event,
                 limits: None,
+                duplicate,
             } => {
                 let candidate =
                     (i128::from(event.start) + i128::from(raw) - i128::from(gesture.anchor)).clamp(
@@ -990,7 +995,7 @@ impl EditorView {
                             .saturating_sub(event.length())
                             .max(content_bounds(&root).0),
                     );
-                gesture.operation = if matches!(gesture.kind, Kind::Duplicate { .. }) {
+                gesture.operation = if duplicate {
                     i64::try_from(start)
                         .ok()
                         .map(|start| AudioEventEdit::Duplicate {
@@ -1189,7 +1194,7 @@ impl EditorView {
             events,
         });
     }
-    pub(super) fn refresh_audio_event_modifiers(&mut self, platform: bool, shift: bool) -> bool {
+    pub(super) fn refresh_audio_event_modifiers(&mut self, modifiers: gpui::Modifiers) -> bool {
         let Some((pointer, kind)) = self
             .audio_detail
             .event
@@ -1200,9 +1205,14 @@ impl EditorView {
             return false;
         };
         if let Kind::Fade(fade) = kind {
-            return self.event_update_fade_pointer(pointer, fade.last_y, platform, shift);
+            return self.event_update_fade_pointer(
+                pointer,
+                fade.last_y,
+                modifiers.platform,
+                modifiers.shift,
+            );
         }
-        self.event_update_pointer(pointer, platform);
+        self.event_update_pointer(pointer, modifiers);
         true
     }
     fn remember_audio_fit(&mut self) {

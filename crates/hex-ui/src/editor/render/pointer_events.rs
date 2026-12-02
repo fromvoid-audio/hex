@@ -207,9 +207,7 @@ impl EditorView {
                 {
                     cx.notify();
                 }
-                if view
-                    .refresh_audio_event_modifiers(event.modifiers.platform, event.modifiers.shift)
-                {
+                if view.refresh_audio_event_modifiers(event.modifiers) {
                     cx.notify();
                 }
                 view.update_fade_gesture(

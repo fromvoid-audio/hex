@@ -278,16 +278,22 @@ impl EditorView {
         x: f32,
         platform: bool,
     ) {
-        if matches!(gesture.kind, Kind::Duplicate { .. }) {
+        if matches!(
+            gesture.kind,
+            Kind::Move {
+                duplicate: true,
+                ..
+            }
+        ) {
             // An invalid final drop cannot admit an earlier valid preview.
             gesture.operation = None;
             gesture.placement = None;
         }
         let (origin, limits) = match gesture.kind {
-            Kind::FreeMove { event, limits }
-            | Kind::Duplicate {
+            Kind::Move {
                 event,
                 limits: Some(limits),
+                ..
             } => (event.start, limits),
             Kind::FreeRangeMove { start, limits, .. } => (start, limits),
             _ => return,
@@ -327,11 +333,19 @@ impl EditorView {
         };
         let start = start.clamp(i128::from(first), i128::from(last)) as i64;
         let operation = match gesture.kind {
-            Kind::Duplicate { event, .. } => AudioEventEdit::Duplicate {
+            Kind::Move {
+                event,
+                duplicate: true,
+                ..
+            } => AudioEventEdit::Duplicate {
                 event: event.id,
                 start,
             },
-            Kind::FreeMove { event, .. } => AudioEventEdit::Place {
+            Kind::Move {
+                event,
+                duplicate: false,
+                ..
+            } => AudioEventEdit::Place {
                 event: event.id,
                 start,
             },
