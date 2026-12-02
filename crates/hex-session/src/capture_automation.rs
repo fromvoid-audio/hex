@@ -586,22 +586,57 @@ fn thin_samples(
         return uniform_downsample(&collapsed, max_points);
     }
 
-    let mut epsilon = DEFAULT_THIN_EPSILON;
-    let mut reduced = rdp_thin(samples, epsilon);
-    while reduced.len() > max_points && epsilon < 1.0 {
-        epsilon *= 2.0;
-        reduced = rdp_thin(samples, epsilon);
+    if let Some(reduced) = rdp_thin(samples, max_points) {
+        return reduced;
     }
-    if reduced.len() > max_points {
-        reduced = uniform_downsample(&reduced, max_points);
+    if samples.len() <= max_points {
+        return samples.to_vec();
     }
-    reduced
+    // Preserve the range of each consecutive bucket in chronological order.
+    // Repeatedly relaxing RDP tolerance can flatten oscillation to a single ramp.
+    let interior = &samples[1..samples.len() - 1];
+    let buckets = (max_points - 2) / 2;
+    let mut out = Vec::with_capacity(max_points);
+    out.push(samples[0]);
+    if buckets == 0 {
+        // One interior point: retain the largest deviation from the endpoint line.
+        let (start, first) = samples[0];
+        let (end, last) = samples[samples.len() - 1];
+        let deviation = |p: &(BeatTime, f32)| {
+            let t = (p.0.raw() - start.raw()) as f64 / (end.raw() - start.raw()) as f64;
+            (f64::from(p.1 - first) - t * f64::from(last - first)).abs()
+        };
+        if let Some(point) = interior
+            .iter()
+            .max_by(|a, b| deviation(a).total_cmp(&deviation(b)))
+        {
+            out.push(*point);
+        }
+    } else {
+        for bucket in interior.chunks(interior.len().div_ceil(buckets)) {
+            let (mut low, mut high) = (0, 0);
+            for (i, &(_, v)) in bucket.iter().enumerate() {
+                if v < bucket[low].1 {
+                    low = i;
+                }
+                if v > bucket[high].1 {
+                    high = i;
+                }
+            }
+            out.push(bucket[low.min(high)]);
+            if low != high {
+                out.push(bucket[low.max(high)]);
+            }
+        }
+    }
+    out.push(samples[samples.len() - 1]);
+    out
 }
 
-fn rdp_thin(points: &[(BeatTime, f32)], epsilon: f32) -> Vec<(BeatTime, f32)> {
-    if points.len() <= 2 {
-        return points.to_vec();
-    }
+fn rdp_thin(points: &[(BeatTime, f32)], max_points: usize) -> Option<Vec<(BeatTime, f32)>> {
+    // A balanced subdivision takes about log2(n) passes. Cap skewed splits.
+    let mut visits = points.len() * 16;
+    let mut remaining = max_points - 2;
     let mut keep = vec![false; points.len()];
     keep[0] = true;
     keep[points.len() - 1] = true;
@@ -611,6 +646,7 @@ fn rdp_thin(points: &[(BeatTime, f32)], epsilon: f32) -> Vec<(BeatTime, f32)> {
         if end <= start + 1 {
             continue;
         }
+        visits = visits.checked_sub(end - start - 1)?;
         let (b0, v0) = points[start];
         let (b1, v1) = points[end];
         let span = b1.raw().saturating_sub(b0.raw()) as f64;
@@ -630,20 +666,23 @@ fn rdp_thin(points: &[(BeatTime, f32)], epsilon: f32) -> Vec<(BeatTime, f32)> {
                 best_idx = Some(idx);
             }
         }
-        if best_err > f64::from(epsilon)
+        if best_err > f64::from(DEFAULT_THIN_EPSILON)
             && let Some(split) = best_idx
         {
+            remaining = remaining.checked_sub(1)?;
             keep[split] = true;
             stack.push((start, split));
             stack.push((split, end));
         }
     }
 
-    points
-        .iter()
-        .enumerate()
-        .filter_map(|(idx, &pt)| keep[idx].then_some(pt))
-        .collect()
+    Some(
+        points
+            .iter()
+            .enumerate()
+            .filter_map(|(idx, &pt)| keep[idx].then_some(pt))
+            .collect(),
+    )
 }
 
 fn uniform_downsample(points: &[(BeatTime, f32)], max_points: usize) -> Vec<(BeatTime, f32)> {
@@ -1423,6 +1462,19 @@ mod tests {
         let out = build_spliced_mixer_envelope(&mixer, &samples, false).unwrap();
         assert_eq!(eval_mixer_envelope(&out, b(19)), Some(0.25));
         assert_eq!(eval_mixer_envelope(&out, b(41)), Some(0.25));
+    }
+
+    #[test]
+    fn alternating_capture_preserves_extrema_across_the_phrase() {
+        let samples: Vec<_> = (0..MAX_CAPTURE_AUTOMATION_EVENTS)
+            .map(|i| (BeatTime::from_raw(i as u64 * 10000), (i % 2) as f32))
+            .collect();
+        let reduced = thin_samples(&samples, false, 1024);
+        assert_eq!(reduced.first(), samples.first());
+        assert_eq!(reduced.last(), samples.last());
+        assert!(reduced.len() <= 1024);
+        assert!(reduced.windows(2).all(|p| p[0].0 < p[1].0));
+        assert!(reduced.windows(2).filter(|p| p[0].1 != p[1].1).count() >= 490);
     }
 
     #[test]
