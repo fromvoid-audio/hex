@@ -390,7 +390,7 @@ pub fn build_capture_automation(
                     let vst3_class = owner
                         .automation_target_class(target)
                         .map_err(|error| error.0)?;
-                    let span = build_device_touch_span(&samples)?;
+                    let span = build_device_touch_span(project.tempo_map(), &samples)?;
                     total_points = total_points.saturating_add(span.steps.len());
                     commands.push(Command::SpliceDeviceAutomationTouch {
                         device,
@@ -998,23 +998,28 @@ fn build_spliced_envelope<P: CapturePoint>(
 }
 
 fn build_device_touch_span(
+    tempo: &hex_project::TempoMap,
     samples: &[(BeatTime, f32)],
 ) -> Result<DeviceAutomationTouchSpan, &'static str> {
-    let thinned = thin_samples(
-        samples,
-        true,
-        MAX_DEVICE_AUTOMATION_TOUCH_STEPS_PER_LANE.min(MAX_DEVICE_AUTOMATION_POINTS_PER_LANE),
-    )?;
-    let start = thinned[0].0;
-    let last_beat = thinned[thinned.len() - 1].0;
-    let end_raw = last_beat
-        .raw()
-        .checked_add(1)
-        .ok_or("automation beat overflow")?;
-    let end = BeatTime::from_raw(end_raw);
-    let mut steps = Vec::with_capacity(thinned.len());
-    for &(beat, raw_value) in &thinned {
+    let start = samples[0].0;
+    // The exclusive end must remain later even after conversion to frames.
+    let end =
+        guard_beat(tempo, samples[samples.len() - 1].0, None, false)?.ok_or(CAPTURE_TIME_ERROR)?;
+    let mut steps: Vec<DeviceAutomationTouchStep> = Vec::new();
+    let mut previous = None;
+    for &(beat, raw_value) in samples {
         let value = AutomationValue::new(raw_value.clamp(0.0, 1.0)).map_err(|error| error.0)?;
+        if steps.last().is_some_and(|s| s.value == value) {
+            continue;
+        }
+        if steps.len() == MAX_DEVICE_AUTOMATION_TOUCH_STEPS_PER_LANE {
+            return Err("automation transitions exceed the touch step limit");
+        }
+        let frame = tempo.beat_to_frame(beat).map_err(|_| CAPTURE_TIME_ERROR)?;
+        if previous.is_some_and(|prev| frame <= prev) {
+            return Err("captured touch changes must advance by at least one audio frame");
+        }
+        previous = Some(frame);
         steps.push(DeviceAutomationTouchStep { beat, value });
     }
     Ok(DeviceAutomationTouchSpan { start, end, steps })
