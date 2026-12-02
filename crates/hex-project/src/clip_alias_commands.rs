@@ -74,32 +74,29 @@ pub(crate) fn prune(project: &mut Project) {
         }
         return;
     }
-    let live: BTreeSet<_> = project
-        .tracks
-        .iter()
-        .flat_map(|track| {
-            track
-                .clips()
-                .iter()
-                .map(|clip| clip.id)
-                .chain(track.midi_clips().iter().map(|clip| clip.id))
-        })
-        .chain(
-            project
-                .session
-                .cells
-                .iter()
-                .filter_map(|cell| match &cell.content {
-                    SessionCellContent::Audio(clip) => Some(clip.id),
-                    SessionCellContent::Midi(clip) => Some(clip.id),
-                    SessionCellContent::Stop => None,
-                }),
-        )
+    let live: BTreeSet<_> = crate::clip_alias::placements(project)
+        .map(|(id, _)| id)
         .collect();
     if project.aliases.members.keys().any(|id| !live.contains(id)) {
         Arc::make_mut(&mut project.aliases)
             .members
             .retain(|clip, _| live.contains(clip));
+    }
+    prune_sources(project);
+}
+
+/// Called after membership has been reconciled. A single referenced source
+/// cannot have an orphaned peer, regardless of the placement count.
+pub(crate) fn prune_sources(project: &mut Project) {
+    if project.aliases.sources.len() == 1
+        && project
+            .aliases
+            .members
+            .values()
+            .next()
+            .is_some_and(|id| project.aliases.sources.contains_key(id))
+    {
+        return;
     }
     let used: BTreeSet<_> = project.aliases.members.values().copied().collect();
     if project
