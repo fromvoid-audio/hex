@@ -284,11 +284,19 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, StorageError> {
     Ok(Some(bytes))
 }
 
+/// Metadata of a regular journal slot observed at one instant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct JournalFingerprint(replacement::FileFingerprint);
+
+impl JournalFingerprint {
+    pub fn observe(path: &Path) -> Result<Option<Self>, StorageError> {
+        Ok(slot_metadata(path)?.map(|m| Self(replacement::FileFingerprint::from_metadata(&m))))
+    }
+}
+
 fn slot_unchanged(path: &Path, before: &fs::Metadata) -> Result<bool, StorageError> {
-    use replacement::FileFingerprint;
-    Ok(slot_metadata(path)?.is_some_and(|after| {
-        FileFingerprint::from_metadata(before) == FileFingerprint::from_metadata(&after)
-    }))
+    let expected = JournalFingerprint(replacement::FileFingerprint::from_metadata(before));
+    Ok(JournalFingerprint::observe(path)? == Some(expected))
 }
 
 fn slot_matches(path: &Path, expected: Option<&[u8]>) -> Result<bool, StorageError> {

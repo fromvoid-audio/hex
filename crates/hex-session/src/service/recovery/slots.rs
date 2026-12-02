@@ -94,7 +94,7 @@ pub struct LeftoverRecovery {
     /// Explicit recovery source for the existing open path.
     pub source: ProjectSource,
     pub journal: PathBuf,
-    fingerprint: (u64, Option<std::time::SystemTime>),
+    fingerprint: hex_storage::JournalFingerprint,
     /// Held while another ended instance's slot is offered (Pulse #4575), so
     /// no other launching instance adopts or offers it meanwhile.
     pub(super) foreign: Option<std::sync::Arc<hex_storage::UntitledSlotClaim>>,
@@ -113,6 +113,7 @@ impl LeftoverRecovery {
     /// `kept_journal` if opening fails.
     pub fn recover_source(&self) -> Result<ProjectSource, String> {
         if self.foreign.is_none() {
+            self.require_unchanged()?;
             return Ok(self.source.clone());
         }
         self.discard().map(ProjectSource::Journal)
@@ -122,12 +123,19 @@ impl LeftoverRecovery {
     /// beside its slot and stops being offered. Nothing recoverable is deleted.
     /// Returns the kept copy, which `kept_journal` can open later.
     pub fn discard(&self) -> Result<PathBuf, String> {
-        if !self.unchanged() {
-            return Err("recovery journal changed since it was found".into());
+        self.require_unchanged()?;
+        let mut journal =
+            hex_storage::Journal::open(self.journal.clone()).map_err(|e| e.to_string())?;
+        self.require_unchanged()?;
+        journal.set_aside().map_err(|error| error.to_string())
+    }
+
+    fn require_unchanged(&self) -> Result<(), String> {
+        if self.unchanged() {
+            Ok(())
+        } else {
+            Err("recovery journal changed since it was found".into())
         }
-        hex_storage::Journal::open(self.journal.clone())
-            .and_then(|mut journal| journal.set_aside())
-            .map_err(|error| error.to_string())
     }
 }
 
@@ -151,11 +159,10 @@ pub fn kept_journal(picked: &Path) -> Result<ProjectSource, String> {
     Ok(ProjectSource::Journal(journal))
 }
 
-fn fingerprint(path: &Path) -> Option<(u64, Option<std::time::SystemTime>)> {
-    let metadata = std::fs::symlink_metadata(path).ok()?;
-    metadata
-        .is_file()
-        .then(|| (metadata.len(), metadata.modified().ok()))
+fn fingerprint(path: &Path) -> Option<hex_storage::JournalFingerprint> {
+    hex_storage::JournalFingerprint::observe(path)
+        .ok()
+        .flatten()
 }
 
 /// Find a readable leftover journal for the untitled slot (`document` None) or
