@@ -99,7 +99,7 @@ impl Daw {
 }
 
 impl Render for Daw {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let beat = self
             .audio
             .as_ref()
@@ -138,7 +138,7 @@ impl Render for Daw {
                 let _scope = crate::diagnostics::action_scope(cx, "hex::Quit");
                 cx.quit();
             })
-            .child(self.transport(cx, beat))
+            .child(self.transport(window, cx, beat))
             .child(
                 div()
                     .flex()

@@ -57,6 +57,7 @@ mod startup;
 pub use startup::open_or_report;
 mod tooltips;
 mod vertical_scrollbar;
+mod window_chrome;
 use gpui::{App, AppContext, Bounds, KeyBinding, WindowBounds, WindowOptions, px, size};
 use hex_audio::AudioOutput;
 

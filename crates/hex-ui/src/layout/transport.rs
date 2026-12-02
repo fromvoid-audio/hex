@@ -33,18 +33,23 @@ impl Daw {
         button.tooltip(move |_, cx| cx.new(|_| SmallTooltip { description }).into())
     }
 
-    pub(crate) fn transport(&self, cx: &mut Context<Self>, beat: f64) -> Div {
+    pub(crate) fn transport(&self, window: &Window, cx: &mut Context<Self>, beat: f64) -> Div {
         let playing = self.playing();
         div()
+            .relative()
             .h(px(HEADER_HEIGHT))
             .flex()
             .items_center()
             .gap_1()
             .pl(px(theme::TITLEBAR_LEADING_INSET))
-            .pr_2()
+            .pr(px(theme::TITLEBAR_TRAILING_INSET))
             .border_b_1()
             .border_color(rgb(theme::color(theme::PaletteRole::Border)))
             .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+            .children(crate::window_chrome::windows_drag_region(
+                window,
+                HEADER_HEIGHT,
+            ))
             .child(
                 div()
                     .px_2()
@@ -57,6 +62,7 @@ impl Daw {
                     Self::toggle_button("◀", false).id("browser-toggle"),
                     "toggle browser",
                 )
+                .when(cfg!(target_os = "windows"), |btn| btn.occlude())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.browser_open = !this.browser_open;
                     cx.notify();
@@ -71,6 +77,7 @@ impl Daw {
                         "start playback · space"
                     },
                 )
+                .when(cfg!(target_os = "windows"), |btn| btn.occlude())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.toggle();
                     cx.notify();
@@ -81,6 +88,7 @@ impl Daw {
                     Self::toggle_button("■", false).id("stop"),
                     "stop and return to start · escape",
                 )
+                .when(cfg!(target_os = "windows"), |btn| btn.occlude())
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.stop();
                     cx.notify();
@@ -89,6 +97,7 @@ impl Daw {
             .child(div().w(px(8.0)))
             .child(
                 Self::with_tooltip(Self::button("−", false).id("tempo-down"), "decrease tempo")
+                    .when(cfg!(target_os = "windows"), |btn| btn.occlude())
                     .on_click(cx.listener(|this, _, _, cx| {
                         let bpm = (this.bpm - 1.0).max(20.0);
                         if this.send(Command::Tempo(bpm)) {
@@ -106,6 +115,7 @@ impl Daw {
             )
             .child(
                 Self::with_tooltip(Self::button("+", false).id("tempo-up"), "increase tempo")
+                    .when(cfg!(target_os = "windows"), |btn| btn.occlude())
                     .on_click(cx.listener(|this, _, _, cx| {
                         let bpm = (this.bpm + 1.0).min(300.0);
                         if this.send(Command::Tempo(bpm)) {
@@ -134,6 +144,7 @@ impl Daw {
                         .id("arrangement"),
                     "show arrangement",
                 )
+                .when(cfg!(target_os = "windows"), |btn| btn.occlude())
                 .on_click(cx.listener(|this, _, _, cx| {
                     if this.send(Command::Mode(Mode::Arrangement)) {
                         this.mode = Mode::Arrangement;
@@ -146,6 +157,7 @@ impl Daw {
                     Self::toggle_button("session", self.mode == Mode::Session).id("session"),
                     "show session",
                 )
+                .when(cfg!(target_os = "windows"), |btn| btn.occlude())
                 .on_click(cx.listener(|this, _, _, cx| {
                     if this.send(Command::Mode(Mode::Session)) {
                         this.mode = Mode::Session;
@@ -162,6 +174,11 @@ impl Daw {
                     .child(theme::text("first light · demo")),
             )
             .child(crate::build_info::label())
+            .children(crate::window_chrome::windows_caption_controls(
+                window,
+                HEADER_HEIGHT,
+                None,
+            ))
     }
 
     pub(crate) fn browser(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
