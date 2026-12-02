@@ -163,6 +163,7 @@ impl RollingHistory {
     /// source, project generation, capture epoch, or sample rate changes.
     pub fn drain(&mut self, reader: &mut Reader) -> usize {
         let mut drained = 0_usize;
+        let mut packets = 0;
         while let Ok(packet) = reader.full.pop() {
             if self.epoch != packet.epoch
                 || self.source != packet.source
@@ -178,8 +179,12 @@ impl RollingHistory {
             if self.sample_rate == packet.rate {
                 self.push_frames(&packet.pcm[..packet.frames]);
                 drained += packet.frames;
+                packets += 1;
             }
             let _ = reader.recycle.push(packet);
+        }
+        if packets != 0 {
+            reader.mean_packet_frames = drained / packets;
         }
         self.dropped_latest = reader.dropped_blocks();
         drained
