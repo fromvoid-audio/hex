@@ -83,6 +83,58 @@ fn content(project: &Project, clip: ClipId) -> Option<Content> {
             })
     }
 }
+fn propagate_midi(
+    project: &mut Project,
+    write: &Write,
+    old: &Arc<crate::MidiContent>,
+    next: &Arc<crate::MidiContent>,
+) -> Result<(), Invalid> {
+    let peer =
+        |id: ClipId| id != write.clip && project.aliases.members.get(&id) == Some(&write.source);
+    let update = |source: &mut Arc<crate::MidiSource>,
+                  volume: &mut crate::MidiClipVolume|
+     -> Result<(), Invalid> {
+        if source.content != *old && source.content != *next {
+            return Err(Invalid("conflicting edits to one alias source"));
+        }
+        let source = Arc::make_mut(source);
+        if write.prefix != BeatTime::ZERO {
+            let shift = |beat: BeatTime| {
+                beat.raw()
+                    .checked_add(write.prefix.raw())
+                    .map(BeatTime::from_raw)
+                    .ok_or(Invalid("alias source prefix overflow"))
+            };
+            source.source_start = shift(source.source_start)?;
+            source.loop_start = shift(source.loop_start)?;
+            source.loop_end = shift(source.loop_end)?;
+            *volume = volume.shifted(write.prefix, next.source_length)?;
+        }
+        source.content = Arc::clone(next);
+        Ok(())
+    };
+    for track in &mut project.tracks {
+        for index in 0..track.midi_clips().len() {
+            if peer(track.midi_clips()[index].id) {
+                let clip = &mut track.content.midi_clips[index];
+                update(&mut clip.source, &mut clip.volume)?;
+            }
+        }
+    }
+    for cell in &mut project.session.cells {
+        if let crate::SessionCellContent::Midi(clip) = &mut cell.content
+            && peer(clip.id)
+        {
+            update(&mut clip.source, &mut clip.volume)?;
+        }
+    }
+    // Validate the complete aggregate once all peers have their new coordinates.
+    if write.prefix != BeatTime::ZERO {
+        project.validate_midi_volumes()?;
+    }
+    Ok(())
+}
+
 impl Plan {
     pub(crate) fn capture(project: &Project, command: &mut Command) -> Result<Self, Invalid> {
         let explicit = matches!(
@@ -261,42 +313,31 @@ impl Plan {
             if previous == next && !matches!(write.command, Command::SetAudioClipMusical { .. }) {
                 continue;
             }
-            let peers: Vec<_> = project
-                .aliases
-                .members
-                .iter()
-                .filter_map(|(clip, source)| {
-                    (*source == write.source && *clip != write.clip).then_some(*clip)
-                })
-                .collect();
-            for peer in peers {
-                let current = content(project, peer).ok_or(Invalid("alias member disappeared"))?;
-                if current != previous && current != next {
-                    return Err(Invalid("conflicting edits to one alias source"));
+            match &next {
+                Content::Midi(content) => {
+                    let Content::Midi(old) = &previous else {
+                        return Err(Invalid("alias source kind changed"));
+                    };
+                    propagate_midi(project, &write, old, content)?;
                 }
-                match &next {
-                    Content::Midi(content) => {
-                        if write.prefix != BeatTime::ZERO {
-                            let shift = |beat: BeatTime| {
-                                beat.raw()
-                                    .checked_add(write.prefix.raw())
-                                    .map(BeatTime::from_raw)
-                                    .ok_or(Invalid("alias source prefix overflow"))
-                            };
-                            let volume = project
-                                .midi_clip_volume(peer)
-                                .ok_or(Invalid("alias midi volume missing"))?
-                                .shifted(write.prefix, content.source_length)?;
-                            let source = project.midi_source_mut(peer)?;
-                            source.source_start = shift(source.source_start)?;
-                            source.loop_start = shift(source.loop_start)?;
-                            source.loop_end = shift(source.loop_end)?;
-                            source.content = Arc::clone(content);
-                            project.replace_midi_clip_volume(peer, volume)?;
+                Content::Audio {
+                    asset,
+                    content: payload,
+                } => {
+                    let peers: Vec<_> = project
+                        .aliases
+                        .members
+                        .iter()
+                        .filter_map(|(clip, source)| {
+                            (*source == write.source && *clip != write.clip).then_some(*clip)
+                        })
+                        .collect();
+                    for peer in peers {
+                        let current =
+                            content(project, peer).ok_or(Invalid("alias member disappeared"))?;
+                        if current != previous && current != next {
+                            return Err(Invalid("conflicting edits to one alias source"));
                         }
-                        project.midi_source_mut(peer)?.content = Arc::clone(content);
-                    }
-                    Content::Audio { asset, content } => {
                         let before = write
                             .before_audio
                             .as_ref()
@@ -308,7 +349,7 @@ impl Plan {
                         let replacement = crate::audio_edit::rebase_alias_content(
                             &target,
                             before,
-                            content,
+                            payload,
                             &write.command,
                             project.tempo_map(),
                         )?;
@@ -317,11 +358,11 @@ impl Plan {
                         }
                         *project.clip_mut(peer)? = replacement;
                     }
-                    Content::ConsoleAudio(_) => {
-                        return Err(Invalid(
-                            "console source replacement requires an explicit media operation",
-                        ));
-                    }
+                }
+                Content::ConsoleAudio(_) => {
+                    return Err(Invalid(
+                        "console source replacement requires an explicit media operation",
+                    ));
                 }
             }
             Arc::make_mut(&mut project.aliases)
