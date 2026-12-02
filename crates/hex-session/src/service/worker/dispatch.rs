@@ -244,6 +244,11 @@ impl WorkerLoop {
                     | Request::OpenWith { .. }
                     | Request::OpenWithAudioMode { .. }
             );
+        // A pre-dispatch refusal must release the Finder placeholder and read lease.
+        // An admitted plan clears this receipt until its prepared read is installed.
+        if let Request::ImportAudioBatch { control, .. } = &request {
+            audio_batch_complete = Some(Arc::clone(control));
+        }
         if !recording_barrier::save_matches(
             save_correlation,
             recording_barrier_completion,
@@ -659,6 +664,11 @@ impl WorkerLoop {
             failed_plugin_publication_confirmed = ctx.outcome.failed_plugin_publication_confirmed;
             pending_unit_originals = ctx.outcome.pending_unit_originals;
             dispatch_flow = flow;
+        }
+        if error.is_some()
+            && let Some(control) = audio_batch_complete.as_ref()
+        {
+            control.refuse();
         }
         exec.meta.import_decode = import_decode;
         exec.meta.adopted_device_draft = adopted_device_draft;
