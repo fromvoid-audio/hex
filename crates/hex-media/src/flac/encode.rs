@@ -50,6 +50,16 @@ fn sample_in_range(sample: i32, bits_per_sample: u16) -> bool {
     }
 }
 
+// STREAMINFO keeps its normal block size even when the whole stream
+// fits within the final short block.
+fn scratch_samples(total_samples: u64) -> usize {
+    total_samples.min(FLAC_DEFAULT_BLOCK_SIZE as u64) as usize
+}
+
+fn frame_capacity(samples: usize, channels: u16, bits: u16) -> usize {
+    samples * usize::from(channels) * usize::from(bits / 8) + 64
+}
+
 impl<W: Write + Seek> FlacStreamWriter<W> {
     /// Conservative owned storage for one stereo stream up to 24 bits.
     /// Includes the writer header but excludes its own backing storage.
@@ -57,11 +67,11 @@ impl<W: Write + Seek> FlacStreamWriter<W> {
         let seeks = total_samples
             .div_ceil(FLAC_DEFAULT_BLOCK_SIZE as u64)
             .clamp(1, MAX_SEEKPOINTS as u64) as usize;
+        let samples = scratch_samples(total_samples);
         std::mem::size_of::<Self>()
             + seeks * std::mem::size_of::<FlacSeekPoint>()
-            + FLAC_DEFAULT_BLOCK_SIZE
-                * (2 * std::mem::size_of::<i32>() + std::mem::size_of::<u64>() + 6)
-            + 64
+            + samples * (2 * std::mem::size_of::<i32>() + std::mem::size_of::<u64>())
+            + frame_capacity(samples, 2, 24)
     }
 
     /// Start a new FLAC stream with exact known `total_samples` (must be >= 1
@@ -154,23 +164,21 @@ impl<W: Write + Seek> FlacStreamWriter<W> {
         seekpoints
             .try_reserve_exact(seekpoint_slots)
             .map_err(|_| ImportError::AllocationFailed)?;
+        let samples = scratch_samples(total_samples);
         let mut left = Vec::new();
-        left.try_reserve_exact(block_size)
+        left.try_reserve_exact(samples)
             .map_err(|_| ImportError::AllocationFailed)?;
         let mut right = Vec::new();
         if channels == 2 {
             right
-                .try_reserve_exact(block_size)
+                .try_reserve_exact(samples)
                 .map_err(|_| ImportError::AllocationFailed)?;
         }
         let mut folded_scratch = Vec::new();
         folded_scratch
-            .try_reserve_exact(block_size)
+            .try_reserve_exact(samples)
             .map_err(|_| ImportError::AllocationFailed)?;
-        let frame_cap = block_size
-            .saturating_mul(usize::from(channels))
-            .saturating_mul(usize::from(bits_per_sample / 8))
-            .saturating_add(64);
+        let frame_cap = frame_capacity(samples, channels, bits_per_sample);
         let mut frame_buf = Vec::new();
         frame_buf
             .try_reserve_exact(frame_cap)
@@ -686,7 +694,7 @@ fn encode_flac_frame_into(
 #[test]
 fn stereo_storage_bound_covers_encoder_backing() {
     type Writer = FlacStreamWriter<std::io::Cursor<Vec<u8>>>;
-    for frames in [1, 48000, (1_u64 << 36) - 1] {
+    for frames in [1, 257, 4095, 4096, 48000, (1_u64 << 36) - 1] {
         let mut writer =
             Writer::new(std::io::Cursor::new(Vec::new()), 48000, 2, 24, frames).unwrap();
         let block: Vec<_> = (0..frames.min(4096))
@@ -696,6 +704,10 @@ fn stereo_storage_bound_covers_encoder_backing() {
             })
             .collect();
         writer.write_stereo_frames(&block).unwrap();
+        if frames < FLAC_DEFAULT_BLOCK_SIZE as u64 {
+            writer.flush_block().unwrap();
+            assert_eq!(writer.left.capacity(), frames as usize);
+        }
         let actual = std::mem::size_of::<Writer>()
             + writer.seekpoints.capacity() * std::mem::size_of::<FlacSeekPoint>()
             + (writer.left.capacity() + writer.right.capacity()) * std::mem::size_of::<i32>()
