@@ -241,7 +241,7 @@ impl EditorView {
                 .filter(|input| input.live_notes().is_some() && !input.is_cancelled())
         {
             input.clear_keys_on_control();
-            self.computer_keyboard.release_all();
+            self.release_physical_keys();
             self.midi_editor.audition.clear();
         } else {
             self.cancel_computer_keyboard();

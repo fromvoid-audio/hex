@@ -4,10 +4,16 @@ use state::NOTE_KEYS;
 pub(super) use state::{ComputerKeyboard, HeldKey};
 
 impl super::EditorView {
+    pub(super) fn release_physical_keys(&mut self) {
+        self.release_capture_keys();
+        self.computer_keyboard.release_all();
+    }
+
     pub(super) fn retire_computer_keyboard_audio(&mut self) {
         if let Some(input) = self.computer_keyboard.input.take() {
             input.cancel();
         }
+        self.release_capture_keys();
         self.computer_keyboard.held.fill(None);
         self.computer_keyboard.target = None;
         self.computer_keyboard.prepared = false;
@@ -16,7 +22,7 @@ impl super::EditorView {
     pub(super) fn cancel_computer_keyboard(&mut self) {
         self.midi_editor.audition.clear();
         self.retire_computer_keyboard_audio();
-        self.computer_keyboard.release_all();
+        self.release_physical_keys();
     }
 
     /// Releases physical computer-keyboard keys when Hex loses window activation
@@ -31,7 +37,7 @@ impl super::EditorView {
                 .filter(|input| input.live_notes().is_some() && !input.is_cancelled())
         {
             input.clear_keys_on_control();
-            self.computer_keyboard.release_all();
+            self.release_physical_keys();
             self.midi_editor.audition.clear();
         } else {
             self.cancel_computer_keyboard();
@@ -56,7 +62,7 @@ impl super::EditorView {
             if let Some(input) = &self.computer_keyboard.input {
                 input.clear_keys_on_control();
             }
-            self.computer_keyboard.release_all();
+            self.release_physical_keys();
         } else {
             self.cancel_computer_keyboard();
         }
@@ -79,7 +85,7 @@ impl super::EditorView {
             if let Some(input) = &self.computer_keyboard.input {
                 input.clear_keys_on_control();
             }
-            self.computer_keyboard.release_all();
+            self.release_physical_keys();
         } else {
             self.cancel_computer_keyboard();
         }
@@ -184,7 +190,7 @@ impl super::EditorView {
                 .is_some_and(|input| input.live_notes().is_none())
         {
             self.retire_computer_keyboard_audio();
-            self.computer_keyboard.release_all();
+            self.release_physical_keys();
         }
         let retain_input = self.reusable_worker_keyboard_input(worker_owned);
         if worker_owned
@@ -251,7 +257,7 @@ impl super::EditorView {
             self.retire_computer_keyboard_audio();
         } else if self.controller_wants_live_notes() {
             self.retire_computer_keyboard_audio();
-            self.computer_keyboard.release_all();
+            self.release_physical_keys();
         } else {
             self.cancel_computer_keyboard();
         }
@@ -424,17 +430,11 @@ impl super::EditorView {
             self.tick_computer_keyboard();
             let before = self.computer_keyboard.held;
             if self.computer_keyboard.key_down(key, event.is_held) {
-                for (prev, next) in before.iter().zip(self.computer_keyboard.held.iter()) {
+                for (prev, next) in before.iter().zip(self.computer_keyboard.held) {
                     if prev.is_none()
                         && let Some(held) = next
                     {
-                        self.record_capture_midi_event(
-                            hex_session::capture_midi::CaptureMidiEventKind::NoteOn {
-                                channel: 0,
-                                pitch: held.pitch,
-                                velocity: held.velocity,
-                            },
-                        );
+                        self.capture_key_down(held.pitch, held.velocity);
                     }
                 }
                 self.publish_computer_keyboard();
@@ -449,16 +449,11 @@ impl super::EditorView {
         let before = self.computer_keyboard.held;
         let released = self.computer_keyboard.key_up(key);
         if released {
-            for (prev, next) in before.iter().zip(self.computer_keyboard.held.iter()) {
+            for (prev, next) in before.iter().zip(self.computer_keyboard.held) {
                 if let Some(prev) = prev
                     && next.is_none()
                 {
-                    self.record_capture_midi_event(
-                        hex_session::capture_midi::CaptureMidiEventKind::NoteOff {
-                            channel: 0,
-                            pitch: prev.pitch,
-                        },
-                    );
+                    self.capture_key_up(prev.pitch);
                 }
             }
             self.publish_computer_keyboard();
@@ -474,7 +469,7 @@ impl super::EditorView {
                 }
             }
         }
-        self.computer_keyboard.release_all();
+        self.release_physical_keys();
     }
 
     pub(super) fn publish_computer_keyboard(&mut self) {
