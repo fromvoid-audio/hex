@@ -123,6 +123,25 @@ impl GainTouchSpan {
             .checked_sub(1)?;
         self.steps.get(index).map(|step| step.gain)
     }
+    /// Move playback anchors while retaining the original event provenance.
+    pub(crate) fn placed(mut self, destination: BeatTime) -> Result<Self, Invalid> {
+        if destination == self.start {
+            return Ok(self);
+        }
+        let translate = |beat: BeatTime| {
+            beat.raw()
+                .checked_sub(self.start.raw())
+                .and_then(|offset| destination.raw().checked_add(offset))
+                .map(BeatTime::from_raw)
+                .ok_or(Invalid("gain touch placement overflow"))
+        };
+        self.end = translate(self.end)?;
+        for step in &mut self.steps {
+            step.beat = translate(step.beat)?;
+        }
+        self.start = destination;
+        Ok(self)
+    }
     /// The first retained event owns the value at the cut, even when
     /// its original beat precedes it. The closing edge is exclusive.
     fn fragment_steps(&self, start: BeatTime, end: BeatTime) -> Result<&[GainTouchStep], Invalid> {
