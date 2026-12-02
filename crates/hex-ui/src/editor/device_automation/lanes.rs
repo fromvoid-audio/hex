@@ -1,0 +1,317 @@
+//! Device automation lane collection, point/range selection, pointer draft,
+//! pending edit receipt state, and context-menu action enum.
+use super::*;
+
+#[derive(Clone)]
+pub(in crate::editor) enum Action {
+    Show(Entry, bool),
+    Pick {
+        generation: u64,
+        owner: Owner,
+    },
+    Device {
+        generation: u64,
+        owner: Owner,
+        device: DeviceId,
+        class: NativeDeviceClass,
+        provider: DeviceTypeId,
+        label: SharedString,
+    },
+    Reveal {
+        generation: u64,
+        owner: Owner,
+        used_only: bool,
+    },
+    Hide(Target),
+    HidePreview(Target),
+    Clear(Target),
+    Reenable(Target),
+    Override(Target),
+    ToggleNativeArm(Target),
+    ToggleVst3Arm {
+        target: Target,
+        revision: u64,
+    },
+    ToggleVst3EditorArm {
+        target: Target,
+        revision: u64,
+    },
+    ToggleVst3EditorGroupMember {
+        target: Target,
+        revision: u64,
+    },
+    ToggleVst3EditorGroupArm {
+        target: Target,
+        revision: u64,
+    },
+    Shape(Target, AutomationInterpolation),
+}
+
+/// A point's time and its order among the at most two nodes at that time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct PointKey {
+    pub(super) beat: BeatTime,
+    pub(super) second: bool,
+}
+
+impl PointKey {
+    pub(super) fn at(points: &[AutomationPoint], index: usize) -> Self {
+        let beat = points[index].beat;
+        let second = index > 0 && points[index - 1].beat == beat;
+        Self { beat, second }
+    }
+}
+
+/// Selected points within one lane, sorted, unique and non-empty.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::editor) struct Selection {
+    pub(super) target: Target,
+    pub(super) keys: Vec<PointKey>,
+}
+
+impl Selection {
+    pub(super) fn one(target: Target, key: PointKey) -> Self {
+        Self {
+            target,
+            keys: vec![key],
+        }
+    }
+
+    pub(super) fn new(target: Target, mut keys: Vec<PointKey>) -> Option<Self> {
+        keys.sort_unstable();
+        keys.dedup();
+        (!keys.is_empty()).then_some(Self { target, keys })
+    }
+
+    pub(super) fn contains(&self, target: Target, key: PointKey) -> bool {
+        self.target == target && self.keys.binary_search(&key).is_ok()
+    }
+}
+
+/// Held point press. `group` holds the original selected points moving with
+/// the pressed `initial` point; `points` is the current candidate lane.
+#[derive(Clone)]
+pub(in crate::editor) struct Draft {
+    pub(super) target: Target,
+    pub(super) revision: u64,
+    pub(super) points: Vec<AutomationPoint>,
+    pub(super) group: Vec<(usize, AutomationPoint)>,
+    pub(super) rest: Vec<(usize, AutomationPoint)>,
+    pub(super) grabbed: usize,
+    pub(super) initial_key: PointKey,
+    /// A stationary click on a grouped point collapses the selection to it.
+    pub(super) collapse: bool,
+    pub(super) initial: AutomationPoint,
+    pub(super) point: AutomationPoint,
+    pub(super) viewport: crate::editor::viewport::Viewport,
+    pub(super) rect: [f32; 4],
+    pub(super) origin: [f32; 2],
+}
+
+/// A time range is lane-local and retains its bounds even if it contains no points.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct RangeSelection {
+    pub(super) target: Target,
+    pub(super) start: BeatTime,
+    pub(super) end: BeatTime,
+}
+
+impl RangeSelection {
+    pub(super) fn selection(self, points: &[AutomationPoint]) -> Option<Selection> {
+        let first = points.partition_point(|point| point.beat < self.start);
+        let last = points.partition_point(|point| point.beat < self.end);
+        Selection::new(
+            self.target,
+            (first..last)
+                .map(|index| PointKey::at(points, index))
+                .collect(),
+        )
+    }
+}
+
+#[derive(Clone)]
+pub(in crate::editor) struct MarqueeDraft {
+    pub(super) target: Target,
+    pub(super) revision: u64,
+    pub(super) anchor: BeatTime,
+    pub(super) base: Option<Selection>,
+    pub(super) base_range: Option<RangeSelection>,
+    pub(super) viewport: crate::editor::viewport::Viewport,
+    pub(super) rect: [f32; 4],
+}
+
+pub(super) struct Pending {
+    pub(super) target: Target,
+    pub(super) revision: u64,
+    pub(super) points: Vec<AutomationPoint>,
+    pub(super) receipt: Receipt,
+    pub(super) select_range: Option<RangeSelection>,
+    pub(super) cut_clipboard: Option<range_edit::Clipboard>,
+}
+
+#[derive(Default)]
+pub(in crate::editor) struct Lanes {
+    pub(super) main: Vec<Entry>,
+    pub(super) extra: Vec<Entry>,
+    pub(super) known: Vec<Entry>,
+    pub(super) selected: Option<Selection>,
+    pub(super) range: Option<RangeSelection>,
+    pub(super) clipboard: Option<range_edit::Clipboard>,
+    pub(super) draft: Option<Draft>,
+    pub(super) marquee: Option<MarqueeDraft>,
+    pub(super) pending: Option<Pending>,
+    pub(super) read_pending: Option<read_selection::PendingRead>,
+    pub(super) read_summary: read_selection::ReadSummary,
+    pub(super) stamp: Option<(u64, u64)>,
+    pub(super) windows: Vec<(Owner, std::ops::Range<usize>)>,
+}
+
+impl Lanes {
+    /// Reveal the lanes for one owner, or across the Arrangement. A lane can
+    /// come from the project, a previous assignment, or the current preview.
+    pub(in crate::editor) fn reveal(
+        &mut self,
+        project: &Project,
+        generation: u64,
+        owner: Option<Owner>,
+        used_only: bool,
+    ) {
+        if used_only {
+            self.extra.retain(|entry| {
+                owner.is_some_and(|owner| entry.target.owner != owner)
+                    || project
+                        .device(entry.target.device)
+                        .and_then(|device| device.automation_target(entry.target.kind))
+                        .is_some()
+            });
+        }
+        let owners = match owner {
+            Some(owner) => vec![owner],
+            None => std::iter::once(Owner::Main)
+                .chain(
+                    project
+                        .tracks()
+                        .iter()
+                        .map(|track| Owner::Track(track.id())),
+                )
+                .chain(
+                    project
+                        .return_tracks()
+                        .iter()
+                        .map(|track| Owner::Return(track.id())),
+                )
+                .collect(),
+        };
+        let lane_key = |entry: &Entry| {
+            let target = entry.target;
+            (target.owner, target.device, target.kind)
+        };
+        let mut visible: std::collections::HashSet<_> = self.extra.iter().map(lane_key).collect();
+        for owner in owners {
+            for (device, _) in devices(project, owner) {
+                let authored = device.automation().iter().filter_map(|lane| {
+                    Entry::read(project, generation, owner, device.id(), lane.target)
+                });
+                self.extra
+                    .extend(authored.filter(|entry| visible.insert(lane_key(entry))));
+            }
+        }
+        if !used_only {
+            self.extra.extend(
+                self.known
+                    .iter()
+                    .chain(&self.main)
+                    .filter(|entry| {
+                        owner.is_none_or(|owner| entry.target.owner == owner)
+                            && visible.insert(lane_key(entry))
+                    })
+                    .cloned(),
+            );
+        }
+    }
+
+    #[cfg(all(test, feature = "ui-test-support"))]
+    pub(in crate::editor) fn main_target_for_test(&self) -> Option<Target> {
+        self.main.last().map(|entry| entry.target)
+    }
+
+    pub(in crate::editor) fn display_end(&self, project: &Project) -> Option<u64> {
+        self.main
+            .iter()
+            .chain(&self.extra)
+            .filter_map(|entry| entry.end)
+            .chain(
+                self.draft
+                    .as_ref()
+                    .and_then(|draft| draft.points.last())
+                    .map(|point| point.beat),
+            )
+            .chain(
+                self.pending
+                    .as_ref()
+                    .and_then(|pending| pending.points.last())
+                    .map(|point| point.beat),
+            )
+            .max()
+            .and_then(|beat| project.tempo_map().beat_to_frame(beat).ok())
+    }
+
+    pub(in crate::editor) fn pointer_active(&self) -> bool {
+        self.draft.is_some() || self.marquee.is_some()
+    }
+
+    pub(in crate::editor) fn point_draft_active(&self) -> bool {
+        self.draft.is_some()
+    }
+
+    pub(in crate::editor) fn extra_height(&self, owner: Owner) -> f32 {
+        self.extra
+            .iter()
+            .filter(|entry| entry.target.owner == owner)
+            .count() as f32
+            * LANE_HEIGHT
+    }
+
+    pub(in crate::editor) fn clear_main(&mut self, owner: Owner) {
+        self.main.retain(|entry| entry.target.owner != owner);
+        self.selected = None;
+        self.range = None;
+    }
+
+    pub(in crate::editor) fn has_main(&self, owner: Owner) -> bool {
+        self.main.iter().any(|entry| entry.target.owner == owner)
+    }
+
+    pub(super) fn entry(&self, target: Target) -> Option<&Entry> {
+        self.main
+            .iter()
+            .chain(&self.extra)
+            .find(|entry| entry.target == target)
+    }
+
+    pub(super) fn points(&self, state: &ViewState, target: Target) -> Vec<AutomationPoint> {
+        self.points_ref(&state.project, target).to_vec()
+    }
+
+    /// Displayed points (draft, then pending, then canonical) without copying.
+    pub(super) fn points_ref<'a>(
+        &'a self,
+        project: &'a Project,
+        target: Target,
+    ) -> &'a [AutomationPoint] {
+        if let Some(draft) = self.draft.as_ref().filter(|draft| draft.target == target) {
+            return &draft.points;
+        }
+        if let Some(pending) = self
+            .pending
+            .as_ref()
+            .filter(|pending| pending.target == target)
+        {
+            return &pending.points;
+        }
+        project
+            .device(target.device)
+            .and_then(|device| device.automation_target(target.kind))
+            .map_or(&[], |lane| lane.points.as_slice())
+    }
+}
