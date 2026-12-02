@@ -701,3 +701,177 @@ fn concurrent_multitrack_lookahead_admits_16_aligned_sources_without_misses_or_o
         "expected >= {TRACKS} concurrent in-flight prefetches, got {max_in_flight}"
     );
 }
+
+#[test]
+fn forty_seven_source_adaptive_lookahead_absorbs_burst_io_stalls_without_misses() {
+    const TRACKS: usize = 47;
+    const MULTI_PAGES: u64 = 24;
+    const POOL_PAGES: usize = 1024;
+    const REQ_CAP: usize = 2048;
+    const SMALL_BLOCK: usize = 128;
+    const LOOKAHEAD: u64 = 8;
+    // Simulate external USB APFS burst latency: every 4th page batch stalls
+    // for 76 callbacks (~220 ms at 44.1 kHz / 128 frames), while warm batches
+    // complete in 2 callbacks (~5.8 ms).
+    const BURST_LATENCY: u64 = 76;
+    const WARM_LATENCY: u64 = 2;
+
+    let mut editor = Editor::new(Project::new(44_100).expect("project"), 64).expect("editor");
+    let mut keys = Vec::with_capacity(TRACKS);
+    for idx in 0..TRACKS {
+        let Created::Asset(asset) = editor
+            .execute(Command::AddAsset {
+                path: format!("stem-{idx:02}.wav").into(),
+                sample_rate: 44_100,
+                frames: MULTI_PAGES * STREAM_PAGE_FRAMES as u64,
+            })
+            .expect("asset")
+        else {
+            panic!("expected asset");
+        };
+        keys.push(StreamSourceKey::new(91, asset));
+    }
+    let mut resource_keys: Vec<StreamResourceKey> = keys.iter().map(|&k| k.into()).collect();
+    resource_keys.sort_unstable();
+
+    let (request_tx, mut requests) = RingBuffer::new(REQ_CAP);
+    let (mut ready, ready_rx) = RingBuffer::new(POOL_PAGES);
+    let (return_tx, mut returns) = RingBuffer::new(POOL_PAGES);
+    let (_failures, failure_rx) = RingBuffer::new(POOL_PAGES);
+    let mut endpoint = Endpoint::new(
+        POOL_PAGES,
+        REQ_CAP,
+        resource_keys,
+        EndpointQueues {
+            request_tx,
+            ready_rx,
+            return_tx,
+            failure_rx,
+        },
+    )
+    .expect("preallocated endpoint");
+
+    // Preallocate the exact worker pool so buffer over-commitment panics.
+    let mut free_pages: Vec<Box<PageBuffer>> = (0..POOL_PAGES)
+        .map(|_| PageBuffer::new().expect("page buffer"))
+        .collect();
+    let mut in_flight: VecDeque<(u64, ResourcePageKey)> = VecDeque::new();
+    let mut max_in_flight = 0usize;
+    let mut active_extents = Vec::with_capacity(TRACKS);
+
+    let mut step_worker = |tick: u64| {
+        while let Ok(page) = returns.pop() {
+            free_pages.push(page);
+        }
+        while let Ok(PageRequest(key)) = requests.pop() {
+            let latency = if key.page_index > 0 && key.page_index.is_multiple_of(4) {
+                BURST_LATENCY
+            } else {
+                WARM_LATENCY
+            };
+            in_flight.push_back((tick + latency, key));
+        }
+        max_in_flight = max_in_flight.max(in_flight.len());
+        while in_flight.front().is_some_and(|(due, _)| *due <= tick) {
+            let Some((_, key)) = in_flight.pop_front() else {
+                break;
+            };
+            let mut page = free_pages
+                .pop()
+                .expect("adaptive lookahead must never exhaust worker page pool");
+            page.key = Some(key);
+            page.valid_frames = STREAM_PAGE_FRAMES;
+            page.frames.fill([key.page_index as f32; 2]);
+            assert!(ready.push(page).is_ok(), "ready queue sized to pool");
+        }
+    };
+
+    // Warm page 0 for all 47 tracks before playback begins.
+    let mut tick = 0_u64;
+    for &key in &keys {
+        endpoint.request_page(key, 0);
+    }
+    while keys.iter().any(|&key| endpoint.page(key, 0).is_none()) {
+        step_worker(tick);
+        endpoint.pump_ready(128);
+        tick += 1;
+    }
+    let warm_misses = endpoint.stats().misses;
+    let total = MULTI_PAGES * STREAM_PAGE_FRAMES as u64;
+    let mut position = 0_u64;
+    let mut missed_blocks = 0_u64;
+
+    while position < total {
+        step_worker(tick);
+        endpoint.pump_ready(128);
+        let page_index = position / STREAM_PAGE_FRAMES as u64;
+        let offset = (position % STREAM_PAGE_FRAMES as u64) as usize;
+        active_extents.clear();
+        active_extents.extend(keys.iter().map(|&k| crate::StreamResourceExtent {
+            source: k.into(),
+            page_index,
+            start: 0,
+            end: STREAM_PAGE_FRAMES,
+        }));
+        endpoint.replace_protection(1, &active_extents);
+
+        for &key in &keys {
+            match endpoint.page(key, page_index) {
+                Some(page) => assert_eq!(page.frames[offset], [page_index as f32; 2]),
+                None => {
+                    missed_blocks += 1;
+                    endpoint.request_page(key, page_index);
+                }
+            }
+        }
+        // Immediate adaptive multi-page lookahead from the very first callback
+        // of each page: queue the nearest missing page up to 8 pages ahead.
+        let end = MULTI_PAGES.min(page_index + 1 + LOOKAHEAD);
+        #[cfg(feature = "allocation-probe")]
+        let info = allocation_counter::measure(|| {
+            for &key in &keys {
+                if let Some(next) = ((page_index + 1)..end).find(|&p| {
+                    !endpoint.has_extent(crate::StreamResourceExtent {
+                        source: key.into(),
+                        page_index: p,
+                        start: 0,
+                        end: 1,
+                    })
+                }) {
+                    endpoint.prefetch_page(key, next);
+                }
+            }
+        });
+        #[cfg(not(feature = "allocation-probe"))]
+        for &key in &keys {
+            if let Some(next) = ((page_index + 1)..end).find(|&p| {
+                !endpoint.has_extent(crate::StreamResourceExtent {
+                    source: key.into(),
+                    page_index: p,
+                    start: 0,
+                    end: 1,
+                })
+            }) {
+                endpoint.prefetch_page(key, next);
+            }
+        }
+        #[cfg(feature = "allocation-probe")]
+        assert_eq!(
+            (
+                info.count_total,
+                info.bytes_total,
+                info.count_current,
+                info.bytes_current
+            ),
+            (0, 0, 0, 0)
+        );
+        position += SMALL_BLOCK as u64;
+        tick += 1;
+    }
+
+    let stats = endpoint.stats();
+    assert_eq!(missed_blocks, 0);
+    assert_eq!(stats.misses - warm_misses, 0);
+    assert_eq!(stats.rejected_requests, 0);
+    assert!(max_in_flight >= TRACKS);
+}

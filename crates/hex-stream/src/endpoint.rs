@@ -144,9 +144,10 @@ enum CacheSlot {
 const PENDING_FLAG_PREFETCH: u8 = 0b0000_0001;
 const PENDING_FLAG_DIRECT_DEMAND: u8 = 0b0000_0010;
 /// Upper bound on concurrent speculative lookahead requests across distinct
-/// active sources. Actual concurrency is further bounded by page-pool and
+/// active sources (aligned with `StreamConfig::initial().max_sources`).
+/// Actual concurrency is further bounded by `sources.len()`, page-pool and
 /// request-queue capacities and always yields to real demand.
-const MAX_CONCURRENT_PREFETCHES: usize = 64;
+const MAX_CONCURRENT_PREFETCHES: usize = 512;
 
 #[derive(Clone, Copy)]
 struct PendingEntry {
