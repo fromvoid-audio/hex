@@ -241,7 +241,19 @@ impl GainLane {
         expected_epoch: u64,
         proposed: GainTouchSpan,
     ) -> Result<Self, Invalid> {
-        let (_, span_count) = self.touch_shape(expected_epoch, &proposed)?;
+        self.with_touch_budget(expected_epoch, proposed, usize::MAX)
+    }
+
+    pub(crate) fn with_touch_budget(
+        &self,
+        expected_epoch: u64,
+        proposed: GainTouchSpan,
+        available: usize,
+    ) -> Result<Self, Invalid> {
+        let (units, span_count) = self.touch_shape(expected_epoch, &proposed)?;
+        if units > available {
+            return Err(Invalid("project gain lane limit reached"));
+        }
         // Reserve only the already checked normalized result.
         let mut spans = Vec::new();
         spans
@@ -263,15 +275,6 @@ impl GainLane {
         let at = spans.partition_point(|span| span.start < proposed.start);
         spans.insert(at, proposed);
         Self::new(self.base.clone(), spans, epoch)
-    }
-    /// Preflight the normalized weighted result before a Project allocates it.
-    pub(crate) fn touch_units(
-        &self,
-        expected_epoch: u64,
-        proposed: &GainTouchSpan,
-    ) -> Result<usize, Invalid> {
-        self.touch_shape(expected_epoch, proposed)
-            .map(|(units, _)| units)
     }
     fn touch_shape(
         &self,
