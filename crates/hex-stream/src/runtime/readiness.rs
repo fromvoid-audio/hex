@@ -598,6 +598,10 @@ impl ProtectedStreamPages<'_> {
     }
 }
 
+/// Maximum adaptive speculative lookahead window per active source when cache
+/// headroom permits (~743 ms at 44.1 kHz, absorbing 200+ ms USB/disk bursts).
+const MAX_LOOKAHEAD_PAGES: usize = 8;
+
 /// On release the consumed page becomes MRU. Reserve room for both the
 /// upcoming pages and the equally recent consumed pages, plus the live
 /// page. Otherwise distant lookahead can evict its own nearest successor.
@@ -605,16 +609,25 @@ fn lookahead_depth(capacity: usize, sources: usize) -> usize {
     (capacity / sources.max(1)).saturating_sub(1) / 2
 }
 
-/// Even when
-/// many pages are available, never speculate more than six pages out, and
-/// never queue a farther page before the nearer ones have arrived.
+/// Never speculate beyond `MAX_LOOKAHEAD_PAGES`, and never queue a farther
+/// page before nearer pages have arrived.
 fn next_missing(
     first: u64,
     end: u64,
     depth: usize,
     mut present: impl FnMut(u64) -> bool,
 ) -> Option<u64> {
-    (first..end.min(first.saturating_add(depth.min(6) as u64))).find(|index| !present(*index))
+    let limit = end.min(first.saturating_add(depth.min(MAX_LOOKAHEAD_PAGES) as u64));
+    (first..limit).find(|index| !present(*index))
+}
+
+/// Reverse counterpart of [`next_missing`]: walks backward from `first`
+/// without underflowing `0` and never queues a farther page before nearer ones.
+fn prev_missing(first: u64, depth: usize, mut present: impl FnMut(u64) -> bool) -> Option<u64> {
+    let count = depth.min(MAX_LOOKAHEAD_PAGES) as u64;
+    (0..count)
+        .map_while(|step| first.checked_sub(step))
+        .find(|index| !present(*index))
 }
 
 impl MediaPages for ProtectedStreamPages<'_> {
@@ -623,34 +636,8 @@ impl MediaPages for ProtectedStreamPages<'_> {
         key: StreamSourceKey,
         index: u64,
     ) -> Option<hex_engine::BorrowedMediaPage<'_>> {
-        let source = StreamResourceKey::Audio(key);
-        let row = self
-            .extents
-            .binary_search_by_key(&(source, index), |e| (e.source, e.page_index))
-            .ok()?;
-        // Give every stem its nearest successor before deeper lookahead
-        // starts. This matters after a cold start or seek. Only speculate
-        // with ample pool headroom, and never replace reverse demand.
-        if self.extents.len() >= 16
-            && self.pages.endpoint.cache_capacity() / self.extents.len() >= 4
-            && self.extents[row].end < hex_engine::STREAM_PAGE_FRAMES / 2
-            && let Some(next) = index.checked_add(1)
-            && !self.pages.endpoint.has_extent(StreamResourceExtent {
-                source,
-                page_index: next,
-                start: 0,
-                end: 1,
-            })
-            && let Ok(pos) = self
-                .sources
-                .binary_search_by_key(&key, hex_engine::StreamedSourceMetadata::key)
-            && next
-                < self.sources[pos]
-                    .playback_frames()
-                    .div_ceil(hex_engine::STREAM_PAGE_FRAMES as u64)
-        {
-            self.pages.prefetch_page(key, next);
-        }
+        self.contains(StreamResourceKey::Audio(key), index)
+            .then_some(())?;
         self.pages.page(key, index)
     }
     fn scalar_page(
@@ -674,7 +661,7 @@ impl MediaPages for ProtectedStreamPages<'_> {
         let count = self.extents.len();
         let depth = lookahead_depth(self.pages.endpoint.cache_capacity(), count);
         let source = StreamResourceKey::Audio(key);
-        if count >= 16 && depth >= 2 && index > 0 && self.contains(source, index - 1) {
+        if depth >= 2 && index > 0 && self.contains(source, index - 1) {
             let Ok(row) = self
                 .sources
                 .binary_search_by_key(&key, hex_engine::StreamedSourceMetadata::key)
@@ -685,6 +672,23 @@ impl MediaPages for ProtectedStreamPages<'_> {
                 .playback_frames()
                 .div_ceil(hex_engine::STREAM_PAGE_FRAMES as u64);
             if let Some(page) = next_missing(index, end, depth, |page_index| {
+                self.pages.endpoint.has_extent(StreamResourceExtent {
+                    source,
+                    page_index,
+                    start: 0,
+                    end: 1,
+                })
+            }) {
+                self.pages.prefetch_page(key, page);
+            }
+            return;
+        }
+        if depth >= 2
+            && index
+                .checked_add(1)
+                .is_some_and(|next| self.contains(source, next))
+        {
+            if let Some(page) = prev_missing(index, depth, |page_index| {
                 self.pages.endpoint.has_extent(StreamResourceExtent {
                     source,
                     page_index,
@@ -1226,17 +1230,36 @@ mod tests;
 
 #[cfg(test)]
 mod lookahead_tests {
-    use super::next_missing;
+    use super::{MAX_LOOKAHEAD_PAGES, lookahead_depth, next_missing, prev_missing};
     #[test]
     fn dense_lookahead_only_advances_over_present_pages_and_never_past_eof() {
         for n in [47, 100, 200] {
-            let depth = super::lookahead_depth(1023, n);
+            let depth = lookahead_depth(1023, n);
             assert!(depth >= 2 && (2 * depth + 1) * n <= 1023);
         }
+        assert!(lookahead_depth(1023, 47) >= MAX_LOOKAHEAD_PAGES);
+        assert_eq!(lookahead_depth(2, 1), 0);
+        assert_eq!(lookahead_depth(3, 1), 1);
         assert_eq!(next_missing(8, 30, 3, |i| i == 8), Some(9));
         assert_eq!(next_missing(8, 30, 3, |i| i != 8), Some(8));
         assert_eq!(next_missing(8, 10, 3, |i| i < 10), None);
-        assert_eq!(next_missing(8, 30, 100, |i| i < 14), None);
+        assert_eq!(
+            next_missing(8, 30, 100, |i| i < 8 + MAX_LOOKAHEAD_PAGES as u64 - 1),
+            Some(8 + MAX_LOOKAHEAD_PAGES as u64 - 1)
+        );
+        assert_eq!(
+            next_missing(8, 30, 100, |i| i < 8 + MAX_LOOKAHEAD_PAGES as u64),
+            None
+        );
         assert_eq!(next_missing(u64::MAX, u64::MAX, 3, |_| false), None);
+
+        assert_eq!(prev_missing(8, 3, |i| i == 8), Some(7));
+        assert_eq!(prev_missing(8, 3, |i| i != 8), Some(8));
+        assert_eq!(prev_missing(1, 8, |i| i <= 1), None);
+        assert_eq!(
+            prev_missing(20, 100, |i| i > 20 - MAX_LOOKAHEAD_PAGES as u64),
+            None
+        );
+        assert_eq!(prev_missing(0, 8, |_| false), Some(0));
     }
 }

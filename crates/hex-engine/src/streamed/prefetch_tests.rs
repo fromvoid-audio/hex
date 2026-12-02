@@ -1,5 +1,6 @@
-//! The shared streamed span renderer asks for the next page from the second
-//! half of each present page, and never past the source end (#4075).
+//! The shared streamed span renderer asks for the next page immediately from
+//! the first present callback of each page, and never past the source end
+//! (#4075, #14487).
 use crate::playback::{Playback, PlaybackCommand};
 use crate::{
     BorrowedMediaPage, Frame, MediaPages, PreparedRevision, STREAM_PAGE_FRAMES, SineTable,
@@ -40,7 +41,7 @@ impl MediaPages for Pages {
 }
 
 #[test]
-fn present_pages_prefetch_the_next_page_from_their_second_half_only() {
+fn present_pages_prefetch_the_next_page_immediately_and_never_past_eof() {
     let mut editor = Editor::new(Project::new(RATE).unwrap(), 8).unwrap();
     let Created::Imported { asset, .. } = editor
         .execute(Command::ImportAudioTrack {
@@ -86,19 +87,29 @@ fn present_pages_prefetch_the_next_page_from_their_second_half_only() {
         playback.render_with_pages(&mut block, &mut pages).unwrap();
         pages.position += block.len() as u64;
     }
-    let half = STREAM_PAGE_FRAMES as u64 / 2;
     let page = STREAM_PAGE_FRAMES as u64;
     assert!(!pages.prefetches.is_empty());
+    // Lookahead begins on the very first callback of page 0 (no half-page cliff).
+    assert_eq!(pages.prefetches[0], (0, 1));
     for (position, next) in &pages.prefetches {
-        // Requested from the second half of the page before `next`.
         let reading = next - 1;
         assert!(
-            *position + 256 >= reading * page + half && *position < next * page,
+            *position >= reading * page && *position < next * page,
             "{position} -> {next}"
         );
         // The final half page has no successor to ask for.
         assert!(*next < 3, "{next}");
     }
-    assert!(pages.prefetches.iter().any(|(_, next)| *next == 1));
-    assert!(pages.prefetches.iter().any(|(_, next)| *next == 2));
+    assert!(
+        pages
+            .prefetches
+            .iter()
+            .any(|&(pos, next)| pos == 0 && next == 1)
+    );
+    assert!(
+        pages
+            .prefetches
+            .iter()
+            .any(|&(pos, next)| pos == page && next == 2)
+    );
 }

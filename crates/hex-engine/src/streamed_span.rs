@@ -109,13 +109,12 @@ fn render_forward_streamed_page_span_captured(
         }
     }
     let incomplete = !valid || available < count;
-    // Bounded lookahead (#4075): once the playhead is in the second half of a
-    // present page, ask for the next page so ordinary decode latency is
-    // hidden. The provider drops it whenever any request is pending.
-    let read_to = page_offset + available;
+    // Immediate bounded lookahead (#4075, #14487): start prefetching the next
+    // page from the first present callback of the current page instead of
+    // waiting until the second half (46.4 ms cliff at 44.1 kHz). The provider
+    // bounds depth/concurrency and yields whenever real demand is pending.
     let next_page = page_index.checked_add(1);
     let prefetch = valid
-        && read_to >= STREAM_PAGE_FRAMES / 2
         && next_page.is_some_and(|next| {
             next.checked_mul(STREAM_PAGE_FRAMES as u64)
                 .is_some_and(|start| start < source.playback_frames())
@@ -228,9 +227,7 @@ pub(crate) fn render_streamed_page_span_captured(
                 .and_then(|frames| frames.get_mut(output_offset + offset)),
         );
     }
-    let prefetch_page = (page_offset + 1 - count <= STREAM_PAGE_FRAMES / 2)
-        .then(|| page_index.checked_sub(1))
-        .flatten();
+    let prefetch_page = page_index.checked_sub(1);
     if incomplete {
         pages.request_page(source.key(), page_index);
     } else if valid && let Some(next) = prefetch_page {
