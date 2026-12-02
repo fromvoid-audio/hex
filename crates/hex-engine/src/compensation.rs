@@ -712,6 +712,14 @@ impl CompensationRuntime {
         }
     }
 
+    #[inline]
+    pub(crate) fn pure_uniform_history(&self) -> Option<UniformStampRun> {
+        match self.history_state().mode {
+            StampStorageMode::PureUniform(run) => Some(run),
+            _ => None,
+        }
+    }
+
     pub fn stamp_at_delay(&self, delay_frames: u32) -> Option<TransportStamp> {
         self.query_delay(
             delay_frames,
