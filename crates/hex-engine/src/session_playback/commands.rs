@@ -670,6 +670,12 @@ impl SessionPlayback {
         };
         let immediate = !self.playing || target_frame == self.performance_frame;
         let moment = TransitionMoment {
+            has_midi_routes: self
+                .revision
+                .arrangement()
+                .tracks()
+                .iter()
+                .any(|track| track.midi_source_index.is_some()),
             target_frame,
             target_beat,
             immediate,
@@ -806,7 +812,18 @@ impl SessionPlayback {
                             RouteTarget::Session(clip)
                         }
                     };
-                    let index = self.route_index(cell.track)?;
+                    // Dense scenes commonly follow route order. Sparse and
+                    // reordered scenes still resolve by stable track identity.
+                    let position = scene_position - start;
+                    let index = if self
+                        .routes
+                        .get(position)
+                        .is_some_and(|route| route.id == cell.track)
+                    {
+                        position
+                    } else {
+                        self.route_index(cell.track)?
+                    };
                     self.set_route(index, target, Some(scene), moment, None, note_chase)?;
                 }
             }
@@ -1043,7 +1060,14 @@ impl SessionPlayback {
         } else {
             None
         };
-        for destination in 0..self.route_scratch.len() {
+        // A flat route has exactly one MIDI destination. Scan fan-out
+        // only when the revision actually contains cross-track MIDI routes.
+        let destinations = if moment.has_midi_routes {
+            0..self.route_scratch.len()
+        } else {
+            index..index + 1
+        };
+        for destination in destinations.clone() {
             let track = &self.revision.arrangement().tracks()[destination];
             if track.midi_source_index.unwrap_or(destination) != index {
                 continue;
@@ -1090,7 +1114,7 @@ impl SessionPlayback {
         let fade = self.audio_release_fade();
         if moment.immediate {
             if !proven_current && transition_captures(owner, target) {
-                for destination in 0..self.route_scratch.len() {
+                for destination in destinations {
                     if self.revision.arrangement().tracks()[destination]
                         .midi_source_index
                         .unwrap_or(destination)
