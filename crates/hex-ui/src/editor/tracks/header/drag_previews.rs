@@ -449,6 +449,8 @@ impl EditorView {
                         .into_any_element(),
                 );
             }
+        } else {
+            out.extend(self.pending_audio_clips_for_track(track_id, viewport));
         }
         out
     }

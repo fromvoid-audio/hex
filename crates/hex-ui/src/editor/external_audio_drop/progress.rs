@@ -1,13 +1,13 @@
 //! UI custody lasts until the matching batch receipt installs or refuses the edit.
 //! Placeholder tracks have no project identities or editable controls.
-use super::*;
+use super::{loading_waveform, *};
 use crate::{
     editor::track_proposals::{Anchor, TrackProposal},
     theme::{self, PaletteRole as Color},
 };
-use gpui::{Div, div, prelude::*, px, relative, rgb};
+use gpui::{AnyElement, Div, div, prelude::*, px, relative, rgb};
 use hex_session::import_batch_decode::{
-    AudioBatchControl, AudioBatchPhase as Phase, AudioBatchProgress,
+    AudioBatchControl, AudioBatchPhase as Phase, AudioBatchProgress, LoadingWaveformPreview,
 };
 use std::{
     sync::Arc,
@@ -19,6 +19,8 @@ pub(in crate::editor) struct ImportDisplay {
     generation: u64,
     names: Vec<String>,
     lengths: Vec<Option<u64>>,
+    waveforms: Vec<Option<LoadingWaveformPreview>>,
+    live_waveform_revision: u64,
     weights: Vec<f64>,
     destination: AudioBatchDestination,
     rows: usize,
@@ -122,6 +124,37 @@ impl ImportDisplay {
         }
         changed
     }
+
+    /// Observe any newly published live waveform prefix from `control` via a
+    /// single atomic revision check. Keeps the last known preview when the
+    /// worker clears its slot on completion so placeholder tracks never flicker
+    /// blank before the matching commit receipt installs the real clip.
+    pub(super) fn observe_live_waveform(&mut self, control: &AudioBatchControl) -> bool {
+        let revision = control.live_waveform_revision();
+        if revision == self.live_waveform_revision {
+            return false;
+        }
+        self.live_waveform_revision = revision;
+        let Some(preview) = control.live_waveform() else {
+            return false;
+        };
+        let member = if self.parts.is_some() {
+            self.installed.saturating_add(preview.member_index)
+        } else {
+            preview.member_index
+        };
+        if member >= self.waveforms.len() {
+            return false;
+        }
+        if self.lengths.len() <= member {
+            self.lengths.resize(self.waveforms.len(), None);
+        }
+        if self.lengths[member].is_none() && preview.total_frames > 0 {
+            self.lengths[member] = Some(preview.total_frames);
+        }
+        self.waveforms[member] = Some(preview);
+        true
+    }
 }
 
 impl EditorView {
@@ -198,6 +231,7 @@ impl EditorView {
         if self.enqueue_captured_audio_import(request) {
             display.background = Some(BackgroundStage::Plan(receive));
             display.control = Arc::clone(&control);
+            display.live_waveform_revision = 0;
             self.persistence.import_display = Some(display);
             self.persistence.audio_batch = Some(control);
             self.persistence.audio_batch_progress = None;
@@ -331,7 +365,7 @@ impl EditorView {
         } else {
             0
         };
-        let lengths = self
+        let mut lengths = self
             .interaction
             .external_audio_hover
             .as_ref()
@@ -341,6 +375,7 @@ impl EditorView {
         // Use clip durations when the whole selection was probed. Otherwise
         // each file has equal weight. Freeze the denominator at admission.
         let weighted = lengths.len() == paths.len() && lengths.iter().all(Option::is_some);
+        lengths.resize(paths.len(), None);
         let mut weights = Vec::with_capacity(paths.len() + 1);
         weights.push(0.);
         for i in 0..paths.len() {
@@ -371,6 +406,8 @@ impl EditorView {
                 })
                 .collect(),
             lengths,
+            waveforms: vec![None; paths.len()],
+            live_waveform_revision: 0,
             weights,
             began: now,
             last_change: now,
@@ -423,6 +460,82 @@ impl EditorView {
             .child(div().truncate().child(theme::text(name)))
     }
 
+    fn pending_audio_clip_elements(
+        &self,
+        d: &ImportDisplay,
+        start: u64,
+        range: std::ops::Range<usize>,
+        viewport: crate::editor::viewport::Viewport,
+        width: f64,
+    ) -> Vec<Div> {
+        let amplitude_scale = self
+            .timeline_caches
+            .waveform_geometry_cache
+            .amplitude_scale();
+        let scale = width / viewport.length.max(1) as f64;
+        let mut x = (i128::from(start) - i128::from(viewport.start)) as f64 * scale;
+        let mut visible_end = 0.;
+        let mut clips = Vec::new();
+        for i in range {
+            if x >= width {
+                break;
+            }
+            let clip_start_x = x;
+            let left = x.max(0.).round();
+            let clip_width_px = d
+                .lengths
+                .get(i)
+                .copied()
+                .flatten()
+                .map_or(96., |n| n as f64 * scale);
+            x += clip_width_px;
+            let right = x.round().max(left + 1.).min(width);
+            if x > 0. && right > left && right > visible_end {
+                visible_end = right;
+                let span = clip_width_px.max(1e-6);
+                let vis_frac_start = ((left - clip_start_x) / span).clamp(0.0, 1.0);
+                let vis_frac_end = ((right - clip_start_x) / span).clamp(0.0, 1.0);
+                let preview = d.waveforms.get(i).and_then(Clone::clone);
+                clips.push(loading_waveform::loading_clip_element(
+                    left as f32,
+                    (right - left) as f32,
+                    &d.names[i],
+                    preview,
+                    vis_frac_start,
+                    vis_frac_end,
+                    amplitude_scale,
+                    i,
+                ));
+            }
+        }
+        clips
+    }
+
+    /// Live filling loading clips targeting an existing Arrangement track.
+    pub(in crate::editor) fn pending_audio_clips_for_track(
+        &self,
+        track_id: hex_project::TrackId,
+        viewport: crate::editor::viewport::Viewport,
+    ) -> Vec<AnyElement> {
+        let Some(d) = self.active_import() else {
+            return Vec::new();
+        };
+        let AudioBatchDestination::Track { track, start } = d.destination else {
+            return Vec::new();
+        };
+        if track != track_id {
+            return Vec::new();
+        }
+        let Some(bounds) = self.timeline_caches.arrangement_bounds else {
+            return Vec::new();
+        };
+        let width = f64::from((bounds.width - self.track_header_width()).max(1.));
+        self.pending_audio_clip_elements(d, start, 0..d.names.len(), viewport, width)
+            .into_iter()
+            .map(IntoElement::into_any_element)
+            .collect()
+    }
+
     pub(in crate::editor) fn pending_audio_row(&self, row: usize) -> Div {
         let header = self.track_header_width();
         let mut lane = div()
@@ -438,40 +551,14 @@ impl EditorView {
         {
             let viewport = self.visible_viewport(state.timeline_frames);
             let width = f64::from((bounds.width - header).max(1.));
-            let scale = width / viewport.length.max(1) as f64;
-            let mut x = (i128::from(start) - i128::from(viewport.start)) as f64 * scale;
-            let mut visible_end = 0.;
             let end = if d.rows == 1 { d.names.len() } else { row + 1 };
-            for i in row..end {
-                if x >= width {
-                    break;
-                }
-                let left = x.max(0.).round();
-                x += d
-                    .lengths
-                    .get(i)
-                    .copied()
-                    .flatten()
-                    .map_or(96., |n| n as f64 * scale);
-                let right = x.round().max(left + 1.).min(width);
-                if x > 0. && right > left && right > visible_end {
-                    visible_end = right;
-                    lane = lane.child(
-                        div()
-                            .absolute()
-                            .left(px(left as f32))
-                            .w(px((right - left) as f32))
-                            .h_full()
-                            .border_1()
-                            .border_color(rgb(theme::color(Color::Muted)))
-                            .bg(rgb(theme::color(Color::Raised)))
-                            .text_color(rgb(theme::color(Color::Muted)))
-                            .text_xs()
-                            .truncate()
-                            .child(theme::text(&d.names[i])),
-                    );
-                }
-            }
+            lane = lane.children(self.pending_audio_clip_elements(
+                d,
+                start,
+                row..end,
+                viewport,
+                width,
+            ));
         }
         div()
             .debug_selector(move || format!("import-track-{row}"))
@@ -601,5 +688,125 @@ mod tests {
         }
         assert_eq!(remaining(0.25, elapsed, elapsed), None);
         assert_eq!(remaining(0.25, Duration::ZERO, Duration::ZERO), None);
+    }
+
+    #[test]
+    fn import_display_observes_live_waveform_updates_backfills_length_and_avoids_idle_repaints() {
+        let dir = crate::test_temp::TestTempDir::new("hex-ui-loading-waveform");
+        let wav_path = dir.path().join("kick.wav");
+        let frames: u32 = 2048;
+        let data_bytes = frames * 2;
+        let mut bytes = Vec::with_capacity(44 + data_bytes as usize);
+        bytes.extend_from_slice(b"RIFF");
+        bytes.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        bytes.extend_from_slice(b"WAVEfmt ");
+        bytes.extend_from_slice(&16_u32.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&1_u16.to_le_bytes());
+        bytes.extend_from_slice(&48_000_u32.to_le_bytes());
+        bytes.extend_from_slice(&(48_000_u32 * 2).to_le_bytes());
+        bytes.extend_from_slice(&2_u16.to_le_bytes());
+        bytes.extend_from_slice(&16_u16.to_le_bytes());
+        bytes.extend_from_slice(b"data");
+        bytes.extend_from_slice(&data_bytes.to_le_bytes());
+        for i in 0..frames {
+            let sample: i16 = if i % 2 == 0 { 12_000 } else { -12_000 };
+            bytes.extend_from_slice(&sample.to_le_bytes());
+        }
+        std::fs::write(&wav_path, &bytes).unwrap();
+
+        let limits = hex_media::VerifiedWavReaderLimits::new(
+            hex_media::WavReaderLimits::new(16 * 1024 * 1024, 1_000_000, 64, 4096),
+            64 * 1024,
+        );
+        let reservation = hex_session::SourcePlanReservation {
+            reader: limits,
+            max_retained_sources: 16,
+            max_path_bytes: 16 * 1024,
+            max_manifest_bytes: 64 * 1024,
+        };
+        let mut session = hex_session::Session::new_with_audio_mode(
+            48_000,
+            8,
+            64, // force verified file-backed path for 2048-frame WAV
+            hex_session::DocumentAudioMode::Resident,
+            Some(reservation),
+        )
+        .unwrap();
+        let context = AudioBatchContext {
+            project_generation: 1,
+            revision: 1,
+            active_gesture: false,
+        };
+        let op = hex_session::import_batch_decode::AudioBatchImport::capture(
+            vec![wav_path],
+            AudioBatchDestination::NewTracks {
+                before_track: None,
+                start: 0,
+            },
+            &session,
+            context,
+        )
+        .unwrap();
+        let control = op.control();
+
+        let now = Instant::now();
+        let mut display = ImportDisplay {
+            control: Arc::clone(&control),
+            generation: 1,
+            names: vec!["kick.wav".into(), "snare.wav".into()],
+            lengths: vec![None, None],
+            waveforms: vec![None, None],
+            live_waveform_revision: 0,
+            weights: vec![0.0, 1.0, 2.0],
+            destination: AudioBatchDestination::NewTracks {
+                before_track: None,
+                start: 0,
+            },
+            rows: 2,
+            installed: 1, // Simulates second stacked part in flight.
+            parts: Some(Parts {
+                paths: Vec::new().into_iter(),
+                options: Default::default(),
+                stopped: false,
+            }),
+            background: None,
+            began: now,
+            preparing: None,
+            last_change: now,
+            fraction: 0.0,
+            elapsed: 0,
+        };
+
+        // Before reading begins, no repaint is triggered.
+        assert!(!display.observe_live_waveform(&control));
+        assert!(display.waveforms[1].is_none());
+
+        let mut observed_updates = 0usize;
+        op.run(&mut session, None, || {
+            if display.observe_live_waveform(&control) {
+                observed_updates += 1;
+                // Second poll at same revision must not trigger an idle repaint.
+                assert!(!display.observe_live_waveform(&control));
+            }
+            context
+        })
+        .unwrap();
+
+        assert!(observed_updates >= 1);
+        assert!(display.waveforms[0].is_none());
+        let preview = display.waveforms[1]
+            .as_ref()
+            .expect("second stacked track received live waveform preview");
+        assert_eq!(preview.total_frames, u64::from(frames));
+        assert_eq!(preview.bins.len(), preview.total_bins);
+        // Unknown clip length was backfilled from the live waveform preview.
+        assert_eq!(display.lengths[1], Some(u64::from(frames)));
+
+        // After terminal completion clears control's slot, display retains the last
+        // preview (preventing a 1-frame blank flicker before the commit receipt arrives).
+        assert!(control.live_waveform().is_none());
+        assert!(!display.observe_live_waveform(&control));
+        assert!(display.waveforms[1].is_some());
     }
 }

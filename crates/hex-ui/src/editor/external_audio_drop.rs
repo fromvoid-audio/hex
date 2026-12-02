@@ -7,6 +7,7 @@ use hex_session::package_ingress::{ExternalDropKind, classify_external_drop};
 use hex_session::service::Request;
 use std::path::PathBuf;
 
+mod loading_waveform;
 mod preview;
 mod progress;
 pub(super) use preview::AudioHover;
@@ -219,7 +220,7 @@ impl EditorView {
         cx.notify();
     }
     pub(super) fn poll_audio_batch(&mut self) -> bool {
-        let Some(control) = &self.persistence.audio_batch else {
+        let Some(control) = self.persistence.audio_batch.clone() else {
             return false;
         };
         let local = control.progress();
@@ -228,13 +229,18 @@ impl EditorView {
             .import_display
             .as_ref()
             .map_or(local, |d| d.whole_progress(local));
-        let elapsed_changed = self
-            .persistence
-            .import_display
-            .as_mut()
-            .is_some_and(|display| display.observe(progress));
+        let (elapsed_changed, waveform_changed) =
+            self.persistence
+                .import_display
+                .as_mut()
+                .map_or((false, false), |display| {
+                    (
+                        display.observe(progress),
+                        display.observe_live_waveform(&control),
+                    )
+                });
         if self.persistence.audio_batch_progress == Some(progress) {
-            return elapsed_changed;
+            return elapsed_changed || waveform_changed;
         }
         self.persistence.audio_batch_progress = Some(progress);
         let phase = progress::phase_name(progress.phase);
