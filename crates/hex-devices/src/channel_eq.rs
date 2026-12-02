@@ -395,7 +395,7 @@ impl FilterBank {
         if low_db.abs() < 1.0e-5 {
             BiquadCoefficients::IDENTITY
         } else {
-            BiquadCoefficients::low_shelf_slope(LOW_SHELF_HZ.min(max_hz), rate, low_db, SHELF_SLOPE)
+            BiquadCoefficients::low_shelf_slope(LOW_SHELF_HZ.min(max_hz), rate, SHELF_SLOPE, low_db)
                 .unwrap_or(BiquadCoefficients::IDENTITY)
         }
     }
@@ -426,8 +426,8 @@ impl FilterBank {
             BiquadCoefficients::high_shelf_slope(
                 HIGH_SHELF_HZ.min(max_hz),
                 rate,
-                high_db,
                 SHELF_SLOPE,
+                high_db,
             )
             .unwrap_or(BiquadCoefficients::IDENTITY)
         }
@@ -1893,6 +1893,87 @@ mod tests {
         }
         // HPF attenuates 35 Hz significantly relative to 100 Hz.
         assert!(measure_gain_db(&shaped, 48_000, 35.0) < -6.0);
+    }
+
+    #[test]
+    fn low_and_high_shelves_apply_requested_boost_and_cut_gains() {
+        let base = CHANNEL_EQ_DEFINITION.default_state().unwrap();
+        let rate = 48_000_u32;
+        for gain_db in [-12.0_f32, -6.0, 6.0, 12.0] {
+            // Low shelf (100 Hz, slope 0.7): deep bass matches requested boost/cut; high band stays flat.
+            let low_state = CHANNEL_EQ_DEFINITION
+                .patch_parameter(&base, parameter::LOW_GAIN, ParameterValue::Float(gain_db))
+                .unwrap();
+            let low_prepared = ChannelEqDefinition::prepare_owned(&low_state, rate, &[]).unwrap();
+            let expected_low = BiquadCoefficients::low_shelf_slope(
+                LOW_SHELF_HZ,
+                f64::from(rate),
+                SHELF_SLOPE,
+                f64::from(gain_db),
+            )
+            .unwrap();
+            let expected_low_db = 20.0
+                * expected_low
+                    .magnitude_at_hz(20.0, f64::from(rate))
+                    .unwrap()
+                    .log10();
+            let measured_low_db = measure_gain_db(&low_state, rate, 20.0);
+            let analytic_low_db =
+                20.0 * f64::from(low_prepared.frequency_response_at_hz(20.0).unwrap()[0]).log10();
+            assert!(
+                (measured_low_db - expected_low_db).abs() < 0.15,
+                "low shelf gain={gain_db} db at 20 hz: measured={measured_low_db:.3} vs expected={expected_low_db:.3}"
+            );
+            assert!(
+                (analytic_low_db - expected_low_db).abs() < 1.0e-4,
+                "low shelf analytic gain={gain_db} db at 20 hz: got={analytic_low_db:.4} vs expected={expected_low_db:.4}"
+            );
+            assert!(
+                (measured_low_db - f64::from(gain_db)).abs() < 1.0,
+                "low shelf gain={gain_db} db must reach near full shelf gain at 20 hz (got {measured_low_db:.3})"
+            );
+            assert!(
+                measure_gain_db(&low_state, rate, 10_000.0).abs() < 0.15,
+                "low shelf gain={gain_db} db must remain flat at 10 khz"
+            );
+
+            // High shelf (3.5 kHz, slope 0.7): high treble matches requested boost/cut; low band stays flat.
+            let high_state = CHANNEL_EQ_DEFINITION
+                .patch_parameter(&base, parameter::HIGH_GAIN, ParameterValue::Float(gain_db))
+                .unwrap();
+            let high_prepared = ChannelEqDefinition::prepare_owned(&high_state, rate, &[]).unwrap();
+            let expected_high = BiquadCoefficients::high_shelf_slope(
+                HIGH_SHELF_HZ,
+                f64::from(rate),
+                SHELF_SLOPE,
+                f64::from(gain_db),
+            )
+            .unwrap();
+            let expected_high_db = 20.0
+                * expected_high
+                    .magnitude_at_hz(16_000.0, f64::from(rate))
+                    .unwrap()
+                    .log10();
+            let measured_high_db = measure_gain_db(&high_state, rate, 16_000.0);
+            let analytic_high_db = 20.0
+                * f64::from(high_prepared.frequency_response_at_hz(16_000.0).unwrap()[0]).log10();
+            assert!(
+                (measured_high_db - expected_high_db).abs() < 0.15,
+                "high shelf gain={gain_db} db at 16 khz: measured={measured_high_db:.3} vs expected={expected_high_db:.3}"
+            );
+            assert!(
+                (analytic_high_db - expected_high_db).abs() < 1.0e-4,
+                "high shelf analytic gain={gain_db} db at 16 khz: got={analytic_high_db:.4} vs expected={expected_high_db:.4}"
+            );
+            assert!(
+                (measured_high_db - f64::from(gain_db)).abs() < 1.0,
+                "high shelf gain={gain_db} db must reach near full shelf gain at 16 khz (got {measured_high_db:.3})"
+            );
+            assert!(
+                measure_gain_db(&high_state, rate, 100.0).abs() < 0.15,
+                "high shelf gain={gain_db} db must remain flat at 100 hz"
+            );
+        }
     }
 
     #[test]
