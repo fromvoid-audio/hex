@@ -573,7 +573,7 @@ impl EditorView {
                         if history.epoch() != epoch {
                             return Err("rolling audio source changed before keep".into());
                         }
-                        history.snapshot()
+                        history.try_snapshot().map_err(|error| error.to_string())?
                     };
                     if snapshot.frames.is_empty() {
                         return Err("rolling audio buffer is empty".into());
