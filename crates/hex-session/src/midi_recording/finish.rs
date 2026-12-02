@@ -84,9 +84,6 @@ pub fn finish_take_with_expression(
     }
     if let MidiTakeTarget::ExistingSession {
         clip,
-        clock_anchor,
-        anchor_perf_beat,
-        pass_end_perf_beat,
         anchor_source_beat,
         pass_source_end,
         overdub,
@@ -104,30 +101,31 @@ pub fn finish_take_with_expression(
                 .map(|n| n.id())
                 .collect()
         };
+        let latest = binding.latest_grid_onset(
+            *anchor_source_beat,
+            pass_source_end.raw(),
+            binding.end_frame,
+        )?;
         let batch = project_notes(
             notes,
             expressions,
             |note| {
-                project_session_note(
-                    binding,
-                    *clock_anchor,
-                    *anchor_perf_beat,
-                    *pass_end_perf_beat,
+                let raw_start = binding.grid_beat(note.start_frame)?;
+                let raw_end = binding.grid_beat(note.end_frame.min(binding.end_frame))?;
+                if raw_end <= raw_start {
+                    return Err("recorded console midi note has no positive audible duration");
+                }
+                let (first, last) = binding.quantize_span(
+                    raw_start,
+                    raw_end,
                     *anchor_source_beat,
-                    *pass_source_end,
-                    note,
-                )
+                    pass_source_end.raw(),
+                    binding.end_frame,
+                    latest,
+                )?;
+                Ok((first.raw(), last.raw() - first.raw(), raw_start.raw()))
             },
-            |frame| {
-                let perf = anchored_frame_to_beat(&binding.tempo, *clock_anchor, frame)?;
-                let clamped = perf
-                    .raw()
-                    .clamp(anchor_perf_beat.raw(), pass_end_perf_beat.raw());
-                anchor_source_beat
-                    .raw()
-                    .checked_add(clamped - anchor_perf_beat.raw())
-                    .ok_or("console midi expression position overflow")
-            },
+            |frame| binding.grid_beat(frame).map(BeatTime::raw),
         )?;
         return Ok(Some(edit_clip_notes(*clip, remove, batch)));
     }

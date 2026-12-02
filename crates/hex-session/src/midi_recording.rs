@@ -14,13 +14,12 @@ pub use take::MidiTake;
 
 mod binding;
 mod finish;
-mod overdub;
+mod quantization;
 pub use finish::{finish_take, finish_take_with_expression};
 use hex_project::{
     BeatTime, ClipId, Command, DeviceId, LoopRegion, MidiNoteInsert, MidiSourceIdentity, Project,
     TempoMap, TrackId,
 };
-use overdub::project_session_note;
 
 /// One take is bounded independently of the project's existing global note cap.
 /// The caller keeps its original spans until the canonical edit acknowledges.
