@@ -938,7 +938,6 @@ fn measure_integrated_lufs_with_hook(
     };
 
     let block_frames = ((u64::from(sample_rate) * 400) / 1000).max(1) as usize;
-    let hop_frames = ((u64::from(sample_rate) * 100) / 1000).max(1) as usize;
 
     control.add_total(frames.len() as u64);
 
@@ -964,6 +963,12 @@ fn measure_integrated_lufs_with_hook(
     // Stream K-weighted squared power in 100 ms sub-blocks so memory stays
     // bounded to O(duration / 100ms). Slicing each chunk at hop boundaries
     // removes per-sample hop-counter branches from the inner biquad loop.
+    // Round elapsed time instead of each hop independently. The pattern
+    // repeats every second, including rates such as 11025 Hz.
+    let boundary = |hop: usize| hop as u64 * u64::from(sample_rate) / 10;
+    let hops: [usize; 10] =
+        std::array::from_fn(|i| (boundary(i + 1) - boundary(i)).max(1) as usize);
+    let mut hop_frames = hops[0];
     let mut hop_sums = Vec::new();
     hop_sums
         .try_reserve_exact(frames.len() / hop_frames)
@@ -981,6 +986,7 @@ fn measure_integrated_lufs_with_hook(
             in_hop += take;
             if in_hop == hop_frames {
                 hop_sums.push(current_sum);
+                hop_frames = hops[hop_sums.len() % hops.len()];
                 current_sum = 0.0;
                 in_hop = 0;
             }
@@ -993,15 +999,20 @@ fn measure_integrated_lufs_with_hook(
     if hop_sums.len() < 4 {
         return Ok(None);
     }
-    let inv_block = 1.0 / (4 * hop_frames) as f64;
+    // Reuse the hop buffer for complete window powers across both gates.
+    let inv_block: [f64; 10] =
+        std::array::from_fn(|i| 1.0 / (boundary(i + 4) - boundary(i)).max(4) as f64);
+    let blocks = hop_sums.len() - 3;
 
     // Step 1: Absolute gate at -70 LUFS.
     control.check()?;
     let abs_threshold = 10.0_f64.powf((-70.0 + 0.691) / 10.0);
     let mut abs_sum = 0.0_f64;
     let mut abs_count = 0_usize;
-    for window in hop_sums.windows(4) {
-        let p = (window[0] + window[1] + window[2] + window[3]) * inv_block;
+    for i in 0..blocks {
+        let window = &hop_sums[i..i + 4];
+        let p = (window[0] + window[1] + window[2] + window[3]) * inv_block[i % hops.len()];
+        hop_sums[i] = p;
         if p > abs_threshold {
             abs_sum += p;
             abs_count += 1;
@@ -1018,8 +1029,7 @@ fn measure_integrated_lufs_with_hook(
     let gate_threshold = abs_threshold.max(rel_threshold);
     let mut rel_sum = 0.0_f64;
     let mut rel_count = 0_usize;
-    for window in hop_sums.windows(4) {
-        let p = (window[0] + window[1] + window[2] + window[3]) * inv_block;
+    for &p in &hop_sums[..blocks] {
         if p > gate_threshold {
             rel_sum += p;
             rel_count += 1;
@@ -1064,6 +1074,27 @@ mod tests {
         assert!((f64::from(actual_peak) - expected_peak).abs() < 1e-4);
         assert!((gain.db - (20.0 * gain.linear.log10())).abs() < 1e-12);
         assert!((gain.linear - expected_peak / 0.25).abs() < 1e-3);
+    }
+
+    #[test]
+    fn fractional_loudness_hops_include_the_last_sample_without_drift() {
+        for rate in [11_025, 44_101, 48_000] {
+            for last_hop in [4, 39, 100] {
+                let end = rate * last_hop / 10;
+                let start = rate * (last_hop - 4) / 10;
+                let mut frames = vec![[0.0; 2]; end as usize];
+                frames[end as usize - 1] = [1.0, 0.0];
+                // Only the last complete window passes the absolute gate.
+                let (mut shelf, mut hp) = k_weighting_filters(rate);
+                let weighted = hp.process(shelf.process([1.0, 0.0]))[0];
+                let expected =
+                    -0.691 + 10.0 * (weighted * weighted / f64::from(end - start)).log10();
+                let actual = measure_integrated_lufs(&frames, rate, &ExportControl::default())
+                    .unwrap()
+                    .unwrap();
+                assert!((actual - expected).abs() < 1e-10);
+            }
+        }
     }
 
     #[test]
