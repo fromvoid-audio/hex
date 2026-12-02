@@ -957,6 +957,7 @@ mod writer_tests {
                 })
                 .collect();
             folded[0] = 0;
+            let narrow: Vec<u32> = folded.iter().map(|&v| u32::try_from(v).unwrap()).collect();
             let samples: Vec<i64> = folded
                 .iter()
                 .map(|&f| ((f >> 1) as i64) ^ -((f & 1) as i64))
@@ -976,7 +977,7 @@ mod writer_tests {
                 {
                     let mut w = FlacBitWriter::new(&mut fast_bytes);
                     w.push_bits(prefix_val, prefix_bits);
-                    w.push_rice_slice_fast(&folded, param, total_rice_bits);
+                    w.push_rice_slice_fast(&narrow, param, total_rice_bits);
                     w.align();
                 }
                 let mut ref_bytes = Vec::new();
