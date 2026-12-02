@@ -702,3 +702,47 @@ fn rounded_bars_trim_only_tails_and_never_collapse_new_onsets() {
     phrase.notes[1].end_ns = 128_100_000_000;
     assert!(build_capture_midi(editor.project(), &phrase, target).is_err());
 }
+
+#[test]
+fn all_channel_pitch_pairs_survive_until_all_notes_off() {
+    let (_, track) = instrument_project();
+    let mut buf = CaptureMidiBuffer::new();
+    let clock = CaptureTransportClock {
+        playing: false,
+        arrangement_frame: 0,
+        sample_rate: 48_000,
+    };
+    let mut push = |timestamp_ns, kind| {
+        buf.push(CaptureMidiEvent {
+            generation: 0,
+            track,
+            timestamp_ns,
+            transport: clock,
+            kind,
+        })
+    };
+    for channel in 0..16 {
+        for pitch in 0..128 {
+            push(
+                0,
+                CaptureMidiEventKind::NoteOn {
+                    channel,
+                    pitch,
+                    velocity: 100,
+                },
+            );
+        }
+    }
+    push(300_000_000, CaptureMidiEventKind::AllNotesOff);
+    let phrase = buf
+        .extract_latest_phrase(0, track, 500_000_000, clock)
+        .unwrap();
+    assert_eq!(phrase.notes.len(), 16 * 128);
+    for (index, note) in phrase.notes.iter().enumerate() {
+        assert_eq!(
+            usize::from(note.pitch) * 16 + usize::from(note.channel),
+            index
+        );
+        assert_eq!(note.end_ns, 300_000_000);
+    }
+}
