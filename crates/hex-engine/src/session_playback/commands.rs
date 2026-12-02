@@ -1114,7 +1114,7 @@ impl SessionPlayback {
         let fade = self.audio_release_fade();
         if moment.immediate {
             if !proven_current && transition_captures(owner, target) {
-                for destination in destinations {
+                for destination in destinations.clone() {
                     if self.revision.arrangement().tracks()[destination]
                         .midi_source_index
                         .unwrap_or(destination)
@@ -1165,7 +1165,10 @@ impl SessionPlayback {
                         beat: moment.target_beat,
                     });
             }
-            for destination in 0..self.route_scratch.len() {
+            for destination in destinations {
+                if self.suppression_scratch.is_empty() {
+                    break;
+                }
                 if self.revision.arrangement().tracks()[destination]
                     .midi_source_index
                     .unwrap_or(destination)
