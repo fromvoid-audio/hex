@@ -187,6 +187,9 @@ fn open_midi_gap(
                 original.id,
                 &mut expanded_notes,
             )?);
+            // Frame remapping kept the placement ID but authored a new
+            // source and fresh notes. Exact shifts above retain their links.
+            project.aliases.members.remove(&original.id);
         } else {
             let split_beat = project.tempo_map().frame_to_beat(frame)?;
             let shifted_start = frame
