@@ -107,10 +107,19 @@ impl Project {
                 }
             }
         }
-        for source in candidate.aliases.sources.values_mut() {
-            if let clip_alias::Content::Audio { asset, content } = source {
-                rate.content(*asset, Arc::make_mut(content))?;
+        if candidate
+            .aliases
+            .sources
+            .values()
+            .any(|s| matches!(s, clip_alias::Content::Audio { .. }))
+        {
+            for source in Arc::make_mut(&mut candidate.aliases).sources.values_mut() {
+                if let clip_alias::Content::Audio { asset, content } = source {
+                    rate.content(*asset, Arc::make_mut(content))?;
+                }
             }
+            // Rate conversion rebuilt the placement and registry payloads.
+            Arc::clone(&candidate.aliases).validate_and_bind(&mut candidate)?;
         }
         if let Some(region) = candidate.loop_region {
             candidate.loop_region = Some(LoopRegion::new(

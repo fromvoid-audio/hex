@@ -96,7 +96,7 @@ impl Editor {
         let alias_plan = crate::clip_alias_edit::Plan::capture(&self.project, &mut command)?;
         let mut candidate = (*self.project).clone();
         let _ = candidate.apply(command)?;
-        let alias_changed = alias_plan.finish(&mut candidate)?;
+        let alias_changed = alias_plan.finish_staged(&self.project, &mut candidate)?;
         let changed = match scope {
             CommandValidationScope::PureMixer => pure_mixer_changed(&self.project, &candidate),
             CommandValidationScope::TrackMixerAutomation(track) => {
@@ -192,7 +192,7 @@ impl Editor {
         }
         let mut candidate = (*self.project).clone();
         let result = candidate.apply(command)?;
-        let alias_changed = alias_plan.finish(&mut candidate)?;
+        let alias_changed = alias_plan.finish_staged(&self.project, &mut candidate)?;
         let changed = match scope {
             CommandValidationScope::PureMixer => pure_mixer_changed(&self.project, &candidate),
             CommandValidationScope::TrackMixerAutomation(track) => {

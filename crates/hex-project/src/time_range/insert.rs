@@ -187,7 +187,11 @@ fn open_midi_gap(
             )?);
             // Frame remapping kept the placement ID but authored a new
             // source and fresh notes. Exact shifts above retain their links.
-            project.aliases.members.remove(&original.id);
+            if project.clip_alias(original.id).is_some() {
+                Arc::make_mut(&mut project.aliases)
+                    .members
+                    .remove(&original.id);
+            }
         } else {
             let split_beat = project.tempo_map().frame_to_beat(frame)?;
             let shifted_start = frame

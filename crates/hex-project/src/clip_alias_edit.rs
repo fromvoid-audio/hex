@@ -241,6 +241,31 @@ impl Plan {
         }
         Ok(Self { writes, explicit })
     }
+    /// History supplies a validated base. Metadata edits often share every
+    /// clip payload and the entire link registry with that base.
+    pub(crate) fn finish_staged(
+        self,
+        before: &Project,
+        project: &mut Project,
+    ) -> Result<bool, Invalid> {
+        if project.has_clip_aliases()
+            && !self.explicit
+            && self.writes.is_empty()
+            && Arc::ptr_eq(&before.aliases, &project.aliases)
+            && before.session.cells.is_empty()
+            && project.session.cells.is_empty()
+            && before.tracks.len() == project.tracks.len()
+            && before
+                .tracks
+                .iter()
+                .zip(&project.tracks)
+                .all(|(old, new)| Arc::ptr_eq(&old.content.0, &new.content.0))
+        {
+            return Ok(false);
+        }
+        self.finish(project)
+    }
+
     pub(crate) fn finish(self, project: &mut Project) -> Result<bool, Invalid> {
         let mut validate = self.explicit || !self.writes.is_empty();
         // Every command reconciles membership, whatever its scope (Pulse
@@ -340,12 +365,12 @@ impl Plan {
                     }
                 }
             }
-            project.aliases.sources.insert(write.source, next);
+            Arc::make_mut(&mut project.aliases)
+                .sources
+                .insert(write.source, next);
         }
-        let aliases = std::mem::take(&mut project.aliases);
-        let result = aliases.validate_and_bind(project);
-        project.aliases = aliases;
-        result.map(|()| validate)
+        Arc::clone(&project.aliases).validate_and_bind(project)?;
+        Ok(validate)
     }
 }
 

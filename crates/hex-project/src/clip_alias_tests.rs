@@ -319,6 +319,19 @@ fn audio_alias_relative_pitch_local_fades_and_clock_changes_keep_positions() {
         panic!("audio")
     };
     let alias = duplicate(&mut editor, clip);
+    let converted = editor.project().at_sample_rate(44_100).unwrap();
+    let root = |id| {
+        &converted
+            .clip(id)
+            .unwrap()
+            .audio_edit()
+            .unwrap()
+            .domain
+            .content
+    };
+    assert!(Arc::ptr_eq(root(clip), root(alias)));
+    assert_eq!(converted.clip(clip).unwrap().duration(), 88_200);
+    assert_eq!(editor.project().clip(clip).unwrap().duration(), 96_000);
     editor
         .execute(Command::SetClipFades {
             clip: alias,
@@ -1178,4 +1191,26 @@ fn reconciliation_rebinds_equal_but_independently_owned_content() {
     plan.finish(&mut candidate).unwrap();
     assert!(shared(&candidate));
     assert_eq!(candidate, *editor.project());
+}
+
+#[test]
+fn metadata_edits_share_the_link_inventory_until_membership_changes() {
+    let (mut editor, track, first) = midi();
+    let second = duplicate(&mut editor, first);
+    let before = editor.project().clone();
+    editor
+        .execute(Command::RenameTrack {
+            track,
+            name: "new".into(),
+        })
+        .unwrap();
+    assert!(Arc::ptr_eq(&before.aliases, &editor.project().aliases));
+    editor
+        .execute(Command::MakeClipsUnique(vec![second]))
+        .unwrap();
+    assert!(!Arc::ptr_eq(&before.aliases, &editor.project().aliases));
+    assert!(before.clip_alias(second).is_some());
+    assert!(editor.project().clip_alias(second).is_none());
+    assert!(editor.undo());
+    assert!(Arc::ptr_eq(&before.aliases, &editor.project().aliases));
 }

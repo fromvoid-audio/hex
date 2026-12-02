@@ -483,17 +483,17 @@ pub(super) fn apply_with_cuts(
             // A suffix can inherit its placement ID, but its freshly
             // materialized notes no longer belong to the linked source.
             for index in replacement.materialized_midi {
-                project
-                    .aliases
-                    .members
-                    .remove(&replacement.midi[index].id());
+                let id = replacement.midi[index].id();
+                if project.aliases.members.contains_key(&id) {
+                    Arc::make_mut(&mut project.aliases).members.remove(&id);
+                }
             }
             row.content.audio_clips = replacement.audio;
             row.content.midi_clips = replacement.midi;
         }
     }
-    if project.aliases.members.is_empty() {
-        project.aliases.sources.clear();
+    if project.aliases.members.is_empty() && !project.aliases.sources.is_empty() {
+        project.aliases = Arc::default();
     }
     let created = match (first_copy, last_copy) {
         (Some(first), Some(last)) => Created::Clips { first, last },
