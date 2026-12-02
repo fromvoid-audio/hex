@@ -118,6 +118,103 @@ struct FrameNote {
     velocity: u8,
 }
 
+impl MidiFragment {
+    /// Reconstruct a whole captured clip or the audible prefix of a final tile.
+    fn materialize(
+        &self,
+        tempo: &crate::TempoMap,
+        start_frame: u64,
+        span: u64,
+        remaining_notes: usize,
+    ) -> Result<MidiClip, Invalid> {
+        let end_frame = start_frame
+            .checked_add(span)
+            .ok_or(Invalid("paste midi end overflow"))?;
+        let start = tempo.frame_to_beat(start_frame)?;
+        let end = tempo.frame_to_beat(end_frame)?;
+        let length = end
+            .raw()
+            .checked_sub(start.raw())
+            .filter(|n| *n > 0)
+            .map(BeatTime::from_raw)
+            .ok_or(Invalid("pasted midi interval collapsed"))?;
+        let mut notes = Vec::new();
+        let visible = self.notes.iter().filter(|note| note.start < span);
+        let count = if span == self.duration {
+            self.notes.len()
+        } else {
+            visible.clone().count()
+        };
+        if count > remaining_notes {
+            return Err(Invalid("midi note limit reached"));
+        }
+        reserve(&mut notes, count)?;
+        for original in visible {
+            let onset_frame = start_frame
+                .checked_add(original.start)
+                .ok_or(Invalid("paste note onset overflow"))?;
+            let gate_frame = onset_frame
+                .checked_add(original.duration.min(end_frame - onset_frame))
+                .ok_or(Invalid("paste note gate overflow"))?;
+            let onset = tempo.frame_to_beat(onset_frame)?;
+            let gate = tempo.frame_to_beat(gate_frame)?;
+            let duration = gate
+                .raw()
+                .checked_sub(onset.raw())
+                .filter(|n| *n > 0)
+                .map(BeatTime::from_raw)
+                .ok_or(Invalid("pasted note gate collapsed"))?;
+            let note_start = onset
+                .raw()
+                .checked_sub(start.raw())
+                .map(BeatTime::from_raw)
+                .ok_or(Invalid("pasted note is before its clip"))?;
+            notes.push(MidiNote {
+                id: NoteId(0),
+                active: original.active,
+                start: note_start,
+                duration,
+                pitch: original.pitch,
+                channel: original.channel,
+                velocity: original.velocity,
+                expression: original.expression,
+                expression_points: original
+                    .curve
+                    .paste(tempo, onset_frame, gate_frame, onset)?,
+            });
+        }
+        let source = MidiSource {
+            content: Arc::new(crate::MidiContent {
+                source_length: length,
+                notes,
+                expression_lanes: self.lanes.paste(tempo, start_frame, end_frame, start)?,
+            }),
+            one_shot_boundary: crate::MidiOneShotBoundary::SourceEnd,
+            source_start: BeatTime::ZERO,
+            loop_start: BeatTime::ZERO,
+            loop_end: length,
+            looping: false,
+        };
+        let clip = MidiClip {
+            content_view: None,
+            active: self.active,
+            playback_offset: crate::BeatTime::ZERO,
+            volume: if span < self.duration {
+                self.volume.paste_prefix(tempo, start_frame, end_frame)?
+            } else {
+                self.volume.paste(tempo, start_frame, end_frame)?
+            },
+            name: self.name.clone(),
+            flavor: self.flavor,
+            id: ClipId(0),
+            start,
+            length,
+            source: Arc::new(source),
+        };
+        Ok(clip)
+    }
+}
+
 fn reserve<T>(items: &mut Vec<T>, count: usize) -> Result<(), Invalid> {
     items
         .try_reserve(count)
@@ -482,87 +579,12 @@ fn paste_rows_with_source(
         let start_frame = frame
             .checked_add(fragment.start)
             .ok_or(Invalid("paste midi start overflow"))?;
-        let end_frame = start_frame
-            .checked_add(fragment.duration)
-            .ok_or(Invalid("paste midi end overflow"))?;
-        let start = project.tempo_map().frame_to_beat(start_frame)?;
-        let end = project.tempo_map().frame_to_beat(end_frame)?;
-        let length = end
-            .raw()
-            .checked_sub(start.raw())
-            .filter(|n| *n > 0)
-            .map(BeatTime::from_raw)
-            .ok_or(Invalid("pasted midi interval collapsed"))?;
-        let mut notes = Vec::new();
-        reserve(&mut notes, fragment.notes.len())?;
-        for original in &fragment.notes {
-            let onset_frame = start_frame
-                .checked_add(original.start)
-                .ok_or(Invalid("paste note onset overflow"))?;
-            let gate_frame = onset_frame
-                .checked_add(original.duration)
-                .ok_or(Invalid("paste note gate overflow"))?;
-            let onset = project.tempo_map().frame_to_beat(onset_frame)?;
-            let gate = project.tempo_map().frame_to_beat(gate_frame)?;
-            let duration = gate
-                .raw()
-                .checked_sub(onset.raw())
-                .filter(|n| *n > 0)
-                .map(BeatTime::from_raw)
-                .ok_or(Invalid("pasted note gate collapsed"))?;
-            let note_start = onset
-                .raw()
-                .checked_sub(start.raw())
-                .map(BeatTime::from_raw)
-                .ok_or(Invalid("pasted note is before its clip"))?;
-            notes.push(MidiNote {
-                id: NoteId(0),
-                active: original.active,
-                start: note_start,
-                duration,
-                pitch: original.pitch,
-                channel: original.channel,
-                velocity: original.velocity,
-                expression: original.expression,
-                expression_points: original.curve.paste(
-                    project.tempo_map(),
-                    onset_frame,
-                    gate_frame,
-                    onset,
-                )?,
-            });
-        }
-        let source = MidiSource {
-            content: std::sync::Arc::new(crate::MidiContent {
-                source_length: length,
-                notes,
-                expression_lanes: fragment.lanes.paste(
-                    project.tempo_map(),
-                    start_frame,
-                    end_frame,
-                    start,
-                )?,
-            }),
-            one_shot_boundary: crate::MidiOneShotBoundary::SourceEnd,
-            source_start: BeatTime::ZERO,
-            loop_start: BeatTime::ZERO,
-            loop_end: length,
-            looping: false,
-        };
-        let clip = MidiClip {
-            content_view: None,
-            active: fragment.active,
-            playback_offset: crate::BeatTime::ZERO,
-            volume: fragment
-                .volume
-                .paste(project.tempo_map(), start_frame, end_frame)?,
-            name: fragment.name.clone(),
-            flavor: fragment.flavor,
-            id: ClipId(0),
-            start,
-            length,
-            source: Arc::new(source),
-        };
+        let clip = fragment.materialize(
+            project.tempo_map(),
+            start_frame,
+            fragment.duration,
+            MAX_NOTES,
+        )?;
         incoming.push(crate::ClipGroupPreview {
             track: destination,
             content: crate::ClipGroupContent::Midi(clip),

@@ -8,8 +8,8 @@
 use super::{RangeClipboard, TimeRange, reserve};
 use crate::{
     AudioViewResizeOperation, BeatTime, Clip, ClipGroupContent, ClipGroupPreview, ClipId, Created,
-    Invalid, MAX_CLIPS, MAX_NOTES, MidiClip, MidiNote, MidiOneShotBoundary, MidiSource,
-    MidiViewResizeOperation, NoteId, Project, TrackId, TrimEdge,
+    Invalid, MAX_CLIPS, MAX_NOTES, MidiClip, MidiOneShotBoundary, MidiViewResizeOperation, Project,
+    TrackId, TrimEdge,
 };
 use std::sync::Arc;
 
@@ -287,7 +287,7 @@ fn build_tiled_fill(
     let count = tile_capacity(target.end() - target.start(), period, offsets)?;
     let mut incoming = Vec::new();
     reserve(&mut incoming, count)?;
-    let mut total_notes = 0_usize;
+    let mut remaining_notes = MAX_NOTES;
     let mut tile_start = target.start();
 
     while tile_start < target.end() {
@@ -336,113 +336,14 @@ fn build_tiled_fill(
                 let start_frame = tile_start
                     .checked_add(fragment.start)
                     .ok_or(Invalid("paste midi start overflow"))?;
-                let full_end = start_frame
-                    .checked_add(fragment.duration)
-                    .ok_or(Invalid("paste midi end overflow"))?;
-                let end_frame = full_end.min(next_tile_start);
-                if start_frame >= end_frame {
-                    continue;
-                }
-                let start = project.tempo_map().frame_to_beat(start_frame)?;
-                let end = project.tempo_map().frame_to_beat(end_frame)?;
-                let Some(length) = end
-                    .raw()
-                    .checked_sub(start.raw())
-                    .filter(|n| *n > 0)
-                    .map(BeatTime::from_raw)
-                else {
-                    continue;
-                };
-                if incoming.len() >= MAX_CLIPS {
-                    return Err(Invalid("clip limit reached"));
-                }
-                let mut notes = Vec::new();
-                for original in &fragment.notes {
-                    let onset_frame = start_frame
-                        .checked_add(original.start)
-                        .ok_or(Invalid("paste note onset overflow"))?;
-                    if onset_frame >= end_frame {
-                        continue;
-                    }
-                    let gate_frame = onset_frame
-                        .checked_add(original.duration)
-                        .ok_or(Invalid("paste note gate overflow"))?
-                        .min(end_frame);
-                    let onset = project.tempo_map().frame_to_beat(onset_frame)?;
-                    let gate = project.tempo_map().frame_to_beat(gate_frame)?;
-                    let Some(duration) = gate
-                        .raw()
-                        .checked_sub(onset.raw())
-                        .filter(|n| *n > 0)
-                        .map(BeatTime::from_raw)
-                    else {
-                        continue;
-                    };
-                    let note_start = onset
-                        .raw()
-                        .checked_sub(start.raw())
-                        .map(BeatTime::from_raw)
-                        .ok_or(Invalid("pasted note is before its clip"))?;
-                    total_notes = total_notes
-                        .checked_add(1)
-                        .filter(|n| *n <= MAX_NOTES)
-                        .ok_or(Invalid("midi note limit reached"))?;
-                    reserve(&mut notes, 1)?;
-                    notes.push(MidiNote {
-                        id: NoteId(0),
-                        active: original.active,
-                        start: note_start,
-                        duration,
-                        pitch: original.pitch,
-                        channel: original.channel,
-                        velocity: original.velocity,
-                        expression: original.expression,
-                        expression_points: original.curve.paste(
-                            project.tempo_map(),
-                            onset_frame,
-                            gate_frame,
-                            onset,
-                        )?,
-                    });
-                }
-                let volume = if end_frame < full_end {
-                    fragment
-                        .volume
-                        .paste_prefix(project.tempo_map(), start_frame, end_frame)?
-                } else {
-                    fragment
-                        .volume
-                        .paste(project.tempo_map(), start_frame, end_frame)?
-                };
-                let source = MidiSource {
-                    content: Arc::new(crate::MidiContent {
-                        source_length: length,
-                        notes,
-                        expression_lanes: fragment.lanes.paste(
-                            project.tempo_map(),
-                            start_frame,
-                            end_frame,
-                            start,
-                        )?,
-                    }),
-                    one_shot_boundary: MidiOneShotBoundary::SourceEnd,
-                    source_start: BeatTime::ZERO,
-                    loop_start: BeatTime::ZERO,
-                    loop_end: length,
-                    looping: false,
-                };
-                let clip = MidiClip {
-                    content_view: None,
-                    active: fragment.active,
-                    playback_offset: BeatTime::ZERO,
-                    volume,
-                    name: fragment.name.clone(),
-                    flavor: fragment.flavor,
-                    id: ClipId(0),
-                    start,
-                    length,
-                    source: Arc::new(source),
-                };
+                let span = fragment.duration.min(next_tile_start - start_frame);
+                let clip = fragment.materialize(
+                    project.tempo_map(),
+                    start_frame,
+                    span,
+                    remaining_notes,
+                )?;
+                remaining_notes -= clip.notes().len();
                 reserve(&mut incoming, 1)?;
                 incoming.push(ClipGroupPreview {
                     track: dst,
