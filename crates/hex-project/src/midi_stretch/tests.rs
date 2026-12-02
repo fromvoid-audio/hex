@@ -442,3 +442,57 @@ fn stretch_mapping_matches_wide_floor_at_binary_and_irregular_lengths() {
         }
     }
 }
+
+#[test]
+fn compression_preserves_independent_channels_but_refuses_a_same_channel_collision() {
+    let (project, clip, _) = fixture(false);
+    let mut editor = Editor::new(project, 8).unwrap();
+    let kind = crate::MidiLaneKind::ControlChange(1);
+    let point = |tick, channel| crate::MidiLanePoint {
+        beat: BeatTime::from_raw(tick),
+        channel,
+        value: 42 + i16::from(channel),
+    };
+    let compress = Command::StretchMidiClipEdge {
+        clip,
+        edge: TrimEdge::Right,
+        beat: beat(5),
+    };
+    for channels in [[1, 8], [8, 1]] {
+        let points = vec![point(0, channels[0]), point(1, channels[1])];
+        editor
+            .execute(Command::SetMidiExpressionLane {
+                clip,
+                kind,
+                points: points.clone(),
+            })
+            .unwrap();
+        editor.execute(compress.clone()).unwrap();
+        let lane = editor
+            .project()
+            .midi_clip(clip)
+            .unwrap()
+            .expression_lane(kind)
+            .unwrap();
+        assert_eq!(lane.points, [point(0, 1), point(0, 8)]);
+        assert!(editor.undo());
+        assert_eq!(
+            editor
+                .project()
+                .midi_clip(clip)
+                .unwrap()
+                .expression_lane(kind)
+                .unwrap()
+                .points,
+            points
+        );
+    }
+    editor
+        .execute(Command::SetMidiExpressionLane {
+            clip,
+            kind,
+            points: vec![point(0, 8), point(1, 1), point(2, 8)],
+        })
+        .unwrap();
+    assert_refused(&mut editor, compress, "collapses expression lane points");
+}
