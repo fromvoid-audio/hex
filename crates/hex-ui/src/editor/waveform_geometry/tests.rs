@@ -2566,3 +2566,94 @@ fn zero_line_quad_is_present_in_binned_and_fine_modes_and_compact_rows_sum_stere
         assert!(forced.display.channels()[1].has_rms_band());
     }
 }
+
+#[test]
+fn transient_fade_preview_uses_single_slot_without_evicting_other_clips_and_graduates_on_commit() {
+    use hex_project::{ClipFade, Command, Created, Editor, Project};
+
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+    let Created::Imported { clip: clip_a, .. } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "a".into(),
+            path: "a.wav".into(),
+            sample_rate: 48_000,
+            frames: 96_000,
+        })
+        .unwrap()
+    else {
+        panic!("import clip a");
+    };
+    let Created::Imported { clip: clip_b, .. } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "b".into(),
+            path: "b.wav".into(),
+            sample_rate: 48_000,
+            frames: 96_000,
+        })
+        .unwrap()
+    else {
+        panic!("import clip b");
+    };
+    let clip_a = editor.project().clip(clip_a).unwrap().clone();
+    let clip_b = editor.project().clip(clip_b).unwrap().clone();
+    let source = waveform();
+    let cache = RefCell::new(WaveformGeometryCache::default());
+    let paint_clip = |clip: &Clip, fade: ClipFade, transient: bool| {
+        let mapping = WaveformMapping::Clip {
+            clip: clip.clone(),
+            timeline_origin: clip.start(),
+            gain: None,
+            fade: Some(fade),
+        };
+        cached_waveform_geometry_transient(
+            &cache,
+            &source,
+            &WaveformGeometryRequest {
+                mapping: &mapping,
+                amplitude_scale: WaveformAmplitudeScale::default(),
+                visible_start: 0,
+                visible_end: 96_000,
+                bounds: bounds(),
+                scale: 1.0,
+                columns: 128,
+                grid: None,
+            },
+            transient,
+        )
+        .unwrap()
+        .0
+    };
+
+    // Prime clip B as an ordinary resting cached entry.
+    let resting_b = paint_clip(&clip_b, clip_b.retained_fade(), false);
+    assert_eq!(cache.borrow().entry_count(), 1);
+
+    // Drag clip A across 64 distinct fade-in lengths as transient previews.
+    let mut last_preview = None;
+    let mut final_fade = clip_a.retained_fade();
+    for step in 1..=64_u64 {
+        final_fade = ClipFade::new(96_000, 0, step * 500, 0).unwrap();
+        last_preview = Some(paint_clip(&clip_a, final_fade, true));
+    }
+    let last_preview = last_preview.unwrap();
+    // Only ONE transient fade slot was used across all 64 drag steps.
+    assert_eq!(cache.borrow().entry_count(), 2);
+    // Clip B remained resident with exact pointer reuse.
+    assert!(Arc::ptr_eq(
+        &resting_b,
+        &paint_clip(&clip_b, clip_b.retained_fade(), false)
+    ));
+
+    // Canonical commit of clip A's final fade hits the last transient preview
+    // directly (`Arc::ptr_eq`) and graduates it out of the transient slot.
+    let committed_a = paint_clip(&clip_a, final_fade, false);
+    assert!(Arc::ptr_eq(&last_preview, &committed_a));
+
+    // A later transient fade drag on clip B must NOT evict committed clip A.
+    let _drag_b = paint_clip(&clip_b, ClipFade::new(96_000, 0, 4_000, 0).unwrap(), true);
+    assert_eq!(cache.borrow().entry_count(), 3);
+    assert!(Arc::ptr_eq(
+        &committed_a,
+        &paint_clip(&clip_a, final_fade, false)
+    ));
+}

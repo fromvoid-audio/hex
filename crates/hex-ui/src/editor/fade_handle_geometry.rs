@@ -1,7 +1,8 @@
 //! Delegates to [`hex_ui_model::fade_handle_geometry`]; pure geometry and unit tests live in `hex-ui-model`.
-#[allow(unused_imports)] // Re-exported for fade_handles and unit-tier tests.
+#[allow(unused_imports)]
+// Re-exported for fade_handles, audio_event_editor, and unit-tier tests.
 pub(super) use hex_ui_model::fade_handle_geometry::{
-    Handle, curve_handle_gain, edited_fade, knots,
+    FadeDragPrecision, Handle, curve_handle_gain, double_click_fade, edited_fade, knots,
 };
 
 #[cfg(all(test, feature = "ui-unit-tier"))]

@@ -310,7 +310,7 @@ mod overrange;
 pub(super) use builder::prepare_waveform_geometry;
 pub(super) use builder::prepare_waveform_geometry_with_scale;
 use builder::*;
-pub(super) use cache::cached_waveform_geometry;
+pub(super) use cache::{cached_waveform_geometry, cached_waveform_geometry_transient};
 #[cfg(all(test, feature = "ui-test-support"))]
 pub(super) use lru::painted_clip_waveform_outline;
 use lru::*;

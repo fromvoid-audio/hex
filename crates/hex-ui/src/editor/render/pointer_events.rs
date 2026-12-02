@@ -210,7 +210,12 @@ impl EditorView {
                 if view.refresh_audio_event_modifiers(event.modifiers.platform) {
                     cx.notify();
                 }
-                view.update_fade_gesture(window.mouse_position(), event.modifiers.platform, cx);
+                view.update_fade_gesture(
+                    window.mouse_position(),
+                    event.modifiers.platform,
+                    event.modifiers.shift,
+                    cx,
+                );
                 view.refresh_trim_snap_modifier(
                     event.modifiers.platform,
                     event.modifiers.shift,

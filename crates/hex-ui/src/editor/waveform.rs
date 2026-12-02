@@ -7,7 +7,7 @@ use std::{ops::Range, rc::Rc, sync::Arc};
 
 use super::waveform_geometry::{
     WaveformGeometryRequest, WaveformMapping, WaveformViewCache, cached_waveform_geometry,
-    prepare_waveform_geometry_with_scale,
+    cached_waveform_geometry_transient, prepare_waveform_geometry_with_scale,
 };
 
 pub(super) use super::waveform_geometry::WaveformGrid;
@@ -388,7 +388,30 @@ pub(super) fn timeline_waveform_view_cached(
     grid: Option<WaveformGrid>,
     ink: u32,
 ) -> Div {
-    waveform_canvas(
+    timeline_waveform_view_cached_transient(
+        waveform,
+        mapping,
+        visible_start,
+        visible_end,
+        cache,
+        grid,
+        ink,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn timeline_waveform_view_cached_transient(
+    waveform: Arc<CachedWaveform>,
+    mapping: WaveformMapping,
+    visible_start: u64,
+    visible_end: u64,
+    cache: Rc<WaveformViewCache>,
+    grid: Option<WaveformGrid>,
+    ink: u32,
+    transient_fade: bool,
+) -> Div {
+    waveform_canvas_with_transient(
         waveform,
         mapping,
         visible_start,
@@ -396,6 +419,7 @@ pub(super) fn timeline_waveform_view_cached(
         Some(cache),
         grid,
         ink,
+        transient_fade,
     )
 }
 
@@ -615,6 +639,29 @@ pub(super) fn waveform_canvas(
     grid: Option<WaveformGrid>,
     ink: u32,
 ) -> Div {
+    waveform_canvas_with_transient(
+        waveform,
+        mapping,
+        visible_start,
+        visible_end,
+        cache,
+        grid,
+        ink,
+        false,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn waveform_canvas_with_transient(
+    waveform: Arc<CachedWaveform>,
+    mapping: WaveformMapping,
+    visible_start: u64,
+    visible_end: u64,
+    cache: Option<Rc<WaveformViewCache>>,
+    grid: Option<WaveformGrid>,
+    ink: u32,
+    transient_fade: bool,
+) -> Div {
     let colors = WaveformColors {
         waveform: ink,
         inactive: ink,
@@ -661,9 +708,16 @@ pub(super) fn waveform_canvas(
                         WaveformMapping::Frame { .. } | WaveformMapping::MusicalEventFade { .. }
                     ) {
                         // A bounded amplitude query can refuse. Do not run it twice.
-                        return cached_waveform_geometry(cache, source, request);
+                        return cached_waveform_geometry_transient(
+                            cache,
+                            source,
+                            request,
+                            transient_fade,
+                        );
                     }
-                    if let Some(geometry) = cached_waveform_geometry(cache, source, request) {
+                    if let Some(geometry) =
+                        cached_waveform_geometry_transient(cache, source, request, transient_fade)
+                    {
                         return Some(geometry);
                     }
                 }

@@ -3,8 +3,8 @@
 use super::{EditorView, ViewState, drag::LaneBounds, viewport::Viewport};
 use crate::theme;
 use gpui::{
-    Context, Div, MouseButton, PathBuilder, Pixels, Point, Window, canvas, div, point, prelude::*,
-    px, relative, rgba,
+    Context, Div, MouseButton, MouseMoveEvent, MouseUpEvent, PathBuilder, Pixels, Point, Window,
+    canvas, div, point, prelude::*, px, relative, rgb, rgba,
 };
 use hex_project::{Clip, ClipFade, ClipId, Command, TrackId, TrimEdge};
 use hex_session::service::Request;
@@ -15,7 +15,9 @@ pub(in crate::editor) mod paint_probe;
 
 #[cfg(all(test, feature = "ui-test-support"))]
 use super::fade_handle_geometry::curve_handle_gain;
-pub(super) use super::fade_handle_geometry::{Handle, edited_fade, knots};
+pub(super) use super::fade_handle_geometry::{
+    FadeDragPrecision, Handle, double_click_fade, edited_fade, knots,
+};
 
 // Two 8 px endpoints plus an 8 px gap in each dimension. The body starts
 // below the title; use post-zoom logical pixels so the threshold is DPI independent.
@@ -102,6 +104,7 @@ pub(super) struct FadeDrag {
     lane: LaneBounds,
     handle: Handle,
     pointer: Point<Pixels>,
+    precision: FadeDragPrecision,
     original: ClipFade,
     pub(super) preview: ClipFade,
     moved: bool,
@@ -111,13 +114,88 @@ pub(super) struct FadeDrag {
 }
 
 impl EditorView {
-    // Window capture keeps previews moving over occluding controls and outside
-    // the clip body, matching the existing loop-rail pointer contract.
+    fn active_clip_fade_captured(&self, window: &Window) -> bool {
+        self.focus.is_focused(window)
+            && self
+                .interaction
+                .active_fade_drag
+                .as_ref()
+                .is_some_and(|drag| self.fade_drag_current(drag))
+    }
+
+    fn capture_clip_fade_pointer(&self, window: &mut Window, cx: &Context<Self>) -> bool {
+        let owner = cx.entity().downgrade();
+        let cancelled = owner.clone();
+        window.capture_pointer(
+            cx.entity_id(),
+            MouseButton::Left,
+            gpui::CursorStyle::Arrow,
+            move |event, window, cx| {
+                let moved = event.downcast_ref::<MouseMoveEvent>();
+                let released = event
+                    .downcast_ref::<MouseUpEvent>()
+                    .filter(|event| event.button == MouseButton::Left);
+                let Some((position, snap_modifier, fine)) = moved
+                    .map(|event| {
+                        (
+                            event.position,
+                            event.modifiers.platform,
+                            event.modifiers.shift,
+                        )
+                    })
+                    .or_else(|| {
+                        released.map(|event| {
+                            (
+                                event.position,
+                                event.modifiers.platform,
+                                event.modifiers.shift,
+                            )
+                        })
+                    })
+                else {
+                    return;
+                };
+                let _ = owner.update(cx, |view, cx| {
+                    if !view.focus.is_focused(window) {
+                        view.cancel_fade_gesture(cx);
+                        return;
+                    }
+                    if view.interaction.active_fade_drag.is_none() {
+                        return;
+                    }
+                    view.update_fade_gesture(position, snap_modifier, fine, cx);
+                    if released.is_some() {
+                        view.finish_fade_gesture(window, cx);
+                    }
+                });
+            },
+            move |window, cx| {
+                let _ = cancelled.update(cx, |view, cx| {
+                    let removed = view.interaction.active_fade_drag.take().is_some();
+                    let lost_focus =
+                        !view.focus.is_focused(window) && view.interaction.fade_key_held;
+                    if lost_focus {
+                        view.interaction.fade_key_held = false;
+                    }
+                    if removed || lost_focus {
+                        cx.notify();
+                    }
+                });
+            },
+            cx,
+        )
+    }
+
+    // Renew the active Arrangement clip fade pointer lease each paint while
+    // held and keep audio-event fallback dispatch until its dedicated cleanup.
     pub(super) fn fade_pointer_events(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let entity = cx.entity();
         gpui::canvas(
             |_, _, _| (),
-            move |_, _, window, _| {
+            move |_, _, window, cx| {
+                if entity.read(cx).active_clip_fade_captured(window) {
+                    window.renew_pointer_capture(entity.entity_id(), gpui::CursorStyle::Arrow);
+                }
                 let release_entity = entity.clone();
                 window.on_mouse_event(move |event: &gpui::MouseUpEvent, phase, window, cx| {
                     if phase.capture() && event.button == MouseButton::Left {
@@ -128,15 +206,6 @@ impl EditorView {
                                 window,
                                 cx,
                             ) {
-                                cx.stop_propagation();
-                            }
-                            if view.interaction.active_fade_drag.is_some() {
-                                view.update_fade_gesture(
-                                    event.position,
-                                    event.modifiers.platform,
-                                    cx,
-                                );
-                                view.finish_fade_gesture(window, cx);
                                 cx.stop_propagation();
                             }
                         });
@@ -154,7 +223,6 @@ impl EditorView {
                             ) {
                                 cx.stop_propagation();
                             }
-                            view.update_fade_gesture(event.position, event.modifiers.platform, cx)
                         });
                     }
                 });
@@ -166,7 +234,7 @@ impl EditorView {
     pub(super) fn fade_key_down(
         &mut self,
         event: &gpui::KeyDownEvent,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.automation_view.enabled
@@ -178,7 +246,35 @@ impl EditorView {
         if self.audio_detail.focus.is_focused(window) {
             return self.event_fade_key_down(event, window, cx);
         }
-        if event.keystroke.key == "escape" && self.interaction.active_fade_drag.take().is_some() {
+        if event.keystroke.key == "escape"
+            && let Some(drag) = self.interaction.active_fade_drag.take()
+        {
+            if self
+                .interaction
+                .hovered_fade_handle
+                .is_some_and(|hover| hover.clip == drag.clip.id())
+            {
+                let pos = window.mouse_position();
+                if !self.fade_handle_hit(
+                    drag.track,
+                    drag.clip.as_ref(),
+                    f32::from(pos.x),
+                    f32::from(pos.y),
+                    drag.viewport,
+                ) {
+                    self.interaction.hovered_fade_handle = None;
+                }
+            }
+            let owner = cx.entity_id();
+            let entity = cx.entity().downgrade();
+            window.defer(cx, move |window, cx| {
+                if entity
+                    .read_with(cx, |view, _| !view.active_clip_fade_captured(window))
+                    .unwrap_or(true)
+                {
+                    window.cancel_pointer_capture_for(owner, cx);
+                }
+            });
             cx.stop_propagation();
             cx.notify();
             return true;
@@ -313,6 +409,7 @@ impl EditorView {
         &mut self,
         position: Point<Pixels>,
         snap_modifier: bool,
+        fine: bool,
         cx: &mut Context<Self>,
     ) {
         let Some(drag) = self.interaction.active_fade_drag.as_ref() else {
@@ -323,16 +420,25 @@ impl EditorView {
             cx.notify();
             return;
         }
-        let dx = f32::from(position.x - drag.pointer.x);
-        let dy = f32::from(position.y - drag.pointer.y);
-        if !dx.is_finite() || !dy.is_finite() || drag.lane.width <= 0.0 {
+        let raw_dx = f32::from(position.x - drag.pointer.x);
+        let raw_dy = f32::from(position.y - drag.pointer.y);
+        if !raw_dx.is_finite() || !raw_dy.is_finite() || drag.lane.width <= 0.0 {
             return;
         }
-        let frame_delta = f64::from(dx) / f64::from(drag.lane.width) * drag.viewport.length as f64;
+        let mut next_precision = drag.precision;
+        let Some((dx, dy)) = next_precision.update(
+            f64::from(f32::from(position.x)),
+            f64::from(f32::from(position.y)),
+            fine,
+        ) else {
+            return;
+        };
+        let frame_delta = dx / f64::from(drag.lane.width) * drag.viewport.length as f64;
         let frames = frame_delta.round() as i128;
-        let bend = (dy * 2002.0 / (drag.lane.height - super::clip_name::CLIP_NAME_HEIGHT).max(8.0))
-            .round()
-            .clamp(-2000.0, 2000.0) as i16;
+        let bend = (dy * 2002.0
+            / f64::from((drag.lane.height - super::clip_name::CLIP_NAME_HEIGHT).max(8.0)))
+        .round()
+        .clamp(-2000.0, 2000.0) as i16;
         let lower_edge = match drag.handle {
             Handle::InBottom => Some(hex_project::TrimEdge::Left),
             Handle::OutBottom => Some(hex_project::TrimEdge::Right),
@@ -402,7 +508,7 @@ impl EditorView {
                     .max(1);
                 let width =
                     (drag.lane.width * (visible as f32 / drag.viewport.length as f32)).max(3.0);
-                f64::from(dx) * visible.saturating_sub(1).max(1) as f64 / f64::from(width)
+                dx * visible.saturating_sub(1).max(1) as f64 / f64::from(width)
             } else {
                 frame_delta
             };
@@ -412,7 +518,8 @@ impl EditorView {
             (next, None, None)
         };
         if let Some(drag) = self.interaction.active_fade_drag.as_mut() {
-            drag.moved |= dx.abs() >= 1.0 || dy.abs() >= 1.0;
+            drag.precision = next_precision;
+            drag.moved |= raw_dx.abs() >= 1.0 || raw_dy.abs() >= 1.0;
             drag.trim_frame = trim_frame;
             if drag.preview != next || drag.preview_clip != preview_clip {
                 drag.preview = next;
@@ -493,6 +600,57 @@ impl EditorView {
             .is_some_and(|d| d.clip.id() == clip)
     }
 
+    pub(super) fn is_fade_clip_hovered(&self, track: TrackId, clip: ClipId) -> bool {
+        self.interaction.hovered_fade_clip == Some((self.project_generation, clip))
+            || self
+                .interaction
+                .hovered_fade_handle
+                .and_then(|hover| hover.in_track(self.project_generation, track))
+                .is_some_and(|(hovered_clip, _)| hovered_clip == clip)
+    }
+
+    pub(super) fn fade_drag_readout(
+        &self,
+        state: &ViewState,
+        clip_id: ClipId,
+    ) -> Option<gpui::AnyElement> {
+        let drag = self
+            .interaction
+            .active_fade_drag
+            .as_ref()
+            .filter(|drag| drag.clip.id() == clip_id && self.fade_drag_current(drag))?;
+        let label = super::fade_calculation::fade_handle_readout(
+            drag.preview,
+            drag.handle,
+            state.project.sample_rate(),
+        );
+        let mut pill = div()
+            .id(("fade-drag-readout", clip_id.value()))
+            .debug_selector(move || format!("fade-drag-readout-{}", clip_id.value()))
+            .absolute()
+            .px(px(4.0))
+            .py(px(1.0))
+            .rounded(px(2.0))
+            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+            .border_1()
+            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            .text_xs()
+            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+            .whitespace_nowrap()
+            .child(theme::text(label));
+        pill = match drag.handle {
+            Handle::InTop | Handle::InCurve => pill.left(px(6.0)).bottom(px(4.0)),
+            Handle::OutTop | Handle::OutCurve => pill.right(px(6.0)).bottom(px(4.0)),
+            Handle::InBottom => pill
+                .left(px(6.0))
+                .top(px(super::clip_name::CLIP_NAME_HEIGHT + 4.0)),
+            Handle::OutBottom => pill
+                .right(px(6.0))
+                .top(px(super::clip_name::CLIP_NAME_HEIGHT + 4.0)),
+        };
+        Some(pill.into_any_element())
+    }
+
     fn fade_controls(
         &self,
         track: TrackId,
@@ -507,11 +665,11 @@ impl EditorView {
         if !active && self.track_height(track) <= super::track_layout::HEADER_ONLY_HEIGHT {
             return None;
         }
-        // Held `f` reveals every clip; otherwise only the hovered clip (or the
-        // one whose gesture is still displayed) shows its controls.
+        // Held `f` reveals every clip; otherwise only the hovered clip/handle
+        // (or the one whose gesture is still displayed) shows its controls.
         if !self.interaction.fade_key_held
             && !active
-            && self.interaction.hovered_fade_clip != Some((self.project_generation, clip.id()))
+            && !self.is_fade_clip_hovered(track, clip.id())
         {
             return None;
         }
@@ -697,6 +855,7 @@ impl EditorView {
                 lane,
                 handle,
                 pointer: gpui::point(px(0.0), px(0.0)),
+                precision: FadeDragPrecision::new(0.0, 0.0),
                 original: local_fade,
                 preview: local_fade,
                 moved: false,
@@ -737,19 +896,25 @@ impl EditorView {
                         }
                     }))
                     .tooltip(move |_, cx| {
+                        let reset_hint = match handle {
+                            Handle::InCurve if local_fade.ramp_is_curved(false) => {
+                                " · double click to straighten"
+                            }
+                            Handle::OutCurve if local_fade.ramp_is_curved(true) => {
+                                " · double click to straighten"
+                            }
+                            Handle::InTop if local_fade.fade_in() > 0 => " · double click to reset",
+                            Handle::OutTop if local_fade.fade_out() > 0 => {
+                                " · double click to reset"
+                            }
+                            _ => "",
+                        };
                         cx.new(|_| super::waveform::ClipTooltip {
                             kind: crate::tooltips::Kind::control(handle.name().replace('-', " ")),
                             name: format!(
-                                "{}{}{} · hold f to show all fade handles",
+                                "{}{}{} · shift for fine · hold f to show all fade handles",
                                 handle.name().replace('-', " "),
-                                if handle.curve_side().is_some_and(|out| {
-                                    local_fade.curve_laws()[usize::from(out)]
-                                        == ClipFade::DEFAULT_S_CURVE
-                                }) {
-                                    " · double click to straighten"
-                                } else {
-                                    ""
-                                },
+                                reset_hint,
                                 if reanchors {
                                     " · editing fits fades to this clip"
                                 } else {
@@ -766,22 +931,30 @@ impl EditorView {
                                 && view.interaction.active_fade_drag.is_none()
                                 && view.set_selected_clip(track, clip_id, window, cx)
                             {
-                                let straighten = handle.curve_side().filter(|&out| {
-                                    event.click_count == 2
-                                        && drag.original.curve_laws()[usize::from(out)]
-                                            == ClipFade::DEFAULT_S_CURVE
-                                });
-                                view.interaction.active_fade_drag = Some(FadeDrag {
-                                    pointer: event.position,
-                                    preview: straighten.map_or(drag.original, |out| {
-                                        drag.original.straighten_ramp(out)
-                                    }),
-                                    moved: straighten.is_some(),
-                                    ..drag.clone()
-                                });
-                                if straighten.is_some() {
+                                let reset = (event.click_count >= 2)
+                                    .then(|| double_click_fade(drag.original, handle))
+                                    .flatten();
+                                let precision = FadeDragPrecision::new(
+                                    f64::from(f32::from(event.position.x)),
+                                    f64::from(f32::from(event.position.y)),
+                                );
+                                if let Some(preview) = reset {
+                                    view.interaction.active_fade_drag = Some(FadeDrag {
+                                        pointer: event.position,
+                                        precision,
+                                        preview,
+                                        moved: true,
+                                        ..drag.clone()
+                                    });
                                     view.finish_fade_gesture(window, cx);
-                                } else {
+                                } else if view.capture_clip_fade_pointer(window, cx) {
+                                    view.interaction.active_fade_drag = Some(FadeDrag {
+                                        pointer: event.position,
+                                        precision,
+                                        preview: drag.original,
+                                        moved: false,
+                                        ..drag.clone()
+                                    });
                                     cx.notify();
                                 }
                             }
