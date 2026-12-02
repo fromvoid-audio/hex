@@ -1,0 +1,597 @@
+//! Recovery source loading, media relinking, and resident/verified project preparation.
+use super::ProjectSource;
+use crate::service::*;
+use std::mem;
+
+pub(in crate::service) type OpenCandidate = (Session, PathBuf, Option<DocumentHandle>, bool);
+
+pub(in crate::service) fn read_source(
+    source: &ProjectSource,
+) -> Result<(Project, PathBuf, Option<DocumentHandle>), String> {
+    let (project, path, document) = match source {
+        ProjectSource::Saved(path) => {
+            let (project, token) = hex_storage::load_with_token(path).map_err(|e| e.to_string())?;
+            (
+                project,
+                path,
+                Some(DocumentHandle {
+                    path: absolute_document_path(path)?,
+                    token,
+                }),
+            )
+        }
+        ProjectSource::Journal(path) => (
+            hex_storage::load_journal(path).map_err(|e| e.to_string())?,
+            path,
+            None,
+        ),
+        ProjectSource::SavedJournal(path) => {
+            let journal = hex_storage::journal_path(path).map_err(|e| e.to_string())?;
+            (
+                hex_storage::load_journal(&journal).map_err(|e| e.to_string())?,
+                path,
+                None,
+            )
+        }
+        ProjectSource::PreviousSave(path) => (
+            hex_storage::load_recovery(path)
+                .map_err(|e| e.to_string())?
+                .project,
+            path,
+            None,
+        ),
+        ProjectSource::AutomationDraft { path, limits } => {
+            let reader = hex_storage::automation_draft::DraftReader::open(path, *limits)
+                .map_err(|error| error.to_string())?;
+            (reader.source().clone(), path, None)
+        }
+    };
+    Ok((project, absolute_document_base(path)?, document))
+}
+
+fn validate_sampler_source_identity(project: &Project) -> Result<bool, String> {
+    let private_sampler =
+        hex_engine::native_device_resources::requires_private_sampler_sources(project);
+    if private_sampler
+        && project
+            .tracks()
+            .iter()
+            .filter_map(|track| track.instrument())
+            .filter(|device| device.state().type_id().as_str() == Ok("hex.instrument.sampler"))
+            .flat_map(|device| device.state().asset_references())
+            .any(|reference| {
+                !project.assets().any(|asset| {
+                    asset.id().value() == reference.asset.value()
+                        && asset.original_source().is_some()
+                })
+            })
+    {
+        return Err("sampler reopening requires qualified original source reconstruction and saved content identity".into());
+    }
+    Ok(private_sampler)
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::service) fn open_source_with_limits(
+    current: &Session,
+    history_capacity: usize,
+    source: &ProjectSource,
+    relinks: &BTreeMap<hex_project::AssetId, PathBuf>,
+    mode: DocumentAudioMode,
+    reservation: Option<SourcePlanReservation>,
+    native: Option<crate::ResidentNativeReservation>,
+    frame_allowance: u64,
+    admission: sampler_export::Admission<'_>,
+) -> Result<OpenCandidate, String> {
+    let (mut project, project_dir, document) = read_source(source)?;
+    let dirty = document.is_none() || !relinks.is_empty();
+    if !relinks.is_empty() {
+        if relinks.keys().any(|id| project.asset(*id).is_none()) {
+            return Err("relink refers to an unknown asset".into());
+        }
+        let paths: BTreeMap<_, _> = relinks
+            .iter()
+            .map(|(id, path)| (id.value(), path))
+            .collect();
+        let mut snapshot = project.snapshot();
+        for asset in &mut snapshot.assets {
+            if let Some(path) = paths.get(&asset.id) {
+                asset.path = absolute_document_path(path)?;
+            }
+        }
+        project = Project::from_snapshot(snapshot).map_err(|e| e.to_string())?;
+    }
+    // Validate saved sampler identity before inspecting its media. The prepare
+    // boundary repeats this check because other callers enter it directly.
+    let _private_sampler = validate_sampler_source_identity(&project)?;
+    project = with_missing_media_offline(project, &project_dir)?;
+    let session = prepare_project(
+        current,
+        history_capacity,
+        project,
+        &project_dir,
+        mode,
+        reservation,
+        native,
+        frame_allowance,
+        admission,
+    )?;
+    Ok((session, project_dir, document, dirty))
+}
+
+/// Rebuild a validated project from its original sources under the same
+/// reservations as opening. The caller retains ownership of document identity.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::service) fn prepare_project(
+    current: &Session,
+    history_capacity: usize,
+    project: Project,
+    project_dir: &Path,
+    mode: DocumentAudioMode,
+    reservation: Option<SourcePlanReservation>,
+    native: Option<crate::ResidentNativeReservation>,
+    frame_allowance: u64,
+    admission: sampler_export::Admission<'_>,
+) -> Result<Session, String> {
+    let private_sampler = validate_sampler_source_identity(&project)?;
+    let has_originals = project.assets().any(|a| a.original_source().is_some());
+    if (has_originals || private_sampler) && native.is_none() {
+        return Err("device-original reopening requires resident native limits".into());
+    }
+    if current.shutdown.load(Ordering::Acquire) {
+        return Err("project open cancelled".into());
+    }
+
+    let reservation = match mode {
+        DocumentAudioMode::Resident => reservation.or(current.source_plan_reservation()),
+        DocumentAudioMode::VerifiedStreaming => reservation,
+    };
+    let required_pcm = online_assets(&project).try_fold(0u64, |total, asset| {
+        let frames = if asset.source_sample_rate() == project.sample_rate() {
+            asset.playback_frames()
+        } else {
+            asset
+                .source_frames()
+                .checked_add(asset.playback_frames())
+                .ok_or("project pcm frame count overflow")?
+        };
+        total
+            .checked_add(frames)
+            .ok_or("project pcm frame count overflow")
+    })?;
+    // The fresh output verifies the candidate's factual file inputs and
+    // delivers the real page endpoint before queue submission. File facts
+    // alone never promise page readiness or callback application.
+    // A plain asset past the per-file resident decode caps was imported as a
+    // streamed file; reopening must keep it file-backed even when the total
+    // working set would otherwise fit (Pulse #3949).
+    let oversized_plain_asset = online_assets(&project).any(|asset| {
+        asset.original_source().is_none()
+            && !asset_requires_resident_processing(&project, asset.id())
+            && crate::verified_import::exceeds_resident_decode(
+                &asset_media_path(project_dir, asset),
+                asset.source_frames(),
+            )
+            .unwrap_or(false)
+    });
+    let ordinary_file_backed = mode == DocumentAudioMode::Resident
+        && reservation.is_some()
+        && (required_pcm > frame_allowance || oversized_plain_asset);
+    if mode == DocumentAudioMode::VerifiedStreaming && !has_originals && !private_sampler {
+        let reservation = reservation
+            .ok_or("verified source reservation is required")?
+            .validate()
+            .map_err(|e| e.to_string())?;
+        let mut candidate = Session::new_with_audio_mode_in_overview_domain(
+            project.sample_rate(),
+            history_capacity,
+            current.max_resident_frames(),
+            mode,
+            Some(reservation),
+            current.overview_budget.clone(),
+        )
+        .and_then(|candidate| match native {
+            Some(limits) => candidate.with_native_reservation(limits),
+            None => Ok(candidate),
+        })
+        .map_err(|e| e.to_string())?
+        .with_shutdown(Arc::clone(&current.shutdown));
+        // Verify every retained asset, including unused records, without decoding PCM.
+        for asset in online_assets(&project) {
+            let path = asset_media_path(project_dir, asset);
+            let source = candidate
+                .verify_asset(path, asset, None)
+                .map_err(|e| e.to_string())?;
+            if !source.matches_asset(asset, project.sample_rate()) {
+                return Err("verified media differs from project metadata".into());
+            }
+            candidate.verified_sources.insert(asset.id(), source);
+        }
+        candidate.editor =
+            hex_project::Editor::new(project, history_capacity).map_err(|e| e.to_string())?;
+        candidate.sine_table = current.sine_table();
+        return Ok(candidate);
+    }
+    let mut file_candidate = if ordinary_file_backed || mode == DocumentAudioMode::VerifiedStreaming
+    {
+        Some(
+            Session::new_with_audio_mode_in_overview_domain(
+                project.sample_rate(),
+                history_capacity,
+                current.max_resident_frames(),
+                mode,
+                reservation,
+                current.overview_budget.clone(),
+            )
+            .map_err(|e| e.to_string())?
+            .with_shutdown(Arc::clone(&current.shutdown)),
+        )
+    } else {
+        None
+    };
+    let mut prepared_assets = Vec::new();
+    prepared_assets
+        .try_reserve_exact(project.assets().count())
+        .map_err(|_| "could not reserve decoded media table".to_owned())?;
+    let mut originals = hex_engine::native_device_resources::ResidentDeviceAssets::default();
+    let mut remaining_frames = frame_allowance;
+    // Load unreferenced assets too: the editor can place them later. Missing
+    // media is either offline (recorded on the project) or rejects the candidate.
+    for asset in online_assets(&project) {
+        let media_path = asset_media_path(project_dir, asset);
+        if current.shutdown.load(Ordering::Acquire) {
+            return Err("project open cancelled".into());
+        }
+        if asset.original_source().is_none()
+            && !asset_requires_resident_processing(&project, asset.id())
+            && let Some(candidate) = file_candidate.as_mut()
+        {
+            let file = candidate
+                .verify_asset(media_path, asset, current.verified_sources.get(&asset.id()))
+                .map_err(|e| e.to_string())?;
+            if !file.matches_asset(asset, project.sample_rate()) {
+                return Err("verified media differs from project metadata".into());
+            }
+            candidate.verified_sources.insert(asset.id(), file);
+            continue;
+        }
+        if mode == DocumentAudioMode::VerifiedStreaming && asset.original_source().is_none() {
+            return Err("verified recovery does not support resident clip processing".into());
+        }
+        if mode == DocumentAudioMode::VerifiedStreaming
+            && asset_used_as_clip_or_freeze(&project, asset.id())
+        {
+            return Err("verified recovery cannot use device originals as clip sources".into());
+        }
+        let required_frames = if asset.original_source().is_some() {
+            asset.source_frames()
+        } else {
+            asset.playback_frames()
+        };
+        if required_frames > remaining_frames {
+            return Err("project media exceeds resident audio frame limit".into());
+        }
+        if has_originals {
+            admission
+                .check_recovery_sources(
+                    current,
+                    sampler_export::RecoverySourceStage {
+                        originals: Some(&originals),
+                        staged: None,
+                        prepared: &prepared_assets,
+                        decoded: None,
+                        additional_frames: asset.source_frames(),
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        let source_limit = if has_originals {
+            usize::try_from(asset.source_frames().min(remaining_frames))
+                .map_err(|_| "saved source frame count exceeds platform limit")?
+                .min(IMPORT_FRAME_LIMIT)
+        } else {
+            IMPORT_FRAME_LIMIT
+        };
+        let decoded = decode_wav_file(media_path, Limits::new(IMPORT_FILE_LIMIT, source_limit))
+            .map_err(|error| hex_storage::text::lowercase_outside_verbatim(&error.to_string()))?;
+        if decoded.sample_rate() != asset.source_sample_rate()
+            || u64::try_from(decoded.frames()).ok() != Some(asset.source_frames())
+        {
+            return Err(format!(
+                "media {} rate or frame count differs from project metadata",
+                hex_storage::text::verbatim(asset.path().display())
+            ));
+        }
+        if let Some(expected) = asset.original_source() {
+            let limits =
+                native.ok_or("device-original reopening requires resident native limits")?;
+            let frames = u64::try_from(decoded.audio().pcm_capacity_frames())
+                .map_err(|_| "original source capacity exceeds frame range")?;
+            if frames > remaining_frames {
+                return Err("project original media exceeds resident frame limit".into());
+            }
+            let source = hex_engine::OwnedAudioSource::try_from_decoded_audio_on_control(
+                decoded.into_audio(),
+                limits.max_scan_frames,
+                &current.shutdown,
+            )
+            .map_err(|r| SessionError::from(r.reason).to_string())?;
+            let legacy_frames = prepared_assets
+                .iter()
+                .try_fold(0_u64, |n, (_, m)| {
+                    n.checked_add(m.retained_pcm_frames()?)
+                        .ok_or(SessionError::Invalid("recovery legacy frame overflow"))
+                })
+                .map_err(|e| e.to_string())?;
+            let legacy_bytes = usize::try_from(legacy_frames)
+                .ok()
+                .and_then(|n| n.checked_mul(mem::size_of::<hex_engine::Frame>()))
+                .ok_or("recovery legacy byte count overflow")?;
+            originals
+                .insert_checked_on_control(
+                    (asset.id(), source),
+                    legacy_bytes,
+                    limits.storage,
+                    limits.max_scan_frames,
+                    &current.shutdown,
+                    |stage| -> Result<(), SessionError> {
+                        if stage.original_source_facts_on_control(asset.id())? != expected {
+                            return Err(SessionError::Invalid(
+                                "original media content differs from saved source identity",
+                            ));
+                        }
+                        admission.check_recovery_sources(
+                            current,
+                            sampler_export::RecoverySourceStage {
+                                originals: None,
+                                staged: Some(stage),
+                                prepared: &prepared_assets,
+                                decoded: None,
+                                additional_frames: 0,
+                            },
+                        )
+                    },
+                )
+                .map_err(|e| {
+                    format!(
+                        "could not reopen {}: {e}",
+                        hex_storage::text::verbatim(asset.path().display())
+                    )
+                })?;
+            remaining_frames = remaining_frames
+                .checked_sub(frames)
+                .ok_or("resident original frame allowance overflow")?;
+            continue;
+        }
+        if has_originals {
+            admission
+                .check_recovery_sources(
+                    current,
+                    sampler_export::RecoverySourceStage {
+                        originals: Some(&originals),
+                        staged: None,
+                        prepared: &prepared_assets,
+                        decoded: Some(decoded.audio()),
+                        additional_frames: if decoded.sample_rate() != project.sample_rate() {
+                            asset.playback_frames()
+                        } else {
+                            0
+                        },
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+        }
+        let output_allowance = if native.is_some() && decoded.sample_rate() != project.sample_rate()
+        {
+            let original = u64::try_from(decoded.audio().pcm_capacity_frames())
+                .map_err(|_| "source capacity exceeds frame range")?;
+            remaining_frames
+                .checked_sub(original)
+                .filter(|n| *n >= asset.playback_frames())
+                .ok_or("project source and derivative exceed resident reservation")?
+        } else {
+            remaining_frames
+        };
+        let prepared = PreparedImport::for_conversion(
+            decoded,
+            project.sample_rate(),
+            ResampleLimits {
+                max_source_frames: IMPORT_FRAME_LIMIT,
+                max_output_frames: usize::try_from(output_allowance)
+                    .map_err(|_| "resident frame limit exceeds addressable range".to_owned())?,
+            },
+            asset.conversion_version(),
+        )
+        .map_err(|error| hex_storage::text::lowercase_outside_verbatim(&error.to_string()))?;
+        remaining_frames = remaining_frames
+            .checked_sub(
+                prepared
+                    .retained_pcm_frames()
+                    .map_err(|error| error.to_string())?,
+            )
+            .ok_or_else(|| "project media exceeds resident audio frame limit".to_owned())?;
+        prepared_assets.push((asset.id(), prepared));
+        if has_originals {
+            admission
+                .check_recovery_sources(
+                    current,
+                    sampler_export::RecoverySourceStage {
+                        originals: Some(&originals),
+                        staged: None,
+                        prepared: &prepared_assets,
+                        decoded: None,
+                        additional_frames: 0,
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+        }
+    }
+    if current.shutdown.load(Ordering::Acquire) {
+        return Err("project open cancelled".into());
+    }
+    let files = if let Some(candidate) = file_candidate {
+        Some(crate::audio_sources::ReconstructedFileSources {
+            reservation: candidate
+                .source_reservation
+                .ok_or("file recovery reservation missing")?,
+            files: candidate.verified_sources,
+        })
+    } else {
+        None
+    };
+    let mut session = if has_originals || files.is_some() {
+        Session::from_prepared_with_original_and_file_sources(
+            project,
+            history_capacity,
+            current.max_resident_frames(),
+            prepared_assets,
+            current.sine_table(),
+            native,
+            crate::native_assets::ReconstructedOriginalSources {
+                assets: originals,
+                overview_budget: current.overview_budget.clone(),
+                cancel: &current.shutdown,
+            },
+            files,
+            mode,
+        )
+    } else {
+        Session::from_prepared_with_native_limits_in_overview_domain(
+            project,
+            history_capacity,
+            current.max_resident_frames(),
+            prepared_assets,
+            current.sine_table(),
+            native,
+            current.overview_budget.clone(),
+        )
+    }
+    .map_err(|error| hex_storage::text::lowercase_outside_verbatim(&error.to_string()))?;
+    session.source_reservation = reservation
+        .map(SourcePlanReservation::validate)
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    if session.source_reservation.is_some() && session.semantic_source_epoch == 0 {
+        session.semantic_source_epoch =
+            crate::audio_sources::fresh_source_epoch().map_err(|e| e.to_string())?;
+    }
+    Ok(session.with_shutdown(Arc::clone(&current.shutdown)))
+}
+
+fn asset_media_path(project_dir: &Path, asset: &hex_project::Asset) -> PathBuf {
+    if asset.path().is_absolute() {
+        asset.path().to_path_buf()
+    } else {
+        project_dir.join(asset.path())
+    }
+}
+
+fn online_assets(project: &Project) -> impl Iterator<Item = &hex_project::Asset> {
+    project
+        .assets()
+        .filter(|asset| !project.asset_offline(asset.id()))
+}
+
+/// Mark ordinary assets whose files are absent as offline so the project opens
+/// with their clips silent; nothing is dropped and paths are kept. Missing
+/// device or Session-grid media is still refused (see
+/// [`Project::with_offline_assets`]), and an existing path that cannot be
+/// inspected is left for the loader to report.
+fn with_missing_media_offline(project: Project, base: &Path) -> Result<Project, String> {
+    let missing: Vec<_> = project
+        .assets()
+        .filter(|asset| {
+            let path = if asset.path().is_absolute() {
+                asset.path().to_path_buf()
+            } else {
+                base.join(asset.path())
+            };
+            matches!(std::fs::metadata(path), Err(error) if error.kind() == std::io::ErrorKind::NotFound)
+        })
+        .map(|asset| asset.id())
+        .collect();
+    if missing.is_empty() {
+        return Ok(project);
+    }
+    project
+        .with_offline_assets(missing)
+        .map_err(|error| format!("missing media: {error}"))
+}
+
+/// Keep materialized processing dependencies resident, including retained
+/// grouped roots. Complete plain pitch and supported long Re-Pitch/granular roots can
+/// use verified worker pages; other edits retain resident preparation.
+pub(super) fn asset_requires_resident_processing(
+    project: &Project,
+    asset: hex_project::AssetId,
+) -> bool {
+    let requires = |clip: &hex_project::Clip| {
+        let streamed_processing = clip.asset() == asset
+            && clip
+                .audio_edit()
+                .zip(project.asset(clip.asset()))
+                .is_some_and(|(edit, source)| {
+                    (clip.duration() > hex_project::MAX_AUDIO_DOMAIN_FRAMES
+                        || source.playback_frames() > hex_project::MAX_AUDIO_DOMAIN_FRAMES)
+                        && (edit.is_streamed_granular_root()
+                            || hex_engine::audio_transform::streamed_repitch_map(
+                                edit,
+                                project.tempo_map(),
+                                source.playback_frames(),
+                                &std::sync::atomic::AtomicBool::new(false),
+                            )
+                            .is_ok())
+                });
+        (clip.asset() == asset
+            && crate::audio_sources::plain_pitch_requirement(project, clip).is_none()
+            && !streamed_processing
+            && hex_engine::audio_transform::AudioTransformPreparation::clip_requires_resident_source(clip))
+            || clip
+                .audio_edit()
+                .and_then(|edit| edit.domain.events.as_ref())
+                .is_some_and(|events| events.sources.iter().any(|root| root.clip.asset() == asset))
+    };
+    // Session audio cells contain only finite source spans and gain; their
+    // current compiler supports those directly with verified pages.
+    project
+        .tracks()
+        .iter()
+        .flat_map(|track| track.clips())
+        .any(requires)
+}
+
+pub(in crate::service) fn absolute_document_path(path: &Path) -> Result<PathBuf, String> {
+    if path.is_absolute() {
+        Ok(path.to_path_buf())
+    } else {
+        std::env::current_dir()
+            .map(|directory| directory.join(path))
+            .map_err(|error| hex_storage::text::lowercase_outside_verbatim(&error.to_string()))
+    }
+}
+
+fn absolute_document_base(path: &Path) -> Result<PathBuf, String> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if parent.is_absolute() {
+        Ok(parent.to_path_buf())
+    } else {
+        std::env::current_dir()
+            .map(|directory| directory.join(parent))
+            .map_err(|error| hex_storage::text::lowercase_outside_verbatim(&error.to_string()))
+    }
+}
+
+pub(super) fn asset_used_as_clip_or_freeze(project: &Project, asset: hex_project::AssetId) -> bool {
+    project.tracks().iter().any(|track| {
+        track.frozen().is_some_and(|frozen| frozen.asset == asset)
+            || track.clips().iter().any(|clip| {
+                clip.referenced_assets()
+                    .any(|referenced| referenced == asset)
+            })
+    }) || project.session_cells().iter().any(|cell| {
+        matches!(cell.content(), hex_project::SessionCellContent::Audio(clip) if clip.asset() == asset)
+    })
+}
