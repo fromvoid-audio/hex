@@ -481,6 +481,43 @@ fn render_stems_with_hook(
     )
 }
 
+/// Page preparation and completion enclose the same capture for every writer.
+fn render_capture(
+    playback: &mut SessionPlayback,
+    output: &mut [Frame],
+    capture: &mut OutputCapture<'_, '_>,
+    pages: Option<&mut (dyn PreparedExportPages + '_)>,
+    foreign: Option<&mut (dyn crate::ForeignBounceRenderer + '_)>,
+    wave: Option<&mut dyn hex_engine::WaveExecutor>,
+    control: &ExportControl,
+) -> Result<(), ExportError> {
+    if let Some(pages) = pages {
+        pages.prepare_chunk(playback, output.len(), control)?;
+        let mut view = crate::pages::PageView(pages);
+        if let Some(provider) = foreign {
+            provider.render_block_with_capture(
+                playback,
+                output,
+                Some(&mut view),
+                capture,
+                control,
+            )?;
+        } else {
+            playback
+                .render_with_pages_capture_and_wave(output, &mut view, capture, wave)
+                .map_err(ExportError::SessionRender)?;
+        }
+        pages.complete_chunk()?;
+    } else if let Some(provider) = foreign {
+        provider.render_block_with_capture(playback, output, None, capture, control)?;
+    } else {
+        playback
+            .render_with_capture_and_wave(output, capture, wave)
+            .map_err(ExportError::SessionRender)?;
+    }
+    Ok(())
+}
+
 fn render_stems_with_resources_and_hook(
     spec: StemBatchSpec<'_>,
     max_open_files: usize,
@@ -628,6 +665,18 @@ fn render_stems_with_resources_and_hook(
     let mut clipped_samples = 0_u64;
     let mut max_flac_bytes = 0_u64;
 
+    let mut render_block = |count: usize, capture: &mut OutputCapture<'_, '_>| {
+        render_capture(
+            &mut playback,
+            &mut main[..count],
+            capture,
+            pages.as_deref_mut(),
+            foreign.as_deref_mut(),
+            wave.as_mut()
+                .map(|pool| pool as &mut dyn hex_engine::WaveExecutor),
+            control,
+        )
+    };
     if use_pipelined_wav {
         let mut pool = StemFilePool::new(max_open_files);
         let mut header_bytes = Vec::with_capacity(FLOAT32_WAV_HEADER_BYTES as usize);
@@ -675,53 +724,7 @@ fn render_stems_with_resources_and_hook(
                         *slot = &mut stem_buf[chunk_used..chunk_used + count];
                     }
                     let mut capture = OutputCapture::new(&plan, &mut stack_slices[..stem_count]);
-                    if let Some(provider) = foreign.as_deref_mut() {
-                        if let Some(pages) = pages.as_deref_mut() {
-                            pages.prepare_chunk(&playback, count, control)?;
-                            let mut view = crate::pages::PageView(pages);
-                            provider.render_block_with_capture(
-                                &mut playback,
-                                &mut main[..count],
-                                Some(&mut view),
-                                &mut capture,
-                                control,
-                            )?;
-                            pages.complete_chunk()?;
-                        } else {
-                            provider.render_block_with_capture(
-                                &mut playback,
-                                &mut main[..count],
-                                None,
-                                &mut capture,
-                                control,
-                            )?;
-                        }
-                    } else if let Some(pages) = pages.as_deref_mut() {
-                        pages.prepare_chunk(&playback, count, control)?;
-                        let wave_exec = wave
-                            .as_mut()
-                            .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
-                        playback
-                            .render_with_pages_capture_and_wave(
-                                &mut main[..count],
-                                &mut crate::pages::PageView(pages),
-                                &mut capture,
-                                wave_exec,
-                            )
-                            .map_err(ExportError::SessionRender)?;
-                        pages.complete_chunk()?;
-                    } else {
-                        let wave_exec = wave
-                            .as_mut()
-                            .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
-                        playback
-                            .render_with_capture_and_wave(
-                                &mut main[..count],
-                                &mut capture,
-                                wave_exec,
-                            )
-                            .map_err(ExportError::SessionRender)?;
-                    }
+                    render_block(count, &mut capture)?;
                     for index in 0..stem_count {
                         if capture.output(index).is_none() {
                             return Err(ExportError::Invalid("stem capture was not committed"));
@@ -750,53 +753,7 @@ fn render_stems_with_resources_and_hook(
                         *slot = &mut buffer[..count];
                     }
                     let mut capture = OutputCapture::new(&plan, &mut stack_slices[..stem_count]);
-                    if let Some(provider) = foreign.as_deref_mut() {
-                        if let Some(pages) = pages.as_deref_mut() {
-                            pages.prepare_chunk(&playback, count, control)?;
-                            let mut view = crate::pages::PageView(pages);
-                            provider.render_block_with_capture(
-                                &mut playback,
-                                &mut main[..count],
-                                Some(&mut view),
-                                &mut capture,
-                                control,
-                            )?;
-                            pages.complete_chunk()?;
-                        } else {
-                            provider.render_block_with_capture(
-                                &mut playback,
-                                &mut main[..count],
-                                None,
-                                &mut capture,
-                                control,
-                            )?;
-                        }
-                    } else if let Some(pages) = pages.as_deref_mut() {
-                        pages.prepare_chunk(&playback, count, control)?;
-                        let wave_exec = wave
-                            .as_mut()
-                            .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
-                        playback
-                            .render_with_pages_capture_and_wave(
-                                &mut main[..count],
-                                &mut crate::pages::PageView(pages),
-                                &mut capture,
-                                wave_exec,
-                            )
-                            .map_err(ExportError::SessionRender)?;
-                        pages.complete_chunk()?;
-                    } else {
-                        let wave_exec = wave
-                            .as_mut()
-                            .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
-                        playback
-                            .render_with_capture_and_wave(
-                                &mut main[..count],
-                                &mut capture,
-                                wave_exec,
-                            )
-                            .map_err(ExportError::SessionRender)?;
-                    }
+                    render_block(count, &mut capture)?;
                     for (index, quantiser) in quantisers.iter().enumerate() {
                         let output = capture
                             .output(index)
@@ -884,49 +841,7 @@ fn render_stems_with_resources_and_hook(
             control.check()?;
             let count = remaining.min(block_frames as u64) as usize;
             let mut capture = OutputCapture::new(&plan, &mut slices);
-            if let Some(provider) = foreign.as_deref_mut() {
-                if let Some(pages) = pages.as_deref_mut() {
-                    pages.prepare_chunk(&playback, count, control)?;
-                    let mut view = crate::pages::PageView(pages);
-                    provider.render_block_with_capture(
-                        &mut playback,
-                        &mut main[..count],
-                        Some(&mut view),
-                        &mut capture,
-                        control,
-                    )?;
-                    pages.complete_chunk()?;
-                } else {
-                    provider.render_block_with_capture(
-                        &mut playback,
-                        &mut main[..count],
-                        None,
-                        &mut capture,
-                        control,
-                    )?;
-                }
-            } else if let Some(pages) = pages.as_deref_mut() {
-                pages.prepare_chunk(&playback, count, control)?;
-                let wave_exec = wave
-                    .as_mut()
-                    .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
-                playback
-                    .render_with_pages_capture_and_wave(
-                        &mut main[..count],
-                        &mut crate::pages::PageView(pages),
-                        &mut capture,
-                        wave_exec,
-                    )
-                    .map_err(ExportError::SessionRender)?;
-                pages.complete_chunk()?;
-            } else {
-                let wave_exec = wave
-                    .as_mut()
-                    .map(|pool| pool as &mut dyn hex_engine::WaveExecutor);
-                playback
-                    .render_with_capture_and_wave(&mut main[..count], &mut capture, wave_exec)
-                    .map_err(ExportError::SessionRender)?;
-            }
+            render_block(count, &mut capture)?;
             if format.is_flac() {
                 for ((index, writer), quantiser) in writers.iter_mut().enumerate().zip(&quantisers)
                 {
