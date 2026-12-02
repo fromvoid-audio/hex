@@ -79,15 +79,7 @@ impl<'a> SourceBounds<'a> {
             self.next += 1;
         }
     }
-    fn sample(
-        &mut self,
-        request: &Request<'_>,
-        bank: &Bandlimited,
-        pass: FirstPass,
-        age: usize,
-    ) -> [f64; 2] {
-        self.advance(pass, age);
-        let position = pass.start + age as f64 * pass.pitch;
+    fn current_interval(&self, pass: FirstPass) -> (i128, i128) {
         let onset = self.physical[self.previous].source;
         let mut lower = onset.floor() as i128;
         if pass
@@ -97,7 +89,29 @@ impl<'a> SourceBounds<'a> {
             lower = lower.max(pass.start.ceil() as i128);
         }
         let upper = self.physical[self.next].source.ceil() as i128 - 1;
-        bank.sample_segment(request.input, position, lower, upper.max(lower))
+        (lower, upper.max(lower))
+    }
+    fn stays_constant_through(&self, pass: FirstPass, end_age: usize) -> bool {
+        if self.next >= self.physical.len() - 1 {
+            return true;
+        }
+        let next_source = self.physical[self.next].source;
+        let end_position = pass.start + end_age as f64 * pass.pitch;
+        next_source > end_position
+            && !(next_source < pass.end
+                && ((next_source - pass.start) / pass.pitch).floor() <= end_age as f64)
+    }
+    fn sample(
+        &mut self,
+        request: &Request<'_>,
+        bank: &Bandlimited,
+        pass: FirstPass,
+        age: usize,
+    ) -> [f64; 2] {
+        self.advance(pass, age);
+        let position = pass.start + age as f64 * pass.pitch;
+        let (lower, upper) = self.current_interval(pass);
+        bank.sample_segment(request.input, position, lower, upper)
     }
     fn protected(&self, position: f64, guard: f64) -> bool {
         let a = self.physical[self.previous];
@@ -224,36 +238,83 @@ pub(super) fn render(
         } else {
             0
         };
-        for age in 0..sounding {
-            if age % 256 == 0 {
+        let mut age = 0_usize;
+        while age < sounding {
+            if age.is_multiple_of(256) {
                 work.check(256 * 64)?;
             }
-            let at = a.output + age;
-            let position = a.source + age as f64 * pitch;
-            let mut sample = bounds.sample(request, bank, pass, age);
-            let correction_gain = if join >= 2 && age < join {
-                1.0 - smooth(age as f64 / (join - 1) as f64)
+            let chunk_end = (((age / 256) + 1) * 256).min(sounding);
+            bounds.advance(pass, age);
+            if age + 4 <= chunk_end && bounds.stays_constant_through(pass, age + 3) {
+                let interval = bounds.current_interval(pass);
+                let positions_q32 = [
+                    resample::f64_to_q32(a.source + age as f64 * pitch),
+                    resample::f64_to_q32(a.source + (age + 1) as f64 * pitch),
+                    resample::f64_to_q32(a.source + (age + 2) as f64 * pitch),
+                    resample::f64_to_q32(a.source + (age + 3) as f64 * pitch),
+                ];
+                let samples =
+                    bank.sample_batch4_interval(request.input, positions_q32, Some(interval));
+                for (k, mut sample) in samples.into_iter().enumerate() {
+                    let cur_age = age + k;
+                    let at = a.output + cur_age;
+                    let position = a.source + cur_age as f64 * pitch;
+                    let correction_gain = if join >= 2 && cur_age < join {
+                        1.0 - smooth(cur_age as f64 / (join - 1) as f64)
+                    } else {
+                        0.0
+                    };
+                    let remaining = sounding - cur_age - 1;
+                    let gain =
+                        if release > 0 && remaining < release && !bounds.protected(position, guard)
+                        {
+                            smooth(remaining as f64 / release as f64)
+                        } else {
+                            1.0
+                        };
+                    for c in 0..2 {
+                        sample[c] = (sample[c] - correction[c] * correction_gain) * gain;
+                    }
+                    let weight = if overlap > 0 && at >= blend_start {
+                        1.0 - smooth((at - blend_start) as f64 / overlap as f64)
+                    } else {
+                        1.0
+                    };
+                    acc.add(at as i128, sample, weight)?;
+                }
+                let last_at = a.output + age + 3;
+                acc.finish_until((last_at + 1).saturating_sub(overlap).max(a.output))?;
+                age += 4;
             } else {
-                0.0
-            };
-            let remaining = sounding - age - 1;
-            // A release may shorten background, never erase an arriving onset
-            // core merely because it lies just before a selected boundary.
-            let gain = if release > 0 && remaining < release && !bounds.protected(position, guard) {
-                smooth(remaining as f64 / release as f64)
-            } else {
-                1.0
-            };
-            for c in 0..2 {
-                sample[c] = (sample[c] - correction[c] * correction_gain) * gain;
+                let at = a.output + age;
+                let position = a.source + age as f64 * pitch;
+                let mut sample = bounds.sample(request, bank, pass, age);
+                let correction_gain = if join >= 2 && age < join {
+                    1.0 - smooth(age as f64 / (join - 1) as f64)
+                } else {
+                    0.0
+                };
+                let remaining = sounding - age - 1;
+                // A release may shorten background, never erase an arriving onset
+                // core merely because it lies just before a selected boundary.
+                let gain =
+                    if release > 0 && remaining < release && !bounds.protected(position, guard) {
+                        smooth(remaining as f64 / release as f64)
+                    } else {
+                        1.0
+                    };
+                for c in 0..2 {
+                    sample[c] = (sample[c] - correction[c] * correction_gain) * gain;
+                }
+                let weight = if overlap > 0 && at >= blend_start {
+                    1.0 - smooth((at - blend_start) as f64 / overlap as f64)
+                } else {
+                    1.0
+                };
+                acc.add(at as i128, sample, weight)?;
+                acc.finish_until((at + 1).saturating_sub(overlap).max(a.output))?;
+                age += 1;
             }
-            let weight = if overlap > 0 && at >= blend_start {
-                1.0 - smooth((at - blend_start) as f64 / overlap as f64)
-            } else {
-                1.0
-            };
-            acc.add(at as i128, sample, weight)?;
-            acc.finish_until((at + 1).saturating_sub(overlap).max(a.output))?;
         }
         if duration > 0 {
             previous_cut_attack = if native_end == b.output

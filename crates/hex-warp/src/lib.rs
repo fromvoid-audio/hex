@@ -674,6 +674,56 @@ impl Accumulator {
         self.weights[i] += b;
         Ok(())
     }
+    fn add_correlated_contiguous(
+        &mut self,
+        first: usize,
+        samples: &[[f64; 2]],
+        weights: &[f64],
+        correlation: f64,
+        previous_mean: [f64; 2],
+        next_mean: [f64; 2],
+    ) -> Result<(), Error> {
+        let count = samples.len();
+        if count == 0 {
+            return Ok(());
+        }
+        let ring_len = self.samples.len();
+        if first + count > self.output.len()
+            || first < self.cursor
+            || (first + count - 1) - self.cursor >= ring_len
+        {
+            return Err(Error::Invalid(
+                "audio overlap exceeds bounded normalization ring",
+            ));
+        }
+        let corr2 = 2.0 * correlation.clamp(0.0, 1.0);
+        let mut ring_idx = first % ring_len;
+        for (sample, &b) in samples.iter().zip(weights) {
+            let a = self.weights[ring_idx];
+            let gain = if a > 1e-12 && b > 1e-12 {
+                ((a + b) / (a * a + b * b + corr2 * a * b).sqrt())
+                    .clamp(1.0, std::f64::consts::SQRT_2)
+            } else {
+                1.0
+            };
+            let s = &mut self.samples[ring_idx];
+            for c in 0..2 {
+                let sum = s[c] + sample[c] * b;
+                let mean = previous_mean[c] * a + next_mean[c] * b;
+                s[c] = if gain == 1.0 {
+                    sum
+                } else {
+                    (sum - mean) * gain + mean
+                };
+            }
+            self.weights[ring_idx] += b;
+            ring_idx += 1;
+            if ring_idx == ring_len {
+                ring_idx = 0;
+            }
+        }
+        Ok(())
+    }
     fn new(frames: usize, ring: usize, work: &mut Work<'_>, extra: usize) -> Result<Self, Error> {
         let bytes = ring
             .checked_mul(24)
@@ -737,17 +787,29 @@ impl Accumulator {
                 "audio overlap exceeds bounded normalization ring",
             ));
         }
-        let mut ring_idx = start_frame % ring_len;
-        for i in skip..skip + count {
+        let ring_idx = start_frame % ring_len;
+        let first_chunk = count.min(ring_len - ring_idx);
+        for k in 0..first_chunk {
+            let i = skip + k;
             let w = window[i];
             let denom = w.max(1e-12);
             let weight = w * w;
-            self.samples[ring_idx][0] += (left[i].re / denom) * weight;
-            self.samples[ring_idx][1] += (right[i].re / denom) * weight;
-            self.weights[ring_idx] += weight;
-            ring_idx += 1;
-            if ring_idx == ring_len {
-                ring_idx = 0;
+            let dst = ring_idx + k;
+            self.samples[dst][0] += (left[i].re / denom) * weight;
+            self.samples[dst][1] += (right[i].re / denom) * weight;
+            self.weights[dst] += weight;
+        }
+        if first_chunk < count {
+            let rem = count - first_chunk;
+            let base = skip + first_chunk;
+            for k in 0..rem {
+                let i = base + k;
+                let w = window[i];
+                let denom = w.max(1e-12);
+                let weight = w * w;
+                self.samples[k][0] += (left[i].re / denom) * weight;
+                self.samples[k][1] += (right[i].re / denom) * weight;
+                self.weights[k] += weight;
             }
         }
         Ok(())

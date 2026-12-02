@@ -15,6 +15,29 @@ fn linear(input: Input<'_>, position: f64, lower: i128, upper: i128) -> [f64; 2]
     let f = position - position.floor();
     std::array::from_fn(|c| a[c] * (1.0 - f) + b[c] * f)
 }
+#[inline(always)]
+fn linear_region(region: &[Frame], position: f64, lower: i128, upper: i128) -> [f64; 2] {
+    let floor = position.floor();
+    let i = floor as i128;
+    let ia = i.clamp(lower, upper);
+    let ib = (i + 1).clamp(lower, upper);
+    let len = region.len() as i128;
+    let a = if ia >= 0 && ia < len {
+        let frame = region[ia as usize];
+        [f64::from(frame[0]), f64::from(frame[1])]
+    } else {
+        [0.0; 2]
+    };
+    let b = if ib >= 0 && ib < len {
+        let frame = region[ib as usize];
+        [f64::from(frame[0]), f64::from(frame[1])]
+    } else {
+        [0.0; 2]
+    };
+    let f = position - floor;
+    let one_minus_f = 1.0 - f;
+    [a[0] * one_minus_f + b[0] * f, a[1] * one_minus_f + b[1] * f]
+}
 #[derive(Clone, Copy)]
 struct Screen {
     sum: [f64; 2],
@@ -207,15 +230,39 @@ impl Search<'_, '_> {
         let mut xx = screen.map_or(previous_square, |s| s.square);
         let mut yy = 0.0;
         let mut xy = 0.0;
-        for i in 0..points {
-            let index = i * full_points / points;
-            let at = index * overlap / full_points;
-            if let Some(x) = previous[index] {
-                let y = linear(request.input, position + at as f64 * step, lower, upper);
-                for c in 0..2 {
-                    sy[c] += y[c];
-                    yy += y[c] * y[c];
-                    xy += x[c] * y[c];
+        let direct_region = if request.input.envelope.is_empty() && !request.input.looping {
+            request.input.frames.get(
+                request.input.region_start as usize
+                    ..(request.input.region_start + request.input.region_length) as usize,
+            )
+        } else {
+            None
+        };
+        if let Some(region) = direct_region {
+            for i in 0..points {
+                let index = i * full_points / points;
+                let at = index * overlap / full_points;
+                if let Some(x) = previous[index] {
+                    let y = linear_region(region, position + at as f64 * step, lower, upper);
+                    sy[0] += y[0];
+                    yy += y[0] * y[0];
+                    xy += x[0] * y[0];
+                    sy[1] += y[1];
+                    yy += y[1] * y[1];
+                    xy += x[1] * y[1];
+                }
+            }
+        } else {
+            for i in 0..points {
+                let index = i * full_points / points;
+                let at = index * overlap / full_points;
+                if let Some(x) = previous[index] {
+                    let y = linear(request.input, position + at as f64 * step, lower, upper);
+                    for c in 0..2 {
+                        sy[c] += y[c];
+                        yy += y[c] * y[c];
+                        xy += x[c] * y[c];
+                    }
                 }
             }
         }
@@ -323,6 +370,15 @@ pub(super) fn planned_bed(
     }
     let grain = grain - grain % 2;
     let hop = grain / 2;
+    const STACK_HANN_LIMIT: usize = 2_048;
+    let mut hann_stack = [0.0_f64; STACK_HANN_LIMIT];
+    let use_hann_stack = grain <= STACK_HANN_LIMIT;
+    if use_hann_stack {
+        let grain_f = grain as f64;
+        for (i, slot) in hann_stack[..grain].iter_mut().enumerate() {
+            *slot = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / grain_f).cos();
+        }
+    }
     let first_map = request.map.position(start as i128)?;
     let last_map = request.map.position(end as i128)?;
     let mut out = start as i128 - hop as i128;
@@ -465,16 +521,51 @@ pub(super) fn planned_bed(
         }
         previous_position = Some((selected.position, step));
         work.check(grain as u64 * 64)?;
-        for i in 0..grain {
-            let at = out + i as i128;
-            if at < start as i128 || at >= end as i128 {
-                continue;
-            }
-            let mut weight = 0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / grain as f64).cos();
+        let i_start = (start as i128 - out).clamp(0, grain as i128) as usize;
+        let i_end = (end as i128 - out).clamp(0, grain as i128) as usize;
+        let grain_f = grain as f64;
+        let weight_at = |i: usize, at: i128| {
+            let mut weight = if use_hann_stack {
+                hann_stack[i]
+            } else {
+                0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / grain_f).cos()
+            };
             if let Some(c) = continuation {
                 let x = ((at - start as i128) as f64 / c.fade.max(1) as f64).clamp(0.0, 1.0);
                 weight *= x * x * (3.0 - 2.0 * x);
             }
+            weight
+        };
+        let mut i = i_start;
+        while i + 4 <= i_end {
+            let base_at = (out + i as i128) as usize;
+            let positions_q32 = [
+                resample::f64_to_q32(selected.position + i as f64 * step),
+                resample::f64_to_q32(selected.position + (i + 1) as f64 * step),
+                resample::f64_to_q32(selected.position + (i + 2) as f64 * step),
+                resample::f64_to_q32(selected.position + (i + 3) as f64 * step),
+            ];
+            let samples =
+                bank.sample_batch4_interval(request.input, positions_q32, Some((lower, upper)));
+            let weights = [
+                weight_at(i, out + i as i128),
+                weight_at(i + 1, out + (i + 1) as i128),
+                weight_at(i + 2, out + (i + 2) as i128),
+                weight_at(i + 3, out + (i + 3) as i128),
+            ];
+            acc.add_correlated_contiguous(
+                base_at,
+                &samples,
+                &weights,
+                selected.correlation,
+                selected.previous_mean,
+                selected.next_mean,
+            )?;
+            i += 4;
+        }
+        while i < i_end {
+            let at = out + i as i128;
+            let weight = weight_at(i, at);
             let sample = bank.sample_segment(
                 request.input,
                 selected.position + i as f64 * step,
@@ -489,6 +580,7 @@ pub(super) fn planned_bed(
                 selected.previous_mean,
                 selected.next_mean,
             )?;
+            i += 1;
         }
         out += hop as i128;
         acc.finish_until((out.max(start as i128) as usize).min(end))?;

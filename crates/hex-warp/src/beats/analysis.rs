@@ -63,32 +63,72 @@ pub(super) fn prepare(
         .region_length
         .min(u64::from((rate / 200).max(1)))
         .max(1);
+    let fast_region = if request.input.envelope.is_empty() && !request.input.looping {
+        let start = request.input.region_start as usize;
+        let len = request.input.region_length as usize;
+        request.input.frames.get(start..start + len)
+    } else {
+        None
+    };
     let mut slow = 0.0;
     for i in 0..warmup {
         if i % 1024 == 0 {
             work.check(1024)?;
         }
-        let x = request.input.frame(i128::from(i));
+        let x = if let Some(region) = fast_region {
+            let f = region[i as usize];
+            [f64::from(f[0]), f64::from(f[1])]
+        } else {
+            request.input.frame(i128::from(i))
+        };
         slow += (x[0] * x[0] + x[1] * x[1]) / warmup as f64;
     }
     let coefficient = 1.0 - (-1.0 / (f64::from(rate) * 0.020)).exp();
     let mut last = None;
-    for i in 0..request.input.region_length {
-        if i % 1024 == 0 {
-            work.check(1024)?;
-        }
-        let x = request.input.frame(i128::from(i));
-        let energy = x[0] * x[0] + x[1] * x[1];
-        if last.is_none_or(|last| i >= last + separation) && energy > 1e-12 && energy > slow * 8.0 {
-            if starts.len() == MAX_DETECTED_TRANSIENTS {
-                return Err(Error::Invalid("transients exceed bounded source plan"));
+    if let Some(region) = fast_region {
+        for (idx, frame) in region.iter().enumerate() {
+            let i = idx as u64;
+            if i.is_multiple_of(1024) {
+                work.check(1024)?;
             }
-            if i != 0 {
-                starts.push(i);
+            let l = f64::from(frame[0]);
+            let r = f64::from(frame[1]);
+            let energy = l * l + r * r;
+            if last.is_none_or(|last| i >= last + separation)
+                && energy > 1e-12
+                && energy > slow * 8.0
+            {
+                if starts.len() == MAX_DETECTED_TRANSIENTS {
+                    return Err(Error::Invalid("transients exceed bounded source plan"));
+                }
+                if i != 0 {
+                    starts.push(i);
+                }
+                last = Some(i);
             }
-            last = Some(i);
+            slow += (energy - slow) * coefficient;
         }
-        slow += (energy - slow) * coefficient;
+    } else {
+        for i in 0..request.input.region_length {
+            if i.is_multiple_of(1024) {
+                work.check(1024)?;
+            }
+            let x = request.input.frame(i128::from(i));
+            let energy = x[0] * x[0] + x[1] * x[1];
+            if last.is_none_or(|last| i >= last + separation)
+                && energy > 1e-12
+                && energy > slow * 8.0
+            {
+                if starts.len() == MAX_DETECTED_TRANSIENTS {
+                    return Err(Error::Invalid("transients exceed bounded source plan"));
+                }
+                if i != 0 {
+                    starts.push(i);
+                }
+                last = Some(i);
+            }
+            slow += (energy - slow) * coefficient;
+        }
     }
     onsets::detect(request.input, &mut starts, work)?;
     let Some((first_segment, rest_segments)) = request.map.segments().split_first() else {

@@ -227,7 +227,7 @@ impl Bandlimited {
     }
 
     #[inline]
-    fn sample_interval(
+    pub(in crate::resample) fn sample_interval(
         &self,
         input: Input<'_>,
         position_q32: i128,
@@ -293,7 +293,7 @@ impl Bandlimited {
 
     #[inline]
     pub(crate) fn sample_float(&self, input: Input<'_>, position: f64) -> [f64; 2] {
-        self.sample(input, (position * Q32 as f64).round() as i128)
+        self.sample(input, super::f64_to_q32(position))
     }
 
     pub(crate) fn sample_float_cached(
@@ -301,9 +301,7 @@ impl Bandlimited {
         position: f64,
         cache: &mut FrameCache<'_>,
     ) -> [f64; 2] {
-        self.sample_with((position * Q32 as f64).round() as i128, |at| {
-            cache.frame(at)
-        })
+        self.sample_with(super::f64_to_q32(position), |at| cache.frame(at))
     }
 
     pub(crate) fn sample_segment(
@@ -313,11 +311,7 @@ impl Bandlimited {
         start: i128,
         end: i128,
     ) -> [f64; 2] {
-        self.sample_interval(
-            input,
-            (position * Q32 as f64).round() as i128,
-            Some((start, end)),
-        )
+        self.sample_interval(input, super::f64_to_q32(position), Some((start, end)))
     }
 
     pub(crate) fn try_sample_with<E>(

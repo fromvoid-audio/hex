@@ -33,6 +33,16 @@ const BANK_BYTES_V2: usize = V2_MAX_TAPS * (PHASES + 1) * 8;
 const INV_Q32: f64 = 1.0 / Q32 as f64;
 
 #[inline(always)]
+pub(crate) fn f64_to_q32(position: f64) -> i128 {
+    let scaled = (position * Q32 as f64).round();
+    if scaled >= -((1_i64 << 62) as f64) && scaled <= (1_i64 << 62) as f64 {
+        i128::from(scaled as i64)
+    } else {
+        scaled as i128
+    }
+}
+
+#[inline(always)]
 fn split_q32(position_q32: i128) -> (i128, u64) {
     (position_q32 >> 32, (position_q32 & (Q32 - 1)) as u64)
 }
@@ -136,39 +146,105 @@ pub(super) fn render(
             active_seg = seg_cursor;
         }
         // Batch four consecutive frames whenever they stay inside one segment
-        // and do not cross a 1,024-frame work-check boundary.
+        // and do not cross a 1,024-frame work-check boundary. Use exact
+        // quotient/remainder stepping across the segment to avoid per-sample
+        // 128-bit multiplication and division.
         let chunk_limit = ((index / 1_024) + 1) * 1_024;
         let seg_end = usize::try_from(segment.output_end)
             .unwrap_or(total)
             .min(total);
         let batch_end = chunk_limit.min(seg_end);
-        if index + 4 <= batch_end {
-            let mut positions = [0_i128; 4];
-            for (k, slot) in positions.iter_mut().enumerate() {
-                let mut position = TimeMap::segment_position_q32(segment, (index + k) as i128)?;
-                if request.mode == Mode::Resample {
-                    position = position
-                        .checked_mul(pitch_q32)
-                        .ok_or(Error::Invalid("pitch position overflow"))?
-                        / Q32;
-                }
-                *slot = position;
+        let out_span = i128::from(segment.output_end - segment.output_start);
+        let src_span = segment.source_end_q32 - segment.source_start_q32;
+        let delta = index as i128 - i128::from(segment.output_start);
+        let prod = delta
+            .checked_mul(src_span)
+            .ok_or(Error::Invalid("audio map position overflow"))?;
+        let mut cur_q = segment
+            .source_start_q32
+            .checked_add(prod / out_span)
+            .ok_or(Error::Invalid("audio map position overflow"))?;
+        let mut cur_r = prod % out_span;
+        let step_q = src_span / out_span;
+        let step_r = src_span % out_span;
+        let is_resample = request.mode == Mode::Resample;
+        let next_pos = |q: &mut i128, r: &mut i128| -> Result<i128, Error> {
+            let mut pos = *q;
+            *q += step_q;
+            *r += step_r;
+            if *r >= out_span {
+                *r -= out_span;
+                *q += 1;
             }
-            let samples = bank.sample_batch4(request.input, positions);
-            for (k, sample) in samples.into_iter().enumerate() {
-                output[index + k] = finite(sample)?;
-            }
-            index += 4;
-        } else {
-            let mut position = TimeMap::segment_position_q32(segment, index as i128)?;
-            if request.mode == Mode::Resample {
-                position = position
+            if is_resample {
+                pos = pos
                     .checked_mul(pitch_q32)
                     .ok_or(Error::Invalid("pitch position overflow"))?
                     / Q32;
             }
-            output[index] = finite(bank.sample(request.input, position))?;
-            index += 1;
+            Ok(pos)
+        };
+        if bank.rate <= 1.0 && request.input.envelope.is_empty() && !request.input.looping {
+            // Coalesce fractional positions into full 4-wide batches while
+            // resolving exact integer positions directly without wasted taps.
+            let region = request.input.frames.get(
+                request.input.region_start as usize
+                    ..(request.input.region_start + request.input.region_length) as usize,
+            );
+            let region_len_i = region.map_or(0, |r| r.len() as i128);
+            let mut pending_idx = [0_usize; 4];
+            let mut pending_pos = [0_i128; 4];
+            let mut pending_len = 0_usize;
+            while index < batch_end {
+                let position = next_pos(&mut cur_q, &mut cur_r)?;
+                let (integer, frac) = split_q32(position);
+                if frac == 0 {
+                    let sample = if let Some(region) = region
+                        && integer >= 0
+                        && integer < region_len_i
+                    {
+                        let frame = region[integer as usize];
+                        [f64::from(frame[0]), f64::from(frame[1])]
+                    } else {
+                        [0.0; 2]
+                    };
+                    output[index] = finite(sample)?;
+                } else {
+                    pending_idx[pending_len] = index;
+                    pending_pos[pending_len] = position;
+                    pending_len += 1;
+                    if pending_len == 4 {
+                        let samples = bank.sample_batch4(request.input, pending_pos);
+                        for k in 0..4 {
+                            output[pending_idx[k]] = finite(samples[k])?;
+                        }
+                        pending_len = 0;
+                    }
+                }
+                index += 1;
+            }
+            for k in 0..pending_len {
+                output[pending_idx[k]] = finite(bank.sample(request.input, pending_pos[k]))?;
+            }
+        } else {
+            while index + 4 <= batch_end {
+                let positions = [
+                    next_pos(&mut cur_q, &mut cur_r)?,
+                    next_pos(&mut cur_q, &mut cur_r)?,
+                    next_pos(&mut cur_q, &mut cur_r)?,
+                    next_pos(&mut cur_q, &mut cur_r)?,
+                ];
+                let samples = bank.sample_batch4(request.input, positions);
+                for (k, sample) in samples.into_iter().enumerate() {
+                    output[index + k] = finite(sample)?;
+                }
+                index += 4;
+            }
+            while index < batch_end {
+                let position = next_pos(&mut cur_q, &mut cur_r)?;
+                output[index] = finite(bank.sample(request.input, position))?;
+                index += 1;
+            }
         }
     }
     Ok(output)
