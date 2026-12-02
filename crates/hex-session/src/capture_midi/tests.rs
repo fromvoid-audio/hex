@@ -1467,3 +1467,52 @@ fn overdub_does_not_flatten_muted_clips_or_drop_cropped_source_notes() {
         assert_eq!(notes[0].duration(), q(2));
     }
 }
+
+#[test]
+fn stopped_phrase_splits_only_after_silence_from_the_last_sounding_key() {
+    let (_, track) = instrument_project();
+    let clock = CaptureTransportClock {
+        playing: false,
+        arrangement_frame: 0,
+        sample_rate: 48_000,
+    };
+    for pedal in [false, true] {
+        let mut buf = CaptureMidiBuffer::new();
+        let sustain = |ms: u64, down| CaptureMidiEvent {
+            generation: 0,
+            track,
+            timestamp_ns: ms * 1_000_000,
+            transport: clock,
+            kind: CaptureMidiEventKind::Sustain { channel: 0, down },
+        };
+        if pedal {
+            buf.push(sustain(0, true));
+        }
+        push_note(
+            &mut buf,
+            track,
+            60,
+            1,
+            if pedal { 100 } else { 6000 },
+            false,
+            0,
+            0,
+        );
+        if pedal {
+            buf.push(sustain(6000, false));
+        }
+        push_note(&mut buf, track, 61, 5000, 5100, false, 0, 0);
+        push_note(&mut buf, track, 62, 9999, 10000, false, 0, 0);
+        let phrase = buf
+            .extract_latest_phrase(0, track, 10_000_000_000, clock)
+            .unwrap();
+        assert_eq!(phrase.notes.len(), 3);
+        assert_eq!(phrase.notes[0].end_ns, 6_000_000_000);
+        push_note(&mut buf, track, 63, 14000, 14100, false, 0, 0);
+        let phrase = buf
+            .extract_latest_phrase(0, track, 14_100_000_000, clock)
+            .unwrap();
+        assert_eq!(phrase.notes.len(), 1);
+        assert_eq!(phrase.notes[0].pitch, 63);
+    }
+}
