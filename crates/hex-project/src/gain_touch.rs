@@ -423,6 +423,19 @@ impl crate::Project {
             .gain_lane
             .with_touch_budget(expected_epoch, first, available)?;
         for span in passes {
+            // Preflight proved a fresh epoch and valid steps. Replacing the
+            // same interval with no more steps preserves both size limits,
+            // all boundaries and every surviving fragment's provenance.
+            let at = lane.spans.partition_point(|old| old.start < span.start);
+            if let Some(old) = lane.spans.get_mut(at)
+                && old.start == span.start
+                && old.end == span.end
+                && span.steps.len() <= old.steps.len()
+            {
+                lane.recording_epoch = span.context.recording_epoch;
+                *old = span;
+                continue;
+            }
             lane = lane.with_touch_budget(lane.recording_epoch(), span, available)?;
         }
         Ok(lane)
