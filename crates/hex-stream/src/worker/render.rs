@@ -273,7 +273,11 @@ pub(super) fn cached_page(
     {
         return Some(Err(StreamFailureKind::SourceChanged));
     }
-    if cache.read(start, &mut page.frames[..count]).is_err() {
+    if source
+        .playback_window
+        .read(cache, start, &mut page.frames[..count])
+        .is_err()
+    {
         source.definition.playback_cache = None;
         return None;
     }

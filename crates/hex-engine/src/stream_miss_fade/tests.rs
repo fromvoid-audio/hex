@@ -288,6 +288,25 @@ fn table_continues_contiguous_reads_and_resets_on_any_discontinuity() {
 }
 
 #[test]
+fn two_hundred_streams_keep_their_own_sample_across_the_same_missed_block() {
+    let asset = project(None).1;
+    let mut fades = StreamMissFades::new(RATE);
+    for stream in 1..=200 {
+        fades
+            .voice(StreamSourceKey::new(stream, asset), 0)
+            .present([stream as f32; 2]);
+    }
+    for stream in 1..=200 {
+        assert_eq!(
+            fades
+                .voice(StreamSourceKey::new(stream, asset), 1)
+                .missing(),
+            [stream as f32 * 127.0 / 128.0; 2]
+        );
+    }
+}
+
+#[test]
 fn eviction_reuses_the_least_recently_touched_voice() {
     let asset = project(None).1;
     let mut fades = StreamMissFades::new(RATE);

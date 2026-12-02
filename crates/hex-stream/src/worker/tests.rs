@@ -460,6 +460,7 @@ fn cancelled_page_read_returns_a_typed_failure_without_marking_the_page_ready() 
     let plan = ResamplePlan::with_kernel(kernel, 4096, 4096, 4096, hex_engine::STREAM_PAGE_FRAMES)
         .expect("identity plan");
     let mut source = Source {
+        playback_window: Default::default(),
         definition: SourceDefinition::new(fixture.0.clone(), metadata, limits),
         asset_index: 0,
         plan,
