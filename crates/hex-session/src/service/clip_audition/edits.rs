@@ -1,0 +1,451 @@
+//! Arrangement clip stretch, play-start, move, and gain audition edit types.
+
+use super::*;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArrangementStretchAudition {
+    pub context: hex_engine::AudioSourceContext,
+    pub clip: hex_project::ClipId,
+    pub edge: hex_project::TrimEdge,
+    pub frame: u64,
+}
+
+/// The exact clip play-start edit being auditioned against an authored revision.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ArrangementPlayStartAudition {
+    pub context: hex_engine::AudioSourceContext,
+    pub edit: PlayStartEdit,
+}
+
+/// Latest absolute gain or relative selection gain against one authored revision.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArrangementGainAudition {
+    pub context: hex_engine::AudioSourceContext,
+    pub edit: GainEdit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GainEdit {
+    Clip {
+        clip: ClipId,
+        gain: hex_project::ClipGain,
+    },
+    Selection {
+        clips: Arc<[ClipId]>,
+        millidb: i32,
+    },
+    Event {
+        clip: ClipId,
+        sources: Arc<[u64]>,
+        event: u64,
+        gain: hex_project::ClipGain,
+    },
+}
+
+impl GainEdit {
+    pub(super) fn command(&self) -> Command {
+        match self {
+            Self::Clip { clip, gain } => Command::SetAudioClipGain {
+                clip: *clip,
+                millidb: gain.millidb(),
+            },
+            Self::Selection { clips, millidb } => Command::EditClips {
+                clips: clips.to_vec(),
+                edit: hex_project::ClipEdit::GainBy { millidb: *millidb },
+            },
+            Self::Event {
+                clip,
+                sources,
+                event,
+                gain,
+            } => Command::EditAudioEvents {
+                clip: *clip,
+                operation: if sources.is_empty() {
+                    hex_project::AudioEventEdit::SetGain {
+                        event: *event,
+                        gain: *gain,
+                    }
+                } else {
+                    hex_project::AudioEventEdit::SetRetainedGain {
+                        sources: sources.to_vec(),
+                        event: *event,
+                        gain: *gain,
+                    }
+                },
+            },
+        }
+    }
+
+    pub(in crate::service) fn valid(&self) -> bool {
+        match self {
+            Self::Selection { clips, .. } => {
+                !clips.is_empty() && clips.len() <= hex_project::MAX_CLIPS
+            }
+            Self::Event { sources, .. } => sources.len() <= hex_project::MAX_RETAINED_AUDIO_DEPTH,
+            Self::Clip { .. } => true,
+        }
+    }
+
+    pub(super) fn same_gesture(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Clip { clip: a, .. }, Self::Clip { clip: b, .. }) => a == b,
+            (Self::Selection { clips: a, .. }, Self::Selection { clips: b, .. }) => a == b,
+            (
+                Self::Event {
+                    clip: a,
+                    sources: sa,
+                    event: ea,
+                    ..
+                },
+                Self::Event {
+                    clip: b,
+                    sources: sb,
+                    event: eb,
+                    ..
+                },
+            ) => (a, sa, ea) == (b, sb, eb),
+            _ => false,
+        }
+    }
+
+    pub(super) fn matches_release(&self, command: &Command) -> bool {
+        use hex_project::AudioEventEdit;
+        match (self, command) {
+            (Self::Clip { clip: a, .. }, Command::SetAudioClipGain { clip: b, .. }) => a == b,
+            (
+                Self::Selection { clips: a, .. },
+                Command::EditClips {
+                    clips: b,
+                    edit: hex_project::ClipEdit::GainBy { .. },
+                },
+            ) => a.as_ref() == b,
+            (
+                Self::Event {
+                    clip: a,
+                    sources,
+                    event: ea,
+                    ..
+                },
+                Command::EditAudioEvents {
+                    clip: b,
+                    operation: AudioEventEdit::SetGain { event: eb, .. },
+                },
+            ) => a == b && sources.is_empty() && ea == eb,
+            (
+                Self::Event {
+                    clip: a,
+                    sources: sa,
+                    event: ea,
+                    ..
+                },
+                Command::EditAudioEvents {
+                    clip: b,
+                    operation:
+                        AudioEventEdit::SetRetainedGain {
+                            sources: sb,
+                            event: eb,
+                            ..
+                        },
+                },
+            ) => a == b && sa.as_ref() == sb && ea == eb,
+            _ => false,
+        }
+    }
+
+    pub(super) fn retained_bytes(&self) -> usize {
+        let payload = match self {
+            Self::Clip { .. } => return 0,
+            Self::Selection { clips, .. } => std::mem::size_of_val(clips.as_ref()),
+            Self::Event { sources, .. } => std::mem::size_of_val(sources.as_ref()),
+        };
+        payload.saturating_add(2 * std::mem::size_of::<usize>())
+    }
+}
+
+/// A resident-playback clip move or copy. Callers freeze the full selection
+/// and reuse its allocation as the pointer target changes. Project validation
+/// owns destination, duplicate-ID and clip compatibility checks.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ArrangementMoveAudition {
+    pub context: hex_engine::AudioSourceContext,
+    /// Gesture identity and monotonically increasing target sequence, supplied
+    /// by the control-side caller; neither is an audio application receipt.
+    pub gesture: u64,
+    pub sequence: u64,
+    pub clips: Arc<[ClipId]>,
+    pub anchor: ClipId,
+    pub destination: ArrangementMoveDestination,
+    pub position: hex_project::ClipGroupPosition,
+    pub mode: ArrangementMoveMode,
+}
+
+/// Destination data is captured once on the control side, before preparation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ArrangementMoveDestination {
+    Existing(hex_project::TrackId),
+    NewTrack(NewTrackMoveDestination),
+}
+
+/// Validated bounded inputs for the existing canonical new-track commands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NewTrackMoveDestination {
+    pub(super) name: Arc<str>,
+    pub(super) before_track: Option<hex_project::TrackId>,
+    pub(super) gain_bits: u32,
+}
+
+impl NewTrackMoveDestination {
+    /// Captures a valid track name, insertion anchor, and finite initial gain.
+    /// Returns `None` when the name or gain is outside the project contract.
+    pub fn new(
+        name: Arc<str>,
+        before_track: Option<hex_project::TrackId>,
+        gain: f32,
+    ) -> Option<Self> {
+        if name.trim().is_empty()
+            || name.len() > hex_project::MAX_NAME_BYTES
+            || name.chars().any(char::is_control)
+            || !gain.is_finite()
+            || !(0.0..=2.0).contains(&gain)
+        {
+            return None;
+        }
+        Some(Self {
+            name,
+            before_track,
+            gain_bits: gain.to_bits(),
+        })
+    }
+}
+
+/// Scalar destination sufficient to correlate callback-applied placement.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ClipMovePreviewDestination {
+    Existing(hex_project::TrackId),
+    NewTrack {
+        before_track: Option<hex_project::TrackId>,
+    },
+}
+impl ClipMovePreviewDestination {
+    /// Returns the existing track, if the applied destination is not new.
+    pub fn existing_track(self) -> Option<hex_project::TrackId> {
+        match self {
+            Self::Existing(track) => Some(track),
+            Self::NewTrack { .. } => None,
+        }
+    }
+}
+
+/// Selects the same authored placement semantics used by the eventual drag.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ArrangementMoveMode {
+    /// Move the existing identities.
+    Move,
+    /// Create independent copies.
+    Copy,
+    /// Create linked aliases.
+    AliasCopy,
+}
+
+/// Scalar correlation for one submitted clip-move preview. The actual
+/// callback audio revision and output identity remain separate witnesses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClipMovePreviewIdentity {
+    pub context: hex_engine::AudioSourceContext,
+    pub gesture: u64,
+    pub sequence: u64,
+    /// The anchor placement represented by this publication, in project units.
+    pub destination: ClipMovePreviewDestination,
+    pub position: hex_project::ClipGroupPosition,
+    pub mode: ArrangementMoveMode,
+}
+
+/// Bounded worker-to-host metadata; acceptance is not callback application.
+pub enum VerifiedClipMoveUpdate {
+    Preview(Arc<VerifiedClipMoveSource>),
+    Released {
+        canonical: Arc<CanonicalAudioSourceSnapshot>,
+        identity: ClipMovePreviewIdentity,
+    },
+    Cancelled {
+        canonical: Arc<CanonicalAudioSourceSnapshot>,
+        identity: ClipMovePreviewIdentity,
+    },
+}
+
+impl ArrangementMoveAudition {
+    pub fn identity(&self) -> ClipMovePreviewIdentity {
+        ClipMovePreviewIdentity {
+            context: self.context,
+            gesture: self.gesture,
+            sequence: self.sequence,
+            destination: match &self.destination {
+                ArrangementMoveDestination::Existing(track) => {
+                    ClipMovePreviewDestination::Existing(*track)
+                }
+                ArrangementMoveDestination::NewTrack(track) => {
+                    ClipMovePreviewDestination::NewTrack {
+                        before_track: track.before_track,
+                    }
+                }
+            },
+            position: self.position,
+            mode: self.mode,
+        }
+    }
+    pub(in crate::service) fn valid(&self) -> bool {
+        !self.clips.is_empty()
+            && self.clips.len() <= hex_project::MAX_CLIPS
+            && self.clips.contains(&self.anchor)
+            && (!matches!(self.destination, ArrangementMoveDestination::NewTrack(_))
+                || self.clips.len() == 1)
+    }
+}
+
+/// Clip-local marker edits admitted to the Arrangement audition lane.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlayStartEdit {
+    Audio {
+        clip: ClipId,
+        position: u64,
+    },
+    AudioSourcePhase {
+        clip: ClipId,
+        phase: u64,
+    },
+    AudioTrimStart {
+        clip: ClipId,
+        start: u64,
+        duration: u64,
+        source_offset: u64,
+        source_length: u64,
+    },
+    MidiRegion {
+        clip: ClipId,
+        source_start: hex_project::BeatTime,
+    },
+    MidiSource {
+        clip: ClipId,
+        source_length: hex_project::BeatTime,
+        source_start: hex_project::BeatTime,
+        loop_start: hex_project::BeatTime,
+        loop_end: hex_project::BeatTime,
+        looping: bool,
+        length: hex_project::BeatTime,
+    },
+}
+
+impl PlayStartEdit {
+    /// Reuse the audio inspector's choice of canonical play-start edit for its preview.
+    pub fn from_audio_command(command: &Command) -> Option<Self> {
+        match *command {
+            Command::ResizeAudioClipView {
+                clip,
+                operation: hex_project::AudioViewResizeOperation::PlayStart { position },
+            } => Some(Self::Audio { clip, position }),
+            Command::SetClipSourcePhase { clip, phase } => {
+                Some(Self::AudioSourcePhase { clip, phase })
+            }
+            Command::TrimClip {
+                clip,
+                start,
+                duration,
+                source_offset,
+                source_length,
+            } => Some(Self::AudioTrimStart {
+                clip,
+                start,
+                duration,
+                source_offset,
+                source_length,
+            }),
+            _ => None,
+        }
+    }
+
+    /// Reuse the MIDI ruler's choice of canonical edit for its preview.
+    pub fn from_midi_command(command: &Command) -> Option<Self> {
+        match *command {
+            Command::ResizeMidiClipView {
+                clip,
+                operation: hex_project::MidiViewResizeOperation::PlayStart { source_start },
+            } => Some(Self::MidiRegion { clip, source_start }),
+            Command::SetMidiClipSource {
+                clip,
+                source_length,
+                source_start,
+                loop_start,
+                loop_end,
+                looping,
+                length,
+            } => Some(Self::MidiSource {
+                clip,
+                source_length,
+                source_start,
+                loop_start,
+                loop_end,
+                looping,
+                length,
+            }),
+            _ => None,
+        }
+    }
+
+    pub(super) fn from_command(command: &Command) -> Option<Self> {
+        Self::from_audio_command(command).or_else(|| Self::from_midi_command(command))
+    }
+
+    pub fn clip(self) -> ClipId {
+        match self {
+            Self::Audio { clip, .. }
+            | Self::AudioSourcePhase { clip, .. }
+            | Self::AudioTrimStart { clip, .. }
+            | Self::MidiRegion { clip, .. }
+            | Self::MidiSource { clip, .. } => clip,
+        }
+    }
+
+    pub(super) fn command(self) -> Command {
+        match self {
+            Self::Audio { clip, position } => Command::ResizeAudioClipView {
+                clip,
+                operation: hex_project::AudioViewResizeOperation::PlayStart { position },
+            },
+            Self::AudioSourcePhase { clip, phase } => Command::SetClipSourcePhase { clip, phase },
+            Self::AudioTrimStart {
+                clip,
+                start,
+                duration,
+                source_offset,
+                source_length,
+            } => Command::TrimClip {
+                clip,
+                start,
+                duration,
+                source_offset,
+                source_length,
+            },
+            Self::MidiRegion { clip, source_start } => Command::ResizeMidiClipView {
+                clip,
+                operation: hex_project::MidiViewResizeOperation::PlayStart { source_start },
+            },
+            Self::MidiSource {
+                clip,
+                source_length,
+                source_start,
+                loop_start,
+                loop_end,
+                looping,
+                length,
+            } => Command::SetMidiClipSource {
+                clip,
+                source_length,
+                source_start,
+                loop_start,
+                loop_end,
+                looping,
+                length,
+            },
+        }
+    }
+}

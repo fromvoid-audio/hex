@@ -1,0 +1,262 @@
+//! Audition target classification, edit resolution, and memory-accounting helpers.
+
+use super::*;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::service) enum Target {
+    Stretch(ArrangementStretchAudition),
+    PlayStart(ArrangementPlayStartAudition),
+    Move(ArrangementMoveAudition),
+    Gain(ArrangementGainAudition),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::service) enum Kind {
+    Stretch,
+    PlayStart,
+    Move,
+    Gain,
+}
+
+impl Target {
+    pub(super) fn kind(&self) -> Kind {
+        match self {
+            Self::Stretch(_) => Kind::Stretch,
+            Self::PlayStart(_) => Kind::PlayStart,
+            Self::Move(_) => Kind::Move,
+            Self::Gain(_) => Kind::Gain,
+        }
+    }
+
+    pub(in crate::service) fn context(&self) -> hex_engine::AudioSourceContext {
+        match self {
+            Self::Stretch(target) => target.context,
+            Self::PlayStart(target) => target.context,
+            Self::Move(target) => target.context,
+            Self::Gain(target) => target.context,
+        }
+    }
+
+    pub(in crate::service) fn move_identity(&self) -> Option<ClipMovePreviewIdentity> {
+        match self {
+            Self::Move(target) => Some(target.identity()),
+            _ => None,
+        }
+    }
+
+    pub(in crate::service) fn command(&self) -> Command {
+        match self {
+            Self::Stretch(target) => Command::StretchAudioClipEdge {
+                clip: target.clip,
+                edge: target.edge,
+                frame: target.frame,
+            },
+            Self::PlayStart(target) => target.edit.command(),
+            Self::Gain(target) => target.edit.command(),
+            Self::Move(target) => match &target.destination {
+                ArrangementMoveDestination::Existing(track) => {
+                    match (target.clips.len(), target.mode, target.position) {
+                        (_, ArrangementMoveMode::AliasCopy, position) => {
+                            Command::DuplicateAliasClipsAt {
+                                clips: target.clips.to_vec(),
+                                anchor: target.anchor,
+                                track: *track,
+                                position,
+                            }
+                        }
+                        (
+                            1,
+                            ArrangementMoveMode::Move,
+                            hex_project::ClipGroupPosition::Audio(start),
+                        ) => Command::MoveClipWithOverwrite {
+                            clip: target.anchor,
+                            track: *track,
+                            start,
+                        },
+                        (
+                            1,
+                            ArrangementMoveMode::Move,
+                            hex_project::ClipGroupPosition::Midi(start),
+                        ) => Command::MoveMidiClipWithOverwrite {
+                            clip: target.anchor,
+                            track: *track,
+                            start,
+                        },
+                        (
+                            1,
+                            ArrangementMoveMode::Copy,
+                            hex_project::ClipGroupPosition::Audio(start),
+                        ) => Command::CopyClipTo {
+                            clip: target.anchor,
+                            track: *track,
+                            start,
+                        },
+                        (
+                            1,
+                            ArrangementMoveMode::Copy,
+                            hex_project::ClipGroupPosition::Midi(start),
+                        ) => Command::CopyMidiClipTo {
+                            clip: target.anchor,
+                            track: *track,
+                            start,
+                        },
+                        (_, mode, position) => Command::MoveClipsWithOverwrite {
+                            clips: target.clips.to_vec(),
+                            anchor: target.anchor,
+                            track: *track,
+                            position,
+                            copy: mode == ArrangementMoveMode::Copy,
+                        },
+                    }
+                }
+                ArrangementMoveDestination::NewTrack(destination) => {
+                    let name = destination.name.to_string();
+                    let before_track = destination.before_track;
+                    let initial_gain = Some(f32::from_bits(destination.gain_bits));
+                    let clip = target.anchor;
+                    match (target.mode, target.position) {
+                        (ArrangementMoveMode::AliasCopy, position) => {
+                            Command::DuplicateAliasClipToNewTrack {
+                                clip,
+                                name,
+                                before_track,
+                                position,
+                                initial_gain,
+                            }
+                        }
+                        (
+                            ArrangementMoveMode::Move,
+                            hex_project::ClipGroupPosition::Audio(start),
+                        ) => Command::MoveClipToNewTrack {
+                            clip,
+                            name,
+                            before_track,
+                            start,
+                            initial_gain,
+                        },
+                        (
+                            ArrangementMoveMode::Move,
+                            hex_project::ClipGroupPosition::Midi(start),
+                        ) => Command::MoveMidiClipToNewTrack {
+                            clip,
+                            name,
+                            before_track,
+                            start,
+                            initial_gain,
+                        },
+                        (
+                            ArrangementMoveMode::Copy,
+                            hex_project::ClipGroupPosition::Audio(start),
+                        ) => Command::CopyClipToNewTrack {
+                            clip,
+                            name,
+                            before_track,
+                            start,
+                            initial_gain,
+                        },
+                        (
+                            ArrangementMoveMode::Copy,
+                            hex_project::ClipGroupPosition::Midi(start),
+                        ) => Command::CopyMidiClipToNewTrack {
+                            clip,
+                            name,
+                            before_track,
+                            start,
+                            initial_gain,
+                        },
+                    }
+                }
+            },
+        }
+    }
+
+    pub(super) fn same_gesture(&self, other: &Self) -> bool {
+        if self.context() != other.context() {
+            return false;
+        }
+        match (self, other) {
+            (Self::Stretch(a), Self::Stretch(b)) => a.clip == b.clip && a.edge == b.edge,
+            (Self::PlayStart(a), Self::PlayStart(b)) => a.edit.clip() == b.edit.clip(),
+            (Self::Move(a), Self::Move(b)) => {
+                a.gesture == b.gesture && a.anchor == b.anchor && a.clips == b.clips
+            }
+            (Self::Gain(a), Self::Gain(b)) => a.edit.same_gesture(&b.edit),
+            _ => false,
+        }
+    }
+
+    pub(in crate::service) fn matches_release(&self, request: &Request) -> bool {
+        if let (
+            Self::Move(target),
+            Request::MoveExistingClips {
+                project_generation,
+                revision,
+                command,
+            },
+        ) = (self, request)
+        {
+            let new_track_command = matches!(
+                command,
+                Command::MoveClipToNewTrack { .. }
+                    | Command::MoveMidiClipToNewTrack { .. }
+                    | Command::CopyClipToNewTrack { .. }
+                    | Command::CopyMidiClipToNewTrack { .. }
+                    | Command::DuplicateAliasClipToNewTrack { .. }
+            );
+            return *project_generation == target.context.project_generation
+                && *revision == target.context.editor_revision
+                && new_track_command
+                    == matches!(target.destination, ArrangementMoveDestination::NewTrack(_))
+                && match command {
+                    Command::MoveClipsWithOverwrite { clips, anchor, .. }
+                    | Command::DuplicateAliasClipsAt { clips, anchor, .. } => {
+                        *anchor == target.anchor && clips.as_slice() == target.clips.as_ref()
+                    }
+                    Command::MoveClipWithOverwrite { clip, .. }
+                    | Command::MoveMidiClipWithOverwrite { clip, .. }
+                    | Command::CopyClipTo { clip, .. }
+                    | Command::CopyMidiClipTo { clip, .. }
+                    | Command::MoveClipToNewTrack { clip, .. }
+                    | Command::MoveMidiClipToNewTrack { clip, .. }
+                    | Command::CopyClipToNewTrack { clip, .. }
+                    | Command::CopyMidiClipToNewTrack { clip, .. }
+                    | Command::DuplicateAliasClipToNewTrack { clip, .. } => {
+                        target.clips.len() == 1 && *clip == target.anchor
+                    }
+                    _ => false,
+                };
+        }
+        let Request::Edit(command) = request else {
+            return false;
+        };
+        match self {
+            Self::Stretch(_) => matches!(
+                command,
+                Command::StretchAudioClipEdge { .. } | Command::TrimClipEdge { .. }
+            ),
+            Self::PlayStart(target) => PlayStartEdit::from_command(command)
+                .is_some_and(|edit| edit.clip() == target.edit.clip()),
+            Self::Move(_) => false,
+            Self::Gain(target) => target.edit.matches_release(command),
+        }
+    }
+
+    pub(in crate::service) fn retained_bytes(&self) -> usize {
+        match self {
+            Self::Gain(target) => target.edit.retained_bytes(),
+            Self::Move(target) => target
+                .clips
+                .len()
+                .saturating_mul(std::mem::size_of::<ClipId>())
+                .saturating_add(2 * std::mem::size_of::<usize>())
+                .saturating_add(match &target.destination {
+                    ArrangementMoveDestination::NewTrack(destination) => destination
+                        .name
+                        .len()
+                        .saturating_add(2 * std::mem::size_of::<usize>()),
+                    ArrangementMoveDestination::Existing(_) => 0,
+                }),
+            _ => 0,
+        }
+    }
+}
