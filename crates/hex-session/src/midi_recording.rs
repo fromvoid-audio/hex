@@ -35,6 +35,16 @@ pub struct RecordedExpressionSample {
     pub pressure: u8,
 }
 
+impl RecordedExpressionSample {
+    fn expression(&self) -> hex_project::NoteExpression {
+        hex_project::NoteExpression {
+            pitch_offset_cents: self.pitch_offset_cents,
+            timbre: self.timbre,
+            pressure: self.pressure,
+        }
+    }
+}
+
 /// Bounded per-note expression captured for one recorded note occurrence,
 /// index-aligned with `MidiTake::notes()`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
