@@ -57,8 +57,11 @@ pub(super) struct FlacLayout {
 /// re-allocating scratch buffers per window.
 #[derive(Debug, Default)]
 pub(super) struct FlacStreamCursor {
-    pub(super) next_sample: u64,
-    pub(super) next_offset: u64,
+    // (sample, byte offset) for the first and last blocks contributing
+    // to the previous window and the block immediately following it.
+    first: (u64, u64),
+    last: (u64, u64),
+    next: (u64, u64),
     pub(super) valid: bool,
     scratch: Option<FlacScratch>,
 }
@@ -337,32 +340,27 @@ pub(super) fn read_window<R: Read + Seek>(
         .checked_add(decode_count as u64)
         .ok_or(ImportError::Invalid("requested frame range overflow"))?;
 
-    // Choose the best verified starting offset <= start_frame:
-    // 1. Cached sequential cursor if it is <= start_frame (and closer than seektable)
-    // 2. Latest SEEKTABLE entry <= start_frame
-    // 3. first_frame_offset (sample 0)
-    let mut pos_sample = 0_u64;
+    // Resume as close to the request as possible. Cache offsets only,
+    // so overlapping source data still passes through the reader and CRCs.
+    let mut pos_sample = 0;
     let mut pos_offset = layout.first_frame_offset;
-
-    if let Some(sp) = layout
+    let upper = layout
         .seektable
-        .iter()
-        .rev()
-        .find(|sp| sp.sample_number <= start_frame)
+        .partition_point(|sp| sp.sample_number <= start_frame);
+    if let Some(sp) = layout.seektable[..upper].last()
         && let Some(abs_offset) = layout.first_frame_offset.checked_add(sp.stream_offset)
         && abs_offset < file_len
     {
         pos_sample = sp.sample_number;
         pos_offset = abs_offset;
     }
-
-    if stream_cursor.valid
-        && stream_cursor.next_sample <= start_frame
-        && stream_cursor.next_sample >= pos_sample
-        && stream_cursor.next_offset < file_len
-    {
-        pos_sample = stream_cursor.next_sample;
-        pos_offset = stream_cursor.next_offset;
+    if stream_cursor.valid {
+        for (sample, offset) in [stream_cursor.first, stream_cursor.last, stream_cursor.next] {
+            if sample >= pos_sample && sample <= start_frame && offset < file_len {
+                pos_sample = sample;
+                pos_offset = offset;
+            }
+        }
     }
 
     let mut written = 0_usize;
@@ -414,14 +412,17 @@ pub(super) fn read_window<R: Read + Seek>(
                 layout.channels,
                 frame_info.bits_per_sample,
             );
+            if written == 0 {
+                stream_cursor.first = (frame_start, pos_offset);
+            }
+            stream_cursor.last = (frame_start, pos_offset);
+            stream_cursor.next = (frame_end, next_offset);
+            stream_cursor.valid = true;
             written += local_len;
         }
 
         pos_sample = frame_end;
         pos_offset = next_offset;
-        stream_cursor.next_sample = pos_sample;
-        stream_cursor.next_offset = pos_offset;
-        stream_cursor.valid = true;
 
         if frame_end >= target_end {
             break;

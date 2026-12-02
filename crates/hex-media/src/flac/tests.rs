@@ -1075,3 +1075,35 @@ fn reordered_checksummed_frames_fail_import_and_random_access() {
         Err(ImportError::Invalid("FLAC frame stream has sample gap"))
     ));
 }
+
+#[test]
+fn overlapping_windows_without_seektable_do_not_rescan_the_prefix() {
+    let samples: Vec<i32> = (0..1024).collect();
+    let bytes = encode_test_flac(48_000, 1, 16, 16, &[samples], false, false);
+    let len = bytes.len() as u64;
+    let mut reader = Cursor::new(&bytes);
+    let layout = scan(&mut reader, len, crate::MAX_RESIDENT_HEADER_COUNT).unwrap();
+    let mut cursor = FlacStreamCursor::default();
+    let mut blocks = 0;
+    for start in (0..60).map(|i| i * 16).chain([0]) {
+        let mut out = [[0.0; 2]; 35];
+        let count = read_window(
+            &mut reader,
+            &layout,
+            &mut cursor,
+            len,
+            start,
+            &mut out,
+            || {
+                blocks += 1;
+                false
+            },
+        )
+        .unwrap();
+        assert_eq!(count, out.len());
+        for (i, frame) in out.iter().enumerate() {
+            assert_eq!(*frame, [(start + i as u64) as f32 / 32768.0; 2]);
+        }
+    }
+    assert!(blocks <= 61 * 4, "decoded {blocks} FLAC blocks");
+}
