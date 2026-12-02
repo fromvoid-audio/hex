@@ -331,7 +331,8 @@ mod tests {
     #[test]
     fn multi_file_capture_preserves_order_control_and_console_negative_control() {
         let paths = vec![PathBuf::from("/B.WAV"), PathBuf::from("/a.wav")];
-        let (request, control) = Request::audio_batch(
+        use hex_session::import_batch_decode::AudioBatchWork;
+        let (mut request, control) = Request::audio_batch(
             paths.clone(),
             AudioBatchDestination::NewTracks {
                 before_track: None,
@@ -340,16 +341,26 @@ mod tests {
             context(),
         )
         .unwrap();
+        let (send, receive) = std::sync::mpsc::sync_channel(1);
+        let Request::ImportAudioBatch { work, .. } = &mut request else {
+            panic!("batch missing");
+        };
+        *work = AudioBatchWork::Plan(send);
         let request = capture(request, AudioImportWarp::Beats, context()).unwrap();
         let Request::ImportAudioBatch {
             paths: actual,
             options,
             control: actual_control,
+            work: AudioBatchWork::Plan(_reply),
             ..
         } = request
         else {
             panic!("batch missing");
         };
+        assert!(matches!(
+            receive.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
         assert_eq!(actual, paths);
         assert_eq!(options.warp, AudioImportWarp::Beats);
         assert!(std::sync::Arc::ptr_eq(&control, &actual_control));
