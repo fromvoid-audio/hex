@@ -25,6 +25,18 @@ pub struct MidiClipStretch {
     loop_end: BeatTime,
 }
 
+/// Both factors are u64, so their product fits exactly in u128. For common
+/// power-of-two beat lengths a shift gives the same floor as wide division.
+fn scale_raw(value: BeatTime, from: BeatTime, to: BeatTime) -> u128 {
+    let product = u128::from(value.raw()) * u128::from(to.raw());
+    let divisor = from.raw();
+    if divisor.is_power_of_two() {
+        product >> divisor.trailing_zeros()
+    } else {
+        product / u128::from(divisor)
+    }
+}
+
 impl MidiClipStretch {
     /// Elapsed source-law window scaled by the same checked ratio as notes.
     pub fn playback_offset(self) -> BeatTime {
@@ -52,10 +64,7 @@ impl MidiClipStretch {
     /// Map a retained source-beat boundary without copying any source contents.
     /// The widened product is exact; refusal preserves representable Q32.32 beats.
     pub fn scale(self, beat: BeatTime) -> Result<BeatTime, Invalid> {
-        let raw = u128::from(beat.raw())
-            .checked_mul(u128::from(self.length.raw()))
-            .ok_or(Invalid("midi stretch product overflow"))?
-            / u128::from(self.original_length.raw());
+        let raw = scale_raw(beat, self.original_length, self.length);
         u64::try_from(raw)
             .map(BeatTime::from_raw)
             .map_err(|_| Invalid("midi stretch source overflow"))
@@ -84,10 +93,7 @@ impl MidiClipStretch {
         old_duration: BeatTime,
         new_duration: BeatTime,
     ) -> Result<BeatTime, Invalid> {
-        let raw = u128::from(offset.raw())
-            .checked_mul(u128::from(new_duration.raw()))
-            .ok_or(Invalid("midi stretch expression offset overflow"))?
-            / u128::from(old_duration.raw());
+        let raw = scale_raw(offset, old_duration, new_duration);
         u64::try_from(raw)
             .map(BeatTime::from_raw)
             .map_err(|_| Invalid("midi stretch expression offset overflow"))

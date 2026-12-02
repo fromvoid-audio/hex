@@ -424,3 +424,21 @@ fn unchanged_edge_keeps_source_and_curve_identity_without_a_history_entry() {
         assert!(!editor.can_undo());
     }
 }
+
+#[test]
+fn stretch_mapping_matches_wide_floor_at_binary_and_irregular_lengths() {
+    let raw = BeatTime::from_raw;
+    for power in 0..64 {
+        let length = 1_u64 << power;
+        for from in [length, length + 1, u64::MAX] {
+            for to in [1, 9 << 32, u64::MAX] {
+                for value in [0, 1, from - 1, from, u64::MAX] {
+                    assert_eq!(
+                        super::scale_raw(raw(value), raw(from), raw(to)),
+                        u128::from(value) * u128::from(to) / u128::from(from)
+                    );
+                }
+            }
+        }
+    }
+}
