@@ -477,7 +477,6 @@ fn reorder_preview(
             audio.extend(fragments);
         }
         audio.sort_by_key(|c| c.start());
-        track.content.audio_clips = audio;
         let mut midi = Vec::new();
         for clip in track.midi_clips() {
             let fragments = midi_fragments(clip, &preview, &mut next_id, &mut clips, &mut notes)?;
@@ -486,7 +485,11 @@ fn reorder_preview(
             midi.extend(fragments);
         }
         midi.sort_by_key(|c| c.start());
-        track.content.midi_clips = midi;
+        track.content = crate::midi::TrackContent {
+            audio_clips: audio,
+            midi_clips: midi,
+        }
+        .into();
         tracks.push(track);
     }
     project.arrangement_locators =
