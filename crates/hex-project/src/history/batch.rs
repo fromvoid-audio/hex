@@ -152,8 +152,29 @@ impl Editor {
                 .iter()
                 .rposition(|entry| entry.track_import == Some(id))
         });
-        let historical_commands = edge
-            .filter(|&index| index + 1 < self.undo.len() || !self.redo.is_empty())
+        let mut insert_before = None;
+        if edge.is_none()
+            && let Some((_, start)) = self
+                .track_import_start
+                .as_ref()
+                .filter(|(id, _)| Some(*id) == track_group)
+        {
+            let start = start
+                .as_ref()
+                .and_then(std::sync::Weak::upgrade)
+                .ok_or_else(|| E::from(Invalid("audio import is outside retained undo history")))?;
+            if !Arc::ptr_eq(&start, &self.project) {
+                insert_before = Some(
+                    self.undo
+                        .iter()
+                        .rposition(|e| Arc::ptr_eq(&start, &e.project))
+                        .ok_or_else(|| E::from(Invalid("audio import start was undone")))?,
+                );
+            }
+        }
+        let history_start = edge.map(|index| index + 1).or(insert_before);
+        let historical_commands = history_start
+            .filter(|&index| index < self.undo.len() || !self.redo.is_empty())
             .map(|_| commands.clone());
         let mut candidate = (*self.project).clone();
         if let Some((warp, new_track_gain)) = arrangement_import {
@@ -198,12 +219,14 @@ impl Editor {
         // edits, insertion anchor and routing. Use the live high-water mark
         // so Undo/Redo address exactly the same track, asset and clip IDs.
         let mut replacements = Vec::new();
-        if let (Some(index), Some(commands), Some((warp, gain))) =
-            (edge, historical_commands.as_ref(), arrangement_import)
-        {
-            let entries = self.undo.iter().skip(index + 1).chain(&self.redo);
+        if let (Some(index), Some(commands), Some((warp, gain))) = (
+            history_start,
+            historical_commands.as_ref(),
+            arrangement_import,
+        ) {
+            let entries = self.undo.iter().skip(index).chain(&self.redo);
             replacements
-                .try_reserve_exact(self.undo.len() - index - 1 + self.redo.len())
+                .try_reserve_exact(self.undo.len() - index + self.redo.len())
                 .map_err(|_| E::from(Invalid("could not reserve import history")))?;
             for entry in entries {
                 let mut snapshot = (*entry.project).clone();
@@ -217,15 +240,31 @@ impl Editor {
         }
         let prepared = prepare(&candidate, &results)?;
         if changed {
-            if let Some(index) = edge {
+            if let Some(index) = history_start {
+                let initial = insert_before.map(|index| Arc::clone(&self.undo[index].project));
                 for (entry, snapshot) in self
                     .undo
                     .iter_mut()
-                    .skip(index + 1)
+                    .skip(index)
                     .chain(&mut self.redo)
                     .zip(replacements)
                 {
                     entry.project = snapshot;
+                }
+                if let Some(project) = initial {
+                    self.undo.insert(
+                        index,
+                        HistoryEntry {
+                            track_import: track_group,
+                            project,
+                            midi_effect: None,
+                            section_publication,
+                            stopped_bounce: false,
+                        },
+                    );
+                    if self.undo.len() > self.capacity {
+                        self.undo.pop_front();
+                    }
                 }
                 self.project = candidate;
                 self.advance_history_revision();
@@ -237,6 +276,13 @@ impl Editor {
                 if let Some(entry) = self.undo.back_mut() {
                     entry.track_import = track_group;
                 }
+            }
+            if let Some((_, start)) = self
+                .track_import_start
+                .as_mut()
+                .filter(|(id, _)| Some(*id) == track_group)
+            {
+                *start = None;
             }
             self.import_group = group;
         }

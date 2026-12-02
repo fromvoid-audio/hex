@@ -448,17 +448,20 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                     options,
                 )
                 .and_then(|job| {
-                    let stage = |mut job: AudioBatchImport| -> Result<Option<AudioBatchImport>, crate::import_batch_decode::AudioBatchError> {
+                    let stage = |mut job: AudioBatchImport, session: &mut Session| -> Result<Option<AudioBatchImport>, crate::import_batch_decode::AudioBatchError> {
                         use crate::import_batch_decode::{AudioBatchWork, BackgroundAudioRead};
                         match work {
                             AudioBatchWork::Inline => Ok(Some(job)),
                             AudioBatchWork::Plan(reply) => {
-                                let read = BackgroundAudioRead::new(job, &ctx.worker.session)?;
+                                let read = BackgroundAudioRead::new(job, session)?;
                                 reply.try_send(read).map_err(|_| SessionError::Invalid("import preparation receiver closed"))?;
+                                if let Some(group) = options.history_group {
+                                    session.editor.begin_track_import(group);
+                                }
                                 Ok(None)
                             }
                             AudioBatchWork::Install(prepared) => {
-                                prepared.attach(&mut job, &ctx.worker.session)?;
+                                prepared.attach(&mut job, session)?;
                                 Ok(Some(job))
                             }
                         }
@@ -470,7 +473,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                         let admission = ctx.worker.export_lane.admission_with_resident_owners(ctx.worker.compiled.as_ref().map(|(_, prepared)| hex_engine::native_device_resources::ControlSamplerSelection { sources: ctx.worker.current_sources.as_ref(), prepared: Some(prepared) }), ctx.worker.resident_seek.as_ref(), ctx.worker.resident_preview.as_ref());
                         let allowance = resident_audio::import_frame_allowance(
                             &ctx.worker.session, sink, admission, ctx.worker.resident_snapshot.as_ref())?;
-                        let Some(job) = stage(job.with_pcm_frame_allowance(allowance))? else { return Ok(None); };
+                        let Some(job) = stage(job.with_pcm_frame_allowance(allowance), &mut ctx.worker.session)? else { return Ok(None); };
                         return job.run_with_storage_admission_using(
                             &mut ctx.worker.session, ctx.worker.compiled.as_ref().map(|(_, prepared)| prepared.as_ref()), || actual,
                             |session, prepared| admission.check_legacy_stage(session, prepared),
@@ -482,7 +485,7 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 Ok(prepared)
                             }).map(Some);
                     }
-                    let Some(job) = stage(job)? else {return Ok(None);};
+                    let Some(job) = stage(job, &mut ctx.worker.session)? else {return Ok(None);};
                     job.run_with_storage_admission(
                         &mut ctx.worker.session,
                         ctx.worker.compiled.as_ref().map(|(_, artifact)| artifact.as_ref()),

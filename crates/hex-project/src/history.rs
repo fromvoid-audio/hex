@@ -93,6 +93,9 @@ impl StagedProjectHistory {
 
 pub struct Editor {
     import_group: Option<u64>,
+    // Drop-time position for the one active progressive import. A weak marker
+    // cannot retain an expired history snapshot or pin a canceled project.
+    track_import_start: Option<(u64, Option<std::sync::Weak<Project>>)>,
     project: Arc<Project>,
     undo: VecDeque<HistoryEntry>,
     redo: Vec<HistoryEntry>,
@@ -115,8 +118,21 @@ impl Editor {
             identity: Arc::new(()),
             history_revision: 0,
             import_group: None,
+            track_import_start: None,
         })
     }
+    /// Reserve the drop's position relative to subsequent independent edits.
+    /// No history entry is visible until the first track is prepared and committed.
+    pub fn begin_track_import(&mut self, group: u64) {
+        if self
+            .track_import_start
+            .as_ref()
+            .is_none_or(|(id, _)| *id != group)
+        {
+            self.track_import_start = Some((group, Some(Arc::downgrade(&self.project))));
+        }
+    }
+
     pub fn project(&self) -> &Project {
         &self.project
     }
