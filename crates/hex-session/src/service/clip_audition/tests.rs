@@ -1,0 +1,501 @@
+//! Unit tests for Arrangement clip audition edits, mailbox coalescing, and lanes.
+
+use super::*;
+use hex_project::{BeatTime, ClipGroupPosition, Created, Editor, Project};
+
+#[test]
+fn newer_gain_values_coalesce_without_cancelling_the_running_preparation() {
+    let source = target();
+    let gain_target = |millidb| {
+        Target::Gain(ArrangementGainAudition {
+            context: source.context,
+            edit: GainEdit::Clip {
+                clip: source.anchor,
+                gain: hex_project::ClipGain::new(millidb).unwrap(),
+            },
+        })
+    };
+    let mailbox = Mailbox::default();
+    let first = gain_target(-3_000);
+    mailbox.set(first.clone());
+    let preparing = mailbox.claim(first).unwrap();
+    let latest = gain_target(-12_000);
+    mailbox.set(gain_target(-6_000));
+    mailbox.set(latest.clone());
+    assert!(!preparing.load(Ordering::Acquire));
+    assert!(mailbox.lock().intent == Intent::Held(latest));
+    mailbox.release(Kind::Gain);
+    assert!(preparing.load(Ordering::Acquire));
+}
+
+#[test]
+fn newer_play_start_values_coalesce_without_cancelling_the_running_preparation() {
+    let source = target();
+    let play_start = |position| {
+        Target::PlayStart(ArrangementPlayStartAudition {
+            context: source.context,
+            edit: PlayStartEdit::Audio {
+                clip: source.anchor,
+                position,
+            },
+        })
+    };
+    let mailbox = Mailbox::default();
+    let first = play_start(12_000);
+    mailbox.set(first.clone());
+    let preparing = mailbox.claim(first).unwrap();
+    let latest = play_start(36_000);
+    mailbox.set(play_start(24_000));
+    mailbox.set(latest.clone());
+    assert!(
+        !preparing.load(Ordering::Acquire),
+        "continuous play-start drag must not starve in-flight preparation"
+    );
+    assert!(mailbox.lock().intent == Intent::Held(latest));
+    mailbox.release(Kind::PlayStart);
+    assert!(preparing.load(Ordering::Acquire));
+}
+
+#[test]
+fn play_start_inspector_commands_roundtrip_and_match_release() {
+    let source = target();
+    let phase_cmd = Command::SetClipSourcePhase {
+        clip: source.anchor,
+        phase: 4_800,
+    };
+    let phase_edit = PlayStartEdit::from_audio_command(&phase_cmd).unwrap();
+    assert!(matches!(
+        phase_edit.command(),
+        Command::SetClipSourcePhase { clip, phase: 4_800 } if clip == source.anchor
+    ));
+    let phase_target = Target::PlayStart(ArrangementPlayStartAudition {
+        context: source.context,
+        edit: phase_edit,
+    });
+    assert!(phase_target.matches_release(&Request::Edit(phase_cmd)));
+
+    let trim_cmd = Command::TrimClip {
+        clip: source.anchor,
+        start: 0,
+        duration: 48_000,
+        source_offset: 2_400,
+        source_length: 45_600,
+    };
+    let trim_edit = PlayStartEdit::from_audio_command(&trim_cmd).unwrap();
+    assert!(matches!(
+        trim_edit.command(),
+        Command::TrimClip {
+            clip,
+            start: 0,
+            duration: 48_000,
+            source_offset: 2_400,
+            source_length: 45_600,
+        } if clip == source.anchor
+    ));
+    let trim_target = Target::PlayStart(ArrangementPlayStartAudition {
+        context: source.context,
+        edit: trim_edit,
+    });
+    assert!(trim_target.matches_release(&Request::Edit(trim_cmd)));
+    assert_eq!(
+        attempt_interval(Kind::PlayStart, false, false),
+        MOVE_PREVIEW_INTERVAL
+    );
+    assert_eq!(
+        attempt_interval(Kind::PlayStart, true, false),
+        RETRY_INTERVAL
+    );
+}
+
+fn target() -> ArrangementMoveAudition {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+    let Created::Track(track) = editor
+        .execute(Command::AddMidiTrack {
+            name: "source".into(),
+        })
+        .unwrap()
+    else {
+        panic!("track")
+    };
+    let mut clips = Vec::new();
+    for start in [BeatTime::ZERO, BeatTime::from_quarters(2).unwrap()] {
+        let Created::Clip(clip) = editor
+            .execute(Command::PlaceMidiClip {
+                track,
+                start,
+                length: BeatTime::ONE,
+            })
+            .unwrap()
+        else {
+            panic!("clip")
+        };
+        clips.push(clip);
+    }
+    ArrangementMoveAudition {
+        context: hex_engine::AudioSourceContext {
+            project_generation: 3,
+            editor_revision: 7,
+        },
+        gesture: 1,
+        sequence: 1,
+        anchor: clips[0],
+        clips: clips.into(),
+        destination: ArrangementMoveDestination::Existing(track),
+        position: ClipGroupPosition::Midi(BeatTime::from_quarters(4).unwrap()),
+        mode: ArrangementMoveMode::Move,
+    }
+}
+
+#[test]
+fn move_cadence_bounds_work_and_keeps_failure_backoff() {
+    let movement = Target::Move(target());
+    let stretch = Target::Stretch(ArrangementStretchAudition {
+        context: movement.context(),
+        clip: target().anchor,
+        edge: hex_project::TrimEdge::Right,
+        frame: 1,
+    });
+    assert_eq!(
+        attempt_interval(movement.kind(), false, false),
+        Duration::from_millis(16)
+    );
+    assert_eq!(
+        attempt_interval(movement.kind(), true, true),
+        Duration::from_millis(16)
+    );
+    assert_eq!(
+        attempt_interval(movement.kind(), true, false),
+        Duration::from_millis(32)
+    );
+    assert_eq!(
+        attempt_interval(stretch.kind(), false, false),
+        Duration::from_millis(32)
+    );
+    // Count possible starts over a half-open one-second interval.
+    assert_eq!(
+        (1000_u64 - 1) / attempt_interval(movement.kind(), false, false).as_millis() as u64 + 1,
+        63
+    );
+}
+
+#[test]
+fn new_track_targets_match_canonical_commands_and_reject_invalid_inputs() {
+    let mut single = target();
+    single.clips = vec![single.anchor].into();
+    let before = match single.destination {
+        ArrangementMoveDestination::Existing(track) => Some(track),
+        _ => panic!("track"),
+    };
+    for gain in [f32::NAN, f32::INFINITY, -0.1, 2.1] {
+        assert!(NewTrackMoveDestination::new(Arc::from("track 2"), before, gain).is_none());
+    }
+    for name in [
+        String::new(),
+        "bad\nname".into(),
+        "x".repeat(hex_project::MAX_NAME_BYTES + 1),
+    ] {
+        assert!(NewTrackMoveDestination::new(Arc::from(name), before, 1.25).is_none());
+    }
+    let destination = NewTrackMoveDestination::new(Arc::from("track 2"), before, 1.25).unwrap();
+    single.destination = ArrangementMoveDestination::NewTrack(destination);
+    let mut at_end = single.clone();
+    at_end.destination = ArrangementMoveDestination::NewTrack(
+        NewTrackMoveDestination::new(Arc::from("track 2"), None, 1.25).unwrap(),
+    );
+    assert_eq!(
+        at_end.identity().destination,
+        ClipMovePreviewDestination::NewTrack { before_track: None }
+    );
+    let mut invalid_group = single.clone();
+    invalid_group.clips = vec![single.anchor, single.anchor].into();
+    assert!(!invalid_group.valid());
+    assert!(single.valid());
+    assert!(Target::Move(single.clone()).retained_bytes() >= "track 2".len());
+    for position in [
+        ClipGroupPosition::Audio(123),
+        ClipGroupPosition::Midi(BeatTime::ONE),
+    ] {
+        for mode in [
+            ArrangementMoveMode::Move,
+            ArrangementMoveMode::Copy,
+            ArrangementMoveMode::AliasCopy,
+        ] {
+            single.position = position;
+            single.mode = mode;
+            let target = Target::Move(single.clone());
+            assert_eq!(
+                single.identity().destination,
+                ClipMovePreviewDestination::NewTrack {
+                    before_track: before
+                }
+            );
+            let command = target.command();
+            let request = Request::MoveExistingClips {
+                project_generation: single.context.project_generation,
+                revision: single.context.editor_revision,
+                command: command.clone(),
+            };
+            assert!(target.matches_release(&request));
+            let (
+                actual_mode,
+                actual_clip,
+                actual_name,
+                actual_before,
+                actual_position,
+                actual_gain,
+            ) = match command {
+                Command::MoveClipToNewTrack {
+                    clip,
+                    name,
+                    before_track,
+                    start,
+                    initial_gain,
+                } => (
+                    ArrangementMoveMode::Move,
+                    clip,
+                    name,
+                    before_track,
+                    ClipGroupPosition::Audio(start),
+                    initial_gain,
+                ),
+                Command::CopyClipToNewTrack {
+                    clip,
+                    name,
+                    before_track,
+                    start,
+                    initial_gain,
+                } => (
+                    ArrangementMoveMode::Copy,
+                    clip,
+                    name,
+                    before_track,
+                    ClipGroupPosition::Audio(start),
+                    initial_gain,
+                ),
+                Command::MoveMidiClipToNewTrack {
+                    clip,
+                    name,
+                    before_track,
+                    start,
+                    initial_gain,
+                } => (
+                    ArrangementMoveMode::Move,
+                    clip,
+                    name,
+                    before_track,
+                    ClipGroupPosition::Midi(start),
+                    initial_gain,
+                ),
+                Command::CopyMidiClipToNewTrack {
+                    clip,
+                    name,
+                    before_track,
+                    start,
+                    initial_gain,
+                } => (
+                    ArrangementMoveMode::Copy,
+                    clip,
+                    name,
+                    before_track,
+                    ClipGroupPosition::Midi(start),
+                    initial_gain,
+                ),
+                Command::DuplicateAliasClipToNewTrack {
+                    clip,
+                    name,
+                    before_track,
+                    position,
+                    initial_gain,
+                } => (
+                    ArrangementMoveMode::AliasCopy,
+                    clip,
+                    name,
+                    before_track,
+                    position,
+                    initial_gain,
+                ),
+                other => panic!("unexpected command: {other:?}"),
+            };
+            assert_eq!(
+                (
+                    actual_mode,
+                    actual_clip,
+                    actual_name.as_str(),
+                    actual_before,
+                    actual_position,
+                    actual_gain
+                ),
+                (mode, single.anchor, "track 2", before, position, Some(1.25))
+            );
+            let mut existing = single.clone();
+            existing.destination = ArrangementMoveDestination::Existing(before.unwrap());
+            assert!(!Target::Move(existing).matches_release(&request));
+        }
+    }
+}
+
+#[test]
+fn group_custody_cancels_old_work_and_matches_only_its_source() {
+    let first = target();
+    let identity = first.identity();
+    assert_eq!(
+        identity.destination,
+        ClipMovePreviewDestination::Existing(match first.destination {
+            ArrangementMoveDestination::Existing(track) => track,
+            _ => panic!("existing"),
+        })
+    );
+    assert_eq!(identity.position, first.position);
+    assert_eq!(identity.mode, first.mode);
+    let mailbox = Mailbox::default();
+    let a = Target::Move(first.clone());
+    mailbox.set(a.clone());
+    let canceled = mailbox.claim(a.clone()).unwrap();
+    let mut moved = first.clone();
+    moved.position = ClipGroupPosition::Midi(BeatTime::from_quarters(6).unwrap());
+    let b = Target::Move(moved.clone());
+    mailbox.set(b.clone());
+    assert!(canceled.load(Ordering::Acquire));
+    assert!(mailbox.claim(a.clone()).is_none());
+    let Intent::Held(Target::Move(retained)) = mailbox.lock().intent.clone() else {
+        panic!("held group")
+    };
+    assert!(Arc::ptr_eq(&first.clips, &retained.clips));
+    assert!(a.same_gesture(&b));
+    let mut other_gesture = moved.clone();
+    other_gesture.gesture += 1;
+    assert!(!a.same_gesture(&Target::Move(other_gesture)));
+    let mut other = moved.clone();
+    other.context.editor_revision += 1;
+    assert!(!a.same_gesture(&Target::Move(other)));
+    mailbox.release(Kind::Move);
+    assert!(matches!(&mailbox.lock().intent, Intent::Released(target) if target.same_gesture(&b)));
+    let request = Request::MoveExistingClips {
+        project_generation: moved.context.project_generation,
+        revision: moved.context.editor_revision,
+        command: b.command(),
+    };
+    assert!(a.matches_release(&request));
+    let Request::MoveExistingClips {
+        project_generation,
+        revision,
+        command,
+    } = request
+    else {
+        panic!("move request")
+    };
+    assert!(!a.matches_release(&Request::MoveExistingClips {
+        project_generation,
+        revision: revision + 1,
+        command: command.clone(),
+    }));
+    assert!(!a.matches_release(&Request::MoveExistingClips {
+        project_generation: project_generation + 1,
+        revision,
+        command,
+    }));
+    let mut different_group = moved;
+    different_group.clips = vec![different_group.anchor].into();
+    assert!(!a.matches_release(&Request::MoveExistingClips {
+        project_generation,
+        revision,
+        command: Target::Move(different_group).command(),
+    }));
+    mailbox.clear(Some(Kind::Move), false);
+    assert!(matches!(mailbox.lock().intent, Intent::Idle));
+}
+
+#[test]
+fn retained_group_bytes_cover_the_complete_selection() {
+    let group = target();
+    assert!(group.valid());
+    let mut invalid = group.clone();
+    invalid.clips = Arc::from([]);
+    assert!(!invalid.valid());
+    invalid.clips = vec![group.clips[1]].into();
+    assert!(!invalid.valid());
+    invalid.clips = vec![group.anchor; hex_project::MAX_CLIPS + 1].into();
+    assert!(!invalid.valid());
+    let target = Target::Move(group.clone());
+    assert!(target.retained_bytes() >= group.clips.len() * std::mem::size_of::<ClipId>());
+    assert!(
+        matches!(target.command(), Command::MoveClipsWithOverwrite { clips, anchor, .. } if clips.as_slice() == group.clips.as_ref() && anchor == group.anchor)
+    );
+}
+
+#[test]
+fn targets_match_single_group_and_alias_commit_commands() {
+    let mut group = target();
+    for mode in [
+        ArrangementMoveMode::Move,
+        ArrangementMoveMode::Copy,
+        ArrangementMoveMode::AliasCopy,
+    ] {
+        group.mode = mode;
+        let target = Target::Move(group.clone());
+        let command = target.command();
+        assert!(matches!(
+            (&mode, &command),
+            (
+                ArrangementMoveMode::Move,
+                Command::MoveClipsWithOverwrite { copy: false, .. }
+            ) | (
+                ArrangementMoveMode::Copy,
+                Command::MoveClipsWithOverwrite { copy: true, .. }
+            ) | (
+                ArrangementMoveMode::AliasCopy,
+                Command::DuplicateAliasClipsAt { .. }
+            )
+        ));
+        assert!(target.matches_release(&Request::MoveExistingClips {
+            project_generation: group.context.project_generation,
+            revision: group.context.editor_revision,
+            command,
+        }));
+    }
+    group.clips = vec![group.anchor].into();
+    for position in [
+        ClipGroupPosition::Audio(100),
+        ClipGroupPosition::Midi(BeatTime::ONE),
+    ] {
+        for mode in [
+            ArrangementMoveMode::Move,
+            ArrangementMoveMode::Copy,
+            ArrangementMoveMode::AliasCopy,
+        ] {
+            group.position = position;
+            group.mode = mode;
+            let target = Target::Move(group.clone());
+            let command = target.command();
+            assert!(matches!(
+                (position, mode, &command),
+                (
+                    ClipGroupPosition::Audio(_),
+                    ArrangementMoveMode::Move,
+                    Command::MoveClipWithOverwrite { .. }
+                ) | (
+                    ClipGroupPosition::Audio(_),
+                    ArrangementMoveMode::Copy,
+                    Command::CopyClipTo { .. }
+                ) | (
+                    ClipGroupPosition::Midi(_),
+                    ArrangementMoveMode::Move,
+                    Command::MoveMidiClipWithOverwrite { .. }
+                ) | (
+                    ClipGroupPosition::Midi(_),
+                    ArrangementMoveMode::Copy,
+                    Command::CopyMidiClipTo { .. }
+                ) | (
+                    _,
+                    ArrangementMoveMode::AliasCopy,
+                    Command::DuplicateAliasClipsAt { .. }
+                )
+            ));
+            assert!(target.matches_release(&Request::MoveExistingClips {
+                project_generation: group.context.project_generation,
+                revision: group.context.editor_revision,
+                command,
+            }));
+        }
+    }
+}
