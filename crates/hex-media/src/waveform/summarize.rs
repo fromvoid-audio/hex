@@ -354,6 +354,19 @@ impl PeakBuilder {
     pub fn playback_frames(&self) -> usize {
         self.playback
     }
+    /// Completed prefix peak bins produced so far, in source order.
+    /// Never includes an unfinished partial bin or fabricated trailing peaks.
+    pub fn completed_bins(&self) -> &[[Peak; 2]] {
+        &self.bins
+    }
+    /// Total peak bins this builder will contain once every frame is observed.
+    pub fn total_bins(&self) -> usize {
+        self.layout.bin_count
+    }
+    /// Whether every observed sample so far had identical left/right channel bits.
+    pub fn is_identical_channels(&self) -> bool {
+        self.identical
+    }
 
     /// Reject a whole invalid block before updating any partial bin.
     pub fn observe(&mut self, frames: &[[f32; 2]]) -> Result<(), &'static str> {

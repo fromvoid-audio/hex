@@ -420,11 +420,7 @@ fn sparse_oversized_actual_files_enforce_file_and_source_frame_limits() {
 #[test]
 fn cancellation_and_commit_arbitration_have_one_winner() {
     for _ in 0..64 {
-        let control = Arc::new(AudioBatchControl {
-            state: AtomicU8::new(OPEN),
-            progress: AtomicU64::new(0),
-            total: 1,
-        });
+        let control = Arc::new(AudioBatchControl::new(1).unwrap());
         let cancel = Arc::clone(&control);
         let thread = std::thread::spawn(move || cancel.request_cancel());
         let commit = control.claim_commit();
@@ -637,4 +633,156 @@ fn single_file_window_progress_stays_monotonic_and_preserves_cancel() {
     assert_eq!(previous, 999);
     control.request_cancel();
     assert!(control.progress().cancellation_requested);
+}
+
+#[test]
+fn live_waveform_streams_prefix_peaks_for_single_pass_resampled_and_resident_imports() {
+    use hex_media::waveform::Peak;
+    let files = Files::new();
+    // 40,000 mono 16-bit frames (~80 KiB) spans multiple read windows and produces 1024 bins.
+    let identity_path = files.wav("identity.wav", 48_000, 40_000, 12_000);
+    let resampled_path = files.wav("resampled.wav", 24_000, 20_000, -10_000);
+
+    let limits = hex_media::VerifiedWavReaderLimits::new(
+        hex_media::WavReaderLimits::new(16 * 1024 * 1024, 1_000_000, 64, 4096),
+        64 * 1024,
+    );
+
+    // 1. Single-pass identity-rate WAV streams monotonically growing exact prefix bins.
+    let mut single_pass_snapshots: Vec<(usize, Vec<[Peak; 2]>)> = Vec::new();
+    let single_source = crate::VerifiedAudioFile::inspect_with_waveform_and_peaks(
+        identity_path.clone(),
+        48_000,
+        None,
+        limits,
+        true,
+        false,
+        || false,
+        |_, _| {},
+        |peaks| {
+            single_pass_snapshots.push((peaks.total_bins(), peaks.completed_bins().to_vec()));
+        },
+    )
+    .unwrap();
+    let final_single = single_source
+        .cached_waveform()
+        .expect("single-pass waveform");
+    assert!(
+        single_pass_snapshots.len() >= 2,
+        "expected incremental prefix updates, got {}",
+        single_pass_snapshots.len()
+    );
+    let mut prev_len = 0;
+    for (total, bins) in &single_pass_snapshots {
+        assert_eq!(*total, final_single.bins().len());
+        assert!(bins.len() > prev_len && bins.len() <= *total);
+        assert_eq!(bins.as_slice(), &final_single.bins()[..bins.len()]);
+        prev_len = bins.len();
+    }
+    assert_eq!(prev_len, final_single.bins().len());
+
+    // 2. Resampled WAV streams monotonically growing exact prefix bins via prepare_waveform.
+    let mut resampled_snapshots: Vec<(usize, Vec<[Peak; 2]>)> = Vec::new();
+    let mut resampled_source = crate::VerifiedAudioFile::inspect_with_waveform_and_peaks(
+        resampled_path.clone(),
+        48_000,
+        None,
+        limits,
+        true,
+        false,
+        || false,
+        |_, _| {},
+        |_| {},
+    )
+    .unwrap();
+    assert!(resampled_source.cached_waveform().is_none());
+    resampled_source
+        .prepare_waveform_with_progress_and_peaks(
+            false,
+            || false,
+            |_, _| {},
+            |peaks| {
+                resampled_snapshots.push((peaks.total_bins(), peaks.completed_bins().to_vec()));
+            },
+        )
+        .unwrap();
+    let final_resampled = resampled_source
+        .cached_waveform()
+        .expect("resampled waveform");
+    assert!(
+        resampled_snapshots.len() >= 2,
+        "expected incremental resampled prefix updates, got {}",
+        resampled_snapshots.len()
+    );
+    let mut prev_len = 0;
+    for (total, bins) in &resampled_snapshots {
+        assert_eq!(*total, final_resampled.bins().len());
+        assert!(bins.len() > prev_len && bins.len() <= *total);
+        assert_eq!(bins.as_slice(), &final_resampled.bins()[..bins.len()]);
+        prev_len = bins.len();
+    }
+    assert_eq!(prev_len, final_resampled.bins().len());
+
+    // 3. BackgroundAudioRead populates AudioBatchControl::live_waveform() for file-backed reads,
+    //    and terminal completion/refusal clears it.
+    let reservation = crate::SourcePlanReservation {
+        reader: limits,
+        max_retained_sources: 16,
+        max_path_bytes: 16 * 1024,
+        max_manifest_bytes: 64 * 1024,
+    };
+    let s_verified = Session::new_with_audio_mode(
+        48_000,
+        16,
+        100, // force file-backed path for 40,000-frame WAV
+        crate::DocumentAudioMode::Resident,
+        Some(reservation),
+    )
+    .unwrap();
+    let op = capture(&s_verified, vec![identity_path.clone()]);
+    let control = op.control();
+    assert_eq!(control.live_waveform_revision(), 0);
+    assert!(control.live_waveform().is_none());
+    let bg = BackgroundAudioRead::new(op, &s_verified).unwrap();
+    let _install_req = bg.read();
+    assert!(control.live_waveform_revision() >= 1);
+    let preview = control
+        .live_waveform()
+        .expect("live waveform published during background read");
+    assert_eq!(preview.member_index, 0);
+    assert_eq!(preview.total_frames, 40_000);
+    assert_eq!(preview.total_bins, final_single.bins().len());
+    assert_eq!(preview.bins.as_ref(), final_single.bins());
+    assert!(preview.identical_channels);
+    // Refusal clears the live preview and bumps revision.
+    let rev_before_refuse = control.live_waveform_revision();
+    control.refuse();
+    assert!(control.live_waveform().is_none());
+    assert!(control.live_waveform_revision() > rev_before_refuse);
+
+    // 4. Resident multi-member import publishes bounded previews before commit and clears on completion.
+    let mut s_resident = session();
+    let small_a = files.wav("small_a.wav", 48_000, 2048, 8192);
+    let small_b = files.wav("small_b.wav", 48_000, 2048, -4096);
+    let op = capture(&s_resident, vec![small_a, small_b]);
+    let control = op.control();
+    let mut saw_member_0 = false;
+    let mut saw_member_1 = false;
+    op.run(&mut s_resident, None, || {
+        if let Some(p) = control.live_waveform() {
+            assert!(p.total_bins <= MAX_LIVE_WAVEFORM_BINS);
+            assert_eq!(p.bins.len(), p.total_bins);
+            assert_eq!(p.total_frames, 2048);
+            if p.member_index == 0 {
+                saw_member_0 = true;
+            } else if p.member_index == 1 {
+                saw_member_1 = true;
+            }
+        }
+        context()
+    })
+    .unwrap();
+    assert!(saw_member_0 && saw_member_1);
+    assert!(control.live_waveform().is_none());
+    assert_eq!(control.progress().phase, AudioBatchPhase::Completed);
 }

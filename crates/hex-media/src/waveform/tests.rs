@@ -699,3 +699,53 @@ fn invalid_peak_blocks_leave_the_partial_summary_unchanged() {
     assert_eq!(summary.finish().unwrap().bins()[0][0].max, 0.);
     assert!(PeakBuilder::new(4, 4, 2).unwrap().finish().is_err());
 }
+
+#[test]
+fn peak_builder_completed_bins_grow_monotonically_without_partial_or_fabricated_peaks() {
+    let total_frames = 1000;
+    let total_bins = 25; // 40 frames per bin
+    let mut builder = PeakBuilder::new(total_frames, total_frames, total_bins).unwrap();
+    assert_eq!(builder.total_bins(), total_bins);
+    assert!(builder.completed_bins().is_empty());
+    assert!(builder.is_identical_channels());
+
+    let mut all_frames = Vec::with_capacity(total_frames);
+    for i in 0..total_frames {
+        let phase = (i as f32 / total_frames as f32) * 2.0 - 1.0;
+        let left = (phase * 0.8).clamp(-1.0, 1.0);
+        // Diverge right channel starting at frame 500 (halfway through).
+        let right = if i < 500 { left } else { -left * 0.5 };
+        all_frames.push([left, right]);
+    }
+
+    let mut snapshots: Vec<Vec<[Peak; 2]>> = Vec::new();
+    let mut prev_len = 0;
+    // Feed uneven 17-frame chunks so most calls land mid-bin.
+    for chunk in all_frames.chunks(17) {
+        builder.observe(chunk).unwrap();
+        let bins = builder.completed_bins();
+        assert!(bins.len() >= prev_len);
+        assert!(bins.len() <= total_bins);
+        // Only completed bins are exposed: floor(processed / 40).
+        assert_eq!(bins.len(), builder.processed() / 40);
+        if builder.processed() <= 500 {
+            assert!(builder.is_identical_channels());
+        } else {
+            assert!(!builder.is_identical_channels());
+        }
+        if bins.len() > prev_len {
+            if let Some(last) = snapshots.last() {
+                assert_eq!(&bins[..last.len()], last.as_slice());
+            }
+            snapshots.push(bins.to_vec());
+            prev_len = bins.len();
+        }
+    }
+
+    assert_eq!(builder.completed_bins().len(), total_bins);
+    assert!(!builder.is_identical_channels());
+    let expected = builder.completed_bins().to_vec();
+    let waveform = builder.finish().unwrap();
+    assert_eq!(waveform.bins(), expected.as_slice());
+    assert!(!waveform.has_identical_channels());
+}

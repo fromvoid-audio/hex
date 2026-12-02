@@ -270,8 +270,30 @@ impl Session {
         pending: &[VerifiedAudioFile],
         conversion: Option<u32>,
         previous: Option<&VerifiedAudioFile>,
+        canceled: impl FnMut() -> bool,
+        progress: impl FnMut(crate::import_batch_decode::AudioBatchPhase, usize, usize),
+    ) -> Result<VerifiedAudioFile, SessionError> {
+        self.verify_with_peaks(
+            path,
+            pending,
+            conversion,
+            previous,
+            canceled,
+            progress,
+            |_| {},
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn verify_with_peaks(
+        &self,
+        path: PathBuf,
+        pending: &[VerifiedAudioFile],
+        conversion: Option<u32>,
+        previous: Option<&VerifiedAudioFile>,
         mut canceled: impl FnMut() -> bool,
         mut progress: impl FnMut(crate::import_batch_decode::AudioBatchPhase, usize, usize),
+        mut on_peaks: impl FnMut(&hex_media::waveform::PeakBuilder),
     ) -> Result<VerifiedAudioFile, SessionError> {
         let limits = self.remaining_source_reservation(path.capacity(), pending)?;
         let rate = self.project().sample_rate();
@@ -283,7 +305,7 @@ impl Session {
         // committed files and earlier members of an atomic batch.
         let dense = self.verified_sources.len().saturating_add(pending.len()) >= 48;
         let single_pass_waveform = want_waveform && previous.is_none();
-        let mut source = VerifiedAudioFile::inspect_with_waveform_inner(
+        let mut source = VerifiedAudioFile::inspect_with_waveform_and_peaks(
             path,
             rate,
             conversion,
@@ -292,6 +314,7 @@ impl Session {
             dense,
             cancel,
             |done, total| progress(AudioBatchPhase::Verifying, done, total),
+            &mut on_peaks,
         )?;
         if want_waveform {
             let reused = if let Some(previous) = previous {
@@ -302,17 +325,19 @@ impl Session {
                 false
             };
             if !reused && source.cached_waveform().is_none() {
-                source.prepare_waveform_with_progress(
+                source.prepare_waveform_with_progress_and_peaks(
                     dense,
                     || self.shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled(),
                     |done, total| progress(AudioBatchPhase::Waveform, done, total),
+                    &mut on_peaks,
                 )?;
             } else if !reused && source.playback_cache().is_none() && source.was_analysis_restored()
             {
-                source.prepare_waveform_with_progress(
+                source.prepare_waveform_with_progress_and_peaks(
                     dense,
                     || self.shutdown.load(std::sync::atomic::Ordering::Acquire) || canceled(),
                     |done, total| progress(AudioBatchPhase::Waveform, done, total),
+                    &mut on_peaks,
                 )?;
             }
         }

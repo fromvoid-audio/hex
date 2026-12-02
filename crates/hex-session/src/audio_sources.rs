@@ -164,8 +164,33 @@ impl VerifiedAudioFile {
         limits: VerifiedWavReaderLimits,
         prepare_waveform: bool,
         dense: bool,
+        cancelled: impl FnMut() -> bool,
+        progress: impl FnMut(usize, usize),
+    ) -> Result<Self, SessionError> {
+        Self::inspect_with_waveform_and_peaks(
+            path,
+            project_rate,
+            conversion,
+            limits,
+            prepare_waveform,
+            dense,
+            cancelled,
+            progress,
+            |_| {},
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn inspect_with_waveform_and_peaks(
+        path: PathBuf,
+        project_rate: u32,
+        conversion: Option<u32>,
+        limits: VerifiedWavReaderLimits,
+        prepare_waveform: bool,
+        dense: bool,
         mut cancelled: impl FnMut() -> bool,
         progress: impl FnMut(usize, usize),
+        mut on_peaks: impl FnMut(&hex_media::waveform::PeakBuilder),
     ) -> Result<Self, SessionError> {
         if !path.is_absolute() {
             return Err(SessionError::Invalid(
@@ -214,7 +239,7 @@ impl VerifiedAudioFile {
                         Ok(None)
                     }
                 },
-                |state, frames| state.observe(frames),
+                |state, frames| state.observe(frames, &mut on_peaks),
             )?;
         let mut source =
             Self::from_reader(path, project_rate, conversion, limits, identity, reader)?;
