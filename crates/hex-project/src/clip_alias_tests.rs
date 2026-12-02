@@ -1287,3 +1287,52 @@ fn repeated_console_audio_links_keep_one_source_after_restore() {
         *editor.project()
     );
 }
+
+#[test]
+fn mixed_linked_pitch_edit_skips_midi_and_charges_audio_once() {
+    let (mut editor, _, note_clip) = midi();
+    let midi_peer = duplicate(&mut editor, note_clip);
+    let Created::Imported { clip, .. } = editor
+        .execute(Command::ImportAudioTrack {
+            name: "audio".into(),
+            path: "test.wav".into(),
+            sample_rate: 48_000,
+            frames: 24_000,
+        })
+        .unwrap()
+    else {
+        panic!("audio")
+    };
+    let audio_peer = duplicate(&mut editor, clip);
+    let before = editor.project().clone();
+    let pitch = |clips| Command::EditClips {
+        clips,
+        edit: crate::ClipEdit::PitchBy { cents: 100 },
+    };
+    editor
+        .execute(pitch(vec![note_clip, clip, midi_peer, audio_peer]))
+        .unwrap();
+    for id in [note_clip, midi_peer] {
+        assert_eq!(editor.project().midi_clip(id), before.midi_clip(id));
+    }
+    for id in [clip, audio_peer] {
+        assert_eq!(
+            editor
+                .project()
+                .clip(id)
+                .unwrap()
+                .audio_edit()
+                .unwrap()
+                .domain
+                .pitch_cents,
+            100
+        );
+    }
+    assert!(editor.undo());
+    assert!(
+        editor
+            .execute(pitch(vec![clip, audio_peer, audio_peer]))
+            .is_err()
+    );
+    assert!(editor.can_redo());
+}
