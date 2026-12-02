@@ -638,6 +638,68 @@ fn a_consumed_phrase_keeps_held_pedals_for_notes_received_during_capture() {
 }
 
 #[test]
+fn rolling_history_carries_sustain_until_release_or_generation_reset() {
+    let (_, track) = instrument_project();
+    let clock = CaptureTransportClock {
+        playing: false,
+        arrangement_frame: 0,
+        sample_rate: 48_000,
+    };
+    let pedal = CaptureMidiEvent {
+        generation: 0,
+        track,
+        timestamp_ns: 0,
+        transport: clock,
+        kind: CaptureMidiEventKind::Sustain {
+            channel: 0,
+            down: true,
+        },
+    };
+    for reset in [true, false] {
+        let mut buf = CaptureMidiBuffer::new();
+        buf.push(pedal);
+        for i in 1..=MAX_CAPTURE_EVENTS {
+            buf.push(CaptureMidiEvent {
+                timestamp_ns: i as u64,
+                kind: CaptureMidiEventKind::NoteOff {
+                    channel: 1,
+                    pitch: 61,
+                },
+                ..pedal
+            });
+        }
+        if reset {
+            buf.clear_for_generation(0);
+        }
+        push_note(&mut buf, track, 60, 100, 200, false, 0, 0);
+        buf.push(CaptureMidiEvent {
+            timestamp_ns: 400_000_000,
+            kind: CaptureMidiEventKind::Sustain {
+                channel: 0,
+                down: false,
+            },
+            ..pedal
+        });
+        let phrase = buf
+            .extract_latest_phrase(0, track, 500_000_000, clock)
+            .unwrap();
+        assert_eq!(
+            phrase.notes[0].end_ns,
+            if reset { 200_000_000 } else { 400_000_000 }
+        );
+        buf.consume_track(0, track, phrase.latest_event_ns);
+        push_note(&mut buf, track, 60, 600, 700, false, 0, 0);
+        assert_eq!(
+            buf.extract_latest_phrase(0, track, 800_000_000, clock)
+                .unwrap()
+                .notes[0]
+                .end_ns,
+            700_000_000
+        );
+    }
+}
+
+#[test]
 fn dense_expression_keeps_onset_late_bend_and_final_value() {
     let (mut editor, track) = instrument_project();
     let mut buf = CaptureMidiBuffer::new();
