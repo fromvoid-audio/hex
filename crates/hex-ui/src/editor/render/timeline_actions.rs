@@ -9,7 +9,8 @@ use super::super::{
     InsertTimeSelection, KeepRollingAudioCapture, LoopSelection, MidiOctaveDown, MidiOctaveUp,
     MoveLeft, MoveRight, NextTrack, PanTimelineLeft, PanTimelineRight, PasteTimeSelection,
     PreviousTrack, Quit, RemoveTrack, SplitClip, ToggleFocalPoint, ToggleLoop,
-    ToggleRollingRecorderIsolation, ToggleSolo, TrimLeft, TrimRight, ZoomIn, ZoomOut,
+    ToggleRollingRecorderIsolation, ToggleSolo, TrimLeft, TrimRight, WaveformZoomIn,
+    WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
 };
 use crate::diagnostics::ActionTraceContext as _;
 use gpui::{Context, prelude::*};
@@ -461,6 +462,18 @@ impl EditorView {
         }))
         .on_action(cx.trace(|view, _: &ZoomOut, _, cx| {
             view.zoom_timeline(false);
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &WaveformZoomIn, _, cx| {
+            view.step_global_waveform_zoom(true);
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &WaveformZoomOut, _, cx| {
+            view.step_global_waveform_zoom(false);
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &WaveformZoomReset, _, cx| {
+            view.reset_global_waveform_zoom();
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &super::super::ZoomToFit, window, cx| {

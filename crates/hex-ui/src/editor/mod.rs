@@ -319,6 +319,7 @@ mod waveform_overrange;
 mod waveform_prepared_fade;
 mod waveform_source;
 mod waveform_stretch;
+mod waveform_zoom;
 mod zoom_fit;
 
 use crate::theme;
@@ -509,6 +510,9 @@ actions!(
         ToggleLoop,
         ZoomIn,
         ZoomOut,
+        WaveformZoomIn,
+        WaveformZoomOut,
+        WaveformZoomReset,
         FitTimeline,
         ZoomToFit,
         ZoomBack,
@@ -678,6 +682,7 @@ pub(super) struct EditorView {
     worker_requests_pending: usize,
     viewport: Option<Viewport>,
     arranger_navigation: arranger_navigation::Extent,
+    waveform_zoom: waveform_zoom::State,
     zoom_fit: zoom_fit::State,
     show_track_latency: bool,
     track_meters: track_meters::State,

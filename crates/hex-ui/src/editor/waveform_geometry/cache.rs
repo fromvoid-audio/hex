@@ -317,6 +317,7 @@ pub(in crate::editor) fn cached_waveform_geometry_transient(
         request.scale,
     );
     key.amplitude_scale = request.amplitude_scale;
+    key.vertical_zoom = request.vertical_zoom;
     let mut layout = None;
     let mut pitch = None;
     let mut offset = Point::default();
@@ -468,6 +469,7 @@ pub(in crate::editor) fn waveform_geometry_key(
         reference_stereo: reference_stereo(),
         mapping,
         amplitude_scale: WaveformAmplitudeScale::default(),
+        vertical_zoom: WaveformVerticalZoom::UNITY,
         height: f32::from(bounds.size.height).to_bits(),
         scale: scale.to_bits(),
         placement: WaveformPlacementKey::Window {

@@ -118,6 +118,12 @@ impl EditorView {
                     cx.notify();
                 }
             }
+            EditorContextAction::WaveformZoomToggle { generation } => {
+                if generation == self.project_generation {
+                    self.toggle_global_waveform_zoom();
+                    cx.notify();
+                }
+            }
             EditorContextAction::DeviceComparison(target) => {
                 self.perform_device_comparison(target, cx)
             }
@@ -421,6 +427,7 @@ impl EditorView {
                 }
                 EditorContextAction::AdaptiveGrid { generation, .. }
                 | EditorContextAction::WaveformDecibels { generation, .. }
+                | EditorContextAction::WaveformZoomToggle { generation }
                 | EditorContextAction::LaunchQuantization { generation, .. }
                 | EditorContextAction::InputQuantization { generation, .. } => {
                     *generation != self.project_generation

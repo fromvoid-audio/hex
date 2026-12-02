@@ -18,8 +18,9 @@ pub(super) use super::waveform_source::{
 
 mod paint_geometry;
 pub(super) use paint_geometry::{
-    WaveformAmplitudeScale, fade_domain_positions, fade_envelope_samples, fraction_u64,
-    peak_vertical_bounds, projected_fade_envelope_samples,
+    WaveformAmplitudeScale, WaveformVerticalZoom, fade_domain_positions, fade_envelope_samples,
+    fraction_u64, peak_vertical_bounds, peak_vertical_bounds_with_zoom,
+    projected_fade_envelope_samples,
 };
 
 /// Same-revision accepted peaks and the original/prospective metadata view.
@@ -569,6 +570,7 @@ pub(super) fn paint_timeline_waveform_cached(
     let columns = waveform_column_count(width, scale);
     let request = WaveformGeometryRequest {
         amplitude_scale: cache.amplitude_scale(),
+        vertical_zoom: cache.vertical_zoom(),
         mapping,
         visible_start,
         visible_end,
@@ -693,6 +695,9 @@ pub(super) fn waveform_canvas_with_transient(
                     .map_or(WaveformAmplitudeScale::default(), |cache| {
                         cache.amplitude_scale()
                     }),
+                vertical_zoom: cache
+                    .as_ref()
+                    .map_or(WaveformVerticalZoom::UNITY, |cache| cache.vertical_zoom()),
                 mapping: &mapping,
                 visible_start,
                 visible_end,

@@ -4,7 +4,8 @@ use super::{
     InstallUpdateOnQuit, NewProject, OpenAutomationRecovery, OpenProject, OpenRecentProject,
     OpenRelinkedProject, OpenSettings, PanTimelineLeft, PanTimelineRight, Quit, RecoverKeptSession,
     RecoverPreviousSave, RecoverSavedProject, RecoverUntitledProject, Redo, RemoveTrack,
-    SaveAndRestartForUpdate, SaveAsProject, SaveProject, SplitClip, Undo, ZoomIn, ZoomOut,
+    SaveAndRestartForUpdate, SaveAsProject, SaveProject, SplitClip, Undo, WaveformZoomIn,
+    WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
 };
 use crate::theme;
 use gpui::{App, Menu, MenuItem};
@@ -112,6 +113,10 @@ fn application_menus(recent_projects: &[PathBuf]) -> Vec<Menu> {
                 MenuItem::action(theme::text("pan right"), PanTimelineRight),
                 MenuItem::action(theme::text("zoom in"), ZoomIn),
                 MenuItem::action(theme::text("zoom out"), ZoomOut),
+                MenuItem::separator(),
+                MenuItem::action(theme::text("waveform zoom in"), WaveformZoomIn),
+                MenuItem::action(theme::text("waveform zoom out"), WaveformZoomOut),
+                MenuItem::action(theme::text("reset waveform zoom"), WaveformZoomReset),
             ],
         },
     ]

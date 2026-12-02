@@ -176,6 +176,7 @@ fn clip_right_click_toggles_flavor_without_track_insertion(cx: &mut TestAppConte
                     | EditorContextAction::ClipAlias(_)
                     | EditorContextAction::AdaptiveGrid { .. }
                     | EditorContextAction::WaveformDecibels { .. }
+                    | EditorContextAction::WaveformZoomToggle { .. }
             )));
             assert_eq!(menu.items[0].label, "use accent flavor");
         });

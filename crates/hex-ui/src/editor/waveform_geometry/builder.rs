@@ -135,6 +135,7 @@ pub(in crate::editor) fn prepare_waveform_geometry(
         &WaveformGeometryRequest {
             mapping,
             amplitude_scale: WaveformAmplitudeScale::default(),
+            vertical_zoom: WaveformVerticalZoom::UNITY,
             visible_start,
             visible_end,
             bounds,
@@ -174,6 +175,7 @@ pub(in crate::editor) fn build_waveform_geometry(
         mapping,
         bounds,
         amplitude_scale,
+        vertical_zoom,
         ..
     } = *request;
     let WaveformLayout {
@@ -506,7 +508,13 @@ pub(in crate::editor) fn build_waveform_geometry(
             } else {
                 peaks[lane]
             };
-            let (top, bottom) = peak_vertical_bounds(peak, center, amplitude, amplitude_scale);
+            let (top, bottom) = peak_vertical_bounds_with_zoom(
+                peak,
+                center,
+                amplitude,
+                amplitude_scale,
+                vertical_zoom,
+            );
             let rms_bounds = has_any_rms.then(|| {
                 let rms_val = stereo_rms[column].map_or(0.0, |rms| {
                     if single_lane {
@@ -515,7 +523,7 @@ pub(in crate::editor) fn build_waveform_geometry(
                         rms[lane]
                     }
                 });
-                peak_vertical_bounds(
+                peak_vertical_bounds_with_zoom(
                     CachedPeak {
                         min: -rms_val,
                         max: rms_val,
@@ -523,6 +531,7 @@ pub(in crate::editor) fn build_waveform_geometry(
                     center,
                     amplitude,
                     amplitude_scale,
+                    vertical_zoom,
                 )
             });
             if grid.binned {

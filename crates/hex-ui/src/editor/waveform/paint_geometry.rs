@@ -38,14 +38,104 @@ impl WaveformAmplitudeScale {
     }
 }
 
+/// Display-only global vertical waveform zoom, quantized in tenths of a decibel
+/// (`0.0..=24.0 dB`, i.e. `1.0x..~15.85x`). Never mutates project or audio gain.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub(in crate::editor) struct WaveformVerticalZoom(u16);
+
+impl WaveformVerticalZoom {
+    pub(in crate::editor) const UNITY: Self = Self(0);
+    pub(in crate::editor) const DEFAULT_TOGGLE: Self = Self(120);
+    pub(in crate::editor) const MAX: Self = Self(240);
+    pub(in crate::editor) const STEP_TENTHS: u16 = 30;
+    pub(in crate::editor) const WHEEL_STEP_TENTHS: u16 = 10;
+
+    pub(in crate::editor) const fn from_tenths_db(tenths: u16) -> Self {
+        if tenths > Self::MAX.0 {
+            Self::MAX
+        } else {
+            Self(tenths)
+        }
+    }
+
+    pub(in crate::editor) const fn tenths_db(self) -> u16 {
+        self.0
+    }
+
+    #[cfg(test)]
+    pub(in crate::editor) fn from_db(db: f32) -> Self {
+        if !db.is_finite() || db <= 0.0 {
+            return Self::UNITY;
+        }
+        let clamped = db.clamp(0.0, f32::from(Self::MAX.0) * 0.1);
+        Self::from_tenths_db((clamped * 10.0).round() as u16)
+    }
+
+    pub(in crate::editor) fn db(self) -> f32 {
+        f32::from(self.0) * 0.1
+    }
+
+    pub(in crate::editor) fn gain(self) -> f32 {
+        if self.0 == 0 {
+            1.0
+        } else {
+            10.0_f32.powf(self.db() / 20.0)
+        }
+    }
+
+    pub(in crate::editor) const fn is_zoomed(self) -> bool {
+        self.0 > 0
+    }
+
+    pub(in crate::editor) fn fraction(self) -> f32 {
+        f32::from(self.0) / f32::from(Self::MAX.0)
+    }
+
+    pub(in crate::editor) const fn stepped(self, increase: bool) -> Self {
+        if increase {
+            Self::from_tenths_db(self.0.saturating_add(Self::STEP_TENTHS))
+        } else {
+            Self(self.0.saturating_sub(Self::STEP_TENTHS))
+        }
+    }
+
+    pub(in crate::editor) fn label(self) -> String {
+        if self.0 == 0 {
+            "0 db".into()
+        } else if self.0.is_multiple_of(10) {
+            format!("+{} db", self.0 / 10)
+        } else {
+            format!("+{:.1} db", self.db())
+        }
+    }
+}
+
 pub(in crate::editor) fn peak_vertical_bounds(
     peak: CachedPeak,
     center: f32,
     amplitude: f32,
     scale: WaveformAmplitudeScale,
 ) -> (f32, f32) {
-    let top = center - scale.map(peak.max) * amplitude;
-    let bottom = center - scale.map(peak.min) * amplitude;
+    peak_vertical_bounds_with_zoom(peak, center, amplitude, scale, WaveformVerticalZoom::UNITY)
+}
+
+pub(in crate::editor) fn peak_vertical_bounds_with_zoom(
+    peak: CachedPeak,
+    center: f32,
+    amplitude: f32,
+    scale: WaveformAmplitudeScale,
+    zoom: WaveformVerticalZoom,
+) -> (f32, f32) {
+    let gain = zoom.gain();
+    let amplify = |value: f32| {
+        if value.is_finite() {
+            (value * gain).clamp(-1.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    let top = center - scale.map(amplify(peak.max)) * amplitude;
+    let bottom = center - scale.map(amplify(peak.min)) * amplitude;
     (top.min(bottom), top.max(bottom))
 }
 
@@ -893,5 +983,88 @@ mod tests {
                 .is_empty(),
             "an interior repeat boundary must have no clip-level shading"
         );
+    }
+}
+
+#[cfg(test)]
+mod vertical_zoom_tests {
+    use super::*;
+
+    #[test]
+    fn vertical_zoom_amplifies_clamps_and_formats_safely() {
+        assert_eq!(WaveformVerticalZoom::UNITY.gain(), 1.0);
+        assert!(!WaveformVerticalZoom::UNITY.is_zoomed());
+        assert_eq!(WaveformVerticalZoom::UNITY.label(), "0 db");
+        assert_eq!(WaveformVerticalZoom::DEFAULT_TOGGLE.label(), "+12 db");
+        assert_eq!(WaveformVerticalZoom::from_db(6.5).label(), "+6.5 db");
+        assert_eq!(
+            WaveformVerticalZoom::from_db(f32::NAN),
+            WaveformVerticalZoom::UNITY
+        );
+        assert_eq!(
+            WaveformVerticalZoom::from_db(-10.0),
+            WaveformVerticalZoom::UNITY
+        );
+        assert_eq!(
+            WaveformVerticalZoom::from_db(99.0),
+            WaveformVerticalZoom::MAX
+        );
+
+        let quiet = CachedPeak {
+            min: -0.1,
+            max: 0.1,
+        };
+        let center = 50.0;
+        let amplitude = 40.0;
+        let (t0, b0) = peak_vertical_bounds_with_zoom(
+            quiet,
+            center,
+            amplitude,
+            WaveformAmplitudeScale::Linear,
+            WaveformVerticalZoom::UNITY,
+        );
+        let (t12, b12) = peak_vertical_bounds_with_zoom(
+            quiet,
+            center,
+            amplitude,
+            WaveformAmplitudeScale::Linear,
+            WaveformVerticalZoom::DEFAULT_TOGGLE,
+        );
+        assert_eq!(
+            (t0, b0),
+            peak_vertical_bounds(quiet, center, amplitude, WaveformAmplitudeScale::Linear)
+        );
+        assert!(t12 < t0 && b12 > b0);
+        // Zoomed loud peak clamps strictly inside [center - amplitude, center + amplitude].
+        let loud = CachedPeak {
+            min: -0.9,
+            max: 0.9,
+        };
+        let (t_max, b_max) = peak_vertical_bounds_with_zoom(
+            loud,
+            center,
+            amplitude,
+            WaveformAmplitudeScale::Linear,
+            WaveformVerticalZoom::MAX,
+        );
+        assert_eq!(t_max, center - amplitude);
+        assert_eq!(b_max, center + amplitude);
+        // Decibel mode also expands quiet peaks under zoom without overflowing bounds.
+        let (dt0, db0) = peak_vertical_bounds_with_zoom(
+            quiet,
+            center,
+            amplitude,
+            WaveformAmplitudeScale::Decibel,
+            WaveformVerticalZoom::UNITY,
+        );
+        let (dt12, db12) = peak_vertical_bounds_with_zoom(
+            quiet,
+            center,
+            amplitude,
+            WaveformAmplitudeScale::Decibel,
+            WaveformVerticalZoom::DEFAULT_TOGGLE,
+        );
+        assert!(dt12 < dt0 && db12 > db0);
+        assert!(dt12 >= center - amplitude && db12 <= center + amplitude);
     }
 }
