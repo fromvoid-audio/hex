@@ -633,7 +633,7 @@ pub struct DraftReader {
 }
 
 impl DraftReader {
-    /// Obtain a shared lock and validate the full file in one fixed record buffer.
+    /// Obtain a shared lock and validate the full file with bounded read-ahead.
     /// EOF without a terminal is interrupted; damaged tails retain their valid
     /// prefix. Header damage/future versions refuse before exposing source state.
     pub fn open(path: impl AsRef<Path>, limits: DraftReadLimits) -> Result<Self, DraftError> {
@@ -763,9 +763,16 @@ impl DraftReader {
             complete_identity: None,
         };
         let mut validator = RecordValidation::new(target, capture_clock)?;
+        // Allow one lookahead record and a trailing-byte probe after a terminal.
+        let limit = max_events.map_or(u64::MAX, |n| {
+            n.saturating_add(1)
+                .saturating_mul(RECORD_BYTES as u64)
+                .saturating_add(1)
+        });
+        let mut input = buffered_records(&mut reader.records.file, limit);
         loop {
             let mut record = [0; RECORD_BYTES];
-            let count = read_record(&mut reader.records.file, &mut record)?;
+            let count = read_record(&mut input, &mut record)?;
             if count == 0 {
                 break;
             }
@@ -805,12 +812,14 @@ impl DraftReader {
                         DraftTerminal::Interrupted => DraftOutcome::Interrupted,
                     };
                     let mut extra = [0; 1];
-                    if read_record(&mut reader.records.file, &mut extra)? != 0 {
+                    if read_record(&mut input, &mut extra)? != 0 {
                         reader.records.progress.durable_terminal = None;
                         reader.outcome = DraftOutcome::Damaged {
                             reason: DraftDamage::TrailingData,
                         };
                     } else if matches!(terminal, DraftTerminal::Finished(_)) {
+                        // EOF consumed the buffer. The descriptor is at the terminal end.
+                        drop(input);
                         let mut terminal_chain = [0; 32];
                         terminal_chain.copy_from_slice(&record[PAYLOAD_BYTES..]);
                         reader.complete_identity = Some(AutomationContentIdentity {
@@ -864,9 +873,13 @@ impl DraftReader {
                 .seek(SeekFrom::Start(self.records.records_start))?;
             let mut chain = self.records.header_chain;
             let mut validator = RecordValidation::new(self.target, self.capture_clock)?;
+            let mut input = buffered_records(
+                &mut self.records.file,
+                identity.events.saturating_mul(RECORD_BYTES as u64),
+            );
             for _ in 0..identity.events {
                 let mut record = [0; RECORD_BYTES];
-                self.records.file.read_exact(&mut record)?;
+                input.read_exact(&mut record)?;
                 if !valid_hash(&record, chain) {
                     return Err(StorageError::Invalid(
                         "automation draft prefix integrity changed",
@@ -991,18 +1004,26 @@ impl RecordReader {
                 self.file.read_exact(&mut record)?;
                 decode(&record, first_ordinal - 1)?;
                 chain.copy_from_slice(&record[PAYLOAD_BYTES..]);
+            } else {
+                self.file.seek(SeekFrom::Start(offset))?;
             }
-            self.file.seek(SeekFrom::Start(offset))?;
-            for (index, slot) in output[..count].iter_mut().enumerate() {
-                let mut record = [0; RECORD_BYTES];
-                self.file.read_exact(&mut record)?;
-                if !valid_hash(&record, chain) {
-                    return Err(StorageError::Invalid(
-                        "automation draft page integrity changed; preserve original file",
-                    ));
+            // Each page rereads the file, including its predecessor. Do not
+            // retain a cache or allocate on the prepared reader's page path.
+            let mut batch = [[0; RECORD_BYTES]; RECORD_BATCH];
+            let mut ordinal = first_ordinal;
+            for slots in output[..count].chunks_mut(RECORD_BATCH) {
+                let records = &mut batch[..slots.len()];
+                self.file.read_exact(records.as_flattened_mut())?;
+                for (slot, record) in slots.iter_mut().zip(records) {
+                    if !valid_hash(record, chain) {
+                        return Err(StorageError::Invalid(
+                            "automation draft page integrity changed; preserve original file",
+                        ));
+                    }
+                    *slot = Some(decode(record, ordinal)?);
+                    chain.copy_from_slice(&record[PAYLOAD_BYTES..]);
+                    ordinal += 1;
                 }
-                *slot = Some(decode(&record, first_ordinal + index as u64)?);
-                chain.copy_from_slice(&record[PAYLOAD_BYTES..]);
             }
             Ok(count)
         })();
@@ -1144,7 +1165,14 @@ fn read_sized(file: &mut File, count: u64) -> Result<Vec<u8>, StorageError> {
     file.read_exact(&mut bytes)?;
     Ok(bytes)
 }
-fn read_record(file: &mut File, record: &mut [u8]) -> io::Result<usize> {
+const RECORD_BATCH: usize = 64;
+
+fn buffered_records<R: Read>(input: R, limit: u64) -> io::BufReader<io::Take<R>> {
+    let capacity = limit.min((RECORD_BYTES * RECORD_BATCH) as u64) as usize;
+    io::BufReader::with_capacity(capacity, input.take(limit))
+}
+
+fn read_record(file: &mut impl Read, record: &mut [u8]) -> io::Result<usize> {
     let mut read = 0;
     while read < record.len() {
         match file.read(&mut record[read..]) {
