@@ -203,6 +203,7 @@ fn receive_worker(
 ) {
     let end = crate::test_wait::hang_deadline();
     loop {
+        cx.run_until_parked();
         let done = editor.update(cx, |view, cx| {
             if view.tick(cx) {
                 cx.notify();
@@ -228,6 +229,8 @@ fn receive_worker(
 fn first_part(editor: &gpui::Entity<super::EditorView>, cx: &mut TestAppContext, cancel: bool) {
     let deadline = crate::test_wait::hang_deadline();
     loop {
+        editor.update(cx, |view, cx| view.poll_background_import(cx));
+        cx.run_until_parked();
         if let Ok(event) = editor.read_with(cx, |v, _| v.service.try_event()) {
             let done = event.audio_batch_complete.is_some();
             editor.update(cx, |view, cx| {
