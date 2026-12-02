@@ -292,7 +292,11 @@ fn read_bounded(path: &Path, limit: usize) -> Result<Vec<u8>, Error> {
             "portable device preset exceeds byte limit"
         }));
     }
-    Ok(crate::files::read_sized(file, metadata.len() as usize)?)
+    let bytes = crate::files::read_sized(&file, metadata.len() as usize)?;
+    if !crate::files::read_still_current(path, &file, &metadata)? {
+        return Err(Error::Invalid("device preset changed during read"));
+    }
+    Ok(bytes)
 }
 
 struct Temporary(PathBuf);

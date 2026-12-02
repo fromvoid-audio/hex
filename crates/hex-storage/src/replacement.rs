@@ -329,7 +329,7 @@ fn check_content(path: &Path, expected: &FileToken) -> Result<(), StorageError> 
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct FileFingerprint {
+pub(super) struct FileFingerprint {
     len: u64,
     #[cfg(unix)]
     dev: u64,
@@ -348,7 +348,7 @@ struct FileFingerprint {
 }
 
 impl FileFingerprint {
-    fn from_metadata(metadata: &Metadata) -> Self {
+    pub(super) fn from_metadata(metadata: &Metadata) -> Self {
         #[cfg(unix)]
         {
             use std::os::unix::fs::MetadataExt;
