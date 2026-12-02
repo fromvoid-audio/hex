@@ -495,6 +495,32 @@ impl<'a> FlacBitWriter<'a> {
         self.bits = bits;
     }
 
+    pub(super) fn push_verbatim(&mut self, samples: &[i32], bps: u32) {
+        self.push_bits(1 << 1, 8);
+        // The preceding channel may end in the middle of a byte.
+        if self.bits & 7 != 0 {
+            for &sample in samples {
+                self.push_bits(sample as u64, bps);
+            }
+            return;
+        }
+        self.align();
+        let start = self.bytes.len();
+        self.bytes
+            .resize(start + samples.len() * (bps as usize / 8), 0);
+        let output = &mut self.bytes[start..];
+        if bps == 16 {
+            for (dst, &sample) in output.chunks_exact_mut(2).zip(samples) {
+                dst.copy_from_slice(&(sample as i16).to_be_bytes());
+            }
+        } else {
+            debug_assert_eq!(bps, 24);
+            for (dst, sample) in output.chunks_exact_mut(3).zip(samples) {
+                dst.copy_from_slice(&sample.to_be_bytes()[1..]);
+            }
+        }
+    }
+
     pub(super) fn align(&mut self) {
         if self.bits == 0 {
             return;
@@ -601,6 +627,10 @@ fn encode_subframe(
         let verbatim_bits = 8_u64 + (bs as u64) * u64::from(bps);
         let rice_base_bits = (res_count as u64).saturating_mul(1_u64 + u64::from(param));
         let header_and_base_bits = 8_u64 + u64::from(bps) + 2 + 4 + 5 + rice_base_bits;
+        // Quotient bits can only increase this minimum cost.
+        if header_and_base_bits >= verbatim_bits {
+            return w.push_verbatim(slice, bps);
+        }
         let mut max_q = 0_u64;
         let mut sum_q = 0_u64;
         for &folded in folded_scratch.iter() {
@@ -630,11 +660,7 @@ fn encode_subframe(
         }
     }
 
-    // VERBATIM subframe
-    w.push_bits(1 << 1, 8);
-    for &s in slice {
-        w.push_bits((s as i64 as u64) & mask, bps);
-    }
+    w.push_verbatim(slice, bps);
 }
 
 #[allow(clippy::too_many_arguments)]
