@@ -703,9 +703,10 @@ fn editor_commands_complete_before_a_background_file_is_read_and_survive_install
     )
     .unwrap();
     let (send, receive) = std::sync::mpsc::sync_channel(1);
-    let Request::ImportAudioBatch { work, .. } = &mut plan else {
+    let Request::ImportAudioBatch { work, options, .. } = &mut plan else {
         panic!("import")
     };
+    options.history_group = Some(state.state.revision);
     *work = AudioBatchWork::Plan(send);
     service.submit(plan).unwrap();
     let plan_receipt = event(&service);
@@ -734,4 +735,22 @@ fn editor_commands_complete_before_a_background_file_is_read_and_survive_install
     ));
     assert!(done.state.project.track(track).unwrap().muted());
     assert_eq!(done.state.project.tracks().len(), 2);
+    let imported = done
+        .state
+        .project
+        .tracks()
+        .iter()
+        .find(|t| t.id() != track)
+        .unwrap()
+        .id();
+    service.submit(Request::Undo).unwrap();
+    let unmuted = event(&service);
+    assert!(!unmuted.state.project.track(track).unwrap().muted());
+    assert!(unmuted.state.project.track(imported).is_some());
+    service.submit(Request::Undo).unwrap();
+    let only_import = event(&service);
+    assert!(only_import.state.project.track(track).is_none());
+    assert!(only_import.state.project.track(imported).is_some());
+    service.submit(Request::Undo).unwrap();
+    assert!(event(&service).state.project.tracks().is_empty());
 }
