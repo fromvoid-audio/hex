@@ -124,6 +124,34 @@ fn foreign_bounce_requires_completed_provider_before_wav_publication() {
             }
         }
     }
+    let path = directory.join("existing.wav");
+    std::fs::write(&path, b"keep").unwrap();
+    for include_tails in [false, true] {
+        let mut provider = Provider {
+            frames: 0,
+            wanted: 19,
+            block: 8,
+            fail_finish: false,
+        };
+        let report = render_arrangement_bounce_with_foreign(
+            BounceSpec {
+                path: &path,
+                revision: Arc::clone(&revision),
+                resources: None,
+                start: 5,
+                frames: 19,
+                include_tails,
+                control: &ExportControl::default(),
+            },
+            None,
+            &mut provider,
+        );
+        assert!(
+            matches!(report,Err(ExportError::Io {source,..}) if source.kind()==std::io::ErrorKind::AlreadyExists)
+        );
+        assert_eq!(provider.frames, 0);
+        assert_eq!(std::fs::read(&path).unwrap(), b"keep");
+    }
 }
 
 #[test]

@@ -311,6 +311,9 @@ fn render_arrangement_bounce_partitioned(
     start
         .checked_add(rendered_maximum)
         .ok_or(ExportError::Invalid("compensated bounce range overflows"))?;
+    // Reject collisions before expensive preroll or provider work. The
+    // create-new writer still arbitrates races at publication.
+    preflight_destination(path, &Publication::CreateNew)?;
     let mut playback = controlled::prepare_bounce_runtime_with_inputs(
         revision,
         resources,
