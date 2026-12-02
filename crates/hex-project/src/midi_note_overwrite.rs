@@ -102,8 +102,7 @@ pub enum MidiNoteOverwriteChange {
 /// capacity or playback admission;
 /// the explicit source-extent command and strict edit commands retain their rules.
 pub struct MidiNoteOverwritePreview {
-    pub(crate) retained: Vec<Option<BeatTime>>,
-    pub(crate) authored: Vec<Option<BeatTime>>,
+    authored: Vec<Option<BeatTime>>,
     changes: Vec<(NoteId, MidiNoteOverwriteChange)>,
 }
 impl MidiNoteOverwritePreview {
@@ -192,12 +191,59 @@ impl MidiNoteOverwriteGeometry {
     }
 }
 
+pub(crate) struct NoteGates {
+    pub(crate) retained: Vec<Option<BeatTime>>,
+    pub(crate) authored: Vec<Option<BeatTime>>,
+}
+
 impl MidiSource {
+    pub(crate) fn overwrite_gates(
+        &self,
+        removed: &[NoteId],
+        authored: &[MidiNoteInsert],
+    ) -> Result<NoteGates, Invalid> {
+        let mut retained = Vec::new();
+        retained
+            .try_reserve_exact(self.notes.len().min(MAX_NOTES))
+            .map_err(|_| Invalid("could not reserve retained midi geometry"))?;
+        let authored = self.visit_overwrite(removed, authored, |_, gate| {
+            retained.push(gate);
+            Ok(())
+        })?;
+        Ok(NoteGates { retained, authored })
+    }
+
     pub fn preview_note_overwrite(
         &self,
         removed: &[NoteId],
         authored: &[MidiNoteInsert],
     ) -> Result<MidiNoteOverwritePreview, Invalid> {
+        let mut changes = Vec::new();
+        let authored = self.visit_overwrite(removed, authored, |note, gate| {
+            if gate != Some(note.duration) {
+                changes
+                    .try_reserve(1)
+                    .map_err(|_| Invalid("could not reserve midi overwrite changes"))?;
+                changes.push((
+                    note.id,
+                    gate.map_or(
+                        MidiNoteOverwriteChange::Remove,
+                        MidiNoteOverwriteChange::TruncateTo,
+                    ),
+                ));
+            }
+            Ok(())
+        })?;
+        changes.sort_unstable_by_key(|(id, _)| *id);
+        Ok(MidiNoteOverwritePreview { authored, changes })
+    }
+
+    fn visit_overwrite(
+        &self,
+        removed: &[NoteId],
+        authored: &[MidiNoteInsert],
+        mut visit: impl FnMut(&crate::MidiNote, Option<BeatTime>) -> Result<(), Invalid>,
+    ) -> Result<Vec<Option<BeatTime>>, Invalid> {
         if self.notes.len() > MAX_NOTES {
             return Err(Invalid("midi note batch exceeds note limit"));
         }
@@ -208,14 +254,6 @@ impl MidiSource {
         };
         removed.sort_unstable();
         let geometry = MidiNoteOverwriteGeometry::new(authored)?;
-        let mut retained = Vec::new();
-        let mut changes = Vec::new();
-        retained
-            .try_reserve_exact(self.notes.len())
-            .map_err(|_| Invalid("could not reserve retained midi geometry"))?;
-        changes
-            .try_reserve(self.notes.len())
-            .map_err(|_| Invalid("could not reserve midi overwrite changes"))?;
         let mut removed = removed.into_iter().peekable();
         for (index, note) in self.notes.iter().enumerate() {
             let gate = if removed.peek() == Some(&index) {
@@ -224,23 +262,9 @@ impl MidiSource {
             } else {
                 geometry.retained_duration(note.pitch, note.start, note.duration)
             };
-            retained.push(gate);
-            if gate != Some(note.duration) {
-                changes.push((
-                    note.id,
-                    gate.map_or(
-                        MidiNoteOverwriteChange::Remove,
-                        MidiNoteOverwriteChange::TruncateTo,
-                    ),
-                ));
-            }
+            visit(note, gate)?;
         }
-        changes.sort_unstable_by_key(|(id, _)| *id);
-        Ok(MidiNoteOverwritePreview {
-            retained,
-            authored: geometry.authored,
-            changes,
-        })
+        Ok(geometry.authored)
     }
 }
 

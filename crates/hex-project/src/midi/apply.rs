@@ -692,7 +692,7 @@ pub(crate) fn apply(project: &mut Project, command: Command) -> Result<Created, 
                     velocity: update.velocity,
                 });
             }
-            let mut plan = target.preview_note_overwrite(&removed, &authored)?;
+            let mut plan = target.overwrite_gates(&removed, &authored)?;
             for (&index, gate) in indices.iter().zip(&plan.authored) {
                 let retained = plan
                     .retained
