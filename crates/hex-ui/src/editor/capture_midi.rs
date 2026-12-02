@@ -145,6 +145,10 @@ impl CaptureMidiIngress {
             },
             kind,
         };
+        self.enqueue(event);
+    }
+
+    fn enqueue(&self, event: CaptureMidiEvent) {
         if self.tx.try_send(event).is_err() {
             self.incomplete.store(true, Release);
         }
@@ -215,6 +219,7 @@ pub(super) struct CaptureMidiState {
     rx: Receiver<CaptureMidiEvent>,
     buffer: CaptureMidiBuffer,
     pending: Option<(u64, TrackId, u64, String)>,
+    keyboard_notes: Vec<(u8, TrackId)>,
     planning: bool,
     pending_auto_play: bool,
     last_has_capturable: bool,
@@ -234,6 +239,7 @@ impl CaptureMidiState {
             rx,
             buffer: CaptureMidiBuffer::new(),
             pending: None,
+            keyboard_notes: Vec::new(),
             planning: false,
             pending_auto_play: false,
             last_has_capturable: false,
@@ -245,6 +251,7 @@ impl CaptureMidiState {
     }
 
     pub(super) fn reset(&mut self) {
+        self.keyboard_notes.clear();
         self.planning = false;
         self.buffer.clear();
         self.ingress.incomplete.store(false, Release);
@@ -320,9 +327,52 @@ impl EditorView {
         );
     }
 
-    pub(super) fn record_capture_midi_event(&self, kind: CaptureMidiEventKind) {
+    pub(super) fn capture_key_down(&mut self, pitch: u8, velocity: u8) {
         self.sync_capture_midi_snapshot();
-        self.capture_midi.ingress.push_live_event(kind);
+        let Some(CaptureContext {
+            track: Some(track),
+            recording_midi: false,
+            ..
+        }) = self.capture_midi.ingress.snapshot()
+        else {
+            return;
+        };
+        self.capture_key_up(pitch);
+        self.capture_midi.keyboard_notes.push((pitch, track));
+        self.capture_midi
+            .ingress
+            .push_live_event(CaptureMidiEventKind::NoteOn {
+                channel: 0,
+                pitch,
+                velocity,
+            });
+    }
+
+    pub(super) fn capture_key_up(&mut self, pitch: u8) {
+        let Some(index) = self
+            .capture_midi
+            .keyboard_notes
+            .iter()
+            .position(|&(p, _)| p == pitch)
+        else {
+            return;
+        };
+        let (_, track) = self.capture_midi.keyboard_notes.swap_remove(index);
+        // A target change or recording start must not redirect or suppress
+        // the release of a note already admitted to recent history.
+        self.capture_midi.ingress.enqueue(CaptureMidiEvent {
+            generation: self.project_generation,
+            track,
+            timestamp_ns: self.capture_midi.ingress.now_ns(),
+            transport: self.current_capture_transport(),
+            kind: CaptureMidiEventKind::NoteOff { channel: 0, pitch },
+        });
+    }
+
+    pub(super) fn release_capture_keys(&mut self) {
+        while let Some(&(pitch, _)) = self.capture_midi.keyboard_notes.last() {
+            self.capture_key_up(pitch);
+        }
     }
 
     pub(super) fn has_capturable_midi(&self) -> bool {
@@ -739,6 +789,45 @@ mod tests {
     }
 
     #[gpui::test]
+    fn focus_loss_closes_only_the_original_computer_key(cx: &mut TestAppContext) {
+        let (mut visual, editor, _env, track) = live_instrument_window(cx, None);
+        editor.update(&mut visual, |view, _| {
+            view.selected_track = Some(track);
+            view.capture_key_down(60, 100);
+            view.capture_midi
+                .ingress
+                .push_live_event(CaptureMidiEventKind::NoteOn {
+                    channel: 1,
+                    pitch: 64,
+                    velocity: 100,
+                });
+            view.selected_track = None;
+            view.release_computer_keyboard_on_deactivate();
+            view.capture_key_up(60);
+            view.tick_capture_midi();
+            let future = view.capture_midi.ingress.now_ns() + 1_000_000_000;
+            let phrase = view
+                .capture_midi
+                .buffer
+                .extract_latest_phrase(
+                    view.project_generation,
+                    track,
+                    future,
+                    view.current_capture_transport(),
+                )
+                .unwrap();
+            assert_eq!(phrase.notes.len(), 2);
+            assert!(phrase.notes[0].end_ns < future);
+            assert_eq!(phrase.notes[1].end_ns, future);
+            view.selected_track = Some(track);
+            view.capture_key_down(62, 100);
+            view.capture_midi.reset();
+            view.release_capture_keys();
+            assert!(!view.capture_midi.needs_poll());
+        });
+    }
+
+    #[gpui::test]
     fn dense_capture_retries_after_concurrent_edit(cx: &mut TestAppContext) {
         let (mut visual, editor, _env, track) = live_instrument_window(cx, None);
         editor.update(&mut visual, |view, cx| {
@@ -913,15 +1002,8 @@ mod tests {
 
             // Computer keyboard note press/release feeds the retrospective buffer.
             view.computer_keyboard.enabled = true;
-            view.record_capture_midi_event(CaptureMidiEventKind::NoteOn {
-                channel: 0,
-                pitch: 64,
-                velocity: 100,
-            });
-            view.record_capture_midi_event(CaptureMidiEventKind::NoteOff {
-                channel: 0,
-                pitch: 64,
-            });
+            view.capture_key_down(64, 100);
+            view.capture_key_up(64);
             assert!(view.tick_capture_midi());
             assert!(view.has_capturable_midi());
 

@@ -455,7 +455,7 @@ impl EditorView {
     ) {
         if mode == InputMonitoring::Off {
             // Release any live held notes cleanly when disabling monitoring.
-            self.computer_keyboard.release_all();
+            self.release_physical_keys();
         }
         device_panel::enqueue_return_edit(
             self,
