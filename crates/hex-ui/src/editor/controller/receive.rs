@@ -564,9 +564,16 @@ impl EditorView {
         if loop_complete {
             self.loop_state_installed(event.error.is_none());
         }
-        if event.error.is_some() {
-            self.capture_midi.cancel_pending();
-            self.capture_automation.cancel_pending();
+        // Capture is submitted only with an empty edit queue. The next
+        // ordered completion owns its cutoff, just like scene duplication.
+        if event.request_complete && !event.gesture_request && !event.tuning_gesture_request {
+            if event.error.is_some() || event.project_replaced {
+                self.capture_midi.cancel_pending();
+                self.capture_automation.cancel_pending();
+            } else {
+                self.acknowledge_midi_capture();
+                self.acknowledge_automation_capture();
+            }
         }
         if event.project_replaced {
             self.capture_midi.reset();
@@ -938,7 +945,6 @@ impl EditorView {
             if let Some((track, scene, is_midi)) = owner {
                 if is_midi {
                     self.select_session_midi(track, scene, clip);
-                    self.observe_capture_midi_session_clip(track, scene, clip);
                 } else {
                     self.select_session_cell(track, scene);
                 }

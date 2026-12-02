@@ -1,5 +1,5 @@
 use super::*;
-use hex_project::{Created, Editor, Project};
+use hex_project::{Created, Editor, MidiNoteInsert, Project};
 
 fn instrument_project() -> (Editor, TrackId) {
     let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
@@ -405,4 +405,78 @@ fn capture_retains_other_tracks_and_uses_the_destination_bar() {
     assert_eq!(clip.notes()[0].duration(), BeatTime::ONE);
     buf.consume_track(0, b, phrase.latest_event_ns);
     assert_eq!(buf.target_track(0, Some(b), editor.project()), Some(a));
+}
+
+#[test]
+fn session_capture_is_one_reversible_edit_and_rejections_preserve_history() {
+    let (mut editor, track) = instrument_project();
+    let Created::Scene(scene) = editor
+        .execute(Command::AddScene {
+            name: "scene".into(),
+        })
+        .unwrap()
+    else {
+        panic!("scene")
+    };
+    let mut buf = CaptureMidiBuffer::new();
+    push_note(&mut buf, track, 60, 100, 500, false, 0, 0);
+    let clock = CaptureTransportClock {
+        playing: false,
+        arrangement_frame: 0,
+        sample_rate: 48000,
+    };
+    let phrase = buf
+        .extract_latest_phrase(0, track, 900_000_000, clock)
+        .unwrap();
+    let CaptureMidiPlan::Session {
+        source_length,
+        notes,
+        ..
+    } = build_capture_midi(editor.project(), &phrase, CaptureTarget::Session { scene }).unwrap()
+    else {
+        panic!("scene")
+    };
+    let commands = vec![
+        Command::SetProjectTempo {
+            tempo: hex_project::Tempo::new(90_000_000).unwrap(),
+        },
+        Command::CreateSessionMidiClip {
+            track,
+            scene,
+            name: "captured".into(),
+            source_length,
+        },
+    ];
+    let original = editor.project().clone();
+    assert!(
+        editor
+            .execute(Command::RetrospectiveCapture {
+                commands: commands.clone(),
+                session_notes: None
+            })
+            .is_err()
+    );
+    assert_eq!(editor.project(), &original);
+    let Created::SessionClip(id) = editor
+        .execute(Command::RetrospectiveCapture {
+            commands,
+            session_notes: Some(notes),
+        })
+        .unwrap()
+    else {
+        panic!("clip")
+    };
+    let cell = &editor.project().session_cells()[0];
+    assert!(
+        matches!(cell.content(), hex_project::SessionCellContent::Midi(clip) if clip.id()==id && clip.source().notes().len()==1)
+    );
+    assert!(editor.undo());
+    // History never reuses identifiers allocated by a successful edit.
+    let mut restored = editor.project().snapshot();
+    let original = original.snapshot();
+    assert!(restored.next_id >= original.next_id);
+    restored.next_id = original.next_id;
+    assert_eq!(restored, original);
+    assert!(editor.redo());
+    assert_eq!(editor.project().session_cells().len(), 1);
 }

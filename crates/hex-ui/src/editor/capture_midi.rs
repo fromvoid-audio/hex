@@ -6,16 +6,15 @@
 //! events) using a shared monotonic nanosecond clock and atomic transport
 //! snapshot. Nothing here touches audio callbacks or blocks CoreMIDI.
 use super::{EditorMode, EditorView};
-use hex_project::{Command, SceneId, TrackId};
+use hex_project::{Command, TrackId};
 use hex_session::{
     capture_midi::{
         CaptureMidiBuffer, CaptureMidiEvent, CaptureMidiEventKind, CaptureMidiPlan, CaptureTarget,
-        CaptureTransportClock, CapturedNoteBatch, MAX_CAPTURE_EVENTS, build_capture_midi,
+        CaptureTransportClock, MAX_CAPTURE_EVENTS, build_capture_midi,
     },
     service::Request,
 };
 use std::{
-    collections::VecDeque,
     sync::{
         Arc,
         atomic::{
@@ -201,8 +200,7 @@ pub(super) struct CaptureMidiState {
     ingress: Arc<CaptureMidiIngress>,
     rx: Receiver<QueuedCaptureEvent>,
     buffer: CaptureMidiBuffer,
-    pending_commands: VecDeque<Command>,
-    pending_session_notes: Option<(TrackId, SceneId, CapturedNoteBatch)>,
+    pending: Option<(u64, TrackId, u64, String)>,
     pending_auto_play: bool,
     last_has_capturable: bool,
 }
@@ -220,8 +218,7 @@ impl CaptureMidiState {
             ingress,
             rx,
             buffer: CaptureMidiBuffer::new(),
-            pending_commands: VecDeque::new(),
-            pending_session_notes: None,
+            pending: None,
             pending_auto_play: false,
             last_has_capturable: false,
         }
@@ -235,23 +232,18 @@ impl CaptureMidiState {
         self.buffer.clear();
         while self.rx.try_recv().is_ok() {}
         self.ingress.has_pending.store(false, Release);
-        self.pending_commands.clear();
-        self.pending_session_notes = None;
+        self.pending = None;
         self.pending_auto_play = false;
         self.last_has_capturable = false;
     }
 
     pub(super) fn cancel_pending(&mut self) {
-        self.pending_commands.clear();
-        self.pending_session_notes = None;
+        self.pending = None;
         self.pending_auto_play = false;
     }
 
     pub(super) fn needs_poll(&self) -> bool {
-        self.ingress.has_pending.load(Acquire)
-            || !self.pending_commands.is_empty()
-            || self.pending_session_notes.is_some()
-            || self.pending_auto_play
+        self.ingress.has_pending.load(Acquire) || self.pending.is_some() || self.pending_auto_play
     }
 
     fn drain_ingress(&mut self, project: Option<&hex_project::Project>) -> bool {
@@ -341,14 +333,12 @@ impl EditorView {
         self.sync_capture_midi_snapshot();
         let project = self.state.as_ref().map(|s| Arc::clone(&s.project));
         let mut changed = self.capture_midi.drain_ingress(project.as_deref());
-        changed |= self.pump_capture_midi_queue();
 
         let audio_settled = self.audio.is_none()
             || (self.audio_pub.pending_playback.is_none()
                 && self.audio_pub.playback_candidates.is_empty());
         if self.capture_midi.pending_auto_play
-            && self.capture_midi.pending_commands.is_empty()
-            && self.capture_midi.pending_session_notes.is_none()
+            && self.capture_midi.pending.is_none()
             && !self.edit_pending()
             && audio_settled
         {
@@ -368,45 +358,13 @@ impl EditorView {
         changed
     }
 
-    fn pump_capture_midi_queue(&mut self) -> bool {
-        if self.edit_pending() {
-            return false;
+    pub(super) fn acknowledge_midi_capture(&mut self) {
+        if let Some((generation, track, through, status)) = self.capture_midi.pending.take() {
+            self.capture_midi
+                .buffer
+                .consume_track(generation, track, through);
+            self.status = status;
         }
-        let Some(command) = self.capture_midi.pending_commands.pop_front() else {
-            return false;
-        };
-        if !self.enqueue(Request::Edit(command)) {
-            self.capture_midi.cancel_pending();
-            return false;
-        }
-        true
-    }
-
-    pub(super) fn observe_capture_midi_session_clip(
-        &mut self,
-        track: TrackId,
-        scene: SceneId,
-        clip: hex_project::ClipId,
-    ) {
-        let matches = self
-            .capture_midi
-            .pending_session_notes
-            .as_ref()
-            .is_some_and(|(t, s, _)| *t == track && *s == scene);
-        if !matches {
-            return;
-        }
-        let Some((_, _, batch)) = self.capture_midi.pending_session_notes.take() else {
-            return;
-        };
-        let command = match batch {
-            CapturedNoteBatch::Plain(notes) => Command::AddMidiNotes { clip, notes },
-            CapturedNoteBatch::Expressive(notes) => {
-                Command::AddMidiNotesWithExpression { clip, notes }
-            }
-        };
-        self.capture_midi.pending_commands.push_front(command);
-        self.pump_capture_midi_queue();
     }
 
     pub(super) fn capture_midi(&mut self) {
@@ -420,10 +378,7 @@ impl EditorView {
             self.error = Some("finish active recording before capturing midi".into());
             return;
         }
-        if self.edit_pending()
-            || !self.capture_midi.pending_commands.is_empty()
-            || self.capture_midi.pending_session_notes.is_some()
-        {
+        if self.edit_pending() || self.capture_midi.pending.is_some() {
             self.error = Some("wait for pending edits before capturing midi".into());
             return;
         }
@@ -476,28 +431,20 @@ impl EditorView {
             }
         };
 
-        self.capture_midi.buffer.consume_track(
-            self.project_generation,
-            phrase.track,
-            phrase.latest_event_ns,
-        );
-        self.capture_midi.last_has_capturable = self.has_capturable_midi();
-        self.error = None;
-
-        match plan {
+        let (commands, session_notes, auto_play, status) = match plan {
             CaptureMidiPlan::Arrangement {
                 commands,
-                detected_tempo_bpm,
                 start_playback,
+                detected_tempo_bpm,
                 note_count,
                 bar_count,
                 ..
-            } => {
-                self.capture_midi.pending_commands.extend(commands);
-                self.capture_midi.pending_auto_play = start_playback;
-                self.status = format_capture_status(note_count, bar_count, detected_tempo_bpm);
-                self.pump_capture_midi_queue();
-            }
+            } => (
+                commands,
+                None,
+                start_playback,
+                format_capture_status(note_count, bar_count, detected_tempo_bpm),
+            ),
             CaptureMidiPlan::Session {
                 track,
                 scene,
@@ -508,23 +455,38 @@ impl EditorView {
                 note_count,
                 bar_count,
             } => {
+                let mut commands = Vec::new();
                 if let Some(cmd) = tempo_command {
-                    self.capture_midi.pending_commands.push_back(*cmd);
+                    commands.push(*cmd);
                 }
-                self.capture_midi
-                    .pending_commands
-                    .push_back(Command::CreateSessionMidiClip {
-                        track,
-                        scene,
-                        name: "captured midi".into(),
-                        source_length,
-                    });
-                self.capture_midi.pending_session_notes = Some((track, scene, notes));
-                self.capture_midi.pending_auto_play = false;
-                self.status = format_capture_status(note_count, bar_count, detected_tempo_bpm);
-                self.pump_capture_midi_queue();
+                commands.push(Command::CreateSessionMidiClip {
+                    track,
+                    scene,
+                    name: "captured midi".into(),
+                    source_length,
+                });
+                (
+                    commands,
+                    Some(notes),
+                    false,
+                    format_capture_status(note_count, bar_count, detected_tempo_bpm),
+                )
             }
+        };
+        if !self.enqueue(Request::Edit(Command::RetrospectiveCapture {
+            commands,
+            session_notes,
+        })) {
+            return;
         }
+        self.capture_midi.pending = Some((
+            self.project_generation,
+            phrase.track,
+            phrase.latest_event_ns,
+            status,
+        ));
+        self.capture_midi.pending_auto_play = auto_play;
+        self.status = "capturing midi".into();
         self.wake_poll();
     }
 }

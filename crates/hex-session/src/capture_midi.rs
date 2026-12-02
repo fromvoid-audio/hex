@@ -15,9 +15,7 @@
 //!   clips when Overdub is enabled or replacing the covered range when Overdub is off.
 //! - Supports both Arrangement and Console/Session capture targets.
 
-use hex_project::{
-    BeatTime, Command, MidiExpressiveNoteInsert, MidiNoteInsert, NoteExpression, SceneId, TrackId,
-};
+use hex_project::{BeatTime, Command, NoteExpression, SceneId, TrackId};
 
 mod buffer;
 mod overdub;
@@ -130,12 +128,7 @@ pub enum CaptureTarget {
     },
 }
 
-/// Note payload for a Session clip created by Capture MIDI.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CapturedNoteBatch {
-    Plain(Vec<MidiNoteInsert>),
-    Expressive(Vec<MidiExpressiveNoteInsert>),
-}
+pub use hex_project::CapturedNoteBatch;
 
 /// Canonical command plan produced by `build_capture_midi()`.
 #[derive(Clone, Debug)]
