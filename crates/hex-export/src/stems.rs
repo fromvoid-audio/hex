@@ -12,6 +12,7 @@ struct StemFileSlot {
     path: PathBuf,
     pos: u64,
     writer: Option<BufWriter<File>>,
+    evicted: Option<fs::Metadata>,
     last_use: u64,
 }
 
@@ -100,6 +101,7 @@ impl StemFilePool {
         if let Some(mut writer) = self.slots[evict_idx].writer.take() {
             self.open_count = self.open_count.saturating_sub(1);
             writer.flush()?;
+            self.slots[evict_idx].evicted = Some(writer.get_ref().metadata()?);
         }
         Ok(())
     }
@@ -118,6 +120,7 @@ impl StemFilePool {
             path,
             pos: 0,
             writer: Some(BufWriter::with_capacity(self.writer_capacity(), file)),
+            evicted: None,
             last_use: tick,
         });
         self.open_count += 1;
@@ -136,13 +139,19 @@ impl StemFilePool {
             if self.open_count >= self.max_open {
                 self.evict_lru()?;
             }
-            let (path, pos) = {
-                let slot = &self.slots[index];
-                (slot.path.clone(), slot.pos)
-            };
-            let mut file = OpenOptions::new().write(true).open(&path)?;
-            file.seek(io::SeekFrom::Start(pos))?;
-            self.slots[index].writer = Some(BufWriter::with_capacity(self.writer_capacity(), file));
+            let capacity = self.writer_capacity();
+            let slot = &mut self.slots[index];
+            let before = slot
+                .evicted
+                .as_ref()
+                .ok_or_else(|| io::Error::other("stem file is already closed"))?;
+            let mut file = OpenOptions::new().write(true).open(&slot.path)?;
+            if !publication::unchanged_metadata(before, &file.metadata()?) {
+                return Err(io::Error::other("staged stem changed while closed"));
+            }
+            file.seek(io::SeekFrom::Start(slot.pos))?;
+            slot.writer = Some(BufWriter::with_capacity(capacity, file));
+            slot.evicted = None;
             self.open_count += 1;
             self.peak_open = self.peak_open.max(self.open_count);
         }
@@ -1257,6 +1266,25 @@ mod tests {
             // One create and at most two PCM writes per stem, even at 128.
             assert!(pool.tick <= 3 * count as u64);
             assert!(pool.peak_open <= 64);
+        }
+    }
+
+    #[test]
+    fn changed_stem_is_not_written_after_eviction() {
+        for replace in [true, false] {
+            let root = crate::test_temp::TempDir::new("hex-stem-reopen");
+            let mut pool = StemFilePool::new(1);
+            let first = root.join("first.wav");
+            let slot = pool.create_slot(first.clone()).unwrap();
+            pool.write_all_slot(slot, b"data").unwrap();
+            pool.create_slot(root.join("next.wav")).unwrap();
+            if replace {
+                fs::rename(&first, root.join("original.wav")).unwrap();
+            }
+            let contents: &[u8] = if replace { b"edit" } else { b"x" };
+            fs::write(&first, contents).unwrap();
+            assert!(pool.write_all_slot(slot, b"next").is_err());
+            assert_eq!(fs::read(&first).unwrap(), contents);
         }
     }
 
