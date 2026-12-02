@@ -1,0 +1,487 @@
+//! Plugin and native catalog device insertion dispatch, destination resolution,
+//! and terminal settlement.
+
+use super::*;
+use hex_session::service::{
+    ArrangementDeviceDestination, PluginEffectControl, PluginEffectDestination,
+    PluginEffectInsertion, PluginEffectSelection,
+};
+use std::rc::Rc;
+
+impl EditorView {
+    pub(in super::super) fn cancel_plugin_effect(&self) {
+        if let Some(pending) = &self.device_panel.pending_plugin_effect {
+            pending.control.cancel();
+        }
+    }
+
+    pub(in super::super) fn plugin_effect_complete(&mut self, event: &hex_session::service::Event) {
+        let Some(terminal) = self
+            .device_panel
+            .pending_plugin_effect
+            .as_ref()
+            .and_then(|pending| {
+                event
+                    .plugin_effect_complete
+                    .iter()
+                    .chain(event.device_insert_proposal_complete.iter())
+                    .find(|terminal| Arc::ptr_eq(&pending.control, &terminal.control))
+            })
+        else {
+            return;
+        };
+        if terminal.accepted
+            && !event.project_replaced
+            && self.mode == EditorMode::Session
+            && let Some((_, proposal)) = self.proposed_plugin_track()
+        {
+            self.retain_session_track_proposal_page(proposal);
+        }
+        if let Some(intent) = self.audio_pub.deferred_toggle_play.as_mut()
+            && let TogglePlayTarget::DeviceProposal { output } = intent.target
+            && terminal.accepted
+            && !event.project_replaced
+            && event.device_insert_complete.as_ref().is_none_or(|done| {
+                done.outcome == hex_session::service::DeviceInsertOutcome::Installed
+                    && done.submission.output_identity == output
+                    && done.submission.context.project_generation == intent.generation
+                    && done.submission.context.editor_revision == event.state.revision
+            })
+        {
+            intent.target = TogglePlayTarget::CommittedDevice {
+                output,
+                revision: event.state.revision,
+                audio_revision: event
+                    .device_insert_complete
+                    .as_ref()
+                    .map(|done| done.submission.audio_revision),
+            };
+        }
+        self.retire_plugin_effect(&terminal.control, terminal.accepted, event.error.as_deref());
+    }
+
+    pub(in super::super) fn insert_plugin_track(
+        &mut self,
+        selection: &hex_plugin_catalog::PluginSelection,
+        before_track: Option<TrackId>,
+        cx: &App,
+    ) {
+        use hex_plugin_catalog::PluginRole;
+        use hex_project::TrackDeviceSlot;
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let gain = match self.settings.track_defaults.captured_gain() {
+            Ok(gain) => gain,
+            Err(error) => {
+                self.error = Some(error.into());
+                return;
+            }
+        };
+        self.insert_plugin_effect(
+            selection,
+            PluginEffectDestination::NewTrack {
+                before_track,
+                slot: match selection.role {
+                    PluginRole::Instrument => TrackDeviceSlot::Instrument,
+                    PluginRole::Effect => TrackDeviceSlot::Effect,
+                },
+                gain,
+                track_identity: state.project.next_identity(),
+            },
+            None,
+            cx,
+        );
+    }
+
+    pub(in super::super) fn retire_plugin_effect(
+        &mut self,
+        control: &Arc<PluginEffectControl>,
+        installed: bool,
+        error: Option<&str>,
+    ) -> bool {
+        let settled = Self::settle_device_proposal(
+            &mut self.device_panel.pending_plugin_effect,
+            &mut self.device_panel.failed_plugin_proposal,
+            control,
+            installed,
+            error,
+        );
+        if settled
+            && self.audio_pub.deferred_toggle_play.is_some_and(|intent| {
+                matches!(intent.target, TogglePlayTarget::DeviceProposal { .. })
+            })
+        {
+            self.audio_pub.deferred_toggle_play = None;
+        }
+        settled
+    }
+
+    pub(in super::super) fn settle_device_proposal(
+        pending: &mut Option<PendingPluginEffect>,
+        failed: &mut Option<FailedPluginProposal>,
+        control: &Arc<PluginEffectControl>,
+        installed: bool,
+        error: Option<&str>,
+    ) -> bool {
+        if pending
+            .as_ref()
+            .is_none_or(|pending| !Arc::ptr_eq(&pending.control, control))
+        {
+            return false;
+        }
+        let Some(pending) = pending.take() else {
+            return false;
+        };
+        if let Some(trace) = &pending.trace {
+            trace.complete(installed);
+        }
+        if !installed && !pending.control.is_cancelled() {
+            *failed = Some(FailedPluginProposal {
+                proposal: pending.proposal.clone(),
+                control: Arc::clone(control),
+                error: error.unwrap_or("device load failed").into(),
+            });
+        }
+        true
+    }
+
+    pub(in super::super) fn insert_builtin_arrangement_device(
+        &mut self,
+        context: hex_engine::AudioSourceContext,
+        class: hex_engine::NativeDeviceClass,
+        type_id: hex_lattice_contract::DeviceTypeId,
+        target: ArrangementDeviceDestination,
+        new_track_gain: Option<f32>,
+    ) {
+        self.enqueue_catalog_device(Request::DropBrowserDeviceOnArrangement {
+            project_generation: context.project_generation,
+            revision: context.editor_revision,
+            class,
+            type_id,
+            destination: target,
+            new_track_gain,
+            control: None,
+        });
+    }
+
+    /// Capture only catalog insertions. Moves, copies and preset replacement
+    /// retain their original request and independently owned terminal.
+    pub(in super::super) fn enqueue_catalog_device(&mut self, mut request: Request) -> bool {
+        use PluginEffectDestination as Destination;
+        use hex_engine::NativeDeviceClass;
+        use hex_project::TrackDeviceSlot;
+        use hex_session::service::{
+            EffectBusDestination, NativeDeviceDropSource, TrackCatalogPlacement,
+        };
+
+        let Some(state) = &self.state else {
+            return self.enqueue_device_barrier(request);
+        };
+        let new_track = |before_track, class, gain: Option<f32>| Destination::NewTrack {
+            before_track,
+            slot: match class {
+                NativeDeviceClass::Effect | NativeDeviceClass::MidiProcessor => {
+                    TrackDeviceSlot::Effect
+                }
+                NativeDeviceClass::Instrument => TrackDeviceSlot::Instrument,
+            },
+            gain: gain.unwrap_or(1.0),
+            track_identity: state.project.next_identity(),
+        };
+        let track_slot = |track, class, replace: Option<hex_project::DeviceId>| match class {
+            NativeDeviceClass::Effect | NativeDeviceClass::MidiProcessor => {
+                Destination::Track(track)
+            }
+            NativeDeviceClass::Instrument => replace
+                .map_or(Destination::Instrument(track), |instrument| {
+                    Destination::ReplaceInstrument { track, instrument }
+                }),
+        };
+        if let Request::LoadTrackCatalogDevice {
+            track,
+            class,
+            type_id,
+            placement,
+            control,
+            ..
+        } = &request
+        {
+            let (before, replace) = match *placement {
+                TrackCatalogPlacement::Insert { before } => (before, None),
+                TrackCatalogPlacement::ReplaceInstrument(device)
+                | TrackCatalogPlacement::ReplaceMidiProcessor(device) => (None, Some(device)),
+            };
+            let (class, type_id, destination, control) = (
+                *class,
+                *type_id,
+                track_slot(*track, *class, replace),
+                Arc::clone(control),
+            );
+            return self.enqueue_builtin_proposal(
+                request,
+                control,
+                class,
+                type_id,
+                destination,
+                before,
+            );
+        }
+        let (class, type_id, destination, before, slot_control) = match &mut request {
+            Request::DropBrowserDeviceOnArrangement {
+                class,
+                type_id,
+                destination,
+                new_track_gain,
+                control,
+                ..
+            } => {
+                let position = match *destination {
+                    ArrangementDeviceDestination::NewTrack { before_track } => {
+                        new_track(before_track, *class, *new_track_gain)
+                    }
+                    ArrangementDeviceDestination::ExistingTrack { track, instrument } => {
+                        track_slot(track, *class, instrument)
+                    }
+                };
+                (*class, *type_id, position, None, control)
+            }
+            Request::InsertBrowserInstrumentTrack {
+                class,
+                type_id,
+                new_track_gain,
+                control,
+                ..
+            } => (
+                *class,
+                *type_id,
+                new_track(None, *class, *new_track_gain),
+                None,
+                control,
+            ),
+            Request::InsertEffectBusDevice {
+                class,
+                type_id,
+                destination,
+                before,
+                control,
+                ..
+            } => {
+                let position = match *destination {
+                    EffectBusDestination::Main => Destination::Main,
+                    EffectBusDestination::Return(id) => Destination::Return(id),
+                };
+                (*class, *type_id, position, *before, control)
+            }
+            Request::DropNativeDevice {
+                source: NativeDeviceDropSource::Browser { class, type_id },
+                track,
+                replace,
+                before,
+                control,
+                ..
+            } => (
+                *class,
+                *type_id,
+                track_slot(*track, *class, *replace),
+                *before,
+                control,
+            ),
+            _ => return self.enqueue_device_barrier(request),
+        };
+        let control = Arc::new(PluginEffectControl::default());
+        *slot_control = Some(Arc::clone(&control));
+        self.enqueue_builtin_proposal(request, control, class, type_id, destination, before)
+    }
+
+    fn enqueue_builtin_proposal(
+        &mut self,
+        request: Request,
+        control: Arc<PluginEffectControl>,
+        class: hex_engine::NativeDeviceClass,
+        type_id: hex_lattice_contract::DeviceTypeId,
+        destination: PluginEffectDestination,
+        before: Option<hex_project::DeviceId>,
+    ) -> bool {
+        if self.device_panel.pending_plugin_effect.is_some() {
+            self.error = Some("wait for the pending device insertion".into());
+            return false;
+        }
+        let name = hex_engine::native_device_catalog_for_class(class)
+            .ok()
+            .and_then(|entries| entries.into_iter().find(|entry| entry.type_id == type_id))
+            .map_or_else(
+                || type_id.as_str().unwrap_or("device").to_owned(),
+                |entry| entry.name,
+            );
+        if !self.enqueue_device_barrier(request) {
+            return false;
+        }
+        let status = format!("loading device · {name}");
+        self.device_panel.pending_plugin_effect = Some(PendingPluginEffect {
+            control,
+            trace: None,
+            status,
+            proposal: PluginProposal {
+                destination,
+                before,
+                name,
+                loading: "loading device",
+                before_empty: self.next_empty_track_id,
+            },
+        });
+        self.device_panel.failed_plugin_proposal = None;
+        self.error = None;
+        true
+    }
+
+    pub(in super::super) fn insert_browser_plugin_effect(
+        &mut self,
+        selection: hex_plugin_catalog::PluginSelection,
+        cx: &App,
+    ) {
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let destination = match device_panel::selected_owner(self, state) {
+            Some(device_panel::DevicePanelOwner::Track(id)) => PluginEffectDestination::Track(id),
+            Some(device_panel::DevicePanelOwner::Return(id)) => PluginEffectDestination::Return(id),
+            Some(device_panel::DevicePanelOwner::Main) => PluginEffectDestination::Main,
+            None | Some(device_panel::DevicePanelOwner::Source(_)) => {
+                self.error =
+                    Some("select a track, return or main before inserting an effect".into());
+                return;
+            }
+        };
+        self.insert_plugin_effect(&selection, destination, None, cx);
+    }
+
+    pub(in super::super) fn resolve_plugin_destination(
+        project: &hex_project::Project,
+        role: hex_plugin_catalog::PluginRole,
+        destination: PluginEffectDestination,
+        before: Option<hex_project::DeviceId>,
+    ) -> Result<(PluginEffectDestination, Option<hex_project::DeviceId>), &'static str> {
+        match (role, destination) {
+            (
+                hex_plugin_catalog::PluginRole::Instrument,
+                PluginEffectDestination::Track(track) | PluginEffectDestination::Instrument(track),
+            ) => {
+                let Some(target) = project.track(track) else {
+                    return Err("select a track for the vst3 instrument");
+                };
+                if target.is_group() {
+                    return Err("select an ordinary receiving track for the vst3 instrument");
+                }
+                if let Some(instrument) = target.instrument().map(hex_project::Device::id) {
+                    if !target.receives_source_audio() {
+                        return Err("select an ordinary receiving track for the vst3 instrument");
+                    }
+                    Ok((
+                        PluginEffectDestination::ReplaceInstrument { track, instrument },
+                        None,
+                    ))
+                } else {
+                    Ok((PluginEffectDestination::Instrument(track), None))
+                }
+            }
+            (
+                hex_plugin_catalog::PluginRole::Instrument,
+                PluginEffectDestination::ReplaceInstrument { .. }
+                | PluginEffectDestination::NewTrack {
+                    slot: hex_project::TrackDeviceSlot::Instrument,
+                    ..
+                },
+            ) => Ok((destination, None)),
+            (hex_plugin_catalog::PluginRole::Instrument, _) => {
+                Err("select a track for the vst3 instrument")
+            }
+            _ => Ok((destination, before)),
+        }
+    }
+
+    pub(in super::super) fn insert_plugin_effect(
+        &mut self,
+        selection: &hex_plugin_catalog::PluginSelection,
+        destination: PluginEffectDestination,
+        before: Option<hex_project::DeviceId>,
+        cx: &App,
+    ) {
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let (destination, before) = match Self::resolve_plugin_destination(
+            &state.project,
+            selection.role,
+            destination,
+            before,
+        ) {
+            Ok(resolved) => resolved,
+            Err(message) => {
+                self.error = Some(message.into());
+                return;
+            }
+        };
+        if self.device_panel.pending_plugin_effect.is_some() {
+            self.error = Some("wait for the pending device insertion".into());
+            return;
+        }
+        let control = Arc::new(PluginEffectControl::opening_editor());
+        let request = PluginEffectInsertion {
+            context: hex_engine::AudioSourceContext {
+                project_generation: self.project_generation,
+                editor_revision: state.revision,
+            },
+            selection: PluginEffectSelection {
+                module: selection.module.clone(),
+                executable: selection.executable_relative_path.clone(),
+                cid: selection.cid,
+                executable_sha256: selection.executable_sha256.clone(),
+                info_sha256: selection.info_sha256.clone(),
+            },
+            destination,
+            before,
+            track_device_name: matches!(destination, PluginEffectDestination::NewTrack { .. })
+                .then(|| selection.class_name.clone()),
+            control: Arc::clone(&control),
+        };
+        let trace = crate::diagnostics::PluginLoad::new(
+            cx,
+            &selection.class_name,
+            request.context,
+            destination,
+            state.project.sample_rate(),
+        );
+        if self.enqueue_device_barrier(Request::InsertPluginEffect(request)) {
+            if let Some(trace) = &trace {
+                trace.submitted();
+            }
+            let loading = if matches!(
+                destination,
+                PluginEffectDestination::ReplaceTrackEffect { .. }
+                    | PluginEffectDestination::ReplaceMainEffect { .. }
+                    | PluginEffectDestination::ReplaceReturnEffect { .. }
+            ) {
+                "loading replacement"
+            } else {
+                "loading vst3"
+            };
+            let status = format!("{loading} · {}", selection.class_name);
+            self.status.clone_from(&status);
+            self.device_panel.pending_plugin_effect = Some(PendingPluginEffect {
+                control,
+                trace: trace.map(Rc::new),
+                status,
+                proposal: PluginProposal {
+                    destination,
+                    before,
+                    name: selection.class_name.clone(),
+                    loading,
+                    before_empty: self.next_empty_track_id,
+                },
+            });
+            self.device_panel.failed_plugin_proposal = None;
+            self.error = None;
+        }
+    }
+}
