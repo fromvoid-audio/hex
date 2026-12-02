@@ -1,6 +1,51 @@
 use super::*;
 use std::ops::Range;
 
+impl MidiNoteOccurrencePlan {
+    /// Select original occurrence ordinals without cropping their gate clocks.
+    /// Gates never overlap within one note's plan, in either direction.
+    pub(crate) fn overlapping(self, start: u64, end: u64) -> Result<Range<usize>, Invalid> {
+        let count =
+            usize::try_from(self.count()).map_err(|_| Invalid("midi range expansion overflow"))?;
+        if start >= end || count == 0 {
+            return Ok(0..0);
+        }
+        let first = if start == 0 {
+            0
+        } else {
+            self.partition(0..count, |o| {
+                o.timeline_start.raw() + o.gate_duration.raw() <= start
+            })?
+        };
+        let last = if end >= self.duration {
+            count
+        } else {
+            self.partition(first..count, |o| o.timeline_start.raw() < end)?
+        };
+        Ok(first..last)
+    }
+
+    fn partition(
+        self,
+        mut range: Range<usize>,
+        before: impl Fn(MidiNoteOccurrence) -> bool,
+    ) -> Result<usize, Invalid> {
+        while range.start < range.end {
+            let mid = range.start + (range.end - range.start) / 2;
+            let occurrence = self
+                .iter()
+                .nth(mid)
+                .ok_or(Invalid("invalid midi occurrence ordinal"))?;
+            if before(occurrence) {
+                range.start = mid + 1;
+            } else {
+                range.end = mid;
+            }
+        }
+        Ok(range.start)
+    }
+}
+
 impl MidiSourcePlayback {
     /// Source-beat intervals visited by a finite half-open elapsed clip window.
     /// Retained playback offset, first pass, loop wrap and one-shot silence have

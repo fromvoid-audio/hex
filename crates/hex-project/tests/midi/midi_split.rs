@@ -535,3 +535,41 @@ fn overwrite_rebases_the_surviving_note_curve_in_playback_direction() {
         );
     }
 }
+
+#[test]
+fn time_copy_charges_only_passes_overlapping_the_selected_frames() {
+    let length = MAX_NOTES as u64 + 2;
+    let (mut editor, clip) = editor_with_clip(true, 0, 1, length);
+    let track = editor.project().tracks()[0].id();
+    let end = (10 + length) * 24_000;
+    for reversed in [false, true] {
+        if reversed {
+            editor.execute(Command::ReverseClips(vec![clip])).unwrap();
+        }
+        let range = hex_project::TimeRange::new(vec![track], end - 12_000, end).unwrap();
+        let clipboard = std::sync::Arc::new(editor.project().capture_time_range(&range).unwrap());
+        editor
+            .execute(Command::PasteTimeRange {
+                clipboard,
+                track,
+                frame: 0,
+            })
+            .unwrap();
+        let pasted = editor
+            .project()
+            .track(track)
+            .unwrap()
+            .midi_clips()
+            .iter()
+            .find(|c| c.start() == BeatTime::ZERO)
+            .unwrap();
+        assert_eq!(pasted.notes().len(), 1);
+        assert_eq!(
+            pasted.notes()[0].duration(),
+            BeatTime::from_ratio(1, 2).unwrap()
+        );
+        assert!(editor.undo());
+        let all = hex_project::TimeRange::new(vec![track], 240_000, end).unwrap();
+        assert!(editor.project().capture_time_range(&all).is_err());
+    }
+}

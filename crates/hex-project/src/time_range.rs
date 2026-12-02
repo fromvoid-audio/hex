@@ -202,17 +202,21 @@ impl Project {
                 }
                 let mut notes = Vec::new();
                 let playback = clip.source_playback()?;
+                let (left, right) =
+                    crate::midi::midi_overwrite_frame_bounds(self.tempo_map(), start, end)?;
+                let left = left.raw().saturating_sub(clip.start().raw());
+                let right = right.raw().saturating_sub(clip.start().raw());
                 for note in clip.notes() {
                     let occurrences = playback.note_occurrences(note.start(), note.duration())?;
-                    let count = usize::try_from(occurrences.count())
-                        .map_err(|_| Invalid("midi range expansion overflow"))?;
+                    let selected = occurrences.overlapping(left, right)?;
+                    let count = selected.len();
                     expanded = expanded
                         .checked_add(count)
                         .ok_or(Invalid("midi range expansion overflow"))?;
                     if expanded > MAX_NOTES {
                         return Err(Invalid("midi range expansion exceeds note limit"));
                     }
-                    for occurrence in occurrences.iter() {
+                    for occurrence in occurrences.iter().skip(selected.start).take(count) {
                         let onset = clip
                             .start()
                             .raw()
