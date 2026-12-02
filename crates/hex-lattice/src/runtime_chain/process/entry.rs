@@ -111,6 +111,7 @@ impl NativeRuntimeChain {
             aligned && entry.bypassed && (!entry.supports_power_off || entry.removal_bypassing);
         if !entry.scratch_bypass_ramp.is_active() && !aligned_bypass {
             if !entry.powered_off(entry.scratch_bypass_ramp)
+                && !entry.direct_commit
                 && let Some(history) = &mut entry.scratch_aligned_dry
             {
                 history.advance_discard(frames);

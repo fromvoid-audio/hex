@@ -17,6 +17,7 @@ pub struct ShifterRuntime {
     pub(super) delay_dirty_len: usize,
     pub(super) open: bool,
     pub(super) pristine: bool,
+    pub(super) direct_commit: bool,
 }
 
 impl ShifterRuntime {
@@ -1098,6 +1099,9 @@ impl OwnedProcessorRuntime for ShifterRuntime {
         inline.checked_add(a)?.checked_add(b)
     }
     fn begin_block(&mut self) {
+        if self.direct_commit {
+            return;
+        }
         if self.open {
             self.rollback_block();
         }
@@ -1184,7 +1188,7 @@ impl OwnedProcessorRuntime for ShifterRuntime {
         }
     }
     fn commit_block(&mut self) {
-        if !self.open {
+        if self.direct_commit || !self.open {
             return;
         }
         Self::copy_interval(
@@ -1206,7 +1210,7 @@ impl OwnedProcessorRuntime for ShifterRuntime {
         self.pristine = false;
     }
     fn rollback_block(&mut self) {
-        if !self.open {
+        if self.direct_commit || !self.open {
             return;
         }
         Self::copy_interval(
@@ -1226,6 +1230,38 @@ impl OwnedProcessorRuntime for ShifterRuntime {
         self.delay_dirty_len = 0;
         self.open = false;
     }
+    fn set_direct_commit(&mut self, enabled: bool) -> bool {
+        if enabled {
+            if !self.direct_commit {
+                if !self.open {
+                    self.begin_block();
+                }
+                self.direct_commit = true;
+            }
+        } else if self.direct_commit {
+            self.direct_commit = false;
+            if self.open {
+                Self::copy_interval(
+                    &self.pitch_scratch,
+                    &mut self.pitch_committed,
+                    self.pitch_dirty_start,
+                    self.pitch_dirty_len,
+                );
+                Self::copy_interval(
+                    &self.delay_scratch,
+                    &mut self.delay_committed,
+                    self.delay_dirty_start,
+                    self.delay_dirty_len,
+                );
+                self.primary = self.speculative;
+                self.pitch_dirty_len = 0;
+                self.delay_dirty_len = 0;
+                self.open = false;
+                self.pristine = false;
+            }
+        }
+        true
+    }
     fn reset(&mut self) {
         self.pristine = false;
         let admitted = std::array::from_fn(|i| self.primary.controls.admitted(i));
@@ -1243,10 +1279,14 @@ impl OwnedProcessorRuntime for ShifterRuntime {
         self.pitch_dirty_len = 0;
         self.delay_dirty_start = 0;
         self.delay_dirty_len = 0;
-        self.open = false;
+        self.open = self.direct_commit;
     }
     fn committed_is_quiescent(&self) -> bool {
-        self.primary.is_quiescent(self.tail_limit)
+        if self.direct_commit {
+            self.speculative.is_quiescent(self.tail_limit)
+        } else {
+            self.primary.is_quiescent(self.tail_limit)
+        }
     }
     fn speculative_is_quiescent(&self) -> bool {
         self.speculative.is_quiescent(self.tail_limit)

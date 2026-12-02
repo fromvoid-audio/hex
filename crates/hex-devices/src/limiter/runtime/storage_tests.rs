@@ -35,6 +35,7 @@ fn runtime(config: Config, expanded: bool) -> Runtime {
         scratch: history(),
         open: false,
         releasing: false,
+        direct_commit: false,
     }
 }
 fn compare(a: &mut Runtime, b: &mut Runtime, input: &[[f32; 2]]) {

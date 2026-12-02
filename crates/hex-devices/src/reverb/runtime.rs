@@ -557,6 +557,7 @@ impl PreparedReverb {
             tail_controls_frozen: false,
             block_touched_controls: false,
             open: false,
+            direct_commit: false,
             inputs,
             lines,
             allpasses,

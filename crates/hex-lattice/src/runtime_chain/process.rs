@@ -16,6 +16,29 @@ impl NativeRuntimeChain {
 
     /// Start a transactional block by copying committed histories into twins.
     pub fn begin_block(&mut self) {
+        if self.direct_commit {
+            if !self.direct_has_hooks {
+                return;
+            }
+            for entry in &mut self.entries {
+                if entry.direct_fast_eligible() {
+                    continue;
+                }
+                if let Some(modulation) = &mut entry.modulation {
+                    modulation.begin();
+                }
+                entry.scratch_host_gains = entry.committed_host_gains;
+                entry.scratch_output_gain_ramp = entry.committed_output_gain_ramp;
+                entry.scratch_transient_output_gain = entry.committed_transient_output_gain;
+                entry.scratch_matrix_ramp = entry.committed_matrix_ramp;
+                entry.scratch_bypass_ramp = entry.committed_bypass_ramp;
+                bypass_ramp::copy_dry(&mut entry.scratch_aligned_dry, &entry.committed_aligned_dry);
+                if !entry.direct_commit && !entry.powered_off(entry.committed_bypass_ramp) {
+                    entry.runtime.begin();
+                }
+            }
+            return;
+        }
         for entry in &mut self.entries {
             if let Some(modulation) = &mut entry.modulation {
                 modulation.begin();
@@ -505,6 +528,44 @@ impl NativeRuntimeChain {
 
     /// Commit histories after all render chunks and source reads succeeded.
     pub fn commit_block(&mut self) {
+        if self.direct_commit {
+            if !self.direct_has_hooks {
+                return;
+            }
+            for entry in &mut self.entries {
+                if entry.direct_fast_eligible() {
+                    continue;
+                }
+                if let Some(modulation) = &mut entry.modulation {
+                    let _ = modulation.commit();
+                }
+                entry.committed_host_gains = entry.scratch_host_gains;
+                entry.committed_output_gain_ramp = entry.scratch_output_gain_ramp;
+                entry.committed_transient_output_gain = entry.scratch_transient_output_gain;
+                entry.committed_matrix_ramp = entry.scratch_matrix_ramp;
+                let was_powered_off = entry.powered_off(entry.committed_bypass_ramp);
+                entry.committed_bypass_ramp = entry.scratch_bypass_ramp;
+                std::mem::swap(
+                    &mut entry.committed_aligned_dry,
+                    &mut entry.scratch_aligned_dry,
+                );
+                if !was_powered_off {
+                    if !entry.direct_commit {
+                        entry.runtime.commit();
+                    }
+                    if entry.powered_off(entry.committed_bypass_ramp) {
+                        entry.runtime.reset();
+                    }
+                    if entry.metering
+                        && !entry.bypassed
+                        && let Some(reading) = entry.runtime.take_dynamics_meter()
+                    {
+                        entry.meter.observe_dynamics(reading);
+                    }
+                }
+            }
+            return;
+        }
         for entry in &mut self.entries {
             if let Some(modulation) = &mut entry.modulation {
                 // Commit follows successful rendering of every provider; a
@@ -545,7 +606,7 @@ impl NativeRuntimeChain {
             entry.scratch_matrix_ramp = entry.committed_matrix_ramp;
             entry.scratch_bypass_ramp = entry.committed_bypass_ramp;
             bypass_ramp::copy_dry(&mut entry.scratch_aligned_dry, &entry.committed_aligned_dry);
-            if !entry.powered_off(entry.committed_bypass_ramp) {
+            if !entry.direct_commit && !entry.powered_off(entry.committed_bypass_ramp) {
                 entry.runtime.rollback();
             }
         }
@@ -579,6 +640,150 @@ impl NativeRuntimeChain {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+
+    struct DirectCommitProbeFactory {
+        supports_direct: bool,
+        begins: Arc<AtomicUsize>,
+        commits: Arc<AtomicUsize>,
+    }
+
+    struct DirectCommitProbeRuntime {
+        supports_direct: bool,
+        direct: bool,
+        committed_sum: f32,
+        speculative_sum: f32,
+        meter_pending: Option<crate::DynamicsMeter>,
+        begins: Arc<AtomicUsize>,
+        commits: Arc<AtomicUsize>,
+    }
+
+    impl crate::PreparedOwnedProcessorRuntime for DirectCommitProbeFactory {
+        fn runtime_version(&self) -> u32 {
+            1
+        }
+        fn declared_pair_bytes(&self) -> usize {
+            std::mem::size_of::<DirectCommitProbeRuntime>()
+        }
+        fn create_runtime(&self) -> Result<Box<dyn OwnedProcessorRuntime>, DeviceContractError> {
+            Ok(Box::new(DirectCommitProbeRuntime {
+                supports_direct: self.supports_direct,
+                direct: false,
+                committed_sum: 0.0,
+                speculative_sum: 0.0,
+                meter_pending: None,
+                begins: Arc::clone(&self.begins),
+                commits: Arc::clone(&self.commits),
+            }))
+        }
+        fn output_tail(&self) -> OutputTail {
+            OutputTail::Finite { max_tail_frames: 0 }
+        }
+        fn algorithmic_latency_frames(&self) -> Option<u32> {
+            Some(0)
+        }
+    }
+
+    impl OwnedProcessorRuntime for DirectCommitProbeRuntime {
+        fn fixed_storage_pair_bytes(&self) -> Option<usize> {
+            Some(std::mem::size_of::<Self>())
+        }
+        fn begin_block(&mut self) {
+            self.begins.fetch_add(1, Ordering::Relaxed);
+            if !self.direct {
+                self.speculative_sum = self.committed_sum;
+            }
+        }
+        fn process_block(
+            &mut self,
+            frames: &mut [StereoFrame],
+            _resources: &dyn crate::DeviceResources,
+        ) {
+            for frame in frames {
+                self.speculative_sum += frame[0];
+                frame[0] += self.speculative_sum * 0.25;
+                frame[1] += self.speculative_sum * 0.25;
+            }
+            self.meter_pending = Some(crate::DynamicsMeter {
+                reduction_db: [1.5, 1.5],
+                clipped: false,
+                post_input_peak: 0.75,
+            });
+        }
+        fn commit_block(&mut self) {
+            self.commits.fetch_add(1, Ordering::Relaxed);
+            if !self.direct {
+                self.committed_sum = self.speculative_sum;
+            }
+        }
+        fn rollback_block(&mut self) {
+            if !self.direct {
+                self.speculative_sum = self.committed_sum;
+            }
+        }
+        fn set_direct_commit(&mut self, enabled: bool) -> bool {
+            if !self.supports_direct {
+                return false;
+            }
+            if !enabled && self.direct {
+                self.committed_sum = self.speculative_sum;
+            }
+            self.direct = enabled;
+            true
+        }
+        fn reset(&mut self) {
+            self.committed_sum = 0.0;
+            self.speculative_sum = 0.0;
+            self.meter_pending = None;
+        }
+        fn committed_is_quiescent(&self) -> bool {
+            let sum = if self.direct {
+                self.speculative_sum
+            } else {
+                self.committed_sum
+            };
+            sum == 0.0
+        }
+        fn speculative_is_quiescent(&self) -> bool {
+            self.speculative_sum == 0.0
+        }
+        fn take_dynamics_meter(&mut self) -> Option<crate::DynamicsMeter> {
+            self.meter_pending.take()
+        }
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+    }
+
+    fn probe_instance(
+        device_id: u64,
+        supports_direct: bool,
+        begins: &Arc<AtomicUsize>,
+        commits: &Arc<AtomicUsize>,
+    ) -> PreparedRuntimeInstance {
+        PreparedRuntimeInstance {
+            modulation: None,
+            automation: PreparedParameterAutomation::default(),
+            meter: Arc::new(DeviceMeter::default()),
+            owner: ProcessorChainOwner::Main,
+            device_id,
+            device_type: DeviceTypeId::from_static("hex.test.direct"),
+            matrix: StereoMatrix::identity(),
+            bypassed: false,
+            sample_rate: 48_000,
+            configuration: None,
+            definition: Some(PreparedProcessorFactory::Owned(Arc::new(
+                DirectCommitProbeFactory {
+                    supports_direct,
+                    begins: Arc::clone(begins),
+                    commits: Arc::clone(commits),
+                },
+            ))),
+        }
+    }
 
     #[test]
     fn empty_chain_block_processing_passes_audio_unchanged() {
@@ -592,5 +797,87 @@ mod tests {
         assert_eq!(block, [[0.25, -0.5]; 4]);
         chain.rollback_block();
         chain.reset();
+    }
+
+    #[test]
+    fn direct_commit_skips_opt_in_transactions_preserves_non_opt_in_and_flushes_on_disable() {
+        let opt_in_begins = Arc::new(AtomicUsize::new(0));
+        let opt_in_commits = Arc::new(AtomicUsize::new(0));
+        let fallback_begins = Arc::new(AtomicUsize::new(0));
+        let fallback_commits = Arc::new(AtomicUsize::new(0));
+
+        // Pure opt-in chain skips both begin_block and commit_block completely.
+        let mut fast = NativeRuntimeChain::new_prepared(vec![probe_instance(
+            1,
+            true,
+            &opt_in_begins,
+            &opt_in_commits,
+        )])
+        .expect("opt-in chain");
+        let mut reference = NativeRuntimeChain::new_prepared(vec![probe_instance(
+            1,
+            true,
+            &Arc::new(AtomicUsize::new(0)),
+            &Arc::new(AtomicUsize::new(0)),
+        )])
+        .expect("reference chain");
+        fast.set_direct_commit(true);
+        assert!(fast.committed_range_is_quiescent(0..1));
+
+        for step in 0..4 {
+            let input = [[0.25 * (step + 1) as f32, -0.1]; 4];
+            let mut actual = input;
+            let mut expected = input;
+            fast.begin_block();
+            fast.process_block(&mut actual).expect("fast process");
+            fast.commit_block();
+            reference.begin_block();
+            reference.process_block(&mut expected).expect("ref process");
+            reference.commit_block();
+            assert_eq!(actual, expected);
+            assert!(!fast.committed_range_is_quiescent(0..1));
+        }
+        assert_eq!(opt_in_begins.load(Ordering::Relaxed), 0);
+        assert_eq!(opt_in_commits.load(Ordering::Relaxed), 0);
+
+        // Disabling direct-commit flushes committed state and restores rollback semantics.
+        fast.set_direct_commit(false);
+        assert!(!fast.committed_range_is_quiescent(0..1));
+        let mut rolled_back = [[10.0, -10.0]; 4];
+        fast.begin_block();
+        fast.process_block(&mut rolled_back)
+            .expect("speculative process");
+        fast.rollback_block();
+
+        let mut after_actual = [[0.5, 0.5]; 4];
+        let mut after_expected = after_actual;
+        fast.begin_block();
+        fast.process_block(&mut after_actual)
+            .expect("post-rollback fast");
+        fast.commit_block();
+        reference.begin_block();
+        reference
+            .process_block(&mut after_expected)
+            .expect("post-rollback ref");
+        reference.commit_block();
+        assert_eq!(after_actual, after_expected);
+
+        // Mixed chain: opt-in entry still skips begin/commit while non-participating entry keeps them.
+        let mut mixed = NativeRuntimeChain::new_prepared(vec![
+            probe_instance(1, true, &opt_in_begins, &opt_in_commits),
+            probe_instance(2, false, &fallback_begins, &fallback_commits),
+        ])
+        .expect("mixed chain");
+        let before_opt_begins = opt_in_begins.load(Ordering::Relaxed);
+        let before_opt_commits = opt_in_commits.load(Ordering::Relaxed);
+        mixed.set_direct_commit(true);
+        let mut block = [[0.2, -0.2]; 4];
+        mixed.begin_block();
+        mixed.process_block(&mut block).expect("mixed process");
+        mixed.commit_block();
+        assert_eq!(opt_in_begins.load(Ordering::Relaxed), before_opt_begins);
+        assert_eq!(opt_in_commits.load(Ordering::Relaxed), before_opt_commits);
+        assert_eq!(fallback_begins.load(Ordering::Relaxed), 1);
+        assert_eq!(fallback_commits.load(Ordering::Relaxed), 1);
     }
 }

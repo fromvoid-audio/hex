@@ -309,6 +309,7 @@ impl hex_lattice::PreparedOwnedProcessorRuntime for PreparedEq {
             mode_fade: ModeFade::new(),
             rollback: EqRollback {
                 open: false,
+                direct_commit: false,
                 committed_quiescent: true,
                 dirty_bands: 0,
                 dirty_flags: 0,
@@ -384,6 +385,7 @@ const EQ_DIRTY_MODE_FADE: u8 = 1 << 2;
 /// Preallocated bounded dirty-range rollback journal for `EqRuntime`.
 struct EqRollback {
     open: bool,
+    direct_commit: bool,
     committed_quiescent: bool,
     dirty_bands: u64,
     dirty_flags: u8,

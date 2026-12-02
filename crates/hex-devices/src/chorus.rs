@@ -523,6 +523,7 @@ impl PreparedOwnedProcessorRuntime for PreparedChorus {
             dirty_len: 0,
             open: false,
             pristine: true,
+            direct_commit: false,
         };
         if runtime.fixed_storage_pair_bytes() != Some(self.declared_pair_bytes()) {
             return Err(DeviceContractError::RuntimeBudgetExceeded);
@@ -711,6 +712,7 @@ pub struct ChorusRuntime {
     dirty_len: usize,
     open: bool,
     pristine: bool,
+    direct_commit: bool,
 }
 
 #[inline]
@@ -1143,6 +1145,9 @@ impl OwnedProcessorRuntime for ChorusRuntime {
         inline.checked_add(a)?.checked_add(b)
     }
     fn begin_block(&mut self) {
+        if self.direct_commit {
+            return;
+        }
         if self.open {
             self.rollback_block();
         }
@@ -1176,7 +1181,7 @@ impl OwnedProcessorRuntime for ChorusRuntime {
         self.process_frames(frames, true);
     }
     fn commit_block(&mut self) {
-        if !self.open {
+        if self.direct_commit || !self.open {
             return;
         }
         Self::copy_interval(
@@ -1191,7 +1196,7 @@ impl OwnedProcessorRuntime for ChorusRuntime {
         self.pristine = false;
     }
     fn rollback_block(&mut self) {
-        if !self.open {
+        if self.direct_commit || !self.open {
             return;
         }
         Self::copy_interval(
@@ -1204,6 +1209,31 @@ impl OwnedProcessorRuntime for ChorusRuntime {
         self.dirty_len = 0;
         self.open = false;
     }
+    fn set_direct_commit(&mut self, enabled: bool) -> bool {
+        if enabled {
+            if !self.direct_commit {
+                if !self.open {
+                    self.begin_block();
+                }
+                self.direct_commit = true;
+            }
+        } else if self.direct_commit {
+            self.direct_commit = false;
+            if self.open {
+                Self::copy_interval(
+                    &self.scratch,
+                    &mut self.committed,
+                    self.dirty_start,
+                    self.dirty_len,
+                );
+                self.primary = self.speculative;
+                self.dirty_len = 0;
+                self.open = false;
+                self.pristine = false;
+            }
+        }
+        true
+    }
     fn reset(&mut self) {
         self.pristine = false;
         let admitted = std::array::from_fn(|i| self.primary.controls.admitted(i));
@@ -1213,10 +1243,14 @@ impl OwnedProcessorRuntime for ChorusRuntime {
         self.speculative = s;
         self.dirty_start = 0;
         self.dirty_len = 0;
-        self.open = false;
+        self.open = self.direct_commit;
     }
     fn committed_is_quiescent(&self) -> bool {
-        self.primary.is_quiescent(self.tail_limit)
+        if self.direct_commit {
+            self.speculative.is_quiescent(self.tail_limit)
+        } else {
+            self.primary.is_quiescent(self.tail_limit)
+        }
     }
     fn speculative_is_quiescent(&self) -> bool {
         self.speculative.is_quiescent(self.tail_limit)

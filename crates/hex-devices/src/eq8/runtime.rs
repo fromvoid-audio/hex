@@ -206,6 +206,7 @@ pub(super) const DIRTY_PENDING_ROUTING: u8 = 1 << 6;
 #[derive(Clone, Debug)]
 pub(super) struct Eq8Rollback {
     pub(super) open: bool,
+    pub(super) direct_commit: bool,
     pub(super) dirty_flags: u8,
     pub(super) dirty_history: u16,
     pub(super) mode: ChannelMode,
@@ -232,6 +233,7 @@ impl Default for Eq8Rollback {
         // construction lower to zeroed allocation.
         Self {
             open: false,
+            direct_commit: false,
             dirty_flags: 0,
             dirty_history: 0,
             mode: ChannelMode::Stereo,
