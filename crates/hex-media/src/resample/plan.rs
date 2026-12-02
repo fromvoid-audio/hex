@@ -230,7 +230,6 @@ impl ResamplePlan {
         source_scratch: &mut [[f32; 2]],
         read_source: impl FnOnce(u64, &mut [[f32; 2]]) -> Result<(), ImportError>,
     ) -> Result<(), ImportError> {
-        output.fill([0.0; 2]);
         let result = (|| {
             if reader.sample_rate != self.source_rate()
                 || reader.source_frames != self.source_frames
@@ -339,7 +338,7 @@ fn source_position(
     Ok((center, phase_index))
 }
 
-fn validate_plan_dimensions(
+pub(super) fn validate_plan_dimensions(
     source_rate: u32,
     target_rate: u32,
     source_frames: u64,

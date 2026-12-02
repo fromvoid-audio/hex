@@ -59,27 +59,40 @@ pub fn resample_cancellable(
         .map_err(|_| ImportError::Invalid("source frame limit exceeds project range"))?;
     let max_output_frames = u64::try_from(limits.max_output_frames)
         .map_err(|_| ImportError::Invalid("output frame limit exceeds project range"))?;
-    let plan = ResamplePlan::with_kernel(
-        ResampleKernel::with_version(source.sample_rate(), target_rate, version)?,
+    let output_frames = plan::validate_plan_dimensions(
+        source.sample_rate(),
+        target_rate,
         source_frames,
         max_source_frames,
         max_output_frames,
-        usize::MAX,
     )?;
-    let output_capacity = usize::try_from(plan.output_frames())
+    let output_capacity = usize::try_from(output_frames)
         .map_err(|_| ImportError::Invalid("converted frame count exceeds addressable range"))?;
     if source.sample_rate() == target_rate {
         return Ok(source.clone());
+    }
+    if !render::all_finite_frames(source.frames()) {
+        return Err(ImportError::Invalid("source samples must be finite"));
     }
     let mut output = Vec::new();
     output
         .try_reserve_exact(output_capacity)
         .map_err(|_| ImportError::AllocationFailed)?;
     output.resize(output_capacity, [0.0; 2]);
+    if source.frames().iter().all(|frame| *frame == [0.0; 2]) {
+        return Audio::new(target_rate, output)
+            .map_err(|_| ImportError::Invalid("resampler produced invalid audio"));
+    }
+    let kernel = crate::resample_kernel::CompactResampleKernel::for_output(
+        source.sample_rate(),
+        target_rate,
+        version,
+        output_frames,
+    )?;
     let mut window_start = 0_u64;
     for window in output.chunks_mut(CANCEL_CHECK_OUTPUT_FRAMES) {
         crate::cancelled(cancel)?;
-        plan.render_window(0, source.frames(), window_start, window)?;
+        render::render_compact_window(&kernel, source.frames(), window_start, window)?;
         let count = u64::try_from(window.len())
             .map_err(|_| ImportError::Invalid("output window frame count overflow"))?;
         window_start = window_start

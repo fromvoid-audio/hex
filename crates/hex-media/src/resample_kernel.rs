@@ -200,6 +200,325 @@ fn mirror_row(weights: &mut [f64], source_start: usize, mirror_start: usize, tap
     }
 }
 
+fn gcd_u32(mut a: u32, mut b: u32) -> u32 {
+    while b != 0 {
+        let r = a % b;
+        a = b;
+        b = r;
+    }
+    a
+}
+
+fn fill_v1_unnormalized_row(
+    row: &mut [f64],
+    phase_index: usize,
+    radius: usize,
+    cutoff_nyquist: f64,
+) -> Result<(), ImportError> {
+    let phase = phase_index as f64 / PHASE_COUNT as f64;
+    let radius_f64 = radius as f64;
+    let radius_i64 = radius as i64;
+    for (tap_index, slot) in row.iter_mut().enumerate() {
+        let offset = tap_index as i64 - radius_i64;
+        let distance = offset as f64 - phase;
+        let weight = if distance.abs() < radius_f64 {
+            let window = 0.5 * (1.0 + (std::f64::consts::PI * distance / radius_f64).cos());
+            cutoff_nyquist * sinc(cutoff_nyquist * distance) * window
+        } else {
+            0.0
+        };
+        if !weight.is_finite() {
+            return Err(ImportError::Invalid("resampling kernel is non-finite"));
+        }
+        *slot = weight;
+    }
+    Ok(())
+}
+
+fn fill_v2_unnormalized_row(
+    row: &mut [f64],
+    phase_index: usize,
+    radius: usize,
+    beta: f64,
+    cutoff_nyquist: f64,
+    normalizer: f64,
+) -> Result<(), ImportError> {
+    let phase = phase_index as f64 / V2_PHASE_COUNT as f64;
+    let radius_f64 = radius as f64;
+    let radius_i64 = radius as i64;
+    for (tap_index, slot) in row.iter_mut().enumerate() {
+        let offset = tap_index as i64 - radius_i64;
+        let distance = offset as f64 - phase;
+        let relative = distance / radius_f64;
+        let weight = if relative.abs() < 1.0 {
+            let window = bessel_i0(beta * (1.0 - relative * relative).sqrt()) / normalizer;
+            cutoff_nyquist * sinc(cutoff_nyquist * distance) * window
+        } else {
+            0.0
+        };
+        if !weight.is_finite() {
+            return Err(ImportError::Invalid("resampling kernel is non-finite"));
+        }
+        *slot = weight;
+    }
+    Ok(())
+}
+
+fn copy_mirrored_row(source: &[f64], dest: &mut [f64]) {
+    let taps = source.len();
+    dest[0] = 0.0;
+    for tap_index in 1..taps {
+        dest[tap_index] = source[taps - tap_index];
+    }
+}
+
+/// Ephemeral packed weight table storing only the phase rows reachable for a
+/// specific `(source_rate, target_rate, version, output_frames)` conversion.
+/// Every stored row is bit-identical to the corresponding row of [`ResampleKernel`].
+pub(crate) struct CompactResampleKernel {
+    pub(crate) source_rate: u32,
+    pub(crate) target_rate: u32,
+    pub(crate) version: ResampleVersion,
+    pub(crate) radius: usize,
+    pub(crate) taps: usize,
+    pub(crate) row_starts: Vec<usize>,
+    pub(crate) weights: Vec<f64>,
+}
+
+impl CompactResampleKernel {
+    pub(crate) fn for_output(
+        source_rate: u32,
+        target_rate: u32,
+        version: ResampleVersion,
+        output_frames: u64,
+    ) -> Result<Self, ImportError> {
+        validate_rates(source_rate, target_rate)?;
+        if source_rate == target_rate {
+            return Ok(Self {
+                source_rate,
+                target_rate,
+                version,
+                radius: 0,
+                taps: 0,
+                row_starts: Vec::new(),
+                weights: Vec::new(),
+            });
+        }
+        let (base_radius, rows) = match version {
+            ResampleVersion::V1 => (BASE_SUPPORT_RADIUS, PHASE_COUNT),
+            ResampleVersion::V2 => (V2_BASE_SUPPORT_RADIUS, V2_PHASE_COUNT + 1),
+        };
+        let ratio = if target_rate < source_rate {
+            f64::from(target_rate) / f64::from(source_rate)
+        } else {
+            1.0
+        };
+        let radius = support_radius(base_radius, source_rate, target_rate)?;
+        let taps = radius
+            .checked_mul(2)
+            .and_then(|count| count.checked_add(1))
+            .ok_or(ImportError::Invalid("resampling kernel size overflow"))?;
+        let full_weight_count = rows
+            .checked_mul(taps)
+            .ok_or(ImportError::Invalid("resampling table size overflow"))?;
+        let full_requested_bytes = full_weight_count
+            .checked_mul(std::mem::size_of::<f64>())
+            .ok_or(ImportError::Invalid("resampling table size overflow"))?;
+        if full_requested_bytes > MAX_KERNEL_TABLE_BYTES {
+            return Err(ImportError::LimitExceeded("resampling kernel table"));
+        }
+
+        let used = reachable_phase_rows(source_rate, target_rate, version, output_frames);
+        let mut row_starts = vec![usize::MAX; rows];
+        let mut used_rows = 0_usize;
+        for (phase, &is_used) in used.iter().enumerate() {
+            if is_used {
+                row_starts[phase] = used_rows * taps;
+                used_rows += 1;
+            }
+        }
+        let compact_weight_count = used_rows
+            .checked_mul(taps)
+            .ok_or(ImportError::Invalid("resampling table size overflow"))?;
+        let mut weights = Vec::new();
+        weights
+            .try_reserve_exact(compact_weight_count)
+            .map_err(|_| ImportError::AllocationFailed)?;
+        weights.resize(compact_weight_count, 0.0);
+        let allocated_bytes = weights
+            .capacity()
+            .checked_mul(std::mem::size_of::<f64>())
+            .ok_or(ImportError::Invalid("resampling table size overflow"))?;
+        if allocated_bytes > MAX_KERNEL_TABLE_BYTES {
+            return Err(ImportError::LimitExceeded("resampling kernel table"));
+        }
+
+        match version {
+            ResampleVersion::V1 => {
+                populate_compact_v1_weights(radius, taps, ratio, &row_starts, &mut weights)?;
+            }
+            ResampleVersion::V2 => {
+                populate_compact_v2_weights(radius, taps, ratio, &row_starts, &mut weights)?;
+            }
+        }
+        Ok(Self {
+            source_rate,
+            target_rate,
+            version,
+            radius,
+            taps,
+            row_starts,
+            weights,
+        })
+    }
+}
+
+fn reachable_phase_rows(
+    source_rate: u32,
+    target_rate: u32,
+    version: ResampleVersion,
+    output_frames: u64,
+) -> Vec<bool> {
+    let rows = match version {
+        ResampleVersion::V1 => PHASE_COUNT,
+        ResampleVersion::V2 => V2_PHASE_COUNT + 1,
+    };
+    let g = gcd_u32(source_rate, target_rate);
+    let period = u64::from(target_rate / g);
+    if output_frames >= period && period >= (rows as u64) * 2 {
+        return vec![true; rows];
+    }
+    let mut used = vec![false; rows];
+    let target_u64 = u64::from(target_rate);
+    let half_target = target_u64 / 2;
+    let mark = |used: &mut [bool], rem: u64| match version {
+        ResampleVersion::V1 => {
+            let scaled = (rem * PHASE_COUNT as u64 + half_target) / target_u64;
+            let phase = if scaled >= PHASE_COUNT as u64 {
+                0
+            } else {
+                scaled as usize
+            };
+            used[phase] = true;
+        }
+        ResampleVersion::V2 => {
+            let phase = ((rem * V2_PHASE_COUNT as u64) / target_u64) as usize;
+            used[phase] = true;
+            used[phase + 1] = true;
+        }
+    };
+    if output_frames >= period {
+        let g_u64 = u64::from(g);
+        for k in 0..period {
+            mark(&mut used, k * g_u64);
+        }
+    } else {
+        let step_rem = u64::from(source_rate) % target_u64;
+        let mut rem = 0_u64;
+        for _ in 0..output_frames {
+            mark(&mut used, rem);
+            rem += step_rem;
+            if rem >= target_u64 {
+                rem -= target_u64;
+            }
+        }
+    }
+    used
+}
+
+fn populate_compact_v1_weights(
+    radius: usize,
+    taps: usize,
+    ratio: f64,
+    row_starts: &[usize],
+    weights: &mut [f64],
+) -> Result<(), ImportError> {
+    let cutoff_nyquist = 0.94 * ratio;
+    let half_phases = PHASE_COUNT / 2;
+    let mut scratch = vec![0.0_f64; taps];
+    for phase_index in 0..=half_phases {
+        let direct_start = row_starts[phase_index];
+        let mirror_start = if phase_index > 0 && phase_index < half_phases {
+            row_starts[PHASE_COUNT - phase_index]
+        } else {
+            usize::MAX
+        };
+        if direct_start == usize::MAX && mirror_start == usize::MAX {
+            continue;
+        }
+        fill_v1_unnormalized_row(&mut scratch, phase_index, radius, cutoff_nyquist)?;
+        if mirror_start != usize::MAX {
+            let dest = &mut weights[mirror_start..mirror_start + taps];
+            copy_mirrored_row(&scratch, dest);
+            normalize_row(dest)?;
+        }
+        if direct_start != usize::MAX {
+            let dest = &mut weights[direct_start..direct_start + taps];
+            dest.copy_from_slice(&scratch);
+            normalize_row(dest)?;
+        }
+    }
+    Ok(())
+}
+
+fn populate_compact_v2_weights(
+    radius: usize,
+    taps: usize,
+    ratio: f64,
+    row_starts: &[usize],
+    weights: &mut [f64],
+) -> Result<(), ImportError> {
+    let beta = 0.1102 * (V2_STOPBAND_DB - 8.7);
+    let transition = (V2_STOPBAND_DB - 7.95) / (2.285 * 2.0 * radius as f64 * std::f64::consts::PI);
+    let cutoff_nyquist = ratio - transition / 2.0;
+    if cutoff_nyquist.is_nan() || cutoff_nyquist <= 0.0 {
+        return Err(ImportError::Invalid("resampling kernel cutoff is empty"));
+    }
+    let normalizer = bessel_i0(beta);
+    let half_phases = V2_PHASE_COUNT / 2;
+    let mut scratch = vec![0.0_f64; taps];
+    for phase_index in 0..=half_phases {
+        let direct_start = row_starts[phase_index];
+        let closing_start = if phase_index == 0 {
+            row_starts[V2_PHASE_COUNT]
+        } else {
+            usize::MAX
+        };
+        let mirror_start = if phase_index > 0 && phase_index < half_phases {
+            row_starts[V2_PHASE_COUNT - phase_index]
+        } else {
+            usize::MAX
+        };
+        if direct_start == usize::MAX && closing_start == usize::MAX && mirror_start == usize::MAX {
+            continue;
+        }
+        fill_v2_unnormalized_row(
+            &mut scratch,
+            phase_index,
+            radius,
+            beta,
+            cutoff_nyquist,
+            normalizer,
+        )?;
+        if closing_start != usize::MAX {
+            let dest = &mut weights[closing_start..closing_start + taps];
+            dest[0] = 0.0;
+            dest[1..taps].copy_from_slice(&scratch[..taps - 1]);
+            normalize_row(dest)?;
+        } else if mirror_start != usize::MAX {
+            let dest = &mut weights[mirror_start..mirror_start + taps];
+            copy_mirrored_row(&scratch, dest);
+            normalize_row(dest)?;
+        }
+        if direct_start != usize::MAX {
+            let dest = &mut weights[direct_start..direct_start + taps];
+            dest.copy_from_slice(&scratch);
+            normalize_row(dest)?;
+        }
+    }
+    Ok(())
+}
+
 fn build_kernel_table(
     radius: usize,
     taps: usize,
@@ -219,22 +538,13 @@ fn build_kernel_table(
     // mirror-fill the upper half, and normalize every row in ascending tap order.
     let half_phases = PHASE_COUNT / 2;
     for phase_index in 0..=half_phases {
-        let phase = phase_index as f64 / PHASE_COUNT as f64;
         let row_start = phase_index * taps;
-        for tap_index in 0..taps {
-            let offset = tap_index as i64 - radius as i64;
-            let distance = offset as f64 - phase;
-            let weight = if distance.abs() < radius as f64 {
-                let window = 0.5 * (1.0 + (std::f64::consts::PI * distance / radius as f64).cos());
-                cutoff_nyquist * sinc(cutoff_nyquist * distance) * window
-            } else {
-                0.0
-            };
-            if !weight.is_finite() {
-                return Err(ImportError::Invalid("resampling kernel is non-finite"));
-            }
-            weights[row_start + tap_index] = weight;
-        }
+        fill_v1_unnormalized_row(
+            &mut weights[row_start..row_start + taps],
+            phase_index,
+            radius,
+            cutoff_nyquist,
+        )?;
         if phase_index > 0 && phase_index < half_phases {
             let mirror_start = (PHASE_COUNT - phase_index) * taps;
             mirror_row(&mut weights, row_start, mirror_start, taps);
@@ -269,23 +579,15 @@ fn build_v2_kernel_table(
     weights.resize(weight_count, 0.0);
     let half_phases = V2_PHASE_COUNT / 2;
     for phase_index in 0..=half_phases {
-        let phase = phase_index as f64 / V2_PHASE_COUNT as f64;
         let row_start = phase_index * taps;
-        for tap_index in 0..taps {
-            let offset = tap_index as i64 - radius as i64;
-            let distance = offset as f64 - phase;
-            let relative = distance / radius as f64;
-            let weight = if relative.abs() < 1.0 {
-                let window = bessel_i0(beta * (1.0 - relative * relative).sqrt()) / normalizer;
-                cutoff_nyquist * sinc(cutoff_nyquist * distance) * window
-            } else {
-                0.0
-            };
-            if !weight.is_finite() {
-                return Err(ImportError::Invalid("resampling kernel is non-finite"));
-            }
-            weights[row_start + tap_index] = weight;
-        }
+        fill_v2_unnormalized_row(
+            &mut weights[row_start..row_start + taps],
+            phase_index,
+            radius,
+            beta,
+            cutoff_nyquist,
+            normalizer,
+        )?;
         if phase_index == 0 {
             // Closing row (`phase = 1.0`) is row `0` shifted right by one tap
             // (with tap 0 outside support and tap `taps - 1` of row 0 equal to 0).
