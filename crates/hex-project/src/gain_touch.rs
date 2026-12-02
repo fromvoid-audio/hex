@@ -390,6 +390,44 @@ fn compatible_steps(mut left: &[GainTouchStep], mut right: &[GainTouchStep]) -> 
 }
 
 impl crate::Project {
+    /// Stage the complete lane for both project edits and recording receipts.
+    /// Every intermediate pass must fit the same remaining project budget.
+    pub fn gain_lane_after_take(
+        &self,
+        track: crate::TrackId,
+        expected_epoch: u64,
+        spans: Vec<GainTouchSpan>,
+    ) -> Result<GainLane, Invalid> {
+        if spans.is_empty() || spans.len() > MAX_GAIN_TOUCH_SPANS_PER_TRACK {
+            return Err(Invalid("gain touch take span count is outside its bound"));
+        }
+        let owner = self.track(track).ok_or(Invalid("track no longer exists"))?;
+        if owner.gain_lane.recording_epoch != expected_epoch {
+            return Err(Invalid("gain touch replacement epoch is stale"));
+        }
+        let mut epoch = expected_epoch;
+        for span in &spans {
+            span.validate()?;
+            if span.context.recording_epoch <= epoch {
+                return Err(Invalid("gain touch take epochs must strictly increase"));
+            }
+            if span.context.sample_rate != self.sample_rate {
+                return Err(Invalid("gain touch sample rate differs from project"));
+            }
+            epoch = span.context.recording_epoch;
+        }
+        let available = self.available_gain_units(track)?;
+        let mut passes = spans.into_iter();
+        let first = passes.next().ok_or(Invalid("gain touch take is empty"))?;
+        let mut lane = owner
+            .gain_lane
+            .with_touch_budget(expected_epoch, first, available)?;
+        for span in passes {
+            lane = lane.with_touch_budget(lane.recording_epoch(), span, available)?;
+        }
+        Ok(lane)
+    }
+
     pub(crate) fn retain_gain_touch_epochs_from(&mut self, newer: &Self) {
         for track in &mut self.tracks {
             if let Some(old) = newer.track(track.id) {

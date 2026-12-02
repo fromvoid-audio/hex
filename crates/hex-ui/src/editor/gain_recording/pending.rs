@@ -188,22 +188,16 @@ impl EditorView {
         };
         // Build the exact expected lane from the immutable source. Equality is
         // only an installation check AFTER our typed request's exact terminal.
-        let Some(owner) = state.project.track(track) else {
-            return;
-        };
-        let mut lane = owner.gain_lane().clone();
-        let mut epoch = expected_epoch;
-        for span in &spans {
-            let next = span.context.recording_epoch;
-            match lane.with_touch(epoch, span.clone()) {
-                Ok(next_lane) => lane = next_lane,
-                Err(reason) => {
-                    self.error = Some(format!("gain take retained · {reason}").into());
-                    return;
-                }
+        let lane = match state
+            .project
+            .gain_lane_after_take(track, expected_epoch, spans.clone())
+        {
+            Ok(lane) => lane,
+            Err(reason) => {
+                self.error = Some(format!("gain take retained · {reason}").into());
+                return;
             }
-            epoch = next;
-        }
+        };
         let request = Request::GainLane {
             project_generation: take.target.project_generation,
             revision: take.target.canonical_revision,

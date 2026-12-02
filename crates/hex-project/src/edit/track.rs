@@ -113,43 +113,8 @@ impl Project {
                 expected_epoch,
                 spans,
             } => {
-                if spans.is_empty() || spans.len() > crate::MAX_GAIN_TOUCH_SPANS_PER_TRACK {
-                    return Err(Invalid("gain touch take span count is outside its bound"));
-                }
-                if self
-                    .track(track)
-                    .ok_or(Invalid("track no longer exists"))?
-                    .gain_lane
-                    .recording_epoch
-                    != expected_epoch
-                {
-                    return Err(Invalid("gain touch replacement epoch is stale"));
-                }
-                let mut epoch = expected_epoch;
-                for span in &spans {
-                    span.validate()?;
-                    if span.context.recording_epoch <= epoch {
-                        return Err(Invalid("gain touch take epochs must strictly increase"));
-                    }
-                    if span.context.sample_rate != self.sample_rate {
-                        return Err(Invalid("gain touch sample rate differs from project"));
-                    }
-                    epoch = span.context.recording_epoch;
-                }
-                // Other lanes cannot change between passes. Admit each
-                // intermediate lane, then publish only the completed take.
-                let available = self.available_gain_units(track)?;
-                let owner = self.track_mut(track)?;
-                let mut passes = spans.into_iter();
-                let first = passes.next().ok_or(Invalid("gain touch take is empty"))?;
-                let mut lane =
-                    owner
-                        .gain_lane
-                        .with_touch_budget(expected_epoch, first, available)?;
-                for span in passes {
-                    lane = lane.with_touch_budget(lane.recording_epoch(), span, available)?;
-                }
-                owner.gain_lane = lane;
+                let lane = self.gain_lane_after_take(track, expected_epoch, spans)?;
+                self.track_mut(track)?.gain_lane = lane;
                 Ok(Created::None)
             }
             Command::SpliceGainTouch {
