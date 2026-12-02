@@ -354,9 +354,7 @@ fn midi_fragments(
                 .filter(|n| *n <= crate::MAX_NOTES)
                 .ok_or(Invalid("midi note limit reached"))?;
             fragment.id = crate::ClipId(take_id(next_id)?);
-            for note in &mut std::sync::Arc::make_mut(&mut fragment.source).notes {
-                note.id = crate::NoteId(take_id(next_id)?);
-            }
+            super::splice::assign_note_ids(&mut fragment, next_id)?;
             fragment.start = preview.map_beat(fragment.start)?;
             result.push(fragment);
         }

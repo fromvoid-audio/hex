@@ -1049,7 +1049,6 @@ pub(super) fn paste(
                         .checked_add(item.beat_offset.raw())
                         .ok_or(Invalid("pasted section midi start overflow"))?,
                 );
-                super::splice::assign_note_ids(&mut fragment, &mut next_id)?;
                 super::splice::add_notes(&mut note_count, fragment.notes().len())?;
                 clip_count = clip_count
                     .checked_add(1)
@@ -1057,6 +1056,7 @@ pub(super) fn paste(
                     .ok_or(Invalid("clip limit reached"))?;
                 midi.try_reserve(1)
                     .map_err(|_| Invalid("could not reserve pasted section midi"))?;
+                super::splice::assign_note_ids(&mut fragment, &mut next_id)?;
                 midi.push(fragment);
             }
         }
