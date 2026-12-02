@@ -39,24 +39,36 @@ pub(crate) fn materialize_section_range(
     clip: &MidiClip,
     start: u64,
     end: u64,
-    mut remaining: usize,
+    remaining: usize,
 ) -> Result<MidiClip, Invalid> {
-    let left = start
-        .checked_sub(clip.start().raw())
-        .ok_or(Invalid("midi section precedes clip"))?;
-    let right = end
-        .checked_sub(clip.start().raw())
-        .ok_or(Invalid("midi section precedes clip"))?;
-    let playback = clip.source_playback()?;
-    for note in clip.notes() {
-        let occurrences = playback.note_occurrences(note.start, note.duration)?;
-        remaining = remaining
-            .checked_sub(occurrences.overlapping(left, right)?.len())
-            .ok_or(Invalid("midi section expansion exceeds note limit"))?;
-    }
-    materialize_overwrite_ranges(clip, &[(start, end)])?
+    materialize_section_ranges(clip, &[(start, end)], remaining)?
         .pop()
         .ok_or(Invalid("midi section produced no range"))
+}
+
+/// Reorder cuts produce adjacent slices. A gate straddling a boundary
+/// consumes one note in each slice, so budget each separately.
+pub(crate) fn materialize_section_ranges(
+    clip: &MidiClip,
+    ranges: &[(u64, u64)],
+    mut remaining: usize,
+) -> Result<Vec<MidiClip>, Invalid> {
+    let playback = clip.source_playback()?;
+    for &(start, end) in ranges {
+        let left = start
+            .checked_sub(clip.start().raw())
+            .ok_or(Invalid("midi section precedes clip"))?;
+        let right = end
+            .checked_sub(clip.start().raw())
+            .ok_or(Invalid("midi section precedes clip"))?;
+        for note in clip.notes() {
+            let occurrences = playback.note_occurrences(note.start, note.duration)?;
+            remaining = remaining
+                .checked_sub(occurrences.overlapping(left, right)?.len())
+                .ok_or(Invalid("midi section expansion exceeds note limit"))?;
+        }
+    }
+    materialize_overwrite_ranges(clip, ranges)
 }
 
 /// Materialize all retained non-prefix ranges in one bounded occurrence pass.
