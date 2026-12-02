@@ -1,0 +1,223 @@
+//! Device chain selection listeners and multi-device drag duplicate/reorder helpers.
+use super::*;
+
+pub(in crate::editor) fn chain_ids(
+    project: &hex_project::Project,
+    owner: DevicePanelOwner,
+) -> Vec<DeviceId> {
+    match owner {
+        DevicePanelOwner::Track(id) => project
+            .track(id)
+            .map(|track| {
+                track
+                    .ordered_device_chain()
+                    .map(|node| match node {
+                        hex_project::TrackDeviceRef::MidiProcessor(item)
+                        | hex_project::TrackDeviceRef::Instrument(item)
+                        | hex_project::TrackDeviceRef::Effect(item) => item.id(),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default(),
+        DevicePanelOwner::Main => project
+            .main_devices()
+            .iter()
+            .map(hex_project::Device::id)
+            .collect(),
+        DevicePanelOwner::Return(id) => project
+            .return_tracks()
+            .iter()
+            .find(|track| track.id() == id)
+            .map(|track| {
+                track
+                    .devices()
+                    .iter()
+                    .map(hex_project::Device::id)
+                    .collect()
+            })
+            .unwrap_or_default(),
+        DevicePanelOwner::Source(_) => Vec::new(),
+    }
+}
+
+pub(in crate::editor) fn project_owner(
+    owner: DevicePanelOwner,
+) -> Option<hex_project::DeviceChainOwner> {
+    match owner {
+        DevicePanelOwner::Track(id) => Some(hex_project::DeviceChainOwner::Track(id)),
+        DevicePanelOwner::Main => Some(hex_project::DeviceChainOwner::Main),
+        DevicePanelOwner::Return(id) => Some(hex_project::DeviceChainOwner::Return(id)),
+        DevicePanelOwner::Source(_) => None,
+    }
+}
+
+// Capture selection before nested controls consume their pointer event. Selection
+// is local view state and never finalizes or dispatches a parameter edit.
+pub(in crate::editor) fn device_selection_listener(
+    device: DeviceId,
+    generation: u64,
+    owner: Option<DevicePanelOwner>,
+    cx: &Context<EditorView>,
+) -> impl Fn(&gpui::MouseDownEvent, &mut Window, &mut App) + 'static {
+    cx.listener(move |view, event: &gpui::MouseDownEvent, _, cx| {
+        if event.button != MouseButton::Left
+            || view.project_generation != generation
+            || view.device_panel.owner != owner
+        {
+            return;
+        }
+        if event.click_count == 2
+            && event.modifiers == gpui::Modifiers::default()
+            && fold::header_selection(view, device).is_some()
+        {
+            return;
+        }
+        let Some(state) = view.state.as_ref() else {
+            return;
+        };
+        let Some(owner) = owner else {
+            return;
+        };
+        let order = chain_ids(&state.project, owner);
+        let members: Vec<_> = if view.device_panel.is_selected(device) {
+            order
+                .iter()
+                .copied()
+                .filter(|id| view.device_panel.is_selected(*id))
+                .collect()
+        } else {
+            vec![device]
+        };
+        view.device_panel.drag_selection =
+            hex_project::DeviceSelectionIds::new(&members)
+                .ok()
+                .map(|selected| DeviceDragSelection {
+                    generation,
+                    revision: state.revision,
+                    owner,
+                    device,
+                    selected,
+                });
+        if event.modifiers.alt && view.device_panel.is_selected(device) {
+            view.device_panel.cancel_duplicate_selection_update();
+            if let Some(previous) = view.device_panel.selected_device {
+                view.device_panel.selected_others.insert(previous);
+            }
+            view.device_panel.selected_others.remove(&device);
+            view.device_panel.selected_device = Some(device);
+        } else {
+            view.device_panel
+                .select_click(device, &order, event.modifiers);
+        }
+        cx.notify();
+    })
+}
+
+pub(in crate::editor) fn duplicate_device_action(
+    project: &hex_project::Project,
+    owner: DevicePanelOwner,
+    selected: hex_project::DeviceSelectionIds,
+    destination: hex_project::DeviceChainOwner,
+    before: Option<DeviceId>,
+) -> Result<hex_session::service::DeviceClipboardAction, &'static str> {
+    let copies_instrument = match owner {
+        DevicePanelOwner::Track(id) => project
+            .track(id)
+            .and_then(|track| track.instrument())
+            .is_some_and(|device| selected.ids().contains(&device.id())),
+        _ => false,
+    };
+    if copies_instrument
+        && !matches!(
+            destination,
+            hex_project::DeviceChainOwner::Track(id)
+                if project.track(id).is_some_and(|track|
+                    !track.is_group() && track.instrument().is_none())
+        )
+    {
+        return Err("destination cannot accept another instrument");
+    }
+    Ok(hex_session::service::DeviceClipboardAction::Duplicate {
+        source: project_owner(owner).ok_or("source view does not support device copying")?,
+        selected,
+        destination,
+        before,
+    })
+}
+
+impl EditorView {
+    pub(in crate::editor) fn device_drag_selection(
+        &self,
+        drag: &drag::NativeDeviceDrag,
+    ) -> Option<(DevicePanelOwner, &hex_project::DeviceSelectionIds)> {
+        let drag::NativeDeviceDragSource::Existing { device, .. } = drag.source else {
+            return None;
+        };
+        let snapshot = self.device_panel.drag_selection.as_ref()?;
+        (snapshot.device == device
+            && snapshot.generation == drag.project_generation
+            && snapshot.revision == drag.revision)
+            .then_some((snapshot.owner, &snapshot.selected))
+    }
+
+    pub(in crate::editor) fn duplicate_device_drag_request(
+        &self,
+        drag: &drag::NativeDeviceDrag,
+        destination: hex_project::DeviceChainOwner,
+        before: Option<DeviceId>,
+    ) -> Result<Request, &'static str> {
+        let (owner, selected) = self
+            .device_drag_selection(drag)
+            .ok_or("device copy canceled · selection changed")?;
+        let project = &self
+            .state
+            .as_ref()
+            .ok_or("device copy canceled · project changed")?
+            .project;
+        Ok(Request::DeviceClipboard {
+            project_generation: drag.project_generation,
+            revision: drag.revision,
+            action: duplicate_device_action(project, owner, selected.clone(), destination, before)?,
+        })
+    }
+
+    pub(in crate::editor) fn reorder_selected_devices_on_drop(
+        &mut self,
+        drag: &drag::NativeDeviceDrag,
+        owner: DevicePanelOwner,
+        before: Option<DeviceId>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let drag::NativeDeviceDragSource::Existing { device, .. } = drag.source else {
+            return false;
+        };
+        let Some((source, selected)) = self.device_drag_selection(drag) else {
+            return false;
+        };
+        if source != owner || selected.ids().len() < 2 {
+            return false;
+        }
+        let selected = selected.clone();
+        self.clear_native_device_drag(drag);
+        let Some(project_owner) = project_owner(owner) else {
+            return false;
+        };
+        if self.enqueue_device_barrier(Request::ReorderDevices {
+            project_generation: drag.project_generation,
+            revision: drag.revision,
+            owner: project_owner,
+            selected: selected.clone(),
+            before,
+        }) {
+            self.device_panel.select_only(Some(device));
+            self.device_panel
+                .selected_others
+                .extend(selected.ids().iter().copied().filter(|id| *id != device));
+            self.error = None;
+            self.device_panel.message = None;
+            self.status = "moving devices".into();
+        }
+        cx.notify();
+        true
+    }
+}

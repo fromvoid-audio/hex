@@ -1,0 +1,226 @@
+//! Drop-target geometry, card sizing, replace-pad layout, and drop resolution.
+use super::*;
+
+// The panel appends at the tail or replaces the existing instrument in place.
+pub(in crate::editor) fn sample_insertion_marker() -> Div {
+    div()
+        .absolute()
+        .left_0()
+        .top(px(DEVICE_CHAIN_PADDING))
+        .w(px(2.0))
+        .h(px(DEVICE_FRAME_HEIGHT - DEVICE_CHAIN_PADDING))
+        // GPUI applies drag styles only to elements with a hitbox.
+        .group("sampler-drop-insertion")
+        .group_drag_over::<drag::BrowserAudioDrag>("sampler-drop-panel", |style| {
+            style.bg(rgb(theme::color(theme::PaletteRole::Secondary)))
+        })
+}
+
+#[derive(Clone)]
+pub(in crate::editor) struct DeviceCardDropGeometry {
+    pub(in crate::editor) track: TrackId,
+    pub(in crate::editor) device: DeviceId,
+    pub(in crate::editor) class: NativeDeviceClass,
+    pub(in crate::editor) width: f32,
+    pub(in crate::editor) next: Option<DeviceId>,
+    pub(in crate::editor) first: Option<DeviceId>,
+    pub(in crate::editor) visible_chain_bounds:
+        std::rc::Rc<std::cell::RefCell<Option<Bounds<Pixels>>>>,
+    /// Accepts browser sample drops that load or replace its sample.
+    pub(in crate::editor) is_sampler: bool,
+    pub(in crate::editor) replace_vst3: bool,
+}
+
+pub(in crate::editor) fn device_card_width(
+    view: &EditorView,
+    class: NativeDeviceClass,
+    device: &hex_project::Device,
+) -> f32 {
+    if view.device_panel.collapsed.contains(&device.id()) {
+        return fold::CARD_WIDTH;
+    }
+    let type_id = device.state().type_id();
+    let frame_width = match (class, type_id.as_str().ok()) {
+        (NativeDeviceClass::Instrument, Some("hex.instrument.operator")) => {
+            operator_panel::frame_width(
+                view.device_panel
+                    .operator_pages
+                    .get(&device.id())
+                    .copied()
+                    .unwrap_or_default(),
+            )
+        }
+        (NativeDeviceClass::Instrument, Some("hex.instrument.sampler")) => {
+            crate::device_composition::SAMPLER_FRAME_WIDTH
+        }
+        (NativeDeviceClass::Effect, Some("hex.utility")) => UTILITY_FRAME_WIDTH,
+        (NativeDeviceClass::Effect, Some("hex.eq8" | "hex.eq")) => eq8_panel::FRAME_WIDTH,
+        (NativeDeviceClass::Effect, Some("hex.saturator")) => saturator_panel::FRAME_WIDTH,
+        (NativeDeviceClass::Effect, Some("hex.limiter")) => limiter_panel::FRAME_WIDTH,
+        (NativeDeviceClass::Effect, Some("hex.compressor")) => compressor_panel::FRAME_WIDTH,
+        (NativeDeviceClass::Effect, Some("hex.filter")) => filter_panel::FRAME_WIDTH,
+        (NativeDeviceClass::Effect, Some("hex.gate")) => gate_panel::FRAME_WIDTH,
+        (NativeDeviceClass::Effect, Some("hex.reverb")) => reverb_panel::FRAME_WIDTH,
+        (NativeDeviceClass::Effect, Some("hex.delay")) => delay_panel::FRAME_WIDTH,
+        (NativeDeviceClass::Effect, Some("hex.auto-pan")) => auto_pan_panel::FRAME_WIDTH,
+        (NativeDeviceClass::Effect, Some("hex.chorus")) => chorus_panel::FRAME_WIDTH,
+        (NativeDeviceClass::Effect, Some("hex.overdrive")) => overdrive_panel::FRAME_WIDTH,
+        (NativeDeviceClass::Effect, Some("hex.rattle")) => rattle_panel::FRAME_WIDTH,
+        (NativeDeviceClass::Effect, Some("hex.shifter")) => shifter_panel::FRAME_WIDTH,
+        _ => package_panel::frame_width(view.device_panel.package_schemas.get(&device.id())),
+    };
+    frame_width + hex_widgets::DEVICE_FRAME_HEADER_WIDTH + device_meter::WIDTH
+}
+
+pub(in crate::editor) const REPLACE_PAD_WIDTH: f32 = 64.0;
+pub(in crate::editor) const REPLACE_PAD_HEIGHT: f32 = 22.0;
+pub(in crate::editor) const REPLACE_PAD_TOP: f32 = 6.0;
+
+pub(in crate::editor) fn with_replace_pad(
+    card: Stateful<Div>,
+    selector: impl FnOnce() -> String + 'static,
+    selected: bool,
+) -> Stateful<Div> {
+    card.child(
+        div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(px(REPLACE_PAD_TOP))
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .debug_selector(selector)
+                    .w(px(REPLACE_PAD_WIDTH))
+                    .h(px(REPLACE_PAD_HEIGHT))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .border_1()
+                    .border_color(rgb(theme::color(if selected {
+                        theme::PaletteRole::Secondary
+                    } else {
+                        theme::PaletteRole::Border
+                    })))
+                    .bg(rgb(theme::color(if selected {
+                        theme::PaletteRole::Hover
+                    } else {
+                        theme::PaletteRole::Surface
+                    })))
+                    .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                    .child(theme::text("replace")),
+            ),
+    )
+}
+
+pub(in crate::editor) fn replace_pad_bounds(card: Bounds<Pixels>) -> Bounds<Pixels> {
+    Bounds {
+        origin: gpui::point(
+            card.center().x - px(REPLACE_PAD_WIDTH) / 2.0,
+            card.origin.y + px(REPLACE_PAD_TOP),
+        ),
+        size: gpui::size(px(REPLACE_PAD_WIDTH), px(REPLACE_PAD_HEIGHT)),
+    }
+}
+
+pub(in crate::editor) fn is_track_vst3_replacement_leaf(
+    track: &hex_project::Track,
+    id: DeviceId,
+) -> bool {
+    if track.is_group() {
+        return false;
+    }
+    let devices = track.devices();
+    devices.iter().enumerate().any(|(index, device)| {
+        device.id() == id
+            && device.parent().is_none()
+            && device.state().type_id() == hex_lattice_contract::VST3_DEVICE_TYPE_ID
+            && devices
+                .get(index + 1)
+                .is_none_or(|next| next.parent() != Some(id))
+    })
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::editor) fn resolve_device_card_drop_target(
+    source: &drag::NativeDeviceDragSource,
+    class: NativeDeviceClass,
+    inside: bool,
+    in_vst3_replace_pad: bool,
+    in_left_half: bool,
+    left_target: drag::NativeDeviceDropTarget,
+    right_target: drag::NativeDeviceDropTarget,
+    front_target: drag::NativeDeviceDropTarget,
+    replacement_target: drag::NativeDeviceDropTarget,
+) -> Option<drag::NativeDeviceDropTarget> {
+    if !inside {
+        return None;
+    }
+    if in_vst3_replace_pad && source.is_catalog_vst3_effect() {
+        return Some(replacement_target);
+    }
+    if matches!(
+        source,
+        drag::NativeDeviceDragSource::Browser {
+            class: NativeDeviceClass::Instrument,
+            ..
+        }
+    ) || source.is_catalog_vst3_instrument()
+    {
+        return Some(if class == NativeDeviceClass::Instrument {
+            replacement_target
+        } else {
+            front_target
+        });
+    }
+    if source.is_catalog_vst3_effect() && class == NativeDeviceClass::Instrument {
+        return Some(right_target);
+    }
+    Some(if in_left_half {
+        left_target
+    } else {
+        right_target
+    })
+}
+
+pub(in crate::editor) fn device_move_would_be_noop(
+    project: &hex_project::Project,
+    device: DeviceId,
+    target_track: TrackId,
+    before: Option<DeviceId>,
+) -> bool {
+    let Some(source_track) = project.tracks().iter().find(|track| {
+        track.ordered_device_chain().any(|node| match node {
+            hex_project::TrackDeviceRef::MidiProcessor(candidate)
+            | hex_project::TrackDeviceRef::Instrument(candidate)
+            | hex_project::TrackDeviceRef::Effect(candidate) => candidate.id() == device,
+        })
+    }) else {
+        return false;
+    };
+    if source_track.id() != target_track {
+        return false;
+    }
+    if before == Some(device) {
+        return true;
+    }
+    let current: Vec<_> = source_track
+        .ordered_device_chain()
+        .map(|node| match node {
+            hex_project::TrackDeviceRef::MidiProcessor(candidate)
+            | hex_project::TrackDeviceRef::Instrument(candidate)
+            | hex_project::TrackDeviceRef::Effect(candidate) => candidate.id(),
+        })
+        .collect();
+    let mut moved: Vec<_> = current
+        .iter()
+        .copied()
+        .filter(|candidate| *candidate != device)
+        .collect();
+    let destination = before
+        .and_then(|anchor| moved.iter().position(|candidate| *candidate == anchor))
+        .unwrap_or(moved.len());
+    moved.insert(destination, device);
+    moved == current
+}
