@@ -1281,3 +1281,49 @@ fn stopped_releases_and_held_notes_ignore_a_moved_cursor() {
         [(60, 25_000), (62, 13_000), (64, 37_000)]
     );
 }
+
+#[test]
+fn linked_overdub_requires_explicit_detachment_and_preserves_sibling_notes() {
+    let (mut editor, track) = instrument_project();
+    let note = MidiNoteInsert {
+        active: true,
+        start: BeatTime::ZERO,
+        duration: BeatTime::ONE,
+        pitch: 60,
+        channel: 0,
+        velocity: 90,
+    };
+    let length = BeatTime::from_quarters(4).unwrap();
+    editor
+        .execute(Command::PlaceMidiClipWithNotes {
+            track,
+            start: BeatTime::ZERO,
+            length,
+            notes: vec![note],
+        })
+        .unwrap();
+    let clip = editor.project().track(track).unwrap().midi_clips()[0].id();
+    editor
+        .execute(Command::DuplicateAliasClips(vec![clip]))
+        .unwrap();
+    let plan = |project: &Project| {
+        overdub::build_overdub_or_place_command(
+            project,
+            track,
+            BeatTime::ZERO,
+            length.raw(),
+            CapturedNoteBatch::Plain(vec![MidiNoteInsert { pitch: 64, ..note }]),
+        )
+    };
+    assert!(plan(editor.project()).unwrap_err().contains("unique"));
+    assert!(editor.project().clip_alias(clip).is_some());
+    editor
+        .execute(Command::MakeClipsUnique(vec![clip]))
+        .unwrap();
+    editor.execute(plan(editor.project()).unwrap()).unwrap();
+    let clips = editor.project().track(track).unwrap().midi_clips();
+    assert_eq!(clips.len(), 2);
+    for c in clips {
+        assert_eq!(c.notes().len(), if c.id() == clip { 2 } else { 1 });
+    }
+}
