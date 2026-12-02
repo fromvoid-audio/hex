@@ -52,6 +52,13 @@ pub(super) struct CaptureMidiIngress {
 }
 
 impl CaptureMidiIngress {
+    #[cfg(test)]
+    pub(super) fn for_test_track(track: TrackId) -> (Arc<Self>, Receiver<CaptureMidiEvent>) {
+        let (input, rx) = Self::new();
+        input.update_snapshot(1, Some(track), false, 0, 48_000, false);
+        (input, rx)
+    }
+
     fn new() -> (Arc<Self>, Receiver<CaptureMidiEvent>) {
         let (tx, rx) = mpsc::sync_channel(MAX_CAPTURE_EVENTS);
         let ingress = Arc::new(Self {
