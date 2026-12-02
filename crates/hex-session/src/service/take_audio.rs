@@ -17,6 +17,30 @@ pub struct TakeSource<'a> {
     pub sample_rate: u32,
 }
 
+// The general-purpose reader intentionally stays on an open descriptor
+// after a rename. A recorder selection is tied to a particular named take.
+fn read_block(
+    source: &mut WavFrameReader,
+    at: u64,
+    out: &mut [[f32; 2]],
+    end: u64,
+) -> Result<(), String> {
+    let got = source
+        .read_frames_into(at, out)
+        .map_err(|error| error.to_string())?;
+    #[cfg(test)]
+    take_block_hook::run();
+    if got != out.len()
+        || (at + got as u64 == end
+            && !source
+                .path_matches_open_file()
+                .map_err(|error| error.to_string())?)
+    {
+        return Err("the retained take changed".into());
+    }
+    Ok(())
+}
+
 fn open(take: TakeSource<'_>, window: usize) -> Result<WavFrameReader, String> {
     let source = WavFrameReader::open(
         take.path,
@@ -47,12 +71,7 @@ pub fn peaks(take: TakeSource<'_>, cancel: &AtomicBool) -> Result<Vec<f32>, Stri
             return Err("take overview canceled".into());
         }
         let count = (take.frames - cursor).min(READ_BLOCK as u64) as usize;
-        let got = source
-            .read_frames_into(cursor, &mut buffer[..count])
-            .map_err(|error| error.to_string())?;
-        if got != count {
-            return Err("the retained take changed".into());
-        }
+        read_block(&mut source, cursor, &mut buffer[..count], take.frames)?;
         // The scalar overview uses equal horizontal intervals. A single
         // read can span hundreds of bins on a short take.
         let mut samples = &buffer[..count];
@@ -117,12 +136,12 @@ pub fn decode_cancellable(
         let start = pcm.len();
         let length = (count - start).min(READ_BLOCK);
         pcm.resize(start + length, [0.; 2]);
-        let got = source
-            .read_frames_into(range.start + start as u64, &mut pcm[start..])
-            .map_err(|e| e.to_string())?;
-        if got != length {
-            return Err("the retained take changed".into());
-        }
+        read_block(
+            &mut source,
+            range.start + start as u64,
+            &mut pcm[start..],
+            range.end,
+        )?;
     }
     let audio = Audio::new(take.sample_rate, pcm).map_err(|error| error.to_string())?;
     hex_media::resample_cancellable(
@@ -161,15 +180,8 @@ pub fn preview_excerpt(
             .start
             .checked_add(summary.processed)
             .ok_or("take range overflows")?;
-        let got = source
-            .read_frames_into(at, &mut buffer[..count])
-            .map_err(|error| error.to_string())?;
-        if got != count {
-            return Err("the retained take changed".into());
-        }
+        read_block(&mut source, at, &mut buffer[..count], range.end)?;
         summary.observe(&buffer[..count]).map_err(str::to_owned)?;
-        #[cfg(test)]
-        preview_block_hook::run();
     }
     if cancel.load(Ordering::Relaxed) {
         return Err("take preview canceled".into());
@@ -332,17 +344,20 @@ pub fn prepare_excerpt(
         .with_file_name(format!("{stem}-{stamp}-{serial}.wav"));
     let report =
         hex_export::write_float_wav_new(&path, take.sample_rate, frames, cancel, |output| {
-            let at = range
-                .start
-                .checked_add(summary.processed)
-                .ok_or(ExportError::Invalid("take range overflows"))?;
-            let got = source
-                .read_frames_into(at, output)
-                .map_err(|error| ExportError::Media(error.to_string()))?;
-            if got != output.len() {
-                return Err(ExportError::Invalid("the retained take changed"));
+            // Pipelined WAV writes request larger blocks than the bounded
+            // recorder reader. Never let the writer set the read window.
+            for window in output.chunks_mut(READ_BLOCK) {
+                if cancel.load(Ordering::Relaxed) {
+                    return Err(ExportError::Cancelled);
+                }
+                let at = range
+                    .start
+                    .checked_add(summary.processed)
+                    .ok_or(ExportError::Invalid("take range overflows"))?;
+                read_block(&mut source, at, window, range.end).map_err(ExportError::Media)?;
+                summary.observe(window).map_err(ExportError::Invalid)?;
             }
-            summary.observe(output).map_err(ExportError::Invalid)
+            Ok(())
         })
         .map_err(|error| super::export_error_text(&error))?;
     let retained_stage = report.retained_stage;
@@ -382,7 +397,7 @@ pub fn prepare_excerpt(
 }
 
 #[cfg(test)]
-mod preview_block_hook {
+mod take_block_hook {
     use std::cell::RefCell;
     type Hook = Box<dyn FnOnce()>;
     thread_local! { static HOOK: RefCell<Option<Hook>> = const { RefCell::new(None) }; }
@@ -518,6 +533,86 @@ mod tests {
             assert_eq!(*frame, [f32::from(pcm[3 + i]) / 32768.0; 2]);
         }
         assert_eq!(actual.frames().len(), 8196);
+    }
+
+    #[test]
+    fn long_excerpts_publish_exact_pcm_across_wav_pipeline_blocks() {
+        let dir = TestDir::new();
+        let path = dir.0.join("long.wav");
+        let pcm: Vec<i16> = (0..33_000).map(|i| (i * 11) as i16).collect();
+        std::fs::write(&path, wav_mono(&pcm)).unwrap();
+        let take = TakeSource {
+            path: &path,
+            frames: 33_000,
+            sample_rate: 48_000,
+        };
+        for length in [8191, 8192, 32769] {
+            let range = 17..17 + length;
+            let cancel = AtomicBool::new(false);
+            let preview = preview_excerpt(take, range.clone(), 48_000, &cancel).unwrap();
+            let published = prepare_excerpt(take, range, 48_000, &cancel).unwrap();
+            assert_eq!(published.preview.waveform.bins(), preview.waveform.bins());
+            let wav = hex_media::decode_wav_file(
+                &published.path,
+                hex_media::Limits::new(1 << 20, 33_000),
+            )
+            .unwrap();
+            assert_eq!(wav.frames(), length as usize);
+            for (i, frame) in wav.audio().frames().iter().enumerate() {
+                assert_eq!(*frame, [f32::from(pcm[17 + i]) / 32768.; 2]);
+            }
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn replacing_a_take_during_preparation_never_publishes_stale_audio() {
+        for operation in 0..4 {
+            let dir = TestDir::new();
+            let path = dir.0.join("take.wav");
+            std::fs::write(&path, wav_mono(&[0; 8195])).unwrap();
+            let take = TakeSource {
+                path: &path,
+                frames: 8195,
+                sample_rate: 48_000,
+            };
+            let original = path.clone();
+            let _guard = super::take_block_hook::install(move || {
+                let modified = std::fs::metadata(&original).unwrap().modified().unwrap();
+                std::fs::rename(&original, original.with_extension("old")).unwrap();
+                std::fs::write(&original, wav_mono(&[1; 8195])).unwrap();
+                std::fs::File::options()
+                    .write(true)
+                    .open(&original)
+                    .unwrap()
+                    .set_modified(modified)
+                    .unwrap();
+            });
+            let running = AtomicBool::new(false);
+            let result = match operation {
+                0 => super::peaks(take, &running).map(|_| ()),
+                1 => decode(take, 0..8195, 48_000).map(|_| ()),
+                2 => preview_excerpt(take, 0..8195, 48_000, &running).map(|_| ()),
+                _ => prepare_excerpt(take, 0..8195, 48_000, &running).map(|_| ()),
+            };
+            let reason = result.unwrap_err();
+            assert!(
+                reason.contains("changed"),
+                "operation {operation}: {reason}"
+            );
+            assert_eq!(
+                std::fs::read_dir(&dir.0)
+                    .unwrap()
+                    .filter(|p| p
+                        .as_ref()
+                        .unwrap()
+                        .path()
+                        .extension()
+                        .is_some_and(|ext| ext == "wav"))
+                    .count(),
+                1
+            );
+        }
     }
 
     #[test]
@@ -739,7 +834,7 @@ mod tests {
         };
         let cancel = std::sync::Arc::new(AtomicBool::new(false));
         let signal = cancel.clone();
-        let _hook = preview_block_hook::install(move || signal.store(true, Ordering::Relaxed));
+        let _hook = take_block_hook::install(move || signal.store(true, Ordering::Relaxed));
         let error = preview_excerpt(take, 0..frames.len() as u64, 48_000, &cancel).unwrap_err();
         assert!(error.contains("canceled"), "{error}");
         assert_eq!(std::fs::read(&path).unwrap(), bytes);
