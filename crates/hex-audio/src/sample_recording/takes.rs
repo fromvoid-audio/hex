@@ -85,14 +85,11 @@ pub fn write_takes(mut reader: Reader, directory: &Path) -> io::Result<Takes> {
                     write_error = Some(io::Error::other("sample recording packet is incomplete"));
                     return;
                 };
-                for (bytes, frame) in encoded.chunks_exact_mut(8).zip(samples) {
-                    bytes[..4].copy_from_slice(&frame[0].to_le_bytes());
-                    bytes[4..].copy_from_slice(&frame[1].to_le_bytes());
-                }
+                let bytes = encode_frames(samples, &mut encoded);
                 #[cfg(all(test, target_os = "macos", target_arch = "aarch64"))]
-                let result = write_fault::packet(file, layer, written, &encoded[..frames * 8]);
+                let result = write_fault::packet(file, layer, written, bytes);
                 #[cfg(not(all(test, target_os = "macos", target_arch = "aarch64")))]
-                let result = file.write_all(&encoded[..frames * 8]);
+                let result = file.write_all(bytes);
                 if let Err(error) = result {
                     write_error = Some(error);
                     return;
@@ -148,6 +145,15 @@ pub fn write_takes(mut reader: Reader, directory: &Path) -> io::Result<Takes> {
         end,
         write_error,
     })
+}
+
+/// Pack a validated stereo block into the caller's packet-sized scratch space.
+pub(crate) fn encode_frames<'a>(frames: &[[f32; 2]], scratch: &'a mut [u8]) -> &'a [u8] {
+    let bytes = &mut scratch[..std::mem::size_of_val(frames)];
+    for (out, sample) in bytes.chunks_exact_mut(4).zip(frames.as_flattened()) {
+        out.copy_from_slice(&sample.to_le_bytes());
+    }
+    bytes
 }
 
 fn finalize(file: &mut File, rate: u32, written: u64) -> io::Result<()> {

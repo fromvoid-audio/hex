@@ -3,7 +3,9 @@
 //! Arrangement clock or evidence of physical input/output synchronization.
 use super::{Block, FRAMES, InputCapture, InputConfig, InputEnd};
 use crate::input_devices::InputDeviceId;
-use crate::sample_recording::takes::{FRAME_BYTES, HEADER, MAX_FRAMES, write_header};
+use crate::sample_recording::takes::{
+    FRAME_BYTES, HEADER, MAX_FRAMES, encode_frames, write_header,
+};
 use std::{
     fs::{File, OpenOptions},
     io::{self, Seek, SeekFrom, Write},
@@ -252,11 +254,7 @@ fn run_from<S: Source, W: Output>(
             source.stop();
             break InputTakeEnd::Storage(io::Error::other("could not reserve input timing index"));
         }
-        for (bytes, frame) in encoded.chunks_exact_mut(8).zip(&block.pcm[..count]) {
-            bytes[..4].copy_from_slice(&frame[0].to_le_bytes());
-            bytes[4..].copy_from_slice(&frame[1].to_le_bytes());
-        }
-        if let Err(error) = file.write_all(&encoded[..count * 8]) {
+        if let Err(error) = file.write_all(encode_frames(&block.pcm[..count], &mut encoded)) {
             source.stop();
             break InputTakeEnd::Storage(error);
         }
