@@ -197,39 +197,46 @@ pub(super) fn scan<R: Read + Seek>(
             let mut prev_sample: Option<u64> = None;
             let mut prev_offset: Option<u64> = None;
             let mut seen_placeholder = false;
-            let mut entry = [0_u8; 18];
-            for _ in 0..read_count {
-                read_exact_invalid(reader, &mut entry, "truncated FLAC SEEKTABLE")?;
-                let sample_number = u64::from_be_bytes([
-                    entry[0], entry[1], entry[2], entry[3], entry[4], entry[5], entry[6], entry[7],
-                ]);
-                if sample_number == u64::MAX {
-                    // Placeholder seekpoint; all subsequent seekpoints must also be placeholders.
-                    seen_placeholder = true;
-                    continue;
+            // Read whole entries together without consuming the next metadata
+            // block or allocating a second table. Ordering spans all batches.
+            let mut entries = [[0_u8; 18]; 256];
+            for start in (0..read_count).step_by(entries.len()) {
+                let size = (read_count - start).min(entries.len());
+                let batch = &mut entries[..size];
+                read_exact_invalid(reader, batch.as_flattened_mut(), "truncated FLAC SEEKTABLE")?;
+                for entry in batch {
+                    let sample_number = u64::from_be_bytes([
+                        entry[0], entry[1], entry[2], entry[3], entry[4], entry[5], entry[6],
+                        entry[7],
+                    ]);
+                    if sample_number == u64::MAX {
+                        // Placeholder seekpoint; all subsequent seekpoints must also be placeholders.
+                        seen_placeholder = true;
+                        continue;
+                    }
+                    if seen_placeholder {
+                        return Err(ImportError::Invalid(
+                            "misordered FLAC SEEKTABLE placeholder",
+                        ));
+                    }
+                    let stream_offset = u64::from_be_bytes([
+                        entry[8], entry[9], entry[10], entry[11], entry[12], entry[13], entry[14],
+                        entry[15],
+                    ]);
+                    let frame_samples = u16::from_be_bytes([entry[16], entry[17]]);
+                    if prev_sample.is_some_and(|prev| sample_number <= prev)
+                        || prev_offset.is_some_and(|prev| stream_offset < prev)
+                    {
+                        return Err(ImportError::Invalid("unsorted FLAC SEEKTABLE"));
+                    }
+                    prev_sample = Some(sample_number);
+                    prev_offset = Some(stream_offset);
+                    seektable.push(FlacSeekPoint {
+                        sample_number,
+                        stream_offset,
+                        frame_samples,
+                    });
                 }
-                if seen_placeholder {
-                    return Err(ImportError::Invalid(
-                        "misordered FLAC SEEKTABLE placeholder",
-                    ));
-                }
-                let stream_offset = u64::from_be_bytes([
-                    entry[8], entry[9], entry[10], entry[11], entry[12], entry[13], entry[14],
-                    entry[15],
-                ]);
-                let frame_samples = u16::from_be_bytes([entry[16], entry[17]]);
-                if prev_sample.is_some_and(|prev| sample_number <= prev)
-                    || prev_offset.is_some_and(|prev| stream_offset < prev)
-                {
-                    return Err(ImportError::Invalid("unsorted FLAC SEEKTABLE"));
-                }
-                prev_sample = Some(sample_number);
-                prev_offset = Some(stream_offset);
-                seektable.push(FlacSeekPoint {
-                    sample_number,
-                    stream_offset,
-                    frame_samples,
-                });
             }
         }
 

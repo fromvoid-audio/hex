@@ -1108,28 +1108,30 @@ fn overlapping_windows_without_seektable_do_not_rescan_the_prefix() {
     assert!(blocks <= 61 * 4, "decoded {blocks} FLAC blocks");
 }
 
+struct CountedInput<'a> {
+    data: Cursor<&'a [u8]>,
+    cap: usize,
+    seeks: usize,
+    read: usize,
+    calls: usize,
+}
+impl Read for CountedInput<'_> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        let size = out.len().min(self.cap);
+        let n = self.data.read(&mut out[..size])?;
+        self.read += n;
+        self.calls += 1;
+        Ok(n)
+    }
+}
+impl Seek for CountedInput<'_> {
+    fn seek(&mut self, at: SeekFrom) -> io::Result<u64> {
+        self.seeks += 1;
+        self.data.seek(at)
+    }
+}
 #[test]
 fn contiguous_flac_blocks_share_read_ahead_and_reset_checksums() {
-    struct Input<'a> {
-        data: Cursor<&'a [u8]>,
-        cap: usize,
-        seeks: usize,
-        read: usize,
-    }
-    impl Read for Input<'_> {
-        fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
-            let size = out.len().min(self.cap);
-            let n = self.data.read(&mut out[..size])?;
-            self.read += n;
-            Ok(n)
-        }
-    }
-    impl Seek for Input<'_> {
-        fn seek(&mut self, at: SeekFrom) -> io::Result<u64> {
-            self.seeks += 1;
-            self.data.seek(at)
-        }
-    }
     let samples: Vec<i32> = (0..4097).collect();
     let bytes = encode_test_flac(48_000, 1, 16, 32, &[samples], false, false);
     let len = bytes.len() as u64;
@@ -1140,7 +1142,8 @@ fn contiguous_flac_blocks_share_read_ahead_and_reset_checksums() {
     )
     .unwrap();
     for cap in [13, 4096] {
-        let mut reader = Input {
+        let mut reader = CountedInput {
+            calls: 0,
             data: Cursor::new(&bytes),
             cap,
             seeks: 0,
@@ -1242,5 +1245,45 @@ fn restored_samples_must_fit_before_playback_or_import() {
             .is_err()
         );
         assert_eq!(output, [[0.0; 2]; 2]);
+    }
+}
+
+#[test]
+fn seek_table_batches_bound_reads_and_validate_across_boundaries() {
+    for count in [257, 4096] {
+        let mut bytes = encode_test_flac(48_000, 1, 16, 16, &[vec![0; count * 16]], true, false);
+        let len = bytes.len() as u64;
+        for cap in [usize::MAX, 13] {
+            let mut reader = CountedInput {
+                data: Cursor::new(&bytes),
+                cap,
+                seeks: 0,
+                read: 0,
+                calls: 0,
+            };
+            let layout = scan(&mut reader, len, crate::MAX_RESIDENT_HEADER_COUNT).unwrap();
+            assert_eq!(layout.seektable.len(), count);
+            assert_eq!(
+                layout.seektable[count - 1].sample_number,
+                ((count - 1) * 16) as u64
+            );
+            assert_eq!(reader.read as u64, layout.first_frame_offset);
+            if cap == usize::MAX {
+                assert!(reader.calls <= 4 + count.div_ceil(256));
+            }
+        }
+        // STREAMINFO is followed by the table header and 18-byte entries.
+        let edge = 46 + 255 * 18;
+        bytes[edge..edge + 8].copy_from_slice(&u64::MAX.to_be_bytes());
+        assert!(matches!(
+            scan(
+                &mut Cursor::new(&bytes),
+                len,
+                crate::MAX_RESIDENT_HEADER_COUNT
+            ),
+            Err(ImportError::Invalid(
+                "misordered FLAC SEEKTABLE placeholder"
+            ))
+        ));
     }
 }
