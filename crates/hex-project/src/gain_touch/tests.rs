@@ -575,3 +575,36 @@ fn placement_preserves_held_event_origins_and_checks_end_overflow() {
     assert_eq!(moved.placed(beat(18)).unwrap(), retained);
     assert!(retained.placed(beat(u64::MAX - 9)).is_err());
 }
+
+#[test]
+fn matching_passes_equal_sequential_splices_and_refuse_intermediate_growth() {
+    let (editor, track) = fixture();
+    let passes = vec![
+        span(0, 40, 1, &[(0, 0.3), (25, 0.5)]),
+        span(10, 20, 2, &[(10, 1.2), (18, 0.2)]),
+        span(10, 20, 3, &[(10, 0.8)]),
+        span(10, 20, 4, &[(10, 0.7)]),
+        span(10, 15, 5, &[(10, 0.6)]),
+    ];
+    let project = editor.project();
+    let mut expected = project.track(track).unwrap().gain_lane().clone();
+    for pass in &passes {
+        expected = expected
+            .with_touch(expected.recording_epoch(), pass.clone())
+            .unwrap();
+    }
+    assert_eq!(
+        project.gain_lane_after_take(track, 0, passes).unwrap(),
+        expected
+    );
+
+    let mut snapshot = project.snapshot();
+    snapshot.tracks[0].gain_envelope = (0..1021).map(|i| point(i, 1.0)).collect();
+    let project = Project::from_snapshot(snapshot).unwrap();
+    let passes = vec![
+        span(10, 20, 1, &[(10, 0.5)]),
+        span(10, 20, 2, &[(10, 0.8), (15, 0.9)]),
+        span(10, 20, 3, &[(10, 0.4)]),
+    ];
+    assert!(project.gain_lane_after_take(track, 0, passes).is_err());
+}
