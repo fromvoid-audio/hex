@@ -1267,3 +1267,50 @@ fn a_flat_bucket_keeps_both_edges_when_the_lane_is_full() {
     assert_eq!(&points[..4], &samples[..4]);
     assert_eq!(points.len(), 8);
 }
+
+#[test]
+fn replacing_two_steps_on_a_full_lane_needs_no_extra_guards() {
+    let project = Project::new(48_000).unwrap();
+    let tempo = project.tempo_map();
+    let beat = |frame| tempo.frame_to_beat(frame).unwrap();
+    let lane: Vec<_> = (0..MAX_MIXER_AUTOMATION_POINTS_PER_LANE)
+        .map(|i| MixerAutomationPoint {
+            beat: beat(i as u64 * 100),
+            value: (i % 2) as f32,
+            outgoing: AutomationInterpolation::Step,
+        })
+        .collect();
+    let captured =
+        build_spliced_envelope(tempo, &lane, &[(beat(80), 1.0), (beat(205), 0.0)], true).unwrap();
+    assert_eq!(captured.len(), lane.len());
+    assert_eq!(captured[0], lane[0]);
+    assert_eq!(captured[3..], lane[3..]);
+    for (frame, expected) in [
+        (79, 0.0),
+        (80, 1.0),
+        (204, 1.0),
+        (205, 0.0),
+        (299, 0.0),
+        (300, 1.0),
+    ] {
+        assert_eq!(eval_envelope(&captured, beat(frame)), Some(expected));
+    }
+    let gain: Vec<_> = (0..MAX_GAIN_POINTS_PER_TRACK)
+        .map(|i| GainPoint {
+            beat: beat(i as u64 * 100),
+            gain: (i % 2) as f32,
+            incoming_gain: None,
+            outgoing: GainInterpolation::Step,
+        })
+        .collect();
+    let replaced =
+        build_spliced_gain_envelope(tempo, &gain, &[(beat(80), 1.0), (beat(205), 0.0)], false)
+            .unwrap();
+    assert_eq!(replaced.len(), gain.len());
+    assert_eq!(eval_gain_envelope(&replaced, beat(79)), Some(0.0));
+    assert_eq!(eval_gain_envelope(&replaced, beat(299)), Some(0.0));
+    // A changed end needs a restoration point and must still refuse.
+    assert!(
+        build_spliced_envelope(tempo, &lane, &[(beat(80), 0.0), (beat(205), 1.0)], true).is_err()
+    );
+}
