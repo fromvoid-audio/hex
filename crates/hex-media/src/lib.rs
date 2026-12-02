@@ -236,6 +236,8 @@ pub fn decode_wav_file_cancellable(
     let after = file_identity::Observation::of(&file.metadata()?);
     let file_identity = file_identity::stable_identity(before, after, bytes.len())?;
     let (audio, sample_rate, frames) = media::decode(&bytes, limits.max_frames, cancel)?;
+    cancelled(cancel)?;
+    before.confirm_path(&path)?;
     Ok(DecodedAudio {
         path,
         audio,
@@ -284,6 +286,7 @@ pub fn recover_wav_file(
     let file_identity = file_identity::stable_identity(before, after, bytes.len())?;
     let ((audio, sample_rate, frames), truncation) =
         media::decode_recoverable(&bytes, limits.max_frames, &NOT_CANCELLED)?;
+    before.confirm_path(&path)?;
     Ok((
         DecodedAudio {
             path,
