@@ -751,7 +751,7 @@ fn catalog_rebuild_reuses_a_captured_manifest_and_refuses_a_changed_file() {
     let (sources, pool, _, _) = build_catalog(&config, vec![definition()], &mut scratch, 0, &stop)
         .expect("touched rebuild");
     assert_eq!(pool.raw_page_reads(sources[0].asset_index), 3);
-    drop((sources, pool));
+    drop(pool);
     // A cached raw page keeps its exact conversion and source identity.
     let mut sources = sources;
     let source = &mut sources[0];

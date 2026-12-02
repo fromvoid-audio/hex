@@ -565,20 +565,38 @@ pub struct ConstructorPageLoan {
 /// Exact protected borrowed samples. No endpoint ownership, pin mutation,
 /// scheduling, catalog clone or disposal operation is exposed.
 pub struct ProtectedStreamPages<'a> {
+    sources: &'a [hex_engine::StreamedSourceMetadata],
     pages: &'a mut StreamCallbackPages,
     extents: &'a [StreamResourceExtent],
 }
+impl ProtectedStreamPages<'_> {
+    // Readiness admits only strictly sorted, unique source/page pairs.
+    fn contains(&self, source: StreamResourceKey, index: u64) -> bool {
+        self.extents
+            .binary_search_by_key(&(source, index), |e| (e.source, e.page_index))
+            .is_ok()
+    }
+}
+
+/// Leave two pages per source for current and boundary demand. Even when
+/// many pages are available, never speculate more than six pages out, and
+/// never queue a farther page before the nearer ones have arrived.
+fn next_missing(
+    first: u64,
+    end: u64,
+    depth: usize,
+    mut present: impl FnMut(u64) -> bool,
+) -> Option<u64> {
+    (first..end.min(first.saturating_add(depth.min(6) as u64))).find(|index| !present(*index))
+}
+
 impl MediaPages for ProtectedStreamPages<'_> {
     fn page(
         &mut self,
         key: StreamSourceKey,
         index: u64,
     ) -> Option<hex_engine::BorrowedMediaPage<'_>> {
-        self.extents
-            .iter()
-            .any(|extent| {
-                extent.source == StreamResourceKey::Audio(key) && extent.page_index == index
-            })
+        self.contains(StreamResourceKey::Audio(key), index)
             .then_some(())?;
         self.pages.page(key, index)
     }
@@ -587,11 +605,7 @@ impl MediaPages for ProtectedStreamPages<'_> {
         key: hex_engine::ScalarSourceKey,
         index: u64,
     ) -> Option<hex_engine::BorrowedScalarPage<'_>> {
-        self.extents
-            .iter()
-            .any(|extent| {
-                extent.source == StreamResourceKey::Scalar(key) && extent.page_index == index
-            })
+        self.contains(StreamResourceKey::Scalar(key), index)
             .then_some(())?;
         self.pages.scalar_page(key, index)
     }
@@ -604,6 +618,31 @@ impl MediaPages for ProtectedStreamPages<'_> {
         // Bounded speculative lookahead only (`Endpoint::prefetch`): it never
         // pins, never satisfies or changes readiness, and the page it may
         // load stays evictable, so readiness keeps sole custody of demand.
+        let count = self.extents.len();
+        let depth = (self.pages.endpoint.cache_capacity() / count.max(1)).saturating_sub(2);
+        let source = StreamResourceKey::Audio(key);
+        if count >= 16 && depth >= 2 && index > 0 && self.contains(source, index - 1) {
+            let Ok(row) = self
+                .sources
+                .binary_search_by_key(&key, hex_engine::StreamedSourceMetadata::key)
+            else {
+                return;
+            };
+            let end = self.sources[row]
+                .playback_frames()
+                .div_ceil(hex_engine::STREAM_PAGE_FRAMES as u64);
+            if let Some(page) = next_missing(index, end, depth, |page_index| {
+                self.pages.endpoint.has_extent(StreamResourceExtent {
+                    source,
+                    page_index,
+                    start: 0,
+                    end: 1,
+                })
+            }) {
+                self.pages.prefetch_page(key, page);
+            }
+            return;
+        }
         self.pages.prefetch_page(key, index);
     }
 }
@@ -617,6 +656,7 @@ pub struct PreparedRolePromotion<'a> {
 impl PreparedRolePromotion<'_> {
     pub fn pages(&mut self) -> ProtectedStreamPages<'_> {
         ProtectedStreamPages {
+            sources: &self.loan.readiness.catalog.catalog.sources,
             pages: &mut self.loan.pages,
             extents: &self.loan.readiness.roles[self.from.index()].protected,
         }
@@ -999,6 +1039,7 @@ impl ConstructorPageLoan {
             .installed(&self.pages, role, stamp, extents)
             .then_some(())?;
         Some(ProtectedStreamPages {
+            sources: &self.readiness.catalog.catalog.sources,
             pages: &mut self.pages,
             extents: &self.readiness.roles[role.index()].protected,
         })
@@ -1129,3 +1170,16 @@ impl ConstructorPageLoan {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod lookahead_tests {
+    use super::next_missing;
+    #[test]
+    fn dense_lookahead_only_advances_over_present_pages_and_never_past_eof() {
+        assert_eq!(next_missing(8, 30, 3, |i| i == 8), Some(9));
+        assert_eq!(next_missing(8, 30, 3, |i| i != 8), Some(8));
+        assert_eq!(next_missing(8, 10, 3, |i| i < 10), None);
+        assert_eq!(next_missing(8, 30, 100, |i| i < 14), None);
+        assert_eq!(next_missing(u64::MAX, u64::MAX, 3, |_| false), None);
+    }
+}
