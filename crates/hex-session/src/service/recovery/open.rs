@@ -11,12 +11,14 @@ pub(in crate::service) fn read_source(
     let (project, path, document) = match source {
         ProjectSource::Saved(path) => {
             let (project, token) = hex_storage::load_with_token(path).map_err(|e| e.to_string())?;
+            let saved_quality = hex_engine::SavedOperatorQuality::for_project(&project);
             (
                 project,
                 path,
                 Some(DocumentHandle {
                     path: absolute_document_path(path)?,
                     token,
+                    saved_quality,
                 }),
             )
         }

@@ -6,6 +6,7 @@ use std::ops::ControlFlow;
 pub(crate) struct DocumentHandle {
     pub(crate) path: PathBuf,
     pub(crate) token: FileToken,
+    pub(crate) saved_quality: hex_engine::SavedOperatorQuality,
 }
 
 pub(crate) struct SaveCurrentCommit {
@@ -55,13 +56,14 @@ pub(crate) fn save_document_as(
             let mut handle = DocumentHandle {
                 path,
                 token: outcome.token.clone(),
+                saved_quality: Default::default(),
             };
-            let commit = apply_current_save_outcome(&mut handle, outcome);
+            let commit = apply_current_save_outcome(&mut handle, outcome, project);
             Ok((handle, commit))
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let outcome = hex_storage::save_new_with_outcome(&path, project).map_err(lower)?;
-            Ok(bind_new_save(outcome))
+            Ok(bind_new_save(outcome, project))
         }
         Err(error) => Err(hex_storage::text::lowercase_outside_verbatim(
             &error.to_string(),
@@ -71,6 +73,7 @@ pub(crate) fn save_document_as(
 
 pub(crate) fn bind_new_save(
     outcome: hex_storage::SaveNewOutcome,
+    project: &hex_project::Project,
 ) -> (DocumentHandle, SaveCurrentCommit) {
     let retained_note = outcome.retained_stage.as_ref().map(|stage| {
         format!(
@@ -109,6 +112,7 @@ pub(crate) fn bind_new_save(
         DocumentHandle {
             path: outcome.path,
             token: outcome.token,
+            saved_quality: hex_engine::SavedOperatorQuality::for_project(project),
         },
         commit,
     )
@@ -120,9 +124,11 @@ pub(crate) fn bind_new_save(
 pub(crate) fn apply_current_save_outcome(
     document: &mut DocumentHandle,
     outcome: hex_storage::ReplaceOutcome,
+    project: &hex_project::Project,
 ) -> SaveCurrentCommit {
     document.path = outcome.path.clone();
     document.token = outcome.token;
+    document.saved_quality = hex_engine::SavedOperatorQuality::for_project(project);
     match outcome.warning {
         Some(warning) => SaveCurrentCommit {
             dirty: true,
@@ -321,13 +327,11 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                 (Some(handle), Ok(image))
                     if !consent
                         && (handle.token.requires_schema_upgrade_for(&image.project)
-                            || (hex_engine::project_has_operator_quality_upgrade(
-                                &image.project,
-                            ) && !handle.token.contains_bytes(b"\"state_version\":26"))) =>
+                            || handle.saved_quality.needs_confirmation(&image.project)) =>
                 {
                     ctx.outcome.save_confirmation_required = true;
                     ctx.outcome.error = Some(
-                        if hex_engine::project_has_operator_quality_upgrade(&image.project) {
+                        if handle.saved_quality.needs_confirmation(&image.project) {
                             "saving makes this file incompatible with older hex readers and enables vector interpolation and antialiasing (higher quality); use save as to preserve it, or explicitly confirm overwrite"
                         } else {
                             "saving makes this file incompatible with older hex readers; use save as to preserve it, or explicitly confirm overwrite"
@@ -352,7 +356,8 @@ pub(super) fn handle(ctx: &mut WorkerDispatch<'_>, request: Request) -> ControlF
                                 .and_then(|()| prepared.publish().map_err(project_save::display))
                             {
                                 Ok(outcome) => {
-                                    let commit = apply_current_save_outcome(handle, outcome);
+                                    let commit =
+                                        apply_current_save_outcome(handle, outcome, &image.project);
                                     ctx.worker.unsaved = commit.dirty;
                                     save_committed = !commit.dirty;
                                     ctx.outcome.status = Some(commit.status);

@@ -664,8 +664,9 @@ fn committed_save_warning_adopts_published_token_and_keeps_next_save_valid() {
     let mut document = DocumentHandle {
         path: path.clone(),
         token,
+        saved_quality: Default::default(),
     };
-    let commit = apply_current_save_outcome(&mut document, outcome);
+    let commit = apply_current_save_outcome(&mut document, outcome, editor.project());
 
     assert!(commit.dirty);
     assert_eq!(
@@ -705,8 +706,9 @@ fn lost_file_attributes_keep_a_clean_save_and_name_the_loss_in_its_status() {
     let mut document = DocumentHandle {
         path: path.clone(),
         token,
+        saved_quality: Default::default(),
     };
-    let commit = apply_current_save_outcome(&mut document, outcome);
+    let commit = apply_current_save_outcome(&mut document, outcome, &project);
     assert!(!commit.dirty);
     assert!(commit.error.is_none(), "{:?}", commit.error);
     assert_eq!(
@@ -722,7 +724,7 @@ fn lost_file_attributes_keep_a_clean_save_and_name_the_loss_in_its_status() {
         operation: "synchronize the project directory",
         source: io::Error::other("injected durability failure"),
     });
-    let commit = apply_current_save_outcome(&mut document, outcome);
+    let commit = apply_current_save_outcome(&mut document, outcome, &project);
     assert!(commit.dirty, "durability warnings keep their precedence");
     assert_eq!(
         commit.status,
