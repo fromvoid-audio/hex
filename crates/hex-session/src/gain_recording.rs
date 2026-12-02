@@ -45,14 +45,12 @@ pub fn finish_take(
         return Err("gain take exceeds its event bound");
     }
     let first = events[0];
-    if end.performance_frame <= first.performance_frame {
-        return Ok(Vec::new());
-    }
     let loop_region = project.loop_region().filter(|region| region.enabled());
     let position = |delta: u64| -> Result<(u64, u64), &'static str> {
         advance(first.content_frame, first.loop_pass, delta, loop_region)
     };
     let mut previous = None;
+    let mut explicit_seams = 0;
     for event in events {
         if event.sequence == 0
             || !event.gain.is_finite()
@@ -69,6 +67,11 @@ pub fn finish_take(
             != (event.content_frame, event.loop_pass)
         {
             return Err("gain take transport history is discontinuous");
+        }
+        if event.loop_pass > first.loop_pass
+            && loop_region.is_some_and(|region| event.content_frame == region.start())
+        {
+            explicit_seams += 1;
         }
         previous = Some(*event);
     }
@@ -99,24 +102,9 @@ pub fn finish_take(
     if pieces > hex_project::MAX_GAIN_TOUCH_SPANS_PER_TRACK {
         return Err("gain take exceeds its bounded loop capacity");
     }
-    let mut carry = 0_usize;
-    let mut count_cursor = first.performance_frame;
-    for index in 0..pieces {
-        if index != 0
-            && !events
-                .iter()
-                .any(|event| event.performance_frame == count_cursor)
-        {
-            carry += 1;
-        }
-        let (frame, _) = position(count_cursor - first.performance_frame)?;
-        let count = loop_region.map_or(end.performance_frame - count_cursor, |region| {
-            (region.end() - frame).min(end.performance_frame - count_cursor)
-        });
-        count_cursor = count_cursor
-            .checked_add(count)
-            .ok_or("gain take frame overflow")?;
-    }
+    // Strictly ordered, verified clocks admit at most one receipt per
+    // later pass start. Every other seam needs a synthetic held value.
+    let carry = pieces - 1 - explicit_seams;
     if events
         .len()
         .checked_add(carry)

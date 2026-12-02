@@ -221,3 +221,50 @@ fn discontinuity_or_excessive_loop_history_refuses_without_creating_a_partial_ta
     );
     assert!(project.track(track).unwrap().gain_lane().spans().is_empty());
 }
+
+#[test]
+fn explicit_loop_seams_use_exactly_their_own_step_budget() {
+    let (project, track) = source(true);
+    let passes = hex_project::MAX_GAIN_TOUCH_SPANS_PER_TRACK;
+    let count = hex_project::MAX_GAIN_POINTS_PER_TRACK - 2 * passes;
+    let mut events = Vec::new();
+    for pass in 0..passes {
+        for index in 0..count / passes {
+            events.push(AppliedGain {
+                sequence: events.len() as u64 + 1,
+                performance_frame: (4000 * pass + 2 * index) as u64,
+                content_frame: (4000 + 2 * index) as u64,
+                loop_pass: pass as u64,
+                gain: (index % 2) as f32,
+            });
+        }
+    }
+    assert_eq!(events.len(), count);
+    let end = GainTakeEnd {
+        performance_frame: 4000 * passes as u64,
+        content_frame: 4000,
+        loop_pass: passes as u64,
+    };
+    let spans = finish_take(&project, track, 0, context(), &events, end).unwrap();
+    assert_eq!(spans.len(), passes);
+    assert_eq!(spans.iter().map(|s| s.steps.len()).sum::<usize>(), count);
+    let seam = &mut events[count / passes];
+    seam.performance_frame += 1;
+    seam.content_frame += 1;
+    assert!(
+        finish_take(&project, track, 0, context(), &events, end)
+            .unwrap_err()
+            .contains("point capacity")
+    );
+    let zero = GainTakeEnd {
+        performance_frame: 0,
+        content_frame: 4000,
+        loop_pass: 0,
+    };
+    assert!(finish_take(&project, track, 0, context(), &events[..1], zero).is_err());
+    assert!(
+        finish_take(&project, track, 0, context(), &[], zero)
+            .unwrap()
+            .is_empty()
+    );
+}
