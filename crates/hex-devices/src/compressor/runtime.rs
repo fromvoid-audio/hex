@@ -173,10 +173,10 @@ impl crate::inline_owned::InlineRuntimeState for CompressorRuntime {
 
 #[derive(Clone, Copy)]
 pub(super) struct CompressorBlockMeter {
-    has_frames: bool,
-    peak_reduction_db: f32,
-    post_input_peak: f32,
-    max_log_envelope_db: f64,
+    pub(super) has_frames: bool,
+    pub(super) peak_reduction_db: f32,
+    pub(super) post_input_peak: f32,
+    pub(super) max_log_envelope_db: f64,
 }
 
 impl CompressorBlockMeter {

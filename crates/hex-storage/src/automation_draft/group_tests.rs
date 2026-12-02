@@ -133,16 +133,12 @@ fn grouped_torn_batch_copies_its_prefix_without_inventing_a_terminal() {
     let rows = events();
     writer.append_group(&rows[..2]).unwrap();
     let prefix = writer.durable_prefix_identity();
-    let mut calls = 0;
     let refused = writer
         .append_group_with(
             &rows[2..4],
             |file, bytes| {
-                calls += 1;
-                if calls == 1 {
-                    return file.write_all(bytes);
-                }
-                file.write_all(&bytes[..12])?;
+                assert_eq!(bytes.len(), 2 * RECORD_BYTES);
+                file.write_all(&bytes[..RECORD_BYTES + 12])?;
                 Err(io::Error::other("interrupted group append"))
             },
             File::sync_all,

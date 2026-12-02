@@ -483,17 +483,18 @@ fn later_pass_capacity_refusal_leaves_original_lane_history_and_redo_intact() {
     assert!(editor.undo());
     let before = editor.project().snapshot();
     let mut prepared = false;
-    let result = editor.execute_prepared(
-        Command::SpliceGainTouchBatch {
-            track,
-            expected_epoch: 0,
-            spans: vec![span(10, 20, 1, &[(10, 0.3)]), span(30, 40, 2, &[(30, 0.8)])],
-        },
-        |_| {
-            prepared = true;
-            Ok::<(), Invalid>(())
-        },
-    );
+    let command = Command::SpliceGainTouchBatch {
+        track,
+        expected_epoch: 0,
+        spans: vec![span(10, 20, 1, &[(10, 0.3)]), span(30, 40, 2, &[(30, 0.8)])],
+    };
+    let mut candidate = editor.project().clone();
+    assert!(candidate.apply(command.clone()).is_err());
+    assert_eq!(candidate.snapshot(), before);
+    let result = editor.execute_prepared(command, |_| {
+        prepared = true;
+        Ok::<(), Invalid>(())
+    });
     assert!(result.is_err());
     assert!(!prepared);
     assert_eq!(editor.project().snapshot(), before);

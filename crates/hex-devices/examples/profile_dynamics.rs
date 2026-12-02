@@ -70,12 +70,23 @@ fn build_owned(
     Ok(owned.create_runtime()?)
 }
 
+fn hash_frames(frames: &[[f32; 2]]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for &[l, r] in frames {
+        for bits in [l.to_bits(), r.to_bits()] {
+            hash ^= u64::from(bits);
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+    }
+    hash
+}
+
 fn bench_steady(
     runtime: &mut dyn OwnedProcessorRuntime,
     source: &[[f32; 2]],
     warmup: usize,
     iters: usize,
-) -> Result<f64, Box<dyn std::error::Error>> {
+) -> Result<(f64, u64), Box<dyn std::error::Error>> {
     let mut output = source.to_vec();
     for _ in 0..warmup {
         output.copy_from_slice(source);
@@ -95,7 +106,7 @@ fn bench_steady(
     if !output.iter().flatten().all(|v| v.is_finite()) {
         return Err("non-finite steady output".into());
     }
-    Ok(ns_per_block)
+    Ok((ns_per_block, hash_frames(&output)))
 }
 
 fn bench_automated(
@@ -104,7 +115,7 @@ fn bench_automated(
     values: &dyn NativeParameterAutomation,
     warmup: usize,
     iters: usize,
-) -> Result<f64, Box<dyn std::error::Error>> {
+) -> Result<(f64, u64), Box<dyn std::error::Error>> {
     let mut output = source.to_vec();
     for _ in 0..warmup {
         output.copy_from_slice(source);
@@ -134,7 +145,7 @@ fn bench_automated(
     if !output.iter().flatten().all(|v| v.is_finite()) {
         return Err("non-finite automated output".into());
     }
-    Ok(ns_per_block)
+    Ok((ns_per_block, hash_frames(&output)))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -173,12 +184,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         block_len: block,
     };
 
-    let g_open_ns = bench_steady(rt_gate_open.as_mut(), &source, 1_000, 10_000)?;
-    let g_closed_ns = bench_steady(rt_gate_closed.as_mut(), &silence, 1_000, 10_000)?;
-    let g_const_ns = bench_automated(rt_gate_auto.as_mut(), &source, &gate_const, 1_000, 10_000)?;
-    let g_vary_ns = bench_automated(rt_gate_auto.as_mut(), &source, &gate_ramp, 1_000, 10_000)?;
+    let (g_open_ns, g_open_h) = bench_steady(rt_gate_open.as_mut(), &source, 1_000, 10_000)?;
+    let (g_closed_ns, g_closed_h) = bench_steady(rt_gate_closed.as_mut(), &silence, 1_000, 10_000)?;
+    let (g_const_ns, g_const_h) =
+        bench_automated(rt_gate_auto.as_mut(), &source, &gate_const, 1_000, 10_000)?;
+    let (g_vary_ns, g_vary_h) =
+        bench_automated(rt_gate_auto.as_mut(), &source, &gate_ramp, 1_000, 10_000)?;
     println!(
         "gate       rate={rate} block={block} open={g_open_ns:.1}ns closed={g_closed_ns:.1}ns auto_const={g_const_ns:.1}ns auto_vary={g_vary_ns:.1}ns"
+    );
+    println!(
+        "gate_hashes open={g_open_h:#018x} closed={g_closed_h:#018x} auto_const={g_const_h:#018x} auto_vary={g_vary_h:#018x}"
     );
 
     // --- Compressor ---
@@ -215,11 +231,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         block_len: block,
     };
 
-    let c_lin_ns = bench_steady(rt_comp_lin.as_mut(), &source, 1_000, 10_000)?;
-    let c_log_ns = bench_steady(rt_comp_log.as_mut(), &source, 1_000, 10_000)?;
-    let c_const_ns = bench_automated(rt_comp_auto.as_mut(), &source, &comp_const, 1_000, 10_000)?;
-    let c_vary_ns = bench_automated(rt_comp_auto.as_mut(), &source, &comp_ramp, 1_000, 10_000)?;
-    let c_silent_const_ns = bench_automated(
+    let (c_lin_ns, c_lin_h) = bench_steady(rt_comp_lin.as_mut(), &source, 1_000, 10_000)?;
+    let (c_log_ns, c_log_h) = bench_steady(rt_comp_log.as_mut(), &source, 1_000, 10_000)?;
+    let (c_const_ns, c_const_h) =
+        bench_automated(rt_comp_auto.as_mut(), &source, &comp_const, 1_000, 10_000)?;
+    let (c_vary_ns, c_vary_h) =
+        bench_automated(rt_comp_auto.as_mut(), &source, &comp_ramp, 1_000, 10_000)?;
+    let (c_silent_const_ns, c_silent_const_h) = bench_automated(
         rt_comp_silent_auto.as_mut(),
         &silence,
         &comp_const,
@@ -228,6 +246,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     )?;
     println!(
         "compressor rate={rate} block={block} lin={c_lin_ns:.1}ns log={c_log_ns:.1}ns auto_const={c_const_ns:.1}ns auto_vary={c_vary_ns:.1}ns silent_auto_const={c_silent_const_ns:.1}ns"
+    );
+    println!(
+        "comp_hashes lin={c_lin_h:#018x} log={c_log_h:#018x} auto_const={c_const_h:#018x} auto_vary={c_vary_h:#018x} silent_auto_const={c_silent_const_h:#018x}"
     );
 
     Ok(())

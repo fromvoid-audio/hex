@@ -12,7 +12,7 @@ use hex_tuning::{
 };
 use std::{
     fs::{self, File, OpenOptions},
-    io::{Read, Write},
+    io::Write,
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -35,6 +35,14 @@ pub fn read_file(path: &Path) -> Result<Preset, String> {
     read_validated(path).map(|(preset, _)| preset)
 }
 fn read_validated(path: &Path) -> Result<(Preset, Vec<u8>), String> {
+    let bytes = read_slot_bytes(path)?;
+    let text = std::str::from_utf8(&bytes).map_err(|_| "tuning preset is not utf-8".to_owned())?;
+    let preset = preset::decode(text).map_err(|e| e.to_string())?;
+    Ok((preset, bytes))
+}
+
+fn read_slot_bytes(path: &Path) -> Result<Vec<u8>, String> {
+    use crate::replacement::FileFingerprint;
     let metadata =
         fs::symlink_metadata(path).map_err(|e| format!("cannot inspect tuning preset · {e}"))?;
     if metadata.file_type().is_symlink() || !metadata.is_file() {
@@ -52,24 +60,27 @@ fn read_validated(path: &Path) -> Result<(Preset, Vec<u8>), String> {
     let file = options
         .open(path)
         .map_err(|e| format!("cannot open tuning preset · {e}"))?;
-    if !file
+    let opened = file
         .metadata()
-        .map_err(|e| format!("cannot inspect tuning preset · {e}"))?
-        .is_file()
-    {
+        .map_err(|e| format!("cannot inspect tuning preset · {e}"))?;
+    if !opened.is_file() {
         return Err("tuning preset is not a regular file".into());
     }
-    let mut bytes = Vec::new();
-    file.take((MAX_PRESET_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)
-        .map_err(|e| format!("cannot read tuning preset · {e}"))?;
-    if bytes.len() > MAX_PRESET_BYTES {
+    if opened.len() > MAX_PRESET_BYTES as u64 {
         return Err("tuning preset exceeds size limit".into());
     }
-    let text = std::str::from_utf8(&bytes).map_err(|_| "tuning preset is not utf-8".to_owned())?;
-    let preset = preset::decode(text).map_err(|e| e.to_string())?;
-    Ok((preset, bytes))
+    let bytes = crate::files::read_sized(&file, opened.len() as usize)
+        .map_err(|e| format!("cannot read tuning preset · {e}"))?;
+    let current =
+        fs::symlink_metadata(path).map_err(|e| format!("cannot inspect tuning preset · {e}"))?;
+    if !current.is_file()
+        || FileFingerprint::from_metadata(&opened) != FileFingerprint::from_metadata(&current)
+    {
+        return Err("tuning preset changed · try again".into());
+    }
+    Ok(bytes)
 }
+
 pub fn list(directory: &Path) -> Vec<Slot> {
     (1..=SLOT_COUNT)
         .map(|number| {
@@ -324,9 +335,10 @@ fn publish_staged_with(
         drop(file);
         before_publish()?;
         if let Some(expected) = expected {
-            let actual = read_validated(destination)
-                .map_err(|_| "tuning slot changed · try again".to_owned())?
-                .1;
+            // Save and rename already decoded the expected bytes. An exact
+            // match proves this slot still holds the same validated preset.
+            let actual = read_slot_bytes(destination)
+                .map_err(|_| "tuning slot changed · try again".to_owned())?;
             if actual != expected {
                 return Err("tuning slot changed · try again".into());
             }

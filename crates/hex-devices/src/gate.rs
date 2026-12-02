@@ -1088,7 +1088,7 @@ impl GateRuntime {
     }
 
     #[inline(always)]
-    fn try_process_settled_chunk(
+    pub(super) fn try_process_settled_chunk(
         &mut self,
         chunk: &mut [StereoFrame],
         bypassed: bool,
