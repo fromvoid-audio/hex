@@ -6,7 +6,7 @@
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, Read, Seek, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -154,8 +154,7 @@ fn replace_known_analysis(path: &Path, bytes: &[u8]) -> io::Result<()> {
         return Err(io::ErrorKind::AlreadyExists.into());
     }
     file.write_all(bytes)?;
-    let length = file.stream_position()?;
-    file.set_len(length)?;
+    file.set_len((MAGIC.len() + bytes.len()) as u64)?;
     file.flush()
 }
 

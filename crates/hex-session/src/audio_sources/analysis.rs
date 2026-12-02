@@ -237,6 +237,7 @@ mod tests {
     use super::*;
     /// Measures preparation and checked reuse on a private copy, excluding the copy itself.
     #[test]
+    #[cfg(target_os = "macos")]
     #[ignore = "opt-in timing with HEX_ANALYSIS_BENCH_WAV"]
     fn measure_repeat_wav_analysis() {
         let input = std::env::var_os("HEX_ANALYSIS_BENCH_WAV").unwrap();
