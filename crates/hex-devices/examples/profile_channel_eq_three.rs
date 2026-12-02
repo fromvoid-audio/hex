@@ -54,12 +54,27 @@ impl NativeParameterAutomation for RampAutomation {
     }
 }
 
+fn fnv1a_frames(frames: &[[f32; 2]]) -> u64 {
+    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
+    for &[l, r] in frames {
+        for b in l.to_bits().to_le_bytes() {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+        for b in r.to_bits().to_le_bytes() {
+            hash ^= u64::from(b);
+            hash = hash.wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    hash
+}
+
 fn bench_steady(
     runtime: &mut dyn NativeProcessorRuntime,
     source: &[[f32; 2]],
     warmup: usize,
     iters: usize,
-) -> Result<f64, Box<dyn std::error::Error>> {
+) -> Result<(f64, u64), Box<dyn std::error::Error>> {
     let mut output = source.to_vec();
     for _ in 0..warmup {
         output.copy_from_slice(source);
@@ -75,7 +90,7 @@ fn bench_steady(
     if !output.iter().flatten().all(|v| v.is_finite()) {
         return Err("non-finite steady output".into());
     }
-    Ok(ns_per_block)
+    Ok((ns_per_block, fnv1a_frames(&output)))
 }
 
 fn bench_automated(
@@ -84,7 +99,7 @@ fn bench_automated(
     values: &dyn NativeParameterAutomation,
     warmup: usize,
     iters: usize,
-) -> Result<f64, Box<dyn std::error::Error>> {
+) -> Result<(f64, u64), Box<dyn std::error::Error>> {
     let mut output = source.to_vec();
     for _ in 0..warmup {
         output.copy_from_slice(source);
@@ -110,7 +125,7 @@ fn bench_automated(
     if !output.iter().flatten().all(|v| v.is_finite()) {
         return Err("non-finite automated output".into());
     }
-    Ok(ns_per_block)
+    Ok((ns_per_block, fnv1a_frames(&output)))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -187,17 +202,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         block_len: block,
     };
 
-    let ch_steady_ns = bench_steady(rt_ch_steady.as_mut(), &source, 1_000, 10_000)?;
-    let ch_silent_ns = bench_steady(rt_ch_silent.as_mut(), &silence, 1_000, 10_000)?;
-    let ch_const_ns = bench_automated(rt_ch_auto_gain.as_mut(), &source, &ch_const, 1_000, 10_000)?;
-    let ch_gain_ns = bench_automated(
+    let (ch_steady_ns, ch_steady_h) = bench_steady(rt_ch_steady.as_mut(), &source, 1_000, 10_000)?;
+    let (ch_silent_ns, ch_silent_h) = bench_steady(rt_ch_silent.as_mut(), &silence, 1_000, 10_000)?;
+    let (ch_const_ns, ch_const_h) =
+        bench_automated(rt_ch_auto_gain.as_mut(), &source, &ch_const, 1_000, 10_000)?;
+    let (ch_gain_ns, ch_gain_h) = bench_automated(
         rt_ch_auto_gain.as_mut(),
         &source,
         &ch_gain_ramp,
         1_000,
         10_000,
     )?;
-    let ch_mid_ns = bench_automated(
+    let (ch_mid_ns, ch_mid_h) = bench_automated(
         rt_ch_auto_mid.as_mut(),
         &source,
         &ch_mid_ramp,
@@ -207,6 +223,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!(
         "channel_eq rate={rate} block={block} steady={ch_steady_ns:.1}ns silent={ch_silent_ns:.1}ns auto_const={ch_const_ns:.1}ns auto_gain={ch_gain_ns:.1}ns auto_mid={ch_mid_ns:.1}ns"
+    );
+    println!(
+        "channel_eq_hashes steady={ch_steady_h:#018x} silent={ch_silent_h:#018x} auto_const={ch_const_h:#018x} auto_gain={ch_gain_h:#018x} auto_mid={ch_mid_h:#018x}"
     );
 
     // --- EQ Three ---
@@ -243,24 +262,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         block_len: block,
     };
 
-    let eq3_24_ns = bench_steady(rt_eq3_24.as_mut(), &source, 1_000, 10_000)?;
-    let eq3_48_ns = bench_steady(rt_eq3_48.as_mut(), &source, 1_000, 10_000)?;
-    let eq3_silent_ns = bench_steady(rt_eq3_silent.as_mut(), &silence, 1_000, 10_000)?;
-    let eq3_const_ns = bench_automated(
+    let (eq3_24_ns, eq3_24_h) = bench_steady(rt_eq3_24.as_mut(), &source, 1_000, 10_000)?;
+    let (eq3_48_ns, eq3_48_h) = bench_steady(rt_eq3_48.as_mut(), &source, 1_000, 10_000)?;
+    let (eq3_silent_ns, eq3_silent_h) =
+        bench_steady(rt_eq3_silent.as_mut(), &silence, 1_000, 10_000)?;
+    let (eq3_const_ns, eq3_const_h) = bench_automated(
         rt_eq3_auto_gain.as_mut(),
         &source,
         &eq3_const,
         1_000,
         10_000,
     )?;
-    let eq3_gain_ns = bench_automated(
+    let (eq3_gain_ns, eq3_gain_h) = bench_automated(
         rt_eq3_auto_gain.as_mut(),
         &source,
         &eq3_gain_ramp,
         1_000,
         10_000,
     )?;
-    let eq3_freq_ns = bench_automated(
+    let (eq3_freq_ns, eq3_freq_h) = bench_automated(
         rt_eq3_auto_freq.as_mut(),
         &source,
         &eq3_freq_ramp,
@@ -270,6 +290,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     println!(
         "eq_three   rate={rate} block={block} steady24={eq3_24_ns:.1}ns steady48={eq3_48_ns:.1}ns silent={eq3_silent_ns:.1}ns auto_const={eq3_const_ns:.1}ns auto_gain={eq3_gain_ns:.1}ns auto_freq48={eq3_freq_ns:.1}ns"
+    );
+    println!(
+        "eq_three_hashes   steady24={eq3_24_h:#018x} steady48={eq3_48_h:#018x} silent={eq3_silent_h:#018x} auto_const={eq3_const_h:#018x} auto_gain={eq3_gain_h:#018x} auto_freq48={eq3_freq_h:#018x}"
     );
     Ok(())
 }
