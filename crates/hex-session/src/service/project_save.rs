@@ -116,29 +116,26 @@ impl Image {
     ) -> Result<Self, String> {
         let mut samples = Vec::new();
         let project = if let Some(root) = root {
-            let generated = GeneratedRoots::new(recovery_path);
-            let mut has_generated = false;
-            for asset in project.assets() {
-                if generated.relative(asset.path())?.is_some() {
-                    has_generated = true;
-                    break;
+            let mut generated = GeneratedRoots::new(recovery_path);
+            let mut snapshot = None;
+            for (index, metadata) in project.assets().enumerate() {
+                let Some(relative) = generated.relative(metadata.path())? else {
+                    continue;
+                };
+                // Both inventories traverse the same immutable asset map.
+                let image = snapshot.get_or_insert_with(|| project.snapshot());
+                let asset = image
+                    .assets
+                    .get_mut(index)
+                    .filter(|a| a.id == metadata.id().value())
+                    .ok_or("save source inventory differs from canonical project")?;
+                let source = std::mem::replace(&mut asset.path, Path::new(SAMPLES).join(&relative));
+                // Keep the local reference when media was explicitly opened offline.
+                if !project.asset_offline(metadata.id()) || source != root.join(&asset.path) {
+                    samples.push((source, relative));
                 }
             }
-            if has_generated {
-                let mut snapshot = project.snapshot();
-                let offline: std::collections::BTreeSet<_> =
-                    project.offline_assets().map(|id| id.value()).collect();
-                for asset in &mut snapshot.assets {
-                    if let Some(relative) = generated.relative(&asset.path)? {
-                        let source =
-                            std::mem::replace(&mut asset.path, Path::new(SAMPLES).join(&relative));
-                        // An intentionally offline sample already in this folder
-                        // must retain its relative reference without a copy.
-                        if !offline.contains(&asset.id) || source != root.join(&asset.path) {
-                            samples.push((source, relative));
-                        }
-                    }
-                }
+            if let Some(snapshot) = snapshot {
                 Arc::new(Project::from_snapshot(snapshot).map_err(display)?)
             } else {
                 project
@@ -198,6 +195,7 @@ impl Image {
 }
 
 struct GeneratedRoots {
+    markers: std::collections::BTreeMap<PathBuf, bool>,
     bounce: Option<PathBuf>,
     default_bounce: Option<PathBuf>,
     takes: Option<PathBuf>,
@@ -209,6 +207,7 @@ impl GeneratedRoots {
         let app = default.as_deref().and_then(app_root);
         let resolved = |root: PathBuf| root.canonicalize().unwrap_or(root);
         Self {
+            markers: Default::default(),
             bounce: recovery_path
                 .and_then(app_root)
                 .map(|root| resolved(root.join("media/bounces"))),
@@ -217,11 +216,20 @@ impl GeneratedRoots {
         }
     }
 
-    fn relative(&self, source: &Path) -> Result<Option<PathBuf>, String> {
+    fn is_project(&mut self, root: &Path) -> Result<bool, String> {
+        if let Some(&known) = self.markers.get(root) {
+            return Ok(known);
+        }
+        let known = project_folder::is_root(root).map_err(display)?;
+        self.markers.insert(root.to_path_buf(), known);
+        Ok(known)
+    }
+
+    fn relative(&mut self, source: &Path) -> Result<Option<PathBuf>, String> {
         for directory in source.ancestors().skip(1) {
             if directory.file_name().is_some_and(|name| name == SAMPLES)
                 && let Some(root) = directory.parent()
-                && project_folder::is_root(root).map_err(display)?
+                && self.is_project(root)?
                 && let Ok(path) = source.strip_prefix(directory)
             {
                 return Ok(Some(path.to_path_buf()));
