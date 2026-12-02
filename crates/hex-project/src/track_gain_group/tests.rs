@@ -180,3 +180,27 @@ fn maximum_cohort_stays_bounded_and_looks_up_each_stable_identity() {
         .unwrap();
     assert!(project.tracks().iter().all(|track| track.gain() == 0.25));
 }
+
+#[test]
+fn unordered_gain_batch_follows_identity_after_tracks_move() {
+    let (editor, ids) = fixture(&[0.2, 0.4, 0.6, 0.8]);
+    let mut project = editor.project().clone();
+    project.tracks.reverse();
+    project
+        .apply(Command::SetTrackGains {
+            gains: vec![(ids[2], 1.2), (ids[0], 1.0), (ids[3], 1.3)],
+        })
+        .unwrap();
+    for (&id, gain) in ids.iter().zip([1.0, 0.4, 1.2, 1.3]) {
+        assert_eq!(project.track(id).unwrap().gain(), gain);
+    }
+    let before = project.clone();
+    assert!(
+        project
+            .apply(Command::SetTrackGains {
+                gains: vec![(ids[2], 0.1), (ids[0], 0.2), (ids[2], 0.3)]
+            })
+            .is_err()
+    );
+    assert_eq!(project, before);
+}

@@ -386,8 +386,12 @@ impl Project {
                 target.automatic_name = false;
                 Ok(Created::None)
             }
-            Command::Gain { track, gain } => crate::track_gain_group::apply(self, &[(track, gain)]),
-            Command::SetTrackGains { gains } => crate::track_gain_group::apply(self, &gains),
+            Command::Gain { track, gain } => {
+                crate::track_gain_group::apply(self, &mut [(track, gain)])
+            }
+            Command::SetTrackGains { mut gains } => {
+                crate::track_gain_group::apply(self, &mut gains)
+            }
             Command::Balance { track, balance } => {
                 if !balance.is_finite() || !(-1.0..=1.0).contains(&balance) {
                     return Err(Invalid("balance must be finite and within -1..1"));
