@@ -408,6 +408,23 @@ fn ordinary_file_pitch_prepares_only_with_exact_host_metadata() {
         repitches: &[],
         granulars: &[],
     };
+    let extra = raw.with_plain_pitch(-300, WarpResampler::V2).unwrap();
+    let two = ResidentFileMetadata::new_with_pitched(
+        7,
+        catalog.sources().clone(),
+        BTreeMap::from([
+            (pitched.key(), Arc::new(pitched.clone())),
+            (extra.key(), Arc::new(extra)),
+        ]),
+    )
+    .unwrap();
+    assert!(matches!(
+        two.validate_for(&ResidentFileInput {
+            pitches: &[pitches[0]; 2],
+            ..input
+        }),
+        Err(SessionError::Invalid("duplicate ordinary pitch source"))
+    ));
     catalog.validate_for(&input).unwrap();
     assert!(missing.validate_for(&input).is_err());
     assert!(

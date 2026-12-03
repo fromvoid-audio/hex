@@ -141,45 +141,31 @@ impl ResidentFileMetadata {
                 ));
             }
         }
-        for (index, pitch) in input.pitches.iter().enumerate() {
-            if input.pitches[..index].contains(pitch) {
-                return Err(SessionError::Invalid("duplicate ordinary pitch source"));
-            }
+        let mut derived_keys = Vec::new();
+        derived_keys
+            .try_reserve_exact(self.derived.len())
+            .map_err(|_| SessionError::Invalid("derived validation reservation failed"))?;
+        for pitch in input.pitches {
             let key = hex_engine::StreamSourceKey::plain_pitch(
                 self.catalog_generation,
                 pitch.asset,
                 pitch.cents,
                 pitch.law,
             )?;
+            derived_keys.push(key);
             if !self.derived.contains_key(&key) {
                 return Err(SessionError::Invalid(
                     "ordinary pitched source metadata missing",
                 ));
             }
         }
-        let mut derived_keys = Vec::new();
-        derived_keys
-            .try_reserve_exact(
-                input
-                    .repitches
-                    .len()
-                    .checked_add(input.granulars.len())
-                    .ok_or(SessionError::Invalid("derived validation count overflow"))?,
-            )
-            .map_err(|_| SessionError::Invalid("derived validation reservation failed"))?;
         for requirement in input.repitches {
-            let file = input
-                .files
-                .iter()
-                .find(|(asset, _)| *asset == requirement.asset())
-                .map(|(_, file)| *file)
+            let raw = self
+                .sources
+                .get(&requirement.asset())
                 .ok_or(SessionError::Invalid("ordinary repitch file missing"))?;
-            let raw = file.source_metadata(requirement.asset(), self.catalog_generation)?;
-            let expected = requirement.metadata_for(&raw)?;
-            match derived_keys.binary_search(&expected.key()) {
-                Ok(_) => return Err(SessionError::Invalid("duplicate ordinary repitch source")),
-                Err(index) => derived_keys.insert(index, expected.key()),
-            }
+            let expected = requirement.metadata_for(raw)?;
+            derived_keys.push(expected.key());
             if self
                 .derived
                 .get(&expected.key())
@@ -191,18 +177,12 @@ impl ResidentFileMetadata {
             }
         }
         for requirement in input.granulars {
-            let file = input
-                .files
-                .iter()
-                .find(|(asset, _)| *asset == requirement.asset())
-                .map(|(_, file)| *file)
+            let raw = self
+                .sources
+                .get(&requirement.asset())
                 .ok_or(SessionError::Invalid("ordinary granular file missing"))?;
-            let raw = file.source_metadata(requirement.asset(), self.catalog_generation)?;
-            let expected = requirement.metadata_for(&raw)?;
-            match derived_keys.binary_search(&expected.key()) {
-                Ok(_) => return Err(SessionError::Invalid("duplicate ordinary granular source")),
-                Err(index) => derived_keys.insert(index, expected.key()),
-            }
+            let expected = requirement.metadata_for(raw)?;
+            derived_keys.push(expected.key());
             if self
                 .derived
                 .get(&expected.key())
@@ -212,6 +192,17 @@ impl ResidentFileMetadata {
                     "ordinary granular source metadata differs",
                 ));
             }
+        }
+        derived_keys.sort_unstable();
+        if let Some(pair) = derived_keys.windows(2).find(|pair| pair[0] == pair[1]) {
+            let key = pair[0];
+            return Err(SessionError::Invalid(if key.pitch().is_some() {
+                "duplicate ordinary pitch source"
+            } else if key.repitch_identity().is_some() {
+                "duplicate ordinary repitch source"
+            } else {
+                "duplicate ordinary granular source"
+            }));
         }
         Ok(())
     }
