@@ -390,8 +390,7 @@ impl NumericControl {
         if self.editing.is_editing()
             && let Some(text) = cx.read_from_clipboard().and_then(|item| item.text())
         {
-            let clean = text.replace(['\n', '\r'], " ");
-            self.replace_text_in_range(None, &clean, window, cx);
+            self.replace_text_in_range(None, &text, window, cx);
         }
     }
 
