@@ -827,6 +827,57 @@ fn g_merge_case(cx: &mut TestAppContext, focused: bool, leftward: bool) {
 }
 
 #[gpui::test]
+fn section_hit_uses_the_rendered_frame_at_a_fractional_seam(cx: &mut TestAppContext) {
+    let (handle, editor, ids) = fixture(cx);
+    let at = BeatTime::from_quarters(4).unwrap();
+    let boundary = BeatTime::from_raw(at.raw() + 5000);
+    editor.update(cx, |view, cx| {
+        for (section, start, end) in [
+            (ids[0], BeatTime::ZERO, boundary),
+            (ids[1], boundary, BeatTime::from_quarters(12).unwrap()),
+        ] {
+            view.service
+                .submit(Request::EditArrangementSection {
+                    project_generation: view.project_generation,
+                    revision: view.state.as_ref().unwrap().revision,
+                    command: Command::SetArrangementSectionRange {
+                        section,
+                        start,
+                        end,
+                    },
+                })
+                .unwrap();
+            let event = next(&view.service);
+            assert!(event.error.is_none(), "{:?}", event.error);
+            view.receive(event);
+        }
+        let tempo = view.state.as_ref().unwrap().project.tempo_map();
+        let frame = tempo.beat_to_frame(boundary).unwrap();
+        assert_eq!(frame, tempo.beat_to_frame(at).unwrap());
+        assert!(tempo.frame_to_beat(frame).unwrap() < boundary);
+        view.viewport = Some(Viewport {
+            start: frame - 128,
+            length: 256,
+        });
+        cx.notify();
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    editor.read_with(&visual, |view, _| {
+        let p = position(view, 4);
+        assert_eq!(
+            view.section_hit(f32::from(p.x), f32::from(p.y)),
+            Some(ids[1])
+        );
+        let [_, _, width, _] = view.section_layout().unwrap();
+        assert_eq!(
+            view.section_hit(f32::from(p.x) - width / 256.0, f32::from(p.y)),
+            Some(ids[0])
+        );
+    });
+}
+
+#[gpui::test]
 fn launch_action_geometry_matches_raw_exclusion_without_enlarging_tiny_sections(
     cx: &mut TestAppContext,
 ) {
