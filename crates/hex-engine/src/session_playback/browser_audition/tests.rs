@@ -192,3 +192,166 @@ fn rapid_triggers_on_distinct_tracks_suppress_only_the_monitored_occurrences() {
     replaced.render(&mut pcm).unwrap();
     assert_eq!(pcm, [[0.828125 + backing; 2]; 64]);
 }
+
+#[test]
+fn future_quantized_audition_keeps_sounding_voice_playing_until_launch_and_suppresses_early_leak() {
+    // At 48 kHz and default 120 BPM, 1/16 beat = 6,000 frames (1 beat = 24,000).
+    let rate = 48_000_u32;
+    let beat_frames = 24_000_u64;
+    let grid_step = 6_000_u64;
+    let first_len = 8_000_usize;
+    let second_len = 2_000_usize;
+
+    // Distinct ramps/levels so we prove sample-0 onset AND zero early cutoff.
+    let first_signal = [0.25_f32, -0.25_f32];
+    let mut second_pcm = vec![[0.5_f32, 0.5_f32]; second_len];
+    second_pcm[0] = [0.75_f32, 0.75_f32]; // unmistakable sample-0 transient
+
+    let mut editor = Editor::new(hex_project::Project::new(rate).unwrap(), 8).unwrap();
+    let table = Arc::new(SineTable::new());
+    let mut media = BTreeMap::new();
+    let Created::Imported {
+        track: track_a,
+        asset: asset_a,
+        ..
+    } = editor
+        .execute(Command::ImportPreparedAudioTrackAt {
+            name: "first".into(),
+            before_track: None,
+            start: 0,
+            path: "first.wav".into(),
+            source_sample_rate: rate,
+            source_frames: first_len as u64,
+            playback_frames: first_len as u64,
+            conversion_version: hex_project::IDENTITY_CONVERSION,
+        })
+        .unwrap()
+    else {
+        panic!("expected first import");
+    };
+    media.insert(
+        asset_a,
+        Audio::new(rate, vec![first_signal; first_len]).unwrap(),
+    );
+    let rev_a = Arc::new(
+        PreparedRevision::prepare(editor.project(), &media, Arc::clone(&table), None).unwrap(),
+    );
+
+    // Second clip placed at frame 0 on track_b (behind the playhead at 5,800!),
+    // simulating a backwards-snapped quantized paste while track_a is sounding.
+    let Created::Imported {
+        track: track_b,
+        asset: asset_b,
+        ..
+    } = editor
+        .execute(Command::ImportPreparedAudioTrackAt {
+            name: "second".into(),
+            before_track: None,
+            start: 0,
+            path: "second.wav".into(),
+            source_sample_rate: rate,
+            source_frames: second_len as u64,
+            playback_frames: second_len as u64,
+            conversion_version: hex_project::IDENTITY_CONVERSION,
+        })
+        .unwrap()
+    else {
+        panic!("expected second import");
+    };
+    media.insert(asset_b, Audio::new(rate, second_pcm).unwrap());
+    let rev_b = Arc::new(
+        PreparedRevision::prepare(editor.project(), &media, Arc::clone(&table), None).unwrap(),
+    );
+    let grid = ResolvedInputGrid::fixed(
+        editor.project().meter_map(),
+        hex_project::BeatTime::from_raw(hex_project::BeatTime::ONE.raw() / 4),
+    )
+    .unwrap();
+    assert_eq!(
+        grid.next_frame(editor.project().tempo_map(), 5_800)
+            .unwrap(),
+        grid_step
+    );
+    assert_eq!(
+        editor
+            .project()
+            .tempo_map()
+            .beat_to_frame(hex_project::BeatTime::ONE)
+            .unwrap(),
+        beat_frames
+    );
+
+    for block in [1_usize, 128_usize] {
+        let mut old = Playback::try_from_prepared_with_session(Arc::clone(&rev_a)).unwrap();
+        old.apply(PlaybackCommand::Play);
+        // Advance 100 frames, then arm first clip immediately (grid off).
+        old.render(&mut vec![[0.0; 2]; 100]).unwrap();
+
+        let mut playing_first =
+            Playback::try_from_prepared_with_session(Arc::clone(&rev_a)).unwrap();
+        playing_first.arm_browser_audition(
+            track_a,
+            0,
+            BrowserAuditionTiming {
+                output_identity: 9,
+                grid: ResolvedInputGrid::off(),
+                transport_epoch: 1,
+            },
+        );
+        playing_first.bind_browser_audition_transport(9, 1);
+        playing_first
+            .try_inherit_runtime_in_control_context(&mut old, Some(1), Some(1))
+            .unwrap();
+        // Render to frame 5,800 (first voice launched at 100, finishes at 8,100).
+        playing_first.render(&mut vec![[0.0; 2]; 5_700]).unwrap();
+
+        // Arm second clip at frame 5,800 with 1/16 grid -> launches at frame 6,000.
+        let mut with_pending =
+            Playback::try_from_prepared_with_session(Arc::clone(&rev_b)).unwrap();
+        with_pending.arm_browser_audition(
+            track_b,
+            0,
+            BrowserAuditionTiming {
+                output_identity: 9,
+                grid: grid.clone(),
+                transport_epoch: 1,
+            },
+        );
+        with_pending.bind_browser_audition_transport(9, 1);
+        with_pending
+            .try_inherit_runtime_in_control_context(&mut playing_first, Some(1), Some(1))
+            .unwrap();
+
+        // Render frames 5,800..6,256 across the quantized launch boundary (6,000).
+        let mut out = vec![[0.0; 2]; 456];
+        for chunk in out.chunks_mut(block) {
+            with_pending.render(chunk).unwrap();
+        }
+        // Frames 5,800..6,000: first voice keeps playing uninterrupted; second
+        // clip (authored at 0..2,000) does NOT leak early.
+        for (i, &sample) in out[..200].iter().enumerate() {
+            assert_eq!(
+                sample,
+                first_signal,
+                "frame {} (block {block}) cut off active voice or leaked pending",
+                5_800 + i
+            );
+        }
+        // Frame 6,000: exact sample-0 transient of second voice.
+        assert_eq!(
+            out[200],
+            [0.75, 0.75],
+            "frame 6000 (block {block}) must launch second voice from sample 0"
+        );
+        // Frames 6,001..6,256: second voice continues cleanly without first
+        // voice's authored occurrence re-leaking on the same pass.
+        for (i, &sample) in out[201..].iter().enumerate() {
+            assert_eq!(
+                sample,
+                [0.5, 0.5],
+                "frame {} (block {block}) must play second voice cleanly",
+                6_001 + i
+            );
+        }
+    }
+}

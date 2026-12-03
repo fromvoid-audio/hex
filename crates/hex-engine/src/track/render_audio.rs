@@ -236,7 +236,7 @@ impl Track {
         output: &mut [Frame],
         pages: Option<&mut P>,
     ) -> Result<(), Invalid> {
-        self.render_raw_audio_excluding(start, output, pages, [None; 2])
+        self.render_raw_audio_excluding(start, output, pages, &[])
     }
 
     /// Pure precondition check matching [`Self::try_render_raw_audio_overwrite`],
@@ -287,7 +287,7 @@ impl Track {
         start: u64,
         output: &mut [Frame],
         pages: Option<&mut P>,
-        excluded: [Option<u64>; 2],
+        excluded: &[Option<u64>],
     ) -> Result<(), Invalid> {
         let end = start
             .checked_add(output.len() as u64)
@@ -353,7 +353,7 @@ impl Track {
             pages,
             capture,
             self.source_mix,
-            [None; 2],
+            &[],
         );
     }
 
@@ -366,7 +366,7 @@ impl Track {
         pages: Option<&mut P>,
         mut capture: Option<&mut [Frame]>,
         source_mix: PreparedTrackMix,
-        excluded: [Option<u64>; 2],
+        excluded: &[Option<u64>],
     ) {
         if let Some(pages) = pages {
             self.render_audio_range_with_pages_captured_with_mix(
@@ -445,7 +445,7 @@ impl Track {
             pages,
             capture,
             self.source_mix,
-            [None; 2],
+            &[],
         );
     }
 
@@ -458,7 +458,7 @@ impl Track {
         pages: &mut (impl MediaPages + ?Sized),
         mut capture: Option<&mut [Frame]>,
         source_mix: PreparedTrackMix,
-        excluded: [Option<u64>; 2],
+        excluded: &[Option<u64>],
     ) {
         clip_index::visit(
             &self.clip_index,
