@@ -176,6 +176,23 @@ fn verify_typed_off(on_return: bool) {
         revision.sole_powered_off_device_on_control(),
         Some(ProcessorInstanceIdentity::new(owner, device.value()).unwrap())
     );
+    assert!(
+        !revision.arrangement_seek_requires_preroll(),
+        "a powered-off processor has no playback history"
+    );
+    // Match the first block of a stopped section launch to the running timeline.
+    let mut through = crate::SessionPlayback::new(std::sync::Arc::clone(revision)).unwrap();
+    through.apply(crate::SessionPlaybackCommand::Play).unwrap();
+    through.render(&mut [[0.0; 2]; 256]).unwrap();
+    let mut expected = [[0.0; 2]; 64];
+    through.render(&mut expected).unwrap();
+    let mut direct = crate::SessionPlayback::new(std::sync::Arc::clone(revision)).unwrap();
+    direct.play_from(256).unwrap();
+    let mut actual = [[0.0; 2]; 64];
+    direct.render(&mut actual).unwrap();
+    assert_eq!(direct.arrangement_frame(), 320);
+    assert!(expected.iter().any(|frame| frame[0] != 0.0));
+    assert_eq!(actual, expected);
     assert_eq!(playback.foreign_nodes_on_control().count(), 0);
     if !on_return {
         let chain = playback.test_main_chain().unwrap();

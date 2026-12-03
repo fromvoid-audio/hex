@@ -842,6 +842,11 @@ pub(super) fn keyboard_source_facts_match(
 
 fn chain_requires_history(devices: &[hex_lattice::PreparedRuntimeInstance]) -> bool {
     devices.iter().any(|device| {
-        device.definition.is_some() || device.modulation.is_some() || !device.automation.is_empty()
+        device
+            .definition
+            .as_ref()
+            .is_some_and(|factory| !factory.is_powered_off())
+            || device.modulation.is_some()
+            || !device.automation.is_empty()
     })
 }
