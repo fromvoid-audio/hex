@@ -878,7 +878,12 @@ pub(crate) fn record_state(cx: &mut App, status: &str, error: Option<&str>) -> O
         let failure = match &diagnostics.handle {
             Ok(handle) => {
                 if status != diagnostics.last_status || error != diagnostics.last_error.as_deref() {
-                    let event = format!("status={status}; error={}", error.unwrap_or("none"));
+                    let status_text = hex_session::service::text::plain(status);
+                    let error_text = error.map(hex_session::service::text::plain);
+                    let event = format!(
+                        "status={status_text}; error={}",
+                        error_text.as_deref().unwrap_or("none")
+                    );
                     if handle
                         .record_typed(
                             if error.is_some() {
@@ -1026,7 +1031,15 @@ mod tests {
         assert!(refused.request_complete);
         assert_eq!(refused.state.revision, initial.state.revision);
         let error = refused.error.as_deref().expect("gain refusal");
-        cx.update(|cx| assert!(record_state(cx, "gain edit refused", Some(error)).is_none()));
+        let status = format!(
+            "gain edit refused · {}",
+            hex_session::service::text::verbatim("/Music/Lead A.wav")
+        );
+        let detail = format!(
+            "{error} · {}",
+            hex_session::service::text::verbatim("/Sessions/Draft A.Take")
+        );
+        cx.update(|cx| assert!(record_state(cx, &status, Some(&detail)).is_none()));
         let stats = log.handle().statistics();
         assert_eq!((stats.queue_full, stats.closed), (0, 0));
         log.shutdown().unwrap();
@@ -1045,7 +1058,9 @@ mod tests {
         assert!(contents.contains("ClientReceived"));
         assert!(contents.contains("error: true"));
         assert!(contents.contains(error));
-        assert!(contents.contains("gain edit refused"));
+        assert!(contents.contains(&format!(
+            "status=gain edit refused · /Music/Lead A.wav; error={error} · /Sessions/Draft A.Take"
+        )));
         assert!(
             contents
                 .lines()
