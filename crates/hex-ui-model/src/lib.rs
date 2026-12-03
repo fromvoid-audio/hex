@@ -26,6 +26,7 @@ pub mod clone_source_window;
 pub mod console_mixer_layout;
 pub mod console_track_page;
 pub mod cpu_meter;
+pub mod cpu_profiler;
 pub mod disk_overload;
 pub mod drag_geometry;
 pub mod drum_rack_drop;
