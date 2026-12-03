@@ -99,7 +99,8 @@ pub enum CatalogSort {
 }
 
 /// Structured query combining free-text search, user tags/collections, audio header
-/// filters, and deterministic sort order. Runs purely in memory with zero disk I/O.
+/// filters, and deterministic sort order. Structured and inline audio filters must
+/// both match. Runs purely in memory with zero disk I/O.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct CatalogQuery<'a> {
     pub text: &'a str,
@@ -751,9 +752,10 @@ impl SampleCatalog {
             },
             None => None,
         };
-        if let (Some(explicit), Some(inline)) =
-            (explicit_collection.as_deref(), parsed.inline_collection)
-            && explicit != inline
+        if filters_conflict(explicit_collection.as_deref(), parsed.inline_collection)
+            || filters_conflict(q.codec, parsed.inline_codec)
+            || filters_conflict(q.sample_rate, parsed.inline_rate)
+            || filters_conflict(q.channels, parsed.inline_channels)
         {
             return Vec::new();
         }
@@ -931,6 +933,10 @@ fn matches_tag_groups(assigned: Option<&BTreeSet<String>>, groups: &[BTreeSet<St
     groups
         .iter()
         .all(|allowed| assigned.is_some_and(|tags| tags.iter().any(|tag| allowed.contains(tag))))
+}
+
+fn filters_conflict<T: PartialEq>(explicit: Option<T>, inline: Option<T>) -> bool {
+    matches!((explicit, inline), (Some(a), Some(b)) if a != b)
 }
 
 fn matches_audio_filters(
