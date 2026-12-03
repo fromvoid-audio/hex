@@ -382,6 +382,44 @@ mod tests {
         fixture.finish(cx);
     }
 
+    #[gpui::test]
+    fn section_button_repeat_keeps_preparation_while_playing(cx: &mut TestAppContext) {
+        let mut fixture = section_fixture(cx);
+        let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+        visual.simulate_keystrokes("space");
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+        fixture.editor.update(&mut visual, |view, cx| {
+            view.tick(cx);
+            assert!(view.audio_status().unwrap().playing.load(Acquire));
+            view.session_grid.quantization = hex_engine::LaunchQuantization::OneBar;
+            let sections = view.state.as_ref().unwrap().project.arrangement_sections();
+            let first = sections[0].id();
+            let second = sections[1].id();
+            view.launch_section(first, false);
+            assert!(view.tick_section_launch());
+            let pending = view.audio_pub.prepared_seek.as_ref().unwrap();
+            let request = pending.request_id;
+            let cancel = pending.worker_cancel.clone();
+            view.launch_section(first, false);
+            assert!(view.tick_section_launch());
+            assert!(
+                !cancel.load(Acquire),
+                "the identical launch restarted preparation"
+            );
+            assert_eq!(
+                view.audio_pub.prepared_seek.as_ref().unwrap().request_id,
+                request
+            );
+            view.launch_section(second, false);
+            assert!(view.tick_section_launch());
+            assert!(
+                cancel.load(Acquire),
+                "a different section must replace the first"
+            );
+        });
+        fixture.finish(cx);
+    }
+
     fn section_button_case(cx: &mut TestAppContext, refuse_loop_handoff: bool) {
         let region = LoopRegion::new(48_000, 72_000, true).unwrap();
         let mut fixture = section_fixture(cx);
