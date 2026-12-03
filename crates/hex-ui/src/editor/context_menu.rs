@@ -60,10 +60,10 @@ pub(super) enum EditorContextAction {
     Automation(super::device_automation::Action),
     ClipAlias(ClipAliasAction),
     Section(super::arrangement_sections::MenuAction),
-    BounceTrack {
+    BounceTracks {
         generation: u64,
         revision: u64,
-        track: TrackId,
+        tracks: hex_project::TrackSelectionIds,
     },
     TrackClipboard {
         generation: u64,

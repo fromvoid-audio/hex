@@ -303,6 +303,8 @@ class SelectionTests(unittest.TestCase):
         # Tooling owner boundary: a script with its own test module selects that
         # module plus shared invariants, never unrelated tooling suites.
         for path, owner in (
+            ("scripts/sync-manual.py", "test_sync_manual"),
+            ("scripts/tests/test_sync_manual.py", "test_sync_manual"),
             ("scripts/cargo-slot.py", "test_cargo_slot"),
             ("scripts/tests/test_cargo_slot.py", "test_cargo_slot"),
             ("scripts/check-architecture.py", "test_check_architecture"),

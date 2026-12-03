@@ -817,6 +817,16 @@ impl Service {
         {
             return Err(SubmitError::busy(request, BusyReason::InvalidBounceTarget));
         }
+        if let Request::BounceArrangement {
+            target: hex_project::BounceTarget::Tracks(ids),
+            ..
+        } = &request
+            && (ids.is_empty()
+                || ids.len() > hex_project::MAX_TRACKS
+                || ids.capacity() > hex_project::MAX_TRACKS)
+        {
+            return Err(SubmitError::busy(request, BusyReason::InvalidBounceTarget));
+        }
         if matches!(&request, Request::ResidentArrangementSeek(_)) {
             if self.arrangement_seek.is_some() {
                 return Err(SubmitError::busy(request, BusyReason::SeekWorkerActive));

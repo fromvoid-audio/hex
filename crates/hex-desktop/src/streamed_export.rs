@@ -83,7 +83,17 @@ pub(super) fn bounce(
     request: &hex_session::StreamedBounceRequest<'_>,
     foreign: Option<&mut dyn ForeignBounceRenderer>,
 ) -> Result<ExportReport, String> {
-    bounce_with_config(request, StreamConfig::initial(), foreign)
+    // Size the offline page pool to this isolated bounce item's actual streamed
+    // sources so parallel track bounces do not each reserve 1024 page buffers.
+    let sources = request
+        .prepared()
+        .arrangement_stream_sources()
+        .count()
+        .max(1);
+    let pages = sources
+        .saturating_mul(8)
+        .clamp(32, StreamConfig::initial().page_buffers);
+    bounce_with_config(request, StreamConfig::with_pool_pages(pages), foreign)
         .map_err(|error| hex_session::service::export_error_text(&error))
 }
 

@@ -10,7 +10,9 @@ use std::{
 };
 mod console;
 pub(crate) use console::console_midi_clip;
+pub(crate) mod parallel;
 pub(crate) mod streamed;
+pub(crate) use parallel::{PrepareBounceError, PreparedBounceMedia, PreparedBounceWork};
 pub use streamed::{StreamedBounceRequest, StreamedBouncer};
 static NEXT_JOB: AtomicU64 = AtomicU64::new(0);
 
@@ -20,14 +22,16 @@ pub(crate) fn isolated(
     item: &BounceTrack,
     in_place: bool,
 ) -> Result<Project, String> {
-    let group_bus = matches!(target, BounceTarget::Range(_) | BounceTarget::Track(_))
-        && project
-            .track(item.track)
-            .is_some_and(hex_project::Track::is_group);
+    let group_bus = matches!(
+        target,
+        BounceTarget::Range(_) | BounceTarget::Track(_) | BounceTarget::Tracks(_)
+    ) && project
+        .track(item.track)
+        .is_some_and(hex_project::Track::is_group);
     // Single-track prints isolate the selected contributor. Group and merged
     // renders, and in-place projections that need peers, retain the wider graph.
     let single_track = match target {
-        BounceTarget::Track(_) => !group_bus,
+        BounceTarget::Track(_) | BounceTarget::Tracks(_) => !group_bus,
         BounceTarget::Clips(_) | BounceTarget::Range(_) => !in_place && !group_bus,
         BounceTarget::AudioGroup { .. } | BounceTarget::MergedRange(_) => false,
     };
@@ -163,10 +167,13 @@ pub(crate) fn isolated(
             && match target {
                 BounceTarget::Clips(_) => !in_place && has_selected_midi,
                 BounceTarget::Range(_) => !in_place && !selected_midi.is_empty(),
-                BounceTarget::Track(_) => in_place && !selected_midi.is_empty(),
+                BounceTarget::Track(_) | BounceTarget::Tracks(_) => {
+                    in_place && !selected_midi.is_empty()
+                }
                 _ => false,
             };
-        if !selected_is_receiver
+        if selected_source.is_some()
+            && !selected_is_receiver
             && !render_contributor
             && (item
                 .clips
@@ -189,7 +196,7 @@ pub(crate) fn isolated(
             && selected_source_instrument_id.is_some()
             // A whole-track receiver bounce prints only its own input; linked
             // tracks continue through the retained live source after adoption.
-            && !matches!(target, BounceTarget::Track(_))
+            && !target.is_whole_track()
             && (in_place || !matches!(target, BounceTarget::Clips(_) | BounceTarget::Range(_)));
         snapshot.tracks.retain(|track| {
             track.id == selected_track_id
@@ -374,7 +381,7 @@ pub(crate) fn isolated(
     let print_freeze = matches!(
         target,
         BounceTarget::Range(_) | BounceTarget::MergedRange(_)
-    ) || matches!(target, BounceTarget::Track(_))
+    ) || target.is_whole_track()
         && item.source == hex_project::BounceSource::Arrangement;
     snapshot.frozen_tracks.retain(|entry| {
         kept.contains(&entry.track) && (print_freeze || entry.track != selected_track_id)
@@ -536,13 +543,112 @@ impl Session {
             for path in published {
                 let _ = fs::remove_file(path);
             }
-            let _ = fs::remove_dir(folder);
+            // `folder` was freshly created exclusively for this bounce job via
+            // `fs::create_dir`, and all worker threads have already joined.
+            // Removing the directory tree also cleans up any staging files
+            // retained by `hex-export` when a concurrent worker was cancelled
+            // mid-publication.
+            let _ = fs::remove_dir_all(&folder);
         }
         result
     }
 
-    /// Reserved complete media adoption. The caller's last preparation hook
-    /// rechecks cancellation and seals/enqueues only as its last fallible action.
+    /// Bounded-concurrency parallel bounce execution with automatic resident or
+    /// verified streamed media preparation per output.
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn bounce_arrangement_parallel_using<R: Send, T>(
+        &mut self,
+        target: BounceTarget,
+        in_place: bool,
+        directory: &Path,
+        control: &hex_export::ExportControl,
+        prepare: impl FnMut(
+            &Session,
+            &Project,
+            &BounceTrack,
+            u64,
+            usize,
+        ) -> Result<PreparedBounceWork<R>, PrepareBounceError>,
+        render: impl Fn(
+            &Path,
+            R,
+            &Project,
+            &BounceTrack,
+            bool,
+            &hex_export::ExportControl,
+        ) -> Result<u64, String>
+        + Sync,
+        commit: impl FnOnce(
+            &mut Session,
+            Vec<PreparedBounceMedia>,
+            Vec<BounceFile>,
+        ) -> Result<T, String>,
+    ) -> Result<T, String> {
+        if self.audio_mode != DocumentAudioMode::Resident && self.source_reservation.is_none() {
+            return Err("arrangement bounce requires resident audio".into());
+        }
+        let plan = self
+            .project()
+            .plan_arrangement_bounce(&target, in_place)
+            .map_err(|e| e.to_string())?;
+        if self
+            .media
+            .len()
+            .checked_add(self.verified_sources.len())
+            .and_then(|n| n.checked_add(plan.len()))
+            .is_none_or(|n| n > MAX_ASSETS)
+        {
+            return Err("bounce exceeds resident asset limit".into());
+        }
+        fs::create_dir_all(directory)
+            .map_err(|e| format!("could not create bounce folder: {e}"))?;
+        let directory = fs::canonicalize(directory).map_err(|e| e.to_string())?;
+        let nonce = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|e| e.to_string())?
+            .as_nanos();
+        let folder = directory.join(format!(
+            "arrangement-{}-{nonce}-{}",
+            std::process::id(),
+            NEXT_JOB.fetch_add(1, Ordering::Relaxed)
+        ));
+        fs::create_dir(&folder).map_err(|e| format!("could not reserve bounce folder: {e}"))?;
+        let paths = (0..plan.len())
+            .map(|i| folder.join(format!("track-{i}.wav")))
+            .collect::<Vec<_>>();
+        let mut published = Vec::new();
+        let result = (|| {
+            let (prepared, files) = parallel::run_bounce_plan(
+                self,
+                &target,
+                in_place,
+                &plan,
+                &paths,
+                control,
+                &mut published,
+                prepare,
+                &render,
+            )?;
+            commit(self, prepared, files)
+        })();
+        if result.is_err() {
+            for path in published {
+                let _ = fs::remove_file(path);
+            }
+            // `folder` was freshly created exclusively for this bounce job via
+            // `fs::create_dir`, and all worker threads have already joined.
+            // Removing the directory tree also cleans up any staging files
+            // retained by `hex-export` when a concurrent worker was cancelled
+            // mid-publication.
+            let _ = fs::remove_dir_all(&folder);
+        }
+        result
+    }
+
+    /// Reserved complete media adoption. Accepts resident PCM outputs,
+    /// content-verified streamed outputs, or a mix of both in plan order.
+    /// The caller's last preparation hook rechecks cancellation and
+    /// seals/enqueues only as its last fallible action.
     #[allow(clippy::too_many_arguments)] // One captured adoption intent per field.
     pub(crate) fn adopt_arrangement_bounce_using<T>(
         &mut self,
@@ -550,76 +656,123 @@ impl Session {
         in_place: bool,
         adoption: hex_project::BounceAdoption,
         files: Vec<BounceFile>,
-        prepared: Vec<PreparedImport>,
+        prepared: Vec<PreparedBounceMedia>,
         previous: Option<&hex_engine::PreparedRevision>,
         prepare: impl FnOnce(import_batch::Preparation<'_>) -> Result<T, SessionError>,
     ) -> Result<(Created, T), SessionError> {
+        enum AdoptedEntry {
+            Resident(ResidentAsset),
+            Verified(VerifiedAudioFile),
+        }
         if prepared.len() != files.len() || prepared.is_empty() {
             return Err(SessionError::Invalid("bounce media count differs"));
         }
+        let resident_count = prepared
+            .iter()
+            .filter(|m| matches!(m, PreparedBounceMedia::Resident(_)))
+            .count();
         self.media
-            .try_reserve(prepared.len())
+            .try_reserve(resident_count)
             .map_err(|_| SessionError::Allocation)?;
-        let mut residents = Vec::new();
-        residents
+        let mut entries = Vec::new();
+        entries
             .try_reserve_exact(prepared.len())
             .map_err(|_| SessionError::Allocation)?;
+        let mut pending_verified = Vec::new();
         let mut total_frames = self.resident_frames;
         let mut total_bins = self.resident_waveform_bins;
         let mut total_bytes = self.resident_waveform_bytes;
         for (member, file) in prepared.into_iter().zip(&files) {
-            if member.audio.sample_rate() != self.project().sample_rate()
-                || member.waveform.source_frames() as u64 != file.frames
-                || member.path != file.path
-            {
-                return Err(SessionError::Invalid(
-                    "bounce decoded media differs from output",
-                ));
+            match member {
+                PreparedBounceMedia::Resident(member) => {
+                    if member.audio.sample_rate() != self.project().sample_rate()
+                        || member.waveform.source_frames() as u64 != file.frames
+                        || member.path != file.path
+                    {
+                        return Err(SessionError::Invalid(
+                            "bounce decoded media differs from output",
+                        ));
+                    }
+                    let prior_residents = entries.iter().filter_map(|e| match e {
+                        AdoptedEntry::Resident(r) => Some(r),
+                        AdoptedEntry::Verified(_) => None,
+                    });
+                    total_frames = total_frames
+                        .checked_add(
+                            member.additional_pcm_frames(
+                                self.media
+                                    .values()
+                                    .chain(prior_residents)
+                                    .flat_map(|r: &ResidentAsset| [&r.source_audio, &r.audio]),
+                            )?,
+                        )
+                        .filter(|n| {
+                            self.native_assets
+                                .capacity_frames()
+                                .ok()
+                                .and_then(|a| a.checked_add(*n))
+                                .is_some_and(|n| n <= self.max_resident_frames)
+                        })
+                        .ok_or(SessionError::Invalid("bounce resident frame limit reached"))?;
+                    self.validate_native_legacy_budget(total_frames)?;
+                    let bins = member.waveform.cached_bin_count();
+                    total_bins = total_bins
+                        .checked_add(bins)
+                        .ok_or(SessionError::Invalid("bounce waveform count overflows"))?;
+                    total_bytes = total_bytes
+                        .checked_add(
+                            member
+                                .waveform
+                                .summary_bytes()
+                                .ok_or(SessionError::Allocation)?,
+                        )
+                        .ok_or(SessionError::Allocation)?;
+                    entries.push(AdoptedEntry::Resident(ResidentAsset {
+                        source_audio: member.source_audio,
+                        audio: member.audio,
+                        waveform: member.waveform,
+                        frames: file.frames,
+                        file_identity: member.file_identity,
+                    }));
+                }
+                PreparedBounceMedia::Verified(source) => {
+                    if !source.matches_asset_format(self.project().sample_rate())
+                        || source.source_frames() != file.frames
+                        || source.path() != file.path
+                    {
+                        return Err(SessionError::Invalid(
+                            "bounce verified media differs from output",
+                        ));
+                    }
+                    let limits = self.remaining_source_reservation(
+                        source.path_data_bytes(),
+                        &pending_verified,
+                    )?;
+                    if source.manifest_bytes() > limits.max_manifest_bytes {
+                        return Err(SessionError::Invalid(
+                            "source manifest metadata limit reached",
+                        ));
+                    }
+                    pending_verified.push(source.clone());
+                    entries.push(AdoptedEntry::Verified(source));
+                }
             }
-            total_frames = total_frames
-                .checked_add(
-                    member.additional_pcm_frames(
-                        self.media
-                            .values()
-                            .chain(residents.iter())
-                            .flat_map(|r: &ResidentAsset| [&r.source_audio, &r.audio]),
-                    )?,
-                )
-                .filter(|n| {
-                    self.native_assets
-                        .capacity_frames()
-                        .ok()
-                        .and_then(|a| a.checked_add(*n))
-                        .is_some_and(|n| n <= self.max_resident_frames)
-                })
-                .ok_or(SessionError::Invalid("bounce resident frame limit reached"))?;
-            self.validate_native_legacy_budget(total_frames)?;
-            let bins = member.waveform.cached_bin_count();
-            total_bins = total_bins
-                .checked_add(bins)
-                .ok_or(SessionError::Invalid("bounce waveform count overflows"))?;
-            total_bytes = total_bytes
-                .checked_add(
-                    member
-                        .waveform
-                        .summary_bytes()
-                        .ok_or(SessionError::Allocation)?,
-                )
-                .ok_or(SessionError::Allocation)?;
-            residents.push(ResidentAsset {
-                source_audio: member.source_audio,
-                audio: member.audio,
-                waveform: member.waveform,
-                frames: file.frames,
-                file_identity: member.file_identity,
-            });
         }
+        let has_verified = !pending_verified.is_empty();
+        drop(pending_verified);
         let mut media = self.media_bank();
+        if has_verified {
+            media.epoch = crate::audio_sources::fresh_source_epoch()?;
+        }
+        let epoch = media.epoch;
         let waveforms = std::cell::RefCell::new(self.audio_clip_waveforms()?);
         let legacy = self
             .media
             .values()
-            .chain(residents.iter())
+            .chain(entries.iter().filter_map(|e| match e {
+                AdoptedEntry::Resident(r) => Some(r),
+                AdoptedEntry::Verified(_) => None,
+            }))
             .flat_map(|r| [&r.source_audio, &r.audio])
             .collect::<Vec<_>>();
         let table = self.sine_table();
@@ -642,13 +795,20 @@ impl Session {
                     .map(|a| a.id())
                     .collect::<Vec<_>>();
                 ids.sort();
-                if ids.len() != residents.len() {
+                if ids.len() != entries.len() {
                     return Err(SessionError::Invalid(
                         "bounce candidate asset count differs",
                     ));
                 }
-                for (id, r) in ids.iter().zip(&residents) {
-                    media.insert(*id, r.audio.clone());
+                for (id, entry) in ids.iter().zip(&entries) {
+                    match entry {
+                        AdoptedEntry::Resident(r) => {
+                            media.insert(*id, r.audio.clone());
+                        }
+                        AdoptedEntry::Verified(v) => {
+                            media.verified.insert(*id, v.clone());
+                        }
+                    }
                 }
                 let artifact = prepare(import_batch::Preparation {
                     project: candidate,
@@ -667,12 +827,22 @@ impl Session {
             },
         )?;
         *self.audio_clip_waveforms.get_mut() = waveforms.into_inner();
-        for (id, r) in ids.into_iter().zip(residents) {
-            self.media.insert(id, r);
+        for (id, entry) in ids.into_iter().zip(entries) {
+            match entry {
+                AdoptedEntry::Resident(r) => {
+                    self.media.insert(id, r);
+                }
+                AdoptedEntry::Verified(v) => {
+                    self.verified_sources.insert(id, v);
+                }
+            }
         }
         self.resident_frames = total_frames;
         self.resident_waveform_bins = total_bins;
         self.resident_waveform_bytes = total_bytes;
+        if has_verified {
+            self.semantic_source_epoch = epoch;
+        }
         Ok((created, artifact))
     }
 }
@@ -733,14 +903,16 @@ impl Session {
             .validate_bounce_adoption(&target, in_place, adoption)
             .map_err(|e| e.to_string())?;
         let captured = target.clone();
-        self.bounce_arrangement_using(
+        self.bounce_arrangement_parallel_using(
             target,
             in_place,
             directory,
             control,
-            |session, project, _| {
+            |session, project, _, _, _| {
                 let waveforms = std::cell::RefCell::new(
-                    session.audio_clip_waveforms().map_err(|e| e.to_string())?,
+                    session
+                        .audio_clip_waveforms()
+                        .map_err(|e| PrepareBounceError::Fatal(e.to_string()))?,
                 );
                 crate::prepare_with_waveforms(
                     project,
@@ -750,10 +922,14 @@ impl Session {
                     &session.audio_transforms,
                     &waveforms,
                 )
-                .map(|prepared| {
-                    streamed::BounceRevision::capture(Arc::new(prepared), &session.verified_sources)
+                .map(|prepared| PreparedBounceWork {
+                    runtime: streamed::BounceRevision::capture(
+                        Arc::new(prepared),
+                        &session.verified_sources,
+                    ),
+                    runtime_bytes: 0,
                 })
-                .map_err(|e| e.to_string())
+                .map_err(|e| PrepareBounceError::Fatal(e.to_string()))
             },
             |path, revision, project, item, tails, control| {
                 streamed::render(
