@@ -72,11 +72,20 @@ impl WavFrameReader {
         if Observation::of(&file.metadata()?).identity() != Some(identity) {
             return Err(ImportError::SourceChanged);
         }
+        let block_align = match &layout {
+            media::MediaLayout::Wav(wav) => wav.format.block_align,
+            media::MediaLayout::Aiff(aiff) => aiff.format.block_align,
+            media::MediaLayout::Flac(_) => 0, // FLAC owns its block decoder scratch.
+        };
+        let scratch_bytes = limits
+            .max_window_frames
+            .saturating_mul(block_align)
+            .min(SCRATCH_BYTES);
         let mut scratch = Vec::new();
         scratch
-            .try_reserve_exact(SCRATCH_BYTES)
+            .try_reserve_exact(scratch_bytes)
             .map_err(|_| ImportError::AllocationFailed)?;
-        scratch.resize(SCRATCH_BYTES, 0);
+        scratch.resize(scratch_bytes, 0);
         Ok(Self {
             file,
             path,
@@ -255,12 +264,12 @@ fn read_pcm_window(
     let available = total_frames - start_frame;
     let decode_count = usize::try_from(available.min(requested))
         .map_err(|_| ImportError::Invalid("window frame count exceeds address space"))?;
+    if decode_count == 0 {
+        return Ok(0);
+    }
     let frames_per_chunk = scratch.len() / block_align;
     if frames_per_chunk == 0 {
         return Err(ImportError::Invalid("decoder scratch is too small"));
-    }
-    if decode_count == 0 {
-        return Ok(0);
     }
     let start_byte = start_frame
         .checked_mul(block_align as u64)
@@ -608,6 +617,21 @@ mod tests {
         let mut output = [[9.0, -9.0]; 3];
         assert!(reader.read_frames_into(0, &mut output).is_err());
         assert_eq!(output, [[0.0; 2]; 3]);
+    }
+
+    #[test]
+    fn pcm_reader_scratch_fits_the_largest_admitted_window() {
+        let file = TempFile::create(&wave(1, 2, 16, 128));
+        for (limit, expected) in [(0, 0), (1, 4), (7, 28), (usize::MAX, SCRATCH_BYTES)] {
+            let mut reader =
+                WavFrameReader::open(file.path(), WavReaderLimits::new(1 << 20, 128, 64, limit))
+                    .unwrap();
+            assert_eq!(reader.scratch.len(), expected);
+            assert!(reader.read_frames(0, 0).unwrap().is_empty());
+            if limit > 0 {
+                assert_eq!(reader.read_frames(127, 1).unwrap().len(), 1);
+            }
+        }
     }
 
     #[test]
