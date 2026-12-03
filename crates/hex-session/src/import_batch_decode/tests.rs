@@ -613,6 +613,42 @@ fn captured_new_track_gain_survives_decode_reuse_and_leaves_existing_tracks_unch
 }
 
 #[test]
+fn stale_import_cannot_retire_a_completed_or_claimed_control() {
+    let files = Files::new();
+    let path = files.wav("winner.wav", 48000, 64, 2048);
+    let mut s = session();
+    let first = capture(&s, vec![path.clone()]);
+    let control = first.control();
+    let stale = AudioBatchImport::capture_with_control(
+        vec![path.clone()],
+        destination(),
+        &s,
+        context(),
+        Arc::clone(&control),
+        Default::default(),
+    )
+    .unwrap();
+    first.run(&mut s, None, context).unwrap();
+    let completed = control.progress();
+    assert_eq!(completed.phase, AudioBatchPhase::Completed);
+    let project = s.project().clone();
+    assert!(stale.run(&mut s, None, context).is_err());
+    assert_eq!(
+        control.progress(),
+        completed,
+        "stale job rewrote the completed import"
+    );
+    unchanged(&s, &project, 1, 64);
+    let stale = capture(&s, vec![path]);
+    let control = stale.control();
+    control.claim_commit().unwrap();
+    let claimed = control.progress();
+    assert!(stale.run(&mut s, None, context).is_err());
+    assert_eq!(control.progress(), claimed);
+    unchanged(&s, &project, 1, 64);
+}
+
+#[test]
 fn refused_import_ignores_late_background_waveform_publication() {
     let files = Files::new();
     let path = files.wav("late.wav", 48000, 64, 2048);
