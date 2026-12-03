@@ -580,3 +580,179 @@ fn a_and_toolbar_share_global_layers_without_assigning_parameters(cx: &mut TestA
         assert_eq!(project.clip_active(midi), Some(true));
     });
 }
+
+#[gpui::test]
+fn automation_lock_toggle_renders_and_gates_time_range_duplicate_and_delete(
+    cx: &mut TestAppContext,
+) {
+    use crate::theme;
+    use hex_project::{BeatTime, Command};
+    use hex_session::service::Request;
+
+    let (handle, editor, _audio, _midi, _files) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+
+    let track = editor.read_with(&visual, |view, _| {
+        view.state.as_ref().unwrap().project.tracks()[0].id()
+    });
+    let points = vec![
+        hex_project::GainPoint {
+            incoming_gain: None,
+            beat: BeatTime::ZERO,
+            gain: 0.25,
+            outgoing: hex_project::GainInterpolation::Linear,
+        },
+        hex_project::GainPoint {
+            incoming_gain: None,
+            beat: BeatTime::from_quarters(2).unwrap(),
+            gain: 0.75,
+            outgoing: hex_project::GainInterpolation::Step,
+        },
+    ];
+    editor.update(&mut visual, |view, _| {
+        assert!(
+            view.enqueue(Request::Edit(Command::ReplaceTrackGainEnvelope {
+                track,
+                points: points.clone(),
+            }))
+        );
+    });
+    pump(&editor, &mut visual);
+
+    let active = gpui::rgb(theme::control_style().accent).into();
+    let inactive = gpui::rgb(theme::action_style().background).into();
+    let lock_bounds = visual
+        .debug_bounds("automation-lock-toggle")
+        .expect("automation lock toggle button should render in transport");
+    let view_bounds = visual
+        .debug_bounds("automation-view-toggle")
+        .expect("automation view toggle button should render in transport");
+    assert!(
+        lock_bounds.left() >= view_bounds.right(),
+        "lock toggle should appear beside automation view toggle"
+    );
+    assert_eq!(
+        visual.rendered_background("automation-lock-toggle"),
+        Some(inactive)
+    );
+
+    let before_rev = editor.read_with(&visual, |view, _| {
+        assert!(!view.automation_view.locked);
+        assert!(!view.service.automation_locked());
+        view.state.as_ref().unwrap().revision
+    });
+
+    // Click Lock Automation: view-only toggle, no revision bump, active accent fill.
+    visual.simulate_mouse_down(
+        lock_bounds.center(),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_up(
+        lock_bounds.center(),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_event(gpui::MouseMoveEvent {
+        position: point(px(0.0), px(0.0)),
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    });
+    visual.run_until_parked();
+    assert_eq!(
+        visual.rendered_background("automation-lock-toggle"),
+        Some(active)
+    );
+    editor.read_with(&visual, |view, _| {
+        assert!(view.automation_view.locked);
+        assert!(view.service.automation_locked());
+        assert_eq!(view.state.as_ref().unwrap().revision, before_rev);
+        assert_eq!(view.status, "automation locked");
+    });
+
+    // Select [0, 48_000) (2 beats) on track 0 and duplicate while LOCKED:
+    // clip duplicates, gain envelope stays byte-for-byte unchanged.
+    editor.update_in(&mut visual, |view, window, _| {
+        view.focus.focus(window);
+        view.interaction.time_selection = Some(crate::editor::time_selection::TimeSelection {
+            anchor_track: Some(track),
+            end_track: Some(track),
+            anchor_frame: 0,
+            end_frame: 48_000,
+        });
+        assert!(view.duplicate_time_selection(window));
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "unexpected error: {:?}", view.error);
+        let t = view.state.as_ref().unwrap().project.track(track).unwrap();
+        assert_eq!(t.gain_envelope(), points.as_slice());
+        assert!(t.clips().len() + t.midi_clips().len() >= 2);
+    });
+
+    // Delete the range while LOCKED: automation still untouched.
+    editor.update_in(&mut visual, |view, window, _| {
+        view.focus.focus(window);
+        view.interaction.time_selection = Some(crate::editor::time_selection::TimeSelection {
+            anchor_track: Some(track),
+            end_track: Some(track),
+            anchor_frame: 0,
+            end_frame: 48_000,
+        });
+        assert!(view.delete_time_selection(window));
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "unexpected error: {:?}", view.error);
+        let t = view.state.as_ref().unwrap().project.track(track).unwrap();
+        assert_eq!(t.gain_envelope(), points.as_slice());
+    });
+
+    // Click Lock Automation again to unlock, then duplicate [0, 48_000):
+    // automation now follows into [48_000, 96_000).
+    let lock_bounds = visual
+        .debug_bounds("automation-lock-toggle")
+        .expect("automation lock toggle");
+    visual.simulate_mouse_down(
+        lock_bounds.center(),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_mouse_up(
+        lock_bounds.center(),
+        MouseButton::Left,
+        Modifiers::default(),
+    );
+    visual.simulate_event(gpui::MouseMoveEvent {
+        position: point(px(0.0), px(0.0)),
+        pressed_button: None,
+        modifiers: Modifiers::default(),
+    });
+    visual.run_until_parked();
+    assert_eq!(
+        visual.rendered_background("automation-lock-toggle"),
+        Some(inactive)
+    );
+    editor.read_with(&visual, |view, _| {
+        assert!(!view.automation_view.locked);
+        assert!(!view.service.automation_locked());
+    });
+
+    editor.update_in(&mut visual, |view, window, _| {
+        view.focus.focus(window);
+        view.interaction.time_selection = Some(crate::editor::time_selection::TimeSelection {
+            anchor_track: Some(track),
+            end_track: Some(track),
+            anchor_frame: 0,
+            end_frame: 48_000,
+        });
+        assert!(view.duplicate_time_selection(window));
+    });
+    pump(&editor, &mut visual);
+    editor.read_with(&visual, |view, _| {
+        assert!(view.error.is_none(), "unexpected error: {:?}", view.error);
+        let t = view.state.as_ref().unwrap().project.track(track).unwrap();
+        assert_ne!(t.gain_envelope(), points.as_slice());
+    });
+}

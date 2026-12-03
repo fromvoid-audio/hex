@@ -874,6 +874,7 @@ fn export_reservation_rolls_back_when_request_admission_fails() {
         worker_wake_signal: Arc::new(WakeSignal::default()),
         worker_exited: Arc::new(WakeSignal::default()),
         export_busy: Arc::new(AtomicBool::new(false)),
+        automation_locked: Arc::new(AtomicBool::new(false)),
         shutdown: Arc::new(AtomicBool::new(false)),
         arrangement_seek: None,
         resident_seek_results: None,

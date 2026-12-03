@@ -6,11 +6,26 @@ use gpui::{Context, Window};
 #[derive(Default)]
 pub(super) struct AutomationView {
     pub(super) enabled: bool,
+    pub(super) locked: bool,
     pub(super) devices: super::device_automation::Lanes,
     gain_panel_was_open: bool,
     pub(super) gain_preview: Option<hex_project::TrackId>,
 }
 impl EditorView {
+    pub(super) fn toggle_automation_lock(&mut self, cx: &mut Context<Self>) -> bool {
+        self.automation_view.locked = !self.automation_view.locked;
+        self.service
+            .set_automation_locked(self.automation_view.locked);
+        self.status = if self.automation_view.locked {
+            "automation locked"
+        } else {
+            "automation unlocked"
+        }
+        .into();
+        cx.notify();
+        true
+    }
+
     pub(super) fn toggle_automation_view(&mut self, cx: &mut Context<Self>) -> bool {
         if !self.arrangement_view_change_available(cx)
             || (self.selected_automation_trim().is_some()

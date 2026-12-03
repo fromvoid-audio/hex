@@ -294,3 +294,159 @@ fn paste_time_range_into_fills_selection_reports_births_and_noops_when_unaligned
     assert!(noop.status.is_none());
     assert_eq!(noop.state.project.track(t3).unwrap().midi_clips().len(), 3);
 }
+
+#[test]
+fn automation_locked_controls_cut_paste_insert_and_fill_time_range() {
+    let service = Service::new(48_000, 16, 0).expect("service");
+    next_event(&service);
+    let track = match run(
+        &service,
+        Request::Edit(Command::AddTrack {
+            name: "lead".into(),
+        }),
+    )
+    .created
+    {
+        Some(Created::Track(id)) => id,
+        _ => panic!("track"),
+    };
+    run(
+        &service,
+        Request::Edit(Command::PlaceMidiClip {
+            track,
+            start: BeatTime::ZERO,
+            length: BeatTime::from_quarters(2).unwrap(),
+        }),
+    );
+    let points = vec![
+        hex_project::GainPoint {
+            incoming_gain: None,
+            beat: BeatTime::ZERO,
+            gain: 0.25,
+            outgoing: hex_project::GainInterpolation::Linear,
+        },
+        hex_project::GainPoint {
+            incoming_gain: None,
+            beat: BeatTime::from_quarters(2).unwrap(),
+            gain: 0.75,
+            outgoing: hex_project::GainInterpolation::Step,
+        },
+    ];
+    let seeded = run(
+        &service,
+        Request::Edit(Command::ReplaceTrackGainEnvelope {
+            track,
+            points: points.clone(),
+        }),
+    );
+    assert_eq!(
+        seeded.state.project.track(track).unwrap().gain_envelope(),
+        points.as_slice()
+    );
+
+    // Locked mode: Cut, Paste, Insert, and PasteInto move clips only and keep automation untouched.
+    assert!(!service.automation_locked());
+    service.set_automation_locked(true);
+    assert!(service.automation_locked());
+
+    let range = hex_project::TimeRange::new(vec![track], 0, 48_000).unwrap();
+    let cut = run(&service, Request::CutTimeRange(range.clone()));
+    assert!(cut.error.is_none());
+    assert!(
+        cut.state
+            .project
+            .track(track)
+            .unwrap()
+            .midi_clips()
+            .is_empty()
+    );
+    assert_eq!(
+        cut.state.project.track(track).unwrap().gain_envelope(),
+        points.as_slice()
+    );
+
+    let pasted = run(
+        &service,
+        Request::PasteTimeRange {
+            track,
+            frame: 48_000,
+        },
+    );
+    assert!(pasted.error.is_none());
+    assert_eq!(
+        pasted
+            .state
+            .project
+            .track(track)
+            .unwrap()
+            .midi_clips()
+            .len(),
+        1
+    );
+    assert_eq!(
+        pasted.state.project.track(track).unwrap().gain_envelope(),
+        points.as_slice()
+    );
+
+    let inserted = run(&service, Request::InsertTimeRange { track, frame: 0 });
+    assert!(inserted.error.is_none());
+    assert_eq!(
+        inserted
+            .state
+            .project
+            .track(track)
+            .unwrap()
+            .midi_clips()
+            .len(),
+        2
+    );
+    assert_eq!(
+        inserted.state.project.track(track).unwrap().gain_envelope(),
+        points.as_slice()
+    );
+
+    let filled = run(
+        &service,
+        Request::PasteTimeRangeInto(
+            hex_project::TimeRange::new(vec![track], 96_000, 192_000).unwrap(),
+        ),
+    );
+    assert!(filled.error.is_none());
+    assert_eq!(
+        filled.state.project.track(track).unwrap().gain_envelope(),
+        points.as_slice()
+    );
+
+    // Unlocked mode: Cut clears [0, 2 beats) (leaving only the suffix anchor at beat 2)
+    // and Paste carries the captured ramp onto [2, 4 beats).
+    service.set_automation_locked(false);
+    let cut_unlocked = run(&service, Request::CutTimeRange(range));
+    assert!(cut_unlocked.error.is_none());
+    let after_cut = cut_unlocked
+        .state
+        .project
+        .track(track)
+        .unwrap()
+        .gain_envelope();
+    assert_eq!(after_cut.len(), 1);
+    assert_eq!(after_cut[0].beat, BeatTime::from_quarters(2).unwrap());
+    assert!((after_cut[0].gain - 0.75).abs() < 1e-4);
+
+    let pasted_unlocked = run(
+        &service,
+        Request::PasteTimeRange {
+            track,
+            frame: 48_000,
+        },
+    );
+    assert!(pasted_unlocked.error.is_none());
+    let after_paste = pasted_unlocked
+        .state
+        .project
+        .track(track)
+        .unwrap()
+        .gain_envelope();
+    assert!(after_paste.len() >= 2);
+    assert_eq!(after_paste[0].beat, BeatTime::from_quarters(2).unwrap());
+    assert!((after_paste[0].gain - 0.25).abs() < 1e-4);
+}

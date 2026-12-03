@@ -60,6 +60,7 @@ pub struct Service {
     pub(super) worker_wake_signal: Arc<WakeSignal>,
     pub(super) worker_exited: Arc<WakeSignal>,
     pub(super) export_busy: Arc<AtomicBool>,
+    pub(super) automation_locked: Arc<AtomicBool>,
     pub(super) shutdown: Arc<AtomicBool>,
     pub(super) arrangement_seek: Option<ArrangementSeekWorker>,
     pub(super) resident_seek_results: Option<Receiver<ResidentArrangementSeekResult>>,
@@ -393,6 +394,8 @@ impl Service {
         let actor_export_events = export_event_tx.clone();
         let (finished_tx, finished_rx) = mpsc::sync_channel(1);
         let export_busy = Arc::new(AtomicBool::new(false));
+        let automation_locked = Arc::new(AtomicBool::new(false));
+        let worker_automation_locked = Arc::clone(&automation_locked);
         #[cfg(test)]
         let export_test_hook = Arc::new(std::sync::Mutex::new(None));
         #[cfg(test)]
@@ -542,6 +545,7 @@ impl Service {
                     track_switch_view_tx,
                     arrangement_edit_view_tx,
                     worker_clip_audition,
+                    worker_automation_locked,
                 )
             })
             .map_err(ServiceError::Worker)?;
@@ -570,6 +574,7 @@ impl Service {
             worker_wake_signal,
             worker_exited,
             export_busy,
+            automation_locked,
             shutdown,
             arrangement_seek,
             resident_seek_results: Some(seek_results_rx),
@@ -579,6 +584,17 @@ impl Service {
             startup_failure,
             worker: Some(worker),
         })
+    }
+
+    /// Lock or unlock track and device automation during worker-assembled
+    /// Arrangement time-range clipboard edits (`CutTimeRange`, `PasteTimeRange`,
+    /// `PasteTimeRangeInto`, `InsertTimeRange`).
+    pub fn set_automation_locked(&self, locked: bool) {
+        self.automation_locked.store(locked, Ordering::Release);
+    }
+
+    pub fn automation_locked(&self) -> bool {
+        self.automation_locked.load(Ordering::Acquire)
     }
 
     /// Install or replace an optional control-side wake callback invoked whenever

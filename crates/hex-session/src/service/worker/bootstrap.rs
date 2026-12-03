@@ -16,6 +16,7 @@ impl WorkerLoop {
         track_switch_views: track_switch_views::Sender,
         arrangement_edit_views: arrangement_edit_views::Sender,
         clip_audition: Arc<clip_audition::Mailbox>,
+        automation_locked: Arc<AtomicBool>,
     ) -> Self {
         let revision = 0_u64;
         let unsaved = false;
@@ -48,6 +49,7 @@ impl WorkerLoop {
                 revision,
                 unsaved,
                 range_clipboard: None,
+                automation_locked,
                 track_clipboard: None,
                 device_clipboard: None,
                 media_base: None,

@@ -34,6 +34,8 @@ impl EditorView {
             }
             return;
         };
+        self.service
+            .set_automation_locked(self.automation_view.locked);
         self.enqueue(if cut {
             Request::CutTimeRange(range)
         } else {
@@ -75,6 +77,8 @@ impl EditorView {
         } else {
             return;
         };
+        self.service
+            .set_automation_locked(self.automation_view.locked);
         // A clip-clipboard paste selects its acknowledged births.
         let intent = super::super::group_copy::Pending::capture_paste(self, &request);
         let before_pending = self.worker_requests_pending;
@@ -114,7 +118,9 @@ impl EditorView {
         let Some(range) = self.normalized_time_selection() else {
             return false;
         };
-        if self.enqueue(Request::Edit(Command::DeleteTimeRange { range })) {
+        if self.enqueue(Request::Edit(
+            Command::DeleteTimeRange { range }.with_locked_automation(self.automation_view.locked),
+        )) {
             self.cancel_duplicate_chain();
             self.selected_clip = None;
         }
