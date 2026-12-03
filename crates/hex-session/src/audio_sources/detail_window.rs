@@ -195,9 +195,22 @@ mod tests {
 
         // Direct verified WAV reader path (no playback cache yet).
         assert!(file.playback_cache().is_none());
-        let direct = file
-            .read_waveform_detail_window(10_000, 14_500, || false)
-            .expect("direct verified detail window");
+        // GPUI schedules waveform reads on a macOS dispatch worker with a small stack.
+        assert!(
+            std::mem::size_of::<hex_media::VerifiedWavReader>() < 16 * 1024,
+            "verified reader carries its page on the worker stack"
+        );
+        let direct = std::thread::scope(|scope| {
+            std::thread::Builder::new()
+                .stack_size(512 * 1024)
+                .spawn_scoped(scope, || {
+                    file.read_waveform_detail_window(10_000, 14_500, || false)
+                })
+                .expect("start waveform worker")
+                .join()
+                .expect("waveform worker should finish")
+                .expect("direct verified detail window")
+        });
         assert_eq!(direct.source_frames(), 4_500);
         assert!(direct.rms_bins().is_some());
         let samples = direct
