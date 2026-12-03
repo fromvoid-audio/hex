@@ -15,6 +15,7 @@ pub(crate) struct Binding {
 impl EditorView {
     pub(crate) fn clip_numeric_editing(&self, cx: &Context<Self>) -> bool {
         self.audio_detail.clip_controls.editing(cx) && self.audio_clip_controls_key_is_current()
+            || self.audio_detail.warp_sliders.editing(self, cx)
             || self
                 .audio_detail
                 .sample_bpm_control
@@ -137,15 +138,34 @@ pub(super) fn field(view: &mut EditorView, id: ClipId, cx: &mut Context<EditorVi
             _subscription: subscription,
         })
     };
-    binding
-        .entity
-        .update(cx, |numeric, cx| numeric.set_availability(availability, cx));
+    binding.entity.update(cx, |numeric, cx| {
+        numeric.set_availability(availability, cx);
+        let _ = numeric.set_external_style(crate::theme::control_style(), cx);
+    });
     div()
-        .flex()
         .h(px(20.0))
         .flex_shrink_0()
-        .child(musical_control_label("sample bpm"))
-        .child(binding.entity.clone())
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .child(
+            div()
+                .id("audio-sample-bpm-label")
+                .w(px(54.0))
+                .flex_shrink_0()
+                .truncate()
+                .text_xs()
+                .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                .tooltip(|_, cx| {
+                    cx.new(|_| super::super::transport::MiniTooltip {
+                        kind: crate::tooltips::Kind::Identification,
+                        description: theme::text("original clip tempo used for warping"),
+                    })
+                    .into()
+                })
+                .child(theme::text("bpm")),
+        )
+        .child(div().flex_1().min_w_0().child(binding.entity.clone()))
         .debug_selector(|| "audio-sample-bpm-field".into())
 }
 fn parse_bpm(value: f64) -> Result<hex_project::Tempo, hex_project::Invalid> {

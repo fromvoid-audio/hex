@@ -84,6 +84,7 @@ impl EditorView {
                 self.service.retire_arrangement_play_start_audition();
             }
             self.retire_sample_bpm_control();
+            self.retire_warp_sliders();
         }
         let audio_placement_selection = self.audio_events_request_complete(&event);
         let mut retry_clip_resize = self.clip_loop_request_complete(&event);

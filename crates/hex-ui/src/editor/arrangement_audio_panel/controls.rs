@@ -33,6 +33,7 @@ enum Target {
     Number(Field),
     Switch(bool),
     Bpm,
+    WarpSlider(super::super::musical_audio_controls::sliders::SliderKey),
 }
 struct RetiredFocus {
     focus: FocusHandle,
@@ -318,8 +319,19 @@ fn submit(view: &mut EditorView, window: ClipWindow, command: Command) {
     queue(view, window.generation, command);
 }
 pub(crate) fn queue(view: &mut EditorView, generation: u64, command: Command) {
+    queue_with_scope(view, generation, command, false);
+}
+pub(crate) fn queue_focused_source(view: &mut EditorView, generation: u64, command: Command) {
+    queue_with_scope(view, generation, command, true);
+}
+fn queue_with_scope(
+    view: &mut EditorView,
+    generation: u64,
+    command: Command,
+    focused_source: bool,
+) {
     // Freeze the canonical selection scope once before installing the matcher.
-    let request = match view.resolve_clip_action_scope(Request::Edit(command), false) {
+    let request = match view.resolve_clip_action_scope(Request::Edit(command), focused_source) {
         Ok(request) => request,
         Err(error) => {
             view.error = Some(error.0.into());
@@ -676,15 +688,16 @@ pub(super) fn number(
             .child(binding.entity.clone());
     }
     div()
-        .h(px(22.0))
+        .h(px(20.0))
         .flex_shrink_0()
         .flex()
         .items_center()
-        .gap(px(3.0))
+        .gap(px(4.0))
         .child(
             div()
                 .w(px(54.0))
                 .flex_shrink_0()
+                .truncate()
                 .text_xs()
                 .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
                 .child(theme::text(label)),
@@ -725,11 +738,7 @@ pub(super) fn toggle(
         ) else {
             return div();
         };
-        let appearance = if warp {
-            ToggleAppearance::CompactButton
-        } else {
-            ToggleAppearance::CompactSquare
-        };
+        let appearance = ToggleAppearance::CompactButton;
         let entity = cx.new(|cx| Toggle::from_config(cx, config.with_appearance(appearance)));
         entity.update(cx, |t, cx| t.set_tab_navigation(true, cx));
         let sub = cx.subscribe(&entity, move |view, _, _: &ToggleChanged, cx| {
@@ -787,8 +796,8 @@ pub(super) fn toggle(
                 "audio-loop-owner"
             })
             .h(px(20.0))
+            .w(px(44.0))
             .flex_shrink_0()
-            .when(warp, |owner| owner.w(px(44.0)))
             .tooltip(move |_, cx| {
                 cx.new(|_| super::super::transport::MiniTooltip {
                     kind: crate::tooltips::Kind::Identification,
@@ -812,6 +821,7 @@ impl EditorView {
             self.service.retire_arrangement_play_start_audition();
         }
         self.retire_sample_bpm_control();
+        self.retire_warp_sliders();
         changed
     }
 
@@ -826,6 +836,23 @@ impl EditorView {
                     key: Some(binding.key),
                 });
         }
+    }
+
+    pub(crate) fn retire_warp_sliders(&mut self) {
+        let retired = self.audio_detail.warp_sliders.take_all();
+        self.audio_detail
+            .clip_controls
+            .retired_focus
+            .extend(
+                retired
+                    .focuses
+                    .into_iter()
+                    .map(|(slider_key, focus)| RetiredFocus {
+                        focus,
+                        target: Target::WarpSlider(slider_key),
+                        key: retired.key,
+                    }),
+            );
     }
     pub(crate) fn restore_clip_control_focus(
         &mut self,
@@ -864,6 +891,9 @@ impl EditorView {
                         .sample_bpm_control
                         .as_ref()
                         .map(|b| b.focus.clone()),
+                    Target::WarpSlider(slider_key) => {
+                        self.audio_detail.warp_sliders.focus(slider_key)
+                    }
                 }
             } else {
                 None
