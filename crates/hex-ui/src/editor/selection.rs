@@ -285,17 +285,18 @@ pub(super) fn reconcile(
     if current_track.is_none() && current_clip.is_none() {
         return (None, None);
     }
-    if let Some(clip_id) = current_clip
-        && let Some(track) = project.tracks().iter().find(|track| {
+    if let Some(clip_id) = current_clip {
+        if let Some(track) = project.tracks().iter().find(|track| {
             track.clips().iter().any(|clip| clip.id() == clip_id)
                 || track.midi_clips().iter().any(|clip| clip.id() == clip_id)
-                || project.session_cells().iter().any(|cell| {
-                    cell.track() == track.id()
-                        && matches!(cell.content(), hex_project::SessionCellContent::Midi(clip) if clip.id() == clip_id)
-                })
-        })
-    {
-        return (Some(track.id()), Some(clip_id));
+        }) {
+            return (Some(track.id()), Some(clip_id));
+        }
+        if let Some(cell) = project.session_cells().iter().find(|cell| {
+            matches!(cell.content(), hex_project::SessionCellContent::Midi(clip) if clip.id() == clip_id)
+        }) {
+            return (Some(cell.track()), Some(clip_id));
+        }
     }
     let track = current_track
         .filter(|id| project.track(*id).is_some())
@@ -530,5 +531,48 @@ mod tests {
         );
         editor.execute(Command::RemoveMidiNote(note)).unwrap();
         assert!(editor.project().midi_note(note).is_none());
+    }
+
+    #[test]
+    fn session_midi_selection_follows_its_cell_and_clears_after_removal() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::AddMidiTrack {
+                name: "keys".into(),
+            })
+            .unwrap()
+        else {
+            panic!("midi track");
+        };
+        let Created::Scene(scene) = editor
+            .execute(Command::AddScene {
+                name: "verse".into(),
+            })
+            .unwrap()
+        else {
+            panic!("scene");
+        };
+        let Created::SessionClip(clip) = editor
+            .execute(Command::CreateSessionMidiClip {
+                track,
+                scene,
+                name: "notes".into(),
+                source_length: hex_project::BeatTime::ONE,
+            })
+            .unwrap()
+        else {
+            panic!("session clip");
+        };
+        assert_eq!(
+            reconcile(editor.project(), None, Some(clip)),
+            (Some(track), Some(clip))
+        );
+        editor
+            .execute(Command::ClearSessionCell { track, scene })
+            .unwrap();
+        assert_eq!(
+            reconcile(editor.project(), Some(track), Some(clip)),
+            (Some(track), None)
+        );
     }
 }
