@@ -128,7 +128,8 @@ impl Worker {
                 ControllerRequest::ReleaseEditorAdmission(ordinal),
             ) {
                 Ok(query) => Stage::Releasing(query),
-                Err(_) => return true,
+                Err(reason) if busy(reason) => return true,
+                Err(_) => Stage::Finished,
             },
             Stage::Releasing(query) => {
                 match control.poll_native_source_controller_query_on_control(self.binding, query) {
@@ -136,7 +137,9 @@ impl Worker {
                     Err(reason) if busy(reason) => return true,
                     Ok(Progress::EditorAdmission(
                         EditorAdmissionState::Released | EditorAdmissionState::Refused,
-                    )) => Stage::Finished,
+                    ))
+                    | Ok(Progress::Failed)
+                    | Err(_) => Stage::Finished,
                     _ => Stage::NeedsRelease,
                 }
             }
@@ -163,6 +166,35 @@ fn current_source(source: &Source, output: u64, generation: u64) -> bool {
         && source.project_generation == generation
         && source.accepted
         && !source.retiring
+}
+
+fn live_close_source(
+    degraded: &degraded::DegradedReport<Binding>,
+    control: &PublicationControl,
+    source: &Source,
+    output: u64,
+    generation: u64,
+) -> bool {
+    source_is_close_eligible(
+        source,
+        output,
+        generation,
+        degraded.is_binding_degraded(output, source.binding),
+        control.native_source_endpoint_status(source.binding),
+        control.native_source_revoked_for_stop(source.binding),
+    )
+}
+
+fn source_is_close_eligible(
+    source: &Source,
+    output: u64,
+    generation: u64,
+    degraded_reported: bool,
+    endpoint_status: Option<(bool, bool)>,
+    revoked_for_stop: bool,
+) -> bool {
+    let endpoint_degraded = endpoint_status == Some((true, false)) && !revoked_for_stop;
+    current_source(source, output, generation) && !degraded_reported && !endpoint_degraded
 }
 
 impl Plugins {
@@ -267,7 +299,12 @@ impl Plugins {
         }
         let Some(control) = control else {
             return if self.sources.iter().any(|source| {
-                source.project_generation == generation && source.accepted && !source.retiring
+                source.project_generation == generation
+                    && source.accepted
+                    && !source.retiring
+                    && !self
+                        .degraded
+                        .is_binding_degraded(source.binding.root, source.binding)
             }) {
                 Admission::Pending
             } else {
@@ -291,10 +328,11 @@ impl Plugins {
         let Some(output) = control.output_identity() else {
             return Admission::Pending;
         };
+        let degraded = &self.degraded;
         let accepted = self
             .sources
             .iter()
-            .filter(|source| current_source(source, output, generation));
+            .filter(|source| live_close_source(degraded, control, source, output, generation));
         let count = accepted.clone().count();
         let mut workers = Vec::new();
         if workers.try_reserve_exact(count).is_err() {
@@ -339,10 +377,10 @@ impl Plugins {
             return;
         }
         let output = attempt.output;
-        let accepted = self
-            .sources
-            .iter()
-            .filter(|source| current_source(source, output, attempt.generation));
+        let degraded = &self.degraded;
+        let accepted = self.sources.iter().filter(|source| {
+            live_close_source(degraded, control, source, output, attempt.generation)
+        });
         let same_bindings = accepted
             .map(|source| source.binding)
             .eq(attempt.workers.iter().map(|worker| worker.binding));
@@ -356,7 +394,7 @@ impl Plugins {
             if !same_bindings
                 && !self.sources.iter().any(|source| {
                     source.binding == worker.binding
-                        && current_source(source, output, attempt.generation)
+                        && live_close_source(degraded, control, source, output, attempt.generation)
                 })
             {
                 // The exact old worker is in Root retirement or has returned.
@@ -605,6 +643,101 @@ mod tests {
             Admission::Held {
                 admitted_edits: true
             }
+        );
+    }
+
+    fn accepted_source(binding: Binding, device: u64, generation: u64) -> Source {
+        Source {
+            binding,
+            provider: None,
+            owner: ProcessorChainOwner::Main,
+            device,
+            project_generation: generation,
+            operation: SourceOperation::Reopen,
+            authored: None,
+            accepted: true,
+            retiring: false,
+            queued: false,
+            observes_latency: true,
+            editor_open: false,
+            editor_transfer: false,
+            editor_open_on_insert: false,
+            edit_backlog: false,
+            edit_recovery: None,
+            open_editor_group: None,
+            editor_retirement: Default::default(),
+            pending_touch: None,
+            #[cfg(all(test, feature = "allocation-probe"))]
+            observed_latency_receipt: false,
+            #[cfg(all(test, feature = "allocation-probe"))]
+            attempts: 0,
+        }
+    }
+
+    #[test]
+    fn degraded_source_does_not_block_editor_close_preflight() {
+        let degraded = binding(575, 36);
+        let healthy = binding(856, 39);
+        let owner = Arc::new(PluginEditorCloseAttempt::default());
+        let mut plugins = Plugins::default();
+        plugins.sources.push(accepted_source(degraded, 575, 1));
+        plugins.degraded.mark_degraded(
+            1,
+            degraded,
+            575,
+            Some("parameter edit acknowledgement differs"),
+        );
+
+        // Only a degraded source present -> close is not held pending when output is absent.
+        assert_eq!(
+            plugins.prepare_editor_close(None, 1, &Arc::downgrade(&owner)),
+            Admission::Held {
+                admitted_edits: false,
+            }
+        );
+
+        // Close eligibility excludes degraded or non-stop-revoked dead endpoints,
+        // while keeping healthy live and cleanly stopped endpoints eligible.
+        let degraded_src = &plugins.sources[0];
+        assert!(!source_is_close_eligible(
+            degraded_src,
+            1,
+            1,
+            true,
+            Some((true, true)),
+            false
+        ));
+        assert!(!source_is_close_eligible(
+            degraded_src,
+            1,
+            1,
+            false,
+            Some((true, false)),
+            false
+        ));
+        let healthy_src = accepted_source(healthy, 856, 1);
+        assert!(source_is_close_eligible(
+            &healthy_src,
+            1,
+            1,
+            false,
+            Some((true, true)),
+            false
+        ));
+        assert!(source_is_close_eligible(
+            &healthy_src,
+            1,
+            1,
+            false,
+            Some((true, false)),
+            true
+        ));
+
+        // Adding a healthy source while output is absent still waits for control.
+        plugins.sources.push(healthy_src);
+        assert_eq!(
+            plugins.prepare_editor_close(None, 1, &Arc::downgrade(&owner)),
+            Admission::Pending
         );
     }
 }
