@@ -235,8 +235,15 @@ pub(in crate::editor) fn view(
 
 pub(super) fn original_waveform_event(
     originals: &[AudioEvent],
+    index: usize,
     event: AudioEvent,
 ) -> Option<&AudioEvent> {
+    if let Some(original) = originals
+        .get(index)
+        .filter(|original| original.id == event.id)
+    {
+        return Some(original);
+    }
     originals
         .iter()
         .find(|original| original.id == event.id)

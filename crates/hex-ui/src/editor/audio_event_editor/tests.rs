@@ -1328,7 +1328,7 @@ fn pasted_group_waveform_reads_the_copied_child_when_source_offsets_coincide() {
         )
         .unwrap();
     let pasted = *preview.events.iter().find(|e| e.start == 16).unwrap();
-    let original = view::original_waveform_event(&events.events, pasted).unwrap();
+    let original = view::original_waveform_event(&events.events, 0, pasted).unwrap();
     let sidecar_frame = view::prepared_waveform_position(pasted, *original, pasted.start).unwrap();
     let media = BTreeMap::from([(
         asset,
@@ -1415,7 +1415,7 @@ fn copied_event_waveform_skips_muted_and_partial_reads() {
         )
         .unwrap();
     let event = *preview.events.iter().find(|e| e.start == 4).unwrap();
-    let original = *view::original_waveform_event(&canonical.events, event).unwrap();
+    let original = *view::original_waveform_event(&canonical.events, 0, event).unwrap();
     let media = BTreeMap::from([(
         asset,
         hex_engine::Audio::new(

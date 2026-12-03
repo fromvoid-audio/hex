@@ -54,7 +54,7 @@ pub(super) fn add_event_elements(
     let owner = frame.owner;
     let revision = frame.revision;
     let bounds_content = content_bounds(frame.root);
-    for event in &frame.preview.events {
+    for (index, event) in frame.preview.events.iter().enumerate() {
         let raw_a = event.start.max(bounds_content.0);
         let raw_b = event.end.min(bounds_content.1);
         if raw_a >= raw_b {
@@ -161,7 +161,8 @@ pub(super) fn add_event_elements(
             ) {
                 element = element.child(waveform);
             }
-        } else if let Some(original) = super::original_waveform_event(&frame.events.events, *event)
+        } else if let Some(original) =
+            super::original_waveform_event(&frame.events.events, index, *event)
         {
             let source_raw = prepared_waveform_position(*event, *original, raw_a)?;
             let source_root = frame.frame_at(source_raw)?;
