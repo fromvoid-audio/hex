@@ -91,7 +91,7 @@ fn midi_fit_targets_current_selected_notes_or_all_notes_in_both_axes(cx: &mut Te
         visual.rendered_cursor_style(),
         Some(gpui::CursorStyle::OpenHand)
     );
-    visual.simulate_keystrokes("z v");
+    visual.simulate_keystrokes("z");
     editor.read_with(&visual, |v, _| {
         assert_eq!(
             (
@@ -128,7 +128,7 @@ fn midi_fit_targets_current_selected_notes_or_all_notes_in_both_axes(cx: &mut Te
             "left-edge singleton retains the minimum right margin"
         );
     });
-    visual.simulate_keystrokes("v");
+    visual.simulate_keystrokes("z");
     editor.update(&mut visual, |v, cx| {
         v.midi_editor.selection.clear();
         cx.notify();
@@ -154,7 +154,7 @@ fn midi_fit_targets_current_selected_notes_or_all_notes_in_both_axes(cx: &mut Te
             before
         );
     });
-    visual.simulate_keystrokes("v");
+    visual.simulate_keystrokes("z");
     editor.update(&mut visual, |v, _| {
         assert!(v.enqueue(Request::Edit(Command::RemoveMidiNote(selected))))
     });
@@ -169,6 +169,7 @@ fn midi_fit_targets_current_selected_notes_or_all_notes_in_both_axes(cx: &mut Te
             ),
             (46, 47)
         );
+        assert!(v.apply_zoom_fit(Target::Midi, true));
         cx.notify();
     });
     editor.update(&mut visual, |v, _| {
@@ -247,7 +248,7 @@ fn arrange_keys_and_buttons_fit_reversed_range_clip_content_and_restore_exact_pr
             })
         )
     });
-    visual.simulate_keystrokes("z");
+    click(&mut visual, "arrange-zoom-fit");
     click(&mut visual, "arrange-zoom-back");
     editor.read_with(&visual, |v, _| assert_eq!(v.viewport, prior));
     editor.update(&mut visual, |v, cx| {
@@ -265,7 +266,7 @@ fn arrange_keys_and_buttons_fit_reversed_range_clip_content_and_restore_exact_pr
             })
         )
     });
-    visual.simulate_keystrokes("v");
+    visual.simulate_keystrokes("z");
     editor.read_with(&visual, |v, _| assert_eq!(v.viewport, prior));
     editor.update(&mut visual, |v, cx| {
         v.selected_clip = None;
@@ -299,7 +300,7 @@ fn arrange_keys_and_buttons_fit_reversed_range_clip_content_and_restore_exact_pr
     });
     visual.run_until_parked();
     let fitted = editor.read_with(&visual, |v, _| v.viewport);
-    visual.simulate_keystrokes("v");
+    click(&mut visual, "arrange-zoom-back");
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.viewport, fitted);
         assert!(v.zoom_fit.arrange.is_none());
@@ -349,7 +350,7 @@ fn empty_midi_fit_keeps_ruler_selection_and_back_geometry_through_ack_and_reset(
             Some((BeatTime::ONE.raw(), 3 * BeatTime::ONE.raw()))
         );
     });
-    visual.simulate_keystrokes("z");
+    click(&mut visual, "midi-zoom-fit");
     let roll = visual.debug_bounds("midi-note-roll").unwrap();
     visual.simulate_event(gpui::ScrollWheelEvent {
         position: roll.center(),
@@ -388,7 +389,7 @@ fn empty_midi_fit_keeps_ruler_selection_and_back_geometry_through_ack_and_reset(
         })))
     });
     pump(&editor, &mut visual);
-    visual.simulate_keystrokes("v");
+    visual.simulate_keystrokes("z");
     editor.read_with(&visual, |v, _| {
         assert_eq!(
             (
@@ -415,7 +416,7 @@ fn empty_midi_fit_keeps_ruler_selection_and_back_geometry_through_ack_and_reset(
         cx.notify();
     });
     visual.run_until_parked();
-    visual.simulate_keystrokes("v");
+    click(&mut visual, "midi-zoom-back");
     editor.read_with(&visual, |v, _| assert!(v.zoom_fit.midi.is_none()));
 }
 #[gpui::test]
@@ -513,7 +514,7 @@ fn empty_arrangement_fits_existing_horizon_and_restores_without_a_musical_edit(
             Viewport::fit(v.normal_navigation_horizon(v.state.as_ref().unwrap().timeline_frames))
         )
     });
-    visual.simulate_keystrokes("v");
+    visual.simulate_keystrokes("z");
     editor.read_with(&visual, |v, _| {
         assert_eq!(v.viewport, prior);
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
@@ -578,7 +579,7 @@ fn console_midi_fit_back_is_local_and_explicit_clip_changes_retire_back(cx: &mut
     });
     visual.run_until_parked();
     click(&mut visual, "midi-zoom-fit");
-    visual.simulate_keystrokes("v");
+    visual.simulate_keystrokes("z");
     editor.read_with(&visual, |v, _| {
         assert_eq!(
             (
@@ -601,7 +602,7 @@ fn console_midi_fit_back_is_local_and_explicit_clip_changes_retire_back(cx: &mut
         })
     });
     visual.run_until_parked();
-    visual.simulate_keystrokes("v");
+    click(&mut visual, "midi-zoom-back");
     editor.read_with(&visual, |v, _| {
         assert!(v.zoom_fit.midi.is_none());
         assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
@@ -727,7 +728,7 @@ fn shortening_edit_preserves_arranger_view_through_real_ack_and_repaints(cx: &mu
             expected
         )
     });
-    visual.simulate_keystrokes("v");
+    visual.simulate_keystrokes("z");
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
         assert_eq!(
@@ -768,8 +769,8 @@ fn shortening_edit_preserves_arranger_view_through_real_ack_and_repaints(cx: &mu
             "explicit selection fit may restore a visible empty interval beyond content"
         )
     });
-    visual.simulate_keystrokes("z"); // A no-op repeated fit must retain Back.
-    visual.simulate_keystrokes("v");
+    self::click(&mut visual, "arrange-zoom-fit"); // A no-op repeated fit must retain Back.
+    visual.simulate_keystrokes("z");
     visual.run_until_parked();
     editor.read_with(&visual, |v, _| {
         assert_eq!(

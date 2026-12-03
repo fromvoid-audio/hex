@@ -65,7 +65,8 @@ impl EditorView {
             cx.new(|_| MiniTooltip {
                 kind: crate::tooltips::Kind::control("input quantization"),
                 description:
-                    "input quantization · recorded note starts and browser enter insertion".into(),
+                    "input quantization · recorded note starts, browser enter insertion and paste in place (v)"
+                        .into(),
             })
             .into()
         })

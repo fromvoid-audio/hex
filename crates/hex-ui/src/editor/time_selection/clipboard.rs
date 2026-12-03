@@ -54,6 +54,86 @@ impl EditorView {
         self.paste_or_insert_time_selection(true, window);
     }
 
+    pub(in super::super) fn paste_in_place(&mut self, window: &Window, cx: &Context<Self>) -> bool {
+        if self.computer_keyboard.enabled
+            || self.automation_view.enabled
+            || self.track_name.is_editing()
+            || self.clip_name_edit.is_some()
+            || self.sections.naming()
+            || self.project_tempo_editing(cx)
+            || self.gain_numeric_editing(cx)
+            || self.clip_numeric_editing(cx)
+            || self.settings.tuning.open
+            || self.settings.theme.open
+            || self.settings.changelog.is_open()
+            || self.context_menu.is_some()
+            || self.controller_input_is_open()
+            || self.persistence.opening_project
+            || self.persistence.close_prompt_open
+            || self.persistence.save_dialog_open
+            || self.persistence.export_dialog_open
+            || self.device_panel.preset_dialog_open
+            || window
+                .context_stack()
+                .iter()
+                .any(|c| c.contains("hex_text_editing") || c.contains("hex_text_input"))
+        {
+            return false;
+        }
+        if self.midi_editor.focus.is_focused(window)
+            || self.audio_detail.focus.is_focused(window)
+            || !(self.focus.is_focused(window) || self.track_header_focused(window))
+        {
+            return false;
+        }
+        if self.mode != EditorMode::Arrangement {
+            self.error = Some("paste in place refused · select an arrangement track".into());
+            return true;
+        }
+        if self.track_resize_active()
+            || self.track_reorder_active()
+            || self.interaction.active_clip_drag.is_some()
+            || self.browser.active_audio_drag.is_some()
+            || self.device_panel.active_native_drag.is_some()
+            || self.interaction.active_trim_drag.is_some()
+            || self.interaction.active_fade_drag.is_some()
+            || self.interaction.time_selection_gesture.is_some()
+            || self.interaction.time_range_move_gesture.is_some()
+            || self.audio_recorder.pending_commit_path.is_some()
+        {
+            self.error = Some("paste in place refused · arrangement is busy".into());
+            return true;
+        }
+        let Some(state) = self.state.as_ref() else {
+            self.error = Some("paste in place refused · no project".into());
+            return true;
+        };
+        let Some(track) = self
+            .selected_track
+            .filter(|id| state.project.track(*id).is_some())
+        else {
+            self.error = Some("paste in place refused · select an arrangement track".into());
+            return true;
+        };
+        let grid = match self.resolve_input_grid() {
+            Ok(grid) => grid,
+            Err(error) => {
+                self.error = Some(error.into());
+                return true;
+            }
+        };
+        let frame = match grid.snap_frame(state.project.tempo_map(), self.cursor_position()) {
+            Ok(frame) => frame,
+            Err(_) => {
+                self.error = Some("paste in place refused · cannot resolve input grid".into());
+                return true;
+            }
+        };
+        self.error = None;
+        self.enqueue_arrangement_paste(Request::PasteTimeRange { track, frame });
+        true
+    }
+
     fn paste_or_insert_time_selection(&mut self, insert: bool, window: &Window) {
         if self.mode != EditorMode::Arrangement
             || self.midi_editor.focus.is_focused(window)
@@ -77,6 +157,10 @@ impl EditorView {
         } else {
             return;
         };
+        self.enqueue_arrangement_paste(request);
+    }
+
+    fn enqueue_arrangement_paste(&mut self, request: Request) {
         self.service
             .set_automation_locked(self.automation_view.locked);
         // A clip-clipboard paste selects its acknowledged births.
