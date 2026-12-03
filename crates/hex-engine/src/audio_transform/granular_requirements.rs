@@ -36,6 +36,9 @@ impl StreamedGranularRequirement {
         raw: &crate::StreamedSourceMetadata,
     ) -> Result<crate::StreamedSourceMetadata, Invalid> {
         let expected = &self.inner.raw;
+        if raw == expected {
+            return Ok(self.inner.root.metadata().clone());
+        }
         if !raw.key().is_raw()
             || raw.key().asset() != expected.key().asset()
             || raw.source_rate() != expected.source_rate()
