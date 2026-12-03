@@ -313,9 +313,10 @@ fn audio_gain_release_retains_value_until_real_ack_and_roundtrips_playback(
     visual.simulate_mouse_down(down, MouseButton::Left, option());
     visual.simulate_mouse_move(up, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    let held = visual
-        .debug_bounds(value)
-        .expect("held numeric gain preview");
+    assert!(
+        visual.debug_bounds(value).is_none(),
+        "dragging clip gain must not paint a floating value tooltip"
+    );
     let held_height = painted_height(&visual);
     assert!(held_height > 0.0 && held_height < original_height * 0.65);
     visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
@@ -331,7 +332,7 @@ fn audio_gain_release_retains_value_until_real_ack_and_roundtrips_playback(
             cx.notify();
         });
         visual.run_until_parked();
-        assert_eq!(visual.debug_bounds(value), Some(held));
+        assert!(visual.debug_bounds(value).is_none());
         assert!((painted_height(&visual) - held_height).abs() < 0.01);
         editor.read_with(&visual, |v, _| {
             assert_eq!(v.state.as_ref().unwrap().project.snapshot(), before);
@@ -514,7 +515,7 @@ fn audio_gain_real_refusal_retires_the_frozen_value_with_canonical_state(cx: &mu
     visual.simulate_mouse_down(down, MouseButton::Left, option());
     visual.simulate_mouse_move(up, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    let held = visual.debug_bounds(label).unwrap();
+    assert!(visual.debug_bounds(label).is_none());
     visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
     let event = terminal(&editor, &mut visual);
     assert!(event.error.is_some());
@@ -522,7 +523,7 @@ fn audio_gain_real_refusal_retires_the_frozen_value_with_canonical_state(cx: &mu
     for _ in 0..2 {
         editor.update(&mut visual, |_, cx| cx.notify());
         visual.run_until_parked();
-        assert_eq!(visual.debug_bounds(label), Some(held));
+        assert!(visual.debug_bounds(label).is_none());
         editor.read_with(&visual, |v, _| {
             assert_eq!(v.displayed_clip_gain(clip).unwrap().millidb(), -2_000)
         });
@@ -634,7 +635,7 @@ fn selected_audio_gain_preserves_offsets_and_owns_the_expanded_command_receipt(
     visual.simulate_mouse_down(down, MouseButton::Left, option());
     visual.simulate_mouse_move(up, MouseButton::Left, Modifiers::default());
     visual.run_until_parked();
-    let held = visual.debug_bounds(label).unwrap();
+    assert!(visual.debug_bounds(label).is_none());
     visual.simulate_mouse_up(up, MouseButton::Left, Modifiers::default());
     editor.read_with(&visual, |v, _| assert!(matches!(&v.test_probes.last_enqueued_edit,
         Some(Command::EditClips { clips, edit: hex_project::ClipEdit::GainBy { millidb: -6_000 } }) if clips == &[first, second])));
@@ -657,7 +658,10 @@ fn selected_audio_gain_preserves_offsets_and_owns_the_expanded_command_receipt(
     for _ in 0..2 {
         editor.update(&mut visual, |_, cx| cx.notify());
         visual.run_until_parked();
-        assert_eq!(visual.debug_bounds(label), Some(held));
+        assert!(visual.debug_bounds(label).is_none());
+        editor.read_with(&visual, |v, _| {
+            assert_eq!(v.displayed_clip_gain(first).unwrap().millidb(), -6_000);
+        });
     }
     editor.update(&mut visual, |v, cx| {
         v.receive(event);
