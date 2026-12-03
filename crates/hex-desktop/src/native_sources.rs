@@ -42,52 +42,87 @@ impl DomainSources {
                 });
             }
         }
+        let mut catalog = Self::from_raw_members(
+            snapshot.context().project_generation,
+            catalog_generation,
+            members,
+        )?;
         for (asset, file, cents, law) in snapshot.required_plain_pitch_sources() {
             let metadata = file
                 .source_metadata(asset, catalog_generation)
                 .and_then(|raw| raw.with_plain_pitch(cents, law))
                 .map_err(|e| e.to_string())?;
-            Self::add_derived_member(&mut members, file, metadata)?;
+            catalog.add_derived_member(file, metadata)?;
         }
         for requirement in snapshot.required_repitch_metadata(catalog_generation) {
             let (file, metadata) = requirement.map_err(|error| error.to_string())?;
-            Self::add_derived_member(&mut members, file, metadata)?;
+            catalog.add_derived_member(file, metadata)?;
         }
         for requirement in snapshot.required_granular_roots(catalog_generation) {
             let (file, root) = requirement.map_err(|error| error.to_string())?;
-            Self::add_derived_member(&mut members, file, root.metadata().clone())?;
+            catalog.add_derived_member(file, root.metadata().clone())?;
+        }
+        Ok(catalog)
+    }
+    fn from_raw_members(
+        project_generation: u64,
+        catalog_generation: u64,
+        mut members: Vec<Member>,
+    ) -> Result<Self, String> {
+        members.sort_unstable_by_key(|member| member.metadata.key());
+        if members
+            .windows(2)
+            .any(|pair| pair[0].metadata.key() == pair[1].metadata.key())
+        {
+            return Err("duplicate file source in native catalog".into());
         }
         Ok(Self {
-            project_generation: snapshot.context().project_generation,
+            project_generation,
             catalog_generation,
             members,
         })
     }
+
+    fn member(&self, key: hex_engine::StreamSourceKey) -> Option<&Member> {
+        let index = self
+            .members
+            .binary_search_by_key(&key, |member| member.metadata.key())
+            .ok()?;
+        Some(&self.members[index])
+    }
+
     fn add_derived_member(
-        members: &mut Vec<Member>,
+        &mut self,
         file: &VerifiedAudioFile,
         metadata: hex_engine::StreamedSourceMetadata,
     ) -> Result<(), String> {
-        if let Some(existing) = members
-            .iter()
-            .find(|member| member.metadata.key() == metadata.key())
+        let index = match self
+            .members
+            .binary_search_by_key(&metadata.key(), |member| member.metadata.key())
         {
-            return if existing.file == *file && existing.metadata == metadata {
-                Ok(())
-            } else {
-                Err("conflicting derived source facts".into())
-            };
-        }
-        if members.len() >= hex_stream::StreamConfig::initial().max_sources {
+            Ok(index) => {
+                let existing = &self.members[index];
+                return if existing.file == *file && existing.metadata == metadata {
+                    Ok(())
+                } else {
+                    Err("conflicting derived source facts".into())
+                };
+            }
+            Err(index) => index,
+        };
+        if self.members.len() >= hex_stream::StreamConfig::initial().max_sources {
             return Err("source projection exceeds its reservation".into());
         }
-        members
+        self.members
             .try_reserve(1)
             .map_err(|_| "could not reserve source projection")?;
-        members.push(Member {
-            file: file.clone(),
-            metadata,
-        });
+        self.members.insert(
+            index,
+            Member {
+                file: file.clone(),
+                metadata,
+            },
+        );
         Ok(())
     }
     /// Precommit ordinary projection uses the same source definitions as the
@@ -113,23 +148,24 @@ impl DomainSources {
                     .map_err(|e| e.to_string())?,
             });
         }
+        let mut catalog = Self::from_raw_members(
+            input.context.project_generation,
+            catalog_generation,
+            members,
+        )?;
         for pitch in input.pitches {
             let (file, metadata) = Self::pitch_for(input, pitch, catalog_generation)?;
-            Self::add_derived_member(&mut members, file, metadata)?;
+            catalog.add_derived_member(file, metadata)?;
         }
         for requirement in input.repitches {
             let (file, metadata) = Self::repitch_for(input, requirement, catalog_generation)?;
-            Self::add_derived_member(&mut members, file, metadata)?;
+            catalog.add_derived_member(file, metadata)?;
         }
         for requirement in input.granulars {
             let (file, metadata) = Self::granular_for(input, requirement, catalog_generation)?;
-            Self::add_derived_member(&mut members, file, metadata)?;
+            catalog.add_derived_member(file, metadata)?;
         }
-        Ok(Self {
-            project_generation: input.context.project_generation,
-            catalog_generation,
-            members,
-        })
+        Ok(catalog)
     }
     pub(super) fn matches_files(
         &self,
@@ -137,11 +173,11 @@ impl DomainSources {
     ) -> bool {
         self.project_generation == input.context.project_generation
             && input.files.iter().all(|(id, file)| {
-                self.members.iter().any(|member| {
-                    member.metadata.key()
-                        == hex_engine::StreamSourceKey::new(self.catalog_generation, *id)
-                        && &member.file == *file
-                })
+                self.member(hex_engine::StreamSourceKey::new(
+                    self.catalog_generation,
+                    *id,
+                ))
+                .is_some_and(|member| &member.file == *file)
             })
             && input.pitches.iter().all(|pitch| {
                 Self::pitch_for(input, pitch, self.catalog_generation)
@@ -499,11 +535,12 @@ impl DomainSources {
                 .required_sources()
                 .all(|(asset, source)| match source {
                     AudioSourceBinding::Resident(_) => true,
-                    AudioSourceBinding::VerifiedFile(file) => self.members.iter().any(|member| {
-                        member.metadata.key()
-                            == hex_engine::StreamSourceKey::new(self.catalog_generation, asset)
-                            && &member.file == file
-                    }),
+                    AudioSourceBinding::VerifiedFile(file) => self
+                        .member(hex_engine::StreamSourceKey::new(
+                            self.catalog_generation,
+                            asset,
+                        ))
+                        .is_some_and(|member| &member.file == file),
                 })
             && snapshot
                 .required_plain_pitch_sources()
@@ -529,9 +566,8 @@ impl DomainSources {
         file: &VerifiedAudioFile,
         metadata: &hex_engine::StreamedSourceMetadata,
     ) -> bool {
-        self.members
-            .iter()
-            .any(|member| &member.file == file && &member.metadata == metadata)
+        self.member(metadata.key())
+            .is_some_and(|member| &member.file == file && &member.metadata == metadata)
     }
     pub(super) fn covers(
         &self,
@@ -592,10 +628,7 @@ impl DomainSources {
         &self,
         key: hex_engine::StreamSourceKey,
     ) -> Option<&hex_engine::StreamedSourceMetadata> {
-        self.members
-            .iter()
-            .find(|member| member.metadata.key() == key)
-            .map(|member| &member.metadata)
+        self.member(key).map(|member| &member.metadata)
     }
 
     /// Add only derived sources required by this snapshot from the associated domain.
@@ -714,6 +747,65 @@ mod tests {
             }),
         }
     }
+    #[test]
+    fn native_catalog_orders_unordered_sources_and_rejects_duplicate_bindings() {
+        let files = Files::new();
+        let limits = hex_media::VerifiedWavReaderLimits::new(
+            hex_media::WavReaderLimits::new(1 << 20, 1 << 20, 32, 4096),
+            1 << 20,
+        );
+        let mut editor =
+            hex_project::Editor::new(hex_project::Project::new(48000).unwrap(), 1).unwrap();
+        let mut make = |name, sample| {
+            let path = files.wav(name, sample);
+            let file = VerifiedAudioFile::inspect(path.clone(), 48000, limits, || false).unwrap();
+            let hex_project::Created::Asset(id) = editor
+                .execute(hex_project::Command::AddAsset {
+                    path,
+                    sample_rate: 48000,
+                    frames: 16,
+                })
+                .unwrap()
+            else {
+                panic!("asset")
+            };
+            (id, file)
+        };
+        let (a, first) = make("first.wav", 123);
+        let (b, second) = make("second.wav", 456);
+        let rows = [(b, &second), (a, &first)];
+        let input = hex_session::service::ResidentFileInput {
+            context: hex_engine::AudioSourceContext {
+                project_generation: 1,
+                editor_revision: 1,
+            },
+            semantic_source_epoch: 1,
+            files: &rows,
+            pitches: &[],
+            repitches: &[],
+            granulars: &[],
+        };
+        let bank = DomainSources::capture_files(&input, 7).unwrap();
+        assert!(bank.matches_files(&input));
+        for (id, file) in rows {
+            assert_eq!(
+                bank.metadata_for(hex_engine::StreamSourceKey::new(7, id)),
+                Some(&file.source_metadata(id, 7).unwrap())
+            );
+        }
+        let duplicates = [(a, &first), (a, &second)];
+        assert!(
+            DomainSources::capture_files(
+                &hex_session::service::ResidentFileInput {
+                    files: &duplicates,
+                    ..input
+                },
+                7
+            )
+            .is_err()
+        );
+    }
+
     #[test]
     fn verified_repitch_catalog_captures_derived_source() {
         let files = Files::new();
@@ -993,16 +1085,15 @@ mod tests {
         let down = raw
             .with_plain_pitch(-300, hex_project::WarpResampler::V2)
             .unwrap();
-        DomainSources::add_derived_member(&mut pitched_plan.members, &file, up.clone()).unwrap();
-        DomainSources::add_derived_member(&mut pitched_plan.members, &file, up.clone()).unwrap();
+        pitched_plan.add_derived_member(&file, up.clone()).unwrap();
+        pitched_plan.add_derived_member(&file, up.clone()).unwrap();
         let other =
             VerifiedAudioFile::inspect(b.clone(), 48_000, file.reader_limits(), || false).unwrap();
-        assert!(
-            DomainSources::add_derived_member(&mut pitched_plan.members, &other, up.clone())
-                .is_err()
-        );
+        assert!(pitched_plan.add_derived_member(&other, up.clone()).is_err());
         assert!(!pitched_plan.contains_member(&file, &down));
-        DomainSources::add_derived_member(&mut pitched_plan.members, &file, down.clone()).unwrap();
+        pitched_plan
+            .add_derived_member(&file, down.clone())
+            .unwrap();
         assert_eq!(pitched_plan.definitions().unwrap().len(), 3);
         assert!(pitched_plan.contains_member(&file, &down));
         assert_eq!(pitched_plan.metadata_for(up.key()), Some(&up));
@@ -1013,12 +1104,12 @@ mod tests {
             let metadata = raw
                 .with_plain_pitch(cents as i16, hex_project::WarpResampler::V2)
                 .unwrap();
-            DomainSources::add_derived_member(&mut full.members, &file, metadata).unwrap();
+            full.add_derived_member(&file, metadata).unwrap();
         }
         let overflow = raw
             .with_plain_pitch(limit as i16, hex_project::WarpResampler::V2)
             .unwrap();
-        assert!(DomainSources::add_derived_member(&mut full.members, &file, overflow).is_err());
+        assert!(full.add_derived_member(&file, overflow).is_err());
         assert_eq!(full.members.len(), limit);
         assert!(
             first_plan
