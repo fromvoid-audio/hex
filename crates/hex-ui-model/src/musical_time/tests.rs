@@ -559,6 +559,77 @@ fn huge_fractional_meter_viewport_keeps_tick_attempts_and_markers_bounded() {
 }
 
 #[test]
+fn cropped_ruler_keeps_all_rounded_edge_markers_without_visiting_the_whole_map() {
+    let mut editor = Editor::new(Project::new(48_000).unwrap(), 1).unwrap();
+    let viewport = Viewport {
+        start: 24_000,
+        length: 3,
+    };
+    let end = viewport.end().unwrap();
+    let meter = Meter::new(3, 8).unwrap();
+    for frame in [viewport.start - 1, viewport.start, end - 1, end] {
+        let center = editor
+            .project()
+            .tempo_map()
+            .frame_to_beat(frame)
+            .unwrap()
+            .raw();
+        for beat in [center - 2, center - 1, center + 1, center + 2] {
+            editor
+                .execute(Command::SetMeterPoint {
+                    beat: BeatTime::from_raw(beat),
+                    meter,
+                })
+                .unwrap();
+        }
+    }
+    for quarter in 2..100 {
+        editor
+            .execute(Command::SetMeterPoint {
+                beat: BeatTime::from_quarters(quarter).unwrap(),
+                meter,
+            })
+            .unwrap();
+    }
+    let project = editor.project();
+    let tempo = project.tempo_map();
+    let expected: Vec<_> = project
+        .meter_map()
+        .points()
+        .iter()
+        .skip(1)
+        .filter_map(|point| {
+            let frame = tempo.beat_to_frame(point.beat()).unwrap();
+            (viewport.start..end)
+                .contains(&frame)
+                .then_some((point.beat(), frame))
+        })
+        .collect();
+    assert_eq!(expected.len(), 8);
+    let candidates = ruler_candidates(
+        project,
+        viewport,
+        end,
+        tempo.frame_to_beat(viewport.start).unwrap(),
+        tempo.frame_to_beat(end - 1).unwrap(),
+        64,
+        LandmarkDensity::Meter,
+    );
+    let actual: Vec<_> = candidates
+        .ticks
+        .iter()
+        .filter(|tick| tick.meter_marker)
+        .map(|tick| (tick.beat, tick.frame))
+        .collect();
+    assert_eq!(actual, expected);
+    assert!(
+        candidates.marker_attempts <= 10,
+        "visited {} meter points",
+        candidates.marker_attempts
+    );
+}
+
+#[test]
 fn ruler_landmarks_follow_tempo_boundaries_and_deduplicate_quantized_markers() {
     let mut editor = Editor::new(Project::new(48_000).expect("project"), 32).expect("editor");
     let _ = editor
