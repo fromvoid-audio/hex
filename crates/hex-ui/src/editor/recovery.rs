@@ -1315,6 +1315,7 @@ impl EditorView {
         self.output_meter_frame = None;
         self.audio_pub.stopped_playback_restore = None;
         self.audio_pub.vst3_dsp_dirty = false;
+        self.audio_pub.vst3_pause_reset_attempted = false;
         self.audio_pub.paused_republish = None;
         self.audio_pub.deferred_play = None;
         self.service.invalidate_arrangement_seek();

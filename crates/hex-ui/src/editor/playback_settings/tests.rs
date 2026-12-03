@@ -1308,3 +1308,112 @@ fn non_vst3_restart_after_pause_never_triggers_stopped_restore(cx: &mut TestAppC
     });
     fixture.finish(cx);
 }
+
+#[gpui::test]
+fn vst3_pause_proactively_flushes_buffers_so_next_spacebar_play_starts_immediately(
+    cx: &mut TestAppContext,
+) {
+    use super::super::audio_admission::StoppedPlaybackRestore;
+    let mut fixture = open_applied_source(cx, Vec::new());
+    let editor = fixture.editor.clone();
+    editor.update(cx, |view, _| {
+        attach_vst3_device_to_view_state(view);
+        view.toggle_play();
+        assert!(view.audio_pub.vst3_dsp_dirty);
+        assert!(!view.audio_pub.vst3_pause_reset_attempted);
+    });
+    for _ in 0..4 {
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    }
+    editor.update(cx, |view, _| {
+        view.toggle_play();
+        assert_eq!(
+            view.test_probes.last_transport_command,
+            Some(PlaybackCommand::Pause)
+        );
+    });
+    for _ in 0..4 {
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    }
+    editor.update(cx, |view, _| {
+        let frame = view
+            .audio
+            .as_ref()
+            .and_then(|audio| audio.control.status())
+            .map(super::super::refresh::capture_audio_frame);
+        assert!(frame.as_ref().is_some_and(|frame| !frame.playing));
+        // Once Pause settles, the background tick proactively flushes dirty VST3
+        // buffers without blocking or queuing a deferred play.
+        assert!(view.tick_paused_vst3_buffer_reset(frame.as_ref()));
+        assert_eq!(
+            view.audio_pub.stopped_playback_restore,
+            Some(StoppedPlaybackRestore::Preparing)
+        );
+        assert!(view.audio_pub.deferred_play.is_none());
+        assert!(view.audio_pub.vst3_pause_reset_attempted);
+
+        // Simulate restore settling while paused.
+        view.audio_pub.stopped_playback_restore = None;
+        view.audio_pub.vst3_dsp_dirty = false;
+        view.audio_pub.vst3_pause_reset_attempted = false;
+
+        view.interaction.edit_cursor = Some(super::super::edit_cursor::EditCursor {
+            track: None,
+            frame: 48_000,
+            generation: view.project_generation,
+            pulse_color: 0xffffff,
+            pulse_started: std::time::Instant::now(),
+        });
+        view.test_probes.last_transport_command = None;
+        // Next Spacebar Play starts immediately with zero restore deferral.
+        view.toggle_play();
+        assert!(view.audio_pub.stopped_playback_restore.is_none());
+        assert!(view.audio_pub.deferred_play.is_none());
+        assert_eq!(
+            view.test_probes.last_transport_command,
+            Some(PlaybackCommand::PlayFromWithNoteChase {
+                frame: 48_000,
+                note_chase: NoteChase::On,
+            })
+        );
+    });
+    fixture.finish(cx);
+}
+
+#[gpui::test]
+fn vst3_pause_proactive_reset_attempts_once_and_does_not_spin_on_failure(cx: &mut TestAppContext) {
+    use super::super::audio_admission::StoppedPlaybackRestore;
+    let mut fixture = open_applied_source(cx, Vec::new());
+    let editor = fixture.editor.clone();
+    editor.update(cx, |view, _| {
+        attach_vst3_device_to_view_state(view);
+        view.toggle_play();
+    });
+    for _ in 0..4 {
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    }
+    editor.update(cx, |view, _| {
+        view.toggle_play();
+    });
+    for _ in 0..4 {
+        fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
+    }
+    editor.update(cx, |view, _| {
+        let frame = view
+            .audio
+            .as_ref()
+            .and_then(|audio| audio.control.status())
+            .map(super::super::refresh::capture_audio_frame);
+        assert!(view.tick_paused_vst3_buffer_reset(frame.as_ref()));
+        assert_eq!(
+            view.audio_pub.stopped_playback_restore,
+            Some(StoppedPlaybackRestore::Preparing)
+        );
+        // Simulate restore failure: restore clears while vst3_dsp_dirty stays true.
+        view.audio_pub.stopped_playback_restore = None;
+        assert!(view.audio_pub.vst3_dsp_dirty);
+        assert!(!view.tick_paused_vst3_buffer_reset(frame.as_ref()));
+        assert!(view.audio_pub.stopped_playback_restore.is_none());
+    });
+    fixture.finish(cx);
+}

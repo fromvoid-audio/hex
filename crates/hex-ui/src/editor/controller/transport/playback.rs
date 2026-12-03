@@ -232,6 +232,47 @@ impl EditorView {
             && !self.update_preparing()
     }
 
+    /// Proactively flush dirty VST3 DSP buffers as soon as playback settles
+    /// into a paused/stopped state, so the next Spacebar Play starts
+    /// immediately instead of blocking behind `RestoreStoppedPlayback`.
+    pub(in crate::editor) fn tick_paused_vst3_buffer_reset(
+        &mut self,
+        frame: Option<&crate::editor::refresh::AudioFrame>,
+    ) -> bool {
+        let Some(frame) = frame else {
+            return false;
+        };
+        if frame.playing
+            || self.audio_pub.vst3_pause_reset_attempted
+            || self.desired_playing(false)
+            || !self.audio_pub.pending_audio_commands.is_empty()
+            || self.audio_pub.deferred_play.is_some()
+            || self.audio_pub.deferred_toggle_play.is_some()
+            || self.settings.playback.pending.is_some()
+            || self.audio_pub.latency_rebuild.is_some()
+            || self.audio_pub.paused_republish.is_some()
+            || self.device_panel.sampler_edit_resume.is_some()
+            || self.persistence.opening_project
+            || self.persistence.close_prompt_open
+            || self.audio_recorder.blocks_edits()
+            || self.midi_editor.recorder.blocks_edits()
+            || self.gain_recorder.blocks_edits()
+            || self.normal_start_source().is_none()
+            || !self.needs_vst3_buffer_reset_before_play()
+        {
+            return false;
+        }
+        if !self.enqueue(Request::RestoreStoppedPlayback) {
+            return false;
+        }
+        self.audio_pub.vst3_pause_reset_attempted = true;
+        self.audio_pub.stopped_playback_restore =
+            Some(crate::editor::audio_admission::StoppedPlaybackRestore::Preparing);
+        crate::editor::device_panel::vst3_parameters::refresh(self);
+        self.wake_poll();
+        true
+    }
+
     pub(in crate::editor) fn defer_play_with_vst3_buffer_reset(
         &mut self,
         frame: u64,
@@ -340,6 +381,7 @@ impl EditorView {
         self.audio_pub.pending_seek_ticket = Some(ticket);
         if self.has_live_vst3_for_restore() {
             self.audio_pub.vst3_dsp_dirty = true;
+            self.audio_pub.vst3_pause_reset_attempted = false;
         }
         clear_stale_playback_unavailable_error(&mut self.error);
         #[cfg(test)]
@@ -485,6 +527,7 @@ impl EditorView {
                     self.admit_play_intent(pending, desired_playing, Some(ticket));
                     if desired_playing == Some(true) && self.has_live_vst3_for_restore() {
                         self.audio_pub.vst3_dsp_dirty = true;
+                        self.audio_pub.vst3_pause_reset_attempted = false;
                     }
                     if matches!(
                         action,

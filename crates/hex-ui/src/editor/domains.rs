@@ -308,9 +308,12 @@ pub(in crate::editor) struct AudioPublicationState {
     pub(in crate::editor) stopped_playback_restore:
         Option<super::audio_admission::StoppedPlaybackRestore>,
     /// Whether live VST3 plugins have processed playback since the last fresh
-    /// graph/stopped restore, so the next restart must flush plugin DSP buffers
-    /// via `RestoreStoppedPlayback` (Pulse #14936).
+    /// graph/stopped restore, so their DSP buffers need flushing via
+    /// `RestoreStoppedPlayback` (Pulse #14936).
     pub(in crate::editor) vst3_dsp_dirty: bool,
+    /// Guards proactive pause-time VST3 buffer reset to a single attempt per
+    /// playback run so a failed restore never spin-loops on every tick.
+    pub(in crate::editor) vst3_pause_reset_attempted: bool,
     pub(in crate::editor) latency_rebuild: Option<super::audio_admission::LatencyRebuild>,
     pub(in crate::editor) paused_republish: Option<super::audio_admission::PausedRepublish>,
     // Play requested while the stopped restore renews effects (for example
@@ -361,6 +364,7 @@ impl Default for AudioPublicationState {
             recovery: super::RecoveryState::default(),
             stopped_playback_restore: None,
             vst3_dsp_dirty: false,
+            vst3_pause_reset_attempted: false,
             latency_rebuild: None,
             paused_republish: None,
             deferred_play: None,
