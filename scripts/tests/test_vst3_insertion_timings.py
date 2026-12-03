@@ -9,8 +9,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from vst3_insertion_timings import attempts
 
 
-def ui(stage, name='Thermal'):
-    return f'vst3_load v=1 stage={stage} class="{name}" generation=1 revision=4 rate_hz=48000 destination=Track(TrackId(3))'
+def ui(stage, name='Thermal', destination='Track(TrackId(3))'):
+    return f'vst3_load v=1 stage={stage} class="{name}" generation=1 revision=4 rate_hz=48000 destination={destination}'
 
 
 def native(stage, details='', instance=3, graph=5):
@@ -57,6 +57,19 @@ class InsertionTimingsTests(unittest.TestCase):
         self.assertEqual(first['instance_to_facts_ms'], '1.800000')
         self.assertNotIn('waitable_probe_ms', first)
         self.assertEqual(second['sequence'], 10)
+
+    def test_structured_destinations_match_the_complete_ui_target(self):
+        for destination in (
+            'NewTrack { before_track: None, slot: Instrument, gain: 1.0, track_identity: 3 }',
+            'ReplaceTrackEffect { track: TrackId(3), replacing: DeviceId(7) }',
+        ):
+            with self.subTest(destination=destination):
+                data = [message.replace('Track(TrackId(3))', destination) for message in records()]
+                data.insert(1, ui('refused', destination='ReplaceMainEffect { replacing: DeviceId(9) }'))
+                row, = attempts([self.segment(data)])
+                self.assertEqual(row['status'], 'complete')
+                self.assertEqual(row['destination'], destination)
+                self.assertEqual(row['editor_reply_ms'], '9.000000')
 
     def test_partial_refused_and_ambiguous_records_are_visible(self):
         tests = [
