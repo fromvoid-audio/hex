@@ -85,13 +85,7 @@ impl CatalogOffer {
                 .outcome
                 .candidates
                 .get(&row.media.asset)
-                .is_some_and(|found| {
-                    found
-                        .iter()
-                        .filter(|(_, fit)| *fit == CandidateFit::Matches)
-                        .count()
-                        > 1
-                })
+                .is_some_and(|found| found.iter().any(|(_, fit)| *fit == CandidateFit::Matches))
                 && !matches!(row.resolution, Resolution::Choices(_))
             {
                 several += 1;
@@ -179,7 +173,7 @@ pub(super) fn apply_search(rows: &mut [Row], outcome: &SearchOutcome) -> usize {
             .filter(|(_, fit)| *fit == CandidateFit::Matches)
             .map(|(path, _)| path.clone())
             .collect();
-        if matching.len() > 1 {
+        if !matching.is_empty() {
             row.resolution = Resolution::Choices(matching);
         } else if let Some((path, CandidateFit::Mismatch(reason))) = candidates
             .iter()
@@ -329,7 +323,7 @@ impl EditorView {
         let found = apply_search(&mut panel.rows, &offer.outcome);
         let mut note = format!("relinked {found} from the sample catalog");
         if several > 0 {
-            note.push_str(&format!(" · {several} with several matches"));
+            note.push_str(&format!(" · {several} to choose"));
         }
         panel.note = Some(note);
         cx.notify();
@@ -649,6 +643,9 @@ impl EditorView {
                     "found",
                     Some(hex_session::service::text::verbatim(path.display())),
                 ),
+                Resolution::Choices(paths) if paths.len() == 1 => {
+                    ("confirm match", Some("candidate limit reached".to_owned()))
+                }
                 Resolution::Choices(paths) => {
                     ("several matches", Some(format!("{} files", paths.len())))
                 }

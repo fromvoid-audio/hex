@@ -219,6 +219,36 @@ fn proposed_candidate_lists_resolve_exact_ambiguous_mismatched_and_none() {
 }
 
 #[test]
+fn truncated_media_candidates_are_choices_even_when_one_match_is_visible() {
+    let files = Files::new();
+    let snare = item(1, PathBuf::from("old/snare.wav"), 20);
+    let kick = item(2, PathBuf::from("old/kick.wav"), 10);
+    let a = files.wav("a/snare.wav", 48000, 20);
+    let b = files.wav("b/snare.wav", 48000, 20);
+    let c = files.wav("c/kick.wav", 48000, 10);
+    let ids = (snare.asset, kick.asset);
+    let missing = [snare, kick];
+    let lists = BTreeMap::from([(ids.0, vec![a, b]), (ids.1, vec![c.clone()])]);
+    let catalog = check_candidate_lists(&missing, &lists, 1, &AtomicBool::new(false));
+    let folder = search(
+        &missing,
+        std::slice::from_ref(&files.0),
+        SearchLimits {
+            max_candidates: 1,
+            ..Default::default()
+        },
+    );
+    for outcome in [catalog, folder] {
+        assert_eq!(outcome.candidates[&ids.0].len(), 1);
+        assert!(
+            outcome.unique_match(ids.0).is_none(),
+            "capped search selected an ambiguous sample"
+        );
+        assert_eq!(outcome.unique_match(ids.1), Some(c.as_path()));
+    }
+}
+
+#[test]
 fn folder_search_is_bounded_and_cancellable() {
     let files = Files::new();
     let missing = vec![item(1, PathBuf::from("/gone/kick.wav"), 10)];
