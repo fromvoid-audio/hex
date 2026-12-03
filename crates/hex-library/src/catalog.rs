@@ -1,7 +1,7 @@
 //! Recursive, bounded sample discovery. All calls belong on control workers.
 use crate::{
-    DirectoryListing, EntryKind, LibraryEntry, MAX_RETAINED_ENTRIES, is_hidden, is_wav,
-    sort_entries,
+    DirectoryListing, EntryKind, LibraryEntry, MAX_RETAINED_ENTRIES, display_name, is_hidden,
+    is_wav, sort_entries,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
@@ -1421,7 +1421,7 @@ impl Walk<'_> {
                     self.result.catalog.records.insert(path.clone(), record);
                 }
                 self.result.catalog.entries.push(LibraryEntry {
-                    name: item.file_name().to_string_lossy().into_owned(),
+                    name: display_name(file_name),
                     path,
                     kind: EntryKind::WaveAudio,
                 });
