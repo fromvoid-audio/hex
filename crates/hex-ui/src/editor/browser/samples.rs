@@ -6,6 +6,39 @@ use std::sync::atomic::{AtomicBool, Ordering};
 mod state;
 pub(super) use state::{ResultsMode, SampleBrowser};
 
+#[cfg(target_os = "macos")]
+pub(super) const MACOS_FILES_AND_FOLDERS_SETTINGS_URL: &str =
+    "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders";
+
+fn permission_folder_label(path: &std::path::Path) -> String {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| !name.is_empty())
+        .map(hex_session::service::text::verbatim)
+        .unwrap_or_else(|| "folder".to_owned())
+}
+
+fn permission_recovery_detail() -> &'static str {
+    #[cfg(target_os = "macos")]
+    {
+        "allow hex in system settings → privacy & security → files and folders, then retry"
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        "check folder read permissions for hex, then retry"
+    }
+}
+
+pub(super) struct PermissionCardSpec {
+    pub(super) card_selector: &'static str,
+    pub(super) open_settings_id: &'static str,
+    pub(super) retry_id: &'static str,
+    pub(super) headline: String,
+    pub(super) detail: &'static str,
+    pub(super) retry_directory: Option<PathBuf>,
+    pub(super) dismiss_id: Option<&'static str>,
+}
+
 impl EditorView {
     pub(super) fn sample_roots(&self) -> Vec<PathBuf> {
         // Home remains a navigation shortcut; never recursively scan a user's
@@ -69,6 +102,7 @@ impl EditorView {
         self.repaint_sample_scan_progress(cx);
         cx.notify();
         let load = !self.browser.samples.loaded;
+        let home = self.browser.home.clone();
         let database = self
             .browser
             .preferences_path
@@ -128,6 +162,7 @@ impl EditorView {
                 return;
             };
             let scan_roots = roots.clone();
+            let scan_home = (!home.as_os_str().is_empty()).then_some(home);
             let (scan, saved) = cx
                 .background_executor()
                 .spawn(async move {
@@ -137,6 +172,7 @@ impl EditorView {
                             previous: Some(&previous),
                             cancel: Some(&cancel),
                             progress: Some(&progress),
+                            home: scan_home.as_deref(),
                         },
                     );
                     #[cfg(test)]
@@ -169,6 +205,11 @@ impl EditorView {
                 if roots == view.sample_roots() && !scan.cancelled && !superseded {
                     view.browser.samples.missing_roots =
                         scan.missing_roots.iter().cloned().collect();
+                    view.browser.samples.permission_denied_roots = scan.permission_denied_roots;
+                    view.browser.samples.permission_denied_subdirs = scan.permission_denied_subdirs;
+                    if view.browser.samples.permission_denied_subdirs.is_empty() {
+                        view.browser.samples.dismissed_permission_subdirs.clear();
+                    }
                     let mut status = Vec::new();
                     if scan.truncated {
                         status.push("sample scan limit reached".to_owned());
@@ -852,6 +893,51 @@ impl EditorView {
             );
         }
         content = content.child(filters);
+        if !self.browser.samples.permission_denied_roots.is_empty() {
+            let roots = &self.browser.samples.permission_denied_roots;
+            let headline = if roots.len() == 1 {
+                format!(
+                    "folder access needed · {}",
+                    permission_folder_label(&roots[0])
+                )
+            } else {
+                format!("folder access needed · {} folders", roots.len())
+            };
+            content = content.child(self.browser_permission_recovery_card(
+                PermissionCardSpec {
+                    card_selector: "browser-sample-permission-card",
+                    open_settings_id: "browser-sample-open-settings",
+                    retry_id: "browser-sample-retry-access",
+                    headline,
+                    detail: permission_recovery_detail(),
+                    retry_directory: None,
+                    dismiss_id: None,
+                },
+                cx,
+            ));
+        } else if !self.browser.samples.permission_denied_subdirs.is_empty()
+            && self.browser.samples.permission_denied_subdirs
+                != self.browser.samples.dismissed_permission_subdirs
+        {
+            let count = self.browser.samples.permission_denied_subdirs.len();
+            let headline = if count == 1 {
+                "1 protected subfolder skipped".to_owned()
+            } else {
+                format!("{count} protected subfolders skipped")
+            };
+            content = content.child(self.browser_permission_recovery_card(
+                PermissionCardSpec {
+                    card_selector: "browser-sample-subdir-permission-notice",
+                    open_settings_id: "browser-sample-open-settings",
+                    retry_id: "browser-sample-retry-access",
+                    headline,
+                    detail: permission_recovery_detail(),
+                    retry_directory: None,
+                    dismiss_id: Some("browser-sample-dismiss-subdir-notice"),
+                },
+                cx,
+            ));
+        }
         if let Some(status) = self.browser.samples.status.as_ref() {
             content = content.child(
                 div()
@@ -862,5 +948,187 @@ impl EditorView {
             );
         }
         content
+    }
+
+    pub(super) fn open_folder_access_settings(&mut self, cx: &mut Context<Self>) {
+        #[cfg(target_os = "macos")]
+        {
+            cx.open_url(MACOS_FILES_AND_FOLDERS_SETTINGS_URL);
+            self.status = "opened system settings · privacy & security".into();
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            self.status = "check folder read permissions in your system settings".into();
+        }
+        cx.notify();
+    }
+
+    pub(super) fn retry_browser_folder_access(
+        &mut self,
+        retry_directory: Option<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        self.browser.samples.dismissed_permission_subdirs.clear();
+        self.refresh_sample_catalog(cx);
+        if let Some(directory) = retry_directory {
+            self.request_browser_scan(directory, cx);
+        }
+        self.status = "retrying folder access…".into();
+        cx.notify();
+    }
+
+    pub(super) fn dismiss_sample_subdir_permission_notice(&mut self, cx: &mut Context<Self>) {
+        self.browser.samples.dismissed_permission_subdirs =
+            self.browser.samples.permission_denied_subdirs.clone();
+        cx.notify();
+    }
+
+    pub(super) fn browser_folder_permission_card(
+        &self,
+        directory: &std::path::Path,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let headline = format!(
+            "folder access needed · {}",
+            permission_folder_label(directory)
+        );
+        self.browser_permission_recovery_card(
+            PermissionCardSpec {
+                card_selector: "browser-folder-permission-card",
+                open_settings_id: "browser-folder-open-settings",
+                retry_id: "browser-folder-retry-access",
+                headline,
+                detail: permission_recovery_detail(),
+                retry_directory: Some(directory.to_path_buf()),
+                dismiss_id: None,
+            },
+            cx,
+        )
+    }
+
+    pub(super) fn browser_permission_recovery_card(
+        &self,
+        spec: PermissionCardSpec,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let PermissionCardSpec {
+            card_selector,
+            open_settings_id,
+            retry_id,
+            headline,
+            detail,
+            retry_directory,
+            dismiss_id,
+        } = spec;
+        let mut header = div().flex().items_center().gap_1().child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_xs()
+                .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                .child(theme::text(headline)),
+        );
+        if let Some(dismiss_id) = dismiss_id {
+            header = header.child(
+                div()
+                    .id(dismiss_id)
+                    .debug_selector(move || dismiss_id.to_owned())
+                    .w(px(16.0))
+                    .h(px(16.0))
+                    .rounded(px(3.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .text_xs()
+                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .hover(|style| {
+                        style
+                            .bg(rgb(theme::color(theme::PaletteRole::Hover)))
+                            .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                    })
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|view, _, _, cx| {
+                            view.dismiss_sample_subdir_permission_notice(cx);
+                        }),
+                    )
+                    .child(theme::text("×")),
+            );
+        }
+        let mut actions = div().flex().flex_wrap().items_center().gap_1().pt_1();
+        #[cfg(target_os = "macos")]
+        {
+            actions = actions.child(
+                div()
+                    .id(open_settings_id)
+                    .debug_selector(move || open_settings_id.to_owned())
+                    .h(px(20.0))
+                    .px_2()
+                    .rounded(px(3.0))
+                    .flex()
+                    .items_center()
+                    .cursor_pointer()
+                    .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+                    .hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Hover))))
+                    .border_1()
+                    .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                    .text_xs()
+                    .text_color(rgb(theme::color(theme::PaletteRole::Secondary)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|view, _, _, cx| {
+                            view.open_folder_access_settings(cx);
+                        }),
+                    )
+                    .child(theme::text("open settings")),
+            );
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = open_settings_id;
+        actions = actions.child(
+            div()
+                .id(retry_id)
+                .debug_selector(move || retry_id.to_owned())
+                .h(px(20.0))
+                .px_2()
+                .rounded(px(3.0))
+                .flex()
+                .items_center()
+                .cursor_pointer()
+                .bg(rgb(theme::color(theme::PaletteRole::Surface)))
+                .hover(|style| style.bg(rgb(theme::color(theme::PaletteRole::Hover))))
+                .border_1()
+                .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+                .text_xs()
+                .text_color(rgb(theme::color(theme::PaletteRole::Text)))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |view, _, _, cx| {
+                        view.retry_browser_folder_access(retry_directory.clone(), cx);
+                    }),
+                )
+                .child(theme::text("retry")),
+        );
+        div()
+            .debug_selector(move || card_selector.to_owned())
+            .mx_1()
+            .my_1()
+            .p_2()
+            .rounded(px(4.0))
+            .bg(rgb(theme::color(theme::PaletteRole::Raised)))
+            .border_1()
+            .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+            .flex()
+            .flex_col()
+            .gap_1()
+            .child(header)
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                    .child(theme::text(detail)),
+            )
+            .child(actions)
     }
 }
