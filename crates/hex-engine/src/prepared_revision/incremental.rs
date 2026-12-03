@@ -1,11 +1,13 @@
-//! Incremental preparation fast-paths for trivial mixer, MIDI-note, and
-//! value-only native effect parameter deltas.
+//! Incremental preparation fast-paths for trivial mixer/automation, MIDI-note,
+//! and latency-preserving native effect state/automation deltas.
 //!
-//! When an edit touches only scalar mixer fields (Mute, Solo, Track Gain,
-//! Balance, Master Gain, Return Gain/Mute, Send/Feed levels), Arrangement MIDI
-//! notes on unchanged tracks/instruments, or latency-preserving built-in effect
-//! parameters on a single chain, this module produces a `PreparedRevision`
-//! semantically identical to full compilation while skipping:
+//! When an edit touches only scalar mixer fields or track mixer automation
+//! lanes (Mute, Solo, Track Gain/Balance, `gain_lane`, `balance_lane`,
+//! `mute_lane`, Master Gain, Return Gain/Mute, Send/Feed levels), Arrangement
+//! MIDI notes on unchanged tracks/instruments, or latency-preserving built-in
+//! effect parameters or automation on a single chain, this module produces a
+//! `PreparedRevision` semantically identical to full compilation while
+//! skipping:
 //! - `SignalGraph` / `LatencyPlan` rebuilding
 //! - unrelated tracks' audio clip, MIDI, and effect compilation
 //! - `PreparedSessionInventory` rebuilding and Sampler PCM factory rescans
@@ -30,11 +32,13 @@ enum EffectChainTarget {
 }
 
 enum IncrementalDelta {
-    /// Only scalar mixer values, mute/solo flags, send gains, or return feed gains changed.
+    /// Only scalar mixer values, mute/solo flags, track gain/balance/mute
+    /// automation lanes, send gains, or return feed gains changed.
     MixerOnly,
     /// Only Arrangement `midi_clips()` changed on the listed track indices.
     ArrangementMidi { changed_tracks: Vec<usize> },
-    /// Only non-VST3 native effect state payloads changed on one chain with identical topology.
+    /// Only non-VST3 native effect state payloads or automation lanes changed on
+    /// one chain with identical topology.
     SingleEffectChain(EffectChainTarget),
 }
 
@@ -43,12 +47,13 @@ impl PreparedRevision {
     /// compiled `(previous_project, previous_revision)` pair.
     ///
     /// Returns `Ok(Some(revision))` when the delta is proven to be a pure mixer
-    /// edit, Arrangement MIDI-note edit, or latency-preserving single-chain
-    /// native effect parameter edit. The resulting revision leaves
-    /// `arrangement().audio_clip_views()` unchanged and preserves
-    /// `resource_scope` / `device_resource_scope` so callers can reuse their
-    /// retained `PreparedDeviceResources` and `AudioClipWaveform` cache without
-    /// rescanning Sampler PCM or rebuilding `SignalGraph`.
+    /// or track gain/balance/mute automation edit, Arrangement MIDI-note edit,
+    /// or latency-preserving single-chain native effect parameter/automation
+    /// edit. The resulting revision leaves `arrangement().audio_clip_views()`
+    /// unchanged and preserves `resource_scope` / `device_resource_scope` so
+    /// callers can reuse their retained `PreparedDeviceResources` and
+    /// `AudioClipWaveform` cache without rescanning Sampler PCM or rebuilding
+    /// `SignalGraph`.
     ///
     /// Returns `Ok(None)` for any structural, audio-clip, routing, timing,
     /// tuning, Session, or VST3 change so callers run the full compiler.
@@ -148,11 +153,13 @@ fn classify_delta(
             || old_track.parent_group() != new_track.parent_group()
             || old_track.output_destination() != new_track.output_destination()
             || old_track.input_monitoring() != new_track.input_monitoring()
-            || old_track.gain_lane() != new_track.gain_lane()
+            || old_track.frozen() != new_track.frozen()
+            || old_track.send_lanes() != new_track.send_lanes()
             || old_track.source_id() != new_track.source_id()
             || old_track.retained_source_path() != new_track.retained_source_path()
             || old_track.instrument_position() != new_track.instrument_position()
             || old_track.group_output_mutes() != new_track.group_output_mutes()
+            || old_track.midi_processor() != new_track.midi_processor()
             || old_track.instrument() != new_track.instrument()
             || old_track.clips() != new_track.clips()
         {
@@ -172,6 +179,9 @@ fn classify_delta(
             || old_track.balance() != new_track.balance()
             || old_track.muted() != new_track.muted()
             || old_track.soloed() != new_track.soloed()
+            || old_track.gain_lane() != new_track.gain_lane()
+            || old_track.balance_lane() != new_track.balance_lane()
+            || old_track.mute_lane() != new_track.mute_lane()
             || old_track
                 .sends()
                 .iter()
@@ -184,7 +194,11 @@ fn classify_delta(
             midi_changed_tracks.push(index);
         }
         if old_track.devices() != new_track.devices()
-            && (!native_effect_states_only_changed(old_track.devices(), new_track.devices())
+            && (new_track.is_frozen()
+                || !native_effect_states_or_automation_changed(
+                    old_track.devices(),
+                    new_track.devices(),
+                )
                 || effect_target
                     .replace(EffectChainTarget::Track(index))
                     .is_some())
@@ -207,7 +221,7 @@ fn classify_delta(
             mixer_changed = true;
         }
         if old_bus.devices() != new_bus.devices()
-            && (!native_effect_states_only_changed(old_bus.devices(), new_bus.devices())
+            && (!native_effect_states_or_automation_changed(old_bus.devices(), new_bus.devices())
                 || effect_target
                     .replace(EffectChainTarget::Return(index))
                     .is_some())
@@ -217,8 +231,10 @@ fn classify_delta(
     }
 
     if previous.main_devices() != project.main_devices()
-        && (!native_effect_states_only_changed(previous.main_devices(), project.main_devices())
-            || effect_target.replace(EffectChainTarget::Main).is_some())
+        && (!native_effect_states_or_automation_changed(
+            previous.main_devices(),
+            project.main_devices(),
+        ) || effect_target.replace(EffectChainTarget::Main).is_some())
     {
         return None;
     }
@@ -238,9 +254,9 @@ fn classify_delta(
 }
 
 /// True when two effect chains have identical topology, IDs, parents, types,
-/// bypass flags, automation/modulation, and no VST3 or asset-bearing devices,
-/// differing only in built-in native effect state bytes.
-fn native_effect_states_only_changed(old: &[Device], new: &[Device]) -> bool {
+/// bypass flags, modulation, and no VST3 or asset-bearing devices, differing
+/// only in built-in native effect state bytes or authored automation lanes.
+fn native_effect_states_or_automation_changed(old: &[Device], new: &[Device]) -> bool {
     if old.len() != new.len() {
         return false;
     }
@@ -264,7 +280,6 @@ fn native_effect_states_only_changed(old: &[Device], new: &[Device]) -> bool {
             && a.state().type_id() == b.state().type_id()
             && a.state().asset_references().is_empty()
             && b.state().asset_references().is_empty()
-            && a.automation() == b.automation()
             && a.modulation() == b.modulation()
     })
 }
@@ -273,12 +288,13 @@ fn native_effect_states_only_changed(old: &[Device], new: &[Device]) -> bool {
 /// mix is applied once at the track output rather than baked into source rendering.
 /// Mirrors `Track::with_audio_instrument_and_effects`, `with_instrument_config`,
 /// `with_mutable_instrument`, `with_sends`, `with_gain_envelope`,
-/// `with_midi_source_index`, and `compile::compile`'s upstream-routing override.
+/// `with_mixer_envelopes`, `with_midi_source_index`, and `compile::compile`'s
+/// upstream-routing override.
 fn track_uses_identity_source_mix(compiled: &crate::Track, upstream_routing: bool) -> bool {
     upstream_routing
         || compiled.requires_ordered_processing()
         || !compiled.sends.is_empty()
-        || compiled.gain_envelope.is_some()
+        || compiled.has_gain_automation()
         || compiled.instrument_output_gain != 1.0
         || compiled.instrument_input_gain != 1.0
 }
@@ -288,6 +304,15 @@ fn prepare_mixer_only(
     project: &Project,
     previous_revision: &PreparedRevision,
 ) -> Result<PreparedRevision, Invalid> {
+    if previous_project
+        .tracks()
+        .iter()
+        .zip(project.tracks())
+        .any(|(old_track, track)| old_track.gain_lane() != track.gain_lane())
+    {
+        crate::gain_envelope::validate_project(project)?;
+    }
+
     let mut arrangement = previous_revision.arrangement().as_ref().clone();
     arrangement.master_gain = PreparedMasterGain::new(project.master_gain())?;
 
@@ -322,27 +347,27 @@ fn prepare_mixer_only(
         } else {
             input_muted
         };
-        let local_content_enabled = shared_source.is_none() || !input_muted;
+        let plays_clips = crate::monitoring_plays_clips(track.input_monitoring());
+        let local_content_enabled = (shared_source.is_none() || !input_muted) && plays_clips;
 
         let mix_effects = compiled.mix.effects;
         let mix =
             PreparedTrackMix::with_effects(track.gain(), track.balance(), muted, mix_effects)?;
+        let prev_muted = previous_revision.arrangement().tracks()[track_index]
+            .mix
+            .muted();
         compiled.mix = mix;
-        compiled.source_mix = if track_uses_identity_source_mix(compiled, upstream_routing) {
-            PreparedTrackMix::identity()
-        } else {
-            mix
-        };
+        compiled.static_gain = track.gain();
+        compiled.static_balance = track.balance();
         compiled.source_input_enabled = local_content_enabled && !track.retained_source_path();
         compiled.audio_content_enabled = local_content_enabled;
 
-        if compiled.gain_envelope.is_some()
-            && (track.gain() != old_track.gain()
-                || track.balance() != old_track.balance()
-                || compiled.mix.muted()
-                    != previous_revision.arrangement().tracks()[track_index]
-                        .mix
-                        .muted())
+        let gain_lane_changed = track.gain_lane() != old_track.gain_lane();
+        if gain_lane_changed
+            || (compiled.gain_envelope.is_some()
+                && (track.gain() != old_track.gain()
+                    || track.balance() != old_track.balance()
+                    || compiled.mix.muted() != prev_muted))
         {
             let envelope_mix = PreparedTrackMix::with_effects(
                 1.0,
@@ -357,6 +382,23 @@ fn prepare_mixer_only(
                 track.gain(),
             )?;
         }
+        if track.balance_lane() != old_track.balance_lane() {
+            compiled.balance_envelope = crate::mixer_envelope::PreparedMixerLane::prepare(
+                track.balance_lane(),
+                project.tempo_map(),
+            )?;
+        }
+        if track.mute_lane() != old_track.mute_lane() {
+            compiled.mute_envelope = crate::mixer_envelope::PreparedMixerLane::prepare(
+                track.mute_lane(),
+                project.tempo_map(),
+            )?;
+        }
+        compiled.source_mix = if track_uses_identity_source_mix(compiled, upstream_routing) {
+            PreparedTrackMix::identity()
+        } else {
+            mix
+        };
 
         for (compiled_send, authored_send) in compiled.sends.iter_mut().zip(track.sends()) {
             compiled_send.gain = authored_send.gain();
@@ -736,6 +778,7 @@ fn prepare_single_effect_chain(
     }
     let effects = hex_devices::native_registry()
         .map_err(|_| Invalid("invalid built-in native device registry"))?;
+    crate::device_automation::validate_project_with_registry(project, &effects)?;
     let mut arrangement = previous_revision.arrangement().as_ref().clone();
     let device_context = hex_lattice::DevicePreparationContext {
         sample_rate: project.sample_rate(),
@@ -1212,6 +1255,545 @@ mod tests {
         assert_eq!(
             render_revision(Arc::clone(&inc_fx), 512),
             render_revision(full_fx, 512)
+        );
+    }
+
+    #[test]
+    fn incremental_track_gain_balance_and_mute_automation_match_full_compile_and_reuse_graph() {
+        use hex_project::{
+            AutomationInterpolation, GainInterpolation, GainPoint, MixerAutomationPoint,
+            MixerLaneTarget,
+        };
+
+        let sr = 48_000;
+        let mut editor = Editor::new(Project::new(sr).unwrap(), 32).unwrap();
+        let Created::Imported {
+            track: track_a,
+            asset,
+            ..
+        } = editor
+            .execute(Command::ImportAudioTrack {
+                name: "tone".into(),
+                path: "tone.wav".into(),
+                sample_rate: sr,
+                frames: 48_000,
+            })
+            .unwrap()
+        else {
+            panic!("imported track");
+        };
+        editor
+            .execute(Command::Gain {
+                track: track_a,
+                gain: 0.75,
+            })
+            .unwrap();
+        let Created::Track(track_b) = editor
+            .execute(Command::InsertTrackWithDevice {
+                name: "synth".into(),
+                before_track: None,
+                slot: TrackDeviceSlot::Instrument,
+                state: hex_project::default_instrument_state().unwrap(),
+            })
+            .unwrap()
+        else {
+            panic!("track b");
+        };
+        let Created::ReturnTrack(ret) = editor
+            .execute(Command::AddReturnTrack { name: "bus".into() })
+            .unwrap()
+        else {
+            panic!("return");
+        };
+        editor
+            .execute(Command::SetReturnSend {
+                track: track_b,
+                return_track: ret,
+                gain: 0.3,
+            })
+            .unwrap();
+
+        let media = BTreeMap::from([(
+            asset,
+            crate::Audio::new(sr, vec![[0.4, 0.4]; 48_000]).unwrap(),
+        )]);
+        let table = Arc::new(SineTable::new());
+        let mut prev_project = editor.project_arc();
+        let mut prev_rev = Arc::new(
+            PreparedRevision::prepare(&prev_project, &media, Arc::clone(&table), None).unwrap(),
+        );
+        // Before automation, plain audio track bakes mix into source_mix.
+        assert_eq!(
+            prev_rev.arrangement().tracks()[0].source_mix(),
+            prev_rev.arrangement().tracks()[0].mix()
+        );
+
+        let steps = [
+            // 1. Add track gain automation (source_mix must flip to identity).
+            Command::ReplaceTrackGainEnvelope {
+                track: track_a,
+                points: vec![
+                    GainPoint {
+                        beat: BeatTime::ZERO,
+                        gain: 0.2,
+                        incoming_gain: None,
+                        outgoing: GainInterpolation::Linear,
+                    },
+                    GainPoint {
+                        beat: BeatTime::from_quarters(1).unwrap(),
+                        gain: 1.0,
+                        incoming_gain: None,
+                        outgoing: GainInterpolation::Step,
+                    },
+                ],
+            },
+            // 2. Edit track gain automation curve.
+            Command::ReplaceTrackGainEnvelope {
+                track: track_a,
+                points: vec![
+                    GainPoint {
+                        beat: BeatTime::ZERO,
+                        gain: 0.9,
+                        incoming_gain: None,
+                        outgoing: GainInterpolation::Linear,
+                    },
+                    GainPoint {
+                        beat: BeatTime::from_quarters(1).unwrap(),
+                        gain: 0.1,
+                        incoming_gain: None,
+                        outgoing: GainInterpolation::Step,
+                    },
+                ],
+            },
+            // 3. Clear track gain automation (source_mix must return to mix).
+            Command::ClearTrackGainEnvelope { track: track_a },
+            // 4. Add balance automation + edit static gain + add mute automation + clear both.
+            Command::SetTrackMixerAutomation {
+                track: track_a,
+                target: MixerLaneTarget::Balance,
+                points: vec![
+                    MixerAutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: -0.8,
+                        outgoing: AutomationInterpolation::Linear,
+                    },
+                    MixerAutomationPoint {
+                        beat: BeatTime::from_quarters(1).unwrap(),
+                        value: 0.8,
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                ],
+            },
+            Command::Gain {
+                track: track_a,
+                gain: 0.5,
+            },
+            Command::SetTrackMixerAutomation {
+                track: track_a,
+                target: MixerLaneTarget::Mute,
+                points: vec![
+                    MixerAutomationPoint {
+                        beat: BeatTime::ZERO,
+                        value: 0.0,
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                    MixerAutomationPoint {
+                        beat: BeatTime::from_ratio(1, 20).unwrap(),
+                        value: 1.0,
+                        outgoing: AutomationInterpolation::Step,
+                    },
+                ],
+            },
+            Command::SetTrackMixerAutomation {
+                track: track_a,
+                target: MixerLaneTarget::Balance,
+                points: Vec::new(),
+            },
+            Command::SetTrackMixerAutomation {
+                track: track_a,
+                target: MixerLaneTarget::Mute,
+                points: Vec::new(),
+            },
+        ];
+
+        let mut prev_pcm = render_revision(Arc::clone(&prev_rev), 2_048);
+        for (step, cmd) in steps.into_iter().enumerate() {
+            editor.execute(cmd).unwrap();
+            let next_project = editor.project_arc();
+            let inc = Arc::new(
+                PreparedRevision::try_prepare_incremental(&prev_project, &next_project, &prev_rev)
+                    .unwrap()
+                    .unwrap_or_else(|| {
+                        panic!("track automation step {step} should hit incremental path")
+                    }),
+            );
+            let full = Arc::new(
+                PreparedRevision::prepare(
+                    &next_project,
+                    &media,
+                    Arc::clone(&table),
+                    Some(prev_rev.session()),
+                )
+                .unwrap(),
+            );
+            assert!(Arc::ptr_eq(inc.session(), prev_rev.session()));
+            assert!(Arc::ptr_eq(inc.midi_preview(), prev_rev.midi_preview()));
+            assert!(Arc::ptr_eq(
+                inc.arrangement().signal_graph.as_ref().unwrap(),
+                prev_rev.arrangement().signal_graph.as_ref().unwrap(),
+            ));
+            assert_eq!(
+                inc.arrangement().tracks()[0].mix(),
+                full.arrangement().tracks()[0].mix()
+            );
+            assert_eq!(
+                inc.arrangement().tracks()[0].source_mix(),
+                full.arrangement().tracks()[0].source_mix()
+            );
+            let inc_pcm = render_revision(Arc::clone(&inc), 2_048);
+            let full_pcm = render_revision(full, 2_048);
+            assert_eq!(inc_pcm, full_pcm, "step {step} PCM must match full compile");
+            if step <= 2 {
+                assert_ne!(
+                    inc_pcm, prev_pcm,
+                    "step {step} gain automation edit must change rendered audio"
+                );
+            }
+            prev_pcm = inc_pcm;
+            prev_project = next_project;
+            prev_rev = inc;
+        }
+        assert_eq!(
+            prev_rev.arrangement().tracks()[0].source_mix(),
+            prev_rev.arrangement().tracks()[0].mix()
+        );
+    }
+
+    #[test]
+    fn incremental_single_chain_native_effect_automation_matches_full_compile_and_reuses_graph() {
+        use hex_lattice_contract::DeviceAutomationTarget;
+        use hex_project::{AutomationInterpolation, AutomationPoint, AutomationValue};
+
+        let sr = 48_000;
+        let mut editor = Editor::new(Project::new(sr).unwrap(), 32).unwrap();
+        let Created::Imported {
+            track: track_a,
+            asset,
+            ..
+        } = editor
+            .execute(Command::ImportAudioTrack {
+                name: "tone".into(),
+                path: "tone.wav".into(),
+                sample_rate: sr,
+                frames: 48_000,
+            })
+            .unwrap()
+        else {
+            panic!("imported track");
+        };
+        let Created::Device(track_utility) = editor
+            .execute(Command::InsertDevice {
+                track: track_a,
+                before: None,
+                state: hex_devices::utility::UTILITY_DEFINITION
+                    .default_state()
+                    .unwrap(),
+            })
+            .unwrap()
+        else {
+            panic!("track utility");
+        };
+        let filter_default_state = hex_devices::native_registry()
+            .unwrap()
+            .definition(hex_devices::filter::TYPE_ID)
+            .unwrap()
+            .default_state()
+            .unwrap();
+        let Created::Device(track_filter) = editor
+            .execute(Command::InsertDevice {
+                track: track_a,
+                before: None,
+                state: filter_default_state,
+            })
+            .unwrap()
+        else {
+            panic!("track filter");
+        };
+        let Created::ReturnTrack(ret) = editor
+            .execute(Command::AddReturnTrack { name: "bus".into() })
+            .unwrap()
+        else {
+            panic!("return");
+        };
+        let Created::Device(ret_utility) = editor
+            .execute(Command::InsertReturnDevice {
+                return_track: ret,
+                before: None,
+                state: hex_devices::utility::UTILITY_DEFINITION
+                    .default_state()
+                    .unwrap(),
+            })
+            .unwrap()
+        else {
+            panic!("return utility");
+        };
+        let Created::Device(main_utility) = editor
+            .execute(Command::InsertMainDevice {
+                before: None,
+                state: hex_devices::utility::UTILITY_DEFINITION
+                    .default_state()
+                    .unwrap(),
+            })
+            .unwrap()
+        else {
+            panic!("main utility");
+        };
+        editor
+            .execute(Command::SetReturnSend {
+                track: track_a,
+                return_track: ret,
+                gain: 0.4,
+            })
+            .unwrap();
+
+        let media = BTreeMap::from([(
+            asset,
+            crate::Audio::new(sr, vec![[0.35, 0.35]; 48_000]).unwrap(),
+        )]);
+        let table = Arc::new(SineTable::new());
+        let mut prev_project = editor.project_arc();
+        let mut prev_rev = Arc::new(
+            PreparedRevision::prepare(&prev_project, &media, Arc::clone(&table), None).unwrap(),
+        );
+
+        let ramp = |v0: f32, v1: f32| {
+            vec![
+                AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(v0).unwrap(),
+                    outgoing: AutomationInterpolation::Linear,
+                },
+                AutomationPoint {
+                    beat: BeatTime::from_quarters(1).unwrap(),
+                    value: AutomationValue::new(v1).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                },
+            ]
+        };
+
+        let steps = [
+            // Track HostOutputGain add -> edit -> clear.
+            Command::ReplaceDeviceAutomationTarget {
+                device: track_utility,
+                target: DeviceAutomationTarget::HostOutputGain,
+                points: ramp(0.2, 0.9),
+            },
+            Command::ReplaceDeviceAutomationTarget {
+                device: track_utility,
+                target: DeviceAutomationTarget::HostOutputGain,
+                points: ramp(0.85, 0.15),
+            },
+            Command::ReplaceDeviceAutomationTarget {
+                device: track_utility,
+                target: DeviceAutomationTarget::HostOutputGain,
+                points: Vec::new(),
+            },
+            // Track native filter cutoff add -> edit -> clear.
+            Command::ReplaceDeviceAutomationTarget {
+                device: track_filter,
+                target: DeviceAutomationTarget::Parameter(hex_devices::filter::parameter::CUTOFF),
+                points: ramp(0.2, 0.8),
+            },
+            Command::ReplaceDeviceAutomationTarget {
+                device: track_filter,
+                target: DeviceAutomationTarget::Parameter(hex_devices::filter::parameter::CUTOFF),
+                points: ramp(0.9, 0.1),
+            },
+            Command::ReplaceDeviceAutomationTarget {
+                device: track_filter,
+                target: DeviceAutomationTarget::Parameter(hex_devices::filter::parameter::CUTOFF),
+                points: Vec::new(),
+            },
+            // Return chain HostOutputGain add -> edit.
+            Command::ReplaceDeviceAutomationTarget {
+                device: ret_utility,
+                target: DeviceAutomationTarget::HostOutputGain,
+                points: ramp(0.1, 1.0),
+            },
+            // Main chain HostOutputGain add -> clear.
+            Command::ReplaceDeviceAutomationTarget {
+                device: main_utility,
+                target: DeviceAutomationTarget::HostOutputGain,
+                points: ramp(0.9, 0.25),
+            },
+            Command::ReplaceDeviceAutomationTarget {
+                device: main_utility,
+                target: DeviceAutomationTarget::HostOutputGain,
+                points: Vec::new(),
+            },
+        ];
+
+        let mut prev_pcm = render_revision(Arc::clone(&prev_rev), 1_024);
+        for (step, cmd) in steps.into_iter().enumerate() {
+            editor.execute(cmd).unwrap();
+            let next_project = editor.project_arc();
+            let inc = Arc::new(
+                PreparedRevision::try_prepare_incremental(&prev_project, &next_project, &prev_rev)
+                    .unwrap()
+                    .unwrap_or_else(|| {
+                        panic!("effect automation step {step} should hit incremental path")
+                    }),
+            );
+            let full = Arc::new(
+                PreparedRevision::prepare(
+                    &next_project,
+                    &media,
+                    Arc::clone(&table),
+                    Some(prev_rev.session()),
+                )
+                .unwrap(),
+            );
+            assert!(Arc::ptr_eq(inc.session(), prev_rev.session()));
+            assert!(Arc::ptr_eq(inc.midi_preview(), prev_rev.midi_preview()));
+            assert!(Arc::ptr_eq(
+                inc.arrangement().signal_graph.as_ref().unwrap(),
+                prev_rev.arrangement().signal_graph.as_ref().unwrap(),
+            ));
+            let inc_pcm = render_revision(Arc::clone(&inc), 1_024);
+            let full_pcm = render_revision(full, 1_024);
+            assert_eq!(inc_pcm, full_pcm, "step {step} PCM must match full compile");
+            if matches!(step, 0 | 1 | 6 | 7) {
+                assert_ne!(
+                    inc_pcm, prev_pcm,
+                    "step {step} device automation edit must change rendered audio"
+                );
+            }
+            prev_pcm = inc_pcm;
+            prev_project = next_project;
+            prev_rev = inc;
+        }
+    }
+
+    #[test]
+    fn incremental_automation_rejects_malformed_or_unsupported_edits_like_full_compile() {
+        use hex_lattice_contract::DeviceAutomationTarget;
+        use hex_project::{
+            AutomationInterpolation, AutomationPoint, AutomationReadSelection, AutomationValue,
+            DeviceAutomation,
+        };
+
+        let sr = 48_000;
+        let mut editor = Editor::new(Project::new(sr).unwrap(), 16).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::AddTrack { name: "fx".into() })
+            .unwrap()
+        else {
+            panic!("track");
+        };
+        let filter_default_state = hex_devices::native_registry()
+            .unwrap()
+            .definition(hex_devices::filter::TYPE_ID)
+            .unwrap()
+            .default_state()
+            .unwrap();
+        let Created::Device(_filter) = editor
+            .execute(Command::InsertDevice {
+                track,
+                before: None,
+                state: filter_default_state,
+            })
+            .unwrap()
+        else {
+            panic!("filter");
+        };
+
+        let table = Arc::new(SineTable::new());
+        let empty = BTreeMap::new();
+        let base_project = editor.project_arc();
+        let base_rev =
+            PreparedRevision::prepare(&base_project, &empty, Arc::clone(&table), None).unwrap();
+
+        // 1. Unsupported Choice parameter automation on native filter must fail with the same error.
+        let mut bad_fx_snapshot = base_project.snapshot();
+        bad_fx_snapshot.tracks[0].devices[0]
+            .automation
+            .push(DeviceAutomation {
+                read_selection: AutomationReadSelection::Base,
+                target: DeviceAutomationTarget::Parameter(hex_devices::filter::parameter::TYPE),
+                vst3_class: None,
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.0).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                }],
+                touch: Vec::new(),
+            });
+        let bad_fx_project = Project::from_snapshot(bad_fx_snapshot).unwrap();
+        let inc_err =
+            PreparedRevision::try_prepare_incremental(&base_project, &bad_fx_project, &base_rev)
+                .unwrap_err();
+        let full_err = PreparedRevision::prepare(&bad_fx_project, &empty, Arc::clone(&table), None)
+            .unwrap_err();
+        assert_eq!(inc_err, full_err);
+
+        // 2. Unknown native parameter ID on a native filter must fail identically.
+        let mut bad_param_snapshot = base_project.snapshot();
+        bad_param_snapshot.tracks[0].devices[0]
+            .automation
+            .push(DeviceAutomation {
+                read_selection: AutomationReadSelection::Base,
+                target: DeviceAutomationTarget::Parameter(
+                    hex_lattice_contract::ParameterId::from_static(999_999),
+                ),
+                vst3_class: None,
+                points: vec![AutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: AutomationValue::new(0.5).unwrap(),
+                    outgoing: AutomationInterpolation::Step,
+                }],
+                touch: Vec::new(),
+            });
+        let bad_param_project = Project::from_snapshot(bad_param_snapshot).unwrap();
+        let inc_param_err =
+            PreparedRevision::try_prepare_incremental(&base_project, &bad_param_project, &base_rev)
+                .unwrap_err();
+        let full_param_err =
+            PreparedRevision::prepare(&bad_param_project, &empty, Arc::clone(&table), None)
+                .unwrap_err();
+        assert_eq!(inc_param_err, full_param_err);
+
+        // 3. Send automation lane changes (which can synthesize new CompiledSend edges)
+        // must fall back to full compilation (Ok(None)) instead of silently skipping.
+        let Created::ReturnTrack(ret) = editor
+            .execute(Command::AddReturnTrack { name: "bus".into() })
+            .unwrap()
+        else {
+            panic!("return");
+        };
+        let with_ret_project = editor.project_arc();
+        let with_ret_rev =
+            PreparedRevision::prepare(&with_ret_project, &empty, Arc::clone(&table), None).unwrap();
+        editor
+            .execute(Command::SetTrackMixerAutomation {
+                track,
+                target: hex_project::MixerLaneTarget::Send(ret),
+                points: vec![hex_project::MixerAutomationPoint {
+                    beat: BeatTime::ZERO,
+                    value: 0.5,
+                    outgoing: AutomationInterpolation::Step,
+                }],
+            })
+            .unwrap();
+        let send_lane_project = editor.project_arc();
+        assert!(
+            PreparedRevision::try_prepare_incremental(
+                &with_ret_project,
+                &send_lane_project,
+                &with_ret_rev,
+            )
+            .unwrap()
+            .is_none(),
+            "send_lanes change must fall back to full compilation"
         );
     }
 }
