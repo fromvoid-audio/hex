@@ -15,6 +15,19 @@ impl PreparedSessionInventory {
         self.periodic_tempo
     }
 
+    pub(crate) fn section_tempo(
+        &self,
+        region: hex_project::LoopRegion,
+    ) -> Result<PreparedPeriodicSessionTempo, PreparedTempoError> {
+        if let Some(tempo) = self
+            .periodic_tempo
+            .filter(|tempo| tempo.matches_region(region))
+        {
+            return Ok(tempo);
+        }
+        PreparedPeriodicSessionTempo::prepare(&self.timing, region)
+    }
+
     pub(crate) fn periodic_tempo_error(&self) -> Option<PreparedTempoError> {
         self.periodic_tempo_error
     }

@@ -429,7 +429,9 @@ impl SessionPlayback {
                 return Err(SessionPlaybackError::InvalidCommand);
             }
             Some(
-                PreparedPeriodicSessionTempo::prepare(revision.session().timing(), region)
+                revision
+                    .session()
+                    .section_tempo(region)
                     .map_err(SessionPlaybackError::SessionTempoUnavailable)?,
             )
         } else if linear_arrangement_export {

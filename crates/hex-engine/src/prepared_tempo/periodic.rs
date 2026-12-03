@@ -74,6 +74,10 @@ impl PreparedPeriodicSessionTempo {
         })
     }
 
+    pub(crate) fn matches_region(self, region: LoopRegion) -> bool {
+        region.enabled() && self.start_frame == region.start() && self.end_frame == region.end()
+    }
+
     pub(crate) fn view<'a>(self, canonical: &'a PreparedTempoMap) -> PeriodicSessionTempoView<'a> {
         PeriodicSessionTempoView {
             canonical,
