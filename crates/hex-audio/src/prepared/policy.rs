@@ -51,6 +51,14 @@ pub(super) fn is_pause_action(action: PlaybackAction) -> bool {
     )
 }
 
+pub(super) fn is_stop_action(action: PlaybackAction) -> bool {
+    matches!(
+        action,
+        PlaybackAction::Transport(PlaybackCommand::Stop)
+            | PlaybackAction::Session(hex_engine::SessionPlaybackCommand::Stop)
+    )
+}
+
 pub(super) fn starts_playback(action: PlaybackAction) -> bool {
     matches!(
         action,

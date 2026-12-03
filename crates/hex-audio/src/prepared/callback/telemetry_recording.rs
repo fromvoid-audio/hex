@@ -200,6 +200,12 @@ impl Callback {
             // Pause retains the active graph for monitoring, release tails
             // and resume. The native endpoints belong to that same graph.
             self.invalidate_transport_recording(reason);
+        } else if is_stop_action(action) {
+            // Clean transport Stop (including faded latency-rebuild Stop) must
+            // stop-revoke healthy native endpoints rather than fault-revoking
+            // them, so Control restores instead of falsely degrading VST3s.
+            self.revoke_native_effects_for_stop();
+            self.invalidate_transport_recording(reason);
         } else {
             self.invalidate_gain_recording(reason);
         }
