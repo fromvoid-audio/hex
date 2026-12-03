@@ -507,27 +507,17 @@ impl EditorView {
                     .absolute()
                     .inset_0()])
                 })
-                .tooltip(move |_, cx| {
-                    cx.new(|_| super::waveform::ClipTooltip {
-                        kind: crate::tooltips::Kind::control("clip gain"),
-                        name: format!(
-                            "gain {:+.1} db · option-drag · shift for fine",
-                            f64::from(value) / 1000.0
-                        ),
+                .when(displayed.is_none(), |s| {
+                    s.tooltip(move |_, cx| {
+                        cx.new(|_| super::waveform::ClipTooltip {
+                            kind: crate::tooltips::Kind::control("clip gain"),
+                            name: format!(
+                                "gain {:+.1} db · option-drag · shift for fine",
+                                f64::from(value) / 1000.0
+                            ),
+                        })
+                        .into()
                     })
-                    .into()
-                })
-                .when(displayed.is_some(), |s| {
-                    s.child(
-                        div()
-                            .debug_selector(move || format!("clip-gain-value-{}", clip_id.value()))
-                            .absolute()
-                            .top(px(4.0))
-                            .left_0()
-                            .text_xs()
-                            .bg(rgb(theme::color(theme::PaletteRole::Surface)))
-                            .child(theme::text(format!("{:+.1} db", f64::from(value) / 1000.0))),
-                    )
                 })
                 .on_mouse_down(
                     MouseButton::Left,
