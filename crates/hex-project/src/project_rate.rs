@@ -47,10 +47,11 @@ impl Project {
                 "sample rate changes with recorded gain touch are unsupported",
             ));
         }
-        let rate = RateChange {
+        let mut rate = RateChange {
             from: self.sample_rate,
             to: sample_rate,
             assets: &self.assets,
+            converted: Default::default(),
         };
         let mut candidate = self.clone();
         candidate.tempo_map = rate.tempo(&self.tempo_map)?.into();
@@ -115,7 +116,7 @@ impl Project {
         {
             for source in Arc::make_mut(&mut candidate.aliases).sources.values_mut() {
                 if let clip_alias::Content::Audio { asset, content } = source {
-                    rate.content(*asset, Arc::make_mut(content))?;
+                    rate.content(*asset, content)?;
                 }
             }
             // Rate conversion rebuilt the placement and registry payloads.
@@ -139,6 +140,9 @@ struct RateChange<'a> {
     from: u32,
     to: u32,
     assets: &'a BTreeMap<AssetId, Asset>,
+    // The borrowed original project keeps every source allocation alive
+    // throughout conversion. Asset identity also affects endpoint rounding.
+    converted: std::collections::HashMap<(AssetId, *const AudioClipContent), Arc<AudioClipContent>>,
 }
 
 impl RateChange<'_> {
@@ -190,7 +194,7 @@ impl RateChange<'_> {
         Ok((start, span(start, self.media_frame(asset, end)?)?))
     }
 
-    fn clip(&self, clip: &mut Clip, tempo: &TempoMap) -> Result<(), Invalid> {
+    fn clip(&mut self, clip: &mut Clip, tempo: &TempoMap) -> Result<(), Invalid> {
         let old_end = clip
             .start
             .checked_add(clip.duration)
@@ -226,7 +230,7 @@ impl RateChange<'_> {
         let edit = Arc::make_mut(edit);
         let domain = Arc::make_mut(&mut edit.domain);
         domain.source_phase = clip.source_phase;
-        self.content(clip.asset, Arc::make_mut(&mut domain.content))?;
+        self.content(clip.asset, &mut domain.content)?;
         domain.fade = self.fade(domain.fade, 1, 0)?;
         if let Some(projection) = &mut domain.fade_projection {
             projection.tempo = self.tempo(&projection.tempo)?;
@@ -343,7 +347,29 @@ impl RateChange<'_> {
         Ok(())
     }
 
-    fn content(&self, asset: AssetId, content: &mut AudioClipContent) -> Result<(), Invalid> {
+    fn content(
+        &mut self,
+        asset: AssetId,
+        content: &mut Arc<AudioClipContent>,
+    ) -> Result<(), Invalid> {
+        let key = (asset, Arc::as_ptr(content));
+        if let Some(converted) = self.converted.get(&key) {
+            *content = Arc::clone(converted);
+            return Ok(());
+        }
+        self.convert_content(asset, Arc::make_mut(content))?;
+        self.converted
+            .try_reserve(1)
+            .map_err(|_| Invalid("could not reserve converted audio sources"))?;
+        self.converted.insert(key, Arc::clone(content));
+        Ok(())
+    }
+
+    fn convert_content(
+        &mut self,
+        asset: AssetId,
+        content: &mut AudioClipContent,
+    ) -> Result<(), Invalid> {
         (content.source_offset, content.source_length) =
             self.media_interval(asset, content.source_offset, content.source_length)?;
         for point in &mut content.source_gain {
