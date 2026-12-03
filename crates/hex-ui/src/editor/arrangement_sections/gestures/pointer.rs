@@ -687,9 +687,9 @@ impl EditorView {
         // This capture also sees clicks on track headers and the focus toggle.
         // Let their focus owners finish before reconciliation decides whether
         // to clear section selection; an armed filter retains its driving IDs.
-        if self.section_pointer(x, y, free).is_none() {
+        let Some(anchor) = self.section_pointer(x, y, free) else {
             return false;
-        }
+        };
         if self.sections.naming()
             || self.gain_numeric_editing(cx)
             || self.clip_numeric_editing(cx)
@@ -697,9 +697,7 @@ impl EditorView {
         {
             return false;
         }
-        let Some(anchor) = self.section_pointer(x, y, free) else {
-            return false;
-        };
+
         if !self.section_pointer_available() {
             let hit = self.section_hit(x, y).is_some();
             if hit && !self.sections_idle() {
@@ -753,17 +751,13 @@ impl EditorView {
             self.retire_section_pointer_context_for_range();
             return false;
         }
-        if !double && self.section_hit(x, y).is_none() && self.main_time_range_grab(x, y).is_some()
-        {
+        if !double && id.is_none() && self.main_time_range_grab(x, y).is_some() {
             return false;
         }
         let Some(state) = self.state.as_ref() else {
             return false;
         };
-        let id = match edge {
-            Some(SectionEdge::Shared(left, _)) => Some(left),
-            _ => self.section_hit(x, y),
-        };
+
         self.sections.cursor = Some(SectionCursor {
             beat: anchor,
             generation: self.project_generation,

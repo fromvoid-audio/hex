@@ -122,6 +122,26 @@ fn section_duplicate_shortcut_copies_a_copy_at_a_rounded_sample_seam(cx: &mut Te
 }
 
 #[gpui::test]
+fn isolated_section_trailing_handle_owns_its_exact_endpoint(cx: &mut TestAppContext) {
+    let (handle, editor, ids) = fixture(cx);
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    let (down,to)=editor.read_with(&visual,|view,_| {
+        let down=position(view,4);
+        assert!(matches!(view.section_edge_hit(f32::from(down.x)),Some(SectionEdge::Single(id,hex_project::TrimEdge::Right)) if id==ids[0]));
+        assert!(view.section_hit(f32::from(down.x),f32::from(down.y)).is_none());
+        (down,position(view,5))
+    });
+    visual.simulate_mouse_down(down, MouseButton::Left, Modifiers::default());
+    visual.simulate_mouse_move(to, MouseButton::Left, Modifiers::default());
+    editor.read_with(&visual,|view,_| {
+        assert!(matches!(view.sections.gesture.as_ref().and_then(|gesture| gesture.command.as_ref()),
+            Some(Command::ResizeArrangementSectionEdge{section,edge:hex_project::TrimEdge::Right,boundary})
+            if *section==ids[0] && *boundary==BeatTime::from_quarters(5).unwrap()));
+    });
+}
+
+#[gpui::test]
 fn stationary_non_grid_content_edge_click_does_not_change_music(cx: &mut TestAppContext) {
     let (handle, editor, ids) = fixture(cx);
     let mut visual = VisualTestContext::from_window(handle, cx);
