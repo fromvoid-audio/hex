@@ -83,6 +83,18 @@ fn ramp(clip: &Clip, tempo: &TempoMap, incoming: bool) -> Result<Option<(i128, i
         let end = fade.span() - fade.out_end_offset();
         (end - fade.fade_out(), end - 1)
     };
+    // Test the complete affine ramp, even when a split hides a knot or
+    // the final frame rounds past the readable root into a silent tail.
+    if let Some(edit) = clip.audio_edit()
+        && let Some(base) = edit.linear_frame_fade_base(clip.start())
+    {
+        let start = start.max(fade.offset());
+        if start > end {
+            return Ok(None);
+        }
+        let zero = base + i128::from(edit.domain.fade_start) - i128::from(fade.offset());
+        return Ok(Some((zero + i128::from(start), zero + i128::from(end))));
+    }
     let project = |at: u64| -> Result<Option<i128>, Invalid> {
         if let Some(outer) = clip.projected_outer_fade(tempo)? {
             return Ok(outer.frame_at_domain_position(at)?.map(i128::from));

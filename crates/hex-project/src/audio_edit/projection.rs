@@ -1,6 +1,27 @@
 //! Read-only audio fade and beat/frame projection math.
 use super::*;
 
+impl AudioClipEdit {
+    /// Absolute frame zero of a fade clock that advances one tick for every
+    /// output frame. An unslipped finite read can end in silence.
+    pub(crate) fn linear_frame_fade_base(&self, start: u64) -> Option<i128> {
+        if !matches!(self.domain.clock, AudioDomainClock::Frames(_)) {
+            return None;
+        }
+        if self.domain.fade_clock == crate::AudioClipFadeClock::Outer {
+            return Some(i128::from(start));
+        }
+        if self.content_view.is_some()
+            || self
+                .placement
+                .is_some_and(|p| p.mode != AudioViewMode::Once || p.cycle_phase != 0)
+        {
+            return None;
+        }
+        Some(i128::from(start) - i128::from(self.view_start))
+    }
+}
+
 /// Read-only output/root-frame fade projection shared by preparation and views.
 /// Construction and sampling allocate nothing; source gain is deliberately separate.
 pub struct ProjectedAudioFade<'a> {
