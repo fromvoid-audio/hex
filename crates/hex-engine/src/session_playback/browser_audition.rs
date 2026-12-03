@@ -39,6 +39,7 @@ pub(super) struct VoiceState {
 #[derive(Default)]
 pub(super) struct BrowserAudition {
     pending: Option<Pending>,
+    output_identity: u64,
     output_epoch: u64,
     pub(super) voices: VoiceState,
 }
@@ -71,7 +72,8 @@ impl SessionPlayback {
             });
         }
     }
-    pub(crate) fn bind_browser_audition_transport(&mut self, epoch: u64) {
+    pub(crate) fn bind_browser_audition_transport(&mut self, output_identity: u64, epoch: u64) {
+        self.browser_audition.output_identity = output_identity;
         self.browser_audition.output_epoch = epoch;
     }
 
@@ -124,8 +126,10 @@ impl SessionPlayback {
             Some(voice)
         });
         if let Some(pending) = &self.browser_audition.pending
-            && pending.timing.transport_epoch != 0
-            && pending.timing.transport_epoch == self.browser_audition.output_epoch
+            && pending.timing.matches_transport(
+                self.browser_audition.output_identity,
+                self.browser_audition.output_epoch,
+            )
             && let Some(clip) = audition_clip(project, pending.track, pending.start)
         {
             let delay = if let Some(tempo) = &project.tempo_map {

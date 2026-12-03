@@ -63,13 +63,24 @@ pub enum PlaybackCommand {
     Seek(u64),
 }
 
-/// Browser Enter freezes the grid and the running output's transport epoch.
+/// Browser Enter freezes the grid, output identity and that output's transport epoch.
 /// The callback may install the authored edit after a seek or stop, but the
 /// older press has no authority to audition in the new transport.
 #[derive(Clone, Debug)]
 pub struct BrowserAuditionTiming {
     pub grid: hex_project::ResolvedInputGrid,
+    pub output_identity: u64,
     pub transport_epoch: u64,
+}
+
+impl BrowserAuditionTiming {
+    /// Output replacements can reuse an epoch from the previous output.
+    pub fn matches_transport(&self, output_identity: u64, epoch: u64) -> bool {
+        self.output_identity != 0
+            && self.output_identity == output_identity
+            && self.transport_epoch != 0
+            && self.transport_epoch == epoch
+    }
 }
 
 /// Fixed-size action passed through the native callback command ring.

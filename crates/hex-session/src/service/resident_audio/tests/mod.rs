@@ -1093,6 +1093,7 @@ fn project_sample_placement_publishes_or_refuses_before_commit() {
         new_track_gain: None,
         warp: hex_project::AudioImportWarp::Off,
         audition_timing: Some(hex_engine::playback::BrowserAuditionTiming {
+            output_identity: 7,
             grid: hex_project::ResolvedInputGrid::off(),
             transport_epoch: 0,
         }),

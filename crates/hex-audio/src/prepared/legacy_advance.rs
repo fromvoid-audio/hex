@@ -780,8 +780,10 @@ impl Callback {
                     }
                 }
             }
-            next.playback
-                .bind_browser_audition_transport(self.status.transport_epoch.load(Acquire));
+            next.playback.bind_browser_audition_transport(
+                self.candidate_root.root_id(),
+                self.status.transport_epoch.load(Acquire),
+            );
             let fenced_refusal = if confirmed_insert && stale_fence.is_none() {
                 let active = self.active.as_ref().and_then(ActivePublication::legacy);
                 let cut_is_current = || {

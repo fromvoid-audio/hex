@@ -60,11 +60,12 @@ fn resizing_a_browser_audition_keeps_its_live_end_and_authored_playback_in_sync(
                 track,
                 start,
                 BrowserAuditionTiming {
+                    output_identity: 7,
                     grid: ResolvedInputGrid::off(),
                     transport_epoch: 1,
                 },
             );
-            audition.bind_browser_audition_transport(1);
+            audition.bind_browser_audition_transport(7, 1);
             audition
                 .try_inherit_runtime_in_control_context(&mut old, Some(1), Some(1))
                 .unwrap();
@@ -144,11 +145,12 @@ fn rapid_triggers_on_distinct_tracks_suppress_only_the_monitored_occurrences() {
             track,
             start,
             BrowserAuditionTiming {
+                output_identity: 7,
                 grid: ResolvedInputGrid::off(),
                 transport_epoch: 1,
             },
         );
-        next.bind_browser_audition_transport(1);
+        next.bind_browser_audition_transport(7, 1);
         next.try_inherit_runtime_in_control_context(&mut old, Some(1), Some(1))
             .unwrap();
         let mut pcm = [[0.0; 2]; 32];
