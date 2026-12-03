@@ -117,28 +117,26 @@ impl Image {
         let mut samples = Vec::new();
         let project = if let Some(root) = root {
             let mut generated = GeneratedRoots::new(recovery_path);
-            let mut snapshot = None;
-            for (index, metadata) in project.assets().enumerate() {
-                let Some(relative) = generated.relative(metadata.path())? else {
+            let mut paths = Vec::new();
+            for asset in project.assets() {
+                let Some(relative) = generated.relative(asset.path())? else {
                     continue;
                 };
-                // Both inventories traverse the same immutable asset map.
-                let image = snapshot.get_or_insert_with(|| project.snapshot());
-                let asset = image
-                    .assets
-                    .get_mut(index)
-                    .filter(|a| a.id == metadata.id().value())
-                    .ok_or("save source inventory differs from canonical project")?;
-                let source = std::mem::replace(&mut asset.path, Path::new(SAMPLES).join(&relative));
+                let path = Path::new(SAMPLES).join(&relative);
                 // Keep the local reference when media was explicitly opened offline.
-                if !project.asset_offline(metadata.id()) || source != root.join(&asset.path) {
-                    samples.push((source, relative));
+                if !project.asset_offline(asset.id()) || asset.path() != root.join(&path) {
+                    samples.push((asset.path().to_path_buf(), relative));
                 }
+                paths.push((asset.id(), path));
             }
-            if let Some(snapshot) = snapshot {
-                Arc::new(Project::from_snapshot(snapshot).map_err(display)?)
-            } else {
+            if paths.is_empty() {
                 project
+            } else {
+                Arc::new(
+                    Arc::unwrap_or_clone(project)
+                        .with_asset_paths(paths)
+                        .map_err(display)?,
+                )
             }
         } else {
             project

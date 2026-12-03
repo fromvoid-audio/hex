@@ -515,3 +515,35 @@ fn edits_during_new_track_import_undo_before_the_whole_drop() {
     assert!(editor.redo());
     assert_eq!(editor.project().tracks().len(), 4);
 }
+
+#[test]
+fn relocating_document_media_is_isolated_and_keeps_offline_status() {
+    let empty = crate::Project::new(48_000).unwrap();
+    let mut editor = crate::Editor::new(empty.clone(), 8).unwrap();
+    let crate::Created::Asset(id) = editor
+        .execute(crate::Command::AddAsset {
+            path: "old.wav".into(),
+            sample_rate: 48_000,
+            frames: 64,
+        })
+        .unwrap()
+    else {
+        panic!("asset")
+    };
+    let project = editor.project().clone().with_offline_assets([id]).unwrap();
+    let image = project
+        .clone()
+        .with_asset_paths([(id, "new.wav".into())])
+        .unwrap();
+    assert!(image.asset_offline(id));
+    assert_eq!(
+        image.asset(id).unwrap().path(),
+        std::path::Path::new("new.wav")
+    );
+    assert_eq!(
+        project.asset(id).unwrap().path(),
+        std::path::Path::new("old.wav")
+    );
+    assert!(empty.with_asset_paths([(id, "new.wav".into())]).is_err());
+    assert!(project.with_asset_paths([(id, "".into())]).is_err());
+}

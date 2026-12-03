@@ -83,17 +83,11 @@ pub(in crate::service) fn open_source_with_limits(
         if relinks.keys().any(|id| project.asset(*id).is_none()) {
             return Err("relink refers to an unknown asset".into());
         }
-        let paths: BTreeMap<_, _> = relinks
+        let paths = relinks
             .iter()
-            .map(|(id, path)| (id.value(), path))
-            .collect();
-        let mut snapshot = project.snapshot();
-        for asset in &mut snapshot.assets {
-            if let Some(path) = paths.get(&asset.id) {
-                asset.path = absolute_document_path(path)?;
-            }
-        }
-        project = Project::from_snapshot(snapshot).map_err(|e| e.to_string())?;
+            .map(|(&id, path)| absolute_document_path(path).map(|path| (id, path)))
+            .collect::<Result<Vec<_>, _>>()?;
+        project = project.with_asset_paths(paths).map_err(|e| e.to_string())?;
     }
     // Validate saved sampler identity before inspecting its media. The prepare
     // boundary repeats this check because other callers enter it directly.
