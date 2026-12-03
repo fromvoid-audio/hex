@@ -20,7 +20,24 @@ pub(crate) fn isolated(
     item: &BounceTrack,
     in_place: bool,
 ) -> Result<Project, String> {
-    let mut snapshot = project.snapshot_for_bounce();
+    let group_bus = matches!(target, BounceTarget::Range(_) | BounceTarget::Track(_))
+        && project
+            .track(item.track)
+            .is_some_and(hex_project::Track::is_group);
+    // Single-track prints isolate the selected contributor. Group and merged
+    // renders, and in-place projections that need peers, retain the wider graph.
+    let single_track = match target {
+        BounceTarget::Track(_) => !group_bus,
+        BounceTarget::Clips(_) | BounceTarget::Range(_) => !in_place && !group_bus,
+        BounceTarget::AudioGroup { .. } | BounceTarget::MergedRange(_) => false,
+    };
+    let mut snapshot = if single_track {
+        project
+            .snapshot_for_track_bounce(item.track)
+            .map_err(|e| e.to_string())?
+    } else {
+        project.snapshot_for_bounce()
+    };
     let selected_track_id = item.track.value();
     let selected_instrument_id = snapshot
         .tracks
@@ -41,10 +58,6 @@ pub(crate) fn isolated(
     let selected_is_receiver =
         selected_source.is_some_and(|source| source.receiver == Some(selected_track_id));
 
-    let group_bus = matches!(target, BounceTarget::Range(_) | BounceTarget::Track(_))
-        && project
-            .track(item.track)
-            .is_some_and(hex_project::Track::is_group);
     if let BounceTarget::MergedRange(range) = target {
         let range = project
             .merged_bounce_range(range)
