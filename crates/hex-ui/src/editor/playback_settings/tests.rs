@@ -905,6 +905,14 @@ fn section_gesture_keeps_its_loaded_policy_through_a_held_loop_receipt(cx: &mut 
         fixture.backend.render(&mut [[0.0; 2]; 64]).unwrap();
         let submitted = editor.update(cx, |view, cx| {
             view.tick(cx);
+            // The installed graph can start a stopped section directly.
+            if let Some(PlaybackCommand::PlayFromWithNoteChase { frame, note_chase }) =
+                view.test_probes.last_transport_command
+            {
+                assert_eq!(frame, region.start());
+                assert_eq!(note_chase, NoteChase::Off);
+                return true;
+            }
             let Some(pending) = view.audio_pub.prepared_seek.as_ref() else {
                 return false;
             };
