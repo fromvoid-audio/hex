@@ -244,23 +244,8 @@ impl RateChange<'_> {
                 .unwrap_or(edit.view_end - edit.view_start);
             self.placement(&mut edit.placement, origin, cycle)?;
             if let Some(view) = &mut edit.content_view {
-                let origin = view.base_view_start;
-                view.base_view_start = self.frame(origin)?;
-                view.base_view_end = self.frame(view.base_view_end)?;
-                self.placement(
-                    &mut view.base_placement,
-                    origin,
-                    view.base_view_end - view.base_view_start,
-                )?;
-                let magnitude = u64::try_from(view.base_start_delta.unsigned_abs())
-                    .map_err(|_| Invalid("audio read displacement exceeds the frame range"))?;
-                view.base_start_delta =
-                    i128::from(self.frame(magnitude)?) * view.base_start_delta.signum();
-                view.window = ContentWindow::new(
-                    self.frame(view.window.start)?,
-                    self.frame(view.window.end)?,
-                    view.window.reversed,
-                )?;
+                self.directed_view(view, old_start, start)?;
+                edit.sync_content_length()?;
             }
         }
         if let AudioClipTiming::Frozen { tempo, .. } = &mut edit.timing {
@@ -272,6 +257,67 @@ impl RateChange<'_> {
             edit.retain_frame_bounds(start, end, tempo)?;
         }
         crate::audio_edit::project_clip(clip, tempo)?;
+        Ok(())
+    }
+
+    fn directed_view(
+        &self,
+        view: &mut crate::AudioContentView,
+        old_start: u64,
+        start: u64,
+    ) -> Result<(), Invalid> {
+        let base_length = view.base_length()?;
+        let origin = view.base_view_start;
+        u64::try_from(view.base_start_delta.unsigned_abs())
+            .map_err(|_| Invalid("audio read displacement exceeds the frame range"))?;
+        let base_frame = i128::from(old_start) + view.base_start_delta;
+        // A split can subsequently be flipped on its own. Its base
+        // displacement still tells us which edge originally led.
+        let forward_offset = i128::from(view.window.start);
+        let reverse_offset = i128::from(base_length - view.window.end);
+        let reflected = match (
+            view.base_start_delta == -forward_offset,
+            view.base_start_delta == -reverse_offset,
+        ) {
+            (true, false) => false,
+            (false, true) => true,
+            _ => view.window.reversed,
+        };
+        view.base_view_start = self.frame(origin)?;
+        view.base_view_end = self.frame(view.base_view_end)?;
+        self.placement(
+            &mut view.base_placement,
+            origin,
+            view.base_view_end - view.base_view_start,
+        )?;
+        let base_start = self.signed_frame(base_frame);
+        view.base_start_delta = base_start - i128::from(start);
+        let projected_length = view.base_length()?;
+        let boundary = |position| {
+            if position == 0 {
+                return 0;
+            }
+            if position == base_length {
+                return projected_length;
+            }
+            let elapsed = if reflected {
+                base_length - position
+            } else {
+                position
+            };
+            let elapsed = self.signed_frame(base_frame + i128::from(elapsed)) - base_start;
+            let elapsed = elapsed.min(i128::from(projected_length)) as u64;
+            if reflected {
+                projected_length - elapsed
+            } else {
+                elapsed
+            }
+        };
+        view.window = ContentWindow::new(
+            boundary(view.window.start),
+            boundary(view.window.end),
+            view.window.reversed,
+        )?;
         Ok(())
     }
 
@@ -326,11 +372,13 @@ impl RateChange<'_> {
         Ok(())
     }
 
+    fn signed_frame(&self, frame: i128) -> i128 {
+        let numerator = frame.abs() * i128::from(self.to) + i128::from(self.from / 2);
+        frame.signum() * (numerator / i128::from(self.from))
+    }
+
     fn fade(&self, fade: ClipFade, duration: u64, origin: i128) -> Result<ClipFade, Invalid> {
-        let project = |frame: i128| {
-            let numerator = frame.abs() * i128::from(self.to) + i128::from(self.from / 2);
-            frame.signum() * (numerator / i128::from(self.from))
-        };
+        let project = |frame| self.signed_frame(frame);
         let zero = project(origin);
         let relative = |frame| {
             u64::try_from(project(origin + i128::from(frame)) - zero)
