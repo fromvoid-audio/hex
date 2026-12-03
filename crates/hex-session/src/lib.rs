@@ -52,7 +52,8 @@ mod verified_import;
 use audio_sources::MediaBank;
 pub use audio_sources::{
     AudioSourceBinding, DocumentAudioMode, MAX_STREAMED_FILE_BYTES, MAX_STREAMED_SOURCE_FRAMES,
-    SourcePlanReservation, VerifiedAudioFile,
+    MAX_WAVEFORM_DETAIL_WINDOW_FRAMES, SourcePlanReservation, VerifiedAudioFile,
+    WaveformDetailIdentity,
 };
 mod comparison_transition;
 mod device_comparison;

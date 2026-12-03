@@ -196,6 +196,7 @@ mod midi_ruler;
 mod midi_scene;
 mod track_header_cache;
 mod track_lane_canvas;
+mod waveform_detail_cache;
 use midi_pitch_viewport::PitchViewport;
 mod midi_expression_ui;
 mod midi_selection;

@@ -161,7 +161,7 @@ impl VerifiedAudioFile {
     pub(crate) fn cached_waveform(&self) -> Option<&Arc<Waveform>> {
         self.waveform.as_ref()
     }
-    fn open_waveform_reader(
+    pub(super) fn open_waveform_reader(
         &self,
         cancelled: &mut impl FnMut() -> bool,
     ) -> Result<VerifiedWavReader, SessionError> {

@@ -122,6 +122,36 @@ impl EditorView {
             waveform
                 .filter(|_| clip.audio_edit().is_none())
                 .map(|waveform| {
+                    if waveform.bounded_samples(0..1, 1).is_none()
+                        && let Some(hex_session::AudioSourceBinding::VerifiedFile(file)) = state
+                            .canonical_audio_source
+                            .as_ref()
+                            .and_then(|sources| sources.sources().get(&clip.asset()))
+                        && let Some((src_start, src_end)) =
+                            crate::editor::waveform_detail_cache::visible_clip_source_span(
+                                clip,
+                                clip.start(),
+                                visible_start..visible_end,
+                                waveform.source_frames(),
+                            )
+                        && let Some((window_start, detail_waveform)) = self
+                            .timeline_caches
+                            .waveform_detail_cache
+                            .borrow()
+                            .lookup_covering(file.waveform_detail_identity(), src_start, src_end)
+                    {
+                        return (
+                            detail_waveform,
+                            WaveformMapping::ClipDetail {
+                                clip: clip.clone(),
+                                timeline_origin: clip.start(),
+                                gain: gain.map(hex_project::ClipGain::linear),
+                                fade: Some(fade.unwrap_or(clip.retained_fade())),
+                                window_start,
+                                total_source_frames: waveform.source_frames(),
+                            },
+                        );
+                    }
                     (
                         std::sync::Arc::clone(waveform),
                         WaveformMapping::Clip {

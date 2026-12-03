@@ -1,0 +1,274 @@
+//! Bounded, cancellable on-demand PCM detail windows for zoomed file-backed clips.
+//! Reads at most [`MAX_WAVEFORM_DETAIL_WINDOW_FRAMES`] project-rate stereo frames
+//! from the local playback cache (when available) or a freshly reopened verified
+//! WAV reader/resampler, returning a self-contained `Waveform` with retained PCM
+//! for exact peak, RMS, overrange and sample-level polyline rendering.
+use super::*;
+use hex_media::{ResampleKernel, ResamplePlan, ResampleVersion, waveform};
+
+/// Largest on-demand waveform detail window (~5.46 s at 48 kHz, ~2 MiB PCM).
+pub const MAX_WAVEFORM_DETAIL_WINDOW_FRAMES: usize = 262_144;
+const DETAIL_READ_CHUNK_FRAMES: usize = 4096;
+const DETAIL_MAX_SCRATCH_FRAMES: usize = 4096;
+
+/// Content-addressed identity for caching derived waveform detail windows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct WaveformDetailIdentity {
+    pub fingerprint: [u8; 32],
+    pub project_rate: u32,
+    pub conversion: u32,
+    pub playback_frames: u64,
+}
+
+impl VerifiedAudioFile {
+    /// Content-addressed identity of this verified source's project-rate audio.
+    pub fn waveform_detail_identity(&self) -> WaveformDetailIdentity {
+        WaveformDetailIdentity {
+            fingerprint: *self.fingerprint(),
+            project_rate: self.project_rate(),
+            conversion: self.conversion_version(),
+            playback_frames: self.playback_frames(),
+        }
+    }
+
+    /// Read a bounded, verified project-rate PCM window `[start..end)` for zoomed
+    /// clip waveform rendering without retaining whole-file PCM.
+    pub fn read_waveform_detail_window(
+        &self,
+        start: u64,
+        end: u64,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<Arc<waveform::Waveform>, SessionError> {
+        if start >= end || end > self.playback_frames() {
+            return Err(SessionError::Invalid(
+                "waveform detail window outside playback range",
+            ));
+        }
+        let len = usize::try_from(end - start)
+            .map_err(|_| SessionError::Invalid("waveform detail window exceeds platform"))?;
+        if len > MAX_WAVEFORM_DETAIL_WINDOW_FRAMES {
+            return Err(SessionError::Invalid(
+                "waveform detail window exceeds frame budget",
+            ));
+        }
+        if cancelled() {
+            return Err(SessionError::Invalid("waveform detail window cancelled"));
+        }
+
+        let mut frames = Vec::new();
+        frames
+            .try_reserve_exact(len)
+            .map_err(|_| SessionError::Allocation)?;
+        frames.resize(len, [0.0; 2]);
+
+        let mut filled_from_cache = false;
+        if let Some((_, cache)) = &self.playback_cache {
+            let mut ok = true;
+            let mut offset = 0usize;
+            for chunk in frames.chunks_mut(DETAIL_READ_CHUNK_FRAMES) {
+                if cancelled() {
+                    return Err(SessionError::Invalid("waveform detail window cancelled"));
+                }
+                if cache.read(start + offset as u64, chunk).is_err() {
+                    ok = false;
+                    break;
+                }
+                offset += chunk.len();
+            }
+            filled_from_cache = ok;
+        }
+
+        if !filled_from_cache {
+            let mut reader = self.open_waveform_reader(&mut cancelled)?;
+            let kernel = ResampleKernel::with_version(
+                self.source_rate(),
+                self.project_rate(),
+                ResampleVersion::for_conversion(self.conversion_version())?,
+            )?;
+            let plan = ResamplePlan::with_kernel(
+                kernel,
+                self.source_frames(),
+                self.source_frames(),
+                self.playback_frames(),
+                DETAIL_READ_CHUNK_FRAMES,
+            )?;
+            let scratch_count = reader.max_window_frames().min(DETAIL_MAX_SCRATCH_FRAMES);
+            let mut scratch = Vec::new();
+            scratch
+                .try_reserve_exact(scratch_count)
+                .map_err(|_| SessionError::Allocation)?;
+            scratch.resize(scratch_count, [0.0; 2]);
+
+            let mut done = 0usize;
+            while done < len {
+                if cancelled() {
+                    return Err(SessionError::Invalid("waveform detail window cancelled"));
+                }
+                let cursor = start + done as u64;
+                let mut take = (len - done).min(DETAIL_READ_CHUNK_FRAMES);
+                loop {
+                    let (first, last) = plan.required_source_range(cursor, take)?;
+                    if last
+                        .checked_sub(first)
+                        .is_some_and(|count| count <= scratch_count as u64)
+                    {
+                        break;
+                    }
+                    if take == 1 {
+                        return Err(SessionError::Invalid(
+                            "waveform detail source window exceeds reservation",
+                        ));
+                    }
+                    take /= 2;
+                }
+                plan.render_verified_wav_window(
+                    &mut reader,
+                    cursor,
+                    &mut frames[done..done + take],
+                    &mut scratch,
+                )?;
+                done += take;
+            }
+        }
+
+        if cancelled() {
+            return Err(SessionError::Invalid("waveform detail window cancelled"));
+        }
+
+        let audio = Audio::new(self.project_rate(), frames)
+            .map_err(|_| SessionError::Invalid("waveform detail window contained invalid audio"))?;
+        let summary = waveform::summarize(&audio, len.min(waveform::MAX_BINS))?;
+        Ok(Arc::new(summary))
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn write_stereo_16bit_wav(path: &Path, rate: u32, frames: usize) -> Vec<[f32; 2]> {
+        let data_bytes = (frames * 4) as u32;
+        let mut bytes = Vec::with_capacity(44 + data_bytes as usize);
+        bytes.extend(b"RIFF");
+        bytes.extend((36 + data_bytes).to_le_bytes());
+        bytes.extend(b"WAVEfmt ");
+        bytes.extend(16u32.to_le_bytes());
+        bytes.extend(1u16.to_le_bytes());
+        bytes.extend(2u16.to_le_bytes());
+        bytes.extend(rate.to_le_bytes());
+        bytes.extend((rate * 4).to_le_bytes());
+        bytes.extend(4u16.to_le_bytes());
+        bytes.extend(16u16.to_le_bytes());
+        bytes.extend(b"data");
+        bytes.extend(data_bytes.to_le_bytes());
+        let mut expected = Vec::with_capacity(frames);
+        for i in 0..frames {
+            let l_i16 = if i == 12_345 {
+                32_000i16
+            } else {
+                (((i as f32) * 0.031).sin() * 18_000.0) as i16
+            };
+            let r_i16 = if i == 12_346 {
+                -30_000i16
+            } else {
+                (((i as f32) * 0.017).cos() * 12_000.0) as i16
+            };
+            bytes.extend(l_i16.to_le_bytes());
+            bytes.extend(r_i16.to_le_bytes());
+            expected.push([f32::from(l_i16) / 32_768.0, f32::from(r_i16) / 32_768.0]);
+        }
+        std::fs::write(path, &bytes).unwrap();
+        expected
+    }
+
+    #[test]
+    fn detail_window_reads_exact_identity_and_cached_pcm_and_rejects_invalid_bounds() {
+        let temp = crate::test_temp::TempFile::new("detail-window-id", "wav");
+        let path: &Path = temp.as_ref();
+        let expected = write_stereo_16bit_wav(path, 48_000, 24_000);
+        let limits = VerifiedWavReaderLimits::new(
+            hex_media::WavReaderLimits::new(1 << 20, 100_000, 20, 4096),
+            64 * 1024,
+        );
+        let mut file =
+            VerifiedAudioFile::inspect(path.to_owned(), 48_000, limits, || false).unwrap();
+
+        // Direct verified WAV reader path (no playback cache yet).
+        assert!(file.playback_cache().is_none());
+        let direct = file
+            .read_waveform_detail_window(10_000, 14_500, || false)
+            .expect("direct verified detail window");
+        assert_eq!(direct.source_frames(), 4_500);
+        assert!(direct.rms_bins().is_some());
+        let samples = direct
+            .bounded_samples(0..4_500, 4_500)
+            .expect("detail window must retain exact PCM");
+        assert_eq!(samples, &expected[10_000..14_500]);
+
+        // Playback-cache fast path matches bit-for-bit.
+        file.prepare_waveform_with_progress(true, || false, |_, _| {})
+            .unwrap();
+        assert!(file.playback_cache().is_some());
+        let cached = file
+            .read_waveform_detail_window(10_000, 14_500, || false)
+            .expect("cached detail window");
+        assert_eq!(
+            cached.bounded_samples(0..4_500, 4_500).unwrap(),
+            &expected[10_000..14_500]
+        );
+
+        // Reject invalid ranges, oversized windows, and cancellation.
+        assert!(
+            file.read_waveform_detail_window(100, 100, || false)
+                .is_err()
+        );
+        assert!(
+            file.read_waveform_detail_window(200, 100, || false)
+                .is_err()
+        );
+        assert!(
+            file.read_waveform_detail_window(0, 24_001, || false)
+                .is_err()
+        );
+        assert!(
+            file.read_waveform_detail_window(
+                0,
+                MAX_WAVEFORM_DETAIL_WINDOW_FRAMES as u64 + 1,
+                || false,
+            )
+            .is_err()
+        );
+        assert!(
+            file.read_waveform_detail_window(10_000, 14_500, || true)
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn detail_window_matches_resampled_project_rate_audio() {
+        let temp = crate::test_temp::TempFile::new("detail-window-resample", "wav");
+        let path: &Path = temp.as_ref();
+        write_stereo_16bit_wav(path, 44_100, 16_000);
+        let limits = VerifiedWavReaderLimits::new(
+            hex_media::WavReaderLimits::new(1 << 20, 100_000, 20, 4096),
+            64 * 1024,
+        );
+        let mut file =
+            VerifiedAudioFile::inspect(path.to_owned(), 48_000, limits, || false).unwrap();
+
+        // Direct verified resampled read without playback cache.
+        let direct = file
+            .read_waveform_detail_window(4_096, 8_192, || false)
+            .expect("resampled detail window");
+        assert_eq!(direct.source_frames(), 4_096);
+        let direct_samples = direct.bounded_samples(0..4_096, 4_096).unwrap();
+
+        // Compare against full prepared playback cache at the exact same window.
+        file.prepare_waveform_with_progress(true, || false, |_, _| {})
+            .unwrap();
+        let (_, cache) = file.playback_cache().expect("resampled playback cache");
+        let mut cached_pcm = vec![[0.0; 2]; 4_096];
+        cache.read(4_096, &mut cached_pcm).unwrap();
+        assert_eq!(direct_samples, cached_pcm.as_slice());
+    }
+}

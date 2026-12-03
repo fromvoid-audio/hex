@@ -9,7 +9,9 @@
 //! catalog generation are distinct. These facts cannot grant a catalog lease, constructor owner or
 //! page readiness, and unavailable waveform data must not become fabricated peaks.
 mod analysis;
+mod detail_window;
 mod file_waveform;
+pub use detail_window::{MAX_WAVEFORM_DETAIL_WINDOW_FRAMES, WaveformDetailIdentity};
 #[cfg(test)]
 pub(crate) mod granular_tests;
 pub(crate) mod group_windows;

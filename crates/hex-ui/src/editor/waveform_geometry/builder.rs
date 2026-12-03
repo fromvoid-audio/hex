@@ -278,6 +278,48 @@ fn try_build_sample_trace_geometry(
                 cursor += 1;
             }
         }
+        WaveformMapping::ClipDetail {
+            clip,
+            timeline_origin,
+            window_start,
+            total_source_frames,
+            ..
+        } => {
+            if clip.audio_edit().is_some() {
+                return None;
+            }
+            let window_start = usize::try_from(*window_start).ok()?;
+            let runs = super::super::waveform_source::timeline_source_runs_at(
+                clip,
+                *timeline_origin,
+                sample_start..sample_end,
+                *total_source_frames,
+                sample_count,
+            )?;
+            let mut cursor = sample_start;
+            let mut has_any_pcm = false;
+            for (timeline_run, source_run) in runs {
+                while cursor < timeline_run.start {
+                    frames_pcm.push((cursor, [0.0, 0.0]));
+                    cursor += 1;
+                }
+                let local_start = source_run.start.checked_sub(window_start)?;
+                let local_end = source_run.end.checked_sub(window_start)?;
+                let slice = waveform.bounded_samples(local_start..local_end, sample_count)?;
+                has_any_pcm = true;
+                for (i, &sample) in slice.iter().enumerate() {
+                    frames_pcm.push((timeline_run.start + i as u64, sample));
+                }
+                cursor = timeline_run.end;
+            }
+            if !has_any_pcm {
+                return None;
+            }
+            while cursor < sample_end {
+                frames_pcm.push((cursor, [0.0, 0.0]));
+                cursor += 1;
+            }
+        }
         _ => return None,
     }
     if frames_pcm.len() < 2 {
@@ -463,7 +505,10 @@ pub(in crate::editor) fn build_waveform_geometry(
         WaveformMapping::MusicalEvent(projection) => projection.gain().linear(),
         WaveformMapping::Stretch(projection) => projection.gain().linear(),
         WaveformMapping::Loop(projection) => projection.gain().linear(),
-        WaveformMapping::Clip { clip, gain, .. } => gain.unwrap_or_else(|| clip.gain().linear()),
+        WaveformMapping::Clip { clip, gain, .. }
+        | WaveformMapping::ClipDetail { clip, gain, .. } => {
+            gain.unwrap_or_else(|| clip.gain().linear())
+        }
         WaveformMapping::GainedSource { gain, .. } => *gain,
         WaveformMapping::Prepared { gain, .. } => gain.linear(),
         WaveformMapping::Source { .. }
@@ -475,6 +520,11 @@ pub(in crate::editor) fn build_waveform_geometry(
     };
     let clip_fade = match mapping {
         WaveformMapping::Clip {
+            clip,
+            fade: Some(fade),
+            ..
+        }
+        | WaveformMapping::ClipDetail {
             clip,
             fade: Some(fade),
             ..
@@ -539,6 +589,42 @@ pub(in crate::editor) fn build_waveform_geometry(
                 for range in ranges.as_slice() {
                     if let Some(rms) = waveform.rms_for_frames(range.start, range.end) {
                         let w = range.len();
+                        sum_sq[0] += f64::from(rms[0]).powi(2) * w as f64;
+                        sum_sq[1] += f64::from(rms[1]).powi(2) * w as f64;
+                        weight += w;
+                    }
+                }
+                (weight > 0).then(|| {
+                    [
+                        (sum_sq[0] / weight as f64).sqrt() as f32,
+                        (sum_sq[1] / weight as f64).sqrt() as f32,
+                    ]
+                })
+            }
+            WaveformMapping::ClipDetail {
+                clip,
+                timeline_origin,
+                window_start,
+                total_source_frames,
+                ..
+            } => {
+                let window_start = usize::try_from(*window_start).unwrap_or(usize::MAX);
+                let local_len = waveform.source_frames();
+                let ranges = timeline_source_ranges_at(
+                    clip,
+                    *timeline_origin,
+                    start..end,
+                    *total_source_frames,
+                );
+                let mut sum_sq = [0.0_f64; 2];
+                let mut weight = 0_usize;
+                for range in ranges.as_slice() {
+                    let s = range.start.saturating_sub(window_start).min(local_len);
+                    let e = range.end.saturating_sub(window_start).min(local_len);
+                    if s < e
+                        && let Some(rms) = waveform.rms_for_frames(s, e)
+                    {
+                        let w = e - s;
                         sum_sq[0] += f64::from(rms[0]).powi(2) * w as f64;
                         sum_sq[1] += f64::from(rms[1]).powi(2) * w as f64;
                         weight += w;
@@ -636,6 +722,33 @@ pub(in crate::editor) fn build_waveform_geometry(
                     waveform.source_frames(),
                 );
                 aggregate_ranges_with_detail(waveform, ranges.as_slice(), detail_budget)
+            }
+            WaveformMapping::ClipDetail {
+                clip,
+                timeline_origin,
+                window_start,
+                total_source_frames,
+                ..
+            } => {
+                let window_start = usize::try_from(*window_start).unwrap_or(usize::MAX);
+                let local_len = waveform.source_frames();
+                let ranges = timeline_source_ranges_at(
+                    clip,
+                    *timeline_origin,
+                    start..end,
+                    *total_source_frames,
+                );
+                let mut local_ranges = [0..0, 0..0];
+                let mut count = 0usize;
+                for range in ranges.as_slice() {
+                    let s = range.start.saturating_sub(window_start).min(local_len);
+                    let e = range.end.saturating_sub(window_start).min(local_len);
+                    if s < e && count < local_ranges.len() {
+                        local_ranges[count] = s..e;
+                        count += 1;
+                    }
+                }
+                aggregate_ranges_with_detail(waveform, &local_ranges[..count], detail_budget)
             }
             WaveformMapping::Source { timeline_origin }
             | WaveformMapping::GainedSource {
