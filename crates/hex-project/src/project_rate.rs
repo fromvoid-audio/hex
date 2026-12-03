@@ -67,8 +67,17 @@ impl Project {
                 import_conversion_version(asset.source_sample_rate, sample_rate);
         }
         for track in &mut candidate.tracks {
-            for clip in &mut track.content.audio_clips {
-                rate.clip(clip, &candidate.tempo_map)?;
+            // Beat-only rows need no write, including to their shared clip vectors.
+            if track.clips().is_empty()
+                && track.group_output_mutes.is_empty()
+                && track.frozen.is_none()
+            {
+                continue;
+            }
+            if !track.clips().is_empty() {
+                for clip in &mut track.content.audio_clips {
+                    rate.clip(clip, &candidate.tempo_map)?;
+                }
             }
             for range in Arc::make_mut(&mut track.group_output_mutes) {
                 *range = GroupOutputMuteRange::new(
@@ -97,15 +106,22 @@ impl Project {
                 frozen.validate(&candidate.assets)?;
             }
         }
-        for cell in &mut candidate.session.cells {
-            if let SessionCellContent::Audio(clip) = &mut cell.content {
-                clip.source_start = rate.media_frame(clip.asset, clip.source_start)?;
-                clip.source_end = rate.media_frame(clip.asset, clip.source_end)?;
-                if let Some(cycle) = clip.loop_range {
-                    clip.loop_range = Some(SessionAudioLoop::new(
-                        rate.media_frame(clip.asset, cycle.start())?,
-                        rate.media_frame(clip.asset, cycle.end())?,
-                    )?);
+        if let Some(first) = candidate
+            .session
+            .cells
+            .iter()
+            .position(|cell| matches!(cell.content, SessionCellContent::Audio(_)))
+        {
+            for cell in &mut candidate.session.cells[first..] {
+                if let SessionCellContent::Audio(clip) = &mut cell.content {
+                    clip.source_start = rate.media_frame(clip.asset, clip.source_start)?;
+                    clip.source_end = rate.media_frame(clip.asset, clip.source_end)?;
+                    if let Some(cycle) = clip.loop_range {
+                        clip.loop_range = Some(SessionAudioLoop::new(
+                            rate.media_frame(clip.asset, cycle.start())?,
+                            rate.media_frame(clip.asset, cycle.end())?,
+                        )?);
+                    }
                 }
             }
         }
