@@ -19,6 +19,7 @@ fn filtered_excerpt_reports_empty_limits_and_failed_clipboard_confirmation() {
         40_000_000_000,
     );
     let copy = make_filtered_copy(&path, &request).unwrap();
+    assert_eq!(copy.text.matches("session_started ").count(), 1);
     assert!(copy.text.contains("build=fixture"));
     assert!(
         copy.text

@@ -37,11 +37,16 @@ pub(super) fn make_excerpt(
         result.push_str(COPY_CLIPPED);
         return result;
     }
+    let mut prefixed_header = snapshot.header.as_deref();
     let (start, end) = selection;
     for index in start.min(end)..=start.max(end) {
         let Some(line) = rows.get(index).and_then(|i| snapshot.lines.get(*i)) else {
             continue;
         };
+        if prefixed_header == Some(line.text.as_str()) {
+            prefixed_header = None;
+            continue;
+        }
         if result
             .len()
             .saturating_add(line.text.len())
@@ -111,6 +116,33 @@ mod tests {
         assert!(result.contains("warning: records were lost"));
         assert!(result.contains("first\nlast\n"));
         assert!(!result.contains("hidden"));
+    }
+
+    #[test]
+    fn excerpt_emits_selected_session_header_once_and_preserves_rotations() {
+        let header = "session_started segment=0 build=Fixture";
+        let next = "session_started segment=1 build=Fixture";
+        let snapshot = LogSnapshot {
+            lines: [header, "record", next]
+                .map(|text| LogLine {
+                    text: text.into(),
+                    event: None,
+                })
+                .into(),
+            header: Some(header.into()),
+            warnings: vec!["records were lost".into()],
+        };
+        let excerpt = make_excerpt(
+            &snapshot,
+            &[0, 1, 2],
+            Path::new("session.log"),
+            "all",
+            "entire session",
+            "",
+            (2, 0),
+        );
+        let expected = format!("{header}\nwarning: records were lost\nrecord\n{next}\n");
+        assert!(excerpt.ends_with(&expected), "{excerpt}");
     }
 
     #[test]
