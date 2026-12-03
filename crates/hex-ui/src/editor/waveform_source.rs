@@ -124,6 +124,61 @@ pub(super) fn bounded_clip_overrange(
     Some(result)
 }
 
+/// Same as [`bounded_clip_overrange`], translated into a bounded detail window
+/// covering `[window_start .. window_start + waveform.source_frames())` of the
+/// full `total_source_frames` source.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn bounded_clip_detail_overrange(
+    waveform: &CachedWaveform,
+    clip: &Clip,
+    timeline_origin: u64,
+    visible: Range<u64>,
+    gain_override: Option<f32>,
+    fade: Option<ClipFade>,
+    window_start: u64,
+    total_source_frames: usize,
+    max_frames: usize,
+) -> Option<Overrange> {
+    let window_start = usize::try_from(window_start).ok()?;
+    let runs = timeline_source_runs_at(
+        clip,
+        timeline_origin,
+        visible,
+        total_source_frames,
+        max_frames,
+    )?;
+    let mut result = Overrange::default();
+    let clip_gain = gain_override.unwrap_or_else(|| clip.gain().linear());
+    if !clip_gain.is_finite() || clip_gain < 0.0 {
+        return None;
+    }
+    for (timeline, source) in runs {
+        let local_start = source.start.checked_sub(window_start)?;
+        let local_end = source.end.checked_sub(window_start)?;
+        if local_end > waveform.source_frames() {
+            return None;
+        }
+        let next = waveform.bounded_overrange(
+            local_start..local_end,
+            local_end - local_start,
+            |frame| {
+                let elapsed = u64::try_from(frame.checked_sub(local_start)?).ok()?;
+                let position = timeline.start.checked_add(elapsed)?;
+                let gain = match fade {
+                    Some(fade) => fade.gain_at(position.checked_sub(clip.start())?),
+                    None => 1.0,
+                };
+                Some((gain, clip_gain))
+            },
+        )?;
+        for channel in 0..2 {
+            result.positive[channel] |= next.positive[channel];
+            result.negative[channel] |= next.negative[channel];
+        }
+    }
+    Some(result)
+}
+
 /// Map a visible timeline interval to its active source region, splitting at a loop wrap.
 #[cfg(all(test, feature = "ui-unit-tier"))]
 fn timeline_source_ranges(

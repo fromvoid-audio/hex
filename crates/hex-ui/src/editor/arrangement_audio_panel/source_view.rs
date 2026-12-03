@@ -216,12 +216,28 @@ pub(super) fn waveform_panel(
         if let Some((first, end)) = viewport.intersect(0, window.asset_frames)
             && let Some(left) = viewport.fraction(i128::from(first))
         {
+            let (display_waveform, display_origin, exact_detail) =
+                if waveform_data.bounded_samples(0..1, 1).is_none()
+                    && let Some(hex_session::AudioSourceBinding::VerifiedFile(file)) = state
+                        .canonical_audio_source
+                        .as_ref()
+                        .and_then(|sources| sources.sources().get(&window.asset))
+                    && let Some((detail_start, detail_waveform)) = view
+                        .timeline_caches
+                        .waveform_detail_cache
+                        .borrow()
+                        .lookup_covering(file.waveform_detail_identity(), first, end)
+                {
+                    (detail_waveform, detail_start, true)
+                } else {
+                    (waveform_data, 0, false)
+                };
             let visible = waveform::waveform_source_segment_gain_view_cached(
-                waveform_data,
-                0,
+                display_waveform,
+                display_origin,
                 first..end,
                 display_gain.linear(),
-                false,
+                exact_detail,
                 std::rc::Rc::clone(&view.audio_detail.waveform_geometry_cache),
                 waveform_ink,
             );

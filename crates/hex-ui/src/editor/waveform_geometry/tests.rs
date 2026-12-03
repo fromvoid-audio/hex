@@ -2977,3 +2977,66 @@ fn deep_zoom_renders_exact_subpixel_sample_polyline_without_stairstepping() {
         );
     }
 }
+
+#[test]
+fn clip_detail_window_renders_exact_peaks_and_deep_zoom_sample_trace_at_nonzero_window_offset() {
+    use hex_project::{Command, Created, Editor, Project};
+
+    let total_source_frames = 500_000_usize;
+    let mut model = Editor::new(Project::new(48_000).unwrap(), 4).unwrap();
+    let Created::Imported { clip: clip_id, .. } = model
+        .execute(Command::ImportAudioTrack {
+            name: "long-stem".into(),
+            path: "long-stem.wav".into(),
+            sample_rate: 48_000,
+            frames: total_source_frames as u64,
+        })
+        .unwrap()
+    else {
+        panic!("import long stem");
+    };
+    let clip = model.project().clip(clip_id).unwrap().clone();
+    let timeline_origin = 10_000_u64;
+    let window_start = 200_000_u64;
+    let mut detail_pcm = vec![[0.0_f32, 0.0_f32]; 4_096];
+    detail_pcm[500] = [0.9, -0.7];
+    let audio = hex_engine::Audio::new(48_000, detail_pcm).unwrap();
+    let detail_wf = hex_media::waveform::summarize(&audio, 4_096).unwrap();
+
+    let mapping = WaveformMapping::ClipDetail {
+        clip,
+        timeline_origin,
+        gain: None,
+        fade: None,
+        window_start,
+        total_source_frames,
+    };
+    let bounds = Bounds::new(point(px(0.0), px(0.0)), size(px(200.0), px(80.0)));
+    // Source frame 200_500 sits at timeline frame 10_000 + 200_500 = 210_500.
+    let vis_start = timeline_origin + window_start + 496;
+    let vis_end = timeline_origin + window_start + 506;
+    let geom = prepare_waveform_geometry_with_scale(
+        &detail_wf,
+        &WaveformGeometryRequest {
+            mapping: &mapping,
+            amplitude_scale: WaveformAmplitudeScale::Linear,
+            vertical_zoom: WaveformVerticalZoom::UNITY,
+            visible_start: vis_start,
+            visible_end: vis_end,
+            bounds,
+            scale: 2.0,
+            columns: 400,
+            grid: None,
+        },
+    )
+    .expect("clip detail deep-zoom geometry");
+
+    // 10 visible frames -> exact sample trace with 10 vertices (not 400 stairstepped columns).
+    assert_eq!(geom.columns, 10);
+    assert_eq!(geom.display.channels().len(), 2);
+    // Impulse at local index 4 (frame 210_500: +0.9 L, -0.7 R) lands at expected lane Y.
+    let left_y = f32::from(geom.channels[0].outline[4].y);
+    let right_y = f32::from(geom.channels[1].outline[4].y);
+    assert!((left_y - (20.0 - 0.9 * 40.0 * 0.47)).abs() < 0.25);
+    assert!((right_y - (60.0 + 0.7 * 40.0 * 0.47)).abs() < 0.25);
+}

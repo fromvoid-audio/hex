@@ -7,7 +7,7 @@
 use super::{
     waveform_frame,
     waveform_prepared_fade::{PreparedExact, PreparedFade},
-    waveform_source::bounded_clip_overrange,
+    waveform_source::{bounded_clip_detail_overrange, bounded_clip_overrange},
 };
 use hex_project::{Clip, ClipFade};
 use hex_session::CachedOverrange as Overrange;
@@ -49,6 +49,14 @@ pub(super) enum Mapping {
         timeline_origin: u64,
         gain: Option<f32>,
         fade: Option<ClipFade>,
+    },
+    ClipDetail {
+        clip: Clip,
+        timeline_origin: u64,
+        gain: Option<f32>,
+        fade: Option<ClipFade>,
+        window_start: u64,
+        total_source_frames: usize,
     },
     Frame(Arc<waveform_frame::Projection>, waveform_frame::Clock),
     PreparedFade(PreparedFade),
@@ -221,7 +229,10 @@ fn calculate(job: Job) -> Option<Reply> {
             frame_query = projection.query();
             frame_query.as_ref().and_then(|query| clock.resolve(query))
         }
-        Mapping::Clip { .. } | Mapping::PreparedFade(_) | Mapping::PreparedExact(_) => None,
+        Mapping::Clip { .. }
+        | Mapping::ClipDetail { .. }
+        | Mapping::PreparedFade(_)
+        | Mapping::PreparedExact(_) => None,
     };
     let mut budget = MAX_FRAMES;
     for column in request.columns {
@@ -257,6 +268,24 @@ fn calculate(job: Job) -> Option<Reply> {
                     start..end,
                     *gain,
                     *fade,
+                    CHUNK_FRAMES as usize,
+                ),
+                Mapping::ClipDetail {
+                    clip,
+                    timeline_origin,
+                    gain,
+                    fade,
+                    window_start,
+                    total_source_frames,
+                } => bounded_clip_detail_overrange(
+                    &request.waveform,
+                    clip,
+                    *timeline_origin,
+                    start..end,
+                    *gain,
+                    *fade,
+                    *window_start,
+                    *total_source_frames,
                     CHUNK_FRAMES as usize,
                 ),
                 Mapping::PreparedFade(fade) => {

@@ -393,6 +393,8 @@ pub(in crate::editor) struct TimelineCacheState {
     pub(in crate::editor) group_overview_cache: RefCell<super::group_overview::Cache>,
     pub(in crate::editor) overview_waveform_cache: Rc<RefCell<super::overview_waveform::Cache>>,
     pub(in crate::editor) waveform_geometry_cache: Rc<waveform_geometry::WaveformViewCache>,
+    pub(in crate::editor) waveform_detail_cache:
+        RefCell<super::waveform_detail_cache::WaveformDetailCache>,
 }
 
 impl TimelineCacheState {
@@ -421,6 +423,7 @@ impl TimelineCacheState {
                 super::overview_waveform::Cache::default(),
             )),
             waveform_geometry_cache,
+            waveform_detail_cache: RefCell::default(),
         }
     }
 }

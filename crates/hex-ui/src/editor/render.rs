@@ -89,6 +89,7 @@ impl Render for EditorView {
             self.state.as_ref(),
             cx,
         );
+        self.sync_waveform_detail_windows(window, cx);
         self.timeline_caches.drag_layout_generation =
             self.timeline_caches.drag_layout_generation.wrapping_add(1);
         let clip_view = self.clip_detail_view(window, cx);

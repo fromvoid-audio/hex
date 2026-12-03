@@ -452,6 +452,34 @@ pub(in crate::editor) fn geometry_entry_hash(
             mix_u64(&mut hash, u64::from(*gain));
             mix_u64(&mut hash, u64::from(fade.is_some()));
         }
+        WaveformMappingKey::ClipDetail {
+            id,
+            start,
+            duration,
+            source_offset,
+            source_length,
+            source_phase,
+            looping,
+            timeline_origin,
+            gain,
+            fade,
+            window_start,
+            total_source_frames,
+        } => {
+            mix_u64(&mut hash, 12);
+            mix_u64(&mut hash, id.unwrap_or(u64::MAX));
+            mix_u64(&mut hash, *start);
+            mix_u64(&mut hash, *duration);
+            mix_u64(&mut hash, *source_offset);
+            mix_u64(&mut hash, *source_length);
+            mix_u64(&mut hash, *source_phase);
+            mix_u64(&mut hash, u64::from(*looping));
+            mix_u64(&mut hash, *timeline_origin);
+            mix_u64(&mut hash, u64::from(*gain));
+            mix_u64(&mut hash, u64::from(fade.is_some()));
+            mix_u64(&mut hash, *window_start);
+            mix_u64(&mut hash, *total_source_frames as u64);
+        }
         WaveformMappingKey::Source { timeline_origin } => {
             mix_u64(&mut hash, 11);
             mix_u64(&mut hash, *timeline_origin);

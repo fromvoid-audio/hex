@@ -1,0 +1,580 @@
+//! Bounded on-demand PCM detail window cache for zoomed file-backed clips.
+//!
+//! File-backed WAV/RF64 sources retain a 65,536-bin peak+RMS overview without
+//! holding whole-file PCM in memory. When the user zooms into a clip past the
+//! overview's bin resolution (or into individual-sample trace mode), this cache
+//! schedules bounded (`<= MAX_WAVEFORM_DETAIL_WINDOW_FRAMES`), cancellable
+//! background reads on GPUI's background executor and triggers a repaint once
+//! exact PCM arrives. While loading, painting immediately uses the overview.
+use super::{EditorMode, EditorView, waveform_source};
+use gpui::Context;
+use hex_project::Clip;
+use hex_session::{
+    AudioSourceBinding, CachedWaveform, MAX_WAVEFORM_DETAIL_WINDOW_FRAMES, VerifiedAudioFile,
+    WaveformDetailIdentity,
+};
+use std::{
+    collections::VecDeque,
+    ops::Range,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+
+const MAX_CACHED_DETAIL_WINDOWS: usize = 16;
+const MAX_CACHED_DETAIL_FRAMES: usize = 1_572_864;
+const MAX_IN_FLIGHT_DETAIL_REQUESTS: usize = 4;
+const MAX_FAILED_KEYS: usize = 32;
+const MIN_DETAIL_WINDOW_FRAMES: u64 = 16_384;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in crate::editor) struct DetailWindowKey {
+    pub(in crate::editor) identity: WaveformDetailIdentity,
+    pub(in crate::editor) start: u64,
+    pub(in crate::editor) end: u64,
+}
+
+struct CachedDetailEntry {
+    key: DetailWindowKey,
+    waveform: Arc<CachedWaveform>,
+    frames: usize,
+}
+
+struct InFlightDetailRequest {
+    key: DetailWindowKey,
+    cancelled: Arc<AtomicBool>,
+}
+
+/// Bounded LRU and in-flight coordinator for file-backed waveform detail windows.
+#[derive(Default)]
+pub(in crate::editor) struct WaveformDetailCache {
+    generation: u64,
+    entries: VecDeque<CachedDetailEntry>,
+    cached_frames: usize,
+    in_flight: Vec<InFlightDetailRequest>,
+    failed: VecDeque<DetailWindowKey>,
+}
+
+impl Drop for WaveformDetailCache {
+    fn drop(&mut self) {
+        self.cancel_all_in_flight();
+    }
+}
+
+impl WaveformDetailCache {
+    fn cancel_all_in_flight(&mut self) {
+        for req in self.in_flight.drain(..) {
+            req.cancelled.store(true, Ordering::Release);
+        }
+    }
+
+    pub(in crate::editor) fn reconcile_generation(&mut self, generation: u64) {
+        if self.generation != generation {
+            self.cancel_all_in_flight();
+            self.entries.clear();
+            self.cached_frames = 0;
+            self.failed.clear();
+            self.generation = generation;
+        }
+    }
+
+    /// Look up any cached detail window covering `[src_start..src_end)` for `identity`.
+    pub(in crate::editor) fn lookup_covering(
+        &self,
+        identity: WaveformDetailIdentity,
+        src_start: u64,
+        src_end: u64,
+    ) -> Option<(u64, Arc<CachedWaveform>)> {
+        if src_start >= src_end {
+            return None;
+        }
+        self.entries.iter().rev().find_map(|entry| {
+            (entry.key.identity == identity
+                && entry.key.start <= src_start
+                && entry.key.end >= src_end)
+                .then(|| (entry.key.start, Arc::clone(&entry.waveform)))
+        })
+    }
+
+    fn touch_covering(
+        &mut self,
+        identity: WaveformDetailIdentity,
+        src_start: u64,
+        src_end: u64,
+    ) -> bool {
+        let Some(index) = self.entries.iter().rposition(|entry| {
+            entry.key.identity == identity
+                && entry.key.start <= src_start
+                && entry.key.end >= src_end
+        }) else {
+            return false;
+        };
+        if index + 1 < self.entries.len()
+            && let Some(entry) = self.entries.remove(index)
+        {
+            self.entries.push_back(entry);
+        }
+        true
+    }
+
+    fn plan_requests(
+        &mut self,
+        desired: &[(WaveformDetailIdentity, u64, u64, VerifiedAudioFile)],
+    ) -> Vec<(u64, DetailWindowKey, VerifiedAudioFile, Arc<AtomicBool>)> {
+        // Cancel in-flight reads that no longer cover any visible zoomed clip.
+        self.in_flight.retain(|req| {
+            let still_needed = desired.iter().any(|(id, s, e, _)| {
+                req.key.identity == *id && req.key.start <= *s && req.key.end >= *e
+            });
+            if !still_needed {
+                req.cancelled.store(true, Ordering::Release);
+            }
+            still_needed
+        });
+
+        let mut to_spawn = Vec::new();
+        for (identity, src_start, src_end, file) in desired {
+            if self.touch_covering(*identity, *src_start, *src_end) {
+                continue;
+            }
+            if self.in_flight.iter().any(|req| {
+                req.key.identity == *identity
+                    && req.key.start <= *src_start
+                    && req.key.end >= *src_end
+            }) {
+                continue;
+            }
+            let Some((win_start, win_end)) =
+                quantize_detail_window(*src_start, *src_end, identity.playback_frames)
+            else {
+                continue;
+            };
+            let key = DetailWindowKey {
+                identity: *identity,
+                start: win_start,
+                end: win_end,
+            };
+            if self.failed.contains(&key) {
+                continue;
+            }
+            if self.in_flight.len() >= MAX_IN_FLIGHT_DETAIL_REQUESTS {
+                break;
+            }
+            let cancelled = Arc::new(AtomicBool::new(false));
+            self.in_flight.push(InFlightDetailRequest {
+                key,
+                cancelled: Arc::clone(&cancelled),
+            });
+            to_spawn.push((self.generation, key, file.clone(), cancelled));
+        }
+        to_spawn
+    }
+
+    /// Record a completed background read. Returns `true` when new detail data
+    /// entered the cache and the caller should request a repaint.
+    pub(in crate::editor) fn complete(
+        &mut self,
+        generation: u64,
+        key: DetailWindowKey,
+        cancelled: &Arc<AtomicBool>,
+        result: Result<Arc<CachedWaveform>, hex_session::SessionError>,
+    ) -> bool {
+        if generation != self.generation {
+            return false;
+        }
+        if let Some(pos) = self
+            .in_flight
+            .iter()
+            .position(|req| Arc::ptr_eq(&req.cancelled, cancelled))
+        {
+            self.in_flight.swap_remove(pos);
+        }
+        if cancelled.load(Ordering::Acquire) {
+            return false;
+        }
+        match result {
+            Ok(waveform) => {
+                self.insert(key, waveform);
+                true
+            }
+            Err(_) => {
+                if !self.failed.contains(&key) {
+                    if self.failed.len() >= MAX_FAILED_KEYS {
+                        self.failed.pop_front();
+                    }
+                    self.failed.push_back(key);
+                }
+                false
+            }
+        }
+    }
+
+    pub(in crate::editor) fn insert(
+        &mut self,
+        key: DetailWindowKey,
+        waveform: Arc<CachedWaveform>,
+    ) {
+        if let Some(pos) = self.entries.iter().position(|entry| entry.key == key)
+            && let Some(old) = self.entries.remove(pos)
+        {
+            self.cached_frames = self.cached_frames.saturating_sub(old.frames);
+        }
+        let frames = waveform.source_frames();
+        self.cached_frames = self.cached_frames.saturating_add(frames);
+        self.entries.push_back(CachedDetailEntry {
+            key,
+            waveform,
+            frames,
+        });
+        while self.entries.len() > MAX_CACHED_DETAIL_WINDOWS
+            || (self.entries.len() > 1 && self.cached_frames > MAX_CACHED_DETAIL_FRAMES)
+        {
+            if let Some(evicted) = self.entries.pop_front() {
+                self.cached_frames = self.cached_frames.saturating_sub(evicted.frames);
+            } else {
+                break;
+            }
+        }
+    }
+}
+
+/// Quantize a visible source span into a power-of-two padded detail window
+/// (`<= MAX_WAVEFORM_DETAIL_WINDOW_FRAMES`) aligned to quarter-window steps so
+/// panning and zooming in stay within already-cached windows.
+pub(in crate::editor) fn quantize_detail_window(
+    src_start: u64,
+    src_end: u64,
+    total_frames: u64,
+) -> Option<(u64, u64)> {
+    let max_window = u64::try_from(MAX_WAVEFORM_DETAIL_WINDOW_FRAMES)
+        .ok()?
+        .min(total_frames);
+    if src_start >= src_end || src_end > total_frames || max_window == 0 {
+        return None;
+    }
+    let span = src_end - src_start;
+    if span > max_window {
+        return None;
+    }
+    let target = span
+        .saturating_mul(2)
+        .clamp(MIN_DETAIL_WINDOW_FRAMES.min(max_window), max_window);
+    let window_len = target
+        .checked_next_power_of_two()
+        .unwrap_or(max_window)
+        .min(max_window);
+    let step = (window_len / 4).max(4_096);
+    let center = src_start + span / 2;
+    let raw_start = center.saturating_sub(window_len / 2);
+    let mut start = (raw_start / step) * step;
+    let mut end = start.saturating_add(window_len).min(total_frames);
+    if end < src_end {
+        end = src_end.min(total_frames);
+        start = end.saturating_sub(window_len);
+    }
+    if start > src_start {
+        start = src_start;
+        end = start.saturating_add(window_len).min(total_frames);
+    }
+    (start <= src_start && end >= src_end && end - start <= max_window).then_some((start, end))
+}
+
+/// True when `waveform` has no retained PCM and the current zoom density
+/// exceeds (or approaches) its summary bin resolution within the detail budget.
+pub(in crate::editor) fn needs_detail_window(
+    waveform: &CachedWaveform,
+    src_start: u64,
+    src_end: u64,
+    viewport_frames: u64,
+    lane_width_logical: f32,
+    scale: f32,
+) -> bool {
+    if waveform.bounded_samples(0..1, 1).is_some() {
+        return false;
+    }
+    if src_start >= src_end
+        || src_end - src_start > MAX_WAVEFORM_DETAIL_WINDOW_FRAMES as u64
+        || viewport_frames == 0
+        || !(lane_width_logical.is_finite()
+            && lane_width_logical > 0.0
+            && scale.is_finite()
+            && scale > 0.0)
+    {
+        return false;
+    }
+    let device_columns = (lane_width_logical * scale).max(1.0) as f64;
+    let frames_per_device_col = viewport_frames as f64 / device_columns;
+    let summary_frames_per_bin =
+        waveform.source_frames() as f64 / waveform.bins().len().max(1) as f64;
+    frames_per_device_col < summary_frames_per_bin * 1.5 || frames_per_device_col <= 1.0
+}
+
+/// Compute the bounding source range `[min_start..max_end)` touched by `clip`
+/// inside `visible`, or `None` if empty or wider than the detail window budget.
+pub(in crate::editor) fn visible_clip_source_span(
+    clip: &Clip,
+    timeline_origin: u64,
+    visible: Range<u64>,
+    available_frames: usize,
+) -> Option<(u64, u64)> {
+    let runs = waveform_source::timeline_source_runs_at(
+        clip,
+        timeline_origin,
+        visible,
+        available_frames,
+        usize::MAX,
+    )?;
+    let mut min_start = usize::MAX;
+    let mut max_end = 0usize;
+    for (_, src) in runs {
+        min_start = min_start.min(src.start);
+        max_end = max_end.max(src.end);
+    }
+    if min_start >= max_end {
+        return None;
+    }
+    let span = max_end - min_start;
+    (span <= MAX_WAVEFORM_DETAIL_WINDOW_FRAMES).then_some((min_start as u64, max_end as u64))
+}
+
+impl EditorView {
+    /// Schedule bounded background PCM detail reads for zoomed file-backed clips
+    /// visible in the Arrangement or Clip Source View.
+    pub(in crate::editor) fn sync_waveform_detail_windows(
+        &mut self,
+        window: &gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.timeline_caches
+            .waveform_detail_cache
+            .borrow_mut()
+            .reconcile_generation(self.project_generation);
+
+        let Some(state) = self.state.as_ref() else {
+            return;
+        };
+        let Some(canonical_sources) = state.canonical_audio_source.as_ref() else {
+            return;
+        };
+        let scale = window.scale_factor();
+        let mut desired: Vec<(WaveformDetailIdentity, u64, u64, VerifiedAudioFile)> = Vec::new();
+
+        if self.mode == EditorMode::Arrangement {
+            let viewport = self.visible_viewport(state.timeline_frames);
+            if let Some(viewport_end) = viewport.end() {
+                let lane_width = self
+                    .timeline_caches
+                    .main_track_lane_bounds
+                    .map(|b| b.width)
+                    .filter(|w| *w > 0.0)
+                    .unwrap_or(1200.0);
+                for track in state.project.tracks() {
+                    for clip in track.clips() {
+                        if clip.audio_edit().is_some() {
+                            continue;
+                        }
+                        let Some(clip_end) = clip.start().checked_add(clip.duration()) else {
+                            continue;
+                        };
+                        let vis_start = clip.start().max(viewport.start);
+                        let vis_end = clip_end.min(viewport_end);
+                        if vis_start >= vis_end {
+                            continue;
+                        }
+                        let Some(waveform) = state.waveforms.get(&clip.asset()) else {
+                            continue;
+                        };
+                        let Some(AudioSourceBinding::VerifiedFile(file)) =
+                            canonical_sources.sources().get(&clip.asset())
+                        else {
+                            continue;
+                        };
+                        let Some((src_start, src_end)) = visible_clip_source_span(
+                            clip,
+                            clip.start(),
+                            vis_start..vis_end,
+                            waveform.source_frames(),
+                        ) else {
+                            continue;
+                        };
+                        if needs_detail_window(
+                            waveform,
+                            src_start,
+                            src_end,
+                            viewport.length,
+                            lane_width,
+                            scale,
+                        ) {
+                            desired.push((
+                                file.waveform_detail_identity(),
+                                src_start,
+                                src_end,
+                                file.clone(),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        // Also cover the Clip Source View when open on a plain file-backed clip.
+        if self.audio_detail.clip_view_open
+            && self.audio_detail.event.source_view
+            && let Some(clip_id) = self.selected_clip
+            && let Some(clip) = state.project.clip(clip_id)
+            && let Some(asset) = state.project.asset(clip.asset())
+            && let Some(waveform) = state.waveforms.get(&clip.asset())
+            && let Some(AudioSourceBinding::VerifiedFile(file)) =
+                canonical_sources.sources().get(&clip.asset())
+        {
+            let source_viewport = self.audio_source_viewport();
+            if let Some((first, end)) = source_viewport.intersect(0, asset.playback_frames()) {
+                let width = self
+                    .audio_detail
+                    .event
+                    .source_bounds
+                    .map(|b| f32::from(b.size.width))
+                    .filter(|w| *w > 0.0)
+                    .unwrap_or(900.0);
+                if needs_detail_window(waveform, first, end, source_viewport.length, width, scale) {
+                    desired.push((file.waveform_detail_identity(), first, end, file.clone()));
+                }
+            }
+        }
+
+        let to_spawn = self
+            .timeline_caches
+            .waveform_detail_cache
+            .borrow_mut()
+            .plan_requests(&desired);
+
+        for (generation, key, file, cancelled) in to_spawn {
+            let worker_cancel = Arc::clone(&cancelled);
+            let task = cx.background_executor().spawn(async move {
+                file.read_waveform_detail_window(key.start, key.end, || {
+                    worker_cancel.load(Ordering::Acquire)
+                })
+            });
+            cx.spawn(async move |this, cx| {
+                let result = task.await;
+                let _ = this.update(cx, |view, cx| {
+                    let changed = view
+                        .timeline_caches
+                        .waveform_detail_cache
+                        .borrow_mut()
+                        .complete(generation, key, &cancelled, result);
+                    if changed {
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hex_media::waveform::{Peak, Waveform};
+
+    fn dummy_identity(tag: u8, playback_frames: u64) -> WaveformDetailIdentity {
+        WaveformDetailIdentity {
+            fingerprint: [tag; 32],
+            project_rate: 48_000,
+            conversion: 1,
+            playback_frames,
+        }
+    }
+
+    fn dummy_detail_waveform(frames: usize) -> Arc<CachedWaveform> {
+        let bins = vec![
+            [Peak {
+                min: -0.5,
+                max: 0.5
+            }; 2];
+            frames.min(64)
+        ];
+        Arc::new(Waveform::from_peaks(frames, bins).unwrap())
+    }
+
+    #[test]
+    fn quantize_detail_window_covers_visible_range_and_respects_budget() {
+        let total = 8_640_000_u64; // 3 minutes at 48 kHz
+        let (s, e) = quantize_detail_window(4_000_000, 4_010_000, total).expect("valid window");
+        assert!(s <= 4_000_000 && e >= 4_010_000);
+        assert!(e - s <= MAX_WAVEFORM_DETAIL_WINDOW_FRAMES as u64);
+        assert!(e <= total);
+
+        // Tail edge near end of file stays in-bounds and still covers the span.
+        let (ts, te) = quantize_detail_window(total - 500, total, total).expect("tail window");
+        assert!(ts <= total - 500 && te == total);
+        assert!(te - ts <= MAX_WAVEFORM_DETAIL_WINDOW_FRAMES as u64);
+
+        // Span wider than detail budget is rejected cleanly.
+        assert!(
+            quantize_detail_window(0, MAX_WAVEFORM_DETAIL_WINDOW_FRAMES as u64 + 1, total)
+                .is_none()
+        );
+        assert!(quantize_detail_window(100, 100, total).is_none());
+    }
+
+    #[test]
+    fn needs_detail_window_triggers_past_summary_resolution_and_skips_resident() {
+        // 3-minute peak-only summary (65,536 bins -> ~131.8 frames/bin).
+        let bins = vec![
+            [Peak {
+                min: -0.5,
+                max: 0.5
+            }; 2];
+            hex_media::waveform::MAX_BINS
+        ];
+        let peak_only = Waveform::from_peaks(8_640_000, bins).unwrap();
+        // Zoomed way out (1,000,000 frames across 2000 device px = 500 frames/px > 1.5 * 131.8) -> false.
+        assert!(!needs_detail_window(
+            &peak_only, 0, 200_000, 1_000_000, 1000.0, 2.0
+        ));
+        // Zoomed in (100,000 frames across 2000 device px = 50 frames/px < 1.5 * 131.8) -> true.
+        assert!(needs_detail_window(
+            &peak_only, 100_000, 200_000, 100_000, 1000.0, 2.0
+        ));
+
+        // Resident waveform with retained PCM never requests a detail window.
+        let audio = hex_engine::Audio::new(48_000, vec![[0.25, -0.25]; 1024]).unwrap();
+        let resident = hex_media::waveform::summarize(&audio, 512).unwrap();
+        assert!(!needs_detail_window(&resident, 0, 128, 128, 1000.0, 2.0));
+    }
+
+    #[test]
+    fn detail_cache_enforces_lru_and_frame_budget_and_generation_reset() {
+        let mut cache = WaveformDetailCache::default();
+        cache.reconcile_generation(1);
+        let id = dummy_identity(7, 10_000_000);
+        // Insert 10 windows of 262,144 frames each (exceeds 1,572,864-frame budget -> retains 6).
+        for i in 0..10u64 {
+            let start = i * 300_000;
+            let len = MAX_WAVEFORM_DETAIL_WINDOW_FRAMES as u64;
+            cache.insert(
+                DetailWindowKey {
+                    identity: id,
+                    start,
+                    end: start + len,
+                },
+                dummy_detail_waveform(MAX_WAVEFORM_DETAIL_WINDOW_FRAMES),
+            );
+        }
+        assert!(cache.cached_frames <= MAX_CACHED_DETAIL_FRAMES);
+        assert!(cache.entries.len() <= MAX_CACHED_DETAIL_WINDOWS);
+        assert!(cache.lookup_covering(id, 0, 1_000).is_none());
+        let (ws, _) = cache
+            .lookup_covering(id, 9 * 300_000 + 100, 9 * 300_000 + 5_000)
+            .expect("most recent window retained");
+        assert_eq!(ws, 9 * 300_000);
+
+        // Generation change clears cached entries immediately.
+        cache.reconcile_generation(2);
+        assert!(cache.entries.is_empty());
+        assert_eq!(cache.cached_frames, 0);
+    }
+}

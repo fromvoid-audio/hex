@@ -192,6 +192,20 @@ enum WaveformMappingKey {
         gain: u32,
         fade: Option<hex_project::ClipFade>,
     },
+    ClipDetail {
+        id: Option<u64>,
+        start: u64,
+        duration: u64,
+        source_offset: u64,
+        source_length: u64,
+        source_phase: u64,
+        looping: bool,
+        timeline_origin: u64,
+        gain: u32,
+        fade: Option<hex_project::ClipFade>,
+        window_start: u64,
+        total_source_frames: usize,
+    },
     Source {
         timeline_origin: u64,
     },
@@ -276,6 +290,17 @@ pub(super) enum WaveformMapping {
         /// Source-editing waveforms may omit this independent clip envelope.
         fade: Option<hex_project::ClipFade>,
     },
+    /// Plain clip backed by an on-demand bounded PCM detail window covering
+    /// `[window_start .. window_start + waveform.source_frames())` of the full
+    /// `total_source_frames` file-backed source.
+    ClipDetail {
+        clip: Clip,
+        timeline_origin: u64,
+        gain: Option<f32>,
+        fade: Option<hex_project::ClipFade>,
+        window_start: u64,
+        total_source_frames: usize,
+    },
     Source {
         timeline_origin: u64,
     },
@@ -285,7 +310,10 @@ impl WaveformMapping {
     fn can_prove_overrange(&self) -> bool {
         match self {
             Self::Frame { projection, .. } => projection.has_exact_pcm(),
-            Self::Clip { .. } | Self::PreparedFade(_) | Self::PreparedExact(_) => true,
+            Self::Clip { .. }
+            | Self::ClipDetail { .. }
+            | Self::PreparedFade(_)
+            | Self::PreparedExact(_) => true,
             _ => false,
         }
     }

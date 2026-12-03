@@ -268,6 +268,11 @@ pub(in crate::editor) fn coarse_entry_key(
             id,
             timeline_origin,
             ..
+        }
+        | WaveformMappingKey::ClipDetail {
+            id,
+            timeline_origin,
+            ..
         } => (*id, *timeline_origin),
         WaveformMappingKey::Frame(key, waveform_frame::Clock::Arrangement) => (None, key.start),
         WaveformMappingKey::PreparedFade(fade) => (None, fade.timeline_origin),
@@ -324,6 +329,7 @@ pub(in crate::editor) fn cached_waveform_geometry_transient(
     if matches!(
         request.mapping,
         WaveformMapping::Clip { .. }
+            | WaveformMapping::ClipDetail { .. }
             | WaveformMapping::Frame { .. }
             | WaveformMapping::PreparedFade(_)
             | WaveformMapping::PreparedExact(_)
@@ -339,7 +345,8 @@ pub(in crate::editor) fn cached_waveform_geometry_transient(
                 id,
                 transformed: false,
                 ..
-            } = &mut key.mapping
+            }
+            | WaveformMappingKey::ClipDetail { id, .. } = &mut key.mapping
             {
                 *id = None;
             }
@@ -459,6 +466,27 @@ pub(in crate::editor) fn waveform_geometry_key(
             looping: clip.looping(),
             timeline_origin: *timeline_origin,
             fade: *fade,
+        },
+        WaveformMapping::ClipDetail {
+            clip,
+            timeline_origin,
+            gain,
+            fade,
+            window_start,
+            total_source_frames,
+        } => WaveformMappingKey::ClipDetail {
+            id: Some(clip.id().value()),
+            gain: gain.unwrap_or_else(|| clip.gain().linear()).to_bits(),
+            start: clip.start(),
+            duration: clip.duration(),
+            source_offset: clip.source_offset(),
+            source_length: clip.source_length(),
+            source_phase: clip.source_phase(),
+            looping: clip.looping(),
+            timeline_origin: *timeline_origin,
+            fade: *fade,
+            window_start: *window_start,
+            total_source_frames: *total_source_frames,
         },
         WaveformMapping::Source { timeline_origin } => WaveformMappingKey::Source {
             timeline_origin: *timeline_origin,
