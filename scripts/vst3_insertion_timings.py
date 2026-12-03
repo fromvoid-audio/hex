@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 UI = re.compile(r'vst3_load v=1 stage=(\w+) class=("(?:\\.|[^"\\])*") '
-                r'generation=(\d+) revision=(\d+) rate_hz=(\d+) destination=(\S+)')
+                r'generation=(\d+) revision=(\d+) rate_hz=(\d+) destination=(\S[^\r\n]*)')
 NATIVE = re.compile(r'vst3_insert v=1 stage=(\w+) generation=(\d+) '
                     r'binding=ForeignProcessorBinding \{ root: (\d+), instance: (\d+), '
                     r'graph: (\d+), epoch: (\d+) \}(.*)')
