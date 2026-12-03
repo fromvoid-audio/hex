@@ -180,36 +180,26 @@ impl PreparedRevision {
     /// carry history and require preroll. Return processors are checked
     /// conservatively even when no current send reaches them.
     pub fn arrangement_seek_requires_preroll(&self) -> bool {
-        let has_history = |devices: &[hex_lattice::PreparedRuntimeInstance]| {
-            devices.iter().any(|device| {
-                device.definition.is_some()
-                    || device.modulation.is_some()
-                    || !device.automation.is_empty()
+        chain_requires_history(&self.arrangement.main_device_chain)
+            || self.arrangement.tracks().iter().any(|track| {
+                track.has_mutable_instrument() || chain_requires_history(&track.device_chain)
             })
-        };
-        has_history(&self.arrangement.main_device_chain)
-            || self
-                .arrangement
-                .tracks()
-                .iter()
-                .any(|track| track.has_mutable_instrument() || has_history(&track.device_chain))
             || self
                 .arrangement
                 .return_buses()
                 .iter()
-                .any(|bus| has_history(&bus.device_chain))
+                .any(|bus| chain_requires_history(&bus.device_chain))
     }
 
     /// A linear range render must also restore processors owned by shared
     /// instrument sources before taking the first output sample.
     pub fn arrangement_export_requires_preroll(&self) -> bool {
         self.arrangement_seek_requires_preroll()
-            || self.arrangement.source_effects.iter().any(|stage| {
-                stage
-                    .instances
-                    .iter()
-                    .any(|device| device.definition.is_some())
-            })
+            || self
+                .arrangement
+                .source_effects
+                .iter()
+                .any(|stage| chain_requires_history(&stage.instances))
     }
 
     /// A private finite renderer must replay the note history of foreign
@@ -848,4 +838,10 @@ pub(super) fn keyboard_source_facts_match(
                     }
             })
         && source.session.tuning_source_facts_match(&target.session)
+}
+
+fn chain_requires_history(devices: &[hex_lattice::PreparedRuntimeInstance]) -> bool {
+    devices.iter().any(|device| {
+        device.definition.is_some() || device.modulation.is_some() || !device.automation.is_empty()
+    })
 }

@@ -1563,6 +1563,47 @@ fn authored_modulated_suffix(
 }
 
 #[test]
+fn shared_source_host_gain_modulation_keeps_phase_at_an_export_range_start() {
+    use crate::{PreparedRevision, SessionPlayback, SessionPlaybackCommand};
+    use hex_lattice_contract::NativeDeviceMetadata;
+    let (editor, asset, _) = authored_modulated_suffix(
+        hex_devices::utility::UTILITY_DEFINITION
+            .default_state()
+            .unwrap(),
+        hex_project::DeviceAutomationTarget::HostOutputGain,
+        0.1,
+        true,
+    );
+    let media = BTreeMap::from([(asset, Audio::new(48000, vec![CLIP; WIDTH]).unwrap())]);
+    let revision = Arc::new(
+        PreparedRevision::prepare(
+            editor.project(),
+            &media,
+            Arc::new(crate::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    let mut full = SessionPlayback::new_linear_arrangement_export(Arc::clone(&revision)).unwrap();
+    full.apply(SessionPlaybackCommand::Play).unwrap();
+    let mut prefix = [[0.0; 2]; 97];
+    full.render(&mut prefix).unwrap();
+    let mut expected = [[0.0; 2]; 16];
+    full.render(&mut expected).unwrap();
+    let mut range = SessionPlayback::new_linear_arrangement_export(Arc::clone(&revision)).unwrap();
+    if revision.arrangement_export_requires_preroll() {
+        range.apply(SessionPlaybackCommand::Play).unwrap();
+        range.render(&mut prefix).unwrap();
+    } else {
+        range.apply(SessionPlaybackCommand::Seek(97)).unwrap();
+        range.apply(SessionPlaybackCommand::Play).unwrap();
+    }
+    let mut actual = [[0.0; 2]; 16];
+    range.render(&mut actual).unwrap();
+    assert_eq!(actual, expected);
+}
+
+#[test]
 fn a_bound_native_suffix_modulates_only_generator_audio_and_preserves_phase_on_handoff() {
     use crate::{PreparedRevision, SessionPlayback, SessionPlaybackCommand};
     use hex_devices::utility::{MAX_UTILITY_GAIN, UTILITY_DEFINITION, parameter};
