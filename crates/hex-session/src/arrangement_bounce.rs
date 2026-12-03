@@ -61,12 +61,6 @@ pub(crate) fn isolated(
         let selected: std::collections::BTreeSet<_> =
             range.tracks().iter().map(|id| id.value()).collect();
         snapshot.tracks.retain(|track| selected.contains(&track.id));
-        snapshot.sidechains.retain(|route| {
-            snapshot
-                .tracks
-                .iter()
-                .any(|track| track.devices.iter().any(|device| device.id == route.device))
-        });
         for track in &mut snapshot.tracks {
             // The output has one unity mixer, so these tracks' own gain,
             // pan, automation and mutes are part of the printed mix.
@@ -79,15 +73,7 @@ pub(crate) fn isolated(
             .map_err(|e| e.to_string())?;
         let ids: std::collections::BTreeSet<_> =
             members.iter().map(|track| track.id().value()).collect();
-        let effects: std::collections::BTreeSet<_> = members
-            .iter()
-            .flat_map(|track| track.devices())
-            .map(|device| device.id().value())
-            .collect();
         snapshot.tracks.retain(|track| ids.contains(&track.id));
-        snapshot
-            .sidechains
-            .retain(|route| effects.contains(&route.device));
         for track in &mut snapshot.tracks {
             track.sends.clear();
             if track.id == selected_track_id {
@@ -337,6 +323,22 @@ pub(crate) fn isolated(
                 })
             })
     });
+    // Only retained processors can own a sidechain or auxiliary output.
+    // A missing key or destination on a retained route still fails validation.
+    if !snapshot.sidechains.is_empty() || !snapshot.device_output_routes.is_empty() {
+        let processors: std::collections::BTreeSet<_> = snapshot
+            .tracks
+            .iter()
+            .flat_map(|track| track.devices.iter().chain(track.instrument.iter()))
+            .map(|device| device.id)
+            .collect();
+        snapshot
+            .sidechains
+            .retain(|route| processors.contains(&route.device));
+        snapshot
+            .device_output_routes
+            .retain(|route| processors.contains(&route.device));
+    }
     // Ancillary inventories have independent owners. Project them onto
     // the surviving rows before restoring the temporary render project.
     let kept: std::collections::BTreeSet<_> = snapshot.tracks.iter().map(|t| t.id).collect();

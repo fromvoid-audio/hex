@@ -2605,6 +2605,27 @@ fn isolated_bounce_admits_projects_with_automatic_names_on_dropped_tracks() {
             color: hex_project::ElementColor::Cyan,
         })
         .unwrap();
+    let state = hex_engine::default_native_device_state_for_class(
+        hex_engine::NativeDeviceClass::Effect,
+        hex_lattice_contract::DeviceTypeId::from_static("hex.compressor"),
+    )
+    .unwrap();
+    let Created::Device(device) = session
+        .command(Command::InsertDevice {
+            track: other,
+            before: None,
+            state,
+        })
+        .unwrap()
+    else {
+        panic!("compressor")
+    };
+    session
+        .command(Command::SetSidechain {
+            device,
+            source: Some(track),
+        })
+        .unwrap();
     let original = session.project().clone();
     assert!(original.track(other).unwrap().name_is_automatic());
     for target in [
