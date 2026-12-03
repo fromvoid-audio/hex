@@ -198,17 +198,32 @@ pub(crate) fn prepare_with_waveforms_using_options(
             let prepared = prepare()?;
             // At most 262144 leaf bins per accepted revision (plus bounded pyramid
             // and per-root metadata). Dense projects receive coarser truthful peaks.
+            // Only placed or directed clips can request a separate preview root.
+            // Index those once; Project::clip scans every Arrangement track.
+            let mut preview_clips = Vec::new();
+            for clip in project.tracks().iter().flat_map(|track| track.clips()) {
+                if clip
+                    .audio_edit()
+                    .is_some_and(|edit| edit.placement.is_some() || edit.content_view.is_some())
+                {
+                    preview_clips.try_reserve(1).map_err(|_| {
+                        hex_engine::Invalid("audio preview clip index allocation failed")
+                    })?;
+                    preview_clips.push(clip);
+                }
+            }
+            preview_clips.sort_unstable_by_key(|clip| clip.id());
+            let preview_clip = |id| {
+                preview_clips
+                    .binary_search_by_key(&id, |clip| clip.id())
+                    .ok()
+                    .map(|index| preview_clips[index])
+            };
             let preview_roots = prepared
                 .arrangement()
                 .audio_clip_views()
                 .iter()
-                .filter(|view| {
-                    project.clip(view.clip).is_some_and(|clip| {
-                        clip.audio_edit().is_some_and(|edit| {
-                            edit.placement.is_some() || edit.content_view.is_some()
-                        })
-                    })
-                })
+                .filter(|view| preview_clip(view.clip).is_some())
                 .count();
             let repeat_roots = prepared
                 .arrangement()
@@ -335,11 +350,7 @@ pub(crate) fn prepare_with_waveforms_using_options(
                 let event_occurrences = view.event_source_occurrences.as_ref();
                 let first_occurrence = event_occurrences.and_then(|table| table.reads().first());
                 let mut event_peaks = view.event_source_peaks.clone();
-                let preview_root = if let Some(clip) = project.clip(view.clip)
-                    && clip
-                        .audio_edit()
-                        .is_some_and(|edit| edit.placement.is_some() || edit.content_view.is_some())
-                {
+                let preview_root = if let Some(clip) = preview_clip(view.clip) {
                     transforms
                         .preview_root_with_sources(project, clip.id(), |asset| {
                             media.resident.get(&asset)
