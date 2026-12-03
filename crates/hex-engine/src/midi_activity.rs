@@ -34,13 +34,20 @@ impl PreparedRevision {
             .iter()
             .find(|candidate| candidate.canonical_track_id() == Some(track))
             .ok_or(Invalid("midi activity track is unavailable"))?;
-        match compiled.midi_source_index {
-            Some(index) => tracks
-                .get(index)
-                .and_then(|source| source.canonical_track_id())
-                .ok_or(Invalid("midi activity source track is unavailable")),
-            None => Ok(track),
-        }
+        self.midi_activity_route_for(compiled)
+    }
+
+    pub(crate) fn midi_activity_route_for(
+        &self,
+        compiled: &crate::Track,
+    ) -> Result<TrackId, Invalid> {
+        let source = match compiled.midi_source_index {
+            Some(index) => self.arrangement().tracks().get(index),
+            None => Some(compiled),
+        };
+        source
+            .and_then(|track| track.canonical_track_id())
+            .ok_or(Invalid("midi activity source track is unavailable"))
     }
 
     /// Query every admitted gate at one transport cursor, rather than the
