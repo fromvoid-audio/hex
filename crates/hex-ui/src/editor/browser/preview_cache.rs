@@ -99,12 +99,14 @@ impl EditorView {
             }
             return;
         }
-        if self
+        if let Some(pending) = self
             .browser
             .preview_pending
-            .as_ref()
-            .is_some_and(|pending| pending.key == request.key)
+            .as_mut()
+            .filter(|pending| pending.key == request.key)
         {
+            // A drag started from a painted row can own newer result cells than hover.
+            pending.slot = request.slot;
             return;
         }
         if self.browser.preview_in_flight.is_some() {
