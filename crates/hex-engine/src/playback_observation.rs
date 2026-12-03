@@ -74,6 +74,7 @@ pub struct PreparedMidiActivity {
 /// independently of graph return until all external projection copies have physically retired.
 #[derive(Debug)]
 pub struct PreparedPlaybackObservation {
+    requires_control_sampler_sources: bool,
     meters: Vec<Meter>,
     returns: Vec<ReturnMeter>,
     activity: PreparedMidiActivity,
@@ -83,6 +84,11 @@ pub struct PreparedPlaybackObservation {
 }
 
 impl PreparedPlaybackObservation {
+    /// Whether this revision depends on private sampler sources for a nonzero seek.
+    pub fn requires_control_sampler_sources(&self) -> bool {
+        self.requires_control_sampler_sources
+    }
+
     /// The exact native input prepared on this graph, if any. The caller must
     /// correlate the observation with the applied output and audio revision.
     pub fn native_parameter_input_target(&self) -> Option<crate::NativeParameterInputTarget> {
@@ -271,6 +277,7 @@ impl PreparedPlaybackObservation {
         }
         session.sort_unstable_by_key(|source| (source.clip.value(), source.track));
         let result = Self {
+            requires_control_sampler_sources: revision.requires_control_sampler_sources(),
             meters,
             returns,
             sample_rate: arrangement.sample_rate(),

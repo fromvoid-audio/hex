@@ -316,8 +316,8 @@ impl EditorView {
             prepared_revision,
             device_preview_identity: self.active_seek_preview(),
         };
-        // A stopped clock has no quantization delay. When the applied graph
-        // needs no preroll, use the same source-fenced start as transport Play.
+        // A stopped clock has no quantization delay. Use the same source-fenced
+        // interactive start as transport Play when the applied graph supports it.
         if !section.region.enabled()
             && self
                 .audio_status()
@@ -326,7 +326,11 @@ impl EditorView {
             && self.audio_pub.prepared_seek.is_none()
             && self.audio_pub.latched_seek_intent.is_none()
             && intent.device_preview_identity.is_none()
-            && self.current_seek_requires_preroll() == Some(false)
+            && self
+                .audio_pub
+                .audible_playback
+                .as_ref()
+                .is_some_and(|candidate| candidate.can_start_stopped_section())
             && let Some(source) = self.normal_start_source()
             && source.audio_revision == audio_revision
             && self
