@@ -299,7 +299,7 @@ impl Session {
     ) -> Result<(Vec<Created>, Arc<hex_engine::PreparedRevision>), SessionError> {
         options.validate()?;
         admit()?;
-        if self.project() != expected_project {
+        if !self.matches_captured_project(expected_project) {
             return Err(SessionError::Invalid(
                 "audio batch canceled · project changed",
             ));

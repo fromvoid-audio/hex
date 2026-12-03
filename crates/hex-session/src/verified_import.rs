@@ -434,7 +434,7 @@ impl Session {
         use crate::import_batch::AudioBatchDestination;
         options.validate()?;
         admit()?;
-        if self.project() != expected || sources.is_empty() {
+        if !self.matches_captured_project(expected) || sources.is_empty() {
             return Err(SessionError::Invalid(
                 "verified batch project changed or empty",
             ));
