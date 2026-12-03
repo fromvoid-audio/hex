@@ -457,6 +457,14 @@ impl BrowserState {
     }
 }
 
+fn drag_source_caption(kind: EntryKind, name: &str) -> String {
+    let name = hex_session::service::text::verbatim(name);
+    match kind {
+        EntryKind::Directory => format!("folder · {name}"),
+        EntryKind::WaveAudio | EntryKind::Project => name,
+    }
+}
+
 pub(super) struct BrowserAudioDragGhost;
 
 impl gpui::Render for BrowserAudioDragGhost {
@@ -556,10 +564,14 @@ fn browser_audio_drag_ghost(
         ));
     }
     let ghost = ghost.child(
-        super::clip_name::passive_name_header(&payload.label, fill, true)
-            .debug_selector(|| "browser-drag-name".into())
-            .gap_1()
-            .child(div().flex_shrink_0().child(theme::text(status))),
+        super::clip_name::passive_name_header(
+            &drag_source_caption(EntryKind::WaveAudio, &payload.label),
+            fill,
+            true,
+        )
+        .debug_selector(|| "browser-drag-name".into())
+        .gap_1()
+        .child(div().flex_shrink_0().child(theme::text(status))),
     );
     super::clip_boundary::pixel_backdrop_shell(
         ghost,

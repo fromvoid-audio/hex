@@ -103,6 +103,24 @@ fn drag_row(visual: &mut VisualTestContext, row: usize, target: gpui::Point<gpui
     visual.run_until_parked();
 }
 
+#[test]
+fn drag_captions_keep_the_native_file_or_directory_name_through_paint() {
+    for (kind, name, expected) in [
+        (
+            EntryKind::WaveAudio,
+            "Snare\u{2069}L.WAV",
+            "Snare\u{2069}L.WAV",
+        ),
+        (EntryKind::Project, "My Mix.HEX", "My Mix.HEX"),
+        (EntryKind::Directory, "DrumKits", "folder · DrumKits"),
+    ] {
+        assert_eq!(
+            theme::text(drag_source_caption(kind, name)).as_ref(),
+            expected
+        );
+    }
+}
+
 #[gpui::test]
 fn folders_drag_to_places_persists_without_import_or_navigation(cx: &mut TestAppContext) {
     let (handle, editor, environment, samples) = fixture(cx);
