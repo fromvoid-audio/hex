@@ -109,6 +109,7 @@ pub(super) fn marquee_event(
     };
     selection::apply_marquee(&mut panel.selected, &mut panel.group, &event.selected);
     panel.collapse = None;
+    panel.command_delete = None;
     cx.notify();
 }
 // Input cancellation is separate from admitted preview custody. The last
@@ -403,11 +404,16 @@ pub(super) fn handle_event(
     };
     match event.phase {
         ResponseGraphPhase::Press => {
-            if view
-                .device_panel
-                .eq_panels
-                .get(&device)
-                .is_some_and(|p| p.armed)
+            let command_delete = event.modifiers == gpui::Modifiers::command();
+            if let Some(p) = view.device_panel.eq_panels.get_mut(&device) {
+                p.command_delete = command_delete.then_some(id);
+            }
+            if !command_delete
+                && view
+                    .device_panel
+                    .eq_panels
+                    .get(&device)
+                    .is_some_and(|p| p.armed)
             {
                 audition(view, device, id);
             }
@@ -416,13 +422,26 @@ pub(super) fn handle_event(
             if let Some(audio) = view.audio.as_mut() {
                 let _ = audio.control.audition_release();
             }
-            if let Some(p) = view.device_panel.eq_panels.get_mut(&device)
-                && p.collapse.take() == Some(id)
+            let delete_id = view.device_panel.eq_panels.get_mut(&device).and_then(|p| {
+                if p.collapse.take() == Some(id) {
+                    p.group.clear();
+                }
+                (p.command_delete.take() == Some(id)).then_some(id)
+            });
+            if let Some(delete_id) = delete_id
+                && !view.selection_delete_blocked()
+                && view.device_panel.eq_panels.get(&device).is_some_and(|p| {
+                    p.creation.is_none()
+                        && current(view, device).as_ref() == Some(&p.authored_state)
+                })
             {
-                p.group.clear();
+                remove_nodes(view, cx, device, vec![delete_id]);
             }
         }
         ResponseGraphPhase::ReleaseOutside => {
+            if let Some(p) = view.device_panel.eq_panels.get_mut(&device) {
+                p.command_delete = None;
+            }
             if let Some(audio) = view.audio.as_mut() {
                 let _ = audio.control.audition_cancel();
             }
@@ -443,6 +462,7 @@ pub(super) fn handle_event(
         ResponseGraphPhase::Begin => {
             if let Some(p) = view.device_panel.eq_panels.get_mut(&device) {
                 p.collapse = None;
+                p.command_delete = None;
             }
             if group.len() > 1 && group.contains(&id) {
                 gestures::group_event(view, cx, device, *node, &group, event);
@@ -451,6 +471,11 @@ pub(super) fn handle_event(
             }
         }
         ResponseGraphPhase::Change | ResponseGraphPhase::Commit | ResponseGraphPhase::Cancel => {
+            if event.phase == ResponseGraphPhase::Cancel
+                && let Some(p) = view.device_panel.eq_panels.get_mut(&device)
+            {
+                p.command_delete = None;
+            }
             if view
                 .device_panel
                 .eq_panels
