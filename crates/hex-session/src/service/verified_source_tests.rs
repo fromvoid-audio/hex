@@ -1,6 +1,7 @@
 //! Actual verified readers + canonical worker; no native ownership is inferred.
 use super::*;
 use crate::{AudioSourceBinding, DocumentAudioMode, SourcePlanReservation};
+use hex_media::waveform::MAX_BINS;
 use std::{fs, sync::atomic::AtomicU64};
 static NEXT: AtomicU64 = AtomicU64::new(0);
 pub(super) struct Files(PathBuf);
@@ -1004,7 +1005,17 @@ fn file_batch_storage_and_preparation_refusals_preserve_project_sources_and_wave
 #[test]
 fn file_waveform_peaks_cover_short_bins_and_window_boundaries() {
     let files = Files::new();
-    for frames in [1_usize, 1023, 1024, 1025, 4097] {
+    for frames in [
+        1_usize,
+        1023,
+        1024,
+        1025,
+        4097,
+        MAX_BINS - 1,
+        MAX_BINS,
+        MAX_BINS + 1,
+        2 * MAX_BINS + 1,
+    ] {
         let path = files.0.join(format!("segment-{frames}.wav"));
         let values: Vec<[f32; 2]> = (0..frames)
             .map(|i| {
@@ -1032,7 +1043,7 @@ fn file_waveform_peaks_cover_short_bins_and_window_boundaries() {
                 .unwrap();
         source.prepare_waveform_on_control(|| false).unwrap();
         let bins = source.cached_waveform().unwrap().bins();
-        let count = frames.min(1024);
+        let count = frames.min(MAX_BINS);
         assert_eq!(bins.len(), count);
         let mut start = 0;
         for (index, bin) in bins.iter().enumerate() {
@@ -1243,22 +1254,29 @@ fn identical_file_extrema_do_not_hide_independent_channels() {
     let files = Files::new();
     let path = files.0.join("independent.wav");
     let mut index = 0;
-    hex_export::write_float_wav_new(&path, 48_000, 4096, &AtomicBool::new(false), |output| {
-        for frame in output {
-            *frame = if index % 2 == 0 {
-                [0.8, -0.8]
-            } else {
-                [-0.8, 0.8]
-            };
-            index += 1;
-        }
-        Ok(())
-    })
+    hex_export::write_float_wav_new(
+        &path,
+        48_000,
+        (2 * MAX_BINS) as u64,
+        &AtomicBool::new(false),
+        |output| {
+            for frame in output {
+                *frame = if index % 2 == 0 {
+                    [0.8, -0.8]
+                } else {
+                    [-0.8, 0.8]
+                };
+                index += 1;
+            }
+            Ok(())
+        },
+    )
     .unwrap();
     let mut source =
         crate::VerifiedAudioFile::inspect(path, 48_000, reservation(1).reader, || false).unwrap();
     source.prepare_waveform_on_control(|| false).unwrap();
     let waveform = source.cached_waveform().unwrap();
+    assert_eq!(waveform.bins().len(), MAX_BINS);
     assert!(waveform.bins().iter().all(|pair| pair[0] == pair[1]));
     assert!(!waveform.has_identical_channels());
 }
@@ -1310,14 +1328,14 @@ fn ordinary_file_peaks_match_complete_resident_conversion_without_retaining_pcm(
             },
         )
         .unwrap();
-        let expected = hex_media::waveform::summarize_peaks(&resident.audio, 1024).unwrap();
+        let expected = hex_media::waveform::summarize_peaks(&resident.audio, MAX_BINS).unwrap();
         source.prepare_waveform_on_control(|| false).unwrap();
         let actual = source.cached_waveform().unwrap();
         assert!(actual.has_identical_channels());
         assert_eq!(actual.source_frames(), expected.source_frames());
         assert_eq!(actual.bins(), expected.bins());
         assert_eq!(actual.cached_bin_count(), expected.cached_bin_count());
-        assert!(actual.cached_bin_count() <= 2047);
+        assert!(actual.cached_bin_count() < 2 * actual.bins().len().next_power_of_two());
         assert!(!actual.shares_audio_with(&resident.audio));
         assert_eq!(
             source, facts,
@@ -1402,34 +1420,41 @@ fn waveform_reuses_manifest_but_preserves_full_file_and_metadata_fallback() {
 fn tracked_file_waveform_matches_independent_stereo_peaks_across_windows() {
     let files = Files::new();
     let path = files.0.join("stereo-coverage.wav");
+    let frames = MAX_BINS + 8192;
     let mut index = 0u32;
-    hex_export::write_float_wav_new(&path, 48_000, 5_003, &AtomicBool::new(false), |output| {
-        for frame in output {
-            *frame = [
-                ((index % 73) as f32 - 36.0) / 40.0,
-                ((index % 41) as f32 - 20.0) / 24.0,
-            ];
-            index += 1;
-        }
-        Ok(())
-    })
+    hex_export::write_float_wav_new(
+        &path,
+        48_000,
+        frames as u64,
+        &AtomicBool::new(false),
+        |output| {
+            for frame in output {
+                *frame = [
+                    ((index % 73) as f32 - 36.0) / 40.0,
+                    ((index % 41) as f32 - 20.0) / 24.0,
+                ];
+                index += 1;
+            }
+            Ok(())
+        },
+    )
     .unwrap();
     for project_rate in [48_000, 44_100] {
         let decoded = hex_media::decode_wav_file(
             path.clone(),
-            hex_media::Limits::new(64 * 1024 * 1024, 8_192),
+            hex_media::Limits::new(64 * 1024 * 1024, frames),
         )
         .unwrap();
         let resident = crate::PreparedImport::at_rate(
             decoded,
             project_rate,
             hex_media::ResampleLimits {
-                max_source_frames: 8_192,
-                max_output_frames: 16_384,
+                max_source_frames: frames,
+                max_output_frames: frames,
             },
         )
         .unwrap();
-        let expected = hex_media::waveform::summarize_peaks(&resident.audio, 1024).unwrap();
+        let expected = hex_media::waveform::summarize_peaks(&resident.audio, MAX_BINS).unwrap();
         for window in [1024, 4096] {
             let mut reader_limits = reservation(1).reader;
             reader_limits.reader.max_window_frames = window;
