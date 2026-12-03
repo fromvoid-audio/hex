@@ -72,22 +72,28 @@ impl ClipSelection {
         if self.members.is_empty() && self.anchor.is_none() {
             return;
         }
-        let valid = project
-            .tracks()
-            .iter()
-            .flat_map(|track| {
-                track
-                    .clips()
-                    .iter()
-                    .map(|c| c.id())
-                    .chain(track.midi_clips().iter().map(|c| c.id()))
-            })
-            .collect::<BTreeSet<_>>();
-        let members = self.members.intersection(&valid).copied().collect();
-        self.apply_members(members);
-        if self.anchor.is_some_and(|(_, id)| !valid.contains(&id)) {
-            self.anchor = None;
+        let anchor_id = self.anchor.take().map(|(_, clip)| clip);
+        let mut members = BTreeSet::new();
+        for track in project.tracks() {
+            for id in track
+                .clips()
+                .iter()
+                .map(|clip| clip.id())
+                .chain(track.midi_clips().iter().map(|clip| clip.id()))
+            {
+                if self.members.contains(&id) {
+                    members.insert(id);
+                }
+                if Some(id) == anchor_id {
+                    self.anchor = Some((track.id(), id));
+                }
+            }
+            if members.len() == self.members.len() && (anchor_id.is_none() || self.anchor.is_some())
+            {
+                break;
+            }
         }
+        self.apply_members(members);
     }
 }
 fn ordered_clips(project: &Project, track: TrackId) -> Vec<ClipId> {
