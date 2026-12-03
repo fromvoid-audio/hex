@@ -247,6 +247,44 @@ fn project_sample_drag_places_resident_asset_on_arrangement(cx: &mut TestAppCont
 }
 
 #[gpui::test]
+fn project_sample_history_resolves_asset_identity_after_rows_move(cx: &mut TestAppContext) {
+    let (handle, editor, _directory, first) = fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    let second = first.with_file_name("second.wav");
+    std::fs::copy(&first, &second).unwrap();
+    select_sample(&editor, visual);
+    for path in [first, second] {
+        editor.update(visual, |view, cx| view.insert_browser_audio(path, cx));
+        receive_worker(&editor, visual, false);
+    }
+    editor.update(visual, |view, cx| {
+        view.select_browser_source(BrowserSection::ProjectSamples, cx);
+        let first = view.browser_item_at(0, cx).unwrap();
+        let second = view.browser_item_at(1, cx).unwrap();
+        for selected in [0, 1, usize::MAX] {
+            view.browser.selected_index = selected;
+            assert_eq!(view.browser_history_index(&first, cx), Some(0));
+            assert_eq!(view.browser_history_index(&second, cx), Some(1));
+        }
+        view.browser.selected_index = 0;
+        view.browser
+            .search
+            .update(cx, |input, cx| input.set_text("second", cx));
+        assert_eq!(view.browser_history_index(&first, cx), None);
+        assert_eq!(view.browser_history_index(&second, cx), Some(0));
+        let BrowserItemKey::ProjectSample(generation, revision, asset) = second else {
+            panic!("expected project sample");
+        };
+        for stale in [
+            BrowserItemKey::ProjectSample(generation + 1, revision, asset),
+            BrowserItemKey::ProjectSample(generation, revision + 1, asset),
+        ] {
+            assert_eq!(view.browser_history_index(&stale, cx), None);
+        }
+    });
+}
+
+#[gpui::test]
 fn project_sample_enter_reuses_asset_and_undoes_placement(cx: &mut TestAppContext) {
     let (handle, editor, _directory, path) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);

@@ -325,6 +325,21 @@ impl EditorView {
     }
 
     pub(super) fn browser_history_index(&self, key: &BrowserItemKey, cx: &App) -> Option<usize> {
+        if self.browser.section == BrowserSection::ProjectSamples {
+            let BrowserItemKey::ProjectSample(generation, revision, asset) = key else {
+                return None;
+            };
+            if *generation != self.project_generation || *revision != self.state.as_ref()?.revision
+            {
+                return None;
+            }
+            let selected = self.browser.selected_index;
+            let rows = self.browser_project_samples(cx);
+            if rows.get(selected).is_some_and(|row| row.asset == *asset) {
+                return Some(selected);
+            }
+            return rows.iter().position(|row| row.asset == *asset);
+        }
         let files = self.browser_visible_entries(cx);
         let devices = self.browser_visible_devices(cx);
         let plugins = self.browser_visible_plugins(cx);
@@ -335,18 +350,7 @@ impl EditorView {
             self.browser_devices_first(cx),
         );
         match key {
-            BrowserItemKey::ProjectSample(generation, revision, asset) => {
-                let state = self.state.as_ref()?;
-                if self.browser.section != BrowserSection::ProjectSamples
-                    || *generation != self.project_generation
-                    || *revision != state.revision
-                {
-                    return None;
-                }
-                self.browser_project_samples(cx)
-                    .iter()
-                    .position(|row| row.asset == *asset)
-            }
+            BrowserItemKey::ProjectSample(..) => None,
             BrowserItemKey::File(path) => files
                 .iter()
                 .position(|entry| &entry.path == path)
