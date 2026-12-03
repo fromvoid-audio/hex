@@ -487,6 +487,7 @@ impl WorkerLoop {
                 | Request::MoveExistingClips { .. }
                 | Request::PaintMidiClip(..)
                 | Request::PasteTimeRange { .. }
+                | Request::PasteInPlace { .. }
                 | Request::PasteTimeRangeInto(_)
                 | Request::ReorderTracks { .. }
                 | Request::ReparentTracks { .. }

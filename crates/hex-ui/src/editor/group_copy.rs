@@ -94,7 +94,8 @@ impl Pending {
     /// reports no clip births, so its completion selects nothing.
     pub(super) fn capture_paste(view: &EditorView, request: &Request) -> Option<Self> {
         let kind = match request {
-            Request::PasteTimeRange { track, frame } => Kind::Paste {
+            Request::PasteTimeRange { track, frame }
+            | Request::PasteInPlace { track, frame, .. } => Kind::Paste {
                 track: *track,
                 frame: *frame,
                 insert: false,
@@ -143,9 +144,10 @@ impl Pending {
                 insert,
             } => {
                 return match request {
-                    Request::PasteTimeRange { track: t, frame: f } => {
-                        !*insert && t == track && f == frame
-                    }
+                    Request::PasteTimeRange { track: t, frame: f }
+                    | Request::PasteInPlace {
+                        track: t, frame: f, ..
+                    } => !*insert && t == track && f == frame,
                     Request::InsertTimeRange { track: t, frame: f } => {
                         *insert && t == track && f == frame
                     }

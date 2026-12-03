@@ -446,6 +446,7 @@ impl Session {
         let mut prepare_time = Duration::ZERO;
         let mut publish_time = Duration::ZERO;
         if let Transition::Command(command)
+        | Transition::PasteAuditionCommand { command, .. }
         | Transition::DeviceAutomationTake { command, .. }
         | Transition::PluginEffect { command, .. }
         | Transition::MidiCommand(command)
@@ -542,6 +543,15 @@ impl Session {
                     ..
                 }
             );
+        let paste_audition = match &transition {
+            Transition::PasteAuditionCommand {
+                track,
+                frame,
+                timing,
+                ..
+            } => Some((*track, *frame, timing.clone())),
+            _ => None,
+        };
         let explicit_tuning = matches!(&transition, Transition::Command(command)
             if matches!(command.as_ref(), Command::SetTuning(..)));
         let mut finish_context = context;
@@ -623,7 +633,30 @@ impl Session {
                 sink.confirm_section_edit_recovery(context, accepted)
                     .map_err(SessionError::NativeAudio)?;
             } else {
-                let accepted = inputs.publish(&mut snapshot, project, sink, context)?;
+                let accepted = if changed
+                    && let Some((target_track, target_frame, timing)) = paste_audition.as_ref()
+                    && let Some((audition_track, audition_start)) =
+                        pasted_audio_clip_at(source, project, *target_track, *target_frame)
+                {
+                    let (policy, section_loop) = inherited_runtime(
+                        sink,
+                        context,
+                        ResidentPublicationPolicy::InheritRuntime,
+                    )?;
+                    let mut playback = playback_with_loop(&snapshot, section_loop)?;
+                    playback.arm_browser_audition(audition_track, audition_start, timing.clone());
+                    let metadata = canonical_metadata(&snapshot, context);
+                    inputs.publish_tagged_playback(
+                        &mut snapshot,
+                        project,
+                        sink,
+                        metadata,
+                        policy,
+                        playback,
+                    )?
+                } else {
+                    inputs.publish(&mut snapshot, project, sink, context)?
+                };
                 if plugin_parameter {
                     sink.confirm_plugin_parameter_publication(context, accepted)
                         .map_err(|error| match error {
@@ -656,6 +689,7 @@ impl Session {
                     .map(|snapshot| Some((Created::None, snapshot)))
             }
             Transition::Command(command)
+            | Transition::PasteAuditionCommand { command, .. }
             | Transition::PluginParameter(PluginParameterCommit::Override(command))
             | Transition::DeviceAutomationTake { command, .. }
             | Transition::PluginEffect { command, .. }
@@ -690,6 +724,32 @@ impl Session {
         }
         result
     }
+}
+
+/// Resolve the newly pasted resident audio clip starting at `target_frame` for
+/// live onset audition. Prefers `target_track` and falls back to the first
+/// track in project order (covering source-track range pastes). Checking
+/// `clip.start() == target_frame` and `source.clip(clip.id()).is_none()`
+/// excludes split fragments of preexisting clips and later-offset clips.
+fn pasted_audio_clip_at(
+    source: &Project,
+    project: &Project,
+    target_track: hex_project::TrackId,
+    target_frame: u64,
+) -> Option<(hex_project::TrackId, u64)> {
+    let is_new_at = |track: &hex_project::Track| {
+        track.clips().iter().any(|clip| {
+            clip.start() == target_frame && clip.duration() > 0 && source.clip(clip.id()).is_none()
+        })
+    };
+    if project.track(target_track).is_some_and(is_new_at) {
+        return Some((target_track, target_frame));
+    }
+    project
+        .tracks()
+        .iter()
+        .find(|track| is_new_at(track))
+        .map(|track| (track.id(), target_frame))
 }
 
 #[cfg(test)]

@@ -546,6 +546,61 @@ pub(in crate::service) fn execute_command(
     )
 }
 
+/// Same as [`execute_command`], optionally arming live onset audition on the
+/// newly pasted resident audio clip during playback (`'v'` paste-in-place).
+#[allow(clippy::too_many_arguments)] // Mirrors execute_command plus optional paste audition timing.
+pub(in crate::service) fn execute_paste_command(
+    session: &mut Session,
+    command: Command,
+    audition: Option<(
+        hex_project::TrackId,
+        u64,
+        hex_engine::playback::BrowserAuditionTiming,
+    )>,
+    previous: Option<&PreparedRevision>,
+    context: hex_engine::AudioSourceContext,
+    events: &mut WorkerEvents,
+    resident: &mut Option<Snapshot>,
+    admission: sampler_export::Admission<'_>,
+) -> Result<(Created, Arc<PreparedRevision>), SessionError> {
+    let Some((track, frame, timing)) = audition else {
+        return execute_command(
+            session, command, previous, context, events, resident, admission,
+        );
+    };
+    if (session.uses_ordinary_worker_publication_for_command(&command) || resident.is_some())
+        && let Some(sink) = events.resident_audio()
+    {
+        let (created, snapshot) = session
+            .resident_transition_timed(
+                Transition::PasteAuditionCommand {
+                    command: Box::new(command),
+                    track,
+                    frame,
+                    timing,
+                },
+                ResidentSinkContext {
+                    context,
+                    sink,
+                    admission,
+                },
+                resident.as_ref(),
+                None,
+                None,
+            )?
+            .ok_or(SessionError::Invalid(
+                "resident paste command produced no transition",
+            ))?;
+        let prepared = Arc::clone(&snapshot.prepared);
+        *resident = Some(snapshot);
+        Ok((created, prepared))
+    } else {
+        execute_command(
+            session, command, previous, context, events, resident, admission,
+        )
+    }
+}
+
 /// Same as [`execute_command`], staging any verified preset/default original
 /// audio files inside the same canonical/resident transaction.
 #[allow(clippy::too_many_arguments)] // Mirrors execute_command plus the staged original batch.

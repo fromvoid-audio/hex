@@ -450,3 +450,205 @@ fn automation_locked_controls_cut_paste_insert_and_fill_time_range() {
     assert_eq!(after_paste[0].beat, BeatTime::from_quarters(2).unwrap());
     assert!((after_paste[0].gain - 0.25).abs() < 1e-4);
 }
+
+#[test]
+fn clip_paste_in_place_arms_live_audition_on_late_handoff_and_undoes_cleanly() {
+    use std::sync::{Arc, Mutex, atomic::AtomicBool};
+
+    struct TempWav {
+        dir: std::path::PathBuf,
+        path: std::path::PathBuf,
+    }
+    impl TempWav {
+        fn new(frames: usize) -> Self {
+            let unique = format!(
+                "hex-paste-audition-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            );
+            let dir = std::env::temp_dir().join(unique);
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("hit.wav");
+            let data_bytes = (frames * 4) as u32;
+            let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+            wav.extend_from_slice(b"RIFF");
+            wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+            wav.extend_from_slice(b"WAVEfmt ");
+            wav.extend_from_slice(&16u32.to_le_bytes());
+            wav.extend_from_slice(&1u16.to_le_bytes());
+            wav.extend_from_slice(&2u16.to_le_bytes());
+            wav.extend_from_slice(&48_000u32.to_le_bytes());
+            wav.extend_from_slice(&(48_000u32 * 4).to_le_bytes());
+            wav.extend_from_slice(&4u16.to_le_bytes());
+            wav.extend_from_slice(&16u16.to_le_bytes());
+            wav.extend_from_slice(b"data");
+            wav.extend_from_slice(&data_bytes.to_le_bytes());
+            for frame in 0..frames {
+                // Distinct 4-frame attack transient (~0.9) followed by sustain (~0.2).
+                let sample: i16 = if frame < 4 { 29_491 } else { 6_554 };
+                wav.extend_from_slice(&sample.to_le_bytes());
+                wav.extend_from_slice(&sample.to_le_bytes());
+            }
+            std::fs::write(&path, wav).unwrap();
+            Self { dir, path }
+        }
+    }
+    impl Drop for TempWav {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    struct CapturePlaybackSink {
+        latest: Arc<Mutex<Option<hex_engine::playback::Playback>>>,
+        revision: u64,
+    }
+    impl WorkerAudioSink for CapturePlaybackSink {
+        fn initialize(&mut self, _: &AtomicBool) -> Result<u32, String> {
+            Ok(48_000)
+        }
+        fn canonical_changed(&mut self, _: Arc<CanonicalAudioSourceSnapshot>) {}
+        fn close(&mut self) {}
+        fn poll(&mut self) {}
+        fn resident_publication_enabled(&self) -> bool {
+            true
+        }
+        #[allow(clippy::result_large_err)]
+        fn publish_resident_transition(
+            &mut self,
+            playback: hex_engine::playback::Playback,
+            _: Option<&hex_engine::native_device_resources::PreparedDeviceResources>,
+            _: Arc<hex_engine::PreparedPlaybackObservation>,
+            _: ResidentPublicationMetadata,
+            _: ResidentPublicationPolicy,
+            _: usize,
+            _: &mut dyn FnMut(
+                &[hex_engine::native_device_resources::DeviceResourceAdmission<'_>],
+            ) -> Result<(), String>,
+            _: ResidentPublicationInputs<'_>,
+        ) -> Result<ResidentPublicationAcceptance, ResidentPublicationRefusal> {
+            self.revision += 1;
+            *self.latest.lock().unwrap() = Some(playback);
+            Ok(ResidentPublicationAcceptance::Submitted {
+                output_identity: 7,
+                audio_revision: self.revision,
+            })
+        }
+    }
+
+    let wav = TempWav::new(64);
+    let latest = Arc::new(Mutex::new(None));
+    let retained = hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES
+        .checked_mul(2)
+        .unwrap();
+    let service = Service::with_audio_sink_and_native_reservation(
+        32,
+        8_000_000,
+        None,
+        Box::new(CapturePlaybackSink {
+            latest: Arc::clone(&latest),
+            revision: 0,
+        }),
+        crate::ResidentNativeReservation {
+            storage: hex_engine::AudioStorageLedgerReservation {
+                data_rows: 256,
+                handle_rows: 64,
+                root_rows: 64,
+                max_retained_bytes: retained,
+                max_construction_peak_bytes: retained
+                    + hex_engine::MAX_ARRANGEMENT_PREROLL_STORAGE_BYTES,
+            },
+            max_scan_frames: 8_000_000,
+        },
+    )
+    .unwrap();
+    next_event(&service);
+
+    let imported = run(&service, Request::Import(wav.path.clone()));
+    let track = imported.state.project.tracks()[0].id();
+    let original_clip = imported.state.project.tracks()[0].clips()[0].id();
+    run(&service, Request::CopyClips(vec![original_clip]));
+
+    // Advance the pre-paste runtime past frame 1_000 (simulating compile/publish
+    // latency or backward input-quantization snap).
+    let mut prev = latest.lock().unwrap().take().expect("imported playback");
+    prev.apply(hex_engine::playback::PlaybackCommand::Seek(1_040));
+    prev.apply(hex_engine::playback::PlaybackCommand::Play);
+    let mut scratch = [[0.0; 2]; 16];
+    prev.render(&mut scratch).unwrap();
+    assert_eq!(prev.position(), 1_056);
+
+    let pasted = run(
+        &service,
+        Request::PasteInPlace {
+            track,
+            frame: 1_000,
+            audition_timing: Some(hex_engine::playback::BrowserAuditionTiming {
+                grid: hex_project::ResolvedInputGrid::off(),
+                output_identity: 7,
+                transport_epoch: 1,
+            }),
+        },
+    );
+    assert_eq!(pasted.state.project.track(track).unwrap().clips().len(), 2);
+
+    let mut next = latest.lock().unwrap().take().expect("pasted playback");
+    next.bind_browser_audition_transport(7, 1);
+    next.try_inherit_runtime_in_control_context(&mut prev, Some(0), Some(0))
+        .unwrap();
+    let mut rendered = [[0.0; 2]; 16];
+    next.render(&mut rendered).unwrap();
+    assert!(
+        rendered[0][0] > 0.8 && rendered[3][0] > 0.8 && rendered[4][0] < 0.3,
+        "live PasteInPlace should play the full sample-0 onset despite late handoff, got {:?}",
+        &rendered[..6]
+    );
+
+    // Without audition_timing (e.g. stopped/non-resident), late handoff enters
+    // the clip mid-body rather than retriggering sample 0.
+    next.apply(hex_engine::playback::PlaybackCommand::Seek(2_040));
+    next.apply(hex_engine::playback::PlaybackCommand::Play);
+    let pasted_plain = run(
+        &service,
+        Request::PasteInPlace {
+            track,
+            frame: 2_000,
+            audition_timing: None,
+        },
+    );
+    assert_eq!(
+        pasted_plain
+            .state
+            .project
+            .track(track)
+            .unwrap()
+            .clips()
+            .len(),
+        3
+    );
+    let mut plain_next = latest
+        .lock()
+        .unwrap()
+        .take()
+        .expect("plain pasted playback");
+    plain_next.bind_browser_audition_transport(7, 1);
+    plain_next
+        .try_inherit_runtime_in_control_context(&mut next, Some(0), Some(0))
+        .unwrap();
+    let mut plain_rendered = [[0.0; 2]; 16];
+    plain_next.render(&mut plain_rendered).unwrap();
+    assert!(
+        plain_rendered[0][0] > 0.1 && plain_rendered[0][0] < 0.3,
+        "PasteInPlace without audition_timing should play mid-clip sustain, got {:?}",
+        &plain_rendered[..4]
+    );
+
+    // Undo and Redo preserve clip history cleanly.
+    let undone = run(&service, Request::Undo);
+    assert_eq!(undone.state.project.track(track).unwrap().clips().len(), 2);
+    let redone = run(&service, Request::Redo);
+    assert_eq!(redone.state.project.track(track).unwrap().clips().len(), 3);
+}
