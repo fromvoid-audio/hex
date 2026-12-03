@@ -144,16 +144,18 @@ impl EditorView {
                             .is_some_and(|(orig, _)| orig.id() == clip.id());
                         let has_exclusions = clip_intersects_exclusions(clip, exclusions);
                         let has_rename = self.clip_name_is_editing(clip.id());
-                        let has_fade_overlay = self.interaction.fade_key_held
-                            || self.fade_curve_active(clip.id())
-                            || self.interaction.hovered_fade_clip
-                                == Some((self.project_generation, clip.id()))
-                            || self
-                                .interaction
-                                .hovered_fade_handle
-                                .and_then(|h| h.in_track(self.project_generation, track_id))
-                                .is_some_and(|(id, _)| id == clip.id())
-                            || self.fade_preview(clip.id()).is_some();
+                        let clip_active = self.displayed_clip_active(clip.id(), clip.active());
+                        let has_fade_overlay = clip_active
+                            && (self.interaction.fade_key_held
+                                || self.fade_curve_active(clip.id())
+                                || self.interaction.hovered_fade_clip
+                                    == Some((self.project_generation, clip.id()))
+                                || self
+                                    .interaction
+                                    .hovered_fade_handle
+                                    .and_then(|h| h.in_track(self.project_generation, track_id))
+                                    .is_some_and(|(id, _)| id == clip.id())
+                                || self.fade_preview(clip.id()).is_some());
                         let has_gain_overlay = self.displayed_clip_gain(clip.id()).is_some()
                             || self.interaction.clip_gain.held();
 

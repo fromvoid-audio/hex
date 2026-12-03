@@ -499,6 +499,7 @@ impl EditorView {
         // overlay in this lane so automation opacity and clipping still apply.
         let raise_fade = !narrow
             && !self.automation_view.enabled
+            && active
             && (self.interaction.fade_key_held || self.fade_curve_active(clip_id));
         let mut foreground = div().absolute().inset_0();
         let fade_preview = self.fade_preview(clip.id());
@@ -525,9 +526,10 @@ impl EditorView {
                 let layer = div().absolute().inset_0().child(clip_fade_layer(
                     clip.id(),
                     samples,
-                    self.interaction.fade_key_held
-                        || self.fade_curve_active(clip_id)
-                        || self.is_fade_clip_hovered(track, clip_id),
+                    active
+                        && (self.interaction.fade_key_held
+                            || self.fade_curve_active(clip_id)
+                            || self.is_fade_clip_hovered(track, clip_id)),
                     active,
                 ));
                 if raise_fade {

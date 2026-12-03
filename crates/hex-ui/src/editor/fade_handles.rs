@@ -325,6 +325,7 @@ impl EditorView {
                     && state.revision == drag.revision
                     && self.timeline_caches.drag_lanes.contains_key(&drag.track)
                     && state.project.clip(drag.clip.id()) == Some(drag.clip.as_ref())
+                    && self.displayed_clip_active(drag.clip.id(), drag.clip.active())
             })
     }
     /// Hover follows the same title/body boundary as the waveform surface.
@@ -638,6 +639,9 @@ impl EditorView {
     ) -> Option<FadeControls> {
         // An admitted gesture keeps its display through sizing changes; its
         // captured lane and viewport continue to own pointer conversion.
+        if !self.displayed_clip_active(clip.id(), clip.active()) {
+            return None;
+        }
         let preview = self.fade_preview(clip.id());
         let active = self.fade_curve_active(clip.id());
         if !active && self.track_height(track) <= super::track_layout::HEADER_ONLY_HEIGHT {

@@ -181,4 +181,114 @@ mod tests {
         .unwrap();
         assert_eq!(trimmed.fade().endpoint_floors(), [420, 610]);
     }
+
+    #[test]
+    fn fade_edit_commands_are_disabled_for_muted_clips_until_unmuted() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 16).unwrap();
+        let Created::Track(track) = editor
+            .execute(Command::AddTrack { name: "a".into() })
+            .unwrap()
+        else {
+            panic!("track")
+        };
+        let Created::Asset(asset) = editor
+            .execute(Command::AddAsset {
+                path: PathBuf::from("a.wav"),
+                sample_rate: 48_000,
+                frames: 48_000,
+            })
+            .unwrap()
+        else {
+            panic!("asset")
+        };
+        let Created::Clip(clip) = editor
+            .execute(Command::PlaceClip {
+                track,
+                asset,
+                start: 0,
+                duration: 48_000,
+                source_offset: 0,
+                source_length: 48_000,
+                looping: false,
+            })
+            .unwrap()
+        else {
+            panic!("clip")
+        };
+        let expected_err = Err(Invalid("fade edits are disabled for muted clips"));
+        let envelope = ClipFade::new(48_000, 0, 8_000, 0).unwrap();
+        let range = crate::TimeRange::new(vec![track], 0, 8_000).unwrap();
+        let event_fade = crate::AudioEventFade::new(0, envelope).unwrap();
+
+        // Mute the clip.
+        editor
+            .execute(Command::EditClips {
+                clips: vec![clip],
+                edit: crate::ClipEdit::Active { active: false },
+            })
+            .unwrap();
+
+        assert_eq!(
+            editor.execute(Command::SetClipFades {
+                clip,
+                fade_in: 8_000,
+                fade_out: 0,
+            }),
+            expected_err
+        );
+        assert_eq!(
+            editor.execute(Command::SetClipFadeEnvelope {
+                clip,
+                fade: envelope,
+            }),
+            expected_err
+        );
+        assert_eq!(
+            editor.execute(Command::TrimClipFadeEdge {
+                clip,
+                edge: TrimEdge::Left,
+                frame: 2_000,
+            }),
+            expected_err
+        );
+        assert_eq!(
+            editor.execute(Command::CreateArrangementFades {
+                range: range.clone(),
+            }),
+            expected_err
+        );
+        assert_eq!(
+            editor.execute(Command::CreateAudioEventFades {
+                clip,
+                start: 0,
+                end: 8_000,
+            }),
+            expected_err
+        );
+        assert_eq!(
+            editor.execute(Command::EditAudioEvents {
+                clip,
+                operation: crate::AudioEventEdit::SetFade {
+                    event: 1,
+                    fade: Some(event_fade),
+                },
+            }),
+            expected_err
+        );
+
+        // Unmuting restores fade editing immediately.
+        editor
+            .execute(Command::EditClips {
+                clips: vec![clip],
+                edit: crate::ClipEdit::Active { active: true },
+            })
+            .unwrap();
+        editor
+            .execute(Command::SetClipFadeEnvelope {
+                clip,
+                fade: envelope,
+            })
+            .unwrap();
+        assert_eq!(editor.project().clip(clip).unwrap().fade().fade_in(), 8_000);
+    }
 }
