@@ -4,32 +4,46 @@ use super::super::*;
 use super::PublicationControl;
 
 pub(in crate::prepared) fn capture_runtime_fence(status: &Status) -> Option<FreshRuntimeFence> {
-    let consumed_stop_generation = status.consumed_stop_generation.load(Acquire);
-    if consumed_stop_generation & 1 != 0
-        || status.pending_stop_marker.load(Acquire) != 0
-        || status.render_fault.load(Acquire)
-        || status.device_fault.load(Acquire)
-    {
-        return None;
-    }
-    let output_fault_epoch = status.last_output_fault_epoch.load(Acquire);
     let mut routes = [SessionRouteEntry::default(); SESSION_ROUTE_CAPACITY];
-    let snapshot = status.session_routes(&mut routes)?;
-    if status.pending_stop_marker.load(Acquire) != 0
-        || status.consumed_stop_generation.load(Acquire) != consumed_stop_generation
-        || status.render_fault.load(Acquire)
-        || status.device_fault.load(Acquire)
-        || status.last_output_fault_epoch.load(Acquire) != output_fault_epoch
-    {
-        return None;
+    status
+        .capture_fresh_runtime_routes(&mut routes)
+        .map(|(_, fence)| fence)
+}
+
+impl Status {
+    /// Capture the runtime fence with the exact track routes that supplied its source
+    /// revision and generation. Only consume the route entries on success.
+    pub fn capture_fresh_runtime_routes(
+        &self,
+        routes: &mut [SessionRouteEntry],
+    ) -> Option<(SessionRouteSnapshot, FreshRuntimeFence)> {
+        let consumed_stop_generation = self.consumed_stop_generation.load(Acquire);
+        if consumed_stop_generation & 1 != 0
+            || self.pending_stop_marker.load(Acquire) != 0
+            || self.render_fault.load(Acquire)
+            || self.device_fault.load(Acquire)
+        {
+            return None;
+        }
+        let output_fault_epoch = self.last_output_fault_epoch.load(Acquire);
+        let snapshot = self.session_routes(routes)?;
+        if self.pending_stop_marker.load(Acquire) != 0
+            || self.consumed_stop_generation.load(Acquire) != consumed_stop_generation
+            || self.render_fault.load(Acquire)
+            || self.device_fault.load(Acquire)
+            || self.last_output_fault_epoch.load(Acquire) != output_fault_epoch
+        {
+            return None;
+        }
+        let fence = FreshRuntimeFence {
+            expected_active_revision: snapshot.audio_revision,
+            route_state_generation: snapshot.route_state_generation,
+            admitted_command_ticket: self.admitted_ticket.load(Acquire),
+            output_fault_epoch,
+            consumed_stop_generation,
+        };
+        Some((snapshot, fence))
     }
-    Some(FreshRuntimeFence {
-        expected_active_revision: snapshot.audio_revision,
-        route_state_generation: snapshot.route_state_generation,
-        admitted_command_ticket: status.admitted_ticket.load(Acquire),
-        output_fault_epoch,
-        consumed_stop_generation,
-    })
 }
 
 impl PublicationControl {

@@ -28,16 +28,12 @@ std::thread_local! {
 
 pub(crate) trait SeekAudioControl {
     fn status_view(&self) -> Option<&hex_audio::prepared::Status>;
-    fn capture_fence(&self) -> Option<FreshRuntimeFence>;
     fn cancel_publication(&self, revision: u64) -> FreshRuntimeCancellationResult;
 }
 
 impl SeekAudioControl for Control {
     fn status_view(&self) -> Option<&hex_audio::prepared::Status> {
         Some(&self.status)
-    }
-    fn capture_fence(&self) -> Option<FreshRuntimeFence> {
-        self.capture_fresh_runtime_fence()
     }
     fn cancel_publication(&self, revision: u64) -> FreshRuntimeCancellationResult {
         self.cancel_fresh_runtime_publication(revision)
@@ -47,9 +43,6 @@ impl SeekAudioControl for Control {
 impl SeekAudioControl for Client {
     fn status_view(&self) -> Option<&hex_audio::prepared::Status> {
         self.status()
-    }
-    fn capture_fence(&self) -> Option<FreshRuntimeFence> {
-        self.capture_fresh_runtime_fence()
     }
     fn cancel_publication(&self, revision: u64) -> FreshRuntimeCancellationResult {
         self.cancel_fresh_runtime_publication(revision)
@@ -252,9 +245,8 @@ impl PendingSeek {
 /// Capture a fence only when the current route snapshot is the expected audio
 /// graph and every project track is currently owned by Arrangement.
 ///
-/// The second coherent read inside `capture_fresh_runtime_fence` must match the
-/// first header. A route/command change after this point is rejected by the
-/// callback's conditional publication policy.
+/// The route entries and fence come from one coherent observation. The callback
+/// rechecks that fence before installing the candidate.
 pub(crate) fn capture_arrangement_fence<C: SeekAudioControl>(
     control: &C,
     project: &Project,
@@ -265,7 +257,7 @@ pub(crate) fn capture_arrangement_fence<C: SeekAudioControl>(
         return None;
     }
     let mut entries = [SessionRouteEntry::default(); SESSION_ROUTE_CAPACITY];
-    let snapshot = status.session_routes(&mut entries)?;
+    let (snapshot, fence) = status.capture_fresh_runtime_routes(&mut entries)?;
     if snapshot.audio_revision != expected_audio_revision
         || snapshot.count != project.tracks().len()
         || snapshot.count > entries.len()
@@ -275,10 +267,7 @@ pub(crate) fn capture_arrangement_fence<C: SeekAudioControl>(
         return None;
     }
 
-    let fence = control.capture_fence()?;
-    (fence.expected_active_revision() == snapshot.audio_revision
-        && fence.route_state_generation() == snapshot.route_state_generation)
-        .then_some(fence)
+    Some(fence)
 }
 
 pub(crate) fn audio_ready_for_seek<C: SeekAudioControl>(control: &C) -> bool {
