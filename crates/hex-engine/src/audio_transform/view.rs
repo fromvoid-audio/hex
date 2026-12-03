@@ -346,13 +346,6 @@ impl AudioTransformPreparation {
         let processing = super::processing_root::unfaded_outer_edit(edit, tempo_map)?;
         let edit = processing.as_ref();
         let canonical_cache = !projection.has_silent_repeat_gap();
-        if clip.duration() > MAX_AUDIO_DOMAIN_FRAMES
-            || projection.occurrence_count() > MAX_VIEW_OCCURRENCES
-        {
-            return Err(Invalid(
-                "audio placement exceeds bounded preparation frames or occurrences",
-            ));
-        }
         let PreparedAudioSourceRef::Resident(source) = source else {
             return Err(Invalid(
                 "finite audio placement preparation currently requires resident audio; source changes were not committed",
@@ -375,6 +368,68 @@ impl AudioTransformPreparation {
         if source.sample_rate() != tempo_map.sample_rate() || !window_valid {
             return Err(Invalid("audio preview source differs from project media"));
         }
+        // Check O(1) zero-outer-PCM shared-root loops BEFORE materialized-buffer
+        // duration/occurrence bounds: playing one prepared root in a loop allocates
+        // zero outer PCM and needs only the single root to fit its frame bound.
+        if let Some(shape) = root_loop(clip, edit, &projection)? {
+            let first = projection.occurrence(0)?;
+            let root_edit = occurrence_edit(edit, first.root_origin, self, tempo_map)?;
+            let root = self.prepare_audio_at_tempo_with_window(
+                tempo_map,
+                &root_edit,
+                asset,
+                source,
+                window_offset,
+            )?;
+            return looped_clip(root, clip, shape).and_then(attach_fade);
+        }
+        if let Some(shape) = constant_tempo_musical_root_loop(tempo_map, clip, edit, &projection)? {
+            let first = projection.occurrence(0)?;
+            let root_edit = occurrence_edit(edit, first.root_origin, self, tempo_map)?;
+            let root = self.prepare_audio_at_tempo_with_window(
+                tempo_map,
+                &root_edit,
+                asset,
+                source,
+                window_offset,
+            )?;
+            return looped_clip(root, clip, shape).and_then(attach_fade);
+        }
+        let exceeds_materialized_bounds = clip.duration() > MAX_AUDIO_DOMAIN_FRAMES
+            || projection.occurrence_count() > MAX_VIEW_OCCURRENCES
+            || (matches!(edit.domain.clock, AudioDomainClock::Beats(_))
+                && projection.occurrence_count() > 1
+                && projection
+                    .occurrence(0)
+                    .ok()
+                    .and_then(|first| {
+                        first
+                            .root_frame_length
+                            .checked_mul(projection.occurrence_count())
+                    })
+                    .is_none_or(|total| total > MAX_AUDIO_DOMAIN_FRAMES));
+        if exceeds_materialized_bounds
+            && let Some((root_frames, repeat)) =
+                constant_tempo_musical_repeat(tempo_map, clip, edit, &projection)?
+        {
+            let first = projection.occurrence(0)?;
+            let root_edit = occurrence_edit(edit, first.root_origin, self, tempo_map)?;
+            let root = self.prepare_audio_at_tempo_with_window(
+                tempo_map,
+                &root_edit,
+                asset,
+                source,
+                window_offset,
+            )?;
+            return musical_looped_clip(root, clip, root_frames, repeat).and_then(attach_fade);
+        }
+        if clip.duration() > MAX_AUDIO_DOMAIN_FRAMES
+            || projection.occurrence_count() > MAX_VIEW_OCCURRENCES
+        {
+            return Err(Invalid(
+                "audio placement exceeds bounded preparation frames or occurrences",
+            ));
+        }
         let tempo = self.shared_tempo(tempo_map)?;
         // Admit all projections before PCM allocation or root preparation. Each
         // distinct musical occurrence has its own processing origin. Frame
@@ -394,18 +449,6 @@ impl AudioTransformPreparation {
                         "audio placement exceeds bounded full-root preparation work",
                     ))?;
             }
-        }
-        if let Some(shape) = root_loop(clip, edit, &projection)? {
-            let first = projection.occurrence(0)?;
-            let root_edit = occurrence_edit(edit, first.root_origin, self, tempo_map)?;
-            let root = self.prepare_audio_at_tempo_with_window(
-                tempo_map,
-                &root_edit,
-                asset,
-                source,
-                window_offset,
-            )?;
-            return looped_clip(root, clip, shape).and_then(attach_fade);
         }
         if matches!(edit.domain.clock, AudioDomainClock::Beats(_))
             && let Some((root, shape)) = self.shared_musical_root(
@@ -660,48 +703,326 @@ pub(super) struct RootLoop {
     root_frames: u64,
 }
 
+/// Shared control-side reservation plan for placements that compile over one
+/// prepared processing root without materializing an outer PCM buffer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct SharedLoopPlan {
+    pub(crate) root_frames: u64,
+    pub(crate) reserved_phase: Option<std::num::NonZeroU64>,
+    pub(crate) musical_repeat: Option<crate::MusicalRepeat>,
+}
+
 /// Frame-clock occurrences read one identical processing root through the
 /// edit's crop window. When they tile the whole clip contiguously, each
 /// starting where the previous one wrapped inside that window, the outer output
-/// equals the window looped. Any other layout (gaps, rebased crops, differing
-/// roots) returns `None` and keeps the materialized path.
+/// equals the window looped. Checked in O(1) without iterating occurrences.
 pub(super) fn root_loop(
     clip: &hex_project::Clip,
     edit: &AudioClipEdit,
     projection: &AudioViewProjection,
 ) -> Result<Option<RootLoop>, Invalid> {
     if !matches!(edit.domain.clock, AudioDomainClock::Frames(_))
+        || edit.content_view.is_some()
+        || projection.has_silent_repeat_gap()
         || projection.occurrence_count() == 0
     {
         return Ok(None);
     }
-    tiled_window(clip, projection, edit.view_start, edit.view_end)
+    tiled_window_fast(clip, projection, edit.view_start, edit.view_end)
 }
 
-/// Source phase the Frame placement compiler can hand to the native slot.
-/// A crop within one window or a materialized placement uses a zero phase.
-pub(crate) fn prepared_frame_repeat_phase(
+fn exact_integer_beat_span(tempo: &hex_project::TempoMap, ticks: i128) -> bool {
+    let ([point], Ok(raw)) = (tempo.points(), u64::try_from(ticks)) else {
+        return false;
+    };
+    if point.beat() != hex_project::BeatTime::ZERO {
+        return false;
+    }
+    let factor = 60_000_000_u128 * u128::from(tempo.sample_rate());
+    let denom = u128::from(point.tempo().micro_bpm()) << 32;
+    u128::from(raw)
+        .checked_mul(factor)
+        .is_some_and(|scaled| scaled % denom == 0)
+}
+
+fn constant_tempo_point(tempo: &hex_project::TempoMap) -> Option<hex_project::Tempo> {
+    let [point] = tempo.points() else {
+        return None;
+    };
+    (point.beat() == hex_project::BeatTime::ZERO).then_some(point.tempo())
+}
+
+/// O(1) exact shared-root loop check for constant-tempo musical placements
+/// whose initial origin and repeat cycle both fall on exact integer frames.
+pub(super) fn constant_tempo_musical_root_loop(
+    tempo_map: &hex_project::TempoMap,
     clip: &hex_project::Clip,
-    tempo: &hex_project::TempoMap,
-) -> Result<Option<std::num::NonZeroU64>, Invalid> {
-    let Some(edit) = clip.audio_edit().filter(|edit| {
-        matches!(edit.domain.clock, AudioDomainClock::Frames(_))
-            && edit.content_view.is_none()
-            && edit.placement.is_some_and(|placement| {
-                placement.mode == hex_project::AudioViewMode::Repeat && placement.cycle_phase != 0
-            })
-    }) else {
+    edit: &AudioClipEdit,
+    projection: &AudioViewProjection,
+) -> Result<Option<RootLoop>, Invalid> {
+    if !matches!(edit.domain.clock, AudioDomainClock::Beats(_))
+        || edit.content_view.is_some()
+        || projection.has_silent_repeat_gap()
+        || projection.occurrence_count() == 0
+    {
+        return Ok(None);
+    }
+    let processing_tempo = edit.processing_tempo(tempo_map);
+    let placement_tempo = projection.placement_tempo();
+    let count = projection.occurrence_count();
+    let first = projection.occurrence(0)?;
+    if first.root_frame_length > MAX_AUDIO_DOMAIN_FRAMES
+        || !exact_integer_beat_span(processing_tempo, first.root_origin)
+        || !exact_integer_beat_span(placement_tempo, first.root_origin)
+    {
+        return Ok(None);
+    }
+    let (start, end) = if count == 1 {
+        (first.root_start, first.root_end)
+    } else {
+        let second = projection.occurrence(1)?;
+        let Some(cycle_raw) = second
+            .root_origin
+            .checked_sub(first.root_origin)
+            .filter(|n| *n > 0)
+        else {
+            return Ok(None);
+        };
+        if !exact_integer_beat_span(processing_tempo, cycle_raw)
+            || !exact_integer_beat_span(placement_tempo, cycle_raw)
+        {
+            return Ok(None);
+        }
+        (second.root_start, first.root_end)
+    };
+    tiled_window_fast(clip, projection, start, end)
+}
+
+/// O(1) constant-tempo beat-locked loop schedule for musical repeat placements
+/// whose cycle has a fractional frame period (e.g. 140 BPM or 130 BPM at 48 kHz)
+/// when the clip exceeds bounded materialized outer-PCM preparation limits.
+pub(super) fn constant_tempo_musical_repeat(
+    tempo_map: &hex_project::TempoMap,
+    clip: &hex_project::Clip,
+    edit: &AudioClipEdit,
+    projection: &AudioViewProjection,
+) -> Result<Option<(u64, crate::MusicalRepeat)>, Invalid> {
+    let Some(placement) = edit.placement else {
         return Ok(None);
     };
-    let projection = AudioViewProjection::new(clip, tempo)?;
-    if projection.occurrence_count() > MAX_VIEW_OCCURRENCES {
-        return Err(Invalid(
-            "audio placement exceeds bounded preparation occurrences",
-        ));
+    if !matches!(edit.domain.clock, AudioDomainClock::Beats(_))
+        || edit.content_view.is_some()
+        || placement.mode != hex_project::AudioViewMode::Repeat
+        || projection.has_silent_repeat_gap()
+        || projection.has_subframe_intro()
+        || projection.occurrence_count() < 2
+    {
+        return Ok(None);
     }
-    Ok(root_loop(clip, edit, &projection)?
-        .filter(|shape| clip.duration() > shape.period - shape.phase)
-        .and_then(|shape| std::num::NonZeroU64::new(shape.phase)))
+    let processing_tempo = edit.processing_tempo(tempo_map);
+    let placement_tempo = projection.placement_tempo();
+    let (Some(_), Some(tempo_value)) = (
+        constant_tempo_point(processing_tempo),
+        constant_tempo_point(placement_tempo),
+    ) else {
+        return Ok(None);
+    };
+    let count = projection.occurrence_count();
+    let first = projection.occurrence(0)?;
+    let second = projection.occurrence(1)?;
+    let last = projection.occurrence(count - 1)?;
+    validate_copy(clip, first)?;
+    validate_copy(clip, second)?;
+    validate_copy(clip, last)?;
+    if first.root_frame_length > MAX_AUDIO_DOMAIN_FRAMES
+        || first.destination_start != clip.start()
+        || second.destination_start != first.destination_end
+        || Some(last.destination_end) != clip.start().checked_add(clip.duration())
+    {
+        return Ok(None);
+    }
+    let Some(cycle_ticks) = edit
+        .view_end
+        .checked_sub(edit.view_start)
+        .filter(|n| *n > 0)
+    else {
+        return Ok(None);
+    };
+    let phase_ticks = placement.cycle_phase;
+    if phase_ticks >= cycle_ticks {
+        return Ok(None);
+    }
+    let Ok(first_read_ticks) = u64::try_from(projection.placement_reference()) else {
+        return Ok(None);
+    };
+    let base_projected =
+        hex_project::audio_projection_frame(placement_tempo, i128::from(first_read_ticks))?;
+    let displacement = i128::from(projection.base_frame_at_elapsed(0)?) - base_projected;
+    let cycle_root_end = first
+        .root_end
+        .max(second.root_end)
+        .min(first.root_frame_length);
+    let repeat = crate::MusicalRepeat {
+        cycle_ticks,
+        phase_ticks,
+        first_read_ticks,
+        displacement,
+        frame_factor: 60_000_000_u128 * u128::from(placement_tempo.sample_rate()),
+        micro_bpm: u64::from(tempo_value.micro_bpm()),
+        first_root_start: first.root_start,
+        cycle_root_start: second.root_start,
+        cycle_root_end,
+    };
+    if repeat
+        .validate(clip.start(), first.root_frame_length)
+        .is_err()
+    {
+        return Ok(None);
+    }
+    if repeat.dest_start(clip.start(), 0) != Some(first.destination_start)
+        || repeat.dest_start(clip.start(), 1) != Some(second.destination_start)
+        || repeat.dest_start(clip.start(), count - 1) != Some(last.destination_start)
+    {
+        return Ok(None);
+    }
+    Ok(Some((first.root_frame_length, repeat)))
+}
+
+/// Shared reservation plan for native storage quoting and slot construction.
+/// Returns `Some` whenever the placement compiles over one prepared root
+/// without materializing an outer PCM buffer.
+pub(crate) fn shared_loop_plan(
+    clip: &hex_project::Clip,
+    tempo: &hex_project::TempoMap,
+) -> Result<Option<SharedLoopPlan>, Invalid> {
+    let Some(edit) = clip.audio_edit() else {
+        return Ok(None);
+    };
+    if edit.content_view.is_some()
+        || edit.placement.is_none()
+        || super::instance_fade::materializes_musical_outer_fade(edit)
+    {
+        return Ok(None);
+    }
+    let projection = AudioViewProjection::new(clip, tempo)?;
+    if let Some(shape) = root_loop(clip, edit, &projection)?.or(constant_tempo_musical_root_loop(
+        tempo,
+        clip,
+        edit,
+        &projection,
+    )?) {
+        let reserved_phase = (clip.duration() > shape.period - shape.phase)
+            .then(|| std::num::NonZeroU64::new(shape.phase))
+            .flatten();
+        return Ok(Some(SharedLoopPlan {
+            root_frames: shape.root_frames,
+            reserved_phase,
+            musical_repeat: None,
+        }));
+    }
+    let exceeds_materialized_bounds = clip.duration() > MAX_AUDIO_DOMAIN_FRAMES
+        || projection.occurrence_count() > MAX_VIEW_OCCURRENCES
+        || (matches!(edit.domain.clock, AudioDomainClock::Beats(_))
+            && projection.occurrence_count() > 1
+            && projection
+                .occurrence(0)
+                .ok()
+                .and_then(|first| {
+                    first
+                        .root_frame_length
+                        .checked_mul(projection.occurrence_count())
+                })
+                .is_none_or(|total| total > MAX_AUDIO_DOMAIN_FRAMES));
+    if exceeds_materialized_bounds
+        && let Some((root_frames, repeat)) =
+            constant_tempo_musical_repeat(tempo, clip, edit, &projection)?
+    {
+        return Ok(Some(SharedLoopPlan {
+            root_frames,
+            reserved_phase: None,
+            musical_repeat: Some(repeat),
+        }));
+    }
+    Ok(None)
+}
+
+/// O(1) verification that a periodic projection tiles `[clip.start(), clip.end())`
+/// by looping root window `[offset, end)` from `phase`.
+fn tiled_window_fast(
+    clip: &hex_project::Clip,
+    projection: &AudioViewProjection,
+    offset: u64,
+    end: u64,
+) -> Result<Option<RootLoop>, Invalid> {
+    let count = projection.occurrence_count();
+    if count == 0 {
+        return Ok(None);
+    }
+    let first = projection.occurrence(0)?;
+    validate_copy(clip, first)?;
+    if first.root_frame_length > MAX_AUDIO_DOMAIN_FRAMES {
+        return Ok(None);
+    }
+    let Some(period) = end.checked_sub(offset).filter(|n| *n > 0) else {
+        return Ok(None);
+    };
+    let Some(phase) = first
+        .root_start
+        .checked_sub(offset)
+        .filter(|phase| *phase < period)
+    else {
+        return Ok(None);
+    };
+    if end > first.root_frame_length || first.destination_start != clip.start() {
+        return Ok(None);
+    }
+    let clip_end = clip
+        .start()
+        .checked_add(clip.duration())
+        .ok_or(Invalid("audio placement end overflow"))?;
+    let first_len = first.root_end - first.root_start;
+    if count == 1 {
+        if first.destination_end != clip_end || first_len != clip.duration() {
+            return Ok(None);
+        }
+        return Ok(Some(RootLoop {
+            offset,
+            period,
+            phase,
+            root_frames: first.root_frame_length,
+        }));
+    }
+    let second = projection.occurrence(1)?;
+    let last = projection.occurrence(count - 1)?;
+    validate_copy(clip, second)?;
+    validate_copy(clip, last)?;
+    let last_len = last.root_end - last.root_start;
+    if first.root_end != end
+        || first_len != period - phase
+        || second.root_frame_length != first.root_frame_length
+        || second.root_start != offset
+        || second.destination_start != first.destination_end
+        || last.root_frame_length != first.root_frame_length
+        || last.root_start != offset
+        || last.root_end > end
+        || last.destination_end != clip_end
+        || last.destination_start != clip_end - last_len
+    {
+        return Ok(None);
+    }
+    let middle_frames = u128::from(count - 2)
+        .checked_mul(u128::from(period))
+        .ok_or(Invalid("audio placement duration overflow"))?;
+    let total = u128::from(first_len)
+        .checked_add(middle_frames)
+        .and_then(|n| n.checked_add(u128::from(last_len)))
+        .ok_or(Invalid("audio placement duration overflow"))?;
+    Ok((total == u128::from(clip.duration())).then_some(RootLoop {
+        offset,
+        period,
+        phase,
+        root_frames: first.root_frame_length,
+    }))
 }
 
 /// Musical occurrences carry their own projected window. When every occurrence
@@ -813,6 +1134,22 @@ pub(super) fn looped_clip(
         .with_source_phase(shape.phase)?
     };
     Ok(compiled.with_gain(clip.gain()))
+}
+
+pub(super) fn musical_looped_clip(
+    root: Audio,
+    clip: &hex_project::Clip,
+    root_frames: u64,
+    repeat: crate::MusicalRepeat,
+) -> Result<Clip, Invalid> {
+    if root.frames().len() as u64 != root_frames {
+        return Err(Invalid(
+            "audio placement root projection differs from prepared pcm",
+        ));
+    }
+    Clip::region(root, clip.start(), clip.duration(), 0, root_frames, false)?
+        .with_musical_repeat(repeat)
+        .map(|compiled| compiled.with_gain(clip.gain()))
 }
 
 pub(super) fn placed_clip(audio: Audio, clip: &hex_project::Clip) -> Result<Clip, Invalid> {
