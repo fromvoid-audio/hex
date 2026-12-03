@@ -361,9 +361,6 @@ impl EditorView {
             .flex()
             .flex_col()
             .bg(rgb(theme::color(theme::PaletteRole::Surface)))
-            .children(
-                (open && !self.device_panel.active).then(|| self.clip_detail_resize_handle(cx)),
-            )
             .debug_selector(|| "clip-view".into());
         if open {
             if let Some(detail) = detail {

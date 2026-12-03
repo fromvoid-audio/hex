@@ -3,11 +3,8 @@
 //! the velocity lane; compact Session audio keeps its 38px row. Collapse occurs
 //! below 48px (half the minimum for smaller content). No musical edit is emitted.
 use super::EditorView;
-use crate::theme;
-use gpui::{Context, Div, IntoElement, Window};
-use hex_widgets::{
-    SplitterAxis, SplitterEvent, SplitterGesture, SplitterHandleConfig, SplitterInput,
-};
+use gpui::{Context, IntoElement, Window};
+use hex_widgets::{SplitterEvent, SplitterGesture, SplitterInput};
 
 pub(super) const MIN_HEIGHT: f32 = 128.0;
 const COLLAPSE_HEIGHT: f32 = 48.0;
@@ -155,15 +152,6 @@ impl EditorView {
             }
             SplitterEvent::Cancel(_) => self.cancel_clip_detail_resize(cx),
         }
-    }
-    pub(super) fn clip_detail_resize_handle(&self, cx: &mut Context<Self>) -> gpui::Stateful<Div> {
-        self.clip_detail_splitter_input(cx).handle(
-            "clip-detail-resize".into(),
-            SplitterHandleConfig::thin(
-                SplitterAxis::Vertical,
-                theme::color(theme::PaletteRole::Border),
-            ),
-        )
     }
     pub(super) fn clip_detail_pointer_events(
         &self,
