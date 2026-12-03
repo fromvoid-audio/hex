@@ -190,6 +190,7 @@ impl EditorView {
                 Ok(listing) => {
                     self.browser.listing = Some(listing);
                     self.browser.error = None;
+                    self.browser.error_permission_denied = false;
                     self.browser.loading = false;
                 }
                 Err(_)
@@ -205,6 +206,7 @@ impl EditorView {
                 }
                 Err(error) => {
                     self.browser.listing = None;
+                    self.browser.error_permission_denied = error.is_permission_denied();
                     self.browser.error = Some(
                         hex_session::service::text::lowercase_outside_verbatim(&error.to_string()),
                     );
@@ -438,26 +440,30 @@ impl EditorView {
                 .child(theme::text("name")),
         );
         if section == BrowserSection::All {
-            let notice = self
-                .browser
-                .error
-                .clone()
-                .or_else(|| {
-                    self.browser
-                        .device_catalog
-                        .as_ref()
-                        .and_then(|catalog| catalog.as_ref().err())
-                        .map(|error| format!("device catalog unavailable · {error}"))
-                })
-                .or_else(|| self.browser.loading.then(|| "scanning folder…".into()));
-            if let Some(notice) = notice {
-                panel = panel.child(
-                    div()
-                        .px_1()
-                        .text_xs()
-                        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
-                        .child(theme::text(notice)),
-                );
+            if self.browser.error_permission_denied {
+                panel = panel.child(self.browser_folder_permission_card(&path, cx));
+            } else {
+                let notice = self
+                    .browser
+                    .error
+                    .clone()
+                    .or_else(|| {
+                        self.browser
+                            .device_catalog
+                            .as_ref()
+                            .and_then(|catalog| catalog.as_ref().err())
+                            .map(|error| format!("device catalog unavailable · {error}"))
+                    })
+                    .or_else(|| self.browser.loading.then(|| "scanning folder…".into()));
+                if let Some(notice) = notice {
+                    panel = panel.child(
+                        div()
+                            .px_1()
+                            .text_xs()
+                            .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+                            .child(theme::text(notice)),
+                    );
+                }
             }
         }
         match section {
@@ -587,6 +593,11 @@ impl EditorView {
             }
             BrowserSection::Samples => {
                 if row_count == 0 {
+                    let empty = if !self.browser.samples.permission_denied_roots.is_empty() {
+                        "grant folder access above or add another folder"
+                    } else {
+                        "no matching samples · add a folder or change filters"
+                    };
                     panel = panel.child(
                         div()
                             .flex_1()
@@ -594,9 +605,7 @@ impl EditorView {
                             .pt_2()
                             .text_xs()
                             .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
-                            .child(theme::text(
-                                "no matching samples · add a folder or change filters",
-                            )),
+                            .child(theme::text(empty)),
                     );
                 } else {
                     panel = panel.child(self.browser_results(rows, row_count, cx));
@@ -623,17 +632,27 @@ impl EditorView {
                 );
             }
             _ if row_count == 0 && self.browser.error.is_some() => {
-                let error = self.browser.error.clone().unwrap_or_default();
-                panel = panel.child(
-                    div()
-                        .flex_1()
-                        .min_h_0()
-                        .px_2()
-                        .pt_2()
-                        .text_xs()
-                        .text_color(rgb(theme::color(theme::PaletteRole::Primary)))
-                        .child(theme::text(error)),
-                );
+                if self.browser.error_permission_denied {
+                    panel = panel.child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .pt_1()
+                            .child(self.browser_folder_permission_card(&path, cx)),
+                    );
+                } else {
+                    let error = self.browser.error.clone().unwrap_or_default();
+                    panel = panel.child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .px_2()
+                            .pt_2()
+                            .text_xs()
+                            .text_color(rgb(theme::color(theme::PaletteRole::Primary)))
+                            .child(theme::text(error)),
+                    );
+                }
             }
             _ if row_count == 0 => {
                 let empty = if self

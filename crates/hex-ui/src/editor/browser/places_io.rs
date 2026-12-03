@@ -247,6 +247,7 @@ impl EditorView {
         self.browser.scans.pending = None;
         self.browser.loading = false;
         self.browser.error = None;
+        self.browser.error_permission_denied = false;
         self.browser.tree.source_changed();
         self.browser.section = source;
         self.reset_browser_results();
@@ -296,6 +297,7 @@ impl EditorView {
         let start = self.browser.scans.request(directory.clone());
         self.browser.directory = directory.clone();
         self.browser.error = None;
+        self.browser.error_permission_denied = false;
         self.browser.loading = true;
         if let Some(request) = start {
             self.start_browser_scan(request, cx);
