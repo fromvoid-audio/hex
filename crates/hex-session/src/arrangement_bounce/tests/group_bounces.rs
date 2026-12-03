@@ -156,6 +156,17 @@ fn group_range_prints_the_nested_post_device_submix_and_adopts_a_sibling() {
             muted: true,
         })
         .unwrap();
+    session
+        .command(Command::SetTrackMixerAutomation {
+            track: b,
+            target: hex_project::MixerLaneTarget::Balance,
+            points: vec![hex_project::MixerAutomationPoint {
+                beat: BeatTime::ZERO,
+                value: 0.5,
+                outgoing: hex_project::AutomationInterpolation::Step,
+            }],
+        })
+        .unwrap();
     let inner = group(&mut session, &[midi, a], "inner");
     session
         .command(Command::Gain {
