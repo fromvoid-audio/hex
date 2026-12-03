@@ -314,22 +314,19 @@ fn scrub_bearer_tokens(input: &str) -> String {
             && bytes[i + 6].is_ascii_whitespace()
             && (i == 0 || !is_ident_char(bytes[i - 1]))
         {
-            out.push_str(&input[i..i + 7]);
             let mut j = i + 7;
-            while j < bytes.len() && bytes[j] == b' ' {
-                out.push(' ');
+            while matches!(bytes.get(j), Some(b' ' | b'\t')) {
                 j += 1;
             }
+            out.push_str(&input[i..j]);
             let start_tok = j;
             while j < bytes.len() && is_token_char(bytes[j]) {
                 j += 1;
             }
             if j > start_tok {
                 out.push_str("[redacted-token]");
-                i = j;
-            } else {
-                i += 7;
             }
+            i = j;
         } else if let Some(ch) = input[i..].chars().next() {
             out.push(ch);
             i += ch.len_utf8();
@@ -394,6 +391,15 @@ mod tests {
     use super::*;
     use crate::model::{AudioRuntimeSnapshot, ReportKind, RuntimeSnapshot};
     use hex_diagnostics::report::DiagnosticReportBundle;
+
+    #[test]
+    fn bearer_redaction_preserves_separator_bytes_and_scrubs_mixed_spacing() {
+        let input = "🎹 Bearer \t  sample.value, keep\nBearer    🎛\nBearer  ";
+        assert_eq!(
+            redact_text(input, &RedactionContext::default()),
+            "🎹 Bearer \t  [redacted-token], keep\nBearer    🎛\nBearer  "
+        );
+    }
 
     #[test]
     fn unicode_report_lines_survive_header_redaction() {
