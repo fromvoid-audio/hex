@@ -212,6 +212,22 @@ impl Projection {
             Rc::from([])
         };
         let ranges = section_intervals(&tints);
+        let prev_enabled = self
+            .stamp
+            .is_some_and(|s| s.generation == generation && s.enabled);
+        let retain_active = (prev_enabled
+            && self.enabled
+            && !ranges.is_empty()
+            && self.ranges == ranges
+            && self.selected == selected)
+            .then_some(active_track)
+            .flatten()
+            .filter(|active| {
+                self.tracks.contains(active)
+                    && project
+                        .track(*active)
+                        .is_some_and(|track| self.tag.as_ref().is_none_or(|tag| track.has_tag(tag)))
+            });
         // Validate track existence only on an invalidated projection, so an
         // unchanged repaint retains the constant-time stamp path.
         if self.ranges != ranges || self.new_track.is_some_and(|id| project.track(id).is_none()) {
@@ -228,7 +244,15 @@ impl Projection {
         self.console_indices.clear();
         self.tracks.clear();
         self.clips.clear();
-        let visible = visible_tracks(project, &self.ranges, self.new_track, self.tag.as_ref());
+        let mut visible = visible_tracks(project, &self.ranges, self.new_track, self.tag.as_ref());
+        if self.new_track.is_none()
+            && let Some(active) = retain_active
+            && !visible.contains(&active)
+        {
+            self.new_track = Some(active);
+            stamp.new_track = Some(active);
+            visible = visible_tracks(project, &self.ranges, self.new_track, self.tag.as_ref());
+        }
         // Console ignores section focus, while sharing tags and group folds.
         let tagged = self
             .tag

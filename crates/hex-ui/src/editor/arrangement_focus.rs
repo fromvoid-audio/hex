@@ -4,8 +4,10 @@
 //! unfiltered by section while the mode stays armed. Ancestor groups of retained tracks
 //! stay visible; retained tracks expose all their clips,
 //! including outside the selected intervals. Edits retain canonical IDs/indices.
-//! A newly acknowledged track stays visible while it is the active track. This
-//! exception is view-only and ends on selection, section, focus-mode or document change.
+//! A newly acknowledged track, or an already-visible track that becomes empty
+//! while still selected in the same focused section(s), stays visible while it
+//! remains the active track. This exception is view-only and ends on selection,
+//! section, focus-mode or document change.
 //! Fold state is view-only: collapsed groups retain their row while hiding all
 //! descendants. Nested folds persist when an outer group is opened; document
 //! replacement clears them and deleted group identities are retired.

@@ -1170,3 +1170,87 @@ fn section_focus_tints_arranger_background_per_focused_section_color_and_clears_
     assert!(visual.debug_bounds(tint1).is_none());
     assert!(visual.debug_bounds(tint2).is_none());
 }
+
+#[gpui::test]
+fn selected_track_cleared_in_section_focus_stays_visible_until_deselected_or_section_changed(
+    cx: &mut TestAppContext,
+) {
+    let (mut visual, editor, mut f) = open(cx);
+    select_section(&mut visual, 0, false);
+    visual.simulate_keystrokes("q");
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert!(v.arrangement_focus.projection.enabled);
+        assert_eq!(v.arrangement_focus.projection.indices, [1, 3]);
+    });
+
+    // Select tracks[1], then clear its only clip in section 0 (delete):
+    // tracks[1] stays visible while still selected so the user can drop in a new sample.
+    let header_1 = visual
+        .debug_bounds(selector("track-name", f.tracks[1].value()))
+        .unwrap()
+        .center();
+    visual.simulate_click(header_1, Modifiers::default());
+    visual.run_until_parked();
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.selected_track, Some(f.tracks[1]));
+    });
+
+    f.model.execute(Command::RemoveClip(f.clips[0])).unwrap();
+    replace(&mut visual, &editor, f.model.project().clone());
+    assert!(
+        visual
+            .debug_bounds(selector("arrangement-track-header", f.tracks[1].value()))
+            .is_some(),
+        "empty track must remain visible in section focus while still selected"
+    );
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.arrangement_focus.projection.indices, [1, 3]);
+        assert_eq!(v.arrangement_revealed_track(), Some(f.tracks[1]));
+    });
+
+    // Selecting another track retires the pin and hides the empty track immediately.
+    let header_3 = visual
+        .debug_bounds(selector("track-name", f.tracks[3].value()))
+        .unwrap()
+        .center();
+    visual.simulate_click(header_3, Modifiers::default());
+    visual.run_until_parked();
+    assert!(
+        visual
+            .debug_bounds(selector("arrangement-track-header", f.tracks[1].value()))
+            .is_none(),
+        "empty track must hide once selection moves to another track"
+    );
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.selected_track, Some(f.tracks[3]));
+        assert_eq!(v.arrangement_focus.projection.indices, [3]);
+        assert_eq!(v.arrangement_revealed_track(), None);
+    });
+
+    // Muting the last clip on selected tracks[3] also keeps tracks[3] visible until
+    // the focused section changes.
+    f.model
+        .execute(Command::SetClipActive {
+            clip: f.clips[2],
+            active: false,
+        })
+        .unwrap();
+    replace(&mut visual, &editor, f.model.project().clone());
+    assert!(
+        visual
+            .debug_bounds(selector("arrangement-track-header", f.tracks[3].value()))
+            .is_some(),
+        "selected track whose clip was muted in section focus must stay visible"
+    );
+    editor.read_with(&visual, |v, _| {
+        assert_eq!(v.arrangement_focus.projection.indices, [3]);
+    });
+
+    // Switching to another section retires the pin so the empty track hides.
+    select_section(&mut visual, 1, false);
+    editor.read_with(&visual, |v, _| {
+        assert!(v.arrangement_focus.projection.indices.is_empty());
+        assert_eq!(v.arrangement_revealed_track(), None);
+    });
+}
