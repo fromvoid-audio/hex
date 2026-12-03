@@ -1,7 +1,9 @@
 //! Destination-only fade finalization after the source program's last read.
 //! Musical fades use bounded PCM on control. The callback sees an ordinary
 //! resident clip and never evaluates a project tempo map.
-use super::preview_peaks::{PeakBins, PreparedEventOccurrences, PreparedEventSourcePeaks};
+use super::preview_peaks::{
+    PeakBins, PeakSummary, PreparedEventOccurrences, PreparedEventSourcePeaks,
+};
 use super::{Audio, AudioClipEdit, AudioTransformPreparation, Clip, Invalid};
 use crate::{PreparedAudioPeak, PreparedAudioRepeat};
 use hex_project::{
@@ -58,6 +60,8 @@ pub(crate) fn materializes_musical_outer_fade(edit: &AudioClipEdit) -> bool {
 pub(crate) struct MusicalPeakCapture {
     limit: usize,
     pub(crate) destination: Vec<PreparedAudioPeak>,
+    pub(crate) destination_mean_squares: Vec<crate::Frame>,
+    pub(crate) destination_identical_channels: bool,
     pub(crate) event_source: Option<Arc<PreparedEventSourcePeaks>>,
     pub(crate) event_source_repeat: Option<PreparedAudioRepeat>,
     pub(crate) event_source_occurrences: Option<Arc<PreparedEventOccurrences>>,
@@ -71,29 +75,29 @@ impl AudioTransformPreparation {
         clip: &Clip,
         limit: usize,
         remaining_frames: &mut u64,
-    ) -> Vec<PreparedAudioPeak> {
+    ) -> PeakSummary {
         let duration = clip.end - clip.start;
         if duration > *remaining_frames || clip.audio.is_none() {
-            return Vec::new();
+            return PeakSummary::default();
         }
         let phase = match neutral_phase(clip) {
             Some(phase) => phase,
-            None => return Vec::new(),
+            None => return PeakSummary::default(),
         };
         let Ok(length) = usize::try_from(duration) else {
-            return Vec::new();
+            return PeakSummary::default();
         };
         let Some(mut peaks) = PeakBins::new(length, limit) else {
-            return Vec::new();
+            return PeakSummary::default();
         };
         *remaining_frames -= duration;
         for (index, frame) in (clip.start..clip.end).enumerate() {
             if index % 1024 == 0 && self.cancelled() {
-                return Vec::new();
+                return PeakSummary::default();
             }
             peaks.observe(index, clip.at(frame, phase));
         }
-        peaks.into_peaks()
+        peaks.into_summary()
     }
 
     /// Collect an optional display sidecar from the existing bake pass. A failed
@@ -201,7 +205,10 @@ impl AudioTransformPreparation {
             metadata.source_phase = 0;
         }
         if let Some(capture) = self.musical_peak_capture.borrow_mut().as_mut() {
-            capture.destination = peaks.map_or_else(Vec::new, PeakBins::into_peaks);
+            let summary = peaks.map_or_else(PeakSummary::default, PeakBins::into_summary);
+            capture.destination = summary.peaks;
+            capture.destination_mean_squares = summary.mean_squares;
+            capture.destination_identical_channels = summary.identical_channels;
             capture.event_source = event_source;
             capture.event_source_repeat = event_source_repeat;
             capture.event_source_occurrences = event_source_occurrences;

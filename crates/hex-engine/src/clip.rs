@@ -1065,6 +1065,10 @@ pub struct PreparedAudioClipView {
     /// Unweighted destination bins for a musical outer fade, including before
     /// the first fade or after a reset. Empty means capture was unavailable.
     pub neutral_musical_peaks: Vec<PreparedAudioPeak>,
+    /// Per-bin stereo mean-square energy paired with `neutral_musical_peaks`.
+    pub neutral_musical_mean_squares: Vec<Frame>,
+    /// True when every frame summarized into `neutral_musical_peaks` had identical L/R samples.
+    pub neutral_musical_identical_channels: bool,
     /// Single-source transformed processing clock, before event and root fades.
     pub event_source_peaks: Option<Arc<audio_transform::PreparedEventSourcePeaks>>,
     /// Loop read of those event peaks when all musical occurrences share their
