@@ -406,6 +406,7 @@ impl EditorView {
             .and_then(|key| self.browser_history_index(key, cx));
         self.browser.results_focused = selected.is_some();
         self.browser.selected_index = selected.unwrap_or(0);
+        self.browser.random_context_sample = None;
         self.browser.project_sample_selection = entry
             .position
             .selected

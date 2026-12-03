@@ -132,6 +132,7 @@ impl EditorView {
 
     pub(super) fn move_browser_selection(&mut self, next: bool, cx: &mut Context<Self>) {
         self.checkpoint_browser_history(cx);
+        let cleared_random = self.browser.random_context_sample.take().is_some();
         let previous = (self.browser.results_focused, self.browser.selected_index);
         let count = self.browser_result_count(cx);
         let project_samples = self.browser.section == BrowserSection::ProjectSamples;
@@ -159,7 +160,9 @@ impl EditorView {
             if self.browser.project_sample_selection != selection {
                 self.select_project_sample(selection, cx);
             }
-        } else if previous != (self.browser.results_focused, self.browser.selected_index) {
+        } else if cleared_random
+            || previous != (self.browser.results_focused, self.browser.selected_index)
+        {
             let path = self
                 .browser_selected_entry(cx)
                 .filter(|entry| entry.kind == EntryKind::WaveAudio)
@@ -250,6 +253,19 @@ impl EditorView {
         }
         // Escape clears the highlight but preserves row zero for arrow navigation.
         if !self.browser.results_focused {
+            return;
+        }
+        if let Some(entry) = self.browser.random_context_sample.clone() {
+            if !self
+                .browser
+                .search
+                .read(cx)
+                .focus_handle()
+                .is_focused(window)
+            {
+                self.insert_browser_audio(entry.path, cx);
+            }
+            cx.notify();
             return;
         }
         let Some(entry) = self.browser_selected_entry(cx) else {
@@ -364,6 +380,9 @@ impl EditorView {
         if !self.browser.results_focused {
             return None;
         }
+        if let Some(entry) = &self.browser.random_context_sample {
+            return Some(entry.path.clone());
+        }
         self.browser_selected_entry(cx)
             .filter(|entry| entry.kind == EntryKind::WaveAudio)
             .map(|entry| entry.path)
@@ -394,6 +413,7 @@ impl EditorView {
         selection: Option<BrowserItemKey>,
         cx: &App,
     ) {
+        self.browser.random_context_sample = None;
         let index = selection
             .as_ref()
             .and_then(|key| self.browser_history_index(key, cx));

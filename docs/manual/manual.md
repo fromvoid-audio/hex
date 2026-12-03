@@ -197,7 +197,7 @@ press `command+option+b` to toggle the left-hand browser. press `command+f` to f
 
 ## browsing places, folders, and samples
 
-- **keyboard navigation**: `up`/`down` moves through results, `right` previews the selected audio item, `left` collapses a folder, `r` jumps to a random sample, `return` activates or inserts the selection, and `escape` clears or cancels.
+- **keyboard navigation**: `up`/`down` moves through results, `right` previews the selected audio item, `left` collapses a folder, `r` jumps to a random sample in the visible folder listing, `cmd+r` plays a random sample from any subfolder in the active place and filter context without expanding folders, `return` activates or inserts the selection, and `escape` clears or cancels.
 - **bookmarking folders**: drag any folder from the results list onto **places** to bookmark it without moving it on disk. right-click a custom place to assign a persistent icon. if a bookmarked folder moves or is renamed, it shows **missing**—right-click and choose **relocate…** to point it at the new folder while preserving its position and icon.
 - **protected apple folders**: hex skips protected apple media containers cleanly and provides folder-access recovery prompts when macos privacy permissions are needed.
 - **moving files on disk**: drag a file result onto a named place or folder row on the same volume to move it on disk (collisions leave both files untouched).

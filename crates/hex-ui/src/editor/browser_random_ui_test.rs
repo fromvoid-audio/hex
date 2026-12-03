@@ -175,3 +175,246 @@ fn r_types_in_search_and_does_not_pick_from_arrangement_focus(cx: &mut TestAppCo
         0
     );
 }
+
+#[gpui::test]
+fn cmd_r_plays_random_samples_across_collapsed_subfolders_without_expanding_and_respects_place_scope(
+    cx: &mut TestAppContext,
+) {
+    cx.update(super::super::super::bind_editor_keys);
+    let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+
+    let place_a = directory.0.join("drums");
+    let kicks = place_a.join("kicks");
+    let snares = place_a.join("snares");
+    let place_b = directory.0.join("synths");
+    let pads = place_b.join("pads");
+    for dir in [&kicks, &snares, &pads] {
+        std::fs::create_dir_all(dir).expect("create subfolder");
+    }
+    let kick_path = kicks.join("kick1.wav");
+    let snare_path = snares.join("snare1.wav");
+    let pad_path = pads.join("pad1.wav");
+    for file in [&kick_path, &snare_path, &pad_path] {
+        std::fs::write(file, mono_pcm_wav(4_800)).expect("write wav fixture");
+    }
+    let catalog = hex_library::catalog::scan_samples(&[place_a.clone(), place_b.clone()]).catalog;
+
+    editor.update(visual, |view, cx| {
+        view.test_replace_sample_catalog(catalog);
+        view.browser.places = vec![place_a.clone(), place_b.clone()];
+        view.browser.section = BrowserSection::Place(place_a.clone());
+        view.browser.directory = place_a.clone();
+        view.browser.loading = false;
+        view.browser.error = None;
+        view.browser.listing = Some(DirectoryListing {
+            directory: place_a.clone(),
+            entries: vec![
+                LibraryEntry {
+                    name: "kicks".into(),
+                    path: kicks.clone(),
+                    kind: EntryKind::Directory,
+                },
+                LibraryEntry {
+                    name: "snares".into(),
+                    path: snares.clone(),
+                    kind: EntryKind::Directory,
+                },
+            ],
+            enumerated_entries: 2,
+            truncated: false,
+        });
+        view.browser.samples.invalidate_listing();
+        view.browser.reset_results();
+        view.browser.auto_audition = true;
+        view.browser.results_focused = true;
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| editor.read(cx).browser.results_focus.focus(window));
+
+    // Plain `r` remains scoped to the visible folder listing (only collapsed folders here).
+    visual.simulate_keystrokes("r");
+    visual.run_until_parked();
+    editor.read_with(visual, |view, cx| {
+        assert_eq!(view.browser.playback_generation, 0);
+        assert_eq!(view.browser_visible_entries(cx).len(), 2);
+    });
+
+    // `Cmd+R` picks across collapsed subfolders inside `place_a` without expanding them.
+    visual.simulate_keystrokes("cmd-r");
+    visual.run_until_parked();
+    let first_pick = editor.read_with(visual, |view, cx| {
+        let picked = view
+            .browser_selected_sample(cx)
+            .expect("cmd-r must select a sample");
+        assert!(
+            picked == kick_path || picked == snare_path,
+            "cmd-r must stay within the active place; got {picked:?}"
+        );
+        assert_ne!(picked, pad_path);
+        assert_eq!(
+            view.browser_visible_entries(cx).len(),
+            2,
+            "cmd-r must not expand collapsed folders"
+        );
+        assert_eq!(view.browser.playback_generation, 1);
+        assert_eq!(view.browser.playback_path.as_ref(), Some(&picked));
+        let highlighted = view.browser_selected_entry(cx).expect("highlighted folder");
+        assert_eq!(highlighted.kind, EntryKind::Directory);
+        assert!(picked.starts_with(&highlighted.path));
+        picked
+    });
+
+    // Second `Cmd+R` avoids immediate repeat and jumps to the other subfolder's sample.
+    visual.simulate_keystrokes("cmd-r");
+    visual.run_until_parked();
+    let second_pick = editor.read_with(visual, |view, cx| {
+        let picked = view
+            .browser_selected_sample(cx)
+            .expect("second cmd-r must select a sample");
+        assert!(picked == kick_path || picked == snare_path);
+        assert_ne!(picked, first_pick);
+        assert_eq!(view.browser_visible_entries(cx).len(), 2);
+        assert_eq!(view.browser.playback_generation, 2);
+        assert_eq!(view.browser.playback_path.as_ref(), Some(&picked));
+        picked
+    });
+
+    // `Right` replays the randomly picked sample without expanding its collapsed folder.
+    visual.simulate_keystrokes("right");
+    visual.run_until_parked();
+    editor.read_with(visual, |view, cx| {
+        assert_eq!(view.browser.playback_generation, 3);
+        assert_eq!(view.browser.playback_path.as_ref(), Some(&second_pick));
+        assert_eq!(view.browser_visible_entries(cx).len(), 2);
+    });
+
+    // `Down` clears the detached random context sample and resumes ordinary row navigation.
+    visual.simulate_keystrokes("down");
+    visual.run_until_parked();
+    editor.read_with(visual, |view, cx| {
+        assert!(view.browser.random_context_sample.is_none());
+        assert!(view.browser_selected_sample(cx).is_none());
+    });
+}
+
+#[gpui::test]
+fn cmd_r_respects_search_and_tag_filters_from_search_focus_and_preserves_editor_cmd_r(
+    cx: &mut TestAppContext,
+) {
+    cx.update(super::super::super::bind_editor_keys);
+    let (handle, editor, _, directory, _) = browser_drag_fixture(cx);
+    let visual = &mut VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+
+    let place_a = directory.0.join("drums");
+    let kicks = place_a.join("kicks");
+    let snares = place_a.join("snares");
+    let place_b = directory.0.join("synths");
+    let pads = place_b.join("pads");
+    for dir in [&kicks, &snares, &pads] {
+        std::fs::create_dir_all(dir).expect("create subfolder");
+    }
+    let kick_path = kicks.join("kick1.wav");
+    let snare_path = snares.join("snare1.wav");
+    let pad_path = pads.join("pad1.wav");
+    for file in [&kick_path, &snare_path, &pad_path] {
+        std::fs::write(file, mono_pcm_wav(4_800)).expect("write wav fixture");
+    }
+    let mut catalog =
+        hex_library::catalog::scan_samples(&[place_a.clone(), place_b.clone()]).catalog;
+    catalog.add_tag(&kick_path, "punchy").unwrap();
+    catalog.add_tag(&snare_path, "punchy").unwrap();
+    catalog.add_tag(&pad_path, "lush").unwrap();
+
+    editor.update(visual, |view, cx| {
+        view.test_replace_sample_catalog(catalog);
+        view.browser.places = vec![place_a.clone(), place_b.clone()];
+        view.browser.section = BrowserSection::Samples;
+        view.browser.directory = place_a.clone();
+        view.browser.loading = false;
+        view.browser.error = None;
+        view.browser.auto_audition = true;
+        view.browser.reset_results();
+        cx.notify();
+    });
+    visual.run_until_parked();
+
+    // Pressing `Cmd+R` directly while focused in browser search uses the search filter.
+    let search = visual.debug_bounds("browser-search").unwrap().center();
+    visual.simulate_click(search, Modifiers::default());
+    visual.simulate_keystrokes("p a d");
+    visual.run_until_parked();
+    visual.simulate_keystrokes("cmd-r");
+    visual.run_until_parked();
+    editor.read_with(visual, |view, cx| {
+        assert_eq!(view.browser_selected_sample(cx).as_ref(), Some(&pad_path));
+        assert_eq!(view.browser.playback_generation, 1);
+        assert_eq!(view.browser.playback_path.as_ref(), Some(&pad_path));
+    });
+
+    // Switching to a tag filter shrinks the Cmd+R pool to matching tagged samples only.
+    editor.update(visual, |view, cx| {
+        view.browser.search.update(cx, |input, cx| input.clear(cx));
+        view.browser.samples.tag_filter = Some("punchy".into());
+        view.browser.samples.invalidate_visible();
+        cx.notify();
+    });
+    visual.run_until_parked();
+    for step in 2..=5 {
+        visual.simulate_keystrokes("cmd-r");
+        visual.run_until_parked();
+        editor.read_with(visual, |view, cx| {
+            let picked = view.browser_selected_sample(cx).expect("tagged sample");
+            assert!(
+                picked == kick_path || picked == snare_path,
+                "tag filter must exclude untagged/other-tag samples; got {picked:?}"
+            );
+            assert_eq!(view.browser.playback_generation, step);
+        });
+    }
+
+    // Empty filter context leaves selection and playback unchanged.
+    editor.update(visual, |view, cx| {
+        view.browser
+            .search
+            .update(cx, |input, cx| input.set_text("no-such-sample", cx));
+        cx.notify();
+    });
+    visual.run_until_parked();
+    let before_empty = editor.read_with(visual, |view, _| {
+        (
+            view.browser.playback_generation,
+            view.browser.playback_path.clone(),
+        )
+    });
+    visual.update(|window, cx| editor.read(cx).browser.results_focus.focus(window));
+    visual.simulate_keystrokes("cmd-r");
+    visual.run_until_parked();
+    editor.read_with(visual, |view, _| {
+        assert_eq!(
+            (
+                view.browser.playback_generation,
+                view.browser.playback_path.clone(),
+            ),
+            before_empty
+        );
+    });
+
+    // Outside browser focus (`hex_editor`), `Cmd+R` does not trigger browser random playback.
+    editor.update(visual, |view, cx| {
+        view.browser.search.update(cx, |input, cx| input.clear(cx));
+        view.browser.samples.tag_filter = None;
+        view.browser.samples.invalidate_visible();
+        cx.notify();
+    });
+    visual.run_until_parked();
+    visual.update(|window, cx| editor.read(cx).focus.focus(window));
+    visual.simulate_keystrokes("cmd-r");
+    visual.run_until_parked();
+    editor.read_with(visual, |view, _| {
+        assert_eq!(view.browser.playback_generation, before_empty.0);
+    });
+}

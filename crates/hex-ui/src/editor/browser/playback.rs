@@ -676,6 +676,8 @@ impl EditorView {
             if let Some(key) = self.browser_selected_item(cx) {
                 self.play_browser_project_sample_from(&key, 0.0, cx);
             }
+        } else if let Some(entry) = self.browser.random_context_sample.clone() {
+            self.play_browser_sample(entry.path, cx);
         } else if let Some(entry) = self.browser_selected_entry(cx) {
             match entry.kind {
                 EntryKind::WaveAudio => self.play_browser_sample(entry.path, cx),

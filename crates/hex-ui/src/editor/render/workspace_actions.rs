@@ -157,6 +157,11 @@ impl EditorView {
             }),
         )
         .on_action(cx.trace(
+            |view, _: &super::super::BrowserRandomSampleInContext, window, cx| {
+                view.browser_random_sample_in_context(window, cx);
+            },
+        ))
+        .on_action(cx.trace(
             |view, _: &super::super::BrowserPreviewSelected, window, cx| {
                 view.browser_preview_selected(window, cx);
             },

@@ -39,6 +39,8 @@ impl EditorView {
     ) -> Div {
         let entry = if self.browser.section == BrowserSection::Instruments {
             None
+        } else if let Some(random_entry) = self.browser.random_context_sample.clone() {
+            Some(random_entry)
         } else {
             self.browser_selected_entry(cx)
         };
