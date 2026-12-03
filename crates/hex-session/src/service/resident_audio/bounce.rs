@@ -146,20 +146,28 @@ pub(in crate::service) fn bounce_arrangement(
     let streamed = sink.streamed_bouncer();
     let sink = std::cell::RefCell::new(sink);
     let captured = target.clone();
-    let result = session.bounce_arrangement_using(
+    // Streaming float32 bounce caps per-item render staging RAM at 2 MiB
+    // (262,144 stereo float32 frames; longer bounces stream directly to disk).
+    const MAX_PER_ITEM_RENDER_STAGING_BYTES: usize =
+        262_144 * std::mem::size_of::<hex_engine::Frame>();
+    let result = session.bounce_arrangement_parallel_using(
         target,
         in_place,
         directory,
         control,
-        |session, project, allowance_frames| {
+        |session, project, _, retained_resident_frames, in_flight_bytes| {
+            use crate::arrangement_bounce::{PrepareBounceError, PreparedBounceWork};
             let mut sink = sink
                 .try_borrow_mut()
-                .map_err(|_| "bounce sink already borrowed")?;
+                .map_err(|_| PrepareBounceError::Fatal("bounce sink already borrowed".into()))?;
             let inputs = session
                 .resident_seek_inputs(admission, current.as_ref(), None)
-                .map_err(|e| e.to_string())?;
-            let waveforms =
-                std::cell::RefCell::new(session.audio_clip_waveforms().map_err(|e| e.to_string())?);
+                .map_err(|e| PrepareBounceError::Fatal(e.to_string()))?;
+            let waveforms = std::cell::RefCell::new(
+                session
+                    .audio_clip_waveforms()
+                    .map_err(|e| PrepareBounceError::Fatal(e.to_string()))?,
+            );
             let effect_input = |project| ResidentEffectPreparation {
                 import_cancellation: None,
                 project,
@@ -176,9 +184,18 @@ pub(in crate::service) fn bounce_arrangement(
                 &effect_input(project),
                 cancellation,
                 &mut **sink,
-            )?;
+            )
+            .map_err(PrepareBounceError::Fatal)?;
             let project = captured.as_ref().unwrap_or(project);
-            let mut offline = sink.prepare_offline_bounce(effect_input(project), control)?;
+            let mut offline = sink
+                .prepare_offline_bounce(effect_input(project), control)
+                .map_err(|error| {
+                    if error.contains("limit reached") || error.contains("storage unavailable") {
+                        PrepareBounceError::Backpressure(error)
+                    } else {
+                        PrepareBounceError::Fatal(error)
+                    }
+                })?;
             let media = session.media_bank();
             let mut isolated = inputs
                 .prepare_with_gain(
@@ -196,17 +213,33 @@ pub(in crate::service) fn bounce_arrangement(
                     },
                     context,
                 )
-                .map_err(|e| e.to_string())?;
+                .map_err(|error| {
+                    if matches!(
+                        error,
+                        SessionError::NativeResource(
+                            hex_engine::native_device_resources::ResourcePreparationError::Storage(
+                                hex_engine::AudioStorageError::ReservationExceeded
+                            )
+                        )
+                    ) {
+                        PrepareBounceError::Backpressure(error.to_string())
+                    } else {
+                        PrepareBounceError::Fatal(error.to_string())
+                    }
+                })?;
             isolated.inputs = RuntimeInputs::default();
             if let Some(owner) = offline.as_mut() {
-                owner.finalize_on_control(&isolated.prepared, control)?;
+                owner
+                    .finalize_on_control(&isolated.prepared, control)
+                    .map_err(PrepareBounceError::Fatal)?;
             }
 
-            let runtime =
+            let item_runtime =
                 hex_engine::SessionPlayback::linear_export_runtime_allowance(&isolated.prepared)
-                    .map_err(|e| e.to_string())?
+                    .map_err(|e| PrepareBounceError::Fatal(e.to_string()))?
                     .checked_add(
-                        hex_export::control_storage_allowance(None).map_err(|e| e.to_string())?,
+                        hex_export::control_storage_allowance(None)
+                            .map_err(|e| PrepareBounceError::Fatal(e.to_string()))?,
                     )
                     .and_then(|n| n.checked_add(sink.native_sampler_hold().construction_bytes))
                     .and_then(|n| {
@@ -216,11 +249,23 @@ pub(in crate::service) fn bounce_arrangement(
                                 .map_or(0, |owner| owner.retained_data_bytes()),
                         )
                     })
-                    .ok_or("bounce runtime allowance overflows")?;
-            let construction = usize::try_from(allowance_frames)
+                    .ok_or_else(|| {
+                        PrepareBounceError::Fatal("bounce runtime allowance overflows".into())
+                    })?;
+            let runtime = in_flight_bytes.checked_add(item_runtime).ok_or_else(|| {
+                PrepareBounceError::Backpressure("bounce runtime allowance overflows".into())
+            })?;
+            let retained_resident_bytes = usize::try_from(retained_resident_frames)
                 .ok()
-                .and_then(|n| n.checked_mul(std::mem::size_of::<hex_engine::Frame>() * 4))
-                .ok_or("bounce construction allowance overflows")?;
+                .and_then(|n| n.checked_mul(std::mem::size_of::<hex_engine::Frame>()))
+                .ok_or_else(|| {
+                    PrepareBounceError::Fatal("bounce construction allowance overflows".into())
+                })?;
+            let construction = retained_resident_bytes
+                .checked_add(MAX_PER_ITEM_RENDER_STAGING_BYTES)
+                .ok_or_else(|| {
+                    PrepareBounceError::Fatal("bounce construction allowance overflows".into())
+                })?;
             inputs
                 .admit_with_requirements(
                     &isolated.resources,
@@ -230,13 +275,29 @@ pub(in crate::service) fn bounce_arrangement(
                     construction,
                     isolated.file_requirements(),
                 )
-                .map_err(|e| e.to_string())?;
+                .map_err(|error| {
+                    if matches!(
+                        error,
+                        SessionError::NativeResource(
+                            hex_engine::native_device_resources::ResourcePreparationError::Storage(
+                                hex_engine::AudioStorageError::ReservationExceeded
+                            )
+                        )
+                    ) {
+                        PrepareBounceError::Backpressure(error.to_string())
+                    } else {
+                        PrepareBounceError::Fatal(error.to_string())
+                    }
+                })?;
             let files = crate::arrangement_bounce::streamed::BounceRevision::capture(
                 Arc::clone(&isolated.prepared),
                 &session.verified_sources,
             )
             .files;
-            Ok((isolated, files, offline))
+            Ok(PreparedBounceWork {
+                runtime: (isolated, files, offline),
+                runtime_bytes: item_runtime,
+            })
         },
         |path, (isolated, files, mut offline), _, item, tails, control| {
             crate::arrangement_bounce::streamed::render(

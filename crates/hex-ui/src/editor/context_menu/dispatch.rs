@@ -131,12 +131,12 @@ impl EditorView {
             EditorContextAction::DevicePreset(target) => {
                 self.perform_device_preset_action(target, cx)
             }
-            EditorContextAction::BounceTrack {
+            EditorContextAction::BounceTracks {
                 generation,
                 revision,
-                track,
+                tracks,
             } => {
-                self.bounce_track_in_place(track, generation, revision);
+                self.bounce_tracks_in_place(tracks.ids(), generation, revision);
                 cx.notify();
             }
             EditorContextAction::TrackClipboard {
@@ -398,14 +398,18 @@ impl EditorView {
                 EditorContextAction::RelocateBrowserPlace(path) => {
                     !self.browser_place_relocatable(path)
                 }
-                EditorContextAction::BounceTrack {
+                EditorContextAction::BounceTracks {
                     generation,
                     revision,
-                    track,
+                    tracks,
                 } => {
                     *generation != self.project_generation
                         || self.state.as_ref().is_none_or(|s| {
-                            s.revision != *revision || s.project.track(*track).is_none()
+                            s.revision != *revision
+                                || tracks
+                                    .ids()
+                                    .iter()
+                                    .any(|track| s.project.track(*track).is_none())
                         })
                 }
                 EditorContextAction::TrackClipboard {

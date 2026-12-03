@@ -104,15 +104,10 @@ fn save_and_reopen(service: &Service, path: PathBuf) -> Event {
 /// One import serves every resident-document check: each long-source waveform
 /// pass dominates this test's time in unoptimized builds.
 #[test]
-fn resident_document_streams_long_source_reopens_it_and_refuses_resident_bounces() {
+fn resident_document_streams_long_source_reopens_it_and_refuses_bounces_without_streamed_bouncer() {
     let files = Files::new();
-    // Past both the 8M-frame resident decode cap and the 8M-frame bounce budget.
-    let frames = u32::try_from(
-        IMPORT_FRAME_LIMIT
-            .max(usize::try_from(hex_project::MAX_ARRANGEMENT_BOUNCE_FRAMES).unwrap()),
-    )
-    .unwrap()
-        + 48_000;
+    // Past the 8M-frame resident decode cap: streams on import and reopen.
+    let frames = u32::try_from(IMPORT_FRAME_LIMIT).unwrap() + 48_000;
     let path = files.long_wav("long.wav", frames);
     let original = fs::read(&path).unwrap();
     let service = service_in(DocumentAudioMode::Resident);
@@ -132,7 +127,8 @@ fn resident_document_streams_long_source_reopens_it_and_refuses_resident_bounces
     let track = imported.state.project.tracks()[0].id();
     let clip = clip.id();
     let whole = hex_project::TimeRange::new(vec![track], 0, u64::from(frames)).unwrap();
-    // Bounce, clip bounce and grouping/consolidation all render resident PCM.
+    // Without a host streamed bouncer, bouncing a streamed clip refuses cleanly
+    // without mutating project state or history.
     for (target, in_place) in [
         (hex_project::BounceTarget::Track(track), true),
         (hex_project::BounceTarget::Clips(vec![clip]), false),
@@ -157,12 +153,8 @@ fn resident_document_streams_long_source_reopens_it_and_refuses_resident_bounces
             .unwrap();
         let refused = next(&service);
         assert!(
-            refused
-                .error
-                .as_deref()
-                .is_some_and(|e| e.contains("frame budget")),
-            "{target:?} must refuse against the resident budget, got {:?}",
-            refused.error
+            refused.error.is_some(),
+            "{target:?} must refuse cleanly without a streamed bouncer"
         );
         assert_eq!(refused.state.project, imported.state.project);
         assert_eq!(refused.state.revision, imported.state.revision);

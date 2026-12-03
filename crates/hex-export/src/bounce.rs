@@ -1,6 +1,12 @@
 //! Bounded float WAV source bounce with source loops and create-new publication.
 use super::*;
 mod buffered;
+mod streaming;
+
+/// Bounces up to 262,144 frames (2 MiB of stereo float32 PCM, ~5.5 s at 48 kHz)
+/// stage in memory before `publish_encoded`; longer bounces stream directly to a
+/// temporary float32 WAV file with O(1) RAM and O(1) tail truncation.
+const IN_MEMORY_BOUNCE_THRESHOLD_FRAMES: u64 = 262_144;
 
 /// Maximum release tail after the selected clip span, in seconds. Session
 /// preparation reserves the same allowance before rendering or adopting media.
@@ -278,10 +284,90 @@ impl RenderInputs<'_, '_, '_> {
     }
 }
 
+enum BounceSampleSink<'a> {
+    InMemory(buffered::Samples<'a>),
+    Streamed(streaming::StreamedFloat32Sink<'a>),
+}
+
+impl<'a> BounceSampleSink<'a> {
+    fn new(
+        path: &'a Path,
+        rate: u32,
+        frames: u64,
+        maximum: u64,
+        control: &'a ExportControl,
+        in_memory_threshold: u64,
+    ) -> Result<Self, ExportError> {
+        if maximum <= in_memory_threshold {
+            Ok(Self::InMemory(buffered::Samples::new(
+                frames, maximum, control,
+            )?))
+        } else {
+            Ok(Self::Streamed(streaming::StreamedFloat32Sink::new(
+                path, rate, control,
+            )?))
+        }
+    }
+
+    fn len(&self) -> u64 {
+        match self {
+            Self::InMemory(audio) => audio.len() as u64,
+            Self::Streamed(sink) => sink.len(),
+        }
+    }
+
+    fn append(&mut self, block: &[hex_engine::Frame]) -> Result<(), ExportError> {
+        match self {
+            Self::InMemory(audio) => audio.append(block),
+            Self::Streamed(sink) => sink.append(block),
+        }
+    }
+
+    fn finish(
+        self,
+        path: &Path,
+        rate: u32,
+        start: u64,
+        final_frames: u64,
+    ) -> Result<ExportReport, ExportError> {
+        match self {
+            Self::InMemory(mut audio) => {
+                let end = usize::try_from(final_frames)
+                    .map_err(|_| ExportError::Invalid("bounce sample offset overflows"))?;
+                audio.truncate(end);
+                publish_encoded(
+                    path,
+                    rate,
+                    start,
+                    final_frames,
+                    &Publication::CreateNew,
+                    ExportFormat::Float32,
+                    || Ok(audio),
+                )
+            }
+            Self::Streamed(sink) => sink.finish_and_publish(final_frames),
+        }
+    }
+}
+
 fn render_arrangement_bounce_partitioned(
+    spec: BounceSpec<'_>,
+    inputs: RenderInputs<'_, '_, '_>,
+    block_frames: usize,
+) -> Result<ExportReport, ExportError> {
+    render_arrangement_bounce_partitioned_with_threshold(
+        spec,
+        inputs,
+        block_frames,
+        IN_MEMORY_BOUNCE_THRESHOLD_FRAMES,
+    )
+}
+
+fn render_arrangement_bounce_partitioned_with_threshold(
     spec: BounceSpec<'_>,
     mut inputs: RenderInputs<'_, '_, '_>,
     block_frames: usize,
+    in_memory_threshold: u64,
 ) -> Result<ExportReport, ExportError> {
     let BounceSpec {
         path,
@@ -373,14 +459,15 @@ fn render_arrangement_bounce_partitioned(
             || Ok(ExactResidentBounce { playback, control }),
         );
     }
-    let mut audio = buffered::Samples::new(frames, maximum, control)?;
-    let mut rendered = 0;
+    let mut audio =
+        BounceSampleSink::new(path, rate, frames, maximum, control, in_memory_threshold)?;
+    let mut rendered = 0_u64;
     let mut quiet_frames = 0_u64;
     let mut tail_quiescent = false;
     let mut quiet_source_at = None;
     let mut quiet_start = None;
     let mut last_audible_block_end = frames;
-    let mut last_audible_end = None;
+    let mut last_audible_end: Option<u64> = None;
     let stopped_quiescent = loop {
         control.check()?;
         let boundary = if rendered < frames { frames } else { maximum };
@@ -408,7 +495,7 @@ fn render_arrangement_bounce_partitioned(
                 && let Some(last) = audible
             {
                 last_audible_block_end = rendered;
-                last_audible_end = Some(audio.len() - count + last + 1);
+                last_audible_end = Some(audio.len() - count as u64 + last as u64 + 1);
             }
             let was_quiescent = tail_quiescent;
             let source_quiescent = playback.arrangement_bounce_is_quiescent();
@@ -446,40 +533,24 @@ fn render_arrangement_bounce_partitioned(
     if let Some(pages) = inputs.pages {
         pages.finish(control)?;
     }
+    let mut final_frames = rendered;
     if include_tails {
         // Extra latency-drain blocks only verify that hidden compensation
         // buffers are empty. Do not turn their silence into additional padding.
+        let mut available = audio.len();
         if stopped_quiescent && let Some(start) = quiet_start {
-            let limit = start.max(last_audible_block_end).min(rendered);
-            audio.truncate(
-                usize::try_from(limit)
-                    .map_err(|_| ExportError::Invalid("bounce sample offset overflows"))?,
-            );
+            available = start.max(last_audible_block_end).min(rendered);
         }
-        let selected = usize::try_from(frames)
-            .map_err(|_| ExportError::Invalid("bounce sample offset overflows"))?;
-        let end = if let Some(audible_end) = last_audible_end {
+        final_frames = if let Some(audible_end) = last_audible_end {
             // Round the 50 ms padding up to a whole frame, bounded by audio
             // already rendered. This never extends the original 30-second cap.
-            let padding = usize::try_from(rate.div_ceil(20))
-                .map_err(|_| ExportError::Invalid("bounce tail padding overflows"))?;
-            audible_end.saturating_add(padding).min(audio.len())
+            let padding = u64::from(rate.div_ceil(20));
+            audible_end.saturating_add(padding).min(available)
         } else {
-            selected
+            frames
         };
-        audio.truncate(end);
-        rendered =
-            u64::try_from(end).map_err(|_| ExportError::Invalid("bounce frame count overflows"))?;
     }
-    publish_encoded(
-        path,
-        rate,
-        start,
-        rendered,
-        &Publication::CreateNew,
-        ExportFormat::Float32,
-        || Ok(audio),
-    )
+    audio.finish(path, rate, start, final_frames)
 }
 
 /// Exact resident ranges have a known WAV length and need no PCM staging.
