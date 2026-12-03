@@ -4,6 +4,36 @@ use super::super::EditorView;
 use gpui::{Context, MouseButton, MouseUpEvent, prelude::*};
 
 impl EditorView {
+    /// Handle unmodified Spacebar transport toggles from `EditorView` or a
+    /// sibling device overlay without altering keyboard focus.
+    pub(in crate::editor) fn handle_space_key_down(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if super::super::device_panel::picker_is_open(self) {
+            return false;
+        }
+        if event.keystroke.key == "space"
+            && event.keystroke.modifiers == gpui::Modifiers::default()
+            && !window.context_stack().iter().any(|context| {
+                context.contains("hex_text_editing")
+                    || context.contains("hex_text_input")
+                    || context.contains("hex_browser_search")
+                    || context.contains("hex_modulator_slot")
+            })
+        {
+            if !event.is_held {
+                let _scope = crate::diagnostics::action_scope(cx, "hex_editor::TogglePlay");
+                self.toggle_play_with_clip_cursor(self.focused_clip_editor_play_start(window));
+                cx.notify();
+            }
+            return true;
+        }
+        false
+    }
+
     pub(super) fn attach_root_pointer_and_key_handlers(
         root: gpui::Div,
         cx: &mut Context<Self>,
@@ -273,20 +303,7 @@ impl EditorView {
                 cx.stop_propagation();
                 return;
             }
-            if event.keystroke.key == "space"
-                && event.keystroke.modifiers == gpui::Modifiers::default()
-                && !window.context_stack().iter().any(|context| {
-                    context.contains("hex_text_editing")
-                        || context.contains("hex_text_input")
-                        || context.contains("hex_browser_search")
-                        || context.contains("hex_modulator_slot")
-                })
-            {
-                if !event.is_held {
-                    let _scope = crate::diagnostics::action_scope(cx, "hex_editor::TogglePlay");
-                    view.toggle_play_with_clip_cursor(view.focused_clip_editor_play_start(window));
-                    cx.notify();
-                }
+            if view.handle_space_key_down(event, window, cx) {
                 cx.stop_propagation();
                 return;
             }
