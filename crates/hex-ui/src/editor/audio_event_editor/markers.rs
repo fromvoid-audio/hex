@@ -102,10 +102,7 @@ impl<'a> EventWarp<'a> {
                 clock: EventWarpClock::Beats,
             });
         }
-        let source = events
-            .sources
-            .iter()
-            .find(|source| source.id == event.source)?;
+        let source = events.retained_source(event.source)?;
         let edit = source.clip.audio_edit()?;
         if source.clip.looping()
             || source.clip.has_retained_audio_roots()
@@ -316,7 +313,7 @@ impl EditorView {
     ) -> Option<BeatTime> {
         let clip = self.warp_event_clip()?;
         EventWarp::new(
-            &clip.editable_audio_events().ok()?,
+            clip.editable_audio_events_view().ok()?.as_ref(),
             &clip.audio_event_root(),
             event,
         )?
@@ -332,7 +329,7 @@ impl EditorView {
         let Some(clip) = self.warp_event_clip() else {
             return;
         };
-        let Ok(events) = clip.editable_audio_events() else {
+        let Ok(events) = clip.editable_audio_events_view() else {
             return;
         };
         let root = clip.audio_event_root();
@@ -382,7 +379,7 @@ impl EditorView {
             return;
         }
         let beat = if let Some(event) = event {
-            clip.editable_audio_events().ok().and_then(|events| {
+            clip.editable_audio_events_view().ok().and_then(|events| {
                 let target = EventWarp::new(&events, &root, event)?;
                 target.settings().beat_for_source_frame(source_frame).ok()
             })
