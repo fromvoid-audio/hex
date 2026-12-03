@@ -10,6 +10,7 @@ pub(super) struct Restore {
     source: hex_audio::prepared::AppliedAudioSource,
     fence: StoppedEditFence,
     stage: Stage,
+    prepared_sources: Vec<bool>,
     result: Option<Result<(), String>>,
     submitted: Option<u64>,
 }
@@ -22,7 +23,7 @@ enum Stage {
     Renew(usize),
     Reactivate(Binding),
     RefreshLatency(Binding),
-    Prepare(usize),
+    Prepare,
     Ready,
 }
 impl Stage {
@@ -173,6 +174,7 @@ impl Plugins {
             source,
             fence,
             stage: Stage::Fence,
+            prepared_sources: Vec::new(),
             result: None,
             submitted: None,
         });
@@ -245,220 +247,262 @@ impl Plugins {
         if restore.result.is_some() {
             return;
         }
-        let result = (|| {
-            if context != Some(restore.context)
-                || control.output_identity() != Some(restore.source.output_identity)
-            {
-                return Err("stopped vst3 restore source changed".into());
-            }
-            match restore.stage {
-                Stage::Fence => match control.stopped_edit_fence_state(restore.fence) {
-                    StoppedEditFenceState::Pending => {}
-                    StoppedEditFenceState::Refused => {
-                        // The editor holds Play until this restore settles;
-                        // another transport source started playback first.
-                        return Err("playback started before vst3 effects were restored".into());
-                    }
-                    StoppedEditFenceState::Ready => {
-                        let hold_release_deadline = std::time::Instant::now()
-                            .checked_add(PREPARATION_TIMEOUT)
-                            .ok_or("stopped vst3 editor hold deadline unavailable")?;
-                        restore.stage = Stage::Return {
-                            hold_release_deadline,
-                        };
-                    }
-                },
-                // The original controller must settle its exact release and any
-                // in-flight controller query before returning the endpoint and
-                // quiescing/reusing the SDK child.
-                Stage::Return {
-                    hold_release_deadline,
-                } if self.editor_close.is_some()
-                    || self.replay_editor_hold.is_some()
-                    || pending_controller_query =>
+        let result = (|| -> Result<bool, String> {
+            loop {
+                if context != Some(restore.context)
+                    || control.output_identity() != Some(restore.source.output_identity)
                 {
-                    if std::time::Instant::now() >= hold_release_deadline {
-                        return Err(
-                            "could not confirm release of the original vst3 editor hold".into()
-                        );
-                    }
+                    return Err("stopped vst3 restore source changed".into());
                 }
-                Stage::Return { .. } => match control
-                    .return_stopped_ordinary_native_epoch_runtime(restore.source, restore.fence)
-                {
-                    Ok(()) => restore.stage = Stage::Renew(0),
-                    Err("native epoch publication is busy") => {}
-                    Err(reason) => return Err(reason.into()),
-                },
-                Stage::Renew(index) => {
-                    if let Some(source) = self.sources.get_mut(index) {
-                        if source.accepted && !source.retiring {
-                            let output_id = restore.source.output_identity;
-                            if self.degraded.is_binding_degraded(output_id, source.binding) {
-                                source.accepted = false;
-                                source.retiring = true;
-                                restore.stage = Stage::Renew(index + 1);
-                                return Ok(false);
-                            }
-                            let lease = source.editor_retirement.lease.as_mut().ok_or(
-                                "stopped vst3 restore lost its editor receipt reservation",
-                            )?;
-                            match control.quiesce_native_source_with_editor_reservation(
-                                source.binding,
-                                source.binding.graph,
-                                lease,
-                            ) {
-                                Ok(binding) => {
-                                    let previous = source.binding;
-                                    source.binding = binding;
-                                    source.queued = false;
-                                    for pending in &mut self.sources {
-                                        pending.editor_retirement.renew_successor(
-                                            previous,
-                                            binding,
-                                            restore.context,
-                                        );
-                                    }
-                                    // Deactivate/reactivate the stopped component on
-                                    // the main lane so VST3 effects flush reverb/delay
-                                    // DSP buffers before the next transport start.
-                                    restore.stage = Stage::Reactivate(binding);
-                                    return Ok(false);
-                                }
-                                Err(
-                                    "native preparation is busy"
-                                    | "native parameter mailbox is busy"
-                                    | "native epoch requires parameter input terminal"
-                                    | "native epoch requires original graph and endpoint return",
-                                ) => return Ok(false),
-                                Err("native epoch output is closing") => {
-                                    return Err("native epoch output is closing".into());
-                                }
-                                Err(reason) => {
-                                    // Isolate this single failed/revoked plugin so healthy
-                                    // plugins continue their stopped epoch renewal cleanly.
-                                    let diagnostic = control
-                                        .take_native_source_failure_diagnostic(source.binding)
-                                        .unwrap_or_else(|| reason.to_owned());
-                                    degrade_restore_source(
-                                        source,
-                                        &mut self.degraded,
-                                        &mut self.degraded_changed,
-                                        output_id,
-                                        restore.context.project_generation,
-                                        diagnostic.as_str(),
-                                    );
-                                }
-                            }
+                match restore.stage {
+                    Stage::Fence => match control.stopped_edit_fence_state(restore.fence) {
+                        StoppedEditFenceState::Pending => return Ok(false),
+                        StoppedEditFenceState::Refused => {
+                            // The editor holds Play until this restore settles;
+                            // another transport source started playback first.
+                            return Err("playback started before vst3 effects were restored".into());
                         }
-                        restore.stage = Stage::Renew(index + 1);
-                    } else {
-                        restore.stage = Stage::Prepare(0);
-                    }
-                }
-                Stage::Reactivate(binding) => {
-                    let index = self
-                        .sources
-                        .iter()
-                        .position(|source| source.binding == binding && !source.retiring)
-                        .ok_or("vst3 reactivation source changed")?;
-                    match control.reactivate_native_source_on_control(binding) {
-                        Ok(Some(_)) => {
-                            restore.stage = next_stage_after_reactivate(
-                                index,
-                                binding,
-                                self.sources[index].observes_latency,
+                        StoppedEditFenceState::Ready => {
+                            let hold_release_deadline = std::time::Instant::now()
+                                .checked_add(PREPARATION_TIMEOUT)
+                                .ok_or("stopped vst3 editor hold deadline unavailable")?;
+                            restore.stage = Stage::Return {
+                                hold_release_deadline,
+                            };
+                        }
+                    },
+                    // The original controller must settle its exact release and any
+                    // in-flight controller query before returning the endpoint and
+                    // quiescing/reusing the SDK child.
+                    Stage::Return {
+                        hold_release_deadline,
+                    } if self.editor_close.is_some()
+                        || self.replay_editor_hold.is_some()
+                        || pending_controller_query =>
+                    {
+                        if std::time::Instant::now() >= hold_release_deadline {
+                            return Err(
+                                "could not confirm release of the original vst3 editor hold".into(),
                             );
                         }
-                        Err("native preparation is busy") => {}
-                        Err("native reactivation output is closing") => {
-                            return Err("native reactivation output is closing".into());
-                        }
-                        Ok(None) | Err(_) => {
-                            let reason = control
-                                .native_source_preparation_error(binding)
-                                .unwrap_or_else(|| "vst3 reactivation refused".into());
-                            degrade_restore_source(
-                                &mut self.sources[index],
-                                &mut self.degraded,
-                                &mut self.degraded_changed,
-                                restore.source.output_identity,
-                                restore.context.project_generation,
-                                reason.as_str(),
-                            );
-                            restore.stage = Stage::Renew(index + 1);
-                        }
-                    }
-                }
-                Stage::RefreshLatency(binding) => {
-                    let index = self
-                        .sources
-                        .iter()
-                        .position(|source| source.binding == binding && !source.retiring)
-                        .ok_or("vst3 latency source changed")?;
-                    match control.settle_native_latency_on_control(binding) {
-                        Ok(Some(_)) => restore.stage = Stage::Renew(index + 1),
-                        Err("native preparation is busy") => {}
-                        Err("native reactivation output is closing") => {
-                            return Err("native reactivation output is closing".into());
-                        }
-                        Ok(None) | Err(_) => {
-                            let reason = control
-                                .native_source_preparation_error(binding)
-                                .unwrap_or_else(|| "vst3 latency reactivation refused".into());
-                            degrade_restore_source(
-                                &mut self.sources[index],
-                                &mut self.degraded,
-                                &mut self.degraded_changed,
-                                restore.source.output_identity,
-                                restore.context.project_generation,
-                                reason.as_str(),
-                            );
-                            restore.stage = Stage::Renew(index + 1);
-                        }
-                    }
-                }
-                Stage::Prepare(index) => {
-                    let Some(source) = self.sources.get_mut(index) else {
-                        restore.stage = Stage::Ready;
-                        return Ok(true);
-                    };
-                    if !source.accepted || source.retiring {
-                        restore.stage = Stage::Prepare(index + 1);
                         return Ok(false);
                     }
-                    #[cfg(not(all(test, feature = "allocation-probe")))]
-                    let presentation = None;
-                    #[cfg(all(test, feature = "allocation-probe"))]
-                    let presentation = self.presentation;
-                    let host = self
-                        .host
-                        .as_ref()
-                        .ok_or("qualified vst3 helper unavailable")?;
-                    match advance_source(host, presentation, control, source) {
-                        Ok(Some(_)) => restore.stage = Stage::Prepare(index + 1),
-                        Ok(None) => {}
-                        Err(reason) => {
-                            if control.output_identity() != Some(restore.source.output_identity) {
-                                return Err(reason);
+                    Stage::Return { .. } => match control
+                        .return_stopped_ordinary_native_epoch_runtime(restore.source, restore.fence)
+                    {
+                        Ok(()) => restore.stage = Stage::Renew(0),
+                        Err("native epoch publication is busy") => return Ok(false),
+                        Err(reason) => return Err(reason.into()),
+                    },
+                    Stage::Renew(index) => {
+                        if let Some(source) = self.sources.get_mut(index) {
+                            if source.accepted && !source.retiring {
+                                let output_id = restore.source.output_identity;
+                                if self.degraded.is_binding_degraded(output_id, source.binding) {
+                                    source.accepted = false;
+                                    source.retiring = true;
+                                    restore.stage = Stage::Renew(index + 1);
+                                    continue;
+                                }
+                                let lease = source.editor_retirement.lease.as_mut().ok_or(
+                                    "stopped vst3 restore lost its editor receipt reservation",
+                                )?;
+                                match control.quiesce_native_source_with_editor_reservation(
+                                    source.binding,
+                                    source.binding.graph,
+                                    lease,
+                                ) {
+                                    Ok(binding) => {
+                                        let previous = source.binding;
+                                        source.binding = binding;
+                                        source.queued = false;
+                                        for pending in &mut self.sources {
+                                            pending.editor_retirement.renew_successor(
+                                                previous,
+                                                binding,
+                                                restore.context,
+                                            );
+                                        }
+                                        // Deactivate/reactivate the stopped component on
+                                        // the main lane immediately so VST3 effects flush
+                                        // reverb/delay DSP buffers without waiting an extra
+                                        // worker poll tick per plugin.
+                                        restore.stage = Stage::Reactivate(binding);
+                                        continue;
+                                    }
+                                    Err(
+                                        "native preparation is busy"
+                                        | "native parameter mailbox is busy"
+                                        | "native epoch requires parameter input terminal"
+                                        | "native epoch requires original graph and endpoint return",
+                                    ) => return Ok(false),
+                                    Err("native epoch output is closing") => {
+                                        return Err("native epoch output is closing".into());
+                                    }
+                                    Err(reason) => {
+                                        // Isolate this single failed/revoked plugin so healthy
+                                        // plugins continue their stopped epoch renewal cleanly.
+                                        let diagnostic = control
+                                            .take_native_source_failure_diagnostic(source.binding)
+                                            .unwrap_or_else(|| reason.to_owned());
+                                        degrade_restore_source(
+                                            source,
+                                            &mut self.degraded,
+                                            &mut self.degraded_changed,
+                                            output_id,
+                                            restore.context.project_generation,
+                                            diagnostic.as_str(),
+                                        );
+                                    }
+                                }
                             }
-                            // Isolate this single plugin's renewal failure so healthy
-                            // plugins finish restoring cleanly.
-                            degrade_restore_source(
-                                source,
-                                &mut self.degraded,
-                                &mut self.degraded_changed,
-                                restore.source.output_identity,
-                                restore.context.project_generation,
-                                reason.as_str(),
-                            );
-                            restore.stage = Stage::Prepare(index + 1);
+                            restore.stage = Stage::Renew(index + 1);
+                        } else {
+                            restore.prepared_sources.clear();
+                            restore.prepared_sources.resize(self.sources.len(), false);
+                            restore.stage = Stage::Prepare;
                         }
                     }
+                    Stage::Reactivate(binding) => {
+                        let index = self
+                            .sources
+                            .iter()
+                            .position(|source| source.binding == binding && !source.retiring)
+                            .ok_or("vst3 reactivation source changed")?;
+                        match control.reactivate_native_source_on_control(binding) {
+                            Ok(Some(_)) => {
+                                restore.stage = next_stage_after_reactivate(
+                                    index,
+                                    binding,
+                                    self.sources[index].observes_latency,
+                                );
+                            }
+                            Err("native preparation is busy") => return Ok(false),
+                            Err("native reactivation output is closing") => {
+                                return Err("native reactivation output is closing".into());
+                            }
+                            Ok(None) | Err(_) => {
+                                let reason = control
+                                    .native_source_preparation_error(binding)
+                                    .unwrap_or_else(|| "vst3 reactivation refused".into());
+                                degrade_restore_source(
+                                    &mut self.sources[index],
+                                    &mut self.degraded,
+                                    &mut self.degraded_changed,
+                                    restore.source.output_identity,
+                                    restore.context.project_generation,
+                                    reason.as_str(),
+                                );
+                                restore.stage = Stage::Renew(index + 1);
+                            }
+                        }
+                    }
+                    Stage::RefreshLatency(binding) => {
+                        let index = self
+                            .sources
+                            .iter()
+                            .position(|source| source.binding == binding && !source.retiring)
+                            .ok_or("vst3 latency source changed")?;
+                        match control.settle_native_latency_on_control(binding) {
+                            Ok(Some(_)) => restore.stage = Stage::Renew(index + 1),
+                            Err("native preparation is busy") => return Ok(false),
+                            Err("native reactivation output is closing") => {
+                                return Err("native reactivation output is closing".into());
+                            }
+                            Ok(None) | Err(_) => {
+                                let reason = control
+                                    .native_source_preparation_error(binding)
+                                    .unwrap_or_else(|| "vst3 latency reactivation refused".into());
+                                degrade_restore_source(
+                                    &mut self.sources[index],
+                                    &mut self.degraded,
+                                    &mut self.degraded_changed,
+                                    restore.source.output_identity,
+                                    restore.context.project_generation,
+                                    reason.as_str(),
+                                );
+                                restore.stage = Stage::Renew(index + 1);
+                            }
+                        }
+                    }
+                    Stage::Prepare => {
+                        #[cfg(not(all(test, feature = "allocation-probe")))]
+                        let presentation = None;
+                        #[cfg(all(test, feature = "allocation-probe"))]
+                        let presentation = self.presentation;
+                        let host = self
+                            .host
+                            .as_ref()
+                            .ok_or("qualified vst3 helper unavailable")?;
+                        if restore.prepared_sources.len() < self.sources.len() {
+                            restore.prepared_sources.resize(self.sources.len(), false);
+                        }
+                        let mut all_ready = true;
+                        for (index, source) in self.sources.iter_mut().enumerate() {
+                            if restore.prepared_sources[index] {
+                                continue;
+                            }
+                            if !source.accepted || source.retiring {
+                                restore.prepared_sources[index] = true;
+                                continue;
+                            }
+                            // Advance each renewed source through Facts -> Prepared -> Effect ->
+                            // endpoint loan in one pass so all endpoints install on the next
+                            // single audio callback instead of serially across many callbacks.
+                            for _ in 0..4 {
+                                let before = control
+                                    .native_source_preparation_progress(source.binding)
+                                    .as_ref()
+                                    .map(std::mem::discriminant);
+                                let was_queued = source.queued;
+                                match advance_source(host, presentation, control, source) {
+                                    Ok(Some(_)) => {
+                                        restore.prepared_sources[index] = true;
+                                        break;
+                                    }
+                                    Ok(None) => {
+                                        let after = control
+                                            .native_source_preparation_progress(source.binding)
+                                            .as_ref()
+                                            .map(std::mem::discriminant);
+                                        if after == before && source.queued == was_queued {
+                                            break;
+                                        }
+                                    }
+                                    Err(reason) => {
+                                        if control.output_identity()
+                                            != Some(restore.source.output_identity)
+                                        {
+                                            return Err(reason);
+                                        }
+                                        // Isolate this single plugin's renewal failure so healthy
+                                        // plugins finish restoring cleanly.
+                                        degrade_restore_source(
+                                            source,
+                                            &mut self.degraded,
+                                            &mut self.degraded_changed,
+                                            restore.source.output_identity,
+                                            restore.context.project_generation,
+                                            reason.as_str(),
+                                        );
+                                        restore.prepared_sources[index] = true;
+                                        break;
+                                    }
+                                }
+                            }
+                            if !restore.prepared_sources[index] {
+                                all_ready = false;
+                            }
+                        }
+                        if all_ready {
+                            restore.stage = Stage::Ready;
+                            return Ok(true);
+                        }
+                        return Ok(false);
+                    }
+                    Stage::Ready => return Ok(true),
                 }
-                Stage::Ready => return Ok(true),
             }
-            Ok(false)
         })();
         match result {
             Ok(true) => restore.result = Some(Ok(())),
@@ -490,7 +534,7 @@ mod tests {
         assert!(Stage::Renew(0).is_returning_epoch());
         assert!(Stage::Reactivate(binding).is_returning_epoch());
         assert!(Stage::RefreshLatency(binding).is_returning_epoch());
-        assert!(Stage::Prepare(0).is_returning_epoch());
+        assert!(Stage::Prepare.is_returning_epoch());
         assert!(Stage::Ready.is_returning_epoch());
     }
 
