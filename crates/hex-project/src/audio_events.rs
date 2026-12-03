@@ -290,12 +290,15 @@ impl AudioEvents {
         if self.next_id == 0 {
             return Err(Invalid("audio event identity is invalid"));
         }
+        // Chronological authoring often leaves even sparse IDs in ascending order.
+        // That ordering proves uniqueness; moved and restored events can have any order.
+        let ordered_ids = self.events.windows(2).all(|pair| pair[0].id < pair[1].id);
         let mut ids = std::collections::BTreeSet::new();
         let mut previous_end = 0;
         for event in &self.events {
             if event.id == 0
                 || event.id >= self.next_id
-                || !ids.insert(event.id)
+                || (!ordered_ids && !ids.insert(event.id))
                 || event.start < previous_end
                 || event.start >= event.end
                 || event.end > length
