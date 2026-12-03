@@ -75,6 +75,24 @@ fn write_quarantine_xattr(_path: &Path, _value: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
+fn decode_pinned_state(
+    state: &NativeDeviceState,
+) -> Result<(PackageIdentityEnvelope, &[u8]), PackageInstallError> {
+    let (expected, raw) = PackageIdentityEnvelope::decode_with_raw_state(state.payload())
+        .map_err(|_| PackageInstallError::InvalidManifest("malformed package identity envelope"))?;
+    let type_id = state.type_id();
+    let state_type = type_id
+        .as_str()
+        .map_err(|_| PackageInstallError::InvalidManifest("invalid state type_id"))?;
+    if state_type != expected.type_id || state.state_version() != expected.state_version {
+        return Err(PackageInstallError::InvalidManifest(
+            "state metadata disagrees with pinned package identity envelope",
+        ));
+    }
+
+    Ok((expected, raw))
+}
+
 /// Control-side immutable device package installer and catalog.
 pub struct DevicePackageCatalog {
     root: PathBuf,
@@ -326,20 +344,7 @@ impl DevicePackageCatalog {
         &self,
         state: &NativeDeviceState,
     ) -> Result<PackageResolution, PackageInstallError> {
-        let (expected, _raw) = PackageIdentityEnvelope::decode_with_raw_state(state.payload())
-            .map_err(|_| {
-                PackageInstallError::InvalidManifest("malformed package identity envelope")
-            })?;
-        let type_id = state.type_id();
-        let state_type = type_id
-            .as_str()
-            .map_err(|_| PackageInstallError::InvalidManifest("invalid state type_id"))?;
-        if state_type != expected.type_id || state.state_version() != expected.state_version {
-            return Err(PackageInstallError::InvalidManifest(
-                "state metadata disagrees with pinned package identity envelope",
-            ));
-        }
-
+        let (expected, _) = decode_pinned_state(state)?;
         let all = self.list()?;
         let matching_type: Vec<InstalledPackageRecord> = all
             .into_iter()
@@ -389,6 +394,14 @@ impl DevicePackageCatalog {
                 },
             ));
         }
+        if exact_ver.state_version != expected.state_version {
+            return Ok(PackageResolution::Unavailable(
+                UnavailablePackageReason::IncompatibleStateVersion {
+                    expected,
+                    installed_state_version: exact_ver.state_version,
+                },
+            ));
+        }
         let expected_hex = sha256_bytes_to_hex(&expected.package_sha256);
         if exact_ver.package_sha256 != expected_hex {
             return Ok(PackageResolution::Unavailable(
@@ -424,10 +437,7 @@ impl DevicePackageCatalog {
                 "cannot rebind to a quarantined package generation",
             ));
         }
-        let (expected, raw_inner) = PackageIdentityEnvelope::decode_with_raw_state(state.payload())
-            .map_err(|_| {
-                PackageInstallError::InvalidManifest("malformed package identity envelope")
-            })?;
+        let (expected, raw_inner) = decode_pinned_state(state)?;
         if target.type_id != expected.type_id {
             return Err(PackageInstallError::InvalidManifest(
                 "cannot rebind to a different device type_id",
