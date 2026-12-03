@@ -181,7 +181,15 @@ where
 }
 
 pub(crate) fn read_document(path: &Path) -> Result<Option<Vec<u8>>, PreferencesError> {
-    let file = match File::open(path) {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        // A preferences lookup must never wait for a pipe writer.
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = match options.open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             #[cfg(windows)]
@@ -207,7 +215,15 @@ pub(crate) fn read_document(path: &Path) -> Result<Option<Vec<u8>>, PreferencesE
         }
         Err(error) => return Err(error.into()),
     };
-    let size = file.metadata()?.len();
+    let metadata = file.metadata()?;
+    if !metadata.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "preferences path is not a regular file",
+        )
+        .into());
+    }
+    let size = metadata.len();
     if size > MAX_DOCUMENT_BYTES {
         return Err(PreferencesError::DocumentTooLarge {
             maximum: MAX_DOCUMENT_BYTES,
