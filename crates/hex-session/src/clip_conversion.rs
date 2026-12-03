@@ -261,6 +261,9 @@ fn isolated_source(
             .native_sources
             .first_mut()
             .ok_or("clip source no longer exists")?;
+        // The live receiver may be a different track. Only the selected
+        // contributor exists in this disposable render graph.
+        source.receiver = Some(track_id.value());
         let definition = source
             .devices
             .get_mut(source.instrument_index)

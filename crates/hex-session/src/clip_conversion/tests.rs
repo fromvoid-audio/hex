@@ -587,3 +587,56 @@ fn isolated_conversion_keeps_one_linked_clip_inside_a_group_with_scene_actions()
     );
     assert_eq!(session.project(), &original);
 }
+
+#[test]
+fn shared_contributor_conversion_renders_its_notes_without_moving_the_receiver() {
+    let folder = Folder::new();
+    let (mut session, track, clip) = fixture();
+    let source = session.project().track(track).unwrap().source_id().unwrap();
+    let Created::Track(other) = session
+        .command(Command::AddMidiTrack {
+            name: "receiver".into(),
+        })
+        .unwrap()
+    else {
+        panic!("receiver")
+    };
+    session
+        .command(Command::BindTrackSource {
+            track: other,
+            source: Some(source),
+        })
+        .unwrap();
+    session
+        .command(Command::SetNativeSourceReceiver {
+            source,
+            track: Some(other),
+        })
+        .unwrap();
+    let original = session.project().clone();
+    let (start, frames) = original.midi_bounce_range(clip).unwrap();
+    let before = session.compile_prepared_revision(None).unwrap();
+    let expected = pcm(Arc::clone(&before), (start + frames) as usize);
+    let (_, bounced) = session
+        .bounce_midi_clip(clip, &folder.0, Some(&before))
+        .unwrap();
+    assert_eq!(
+        session.project().native_sources(),
+        original.native_sources()
+    );
+    assert!(expected.iter().flatten().any(|s| s.abs() > 0.001));
+    let actual = pcm(bounced, expected.len());
+    assert!(
+        actual
+            .iter()
+            .flatten()
+            .zip(expected.iter().flatten())
+            .all(|(a, b)| (a - b).abs() < 1e-6)
+    );
+    assert!(session.undo());
+    let mut expected_song = original.snapshot();
+    let restored = session.project().snapshot();
+    assert!(restored.next_id > expected_song.next_id);
+    expected_song.next_id = restored.next_id;
+    assert_eq!(restored, expected_song);
+}
