@@ -140,6 +140,25 @@ impl GainLane {
             || self.marquee.is_some()
     }
 
+    /// Current grabbed gain amplitude and snap state while actively dragging one
+    /// or more track gain automation nodes with the pointer.
+    pub(in crate::editor) fn active_drag_value(&self) -> Option<(f32, Option<GainSnapState>)> {
+        if let Some(group_draft) = self.group_draft.as_ref() {
+            let gain = group_draft
+                .preview
+                .iter()
+                .find(|point| point.beat == group_draft.primary_after)
+                .map_or(group_draft.grabbed.gain, |point| point.gain);
+            return Some((gain, group_draft.snap));
+        }
+        if let Some(draft) = self.draft
+            && draft.pointer.is_some()
+        {
+            return Some((draft.point.gain, draft.snap));
+        }
+        None
+    }
+
     pub(super) fn change_owner(&mut self, track: TrackId, project: &hex_project::Project) {
         if self.track.is_none() || self.track == Some(track) {
             return;
@@ -1229,4 +1248,21 @@ fn gain_from_display_position(display: f32) -> f32 {
 fn pointer_gain(rect: [f32; 4], y: f32) -> f32 {
     let display = (1.0 - (y - rect[1]) / rect[3]).clamp(0.0, 1.0);
     gain_from_display_position(display)
+}
+
+/// Formats a linear track gain amplitude (`0.0..=2.0`) in decibels matching the
+/// track volume fader and gain lane scale (`-inf db`, `0.0 db`, `+/-x.x db`).
+pub(in crate::editor) fn format_gain_db(gain: f32) -> String {
+    if !gain.is_finite() || gain <= 0.0 {
+        return "-inf db".to_owned();
+    }
+    let decibels = 20.0 * f64::from(gain.clamp(0.0, 2.0)).log10();
+    if decibels.abs() < 0.05 {
+        return "0.0 db".to_owned();
+    }
+    if decibels > 0.0 {
+        format!("+{decibels:.1} db")
+    } else {
+        format!("{decibels:.1} db")
+    }
 }

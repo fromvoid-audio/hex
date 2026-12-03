@@ -202,6 +202,20 @@ pub(in crate::editor) struct Lanes {
 }
 
 impl Lanes {
+    /// Formatted live readout for an active device automation node drag,
+    /// matching the lane header's parameter label and value formatting.
+    pub(in crate::editor) fn active_drag_status(&self) -> Option<String> {
+        let draft = self.draft.as_ref()?;
+        let entry = self.entry(draft.target)?;
+        let value = entry.format(draft.point.value.get());
+        let suffix = match draft.snap {
+            Some(snap) if snap.target.is_some() => " · snapped",
+            Some(_) => " · snap",
+            None => "",
+        };
+        Some(format!("{} · {value}{suffix}", entry.label))
+    }
+
     /// Reveal the lanes for one owner, or across the Arrangement. A lane can
     /// come from the project, a previous assignment, or the current preview.
     pub(in crate::editor) fn reveal(

@@ -755,8 +755,28 @@ mod native {
         });
 
         // 1. Start dragging p0, hold S, hover p1 -> p0 keeps its beat and snaps vertically to p1's value.
+        assert!(
+            visual
+                .debug_bounds("editor-automation-drag-value")
+                .is_none()
+        );
         visual.simulate_mouse_down(p0_pos, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
+        let (expected_p0_status, expected_p1_status) = entity.read_with(&visual, |view, _| {
+            let entry = &view.automation_view.devices.extra[0];
+            let p0_status = format!("{} · {}", entry.label, entry.format(p0.value.get()));
+            let p1_status = format!("{} · {}", entry.label, entry.format(p1.value.get()));
+            assert_eq!(
+                view.automation_drag_status().as_deref(),
+                Some(p0_status.as_str())
+            );
+            (p0_status, p1_status)
+        });
+        assert!(
+            visual
+                .debug_bounds("editor-automation-drag-value")
+                .is_some()
+        );
         visual.simulate_event(gpui::KeyDownEvent {
             keystroke: gpui::Keystroke::parse("s").unwrap(),
             is_held: false,
@@ -770,6 +790,10 @@ mod native {
                 .as_ref()
                 .expect("active drag");
             assert!(draft.snap.is_some(), "holding S enters vertical snap mode");
+            assert_eq!(
+                view.automation_drag_status().as_deref(),
+                Some(format!("{expected_p0_status} · snap").as_str())
+            );
             assert!(
                 !view
                     .state
@@ -799,6 +823,10 @@ mod native {
                 draft.point.value, p1.value,
                 "dragged node value snaps vertically to hovered node"
             );
+            assert_eq!(
+                view.automation_drag_status().as_deref(),
+                Some(format!("{expected_p1_status} · snapped").as_str())
+            );
         });
         // Release S then release mouse immediately -> commits snapped value at locked beat without jumping.
         visual.simulate_event(gpui::KeyUpEvent {
@@ -806,8 +834,14 @@ mod native {
         });
         visual.simulate_mouse_up(p1_pos, MouseButton::Left, Modifiers::default());
         visual.run_until_parked();
+        assert!(
+            visual
+                .debug_bounds("editor-automation-drag-value")
+                .is_none()
+        );
         entity.update(&mut visual, |view, _| {
             assert!(view.automation_view.devices.draft.is_none());
+            assert_eq!(view.automation_drag_status(), None);
             let pending = view
                 .automation_view
                 .devices
