@@ -355,3 +355,89 @@ fn unchanged_output_trajectory_continues_across_a_separate_static_matrix_edit() 
         }
     }
 }
+
+#[test]
+fn host_output_gain_automation_edits_ramp_smoothly_across_add_edit_rapid_edit_and_removal() {
+    struct Clock(u64);
+    impl NativeInstrumentClock for Clock {
+        fn beat_at_offset(&self, offset: usize) -> Option<u64> {
+            self.0.checked_add(offset as u64)
+        }
+        fn arrangement_beat_at_offset(&self, offset: usize) -> Option<u64> {
+            self.beat_at_offset(offset)
+        }
+    }
+    let constant_auto = |db: f32| {
+        PreparedParameterAutomation::new_with_host(
+            Vec::new(),
+            vec![HostAutomationLane {
+                target: HostOutputGain,
+                points: 0..1,
+            }],
+            vec![ParameterAutomationPoint {
+                beat_raw: 0,
+                normalized: HostGain::from_db(db).unwrap().normalized(),
+                step: true,
+                curve_tension_millis: 0,
+            }],
+        )
+        .unwrap()
+    };
+    let owner = ProcessorChainOwner::Track(1);
+    let duration = 48_000_usize.div_ceil(200);
+
+    // 1. Static 0 dB -> newly added HostOutputGain automation at -12 dB ramps over 5 ms.
+    let mut old = chain(48_000, 0.0, owner);
+    render(&mut old, 32, 16);
+    let mut added = chain(48_000, 0.0, owner);
+    added.entries[0].automation = constant_auto(-12.0);
+    added.transfer_history_from(&mut old);
+    assert!(added.entries[0].committed_output_gain_ramp.active());
+    let mut pcm = [INPUT; 260];
+    added.begin_block();
+    added
+        .process_range_with_clock(0..1, &mut pcm, Some(&Clock(32)), Some(&Clock(32)))
+        .unwrap();
+    added.commit_block();
+    let g_neg12 = HostGain::from_db(-12.0).unwrap().linear();
+    let max_step = (1.0 - g_neg12) * INPUT[0] / duration as f32 + 1e-5;
+    assert!((pcm[0][0] - INPUT[0]).abs() <= max_step);
+    for pair in pcm.windows(2) {
+        assert!((pair[1][0] - pair[0][0]).abs() <= max_step);
+    }
+    assert!((pcm[duration - 1][0] - INPUT[0] * g_neg12).abs() < 1e-6);
+
+    // 2. Edit automation from -12 dB -> +6 dB, then rapid mid-ramp edit to -6 dB.
+    let mut edited1 = chain(48_000, 0.0, owner);
+    edited1.entries[0].automation = constant_auto(6.0);
+    edited1.transfer_history_from(&mut added);
+    let mut mid = [INPUT; 64];
+    edited1.begin_block();
+    edited1
+        .process_range_with_clock(0..1, &mut mid, Some(&Clock(300)), Some(&Clock(300)))
+        .unwrap();
+    edited1.commit_block();
+    let mid_last = mid[63][0];
+
+    let mut edited2 = chain(48_000, 0.0, owner);
+    edited2.entries[0].automation = constant_auto(-6.0);
+    edited2.transfer_history_from(&mut edited1);
+    let mut pcm2 = [INPUT; 260];
+    edited2.begin_block();
+    edited2
+        .process_range_with_clock(0..1, &mut pcm2, Some(&Clock(364)), Some(&Clock(364)))
+        .unwrap();
+    edited2.commit_block();
+    let g_neg6 = HostGain::from_db(-6.0).unwrap().linear();
+    let max_step_2 = (mid_last - INPUT[0] * g_neg6).abs() / duration as f32 + 1e-5;
+    assert!((pcm2[0][0] - mid_last).abs() <= max_step_2);
+    assert!((pcm2[duration - 1][0] - INPUT[0] * g_neg6).abs() < 1e-6);
+
+    // 3. Removing HostOutputGain automation ramps smoothly from -6 dB back to static 0 dB.
+    let mut removed = chain(48_000, 0.0, owner);
+    removed.transfer_history_from(&mut edited2);
+    let pcm3 = render(&mut removed, 260, 64);
+    let max_step_3 = (INPUT[0] - INPUT[0] * g_neg6).abs() / duration as f32 + 1e-5;
+    assert!((pcm3[0][0] - INPUT[0] * g_neg6).abs() <= max_step_3);
+    assert!((pcm3[duration - 1][0] - INPUT[0]).abs() < 1e-6);
+}

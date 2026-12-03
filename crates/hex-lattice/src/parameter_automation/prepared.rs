@@ -480,6 +480,38 @@ impl PreparedParameterAutomation {
             DeviceAutomationTarget::Parameter(_) | DeviceAutomationTarget::Vst3 { .. } => false,
         }
     }
+    /// True when two prepared programs have identical `HostOutputGain` lane
+    /// curves and touch spans. Allocation-free for real-time handoff checks.
+    pub(crate) fn host_output_gain_eq(&self, other: &Self) -> bool {
+        match (
+            self.host_output.and_then(|index| self.lanes.get(index)),
+            other.host_output.and_then(|index| other.lanes.get(index)),
+        ) {
+            (None, None) => true,
+            (Some(a), Some(b)) => {
+                if a.mapping != b.mapping
+                    || self.touch.get(a.touch.clone()) != other.touch.get(b.touch.clone())
+                {
+                    return false;
+                }
+                match (&a.source, &b.source) {
+                    (
+                        PreparedLaneSource::Curve {
+                            points: pa,
+                            constant: ca,
+                        },
+                        PreparedLaneSource::Curve {
+                            points: pb,
+                            constant: cb,
+                        },
+                    ) => ca == cb && self.points.get(pa.clone()) == other.points.get(pb.clone()),
+                    (PreparedLaneSource::BaseFallback, PreparedLaneSource::BaseFallback) => true,
+                    _ => false,
+                }
+            }
+            _ => false,
+        }
+    }
     pub fn has_host_targets(&self) -> bool {
         self.host_input.is_some()
             || self.host_output.is_some()
