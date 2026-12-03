@@ -547,13 +547,7 @@ impl EditorView {
                         (name.to_owned(), avail, miss)
                     })
                     .unwrap_or_else(|| ("collection".to_owned(), 0, 0));
-                let summary = if missing > 0 {
-                    format!("{col_name} · {available} items · {missing} missing")
-                } else if available == 1 {
-                    format!("{col_name} · 1 item")
-                } else {
-                    format!("{col_name} · {available} items")
-                };
+                let summary = layout::collection_summary(&col_name, available, missing);
                 panel = panel.child(
                     div()
                         .h(px(20.0))

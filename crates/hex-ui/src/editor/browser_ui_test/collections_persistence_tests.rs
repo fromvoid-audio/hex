@@ -155,7 +155,12 @@ fn collections_membership_filtering_crud_and_missing_media_round_trip(cx: &mut T
     });
     visual.run_until_parked();
     editor.read_with(&visual, |view, cx| {
-        assert_eq!(view.browser.samples.collection_counts("favorites"), (1, 1));
+        let (available, missing) = view.collection_item_counts(0);
+        assert_eq!((available, missing), (1, 1));
+        assert_eq!(
+            super::super::layout::collection_summary("favorites", available, missing),
+            "favorites · 1 item · 1 missing"
+        );
         assert_eq!(view.browser_visible_entries(cx).len(), 1);
     });
 
