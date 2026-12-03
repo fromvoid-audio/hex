@@ -293,7 +293,6 @@ impl RateChange<'_> {
             domain.fade = self.fade(domain.fade, 1, 0)?;
             projection.tempo = self.tempo(&projection.tempo)?;
         } else {
-            let origin = edit.view_start;
             let fade_base = fade_base.unwrap_or(i128::from(group_start));
             let fade_start = fade_base + i128::from(domain.fade_start);
             domain.fade = self.fade(
@@ -304,45 +303,7 @@ impl RateChange<'_> {
             domain.fade_start =
                 u64::try_from(self.signed_frame(fade_start) - self.signed_frame(fade_base))
                     .map_err(|_| Invalid("fade start exceeds the target frame range"))?;
-            let cycle_origin = group_start.checked_add(origin).ok_or(Invalid(
-                "grouped audio cycle origin exceeds the frame range",
-            ))?;
-            edit.view_start = self.relative_frame(group_start, origin)?;
-            edit.view_end = self.relative_frame(group_start, edit.view_end)?;
-            edit.repeat_period = edit
-                .repeat_period
-                .map(|period| self.relative_frame(cycle_origin, period))
-                .transpose()?;
-            let cycle = edit
-                .repeat_period
-                .unwrap_or(edit.view_end - edit.view_start);
-            self.placement(&mut edit.placement, cycle_origin, cycle)?;
-            if let Some(view) = &mut edit.content_view {
-                self.directed_view(view, old_start, start, group_start)?;
-                edit.sync_content_length()?;
-            } else if let Some(placement) = &mut edit.placement {
-                placement.outer_length = AudioDomainClock::Frames(clip.duration);
-            } else {
-                // Unslipped splits share a processing root. Round each cut
-                // on the timeline, then express it relative to that root.
-                let root = self.signed_frame(i128::from(old_start) - i128::from(origin));
-                let relative = |frame: u64| {
-                    u64::try_from(i128::from(frame) - root)
-                        .map_err(|_| Invalid("projected audio crop exceeds the frame range"))
-                };
-                edit.view_start = relative(start)?;
-                edit.view_end = relative(end)?.min(edit.domain.clock.length());
-                let readable = span(edit.view_start, edit.view_end)?;
-                if readable < clip.duration {
-                    // The media root can round one frame shorter than the
-                    // gate. Keep the gate with a finite read and silent tail.
-                    edit.placement = Some(AudioViewPlacement {
-                        mode: crate::AudioViewMode::Once,
-                        outer_length: AudioDomainClock::Frames(clip.duration),
-                        cycle_phase: 0,
-                    });
-                }
-            }
+            self.frame_view(edit, old_start, start, end, group_start)?;
         }
         if let AudioClipTiming::Frozen { tempo, .. } = &mut edit.timing {
             *tempo = self.shared_tempo(tempo)?;
@@ -353,6 +314,61 @@ impl RateChange<'_> {
             edit.retain_frame_bounds(start, end, tempo)?;
         }
         crate::audio_edit::project_clip(clip, tempo)?;
+        Ok(())
+    }
+
+    fn frame_view(
+        &self,
+        edit: &mut crate::AudioClipEdit,
+        old_start: u64,
+        start: u64,
+        end: u64,
+        group_start: u64,
+    ) -> Result<(), Invalid> {
+        let origin = edit.view_start;
+        let duration = end - start;
+        if edit.placement.is_none() && edit.content_view.is_none() {
+            // Unslipped splits share a processing root. Round each cut
+            // on the timeline, then express it relative to that root.
+            let root = self.signed_frame(i128::from(old_start) - i128::from(origin));
+            let relative = |frame: u64| {
+                u64::try_from(i128::from(frame) - root)
+                    .map_err(|_| Invalid("projected audio crop exceeds the frame range"))
+            };
+            edit.view_start = relative(start)?;
+            edit.view_end = relative(end)?.min(edit.domain.clock.length());
+            let readable = span(edit.view_start, edit.view_end)?;
+            if readable < duration {
+                // The media root can round one frame shorter than the
+                // gate. Keep the gate with a finite read and silent tail.
+                edit.placement = Some(AudioViewPlacement {
+                    mode: crate::AudioViewMode::Once,
+                    outer_length: AudioDomainClock::Frames(duration),
+                    cycle_phase: 0,
+                });
+            }
+            return Ok(());
+        }
+
+        let cycle_origin = group_start.checked_add(origin).ok_or(Invalid(
+            "grouped audio cycle origin exceeds the frame range",
+        ))?;
+        edit.view_start = self.relative_frame(group_start, origin)?;
+        edit.view_end = self.relative_frame(group_start, edit.view_end)?;
+        edit.repeat_period = edit
+            .repeat_period
+            .map(|period| self.relative_frame(cycle_origin, period))
+            .transpose()?;
+        let cycle = edit
+            .repeat_period
+            .unwrap_or(edit.view_end - edit.view_start);
+        self.placement(&mut edit.placement, cycle_origin, cycle)?;
+        if let Some(view) = &mut edit.content_view {
+            self.directed_view(view, old_start, start, group_start)?;
+            edit.sync_content_length()?;
+        } else if let Some(placement) = &mut edit.placement {
+            placement.outer_length = AudioDomainClock::Frames(duration);
+        }
         Ok(())
     }
 
