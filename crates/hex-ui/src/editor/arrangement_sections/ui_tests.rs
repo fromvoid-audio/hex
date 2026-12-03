@@ -870,6 +870,12 @@ fn section_hit_uses_the_rendered_frame_at_a_fractional_seam(cx: &mut TestAppCont
             Some(ids[1])
         );
         let [_, _, width, _] = view.section_layout().unwrap();
+        // A little left of the seam still lies in the painted left section,
+        // even when a transport seek would round to the next whole frame.
+        assert_eq!(
+            view.section_hit(f32::from(p.x) - width / 1024.0, f32::from(p.y)),
+            Some(ids[0])
+        );
         assert_eq!(
             view.section_hit(f32::from(p.x) - width / 256.0, f32::from(p.y)),
             Some(ids[0])
