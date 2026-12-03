@@ -88,7 +88,19 @@ impl SessionPlayback {
             })
         };
         let mut voices = Voices {
-            active: previous.browser_audition.voices.active.and_then(retain),
+            active: previous
+                .browser_audition
+                .voices
+                .active
+                .and_then(retain)
+                .and_then(|mut voice| {
+                    // A trim changes the sounding gate. A voice held only to suppress
+                    // an already monitored occurrence must never be relaunched.
+                    if self.performance_frame < voice.finish {
+                        voice.finish = voice.launch.checked_add(voice.end - voice.start)?;
+                    }
+                    Some(voice)
+                }),
             retired: previous.browser_audition.voices.retired.and_then(retain),
         };
         if let Some(pending) = &self.browser_audition.pending
@@ -213,14 +225,18 @@ impl Voices {
 
     pub(super) fn add(self, track: &Track, performance: u64, output: &mut [Frame]) {
         let Some(voice) = self.active else { return };
+        let offset =
+            usize::try_from(voice.launch.saturating_sub(performance)).unwrap_or(usize::MAX);
+        let end = usize::try_from(voice.finish.saturating_sub(performance))
+            .unwrap_or(usize::MAX)
+            .min(output.len());
+        if offset >= end {
+            return;
+        }
         let Some(clip) = clip_at(track, voice.start) else {
             return;
         };
-        let offset =
-            usize::try_from(voice.launch.saturating_sub(performance)).unwrap_or(usize::MAX);
-        let Some(output) = output.get_mut(offset..) else {
-            return;
-        };
+        let output = &mut output[offset..end];
         let source_start = clip
             .start
             .saturating_add(performance.saturating_sub(voice.launch));
@@ -253,3 +269,6 @@ fn clip_at(track: &Track, start: u64) -> Option<&Clip> {
         .ok()?;
     track.clips.get(index)
 }
+
+#[cfg(test)]
+mod tests;
