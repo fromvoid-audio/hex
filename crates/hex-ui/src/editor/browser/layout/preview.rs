@@ -244,7 +244,7 @@ impl EditorView {
                     .child(resize_handle)
                     .child(browser_caption("tags:").whitespace_nowrap().flex_shrink_0())
                     .child(chips)
-                    .child(self.browser_selection_icon(
+                    .child(self.browser_icon(
                         "⋯",
                         "show or hide tag editor",
                         |view, _, cx| {

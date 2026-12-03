@@ -311,6 +311,7 @@ impl EditorView {
                     "▤",
                     "open browser · cmd+alt+b",
                     |view, _, cx| {
+                        view.browser.results_focused = false;
                         view.browser.open = true;
                         cx.notify();
                     },
@@ -1278,25 +1279,6 @@ impl EditorView {
     }
 
     pub(super) fn browser_icon(
-        &self,
-        label: &'static str,
-        tooltip: &'static str,
-        action: impl Fn(&mut EditorView, &mut Window, &mut Context<EditorView>) + 'static,
-        cx: &mut Context<Self>,
-    ) -> gpui::Stateful<Div> {
-        self.browser_selection_icon(
-            label,
-            tooltip,
-            move |view, window, cx| {
-                view.browser.results_focused = false;
-                action(view, window, cx);
-            },
-            cx,
-        )
-    }
-
-    /// Controls that act on the current result keep its selection intact.
-    pub(super) fn browser_selection_icon(
         &self,
         label: &'static str,
         tooltip: &'static str,
