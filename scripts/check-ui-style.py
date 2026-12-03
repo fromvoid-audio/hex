@@ -207,7 +207,7 @@ editor_components = {
     'tracks/clip_paint/fallback_lane.rs': ('framed_clip)',),
     'tracks/header/controls.rs': ('activator)', 'solo)'),
     'tracks/header/row.rs': ('overlay)', 'marker)'),
-    'browser/layout/sidebar.rs': ('browser_vector_icon(',),
+    'browser/layout/sidebar.rs': ('browser_vector_icon(', 'toggle)', 'swatch)'),
     'browser/layout/preview.rs': ('resize_handle)', 'chips)'),
     'browser/layout/tags.rs': ('tags)', 'col_section)', 'section)', 'custom)'),
     'browser/layout/widgets.rs': ('gpui::svg()',),

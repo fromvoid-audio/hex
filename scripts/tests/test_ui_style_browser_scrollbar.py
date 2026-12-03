@@ -31,6 +31,7 @@ class BrowserScrollbarStyleGuardTests(unittest.TestCase):
                 "scripts/hex-test-build.py": '"CFBundleName": "hex"\n"CFBundleDisplayName": "hex"',
                 "crates/hex-ui/src/editor/track_performance/tests.rs": '.child(super::super::render(&self.state, self.owner, self.now))',
                 "crates/hex-ui/src/editor/browser.rs": '.child(self.browser_results(rows, count, cx)) .child(super::clip_name::passive_name_header(name, fill, true))',
+                "crates/hex-ui/src/editor/browser/layout/sidebar.rs": '.child(toggle).child(swatch)',
                 "crates/hex-ui/src/editor/browser/scrollbar.rs": '.child(list) .child(self.browser_scrollbar(cx))',
                 "crates/hex-ui/src/editor/track_meters.rs": '.child(bar) .child(bars.id(id))',
                 "crates/hex-ui/src/editor/musical_audio_controls.rs": '.child(grid) .child(sliders::grain_row(view, clip_id, grain_ms, cx))',
@@ -133,6 +134,9 @@ class BrowserScrollbarStyleGuardTests(unittest.TestCase):
                 ("editor/track_meters.rs", '.child(self.unregistered_component(cx))'),
                 ("editor/browser.rs", '.child("Unnormalized")'),
                 ("editor/browser.rs", '.child(self.unregistered_component(cx))'),
+                ("editor/browser/layout/sidebar.rs", '.child(toggle).child("Unnormalized")'),
+                ("other.rs", ".child(toggle)"),
+                ("other.rs", ".child(swatch)"),
                 ("editor/browser/scrollbar.rs", '.child("Unnormalized")'),
                 ("editor/browser/scrollbar.rs", '.child(self.unregistered_component(cx))'),
             ]:
