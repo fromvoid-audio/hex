@@ -114,6 +114,63 @@ fn range_bounces_print_the_audible_frozen_source() {
 }
 
 #[test]
+fn bounce_and_mute_cannot_leave_the_frozen_source_playing() {
+    let folder = Folder::new();
+    let mut session = Session::new(8_000, 32, 40_000).unwrap();
+    let track = audio_track(&mut session, &folder, "editable", [0.125, -0.25]);
+    let other = audio_track(&mut session, &folder, "render", [0.375, 0.25]);
+    let asset = session.project().track(other).unwrap().clips()[0].asset();
+    session
+        .command(Command::FreezeTrackWithAsset {
+            track,
+            asset,
+            start: 4_000,
+            duration: 192,
+        })
+        .unwrap();
+    let clip = session.project().track(track).unwrap().clips()[0].id();
+    let range = TimeRange::new(vec![track], 4_032, 4_160).unwrap();
+    let bus = group(&mut session, &[track], "bus");
+    let group_range = TimeRange::new(vec![bus], 4_032, 4_160).unwrap();
+    let directory = folder.0.join("unpublished");
+    for target in [
+        BounceTarget::Range(range),
+        BounceTarget::MergedRange(group_range.clone()),
+        BounceTarget::Clips(vec![clip]),
+    ] {
+        let result = session.bounce_arrangement_adopting(
+            target,
+            false,
+            BounceAdoption::NewTracksMutingSources,
+            &directory,
+            &hex_export::ExportControl::default(),
+            None,
+        );
+        assert_eq!(
+            result.err().as_deref(),
+            Some("unfreeze selected tracks before bouncing and muting their clips")
+        );
+    }
+    assert!(!directory.exists());
+    assert!(session.project().clip(clip).unwrap().active());
+    // A group range mutes the bus output, so its frozen child is safe.
+    for range in [
+        group_range,
+        TimeRange::new(vec![other], 4_032, 4_160).unwrap(),
+        TimeRange::new(vec![track], 4_192, 4_256).unwrap(),
+    ] {
+        session
+            .project()
+            .validate_bounce_adoption(
+                &BounceTarget::Range(range),
+                false,
+                BounceAdoption::NewTracksMutingSources,
+            )
+            .unwrap();
+    }
+}
+
+#[test]
 fn merged_range_prints_one_mix_and_mutes_only_the_source_interval() {
     let folder = Folder::new();
     let mut session = Session::new(8_000, 32, 40_000).unwrap();

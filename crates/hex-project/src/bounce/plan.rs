@@ -144,7 +144,7 @@ impl Project {
                         return Err(Invalid("cannot mute a group used as a sidechain key"));
                     }
                 }
-                Ok(())
+                self.validate_frozen_bounce_mutes(target)
             }
             BounceAdoption::NewTracksMutingSources => Err(Invalid(
                 "bounce and mute requires selected clips or a time selection on new tracks",
@@ -156,6 +156,48 @@ impl Project {
                 Err(Invalid("bounce drop requires dragged arrangement clips"))
             }
         }
+    }
+
+    fn validate_frozen_bounce_mutes(&self, target: &BounceTarget) -> Result<(), Invalid> {
+        if !self.has_frozen_tracks() {
+            return Ok(());
+        }
+        // Muting selected clips cannot silence the replacement freeze. A group
+        // range mutes its bus directly and therefore keeps working for frozen children.
+        let overlaps_freeze = |range: &TimeRange| {
+            self.tracks().iter().any(|track| {
+                track.frozen().is_some_and(|freeze| {
+                    range.tracks().contains(&track.id())
+                        && freeze.start < range.end()
+                        && range.start() < freeze.start.saturating_add(freeze.duration)
+                })
+            })
+        };
+        let mutes_frozen = match target {
+            BounceTarget::Clips(ids) => {
+                let selected = crate::clip_selection_edit::selection_ids(ids)?;
+                self.tracks()
+                    .iter()
+                    .filter(|track| track.is_frozen())
+                    .any(|track| {
+                        track
+                            .clips()
+                            .iter()
+                            .map(|clip| clip.id())
+                            .chain(track.midi_clips().iter().map(|clip| clip.id()))
+                            .any(|id| selected.contains(&id))
+                    })
+            }
+            BounceTarget::Range(range) => overlaps_freeze(range),
+            BounceTarget::MergedRange(range) => overlaps_freeze(&self.merged_bounce_range(range)?),
+            _ => false,
+        };
+        if mutes_frozen {
+            return Err(Invalid(
+                "unfreeze selected tracks before bouncing and muting their clips",
+            ));
+        }
+        Ok(())
     }
 
     /// Validate a held-`b` clip drop before rendering: the same placement rules
