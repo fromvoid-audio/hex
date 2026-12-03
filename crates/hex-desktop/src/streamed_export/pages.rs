@@ -250,6 +250,9 @@ fn verify_original(
     file: &VerifiedAudioFile,
     control: &impl Cancellation,
 ) -> Result<(), ExportError> {
+    // The digest belongs to the opened descriptor. An external editor can
+    // replace its pathname while a long final verification is reading it.
+    let before = hex_media::SourceFileIdentity::observe(file.path()).map_err(media)?;
     let reader =
         hex_media::VerifiedWavReader::open_with_cancel(file.path(), file.reader_limits(), || {
             control.is_cancelled()
@@ -261,7 +264,9 @@ fn verify_original(
                 media(error)
             }
         })?;
-    if reader.fingerprint() != file.fingerprint() {
+    if reader.fingerprint() != file.fingerprint()
+        || hex_media::SourceFileIdentity::observe(file.path()).map_err(media)? != before
+    {
         return Err(ExportError::Media(format!(
             "original media changed; reopen or relink {}",
             file.path().display()
@@ -324,5 +329,68 @@ impl hex_engine::PreparedPrerollPages for VerifiedPages {
     }
     fn complete_chunk(&mut self) -> Result<(), hex_engine::ArrangementPrerollError> {
         PreparedExportPages::complete_chunk(self).map_err(seek_error)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::path::Path;
+
+    #[test]
+    fn original_path_replacement_during_final_hash_refuses_publication() {
+        let dir = crate::test_temp::TestTempDir::new("hex-verify-original");
+        let path = dir.join("source.wav");
+        let replacement = dir.join("changed.wav");
+        let cancelled = AtomicBool::new(false);
+        for (target, sample) in [(&path, 0.25), (&replacement, -0.5)] {
+            hex_export::write_float_wav_new(target, 48_000, 8192, &cancelled, |output| {
+                output.fill([sample; 2]);
+                Ok(())
+            })
+            .unwrap();
+        }
+        let limits = hex_media::VerifiedWavReaderLimits::new(
+            hex_media::WavReaderLimits::new(1 << 20, 65536, 128, 4096),
+            1 << 20,
+        );
+        let file = VerifiedAudioFile::inspect(path.clone(), 48000, limits, || false).unwrap();
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        std::fs::File::options()
+            .write(true)
+            .open(&replacement)
+            .unwrap()
+            .set_modified(modified)
+            .unwrap();
+
+        // The reader checks cancellation once before opening, then again at
+        // the first digest chunk. Replace the path while it holds the old file.
+        struct Swap<'a> {
+            path: &'a Path,
+            replacement: &'a Path,
+            polls: Cell<usize>,
+        }
+        impl Cancellation for Swap<'_> {
+            fn is_cancelled(&self) -> bool {
+                let n = self.polls.get();
+                self.polls.set(n + 1);
+                if n == 1 {
+                    std::fs::rename(self.replacement, self.path).unwrap();
+                }
+                false
+            }
+        }
+        let swap = Swap {
+            path: &path,
+            replacement: &replacement,
+            polls: Cell::new(0),
+        };
+        let result = verify_original(&file, &swap);
+        assert!(swap.polls.get() >= 2 && !replacement.exists());
+        assert!(
+            matches!(result, Err(ExportError::Media(_))),
+            "replaced original passed final verification"
+        );
     }
 }
