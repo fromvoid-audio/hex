@@ -28,6 +28,61 @@ fn minimal_wav_bytes() -> Vec<u8> {
 }
 
 #[test]
+fn source_relocation_preserves_item_identity_and_refuses_occupied_destinations() {
+    let dir = temp_dir("relocation-identity");
+    let old = dir.join("source");
+    let nested = old.join("nested");
+    let other = dir.join("other");
+    let paths = [&old, &nested, &other].map(|root| root.join("kick.wav"));
+    for root in [&nested, &other] {
+        std::fs::create_dir_all(root).unwrap();
+    }
+    for path in &paths {
+        std::fs::write(path, minimal_wav_bytes()).unwrap();
+    }
+    let roots = [old.clone(), other.clone()];
+    let mut catalog = scan_samples(&roots).catalog;
+    catalog.add_tag(&paths[0], "source-tag").unwrap();
+    catalog.add_tag(&paths[2], "destination-tag").unwrap();
+    let database = dir.join("catalog.db");
+    catalog.save(&database).unwrap();
+    let before = std::fs::read(&database).unwrap();
+    let mut adapter = CatalogLibraryAdapter::from_catalog(catalog, &roots, Some(database.clone()));
+    let ids = paths
+        .each_ref()
+        .map(|path| adapter.item_id_for_path(path).unwrap());
+    let sources = adapter.list_sources();
+    let source = sources[0].id;
+    let page = PageRequest::new(0, 3);
+    let original = adapter.page_items(None, page);
+
+    let oversized = dir.join("x".repeat(crate::catalog::MAX_PATH_BYTES));
+    assert!(adapter.relocate_source(source, oversized).is_err());
+    assert_eq!(
+        adapter.relocate_source(source, other),
+        Err(LibraryBoundaryError::ConflictingItemPath(paths[2].clone()))
+    );
+    assert_eq!(adapter.list_sources(), sources);
+    assert_eq!(adapter.page_items(None, page), original);
+    assert_eq!(
+        paths.each_ref().map(|path| adapter.item_id_for_path(path)),
+        ids.map(Some)
+    );
+    assert_eq!(std::fs::read(&database).unwrap(), before);
+
+    // The old nested path is vacated by this same move, so both items can keep their IDs.
+    let revision = adapter.relocate_source(source, nested.clone()).unwrap();
+    assert!(revision > original.revision);
+    assert_eq!(adapter.item_id_for_path(&paths[1]), Some(ids[0]));
+    assert_eq!(
+        adapter.item_id_for_path(&nested.join("nested/kick.wav")),
+        Some(ids[1])
+    );
+    assert_eq!(adapter.item_id_for_path(&paths[2]), Some(ids[2]));
+    assert_eq!(adapter.catalog(), &SampleCatalog::load(&database).unwrap());
+}
+
+#[test]
 fn lists_sources_pages_items_assigns_tags_observes_revision_and_rejects_stale_commands() {
     let root = temp_dir("basic");
     let src_a = root.join("drums");
@@ -194,6 +249,21 @@ fn failed_persistence_and_invalid_commands_preserve_prior_state_without_data_los
     );
     let rev0 = adapter.revision();
     let item_id = adapter.item_id_for_path(&wav).unwrap();
+    let sources = adapter.list_sources();
+    let page = PageRequest::new(0, 1);
+    let initial_page = adapter.page_items(None, page);
+    let destination = root.join("moved");
+    assert!(matches!(
+        adapter.relocate_source(sources[0].id, destination.clone()),
+        Err(LibraryBoundaryError::Storage(_))
+    ));
+    assert_eq!(adapter.list_sources(), sources);
+    assert_eq!(adapter.page_items(None, page), initial_page);
+    assert_eq!(adapter.item_id_for_path(&wav), Some(item_id));
+    assert_eq!(
+        adapter.item_id_for_path(&destination.join("lead.wav")),
+        None
+    );
 
     // Failed write rolls back both revision and taxonomy in memory.
     let err = adapter

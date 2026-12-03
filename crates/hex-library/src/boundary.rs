@@ -6,6 +6,7 @@
 //! competing tag databases or UI-owned metadata state.
 use crate::catalog::{
     AudioHeaderMetadata, Fingerprint, MAX_TAG_BYTES, SampleCatalog, normalize_label,
+    relocated_sample_path,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
@@ -148,6 +149,7 @@ pub enum LibraryBoundaryError {
     UnknownTag(TagId),
     InvalidLabel(&'static str),
     DuplicateTag(String),
+    ConflictingItemPath(PathBuf),
     CycleDetected,
     DepthLimitExceeded,
     LimitReached(&'static str),
@@ -166,6 +168,13 @@ impl std::fmt::Display for LibraryBoundaryError {
             Self::UnknownTag(id) => write!(f, "unknown library tag {}", id.0),
             Self::InvalidLabel(msg) => f.write_str(msg),
             Self::DuplicateTag(name) => write!(f, "tag '{name}' already exists"),
+            Self::ConflictingItemPath(path) => {
+                write!(
+                    f,
+                    "distinct library items would share the path {}",
+                    path.display()
+                )
+            }
             Self::CycleDetected => f.write_str("tag hierarchy cannot contain a cycle"),
             Self::DepthLimitExceeded => f.write_str("tag hierarchy depth limit reached"),
             Self::LimitReached(msg) => f.write_str(msg),
@@ -297,7 +306,8 @@ impl CatalogLibraryAdapter {
     }
 
     /// Relocate a source root while preserving every item's stable [`LibraryItemId`],
-    /// tags, and records.
+    /// tags, and records. An occupied item path refuses the move unless its
+    /// current owner is also moving away.
     pub fn relocate_source(
         &mut self,
         source_id: SourceId,
@@ -308,51 +318,52 @@ impl CatalogLibraryAdapter {
                 "library source does not exist",
             ));
         };
-        let old_root = source.root.clone();
+        let old_root = source.root.as_path();
         if old_root == new_root || !new_root.is_absolute() {
             return Err(LibraryBoundaryError::InvalidLabel(
                 "relocated source root must be a distinct absolute path",
             ));
         }
-        let snapshot_catalog = self.catalog.clone();
-        let snapshot_sources = self.sources.clone();
-        let snapshot_path_to_item = self.path_to_item.clone();
-        let snapshot_item_to_path = self.item_to_path.clone();
-        let snapshot_item_revisions = self.item_revisions.clone();
         let next_rev = self.revision.next();
-
-        self.catalog.relocate_root(&old_root, &new_root);
-        if let Some(src) = self.sources.iter_mut().find(|s| s.id == source_id) {
-            src.root = new_root.clone();
-            src.label = new_root
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| new_root.display().to_string());
-        }
         let mut updated_p2i = HashMap::with_capacity(self.path_to_item.len());
         let mut updated_i2p = BTreeMap::new();
+        let mut moved_items = Vec::new();
         for (item_id, old_path) in &self.item_to_path {
-            let next_path = old_path
-                .strip_prefix(&old_root)
-                .map(|rel| new_root.join(rel))
-                .unwrap_or_else(|_| old_path.clone());
-            if next_path != *old_path {
-                self.item_revisions.insert(*item_id, next_rev);
+            let next_path = match old_path.strip_prefix(old_root) {
+                Ok(relative) => {
+                    moved_items.push(*item_id);
+                    relocated_sample_path(&new_root, relative)
+                        .map_err(LibraryBoundaryError::LimitReached)?
+                }
+                Err(_) => old_path.clone(),
+            };
+            if updated_p2i.insert(next_path.clone(), *item_id).is_some() {
+                return Err(LibraryBoundaryError::ConflictingItemPath(next_path));
             }
-            updated_p2i.insert(next_path.clone(), *item_id);
             updated_i2p.insert(*item_id, next_path);
+        }
+
+        let mut catalog = self.catalog.clone();
+        catalog.relocate_root(old_root, &new_root);
+        self.persist_if_backed(&catalog)?;
+
+        self.catalog = catalog;
+        if let Some(source) = self
+            .sources
+            .iter_mut()
+            .find(|source| source.id == source_id)
+        {
+            source.label = new_root
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_else(|| new_root.display().to_string());
+            source.root = new_root;
+        }
+        for item in moved_items {
+            self.item_revisions.insert(item, next_rev);
         }
         self.path_to_item = updated_p2i;
         self.item_to_path = updated_i2p;
-
-        if let Err(err) = self.persist_if_backed() {
-            self.catalog = snapshot_catalog;
-            self.sources = snapshot_sources;
-            self.path_to_item = snapshot_path_to_item;
-            self.item_to_path = snapshot_item_to_path;
-            self.item_revisions = snapshot_item_revisions;
-            return Err(err);
-        }
         self.revision = next_rev;
         Ok(self.revision)
     }
@@ -382,9 +393,9 @@ impl CatalogLibraryAdapter {
         Ok(depth)
     }
 
-    fn persist_if_backed(&self) -> Result<(), LibraryBoundaryError> {
+    fn persist_if_backed(&self, catalog: &SampleCatalog) -> Result<(), LibraryBoundaryError> {
         if let Some(path) = &self.backing_path {
-            self.catalog
+            catalog
                 .save(path)
                 .map_err(|err| LibraryBoundaryError::Storage(err.to_string()))?;
         }
@@ -745,7 +756,7 @@ impl LibraryBoundary for CatalogLibraryAdapter {
         };
 
         if changed {
-            if let Err(err) = self.persist_if_backed() {
+            if let Err(err) = self.persist_if_backed(&self.catalog) {
                 self.catalog = snapshot_catalog;
                 self.tags = snapshot_tags;
                 self.tag_name_to_id = snapshot_names;

@@ -1098,14 +1098,17 @@ fn validate_sample_path(path: &Path) -> Result<(), &'static str> {
 }
 
 fn remap_under_root(path: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
-    let relative = path.strip_prefix(old).ok()?;
+    relocated_sample_path(new, path.strip_prefix(old).ok()?).ok()
+}
+
+pub(super) fn relocated_sample_path(new: &Path, relative: &Path) -> Result<PathBuf, &'static str> {
     let candidate = if relative.as_os_str().is_empty() {
         new.to_owned()
     } else {
         new.join(relative)
     };
-    validate_sample_path(&candidate).ok()?;
-    Some(candidate)
+    validate_sample_path(&candidate)?;
+    Ok(candidate)
 }
 
 pub(super) fn normalize_label(raw: &str) -> Result<String, &'static str> {
