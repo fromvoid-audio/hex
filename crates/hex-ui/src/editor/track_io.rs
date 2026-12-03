@@ -447,6 +447,258 @@ impl EditorView {
             .children(monitor_button)
     }
 
+    /// Ableton-style stacked Console I/O section (`in` source picker, direct
+    /// `in | auto | off` monitoring bar, and `out` destination picker).
+    pub(super) fn build_console_io_section(
+        &mut self,
+        project: &Project,
+        revision: u64,
+        track: &Track,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let track_id = track.id();
+        let generation = self.project_generation;
+        let epoch = (generation, revision);
+        if self.track_io.input_bounds_epoch != Some(epoch) {
+            self.track_io.input_bounds.clear();
+            self.track_io.input_bounds_epoch = Some(epoch);
+        }
+        let input_open = self.track_io.menu
+            == Some(TrackIoMenu {
+                track: track_id,
+                kind: TrackIoMenuKind::Input,
+                generation,
+            });
+        let output_open = self.track_io.menu
+            == Some(TrackIoMenu {
+                track: track_id,
+                kind: TrackIoMenuKind::Output,
+                generation,
+            });
+        let input_label = input_picker_label(project, track);
+        let output_label = output_picker_label(project, track);
+        let entity = cx.entity();
+        let border_color = rgb(theme::control_style().border);
+        let surface = rgb(theme::color(theme::PaletteRole::Background));
+        let active_bg = rgb(theme::color(theme::PaletteRole::Raised));
+        let text_color = rgb(theme::color(theme::PaletteRole::Text));
+        let muted = rgb(theme::color(theme::PaletteRole::Muted));
+
+        let input_picker = div()
+            .id(("console-io-in", track_id.value()))
+            .debug_selector(move || format!("console-io-in-{}", track_id.value()))
+            .relative()
+            .w_full()
+            .h(px(15.0))
+            .px(px(3.0))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(2.0))
+            .overflow_hidden()
+            .rounded(px(2.0))
+            .text_size(px(8.5))
+            .bg(if input_open { active_bg } else { surface })
+            .text_color(text_color)
+            .border_1()
+            .border_color(border_color)
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |view, _, _, cx| {
+                cx.stop_propagation();
+                let next = TrackIoMenu {
+                    track: track_id,
+                    kind: TrackIoMenuKind::Input,
+                    generation,
+                };
+                view.session_grid.send_menu_track = None;
+                view.track_io.menu = if view.track_io.menu == Some(next) {
+                    None
+                } else {
+                    Some(next)
+                };
+                cx.notify();
+            }))
+            .tooltip(|_, cx| {
+                cx.new(|_| super::transport::MiniTooltip {
+                    kind: crate::tooltips::Kind::Identification,
+                    description: theme::text("input routing · click to choose source"),
+                })
+                .into()
+            })
+            .child(div().text_color(muted).child(theme::text("in")))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(theme::text(input_label)),
+            )
+            .child(div().text_color(muted).child(theme::text("▾")))
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let mask = window.content_mask().bounds;
+                        let clipped = bounds.intersects(&mask).then(|| bounds.intersect(&mask));
+                        entity.update(cx, |view, _| {
+                            if view.track_io.input_bounds_epoch == Some(epoch) {
+                                if let Some(rect) = clipped {
+                                    view.track_io.input_bounds.insert(track_id, rect);
+                                } else {
+                                    view.track_io.input_bounds.remove(&track_id);
+                                }
+                            }
+                        });
+                    },
+                    |_, _, _, _| (),
+                )
+                .absolute()
+                .inset_0(),
+            );
+
+        let monitor_row = if track.is_group() {
+            div()
+                .w_full()
+                .h(px(15.0))
+                .flex()
+                .items_center()
+                .text_size(px(8.0))
+                .text_color(muted)
+                .child(theme::text("group bus"))
+        } else {
+            let current = track.input_monitoring();
+            let mut row = div()
+                .w_full()
+                .h(px(15.0))
+                .flex()
+                .items_center()
+                .gap(px(2.0));
+            for mode in [
+                InputMonitoring::In,
+                InputMonitoring::Auto,
+                InputMonitoring::Off,
+            ] {
+                let selected = current == mode;
+                let (bg, fg) = if selected {
+                    match mode {
+                        InputMonitoring::In | InputMonitoring::Auto => (
+                            theme::color(theme::PaletteRole::Primary),
+                            theme::readable_text(
+                                theme::color(theme::PaletteRole::Primary),
+                                theme::color(theme::PaletteRole::Background),
+                            ),
+                        ),
+                        InputMonitoring::Off => (
+                            theme::color(theme::PaletteRole::Raised),
+                            theme::color(theme::PaletteRole::Text),
+                        ),
+                    }
+                } else {
+                    (
+                        theme::color(theme::PaletteRole::Background),
+                        theme::color(theme::PaletteRole::Muted),
+                    )
+                };
+                let label = monitoring_label(mode);
+                row = row.child(
+                    div()
+                        .id(ElementId::Name(
+                            format!("console-io-mon-{}-{label}", track_id.value()).into(),
+                        ))
+                        .debug_selector(move || {
+                            format!("console-io-mon-{}-{label}", track_id.value())
+                        })
+                        .flex_1()
+                        .h_full()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(2.0))
+                        .border_1()
+                        .border_color(border_color)
+                        .bg(rgb(bg))
+                        .text_size(px(8.0))
+                        .text_color(rgb(fg))
+                        .cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            cx.stop_propagation();
+                            if view.project_generation != generation {
+                                return;
+                            }
+                            view.set_track_input_monitoring(track_id, mode, cx);
+                        }))
+                        .child(theme::text(label)),
+                );
+            }
+            row
+        };
+
+        let output_picker = div()
+            .id(("console-io-out", track_id.value()))
+            .debug_selector(move || format!("console-io-out-{}", track_id.value()))
+            .w_full()
+            .h(px(15.0))
+            .px(px(3.0))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(2.0))
+            .overflow_hidden()
+            .rounded(px(2.0))
+            .text_size(px(8.5))
+            .bg(if output_open { active_bg } else { surface })
+            .text_color(text_color)
+            .border_1()
+            .border_color(border_color)
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |view, _, _, cx| {
+                cx.stop_propagation();
+                let next = TrackIoMenu {
+                    track: track_id,
+                    kind: TrackIoMenuKind::Output,
+                    generation,
+                };
+                view.session_grid.send_menu_track = None;
+                view.track_io.menu = if view.track_io.menu == Some(next) {
+                    None
+                } else {
+                    Some(next)
+                };
+                cx.notify();
+            }))
+            .tooltip(|_, cx| {
+                cx.new(|_| super::transport::MiniTooltip {
+                    kind: crate::tooltips::Kind::Identification,
+                    description: theme::text("output routing · click to choose destination"),
+                })
+                .into()
+            })
+            .child(div().text_color(muted).child(theme::text("out")))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .child(theme::text(output_label)),
+            )
+            .child(div().text_color(muted).child(theme::text("▾")));
+
+        div()
+            .w_full()
+            .h_full()
+            .px(px(4.0))
+            .py(px(3.0))
+            .flex()
+            .flex_col()
+            .justify_between()
+            .gap(px(2.0))
+            .child(input_picker)
+            .child(monitor_row)
+            .child(output_picker)
+    }
+
     pub(super) fn set_track_input_monitoring(
         &mut self,
         track: TrackId,
@@ -470,7 +722,7 @@ impl EditorView {
         window: &mut gpui::Window,
         cx: &mut Context<Self>,
     ) -> Option<gpui::Stateful<Div>> {
-        if self.mode != EditorMode::Arrangement {
+        if self.mode == EditorMode::Session && !self.session_grid.mixer_show_io {
             self.track_io.menu = None;
             return None;
         }
@@ -485,7 +737,16 @@ impl EditorView {
             return None;
         };
         let track_id = track.id();
-        let lane = self.timeline_caches.drag_lanes.get(&track_id).copied();
+        let lane = if self.mode == EditorMode::Arrangement {
+            self.timeline_caches.drag_lanes.get(&track_id).copied()
+        } else {
+            None
+        };
+        let console_anchor = if self.mode == EditorMode::Session {
+            self.track_io.input_bounds.get(&track_id).copied()
+        } else {
+            None
+        };
         let window_bounds = window.bounds();
         let window_width = f32::from(window_bounds.size.width);
         let window_height = f32::from(window_bounds.size.height);
@@ -499,6 +760,16 @@ impl EditorView {
                 below
             } else {
                 (lane.top - menu_height - 1.0).max(4.0)
+            };
+            (left, top)
+        } else if let Some(anchor) = console_anchor {
+            let left =
+                f32::from(anchor.origin.x).clamp(4.0, (window_width - menu_width - 4.0).max(4.0));
+            let above = f32::from(anchor.origin.y) - menu_height - 4.0;
+            let top = if above >= 4.0 {
+                above
+            } else {
+                (f32::from(anchor.bottom()) + 4.0).min((window_height - menu_height - 4.0).max(4.0))
             };
             (left, top)
         } else {

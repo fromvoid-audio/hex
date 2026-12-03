@@ -65,7 +65,11 @@ impl EditorView {
         false
     }
 
-    pub(super) fn submit_loop_preview(&mut self, generation: u64, region: LoopRegion) -> bool {
+    pub(in crate::editor) fn submit_loop_preview(
+        &mut self,
+        generation: u64,
+        region: LoopRegion,
+    ) -> bool {
         self.submit_loop_intent(
             generation,
             region,

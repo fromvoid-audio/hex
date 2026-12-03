@@ -26,6 +26,7 @@ pub(super) use time_selection::State as TimeSelection;
 pub(super) struct State {
     gesture: Option<Gesture>,
     marker_hovered: bool,
+    pub(in crate::editor) loop_bounds: Option<gpui::Bounds<gpui::Pixels>>,
 }
 impl State {
     pub(super) fn held(&self) -> bool {

@@ -8,9 +8,9 @@ use super::super::{
     DuplicateClip, EditorView, ExportProject, FitTimeline, GroupSelection, InsertArrangementTime,
     InsertTimeSelection, KeepRollingAudioCapture, LoopSelection, MidiOctaveDown, MidiOctaveUp,
     MoveLeft, MoveRight, NextTrack, PanTimelineLeft, PanTimelineRight, PasteTimeSelection,
-    PreviousTrack, Quit, RemoveTrack, SplitClip, ToggleFocalPoint, ToggleLoop,
-    ToggleRollingRecorderIsolation, ToggleSolo, TrimLeft, TrimRight, WaveformZoomIn,
-    WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
+    PreviousTrack, Quit, RemoveTrack, SetScopeEnd, SetScopeStart, SplitClip, ToggleFocalPoint,
+    ToggleLoop, ToggleMute, ToggleRollingRecorderIsolation, ToggleSolo, TrimLeft, TrimRight,
+    WaveformZoomIn, WaveformZoomOut, WaveformZoomReset, ZoomIn, ZoomOut,
 };
 use crate::diagnostics::ActionTraceContext as _;
 use gpui::{Context, prelude::*};
@@ -452,6 +452,22 @@ impl EditorView {
             view.loop_selection_key(window, cx);
             cx.notify();
         }))
+        .on_action(cx.trace(|view, _: &SetScopeStart, window, cx| {
+            view.set_scope_boundary_key(
+                super::super::scope_bounds::ScopeBoundaryEdge::Start,
+                window,
+                cx,
+            );
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &SetScopeEnd, window, cx| {
+            view.set_scope_boundary_key(
+                super::super::scope_bounds::ScopeBoundaryEdge::End,
+                window,
+                cx,
+            );
+            cx.notify();
+        }))
         .on_action(cx.trace(|view, _: &ToggleLoop, window, cx| {
             view.toggle_active_loop_shortcut(window, cx);
             cx.notify();
@@ -502,6 +518,17 @@ impl EditorView {
         }))
         .on_action(cx.trace(|view, _: &PanTimelineRight, _, cx| {
             view.pan_timeline(true);
+            cx.notify();
+        }))
+        .on_action(cx.trace(|view, _: &ToggleMute, window, cx| {
+            if window.context_stack().iter().any(|context| {
+                context.contains("hex_text_editing")
+                    || context.contains("hex_text_input")
+                    || context.contains("hex_numeric_control")
+            }) {
+                return;
+            }
+            view.toggle_selected_tracks_mute();
             cx.notify();
         }))
         .on_action(cx.trace(|view, _: &ToggleSolo, window, cx| {
@@ -622,6 +649,13 @@ impl EditorView {
                 cx.notify();
             }),
         )
+        .on_action(cx.trace(
+            |view, _: &super::super::SelectAllHeaderTracks, window, cx| {
+                if view.select_all_header_tracks(window) {
+                    cx.notify();
+                }
+            },
+        ))
         .on_action(cx.trace(|view, _: &Quit, window, cx| {
             view.request_quit(window, cx);
         }))

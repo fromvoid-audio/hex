@@ -124,6 +124,31 @@ impl EditorView {
         if source.is_none()
             && let Start::Play { frame } = &start
         {
+            if !self.settings.playback.loading
+                && (self.audio_pub.stopped_playback_restore.is_some()
+                    || self.stopped_plugin_parameter_terminal_pending())
+            {
+                let note_chase = self.settings.playback.policy();
+                self.audio_pub.deferred_play = Some((
+                    hex_engine::PlaybackAction::Transport(
+                        hex_engine::PlaybackCommand::PlayFromWithNoteChase {
+                            frame: *frame,
+                            note_chase,
+                        },
+                    ),
+                    None,
+                    self.project_generation,
+                ));
+                self.status = if self.audio_pub.stopped_playback_restore.is_some() {
+                    "restoring stopped playback · playback starts when ready"
+                } else {
+                    "applying vst3 parameter · playback starts when ready"
+                }
+                .into();
+                self.error = None;
+                self.wake_poll();
+                return;
+            }
             if self.paused_republish_waiting_for_current() {
                 self.tick_paused_republish();
             }

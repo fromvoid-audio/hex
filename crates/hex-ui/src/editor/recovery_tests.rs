@@ -4251,3 +4251,136 @@ fn single_degraded_vst3_isolates_unrelated_edits_and_stop_from_teardown(
     });
     drop(old_guard);
 }
+
+#[gpui::test]
+fn toggle_play_during_stopped_restore_defers_instead_of_refusing_with_applying_edit_error(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (mut guard, audio) = FixtureOutputGuard::open();
+    let project = hex_project::Project::new(48_000).unwrap();
+    let (_, editor) =
+        super::super::clip_drag_ui_test::editor_window(cx, project, std::sync::Arc::default());
+    editor.update(cx, |v, _| {
+        v.audio = Some(audio);
+        v.settings.playback.loading = false;
+        v.audio_pub.stopped_playback_restore =
+            Some(super::super::audio_admission::StoppedPlaybackRestore::Preparing);
+        // Simulate the active stopped-edit fence set during stopped VST3 restore,
+        // which makes `section_install_pending()` true via `status.stopped_edit_pending()`.
+        let fence = guard
+            .output
+            .as_mut()
+            .unwrap()
+            .publication
+            .control()
+            .unwrap()
+            .request_arrangement_edit_fence(0, 1)
+            .unwrap();
+        guard
+            .backend
+            .as_mut()
+            .unwrap()
+            .render(&mut [[0.0; 2]; 64])
+            .unwrap();
+        assert!(v.section_install_pending());
+
+        // First Play during stopped restore defers cleanly without an error.
+        v.toggle_play();
+        assert!(v.error.is_none(), "unexpected error: {:?}", v.error);
+        assert!(v.audio_pub.deferred_play.is_some());
+        assert!(v.status.contains("playback starts when ready"));
+
+        // Second Play while still restoring cancels the deferred start cleanly.
+        v.toggle_play();
+        assert!(v.error.is_none(), "unexpected error: {:?}", v.error);
+        assert!(v.audio_pub.deferred_play.is_none());
+        assert_eq!(v.status, "playback start cancelled");
+
+        // Re-request Play, then finish the stopped restore -> playback starts.
+        v.toggle_play();
+        assert!(v.audio_pub.deferred_play.is_some());
+        v.audio_pub.stopped_playback_restore = None;
+        // While the callback still holds the stopped-edit fence, deferred play waits
+        // without popping or setting an error.
+        assert!(!v.tick_deferred_play());
+        assert!(v.audio_pub.deferred_play.is_some());
+        assert!(v.error.is_none(), "unexpected error: {:?}", v.error);
+
+        guard
+            .output
+            .as_mut()
+            .unwrap()
+            .publication
+            .control()
+            .unwrap()
+            .release_stopped_edit_fence(fence);
+        guard
+            .backend
+            .as_mut()
+            .unwrap()
+            .render(&mut [[0.0; 2]; 64])
+            .unwrap();
+        assert!(!v.section_install_pending());
+        assert!(v.tick_deferred_play());
+        assert!(v.audio_pub.deferred_play.is_none());
+        assert!(v.error.is_none(), "unexpected error: {:?}", v.error);
+        guard
+            .backend
+            .as_mut()
+            .unwrap()
+            .render(&mut [[0.0; 2]; 64])
+            .unwrap();
+        assert!(
+            v.audio_status()
+                .unwrap()
+                .playing
+                .load(std::sync::atomic::Ordering::Acquire),
+            "deferred play must start once stopped restore settles"
+        );
+        v.audio = None;
+    });
+    drop(guard);
+}
+
+#[gpui::test]
+fn stream_action_cancelled_receipt_clears_seek_without_error_while_real_rejections_still_report(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (guard, audio) = FixtureOutputGuard::open();
+    let project = hex_project::Project::new(48_000).unwrap();
+    let (_, editor) =
+        super::super::clip_drag_ui_test::editor_window(cx, project, std::sync::Arc::default());
+    editor.update(cx, |v, _| {
+        v.audio = Some(audio);
+        v.status = "paused".into();
+        v.error = None;
+        v.audio_pub.pending_seek_ticket = Some(418);
+        let mut batch = [None; hex_audio::prepared::ACTION_OUTCOME_CAPACITY];
+        batch[0] = Some(hex_audio::prepared::ActionOutcomeReceipt {
+            ticket: 418,
+            outcome: hex_audio::prepared::ActionOutcome::Rejected(
+                hex_engine::PlaybackActionRejection::StreamActionCancelled,
+            ),
+        });
+        v.reconcile_audio_outcomes_for_tick(false, None, true, batch, None);
+        assert!(v.audio_pub.pending_seek_ticket.is_none());
+        assert!(v.error.is_none(), "unexpected error: {:?}", v.error);
+        assert_eq!(v.status, "paused");
+
+        // Real rejections (e.g. StreamActionBusy) must still surface status and error.
+        v.audio_pub.pending_seek_ticket = Some(419);
+        let mut real_batch = [None; hex_audio::prepared::ACTION_OUTCOME_CAPACITY];
+        real_batch[0] = Some(hex_audio::prepared::ActionOutcomeReceipt {
+            ticket: 419,
+            outcome: hex_audio::prepared::ActionOutcome::Rejected(
+                hex_engine::PlaybackActionRejection::StreamActionBusy,
+            ),
+        });
+        v.reconcile_audio_outcomes_for_tick(false, None, true, real_batch, None);
+        assert!(v.audio_pub.pending_seek_ticket.is_none());
+        assert_eq!(v.status, "seek was not applied");
+        assert!(v.error.is_some());
+        v.audio = None;
+    });
+    drop(guard);
+}

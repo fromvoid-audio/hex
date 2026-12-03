@@ -668,19 +668,62 @@ impl EditorView {
 
 impl EditorView {
     pub(super) fn track_volume(&mut self, track: &Track, cx: &mut Context<Self>) -> Div {
+        self.track_volume_with_presentation(
+            track,
+            NumericControlPresentation::FilledSlider,
+            None,
+            cx,
+        )
+    }
+
+    pub(super) fn track_volume_fader(&mut self, track: &Track, cx: &mut Context<Self>) -> Div {
+        self.track_volume_with_presentation(
+            track,
+            NumericControlPresentation::MixerFader,
+            Some(hex_widgets::MIXER_FADER_WIDTH),
+            cx,
+        )
+    }
+
+    fn track_volume_with_presentation(
+        &mut self,
+        track: &Track,
+        presentation: NumericControlPresentation,
+        fader_width: Option<f32>,
+        cx: &mut Context<Self>,
+    ) -> Div {
         retire_stale(self, cx);
         let id = track.id();
         if automated(track) {
-            return div()
-                .flex_1()
-                .min_w(px(60.0))
-                .h(px(18.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_xs()
-                .debug_selector(move || format!("track-volume-auto-{}", id.value()))
-                .child(theme::text("auto"));
+            return if presentation == NumericControlPresentation::MixerFader {
+                div()
+                    .w(px(fader_width.unwrap_or(hex_widgets::MIXER_FADER_WIDTH)))
+                    .h_full()
+                    .flex_shrink_0()
+                    .flex()
+                    .flex_col()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(2.0))
+                    .border_1()
+                    .border_color(gpui::rgb(theme::control_style().border))
+                    .bg(gpui::rgb(theme::color(theme::PaletteRole::Background)))
+                    .text_size(px(9.0))
+                    .text_color(gpui::rgb(theme::color(theme::PaletteRole::Muted)))
+                    .debug_selector(move || format!("track-volume-auto-{}", id.value()))
+                    .child(theme::text("auto"))
+            } else {
+                div()
+                    .flex_1()
+                    .min_w(px(60.0))
+                    .h(px(18.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_xs()
+                    .debug_selector(move || format!("track-volume-auto-{}", id.value()))
+                    .child(theme::text("auto"))
+            };
         }
         let generation = self.project_generation;
         if let std::collections::btree_map::Entry::Vacant(entry) =
@@ -845,16 +888,29 @@ impl EditorView {
             && !self.persistence.close_prompt_open;
         let binding = &self.track_gain_controls.bindings[&id];
         binding.entity.update(cx, |control, cx| {
+            control.set_presentation(presentation, cx);
+            if let Some(width) = fader_width {
+                let _ = control.set_inline_value_width(width, cx);
+            }
             control.set_enabled(enabled, cx);
             let _ = control.set_external_style(theme::control_style(), cx);
             let _ = control.set_external_value(f64::from(active.unwrap_or(track.gain())), cx);
         });
-        div()
-            .flex()
-            .flex_1()
-            .min_w(px(60.0))
-            .h(px(18.0))
-            .child(binding.entity.clone())
+        if presentation == NumericControlPresentation::MixerFader {
+            div()
+                .flex()
+                .w(px(fader_width.unwrap_or(hex_widgets::MIXER_FADER_WIDTH)))
+                .h_full()
+                .flex_shrink_0()
+                .child(binding.entity.clone())
+        } else {
+            div()
+                .flex()
+                .flex_1()
+                .min_w(px(60.0))
+                .h(px(18.0))
+                .child(binding.entity.clone())
+        }
     }
 }
 
@@ -864,12 +920,33 @@ impl EditorView {
         else {
             return div();
         };
-        self.mixer_control(
+        self.mixer_control_with_presentation(
             MixerKey::Balance(track.id()),
             format!("track-pan-{}", track.id().value()),
             "track pan · original stereo balance",
             device_panel::balance_spec(spec),
             track.balance(),
+            NumericControlPresentation::FilledSlider,
+            None,
+            None,
+            cx,
+        )
+    }
+
+    pub(super) fn track_pan_dial(&mut self, track: &Track, cx: &mut Context<Self>) -> Div {
+        let Ok(spec) = NumericSpec::new(-1.0, 1.0, 0.0, NumericScale::Bipolar, 2, None::<&str>)
+        else {
+            return div();
+        };
+        self.mixer_control_with_presentation(
+            MixerKey::Balance(track.id()),
+            format!("track-pan-{}", track.id().value()),
+            "track pan · original stereo balance",
+            device_panel::balance_spec(spec),
+            track.balance(),
+            NumericControlPresentation::MixerDial,
+            Some(hex_widgets::DialLayout::Pan),
+            None,
             cx,
         )
     }
@@ -888,12 +965,42 @@ impl EditorView {
         ) else {
             return div();
         };
-        self.mixer_control(
+        self.mixer_control_with_presentation(
             MixerKey::MainGain,
             "main-volume".into(),
             "main volume · db",
             spec,
             gain,
+            NumericControlPresentation::FilledSlider,
+            None,
+            None,
+            cx,
+        )
+    }
+
+    pub(super) fn main_volume_fader(&mut self, cx: &mut Context<Self>) -> Div {
+        let Some(gain) = self.state.as_ref().map(|state| state.project.master_gain()) else {
+            return div();
+        };
+        let Ok(spec) = NumericSpec::new(
+            0.0,
+            2.0,
+            1.0,
+            NumericScale::LinearAmplitudeDecibels,
+            1,
+            Some("db"),
+        ) else {
+            return div();
+        };
+        self.mixer_control_with_presentation(
+            MixerKey::MainGain,
+            "main-volume".into(),
+            "main volume · db",
+            spec,
+            gain,
+            NumericControlPresentation::MixerFader,
+            None,
+            Some(hex_widgets::MIXER_FADER_WIDTH),
             cx,
         )
     }
@@ -909,23 +1016,58 @@ impl EditorView {
         ) else {
             return div();
         };
-        self.mixer_control(
+        self.mixer_control_with_presentation(
             MixerKey::ReturnGain(track.id()),
             format!("return-volume-{}", track.id().value()),
             "return volume · db",
             spec,
             track.gain(),
+            NumericControlPresentation::FilledSlider,
+            None,
+            None,
             cx,
         )
     }
 
-    fn mixer_control(
+    pub(super) fn return_volume_fader(
+        &mut self,
+        track: &ReturnTrack,
+        cx: &mut Context<Self>,
+    ) -> Div {
+        let Ok(spec) = NumericSpec::new(
+            0.0,
+            2.0,
+            1.0,
+            NumericScale::LinearAmplitudeDecibels,
+            1,
+            Some("db"),
+        ) else {
+            return div();
+        };
+        self.mixer_control_with_presentation(
+            MixerKey::ReturnGain(track.id()),
+            format!("return-volume-{}", track.id().value()),
+            "return volume · db",
+            spec,
+            track.gain(),
+            NumericControlPresentation::MixerFader,
+            None,
+            Some(42.0),
+            cx,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn mixer_control_with_presentation(
         &mut self,
         key: MixerKey,
         id: String,
         label: &str,
         spec: NumericSpec,
         canonical: f32,
+        presentation: NumericControlPresentation,
+        dial_layout: Option<hex_widgets::DialLayout>,
+        fader_width: Option<f32>,
         cx: &mut Context<Self>,
     ) -> Div {
         retire_stale(self, cx);
@@ -1118,6 +1260,13 @@ impl EditorView {
             && !self.persistence.close_prompt_open;
         let binding = &self.track_gain_controls.mixer[&key];
         binding.entity.update(cx, |control, cx| {
+            control.set_presentation(presentation, cx);
+            if let Some(layout) = dial_layout {
+                control.set_dial_layout(layout, cx);
+            }
+            if let Some(width) = fader_width {
+                let _ = control.set_inline_value_width(width, cx);
+            }
             control.set_enabled(enabled, cx);
             let _ = control.set_external_style(theme::control_style(), cx);
             // The existing worker queue retains an explicit output-gain edit until its
@@ -1129,11 +1278,22 @@ impl EditorView {
                 let _ = control.set_external_value(f64::from(active.unwrap_or(canonical)), cx);
             }
         });
-        div()
-            .flex()
-            .flex_1()
-            .min_w(px(60.0))
-            .h(px(18.0))
-            .child(binding.entity.clone())
+        match presentation {
+            NumericControlPresentation::MixerFader => div()
+                .flex()
+                .w(px(fader_width.unwrap_or(hex_widgets::MIXER_FADER_WIDTH)))
+                .h_full()
+                .flex_shrink_0()
+                .child(binding.entity.clone()),
+            NumericControlPresentation::MixerDial => {
+                div().flex().flex_shrink_0().child(binding.entity.clone())
+            }
+            _ => div()
+                .flex()
+                .flex_1()
+                .min_w(px(60.0))
+                .h(px(18.0))
+                .child(binding.entity.clone()),
+        }
     }
 }

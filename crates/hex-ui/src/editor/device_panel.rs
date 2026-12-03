@@ -133,7 +133,7 @@ pub(super) mod spectrum_display;
 mod utility_panel;
 pub(super) use send_controls::finalize_send_controls_for_track;
 pub(super) use send_controls::pending_send;
-pub(super) use send_controls::return_send_numeric_control;
+pub(super) use send_controls::{console_return_send_dial, return_send_numeric_control};
 
 mod header_style;
 use header_style::{

@@ -4,6 +4,8 @@ use super::*;
 use hex_widgets::{TextInput, TextInputChanged};
 
 const ROW_HEIGHT: f32 = 20.0;
+const SECTION_HEADER_HEIGHT: f32 = 18.0;
+const MAX_LIST_HEIGHT: f32 = 240.0;
 gpui::actions!(hex_device_picker, [Previous, Next, Accept, Close]);
 pub(super) struct Search {
     input: Entity<TextInput>,
@@ -20,10 +22,16 @@ enum EntryKind {
     },
     Vst3(std::sync::Arc<hex_plugin_catalog::PluginSelection>),
 }
+#[derive(Clone)]
 struct Entry {
     kind: EntryKind,
     label: String,
     selector: String,
+}
+struct PickerEntries {
+    recent_count: usize,
+    rows: Vec<Entry>,
+    errors: Vec<String>,
 }
 
 pub(in crate::editor) fn bind_keys(cx: &mut App) {
@@ -97,9 +105,13 @@ pub(in crate::editor) fn close(
     view.focus.focus(window);
     cx.notify();
 }
-fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> (Vec<Entry>, Vec<String>) {
+fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> PickerEntries {
     if matches!(owner, DevicePanelOwner::Source(_)) {
-        return (Vec::new(), Vec::new());
+        return PickerEntries {
+            recent_count: 0,
+            rows: Vec::new(),
+            errors: Vec::new(),
+        };
     }
     let mut rows = Vec::new();
     let mut errors = Vec::new();
@@ -213,7 +225,13 @@ fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> (Vec<Entr
             DevicePanelOwner::Track(_) => "track",
             DevicePanelOwner::Main => "main",
             DevicePanelOwner::Return(_) => "return",
-            DevicePanelOwner::Source(_) => return (rows, errors),
+            DevicePanelOwner::Source(_) => {
+                return PickerEntries {
+                    recent_count: 0,
+                    rows,
+                    errors,
+                };
+            }
         };
         for row in view.vst3_catalog_rows() {
             let Some(selection) = row.selection else {
@@ -259,7 +277,82 @@ fn entries(view: &EditorView, owner: DevicePanelOwner, query: &str) -> (Vec<Entr
             });
         }
     }
-    (rows, errors)
+    let mut recent_rows = Vec::new();
+    if query.is_empty() {
+        for recent in view.settings.recent_devices.devices.devices() {
+            let matched = rows.iter().find(|entry| match (&entry.kind, recent) {
+                (
+                    EntryKind::Native { type_id, .. },
+                    hex_preferences::RecentDevice::Native { type_id: recent_id },
+                ) => type_id.as_str().ok() == Some(recent_id.as_str()),
+                (
+                    EntryKind::Vst3(selection),
+                    hex_preferences::RecentDevice::Vst3 { module, cid },
+                ) => &selection.module == module && selection.cid == *cid,
+                _ => false,
+            });
+            if let Some(entry) = matched {
+                let index = recent_rows.len();
+                recent_rows.push(Entry {
+                    kind: entry.kind.clone(),
+                    label: entry.label.clone(),
+                    selector: format!("device-picker-recent-{index}"),
+                });
+            }
+        }
+    }
+    let recent_count = recent_rows.len();
+    if recent_count > 0 {
+        recent_rows.extend(rows);
+        rows = recent_rows;
+    }
+    PickerEntries {
+        recent_count,
+        rows,
+        errors,
+    }
+}
+
+fn row_top_y(index: usize, recent_count: usize) -> f32 {
+    if recent_count == 0 {
+        index as f32 * ROW_HEIGHT
+    } else if index < recent_count {
+        SECTION_HEADER_HEIGHT + index as f32 * ROW_HEIGHT
+    } else {
+        SECTION_HEADER_HEIGHT * 2.0 + index as f32 * ROW_HEIGHT
+    }
+}
+
+fn list_content_height(recent_count: usize, total_rows: usize, errors: usize) -> f32 {
+    let headers = if recent_count > 0 {
+        if total_rows > recent_count {
+            SECTION_HEADER_HEIGHT * 2.0
+        } else {
+            SECTION_HEADER_HEIGHT
+        }
+    } else {
+        0.0
+    };
+    let rows = (total_rows + errors).max(1) as f32 * ROW_HEIGHT;
+    headers + rows
+}
+
+fn section_header(label: &'static str, selector: &'static str, divider: bool) -> Div {
+    div()
+        .debug_selector(move || selector.into())
+        .h(px(SECTION_HEADER_HEIGHT))
+        .flex_shrink_0()
+        .px(px(5.0))
+        .flex()
+        .items_center()
+        .when(divider, |header| {
+            header
+                .border_t_1()
+                .border_color(rgb(theme::color(theme::PaletteRole::Border)))
+        })
+        .text_size(px(10.0))
+        .text_color(rgb(theme::color(theme::PaletteRole::Muted)))
+        .child(theme::text(label))
 }
 fn activate(
     view: &mut EditorView,
@@ -399,10 +492,15 @@ pub(super) fn render(
         (search.input.clone(), search.selected, search.scroll.clone())
     };
     super::super::browser_input::restyle(&input, cx);
-    let (rows, errors) = entries(view, owner, input.read(cx).text());
+    let PickerEntries {
+        recent_count,
+        rows,
+        errors,
+    } = entries(view, owner, input.read(cx).text());
     let selected = search_selected.min(rows.len().saturating_sub(1));
     let empty = rows.is_empty() && errors.is_empty();
-    let list_height = ((rows.len() + errors.len()).max(1) as f32 * ROW_HEIGHT).min(240.0);
+    let list_height =
+        list_content_height(recent_count, rows.len(), errors.len()).min(MAX_LIST_HEIGHT);
     let mut list = div()
         .id("device-picker-list")
         .debug_selector(|| "device-picker-list".into())
@@ -413,15 +511,33 @@ pub(super) fn render(
         .track_scroll(&scroll)
         .flex()
         .flex_col();
+    if recent_count > 0 {
+        list = list.child(section_header(
+            "recent",
+            "device-picker-recent-section",
+            false,
+        ));
+    }
     for (index, entry) in rows.into_iter().enumerate() {
+        if recent_count > 0 && index == recent_count {
+            list = list.child(section_header(
+                "all devices",
+                "device-picker-all-section",
+                true,
+            ));
+        }
         let Entry {
             kind,
             label,
             selector,
         } = entry;
-        let row_id = match &kind {
-            EntryKind::Native { .. } => ElementId::Name(selector.clone().into()),
-            EntryKind::Vst3(_) => ElementId::Name(format!("{selector}-{index}").into()),
+        let row_id = if index < recent_count {
+            ElementId::Name(selector.clone().into())
+        } else {
+            match &kind {
+                EntryKind::Native { .. } => ElementId::Name(selector.clone().into()),
+                EntryKind::Vst3(_) => ElementId::Name(format!("{selector}-{index}").into()),
+            }
         };
         list = list.child(
             div()
@@ -522,8 +638,11 @@ pub(super) fn render(
         }))
         .on_action(cx.listener(move |view, _: &Accept, window, cx| {
             if let Some(search) = view.device_panel.add_search.as_ref() {
-                let (rows, _) = entries(view, owner, search.input.read(cx).text());
-                if let Some(entry) = rows.get(search.selected.min(rows.len().saturating_sub(1))) {
+                let picker = entries(view, owner, search.input.read(cx).text());
+                if let Some(entry) = picker
+                    .rows
+                    .get(search.selected.min(picker.rows.len().saturating_sub(1)))
+                {
                     activate(view, owner, entry.kind.clone(), window, cx);
                 }
             }
@@ -548,22 +667,24 @@ fn step(
     let Some(search) = view.device_panel.add_search.as_ref() else {
         return;
     };
-    let (rows, _) = entries(view, owner, search.input.read(cx).text());
+    let picker = entries(view, owner, search.input.read(cx).text());
     let Some(search) = view.device_panel.add_search.as_mut() else {
         return;
     };
-    search.selected = search.selected.min(rows.len().saturating_sub(1));
+    search.selected = search.selected.min(picker.rows.len().saturating_sub(1));
     search.selected = if forward {
         search
             .selected
             .saturating_add(1)
-            .min(rows.len().saturating_sub(1))
+            .min(picker.rows.len().saturating_sub(1))
     } else {
         search.selected.saturating_sub(1)
     };
     let top = -f32::from(search.scroll.offset().y);
-    let y = search.selected as f32 * ROW_HEIGHT;
-    let next = if y < top {
+    let y = row_top_y(search.selected, picker.recent_count);
+    let next = if search.selected == 0 {
+        0.0
+    } else if y < top {
         y
     } else if y + ROW_HEIGHT > top + list_height {
         y + ROW_HEIGHT - list_height

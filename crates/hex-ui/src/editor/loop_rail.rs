@@ -410,7 +410,7 @@ pub(super) fn view(
                 .cursor(view.interaction.loop_rail_cursor)
                 .tooltip(|_, cx| {
                     cx.new(|_| super::transport::MiniTooltip { kind: crate::tooltips::Kind::control("scope bar"),
-                        description: "drag empty rail to set scope · drag scope bar to move · shift-click selects scope · shift-drag steps scope length · cmd-click toggles · cmd-drag is free".into(),
+                        description: "drag empty rail to set scope · drag scope bar to move · [/] sets start/end · shift-click selects scope · shift-drag steps scope length · cmd-click toggles · cmd-drag is free".into(),
                     })
                     .into()
                 })
@@ -422,7 +422,10 @@ pub(super) fn view(
                 .child(
                     canvas(
                         |_, _, _| (),
-                        move |bounds, _, window, _| {
+                        move |bounds, _, window, cx| {
+                            entity.update(cx, |view, _| {
+                                view.interaction.loop_rail_bounds = Some(bounds);
+                            });
                             let down_entity = entity.clone();
                             let current_region = current_region;
                             window.on_mouse_event(

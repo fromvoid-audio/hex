@@ -465,19 +465,22 @@ impl EditorView {
     pub(in crate::editor) fn meter_slot_or_inline(&self, target: MeterTarget) -> Div {
         if self.uses_sibling_playback_overlay() {
             let slots = Rc::clone(&self.playback_subviews.slots);
-            let (height, top_margin) = match target {
-                MeterTarget::ArrangementTrack { height, .. } => (height - 6.0, 2.0),
+            let mut placeholder = div().relative().w(px(meter_well_width())).flex_shrink_0();
+            match target {
+                MeterTarget::ArrangementTrack { height, .. } => {
+                    placeholder = placeholder.h(px((height - 6.0).max(10.0))).mt(px(2.0));
+                }
+                MeterTarget::Main { .. } => {
+                    placeholder = placeholder.h_full().min_h(px(10.0));
+                }
                 MeterTarget::ConsoleTrack { height, .. }
-                | MeterTarget::Return { height, .. }
-                | MeterTarget::Main { height } => ((height - 8.0).clamp(10.0, 42.0), 0.0),
-            };
-            let mut placeholder = div()
-                .relative()
-                .w(px(meter_well_width()))
-                .h(px(height))
-                .flex_shrink_0();
-            if top_margin > 0.0 {
-                placeholder = placeholder.mt(px(top_margin));
+                | MeterTarget::ConsoleReturn { height, .. }
+                | MeterTarget::ConsoleMain { height } => {
+                    placeholder = placeholder.h(px(height.max(10.0)));
+                }
+                MeterTarget::Return { height, .. } => {
+                    placeholder = placeholder.h(px((height - 8.0).clamp(10.0, 42.0)));
+                }
             }
             return placeholder.child(
                 canvas(
@@ -506,11 +509,24 @@ impl EditorView {
             }
             MeterTarget::ConsoleTrack { id, height } => div()
                 .debug_selector(move || format!("console-track-meter-{}", id.value()))
-                .children([crate::editor::track_meters::render(
+                .children([crate::editor::track_meters::render_console(
                     id,
                     self.track_meters.reading(id),
                     height,
                 )]),
+            MeterTarget::ConsoleReturn { id, height } => {
+                crate::editor::track_meters::render_console_return(
+                    id,
+                    self.track_meters.return_reading(id),
+                    height,
+                )
+            }
+            MeterTarget::ConsoleMain { height } => {
+                crate::editor::track_meters::render_console_main(
+                    self.track_meters.main_reading(),
+                    height,
+                )
+            }
             MeterTarget::Return { id, height } => crate::editor::track_meters::render_return(
                 id,
                 self.track_meters.return_reading(id),
@@ -520,5 +536,84 @@ impl EditorView {
                 crate::editor::track_meters::render_main(self.track_meters.main_reading(), height)
             }
         }
+    }
+
+    pub(in crate::editor) fn peak_readout_slot_or_inline(
+        &self,
+        target: PeakReadoutTarget,
+        width: f32,
+    ) -> Div {
+        let selector = match target {
+            PeakReadoutTarget::Track(id) => format!("console-track-peak-{}", id.value()),
+            PeakReadoutTarget::Return(id) => format!("console-return-peak-{}", id.value()),
+            PeakReadoutTarget::Main => "console-main-peak".to_string(),
+        };
+        if self.uses_sibling_playback_overlay() {
+            let slots = Rc::clone(&self.playback_subviews.slots);
+            return div()
+                .relative()
+                .w(px(width))
+                .h(px(16.0))
+                .flex_shrink_0()
+                .child(
+                    canvas(
+                        move |bounds, window, _| {
+                            if let Ok(mut slots) = slots.try_borrow_mut() {
+                                slots.peak_readouts.push(PeakReadoutSlot {
+                                    target,
+                                    bounds,
+                                    clip_mask: window.content_mask().bounds,
+                                });
+                            }
+                        },
+                        |_, _, _, _| (),
+                    )
+                    .absolute()
+                    .inset_0(),
+                );
+        }
+        let reading = match target {
+            PeakReadoutTarget::Track(id) => self.track_meters.reading(id),
+            PeakReadoutTarget::Return(id) => self.track_meters.return_reading(id),
+            PeakReadoutTarget::Main => self.track_meters.main_reading(),
+        };
+        let peak = reading.peak_hold[0]
+            .max(reading.peak_hold[1])
+            .max(reading.level[0])
+            .max(reading.level[1]);
+        let clipped = reading.clipped[0] || reading.clipped[1] || (peak.is_finite() && peak > 1.0);
+        let style = theme::control_style();
+        let colors = theme::meter_colors();
+        div()
+            .debug_selector(move || selector.clone())
+            .w(px(width))
+            .h(px(16.0))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(2.0))
+            .border_1()
+            .border_color(rgb(if clipped {
+                colors.clipping
+            } else {
+                style.border
+            }))
+            .bg(rgb(if clipped {
+                colors.clipping
+            } else {
+                style.background
+            }))
+            .text_size(px(8.5))
+            .text_color(rgb(if clipped {
+                theme::readable_text(colors.clipping, style.text)
+            } else if peak > hex_ui_model::track_meter_scale::FLOOR_AMPLITUDE {
+                style.text
+            } else {
+                style.muted
+            }))
+            .child(theme::text(
+                hex_ui_model::track_meter_scale::compact_peak_readout(peak),
+            ))
     }
 }
