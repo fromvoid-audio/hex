@@ -111,6 +111,20 @@ fn make_valid_archive(
 }
 
 #[test]
+fn package_digest_text_accepts_hexadecimal_digits_only() {
+    assert_eq!(decode_sha256_hex(&"aF".repeat(32)).unwrap(), [0xaf; 32]);
+    assert!(
+        matches!(
+            decode_sha256_hex(&"+1".repeat(32)),
+            Err(PackageInstallError::InvalidManifest(_))
+        ),
+        "numeric signs were accepted as digest digits"
+    );
+    assert!(decode_sha256_hex(&"ø".repeat(32)).is_err());
+    assert!(decode_sha256_hex(&"0".repeat(63)).is_err());
+}
+
+#[test]
 fn install_restart_idempotency_conflict_and_publisher_takeover() {
     let tmp = TempLib::new("lifecycle");
     let (mut policy, auth) = test_policy();
