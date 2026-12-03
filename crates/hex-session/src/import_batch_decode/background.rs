@@ -159,7 +159,7 @@ impl BackgroundAudioRead {
                         limits,
                         || {
                             self.shutdown.load(Ordering::Acquire)
-                                || job.control.check_cancel().is_err()
+                                || job.control.check_open().is_err()
                         },
                     );
                 }
@@ -198,7 +198,7 @@ impl BackgroundAudioRead {
                     limits.max_manifest_bytes.min(budget.max_manifest_bytes);
                 let waveform = self.mode == DocumentAudioMode::Resident;
                 let cancel =
-                    || self.shutdown.load(Ordering::Acquire) || job.control.check_cancel().is_err();
+                    || self.shutdown.load(Ordering::Acquire) || job.control.check_open().is_err();
                 job.control.publish(6, index + 1, index);
                 let dense = self.existing_files.saturating_add(index) >= 48;
                 let mut publish_peaks = |peaks: &hex_media::waveform::PeakBuilder| {

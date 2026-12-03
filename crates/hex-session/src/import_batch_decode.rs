@@ -302,11 +302,11 @@ impl AudioBatchControl {
             self.progress.store(packed, Ordering::Release);
         }
     }
-    fn check_cancel(&self) -> Result<(), AudioBatchError> {
-        if self.state.load(Ordering::Acquire) == CANCEL_REQUESTED {
-            Err(AudioBatchError::Canceled)
-        } else {
-            Ok(())
+    fn check_open(&self) -> Result<(), AudioBatchError> {
+        match self.state.load(Ordering::Acquire) {
+            OPEN => Ok(()),
+            CANCEL_REQUESTED | CANCELED => Err(AudioBatchError::Canceled),
+            _ => Err(SessionError::Invalid("audio batch control already used").into()),
         }
     }
     fn claim_commit(&self) -> Result<(), SessionError> {
@@ -415,12 +415,7 @@ impl AudioBatchImport {
         if count != control.total {
             return Err(SessionError::Invalid("audio batch control count differs").into());
         }
-        control.check_cancel()?;
-        match control.state.load(Ordering::Acquire) {
-            OPEN => {}
-            CANCEL_REQUESTED | CANCELED => return Err(AudioBatchError::Canceled),
-            _ => return Err(SessionError::Invalid("audio batch control already used").into()),
-        }
+        control.check_open()?;
         if count == 0
             || count > hex_project::MAX_ASSETS
             || session
@@ -590,12 +585,12 @@ impl AudioBatchImport {
         &self,
         current: &mut impl FnMut() -> AudioBatchContext,
     ) -> Result<(), AudioBatchError> {
-        self.control.check_cancel()?;
+        self.control.check_open()?;
         if current() != self.context {
             return Err(AudioBatchError::ContextChanged);
         }
         // The caller can request cancellation while obtaining current context.
-        self.control.check_cancel()
+        self.control.check_open()
     }
     fn run_inner(
         &mut self,
@@ -784,7 +779,7 @@ impl AudioBatchImport {
                 &sources,
                 None,
                 None,
-                || self.control.check_cancel().is_err(),
+                || self.control.check_open().is_err(),
                 |phase, done, total| {
                     self.control
                         .report_work(phase, index, done, total, waveform)
