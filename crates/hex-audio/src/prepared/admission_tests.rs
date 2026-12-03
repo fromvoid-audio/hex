@@ -762,3 +762,85 @@ fn mid_block_stop_marker_at_finish_native_effect_callback_marks_stop_revoked() {
     callback.begin_block();
     control.reclaim();
 }
+
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+#[test]
+fn faded_and_immediate_transport_stop_mark_healthy_native_effects_stop_revoked() {
+    let project = hex_project::Project::new(48_000).unwrap();
+    let prepared = Arc::new(
+        hex_engine::PreparedRevision::prepare(
+            &project,
+            &std::collections::BTreeMap::new(),
+            Arc::new(hex_engine::SineTable::new()),
+            None,
+        )
+        .unwrap(),
+    );
+    for playing_before_stop in [true, false] {
+        let (mut control, mut callback) = channel(48_000).unwrap();
+        control
+            .publish(hex_engine::playback::Playback::from_prepared(Arc::clone(
+                &prepared,
+            )))
+            .unwrap();
+        callback.begin_block();
+        let root = control.output_identity().unwrap();
+        let binding = hex_lattice_contract::ForeignProcessorBinding {
+            root,
+            instance: 4,
+            graph: 1,
+            epoch: 1,
+        };
+        let identity =
+            hex_lattice::ProcessorInstanceIdentity::new(hex_lattice::ProcessorChainOwner::Main, 4)
+                .unwrap();
+        let state =
+            hex_engine::default_native_device_state(hex_devices::utility::UTILITY_TYPE_ID).unwrap();
+        let (transport_control, transport_cb, _worker) =
+            hex_plugin_host::transport::native_pcm_channel_from_completed_prefix(binding, 4, 0)
+                .unwrap();
+        let endpoint = crate::plugin_effects::NativeEffectCallback::for_test(
+            identity,
+            binding,
+            state,
+            transport_cb,
+        );
+        callback.native_sources.install_for_test(endpoint);
+
+        if playing_before_stop {
+            control.command(PlaybackCommand::Play).unwrap();
+            callback.begin_block();
+            let mut block = [[0.0; 2]; 128];
+            callback.render(&mut block).unwrap();
+        }
+        assert!(!transport_control.is_revoked());
+        assert!(!transport_control.was_revoked_for_stop());
+
+        // Ordinary Transport(Stop) — used by latency rebuilds — must stop-revoke
+        // healthy native endpoints rather than fault-revoking them as degraded.
+        control
+            .action_with_ticket(PlaybackAction::Transport(PlaybackCommand::Stop))
+            .unwrap();
+        let mut block = [[0.0; 2]; 128];
+        for _ in 0..8 {
+            callback.begin_block();
+            callback.render(&mut block).unwrap();
+            if !control.status.playing.load(Acquire) && transport_control.is_revoked() {
+                break;
+            }
+        }
+        assert!(
+            transport_control.is_revoked(),
+            "playing_before_stop={playing_before_stop}"
+        );
+        assert!(
+            transport_control.was_revoked_for_stop(),
+            "ordinary Transport(Stop) must stop-revoke healthy native effects (playing_before_stop={playing_before_stop})"
+        );
+        assert_eq!(transport_control.take_callback_fault(), None);
+
+        control.request_shutdown();
+        callback.begin_block();
+        control.reclaim();
+    }
+}
