@@ -120,7 +120,11 @@ fn locate_flags_mismatch_and_applies_relative_mappings_to_unresolved_rows() {
     );
     assert!(matches!(rows[0].resolution, Resolution::Mismatch(..)));
     rows[2].resolution = Resolution::Found("/kept.wav".into(), CandidateFit::Matches);
-    let mapped = vec![(ids[1], "/new/b.wav".into()), (ids[2], "/new/c.wav".into())];
+    let mapped = vec![
+        (ids[1], "/new/b.wav".into()),
+        (ids[2], "/new/c.wav".into()),
+        (ids[1], "/later.wav".into()),
+    ];
     let fit = CandidateFit::Unverified("adpcm".into());
     assert_eq!(
         apply_locate(&mut rows, 0, "/new/a.wav".into(), fit.clone(), mapped),

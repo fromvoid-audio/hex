@@ -141,12 +141,18 @@ pub(super) fn apply_locate(
             fit => Resolution::Found(path, fit),
         };
     }
+    if mapped.is_empty() {
+        return 0;
+    }
+    let mut unresolved: std::collections::HashMap<_, _> = rows
+        .iter_mut()
+        .filter(|row| !matches!(row.resolution, Resolution::Found(..)))
+        .map(|row| (row.media.asset, &mut row.resolution))
+        .collect();
     let mut count = 0;
     for (asset, path) in mapped {
-        if let Some(row) = rows.iter_mut().find(|row| {
-            row.media.asset == asset && !matches!(row.resolution, Resolution::Found(..))
-        }) {
-            row.resolution = Resolution::Found(path, CandidateFit::Matches);
+        if let Some(resolution) = unresolved.remove(&asset) {
+            *resolution = Resolution::Found(path, CandidateFit::Matches);
             count += 1;
         }
     }
