@@ -74,6 +74,7 @@ pub(in crate::editor::browser) struct SampleBrowser {
     pub(super) progress: Arc<AtomicUsize>,
     pub(super) in_flight: bool,
     pub(super) pending: bool,
+    /// The persisted catalog has loaded or its invalid bytes were preserved.
     pub(in crate::editor::browser) loaded: bool,
     /// Periodic rescan cadence; scans run on control workers, never the UI.
     pub(super) rescan: RescanBackoff,
@@ -331,8 +332,6 @@ impl SampleBrowser {
     }
 
     pub(in crate::editor::browser) fn replace(&mut self, catalog: SampleCatalog) -> bool {
-        // A live publication supersedes a pending disk-cache bootstrap.
-        self.loaded = true;
         if self.catalog == catalog {
             return false;
         }

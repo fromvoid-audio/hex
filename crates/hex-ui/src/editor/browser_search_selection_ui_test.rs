@@ -600,6 +600,73 @@ fn search_invalidated_pair_drag(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn catalog_startup_preserves_unread_bytes_until_recovery(cx: &mut TestAppContext) {
+    use hex_library::catalog::SampleCatalog;
+    let (handle, editor, directory, samples) = toggle_fixture(cx);
+    let sample = samples.join("loop.wav");
+    let database = directory.root().join("config/browser.samples-v1.db");
+    let backup = database.with_extension("db.corrupt");
+    let original = b"invalid sample database";
+    std::fs::create_dir_all(&backup).unwrap();
+    std::fs::write(&database, original).unwrap();
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    assert_eq!(std::fs::read(&database).unwrap(), original);
+    editor.update(&mut visual, |view, cx| {
+        assert!(
+            view.browser
+                .samples
+                .catalog
+                .entries()
+                .iter()
+                .any(|entry| entry.path == sample)
+        );
+        assert!(view.browser.samples.status.is_some());
+        assert!(view.add_sample_tag(&sample, "favorite", cx).is_err());
+    });
+    visual.run_until_parked();
+    assert_eq!(std::fs::read(&database).unwrap(), original);
+    std::fs::remove_dir(&backup).unwrap();
+    editor.update(&mut visual, |view, cx| view.refresh_sample_catalog(cx));
+    visual.run_until_parked();
+    assert_eq!(std::fs::read(&backup).unwrap(), original);
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.add_sample_tag(&sample, "favorite", cx).unwrap());
+    });
+    visual.run_until_parked();
+    assert!(
+        SampleCatalog::load(&database)
+            .unwrap()
+            .tags_for(&sample)
+            .unwrap()
+            .contains("favorite")
+    );
+}
+
+#[gpui::test]
+fn catalog_startup_keeps_saved_tags_when_an_edit_arrives_before_load(cx: &mut TestAppContext) {
+    use hex_library::catalog::SampleCatalog;
+    let (handle, editor, directory, samples) = toggle_fixture(cx);
+    let sample = samples.join("loop.wav");
+    let database = directory.root().join("config/browser.samples-v1.db");
+    let mut prior = SampleCatalog::default();
+    prior.add_tag(&sample, "saved").unwrap();
+    prior.save(&database).unwrap();
+    editor.update(cx, |view, cx| {
+        assert!(view.add_sample_tag(&sample, "favorite", cx).is_err())
+    });
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.run_until_parked();
+    editor.update(&mut visual, |view, cx| {
+        assert!(view.add_sample_tag(&sample, "favorite", cx).unwrap());
+    });
+    visual.run_until_parked();
+    let reopened = SampleCatalog::load(&database).unwrap();
+    let tags = reopened.tags_for(&sample).unwrap();
+    assert!(tags.contains("saved") && tags.contains("favorite"));
+}
+
+#[gpui::test]
 fn same_root_scan_cannot_discard_a_tag_edited_while_it_waits_to_save(cx: &mut TestAppContext) {
     use hex_library::catalog::SampleCatalog;
     use std::sync::atomic::Ordering;

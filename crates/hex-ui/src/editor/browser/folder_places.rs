@@ -177,7 +177,10 @@ impl EditorView {
         new: PathBuf,
         cx: &mut Context<Self>,
     ) {
-        if !self.browser_place_relocatable(&old) || old == new {
+        if !self.browser_place_relocatable(&old)
+            || old == new
+            || self.require_sample_catalog(cx).is_err()
+        {
             return;
         }
         if self.browser.places.contains(&new)
