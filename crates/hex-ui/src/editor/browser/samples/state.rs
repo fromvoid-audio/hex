@@ -5,7 +5,7 @@ use hex_library::{
 };
 use std::{
     cell::{OnceCell, RefCell},
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     path::PathBuf,
     sync::{
         Arc,
@@ -238,12 +238,7 @@ impl SampleBrowser {
         let Some(members) = self.catalog.collection_members(&name) else {
             return (0, 0);
         };
-        let available = self
-            .catalog
-            .entries()
-            .iter()
-            .filter(|entry| members.contains(&entry.path))
-            .count();
+        let available = available_collection_members(self.catalog.entries(), members);
         let missing = members.len().saturating_sub(available);
         let counts = (available, missing);
         self.collection_counts.borrow_mut().insert(name, counts);
@@ -379,9 +374,61 @@ impl SampleBrowser {
     }
 }
 
+/// Catalog entries include files that have no cached audio metadata.
+fn available_collection_members(entries: &[LibraryEntry], members: &BTreeSet<PathBuf>) -> usize {
+    if members.len() <= 2 {
+        return members
+            .iter()
+            .filter(|path| entries.iter().any(|entry| &entry.path == *path))
+            .count();
+    }
+    // On a 25k-member collection, direct lookups win below roughly one
+    // available entry per sixteen members. They also avoid a large allocation
+    // when only a few of the library's original files remain.
+    const SPARSE_LISTING_RATIO: usize = 16;
+    if entries.len() <= members.len() / SPARSE_LISTING_RATIO {
+        return entries
+            .iter()
+            .filter(|entry| members.contains(&entry.path))
+            .count();
+    }
+    let members: HashSet<_> = members.iter().collect();
+    entries
+        .iter()
+        .filter(|entry| members.contains(&entry.path))
+        .count()
+}
+
 #[cfg(all(test, feature = "ui-unit-tier"))]
 mod cache_tests {
     use super::*;
+
+    #[test]
+    fn collection_availability_uses_full_native_paths_across_listing_sizes() {
+        let entries: Vec<_> = [
+            "kits/Kick.wav",
+            "other/Kick.wav",
+            "fx/swell.wav",
+            "perc/hat.wav",
+        ]
+        .map(|path| LibraryEntry {
+            name: path.rsplit('/').next().unwrap().into(),
+            path: PathBuf::from(path),
+            kind: EntryKind::WaveAudio,
+        })
+        .into();
+        let mut members = BTreeSet::new();
+        assert_eq!(available_collection_members(&entries, &members), 0);
+        members.insert(PathBuf::from("kits/kick.wav"));
+        assert_eq!(available_collection_members(&entries, &members), 0);
+        members.insert(entries[1].path.clone());
+        assert_eq!(available_collection_members(&entries, &members), 1);
+        members.insert(entries[3].path.clone());
+        assert_eq!(available_collection_members(&entries, &members), 2);
+        members.extend((0..32).map(|i| PathBuf::from(format!("missing/{i}.wav"))));
+        assert_eq!(available_collection_members(&entries[..2], &members), 1);
+        assert_eq!(available_collection_members(&[], &members), 0);
+    }
 
     #[test]
     fn tag_names_follow_edits_and_replacement_without_relisting_an_unchanged_catalog() {
