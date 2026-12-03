@@ -343,6 +343,55 @@ mod tests {
     }
 
     #[gpui::test]
+    fn section_button_submits_a_matching_loop_on_the_stopped_click(cx: &mut TestAppContext) {
+        cx.update(super::super::bind_editor_keys);
+        let fixture = open_with_section_support(
+            cx,
+            vec![
+                Command::AddTrack {
+                    name: "arrangement".into(),
+                },
+                Command::SetLoopRegion {
+                    start: 48_000,
+                    end: 72_000,
+                    enabled: true,
+                },
+                Command::AddArrangementSection {
+                    name: "loop".into(),
+                    color: ElementColor::Blue,
+                    start: BeatTime::from_quarters(2).unwrap(),
+                    end: BeatTime::from_quarters(3).unwrap(),
+                },
+            ],
+            false,
+            true,
+        );
+        let mut visual = VisualTestContext::from_window(fixture.handle, cx);
+        let selector: &'static str = fixture.editor.update(&mut visual, |view, cx| {
+            view.session_grid.quantization = hex_engine::LaunchQuantization::OneBar;
+            let state = view.state.as_ref().unwrap();
+            assert_eq!(view.applied_project_revision(), Some(state.revision));
+            assert!(!view.audio_status().unwrap().playing.load(Acquire));
+            let id = state.project.arrangement_sections()[0].id();
+            cx.notify();
+            Box::leak(format!("section-launch-{}", id.value()).into_boxed_str())
+        });
+        visual.run_until_parked();
+        let button = visual.debug_bounds(selector).unwrap().center();
+        crate::editor::section_launch::test_section_loop_key(&mut visual, true);
+        visual.simulate_click(button, Modifiers::default());
+        fixture.editor.read_with(&visual, |view, _| {
+            assert!(view.pending_loop_region().is_none());
+            assert!(
+                view.audio_pub.prepared_seek.is_some(),
+                "matching stopped loop waited for the next UI tick"
+            );
+        });
+        crate::editor::section_launch::test_section_loop_key(&mut visual, false);
+        fixture.finish(cx);
+    }
+
+    #[gpui::test]
     fn section_button_starts_stopped_graph_with_a_different_locked_start(cx: &mut TestAppContext) {
         let mut fixture = section_fixture(cx);
         let mut visual = VisualTestContext::from_window(fixture.handle, cx);
