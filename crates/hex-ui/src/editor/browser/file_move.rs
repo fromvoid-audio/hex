@@ -15,7 +15,7 @@ impl gpui::Render for FileDrag {
         div()
             .px_1()
             .bg(rgb(theme::color(theme::PaletteRole::Surface)))
-            .child(theme::text(name))
+            .child(theme::text(drag_source_caption(EntryKind::Project, &name)))
     }
 }
 
