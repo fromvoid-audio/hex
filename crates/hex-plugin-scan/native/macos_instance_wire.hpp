@@ -17,10 +17,12 @@
 #include <cstdint>
 #include <cstring>
 #include <limits>
+#include <mutex>
 #include <optional>
 #include <poll.h>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -229,6 +231,23 @@ inline float sample(const uint8_t* p) {
 inline void sample(uint8_t* p,float value) {
     uint32_t bits=0;std::memcpy(&bits,&value,4);for(size_t n=0;n<4;++n) p[n]=static_cast<uint8_t>(bits>>(n*8));
 }
+// Control/main-only atomic (graph, epoch) snapshot. The audio thread never touches it.
+struct LiveBinding {
+    mutable std::mutex mutex;
+    uint64_t graph=0;
+    uint64_t epoch=0;
+    LiveBinding(uint64_t g,uint64_t e) : graph(g), epoch(e) {}
+    std::pair<uint64_t,uint64_t> load() const {
+        std::lock_guard<std::mutex> lock(mutex);
+        return {graph,epoch};
+    }
+    void store(uint64_t g,uint64_t e) {
+        std::lock_guard<std::mutex> lock(mutex);
+        graph=g;
+        epoch=e;
+    }
+};
+
 struct Packet {
     static constexpr size_t timing_change_limit=7, timing_change_bytes=8+extended_timing_size;
     static constexpr size_t editor_touch_bytes=24, editor_restore_bytes=24;
@@ -267,6 +286,7 @@ struct Packet {
     uint64_t next_graph=0,next_epoch=0;
     uint64_t capture_operation=0;
     uint64_t request_sequence=0,request_frame=0;
+    uint64_t request_graph=0,request_epoch=0;
     std::optional<uint64_t> expected_editor_admission;
     hex_instance::ControllerQuery parameter_query{};
     PresentationPlan resumed_presentation;
@@ -278,7 +298,7 @@ struct Packet {
     // The audio lane reads with check_sequence=true; the dedicated control
     // channel reads non-DSP control requests with check_sequence=false.
     int read(int fd,const Config& config,uint64_t sequence,uint64_t frame,bool check_sequence=true,
-             const std::atomic<uint64_t>* live_graph=nullptr,const std::atomic<uint64_t>* live_epoch=nullptr,
+             const LiveBinding* live_binding=nullptr,
              const hex_instance_shm::ShmRing* shm=nullptr) {
         auto* p=bytes.data();
         bool from_shm=false;
@@ -354,11 +374,16 @@ struct Packet {
         timing_change_count=sliced_timing?p[12]:0;
         if(sliced_timing && (!timing_change_count || timing_change_count>timing_changes.size() || p[13]>1)) return -1;
         for(size_t n=sliced_timing?14:(resume?11:(has_parameter_field?12:10));n<16;++n) if(p[n]) return -1;
+        const auto [expected_graph,expected_epoch]=live_binding
+            ? live_binding->load()
+            : std::pair<uint64_t,uint64_t>{config.binding[2],config.binding[3]};
+        request_graph=expected_graph;
+        request_epoch=expected_epoch;
         const uint64_t expected_binding[4]={
             config.binding[0],
             config.binding[1],
-            live_graph?live_graph->load(std::memory_order_acquire):config.binding[2],
-            live_epoch?live_epoch->load(std::memory_order_acquire):config.binding[3],
+            expected_graph,
+            expected_epoch,
         };
         for(size_t n=0;n<4;++n) if(number(p+16+n*8,8)!=expected_binding[n]) return -1;
         frames=static_cast<uint16_t>(number(p+6,2));

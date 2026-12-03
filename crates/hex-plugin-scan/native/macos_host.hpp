@@ -1113,8 +1113,11 @@ public:
         if(read!=edits_written.load(std::memory_order_acquire)) edits_read.store(read+1,std::memory_order_release);
     }
     uint32 ready_parameter_edits() const {
-        const auto read=edits_read.load(std::memory_order_relaxed);
-        return static_cast<uint32>(edits_written.load(std::memory_order_acquire)-read);
+        const auto written=edits_written.load(std::memory_order_acquire);
+        const auto read=edits_read.load(std::memory_order_acquire);
+        if(written<=read) return 0;
+        const auto diff=written-read;
+        return static_cast<uint32>(diff>HOST_EDIT_COUNT?HOST_EDIT_COUNT:diff);
     }
     uint32 pending_parameter_edits() const { return pending_edits.load(std::memory_order_acquire); }
     // Main-only monotonic admission revision also detects an edit that the
