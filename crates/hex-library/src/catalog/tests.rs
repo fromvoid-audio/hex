@@ -328,7 +328,7 @@ fn database_preserves_non_utf8_path_bytes_without_creating_that_sample_file() {
         .0
         .join(OsString::from_vec(b"kick-\xff.wav".to_vec()));
     // Sample entries may refer to offline files; only the cache file is opened.
-    let catalog = SampleCatalog {
+    let mut catalog = SampleCatalog {
         entries: vec![LibraryEntry {
             name: path.file_name().unwrap().to_string_lossy().into_owned(),
             path: path.clone(),
@@ -336,6 +336,8 @@ fn database_preserves_non_utf8_path_bytes_without_creating_that_sample_file() {
         }],
         ..SampleCatalog::default()
     };
+    catalog.add_tag(&path, "native").unwrap();
+    catalog.add_to_collection("favorites", &path).unwrap();
     let db = fixture.0.join("non-utf8.db");
     catalog.save(&db).unwrap();
     let restored = SampleCatalog::load(&db).unwrap();
