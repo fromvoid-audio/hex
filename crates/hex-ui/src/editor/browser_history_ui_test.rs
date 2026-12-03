@@ -386,40 +386,59 @@ fn browser_history_same_name_rows_collection_and_queued_query_observer_keep_late
 }
 
 #[gpui::test]
-fn browser_history_transition_clears_observed_preview_presentation(cx: &mut TestAppContext) {
+fn browser_history_stops_the_playing_preview_on_back_and_forward(cx: &mut TestAppContext) {
+    use hex_audio::sample_preview::Phase;
+
+    let _serial = hex_audio::worker_fixture::serial_output();
+    let (mut output, mut backend) =
+        hex_audio::worker_fixture::open_after_retirement(48_000, false).unwrap();
     let (handle, editor, _directory) = fixture(cx);
     let visual = &mut VisualTestContext::from_window(handle, cx);
     visual.run_until_parked();
     click(visual, "browser-section-devices");
     click(visual, "browser-section-projects");
-    let (mut control, mut callback) = hex_audio::prepared::channel(48_000).unwrap();
-    let generation = control.sample_preview.request().unwrap();
-    control
-        .sample_preview
-        .publish(
-            generation,
-            hex_engine::Audio::new(48_000, vec![[0.25; 2]; 8]).unwrap(),
-        )
-        .unwrap();
-    callback.begin_block();
-    callback.render(&mut [[0.0; 2]; 2]).unwrap();
-    editor.update(visual, |view, cx| {
-        assert!(view.accept_browser_sample_phase(control.sample_preview.snapshot().phase));
-        assert_eq!(view.status.as_str(), "sample preview playing");
-        cx.notify();
+    editor.update(visual, |view, _| {
+        view.audio = Some(crate::editor_backend::EditorAudio {
+            control: output.take_client().unwrap(),
+            sample_rate: 48_000,
+            label: "test output".into(),
+            spectrum_error: None,
+            mode: hex_session::DocumentAudioMode::Resident,
+        });
     });
-    visual.run_until_parked();
-    click(visual, "browser-history-back");
-    editor.read_with(visual, |view, _| {
-        assert_eq!(
-            view.browser.playback_phase,
-            hex_audio::sample_preview::Phase::Idle
-        );
-        assert_eq!(view.status.as_str(), "sample preview stopped");
-        assert!(view.browser.playback_pending.is_none());
-        assert!(view.browser.playback_output.is_none());
-        assert!(view.audio_pub.pending_audio_commands.is_empty());
-    });
+    let mut frames = [[0.0; 2]; 2];
+    for button in ["browser-history-back", "browser-history-forward"] {
+        editor.update(visual, |view, _| {
+            let client = &mut view.audio.as_mut().unwrap().control;
+            let token = client.preview_request().unwrap();
+            client
+                .preview_publish(
+                    token,
+                    hex_engine::Audio::new(48_000, vec![[0.25; 2]; 16]).unwrap(),
+                )
+                .unwrap();
+            view.browser.playback_output = Some((client.output_identity().unwrap(), token));
+        });
+        backend.render(&mut frames).unwrap();
+        assert_eq!(frames, [[0.25; 2]; 2]);
+        editor.update(visual, |view, cx| {
+            assert!(view.poll_browser_sample_playback());
+            assert_eq!(view.status.as_str(), "sample preview playing");
+            cx.notify();
+        });
+        click(visual, button);
+        editor.read_with(visual, |view, _| {
+            assert_eq!(view.browser.playback_phase, Phase::Idle);
+            assert_eq!(view.status.as_str(), "sample preview stopped");
+            assert!(view.browser.playback_pending.is_none());
+            assert!(view.browser.playback_output.is_none());
+            assert!(view.audio_pub.pending_audio_commands.is_empty());
+        });
+        backend.render(&mut frames).unwrap();
+        assert_eq!(frames, [[0.0; 2]; 2], "{button} left the sample playing");
+    }
+    editor.update(visual, |view, _| view.audio.take().unwrap().control.close());
+    backend.close();
 }
 
 #[gpui::test]
