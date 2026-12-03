@@ -142,6 +142,9 @@ fn return_capture_and_refusal(gain: f32, session: bool) {
     } else {
         fixture(&[&[]], 1024)
     };
+    // Keep a second impulse in the first callback so the send buffer
+    // contains signal after the renderer switches out of scalar preroll.
+    f.samples[128] = [-0.125, 0.25];
     f.samples[512..].fill([0.0625, -0.125]);
     for audio in f.media.values_mut() {
         *audio = crate::Audio::new(48_000, f.samples.clone()).unwrap();
