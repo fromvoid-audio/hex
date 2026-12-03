@@ -466,6 +466,17 @@ impl RateChange<'_> {
         Ok(origin)
     }
 
+    fn warp_markers(
+        &self,
+        asset: AssetId,
+        markers: &mut [crate::WarpMarker],
+    ) -> Result<(), Invalid> {
+        for marker in markers {
+            marker.source_frame = self.media_frame(asset, marker.source_frame)?;
+        }
+        Ok(())
+    }
+
     fn convert_content(
         &mut self,
         asset: AssetId,
@@ -478,8 +489,13 @@ impl RateChange<'_> {
             point.frame = self.media_frame(asset, point.frame)?;
         }
         if let Some(warp) = &mut content.warp {
-            for marker in &mut warp.markers {
-                marker.source_frame = self.media_frame(asset, marker.source_frame)?;
+            self.warp_markers(asset, &mut warp.markers)?;
+        }
+        if let Some(events) = &mut content.events
+            && !events.warp_sources.is_empty()
+        {
+            for source in &mut Arc::make_mut(events).warp_sources {
+                self.warp_markers(asset, Arc::make_mut(&mut source.markers))?;
             }
         }
         if let AudioDomainClock::Frames(length) = &mut content.clock {
