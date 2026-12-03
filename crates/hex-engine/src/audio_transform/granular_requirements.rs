@@ -4,12 +4,9 @@ use super::*;
 
 #[derive(Clone)]
 pub struct StreamedGranularRequirement {
-    inner: Arc<Requirement>,
+    inner: Arc<StreamedGranularRoot>,
 }
-struct Requirement {
-    raw: crate::StreamedSourceMetadata,
-    root: StreamedGranularRoot,
-}
+
 impl StreamedGranularRequirement {
     /// Capture the existing canonical root. The caller admits bounded metadata
     /// construction and binds the raw asset to its verified file on control.
@@ -21,36 +18,25 @@ impl StreamedGranularRequirement {
     ) -> Result<Self, Invalid> {
         let root = streamed_granular_root(raw, edit, tempo, cancel)?;
         Ok(Self {
-            inner: Arc::new(Requirement {
-                raw: raw.clone(),
-                root,
-            }),
+            inner: Arc::new(root),
         })
     }
     pub fn asset(&self) -> hex_project::AssetId {
-        self.inner.raw.key().asset()
+        self.inner.metadata().key().asset()
     }
     /// Rebind only the catalog generation; all captured source facts must match.
     pub fn metadata_for(
         &self,
         raw: &crate::StreamedSourceMetadata,
     ) -> Result<crate::StreamedSourceMetadata, Invalid> {
-        let expected = &self.inner.raw;
-        if raw == expected {
-            return Ok(self.inner.root.metadata().clone());
-        }
-        if !raw.key().is_raw()
-            || raw.key().asset() != expected.key().asset()
-            || raw.source_rate() != expected.source_rate()
-            || raw.project_rate() != expected.project_rate()
-            || raw.source_frames() != expected.source_frames()
-            || raw.playback_frames() != expected.playback_frames()
-            || raw.conversion_version() != expected.conversion_version()
-            || raw.fingerprint() != expected.fingerprint()
-        {
+        let expected = self.inner.metadata();
+        if !expected.matches_raw_file(raw) {
             return Err(Invalid("granular requirement source facts differ"));
         }
-        let root = &self.inner.root;
+        if raw.key().generation() == expected.key().generation() {
+            return Ok(expected.clone());
+        }
+        let root = &self.inner;
         raw.with_warped(
             &root.region,
             &root.map,
@@ -64,7 +50,7 @@ impl StreamedGranularRequirement {
     /// shared requirement, allocator metadata and subsequent worker processing.
     /// The caller reserves this before try_owned_root on its control worker.
     pub fn owned_root_bytes(&self) -> Option<usize> {
-        std::mem::size_of::<StreamedGranularRoot>().checked_add(self.inner.root.backing_bytes()?)
+        std::mem::size_of::<StreamedGranularRoot>().checked_add(self.inner.backing_bytes()?)
     }
     /// Fallibly copy the complete root for one independently owned worker.
     /// The original shared owner stays intact on refusal or cancellation.
@@ -77,7 +63,7 @@ impl StreamedGranularRequirement {
             return Err(Invalid("audio preparation cancelled"));
         }
         let metadata = self.metadata_for(raw)?;
-        let root = &self.inner.root;
+        let root = &self.inner;
         let mut envelope = Vec::new();
         envelope
             .try_reserve_exact(root.region.envelope().len())
@@ -134,9 +120,9 @@ impl StreamedGranularRequirement {
     /// Actual shared owner payload, Arc counters and region/map allocations.
     /// Caller handle/vector DATA and opaque allocator metadata are separate.
     pub fn retained_bytes(&self) -> Option<usize> {
-        std::mem::size_of::<Requirement>()
+        std::mem::size_of::<StreamedGranularRoot>()
             .checked_add(2 * std::mem::size_of::<usize>())?
-            .checked_add(self.inner.root.backing_bytes()?)
+            .checked_add(self.inner.backing_bytes()?)
     }
 }
 

@@ -268,7 +268,7 @@ pub struct StreamedRepitchRequirement {
     inner: Arc<StreamedRepitchRequirementInner>,
 }
 struct StreamedRepitchRequirementInner {
-    raw: crate::StreamedSourceMetadata,
+    metadata: crate::StreamedSourceMetadata,
     map: hex_warp::TimeMap,
     law: hex_warp::Resampler,
 }
@@ -287,7 +287,7 @@ impl StreamedRepitchRequirement {
         let (map, law) = streamed_repitch_map(edit, tempo, raw.playback_frames(), cancel)?;
         Ok(Self {
             inner: Arc::new(StreamedRepitchRequirementInner {
-                raw: raw.clone(),
+                metadata: raw.with_repitch(&map, law)?,
                 map,
                 law,
             }),
@@ -298,22 +298,17 @@ impl StreamedRepitchRequirement {
         &self,
         raw: &crate::StreamedSourceMetadata,
     ) -> Result<crate::StreamedSourceMetadata, Invalid> {
-        let expected = &self.inner.raw;
-        if !raw.key().is_raw()
-            || raw.key().asset() != expected.key().asset()
-            || raw.source_rate() != expected.source_rate()
-            || raw.project_rate() != expected.project_rate()
-            || raw.source_frames() != expected.source_frames()
-            || raw.playback_frames() != expected.playback_frames()
-            || raw.conversion_version() != expected.conversion_version()
-            || raw.fingerprint() != expected.fingerprint()
-        {
+        let expected = &self.inner.metadata;
+        if !expected.matches_raw_file(raw) {
             return Err(Invalid("repitch requirement source facts differ"));
+        }
+        if raw.key().generation() == expected.key().generation() {
+            return Ok(expected.clone());
         }
         raw.with_repitch(&self.inner.map, self.inner.law)
     }
     pub fn asset(&self) -> hex_project::AssetId {
-        self.inner.raw.key().asset()
+        self.inner.metadata.key().asset()
     }
     pub fn map(&self) -> &hex_warp::TimeMap {
         &self.inner.map
