@@ -285,12 +285,20 @@ fn content_aligned_latency_priming_changes_the_quantized_route_cut() {
 #[derive(Clone, Copy)]
 enum SilentLatencyCase {
     Eligible,
+    CompletedBrowserAudition,
+    LiveBrowserAudition,
     ActiveChangedTrack,
     BufferedUnmutedTrack,
     StaleMutedHistory,
     IncreasedMaximum,
     ChangedReturnArrival,
     ChangedGroupArrival,
+}
+
+#[test]
+fn isolated_latency_edit_distinguishes_completed_and_live_browser_insert_auditions() {
+    silent_latency_addition_case(SilentLatencyCase::CompletedBrowserAudition, 257);
+    silent_latency_addition_case(SilentLatencyCase::LiveBrowserAudition, 257);
 }
 
 #[test]
@@ -861,12 +869,48 @@ fn silent_latency_addition_case(case: SilentLatencyCase, partition: usize) {
             state,
         })
         .unwrap();
+    if matches!(case, SilentLatencyCase::CompletedBrowserAudition) {
+        let clip = f.editor.project().track(f.tracks[0]).unwrap().clips()[0].id();
+        f.editor
+            .execute(Command::TrimClip {
+                clip,
+                start: 0,
+                duration: 128,
+                source_offset: 0,
+                source_length: 128,
+            })
+            .unwrap();
+    }
     let old_revision = prepare(&f);
     let mut old = SessionPlayback::new(Arc::clone(&old_revision)).unwrap();
     let mut reference = SessionPlayback::new(old_revision).unwrap();
+    old.apply(SessionPlaybackCommand::Play).unwrap();
+    let browser_audition = matches!(
+        case,
+        SilentLatencyCase::CompletedBrowserAudition | SilentLatencyCase::LiveBrowserAudition
+    );
+    if browser_audition {
+        old.arm_browser_audition(
+            f.tracks[0],
+            0,
+            crate::playback::BrowserAuditionTiming {
+                grid: hex_project::ResolvedInputGrid::off(),
+                transport_epoch: 1,
+            },
+        );
+        old.bind_browser_audition_transport(1);
+        old.inherit_browser_audition(&reference);
+        assert!(!old.browser_audition.voices.is_empty());
+    }
+    reference.apply(SessionPlaybackCommand::Play).unwrap();
     for runtime in [&mut old, &mut reference] {
-        runtime.apply(SessionPlaybackCommand::Play).unwrap();
         runtime.render(&mut vec![[0.0; 2]; 6000]).unwrap();
+    }
+    if browser_audition {
+        assert_eq!(
+            old.browser_audition.voices.is_empty(),
+            matches!(case, SilentLatencyCase::CompletedBrowserAudition)
+        );
     }
     if matches!(
         case,
@@ -914,8 +958,12 @@ fn silent_latency_addition_case(case: SilentLatencyCase, partition: usize) {
         );
     }
     let mut candidate = SessionPlayback::new(Arc::clone(&revision)).unwrap();
-    if !matches!(case, SilentLatencyCase::Eligible) {
-        candidate.require_continuous_insert = true;
+    let continuous = matches!(
+        case,
+        SilentLatencyCase::Eligible | SilentLatencyCase::CompletedBrowserAudition
+    );
+    candidate.require_continuous_insert = true;
+    if !continuous {
         assert!(matches!(
             candidate.try_inherit_state_live_from(&mut old),
             Err(SessionPlaybackError::DeviceInsertNeedsConfirmation)
@@ -930,7 +978,7 @@ fn silent_latency_addition_case(case: SilentLatencyCase, partition: usize) {
         candidate.render(chunk).unwrap();
     }
     let mut expected = [[0.0; 2]; 512];
-    if matches!(case, SilentLatencyCase::Eligible) {
+    if continuous {
         for chunk in expected.chunks_mut(partition) {
             reference.render(chunk).unwrap();
         }
