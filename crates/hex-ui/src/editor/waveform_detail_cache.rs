@@ -35,6 +35,12 @@ pub(in crate::editor) struct DetailWindowKey {
     pub(in crate::editor) end: u64,
 }
 
+impl DetailWindowKey {
+    fn covers(self, identity: WaveformDetailIdentity, start: u64, end: u64) -> bool {
+        self.identity == identity && self.start <= start && end <= self.end
+    }
+}
+
 struct CachedDetailEntry {
     key: DetailWindowKey,
     waveform: Arc<CachedWaveform>,
@@ -90,24 +96,15 @@ impl WaveformDetailCache {
             return None;
         }
         self.entries.iter().rev().find_map(|entry| {
-            (entry.key.identity == identity
-                && entry.key.start <= src_start
-                && entry.key.end >= src_end)
+            entry
+                .key
+                .covers(identity, src_start, src_end)
                 .then(|| (entry.key.start, Arc::clone(&entry.waveform)))
         })
     }
 
-    fn touch_covering(
-        &mut self,
-        identity: WaveformDetailIdentity,
-        src_start: u64,
-        src_end: u64,
-    ) -> bool {
-        let Some(index) = self.entries.iter().rposition(|entry| {
-            entry.key.identity == identity
-                && entry.key.start <= src_start
-                && entry.key.end >= src_end
-        }) else {
+    fn touch_cached(&mut self, key: DetailWindowKey) -> bool {
+        let Some(index) = self.entries.iter().rposition(|entry| entry.key == key) else {
             return false;
         };
         if index + 1 < self.entries.len()
@@ -122,44 +119,62 @@ impl WaveformDetailCache {
         &mut self,
         desired: &[(WaveformDetailIdentity, u64, u64, VerifiedAudioFile)],
     ) -> Vec<(u64, DetailWindowKey, VerifiedAudioFile, Arc<AtomicBool>)> {
-        // Cancel in-flight reads that no longer cover any visible zoomed clip.
+        // Admit a set that can coexist in the cache. Reading another visible
+        // window beyond either limit would evict one the next repaint needs.
+        let mut visible: Vec<(DetailWindowKey, &VerifiedAudioFile)> = Vec::new();
+        let mut frames = 0;
+        for (identity, start, end, file) in desired {
+            if visible
+                .iter()
+                .any(|(key, _)| key.covers(*identity, *start, *end))
+            {
+                continue;
+            }
+            let covering = self
+                .entries
+                .iter()
+                .rev()
+                .map(|entry| entry.key)
+                .chain(self.in_flight.iter().map(|request| request.key))
+                .find(|key| key.covers(*identity, *start, *end));
+            let key = if let Some(key) = covering {
+                key
+            } else {
+                let Some((start, end)) =
+                    quantize_detail_window(*start, *end, identity.playback_frames)
+                else {
+                    continue;
+                };
+                DetailWindowKey {
+                    identity: *identity,
+                    start,
+                    end,
+                }
+            };
+            let count = (key.end - key.start) as usize;
+            if self.failed.contains(&key) || count > MAX_CACHED_DETAIL_FRAMES - frames {
+                continue;
+            }
+            visible.push((key, file));
+            frames += count;
+            if visible.len() == MAX_CACHED_DETAIL_WINDOWS {
+                break;
+            }
+        }
         self.in_flight.retain(|req| {
-            let still_needed = desired.iter().any(|(id, s, e, _)| {
-                req.key.identity == *id && req.key.start <= *s && req.key.end >= *e
-            });
-            if !still_needed {
+            let needed = visible.iter().any(|(key, _)| *key == req.key);
+            if !needed {
                 req.cancelled.store(true, Ordering::Release);
             }
-            still_needed
+            needed
         });
-
         let mut to_spawn = Vec::new();
-        for (identity, src_start, src_end, file) in desired {
-            if self.touch_covering(*identity, *src_start, *src_end) {
+        for (key, file) in visible {
+            if self.touch_cached(key)
+                || self.in_flight.len() >= MAX_IN_FLIGHT_DETAIL_REQUESTS
+                || self.in_flight.iter().any(|req| req.key == key)
+            {
                 continue;
-            }
-            if self.in_flight.iter().any(|req| {
-                req.key.identity == *identity
-                    && req.key.start <= *src_start
-                    && req.key.end >= *src_end
-            }) {
-                continue;
-            }
-            let Some((win_start, win_end)) =
-                quantize_detail_window(*src_start, *src_end, identity.playback_frames)
-            else {
-                continue;
-            };
-            let key = DetailWindowKey {
-                identity: *identity,
-                start: win_start,
-                end: win_end,
-            };
-            if self.failed.contains(&key) {
-                continue;
-            }
-            if self.in_flight.len() >= MAX_IN_FLIGHT_DETAIL_REQUESTS {
-                break;
             }
             let cancelled = Arc::new(AtomicBool::new(false));
             self.in_flight.push(InFlightDetailRequest {
@@ -359,6 +374,31 @@ impl EditorView {
         let scale = window.scale_factor();
         let mut desired: Vec<(WaveformDetailIdentity, u64, u64, VerifiedAudioFile)> = Vec::new();
 
+        // Give the open Clip Source View first choice of the detail budget.
+        if self.audio_detail.clip_view_open
+            && self.audio_detail.event.source_view
+            && let Some(clip_id) = self.selected_clip
+            && let Some(clip) = state.project.clip(clip_id)
+            && let Some(asset) = state.project.asset(clip.asset())
+            && let Some(waveform) = state.waveforms.get(&clip.asset())
+            && let Some(AudioSourceBinding::VerifiedFile(file)) =
+                canonical_sources.sources().get(&clip.asset())
+        {
+            let source_viewport = self.audio_source_viewport();
+            if let Some((first, end)) = source_viewport.intersect(0, asset.playback_frames()) {
+                let width = self
+                    .audio_detail
+                    .event
+                    .source_bounds
+                    .map(|b| f32::from(b.size.width))
+                    .filter(|w| *w > 0.0)
+                    .unwrap_or(900.0);
+                if needs_detail_window(waveform, first, end, source_viewport.length, width, scale) {
+                    desired.push((file.waveform_detail_identity(), first, end, file.clone()));
+                }
+            }
+        }
+
         if self.mode == EditorMode::Arrangement {
             let viewport = self.visible_viewport(state.timeline_frames);
             if let Some(viewport_end) = viewport.end() {
@@ -413,31 +453,6 @@ impl EditorView {
                             ));
                         }
                     }
-                }
-            }
-        }
-
-        // Also cover the Clip Source View when open on a plain file-backed clip.
-        if self.audio_detail.clip_view_open
-            && self.audio_detail.event.source_view
-            && let Some(clip_id) = self.selected_clip
-            && let Some(clip) = state.project.clip(clip_id)
-            && let Some(asset) = state.project.asset(clip.asset())
-            && let Some(waveform) = state.waveforms.get(&clip.asset())
-            && let Some(AudioSourceBinding::VerifiedFile(file)) =
-                canonical_sources.sources().get(&clip.asset())
-        {
-            let source_viewport = self.audio_source_viewport();
-            if let Some((first, end)) = source_viewport.intersect(0, asset.playback_frames()) {
-                let width = self
-                    .audio_detail
-                    .event
-                    .source_bounds
-                    .map(|b| f32::from(b.size.width))
-                    .filter(|w| *w > 0.0)
-                    .unwrap_or(900.0);
-                if needs_detail_window(waveform, first, end, source_viewport.length, width, scale) {
-                    desired.push((file.waveform_detail_identity(), first, end, file.clone()));
                 }
             }
         }
@@ -543,6 +558,65 @@ mod tests {
         let audio = hex_engine::Audio::new(48_000, vec![[0.25, -0.25]; 1024]).unwrap();
         let resident = hex_media::waveform::summarize(&audio, 512).unwrap();
         assert!(!needs_detail_window(&resident, 0, 128, 128, 1000.0, 2.0));
+    }
+
+    #[test]
+    fn visible_detail_windows_settle_when_the_view_exceeds_the_cache() {
+        let temp = crate::test_temp::TestTempDir::new("detail-working-set");
+        let path = temp.join("sample.wav");
+        let frames = 2_500_000;
+        crate::test_temp::write_silent_pcm16_wav(&path, frames);
+        let limits = hex_media::VerifiedWavReaderLimits::new(
+            hex_media::WavReaderLimits::new(8_000_000, 2_500_000, 64, 4096),
+            64 * 1024,
+        );
+        let file = VerifiedAudioFile::inspect(path, 48_000, limits, || false).unwrap();
+        let identity = file.waveform_detail_identity();
+        let mut cache = WaveformDetailCache::default();
+        for (start_step, count) in [(25_000, MAX_CACHED_DETAIL_WINDOWS + 2), (300_000, 8)] {
+            cache.reconcile_generation(start_step);
+            // 16 Ki-frame windows exceed the entry limit; 256 Ki-frame
+            // windows exceed the PCM budget before the entry limit.
+            let span = if start_step == 25_000 { 256 } else { 115_000 };
+            let desired: Vec<_> = (0..count)
+                .map(|i| {
+                    let start = i as u64 * start_step;
+                    (identity, start, start + span, file.clone())
+                })
+                .collect();
+            let mut scheduled = 0;
+            for _ in 0..count + 2 {
+                let requests = cache.plan_requests(&desired);
+                if requests.is_empty() {
+                    break;
+                }
+                assert!(requests.len() <= MAX_IN_FLIGHT_DETAIL_REQUESTS);
+                for (generation, key, _, token) in requests {
+                    let frames = (key.end - key.start) as usize;
+                    assert!(cache.complete(
+                        generation,
+                        key,
+                        &token,
+                        Ok(dummy_detail_waveform(frames))
+                    ));
+                    scheduled += 1;
+                }
+            }
+            assert!(
+                cache.plan_requests(&desired).is_empty(),
+                "static viewport keeps rereading evicted waveform detail"
+            );
+            assert!(scheduled > 0 && scheduled <= count);
+            assert!(
+                cache.entries.len() <= MAX_CACHED_DETAIL_WINDOWS
+                    && cache.cached_frames <= MAX_CACHED_DETAIL_FRAMES
+            );
+            let last = desired.last().unwrap();
+            let requests = cache.plan_requests(std::slice::from_ref(last));
+            if cache.lookup_covering(identity, last.1, last.2).is_none() {
+                assert_eq!(requests.len(), 1);
+            }
+        }
     }
 
     #[test]

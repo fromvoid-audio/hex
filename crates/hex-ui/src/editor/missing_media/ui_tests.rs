@@ -1,6 +1,7 @@
 //! Real Service open of a saved project whose media moved; disposable files only.
 use super::*;
 use crate::editor::test_environment;
+use crate::test_temp::write_silent_pcm16_wav as wav;
 use gpui::{AppContext, Entity, TestAppContext, VisualTestContext};
 use hex_session::service::Service;
 use std::time::Instant;
@@ -24,23 +25,6 @@ fn pump(editor: &Entity<EditorView>, visual: &mut VisualTestContext) {
         assert!(Instant::now() < until, "real Service did not settle");
         std::thread::yield_now();
     }
-}
-
-fn wav(path: &std::path::Path, frames: u32) {
-    let mut bytes = Vec::from(*b"RIFF");
-    bytes.extend_from_slice(&(36 + frames * 2).to_le_bytes());
-    bytes.extend_from_slice(b"WAVEfmt ");
-    bytes.extend_from_slice(&16u32.to_le_bytes());
-    bytes.extend_from_slice(&1u16.to_le_bytes());
-    bytes.extend_from_slice(&1u16.to_le_bytes());
-    bytes.extend_from_slice(&48_000u32.to_le_bytes());
-    bytes.extend_from_slice(&96_000u32.to_le_bytes());
-    bytes.extend_from_slice(&2u16.to_le_bytes());
-    bytes.extend_from_slice(&16u16.to_le_bytes());
-    bytes.extend_from_slice(b"data");
-    bytes.extend_from_slice(&(frames * 2).to_le_bytes());
-    bytes.resize(bytes.len() + frames as usize * 2, 0);
-    std::fs::write(path, bytes).unwrap();
 }
 
 #[gpui::test]
