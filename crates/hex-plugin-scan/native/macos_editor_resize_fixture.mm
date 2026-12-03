@@ -22,7 +22,7 @@ using namespace hex_instance;
 @end
 
 // Report the actual panel types without displaying either modal window.
-@interface HexFixtureApp : NSApplication {
+@interface HexFixtureApp : HexVSTEditorApplication {
 @public
     NSWindow* fixture_modal;
     int cancelled;
@@ -672,6 +672,226 @@ static void check_editor_handoff_resize() {
     }
 }
 
+@interface SpaceStealingNSView : NSView {
+@public
+    int space_events;
+    int other_events;
+}
+@end
+@implementation SpaceStealingNSView
+- (BOOL)acceptsFirstResponder { return YES; }
+- (void)keyDown:(NSEvent*)event {
+    if([event keyCode]==49) ++space_events;
+    else ++other_events;
+}
+- (void)keyUp:(NSEvent*)event {
+    if([event keyCode]==49) ++space_events;
+    else ++other_events;
+}
+- (BOOL)performKeyEquivalent:(NSEvent*)event {
+    if([event keyCode]==49) {
+        ++space_events;
+        return YES;
+    }
+    ++other_events;
+    return YES;
+}
+@end
+
+@interface SpaceStealingDelegate : NSObject <NSWindowDelegate>
+@end
+@implementation SpaceStealingDelegate
+@end
+
+static void check_plugin_cannot_steal_transport_space() {
+    class SpaceStealingView final : public IPlugView {
+        std::atomic<uint32> refs{1};
+    public:
+        NSWindow* host_window=nil;
+        SpaceStealingNSView* plugin_view=nil;
+        id plugin_monitor=nil;
+        int monitor_space_events=0;
+        int monitor_other_events=0;
+        int sdk_key_events=0;
+        int focus_true=0;
+        int focus_false=0;
+        ~SpaceStealingView() {
+            if(plugin_monitor) {
+                [NSEvent removeMonitor:plugin_monitor];
+                plugin_monitor=nil;
+            }
+            if(plugin_view) {
+                [plugin_view removeFromSuperview];
+                [plugin_view release];
+                plugin_view=nil;
+            }
+        }
+        tresult PLUGIN_API queryInterface(const TUID,void** out) override {
+            if(out) *out=nullptr;
+            return kNoInterface;
+        }
+        uint32 PLUGIN_API addRef() override { return ++refs; }
+        uint32 PLUGIN_API release() override {
+            const auto left=--refs;
+            if(!left) delete this;
+            return left;
+        }
+        tresult PLUGIN_API isPlatformTypeSupported(FIDString type) override {
+            return type && !std::strcmp(type,kPlatformTypeNSView)?kResultOk:kResultFalse;
+        }
+        tresult PLUGIN_API attached(void* parent,FIDString) override {
+            auto* nsview=static_cast<NSView*>(parent);
+            host_window=[nsview window];
+            plugin_view=[[SpaceStealingNSView alloc] initWithFrame:[nsview bounds]];
+            [nsview addSubview:plugin_view];
+            SpaceStealingView* self=this;
+            plugin_monitor=[NSEvent addLocalMonitorForEventsMatchingMask:(NSEventMaskKeyDown|NSEventMaskKeyUp)
+                handler:^NSEvent*(NSEvent* event) {
+                    if([event keyCode]==49) {
+                        ++self->monitor_space_events;
+                        return nil;
+                    }
+                    ++self->monitor_other_events;
+                    return event;
+                }];
+            return kResultOk;
+        }
+        tresult PLUGIN_API removed() override {
+            if(plugin_monitor) {
+                [NSEvent removeMonitor:plugin_monitor];
+                plugin_monitor=nil;
+            }
+            if(plugin_view) {
+                [plugin_view removeFromSuperview];
+                [plugin_view release];
+                plugin_view=nil;
+            }
+            return kResultOk;
+        }
+        tresult PLUGIN_API onWheel(float) override { return kNotImplemented; }
+        tresult PLUGIN_API onKeyDown(char16,int16,int16) override { ++sdk_key_events; return kResultTrue; }
+        tresult PLUGIN_API onKeyUp(char16,int16,int16) override { ++sdk_key_events; return kResultTrue; }
+        tresult PLUGIN_API getSize(ViewRect* rect) override {
+            if(!rect) return kInvalidArgument;
+            *rect=ViewRect(0,0,320,200);
+            return kResultOk;
+        }
+        tresult PLUGIN_API onFocus(TBool state) override {
+            if(state) ++focus_true;
+            else ++focus_false;
+            return kResultOk;
+        }
+        tresult PLUGIN_API setFrame(IPlugFrame*) override { return kResultOk; }
+        tresult PLUGIN_API canResize() override { return kResultFalse; }
+        tresult PLUGIN_API checkSizeConstraint(ViewRect*) override { return kResultFalse; }
+        tresult PLUGIN_API onSize(ViewRect*) override { return kResultOk; }
+    };
+
+    int transport_presses=0;
+    EditorWindow editor(0);
+    editor.configure_transport_space(
+        true,
+        [](void* context) { ++(*static_cast<int*>(context)); },
+        &transport_presses);
+    auto* view=new SpaceStealingView();
+    view->addRef();
+    const auto opened=editor.open(view,false);
+    assert(opened && *opened==EditorState::Open);
+    assert(view->host_window!=nil && view->plugin_view!=nil);
+    [view->host_window makeFirstResponder:view->plugin_view];
+
+    // 1. Nested nextEventMatchingMask: loop (or pump) preempts plug-in local monitor and views.
+    auto* space_down=key_event(view->host_window,NSEventTypeKeyDown,' ',49);
+    auto* space_repeat=key_event(view->host_window,NSEventTypeKeyDown,' ',49,0,true);
+    auto* space_up=key_event(view->host_window,NSEventTypeKeyUp,' ',49);
+    [NSApp postEvent:space_up atStart:YES];
+    [NSApp postEvent:space_repeat atStart:YES];
+    [NSApp postEvent:space_down atStart:YES];
+    NSEvent* dequeued=[NSApp nextEventMatchingMask:NSEventMaskAny
+                                         untilDate:[NSDate distantPast]
+                                            inMode:NSDefaultRunLoopMode
+                                           dequeue:YES];
+    assert(dequeued==nil);
+    assert(transport_presses==1);
+    assert(view->monitor_space_events==0 && view->plugin_view->space_events==0 && view->sdk_key_events==0);
+
+    // 2. Direct [NSApp sendEvent:] (modal/popup tracking loops) preempts local monitor and views.
+    [NSApp sendEvent:space_down];
+    [NSApp sendEvent:space_repeat];
+    [NSApp sendEvent:space_up];
+    assert(transport_presses==2);
+    assert(view->monitor_space_events==0 && view->plugin_view->space_events==0 && view->sdk_key_events==0);
+
+    // 3. Direct [panel performKeyEquivalent:] and [panel sendEvent:] never reach the plug-in.
+    assert([view->host_window performKeyEquivalent:space_down]);
+    [view->host_window sendEvent:space_up];
+    assert(transport_presses==3);
+    assert(view->monitor_space_events==0 && view->plugin_view->space_events==0 && view->sdk_key_events==0);
+
+    // 4. Plug-in replacing [window setDelegate:] cannot break focus tracking or Space reservation.
+    auto* rogue_delegate=[[SpaceStealingDelegate alloc] init];
+    [view->host_window setDelegate:rogue_delegate];
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidBecomeKeyNotification
+                                                        object:view->host_window];
+    assert(view->focus_true>=1);
+    [NSApp sendEvent:space_down];
+    [NSApp sendEvent:space_up];
+    assert(transport_presses==4);
+    assert(view->monitor_space_events==0 && view->plugin_view->space_events==0);
+
+    // 5. Plug-in child / auxiliary window focused (main panel resigned key) still triggers transport.
+    [[NSNotificationCenter defaultCenter] postNotificationName:NSWindowDidResignKeyNotification
+                                                        object:view->host_window];
+    assert(view->focus_false>=1);
+    auto* child_window=[[NSWindow alloc] initWithContentRect:NSMakeRect(0,0,200,120)
+        styleMask:NSWindowStyleMaskTitled backing:NSBackingStoreBuffered defer:NO];
+    auto* child_view=[[SpaceStealingNSView alloc] initWithFrame:NSMakeRect(0,0,200,120)];
+    [[child_window contentView] addSubview:child_view];
+    [child_window makeFirstResponder:child_view];
+    [NSApp sendEvent:key_event(child_window,NSEventTypeKeyDown,' ',49)];
+    [NSApp sendEvent:key_event(child_window,NSEventTypeKeyUp,' ',49)];
+    assert(transport_presses==5);
+    assert(view->monitor_space_events==0 && child_view->space_events==0);
+    [child_view removeFromSuperview];[child_view release];
+    [child_window release];
+
+    // 6. Physical Space keyCode (49) with non-space characters (e.g. IME/non-Latin layout) triggers transport.
+    [NSApp sendEvent:key_event(view->host_window,NSEventTypeKeyDown,0x3000,49)];
+    [NSApp sendEvent:key_event(view->host_window,NSEventTypeKeyUp,0x3000,49)];
+    assert(transport_presses==6);
+    assert(view->monitor_space_events==0 && view->plugin_view->space_events==0);
+
+    // 7. macOS NSSavePanel / NSOpenPanel dialogs, modified Space, and ordinary keys remain untouched.
+    auto* save_panel=[NSSavePanel savePanel];
+    [NSApp sendEvent:key_event(save_panel,NSEventTypeKeyDown,' ',49)];
+    [NSApp sendEvent:key_event(save_panel,NSEventTypeKeyUp,' ',49)];
+    assert(transport_presses==6);
+    const int monitor_space_before_shift=view->monitor_space_events;
+    [NSApp sendEvent:key_event(view->host_window,NSEventTypeKeyDown,' ',49,NSEventModifierFlagShift)];
+    [NSApp sendEvent:key_event(view->host_window,NSEventTypeKeyUp,' ',49,NSEventModifierFlagShift)];
+    assert(transport_presses==6);
+    assert(view->monitor_space_events==monitor_space_before_shift+2);
+    [NSApp sendEvent:key_event(view->host_window,NSEventTypeKeyDown,' ',49,NSEventModifierFlagCommand)];
+    [NSApp sendEvent:key_event(view->host_window,NSEventTypeKeyUp,' ',49,NSEventModifierFlagCommand)];
+    assert(transport_presses==6);
+    const int monitor_other_before=view->monitor_other_events;
+    [NSApp sendEvent:key_event(view->host_window,NSEventTypeKeyDown,'a',0)];
+    [NSApp sendEvent:key_event(view->host_window,NSEventTypeKeyUp,'a',0)];
+    assert(transport_presses==6);
+    assert(view->monitor_other_events==monitor_other_before+2);
+
+    // 8. Closing the editor cleanly removes hooks, local monitor, and focus observer.
+    [view->host_window setDelegate:nil];
+    [rogue_delegate release];
+    assert(editor.close());
+    auto* app=static_cast<HexVSTEditorApplication*>(NSApp);
+    assert(app->transport_space_hook.intercept==nullptr);
+    [NSApp sendEvent:space_down];
+    [NSApp sendEvent:space_up];
+    assert(transport_presses==6);
+    view->release();
+}
+
 int main() {
     @autoreleasepool {
         [HexFixtureApp sharedApplication];
@@ -690,6 +910,7 @@ int main() {
         check_transport_space();
         check_printable_keys();
         check_reentrant_keys();
+        check_plugin_cannot_steal_transport_space();
         auto* window=[[NSWindow alloc] initWithContentRect:NSMakeRect(40,60,320,240)
             styleMask:style
             backing:NSBackingStoreBuffered defer:NO];

@@ -20,6 +20,23 @@ namespace hex_instance {
 using namespace Steinberg;
 enum class EditorState : uint8_t { Closed, Open, Unavailable, GestureActive=4 };
 
+struct TransportSpaceHook {
+    bool (*intercept)(void* context,NSEvent* event)=nullptr;
+    void* context=nullptr;
+};
+
+inline bool is_plain_transport_space(NSEvent* event) {
+    if(!event) return false;
+    const auto type=[event type];
+    if(type!=NSEventTypeKeyDown && type!=NSEventTypeKeyUp) return false;
+    const auto flags=[event modifierFlags];
+    if(flags&(NSEventModifierFlagShift|NSEventModifierFlagOption|
+              NSEventModifierFlagCommand|NSEventModifierFlagControl|
+              NSEventModifierFlagFunction|NSEventModifierFlagHelp))
+        return false;
+    return [event keyCode]==49 || [[event charactersIgnoringModifiers] isEqualToString:@" "];
+}
+
 class EditorFrame final : public IPlugFrame {
     std::atomic<uint32> references{1};
     NSWindow* window;
@@ -43,6 +60,31 @@ public:
         if(!active) key_owners.fill(0);
         view->onFocus(active);
     }
+    bool try_reserve_transport_space(NSEvent* event,bool* transport_press,
+                                     bool require_focused_window) {
+        if(transport_press) *transport_press=false;
+        if(![NSThread isMainThread] || !window || !view || !event) return false;
+        const auto type=[event type];
+        if(type!=NSEventTypeKeyDown && type!=NSEventTypeKeyUp) return false;
+        if(require_focused_window && (!focused || [event window]!=window)) return false;
+        if(!require_focused_window && [[event window] isKindOfClass:[NSSavePanel class]])
+            return false;
+        const auto code=[event keyCode];
+        if(code>=key_owners.size()) return false;
+        auto& owner=key_owners[code];
+        if(owner==4) {
+            if(type==NSEventTypeKeyUp) { owner=0;++key_serials[code]; }
+            return true;
+        }
+        if(!owner && is_plain_transport_space(event)) {
+            if(type==NSEventTypeKeyDown) {
+                owner=4;++key_serials[code];
+                if(transport_press) *transport_press=![event isARepeat];
+            }
+            return true;
+        }
+        return false;
+    }
     // Unambiguous ASCII may be offered to the SDK when the responder is not a
     // text input client. Composition and other text remain with AppKit.
     bool handle_key_event(NSEvent* event,bool* transport_press=nullptr) {
@@ -58,17 +100,8 @@ public:
             if([event type]==NSEventTypeKeyUp) { owner=0;++key_serials[code]; }
             return true;
         }
-        if(transport_press && !owner &&
-           !(flags&(NSEventModifierFlagShift|NSEventModifierFlagOption|
-                    NSEventModifierFlagCommand|NSEventModifierFlagControl|
-                    NSEventModifierFlagFunction|NSEventModifierFlagHelp)) &&
-           [[event charactersIgnoringModifiers] isEqualToString:@" "]) {
-            if([event type]==NSEventTypeKeyDown) {
-                owner=4;++key_serials[code];
-                *transport_press=![event isARepeat];
-            }
+        if(transport_press && try_reserve_transport_space(event,transport_press,true))
             return true;
-        }
         if([event type]==NSEventTypeKeyUp && !owner) return false;
         // An unhandled down gives the complete pair, including repeats and
         // release, to AppKit. Never offer those later events to both owners.
@@ -342,11 +375,71 @@ private:
 }
 @end
 
+// Observes key-window transitions through NSNotificationCenter so plug-ins
+// replacing the window delegate cannot drop focus tracking.
+@interface HexVSTEditorFocusObserver : NSObject {
+    hex_instance::EditorFrame* editor_frame;
+}
+- (instancetype)initWithEditorFrame:(hex_instance::EditorFrame*)frame;
+- (void)windowDidBecomeKey:(NSNotification*)notification;
+- (void)windowDidResignKey:(NSNotification*)notification;
+@end
+
+@implementation HexVSTEditorFocusObserver
+- (instancetype)initWithEditorFrame:(hex_instance::EditorFrame*)frame {
+    self=[super init];
+    if(self) editor_frame=frame;
+    return self;
+}
+- (void)windowDidBecomeKey:(NSNotification*)notification {
+    (void)notification;
+    editor_frame->focus_changed(true);
+}
+- (void)windowDidResignKey:(NSNotification*)notification {
+    (void)notification;
+    editor_frame->focus_changed(false);
+}
+@end
+
+// Subclass NSApplication for the isolated editor helper so plain Spacebar is
+// reserved before plug-in nested event loops, sendEvent:, or local monitors.
+@interface HexVSTEditorApplication : NSApplication {
+@public
+    hex_instance::TransportSpaceHook transport_space_hook;
+}
+@end
+
+@implementation HexVSTEditorApplication
+- (NSEvent*)nextEventMatchingMask:(NSEventMask)mask
+                        untilDate:(NSDate*)expiration
+                           inMode:(NSRunLoopMode)mode
+                          dequeue:(BOOL)deqFlag {
+    for(int skipped=0;skipped<64;++skipped) {
+        NSEvent* event=[super nextEventMatchingMask:mask
+                                          untilDate:expiration
+                                             inMode:mode
+                                            dequeue:deqFlag];
+        if(!event || !deqFlag) return event;
+        const auto hook=transport_space_hook;
+        if(hook.intercept && hook.intercept(hook.context,event)) continue;
+        return event;
+    }
+    return nil;
+}
+- (void)sendEvent:(NSEvent*)event {
+    const auto hook=transport_space_hook;
+    if(hook.intercept && hook.intercept(hook.context,event)) return;
+    [super sendEvent:event];
+}
+@end
+
 // Guards a non-activating open/reopen so a plug-in's attached() callback cannot
-// steal macOS key focus or order the panel front before placement finishes.
+// steal macOS key focus or order the panel front before placement finishes, and
+// prevents direct panel sendEvent:/performKeyEquivalent: from taking Spacebar.
 @interface HexVSTEditorPanel : NSPanel {
 @public
     BOOL suppress_activation;
+    hex_instance::TransportSpaceHook transport_space_hook;
 }
 @end
 
@@ -356,6 +449,16 @@ private:
 - (void)makeKeyWindow { if(!suppress_activation) [super makeKeyWindow]; }
 - (void)makeKeyAndOrderFront:(id)sender { if(!suppress_activation) [super makeKeyAndOrderFront:sender]; }
 - (void)orderFront:(id)sender { if(!suppress_activation) [super orderFront:sender]; }
+- (void)sendEvent:(NSEvent*)event {
+    const auto hook=transport_space_hook;
+    if(hook.intercept && hook.intercept(hook.context,event)) return;
+    [super sendEvent:event];
+}
+- (BOOL)performKeyEquivalent:(NSEvent*)event {
+    const auto hook=transport_space_hook;
+    if(hook.intercept && hook.intercept(hook.context,event)) return YES;
+    return [super performKeyEquivalent:event];
+}
 @end
 
 namespace hex_instance {
@@ -489,17 +592,39 @@ class EditorWindow {
     IPlugView* view=nullptr;
     EditorFrame* frame=nullptr;
     HexVSTEditorResizeDelegate* resize_delegate=nil;
+    HexVSTEditorFocusObserver* focus_observer=nil;
+    id space_monitor=nil;
     EditorPanelVisibility visibility;
     const pid_t owner;
     std::chrono::steady_clock::time_point next_application_check{};
     std::optional<std::chrono::steady_clock::time_point> nonactivating_focus_guard_until{};
+    bool reserve_transport_space=false;
+    void (*transport_press_callback)(void*)=nullptr;
+    void* transport_press_context=nullptr;
     bool attached=false,frame_set=false,quarantined=false,app_initialized=false;
 public:
     explicit EditorWindow(pid_t owner):owner(owner) {}
+    EditorWindow(const EditorWindow&)=delete;
+    EditorWindow& operator=(const EditorWindow&)=delete;
+    ~EditorWindow() {
+        uninstall_transport_space_interception();
+        remove_focus_observer();
+    }
+    void configure_transport_space(bool reserve,void (*callback)(void*),void* context) {
+        reserve_transport_space=reserve;
+        transport_press_callback=callback;
+        transport_press_context=context;
+        if(window && frame) {
+            if(reserve_transport_space) install_transport_space_interception();
+            else uninstall_transport_space_interception();
+        }
+    }
     void quarantine() { quarantined=true; }
     bool close() {
         nonactivating_focus_guard_until.reset();
         if(quarantined) return false;
+        uninstall_transport_space_interception();
+        remove_focus_observer();
         if(!view) return true;
         const bool was_visible=window && [window isVisible];
         if(frame) frame->focus_changed(false);
@@ -551,7 +676,7 @@ public:
         const bool restore_owner=!activate && owner_is_frontmost_application(owner);
         nonactivating_focus_guard_until.reset();
         if(!app_initialized) {
-            [NSApplication sharedApplication];
+            [HexVSTEditorApplication sharedApplication];
             [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
             [NSApp finishLaunching];
             app_initialized=true;
@@ -568,6 +693,9 @@ public:
         if(!placement) [window center];
         frame=new(std::nothrow) EditorFrame(window,view);
         if(!frame) return unavailable();
+        // Register transport-Space interception before view->attached() so our
+        // application hook and local monitor precede any plug-in key monitors.
+        if(reserve_transport_space) install_transport_space_interception();
         const auto frame_result=view->setFrame(frame);
         frame_set=frame_result==kResultOk;
         if(!frame_set && frame_result!=kNotImplemented) return unavailable();
@@ -576,6 +704,16 @@ public:
         resize_delegate=[[HexVSTEditorResizeDelegate alloc] initWithEditorFrame:frame];
         if(!resize_delegate) return unavailable();
         [window setDelegate:resize_delegate];
+        focus_observer=[[HexVSTEditorFocusObserver alloc] initWithEditorFrame:frame];
+        if(!focus_observer) return unavailable();
+        [[NSNotificationCenter defaultCenter] addObserver:focus_observer
+                                                 selector:@selector(windowDidBecomeKey:)
+                                                     name:NSWindowDidBecomeKeyNotification
+                                                   object:window];
+        [[NSNotificationCenter defaultCenter] addObserver:focus_observer
+                                                 selector:@selector(windowDidResignKey:)
+                                                     name:NSWindowDidResignKeyNotification
+                                                   object:window];
         // Offer prior accepted dimensions before restoring top-left so reachability
         // checks use the successor's final accepted frame width and height.
         if(placement && placement->has_size())
@@ -586,6 +724,7 @@ public:
         if(activate) {
             [window makeKeyAndOrderFront:nil];
             [NSApp activateIgnoringOtherApps:YES];
+            if([window isKeyWindow]) frame->focus_changed(true);
         } else {
             [window orderFrontRegardless];
             window->suppress_activation=NO;
@@ -612,7 +751,10 @@ public:
                    type==NSEventTypeOtherMouseDown)
                     nonactivating_focus_guard_until.reset();
                 bool transport_press=false;
-                if(!frame || !frame->handle_key_event(event,reserve_space?&transport_press:nullptr))
+                const bool reserved_space=reserve_space && frame &&
+                    frame->try_reserve_transport_space(event,&transport_press,false);
+                if(!reserved_space &&
+                   (!frame || !frame->handle_key_event(event,reserve_space?&transport_press:nullptr)))
                     [NSApp sendEvent:event];
                 if(transport_press) send_transport_press();
             }
@@ -640,6 +782,48 @@ public:
         return is_open() || close();
     }
 private:
+    static bool intercept_transport_space(void* context,NSEvent* event) {
+        auto* self=static_cast<EditorWindow*>(context);
+        if(!self || !self->reserve_transport_space || !self->frame || !self->is_open())
+            return false;
+        bool press=false;
+        if(!self->frame->try_reserve_transport_space(event,&press,false)) return false;
+        if(press && self->transport_press_callback)
+            self->transport_press_callback(self->transport_press_context);
+        return true;
+    }
+    void install_transport_space_interception() {
+        const TransportSpaceHook hook{&EditorWindow::intercept_transport_space,this};
+        if(window) window->transport_space_hook=hook;
+        if(NSApp && [NSApp isKindOfClass:[HexVSTEditorApplication class]])
+            static_cast<HexVSTEditorApplication*>(NSApp)->transport_space_hook=hook;
+        if(!space_monitor) {
+            EditorWindow* self=this;
+            space_monitor=[NSEvent addLocalMonitorForEventsMatchingMask:(NSEventMaskKeyDown|NSEventMaskKeyUp)
+                handler:^NSEvent*(NSEvent* event) {
+                    return EditorWindow::intercept_transport_space(self,event)?nil:event;
+                }];
+        }
+    }
+    void uninstall_transport_space_interception() {
+        if(space_monitor) {
+            [NSEvent removeMonitor:space_monitor];
+            space_monitor=nil;
+        }
+        if(window) window->transport_space_hook=TransportSpaceHook{};
+        if(NSApp && [NSApp isKindOfClass:[HexVSTEditorApplication class]]) {
+            auto* app=static_cast<HexVSTEditorApplication*>(NSApp);
+            if(app->transport_space_hook.context==this)
+                app->transport_space_hook=TransportSpaceHook{};
+        }
+    }
+    void remove_focus_observer() {
+        if(focus_observer) {
+            [[NSNotificationCenter defaultCenter] removeObserver:focus_observer];
+            [focus_observer release];
+            focus_observer=nil;
+        }
+    }
     std::optional<EditorState> unavailable() {
         if(!close()) return std::nullopt;
         return EditorState::Unavailable;

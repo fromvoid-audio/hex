@@ -461,6 +461,14 @@ int main(int argc,char** argv) {
     Module module;hex_instance::Instance instance;
     hex_instance_shm::ShmRing shm_ring;
     hex_instance::EditorWindow editor(supervised?::getppid():0);
+    if(reserve_space) {
+        editor.configure_transport_space(
+            true,
+            [](void* context) {
+                static_cast<CancellationGuardian*>(context)->send_transport_press();
+            },
+            &guardian);
+    }
     std::optional<wire::Config> config;
     uint32_t failure=Configuration;bool accepted=false,normal_stop=false;
     uint64_t blocks=0,frames=0;
