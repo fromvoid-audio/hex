@@ -184,7 +184,7 @@ pub struct VerifiedWavReader {
     #[cfg(feature = "test-support")]
     page_read_failure_after: Option<u32>,
     cached_page: Option<usize>,
-    scratch: [u8; PAGE_BYTES],
+    scratch: Box<[u8]>,
 }
 
 /// A control-side verification pass borrowing its reader. Dropping this value
@@ -194,6 +194,16 @@ pub struct VerifiedWavCoverage<'a> {
     reader: &'a mut VerifiedWavReader,
     covered: Vec<u8>,
     failed: bool,
+}
+
+// Construct the page directly on the heap. Verified readers are opened and returned
+// by value on small dispatch-worker stacks during waveform detail reads.
+fn allocate_page_scratch() -> Result<Box<[u8]>, ImportError> {
+    let mut page = Vec::new();
+    page.try_reserve_exact(PAGE_BYTES)
+        .map_err(|_| ImportError::AllocationFailed)?;
+    page.resize(PAGE_BYTES, 0);
+    Ok(page.into_boxed_slice())
 }
 
 impl VerifiedWavReader {
@@ -364,7 +374,7 @@ impl VerifiedWavReader {
                 (None, None, Vec::new())
             };
 
-        let mut scratch = [0_u8; PAGE_BYTES];
+        let mut scratch = allocate_page_scratch()?;
         let mut chunk_buf = Vec::new();
         let max_chunk_pages = if page_count > 1 {
             let target = page_count.min(OPEN_READ_CHUNK_PAGES);
@@ -497,7 +507,7 @@ impl VerifiedWavReader {
                 frames_visited_complete,
             ));
         }
-        let mut reader = Self::scan_verified(file, path, limits, manifest, cancelled)?;
+        let mut reader = Self::scan_verified(file, path, limits, manifest, scratch, cancelled)?;
         reader.raw_page_reads += raw_page_reads;
         if reader.layout != preliminary_layout {
             return Err(ImportError::SourceChanged);
@@ -538,7 +548,14 @@ impl VerifiedWavReader {
                 "verified page manifest does not cover the file",
             ));
         }
-        Self::scan_verified(file, path, limits, manifest, cancelled)
+        Self::scan_verified(
+            file,
+            path,
+            limits,
+            manifest,
+            allocate_page_scratch()?,
+            cancelled,
+        )
     }
 
     /// Scan the layout through digest-verified pages and finish construction.
@@ -547,10 +564,10 @@ impl VerifiedWavReader {
         path: PathBuf,
         limits: VerifiedWavReaderLimits,
         manifest: VerifiedWavManifest,
+        mut scratch: Box<[u8]>,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<Self, ImportError> {
         let (captured_len, captured_modified) = (manifest.file_len(), manifest.modified());
-        let mut scratch = [0_u8; PAGE_BYTES];
         let mut cached_page = None;
         let mut file_pos = None;
         let mut raw_page_reads = 0_u64;
@@ -1293,7 +1310,7 @@ struct VerifiedPageReader<'a> {
     file: &'a mut File,
     file_pos: &'a mut Option<u64>,
     digests: &'a [[u8; DIGEST_BYTES]],
-    scratch: &'a mut [u8; PAGE_BYTES],
+    scratch: &'a mut [u8],
     captured_len: u64,
     captured_modified: SystemTime,
     position: u64,
@@ -1311,7 +1328,7 @@ impl<'a> VerifiedPageReader<'a> {
         file: &'a mut File,
         file_pos: &'a mut Option<u64>,
         digests: &'a [[u8; DIGEST_BYTES]],
-        scratch: &'a mut [u8; PAGE_BYTES],
+        scratch: &'a mut [u8],
         cached_page: &'a mut Option<usize>,
         captured_len: u64,
         captured_modified: SystemTime,
@@ -1574,7 +1591,7 @@ fn map_verified_error(error: ImportError) -> ImportError {
     }
 }
 
-/// Actual heap DATA owned by a reader, excluding its inline fixed scratch and
+/// Variable reader data, excluding its separately budgeted fixed-size page and
 /// operating-system file state. This observation does not certify file lifetime.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VerifiedReaderDataLayout {

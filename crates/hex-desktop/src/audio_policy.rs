@@ -203,9 +203,13 @@ impl AudioPolicy {
             stream.max_manifest_bytes,
             stream.max_kernel_table_bytes,
             stream.max_reader_scratch_bytes,
+            // Each physical reader owns a fixed page in addition to the reader object.
             stream
                 .max_sources
-                .checked_mul(std::mem::size_of::<hex_media::VerifiedWavReader>())
+                .checked_mul(
+                    std::mem::size_of::<hex_media::VerifiedWavReader>()
+                        + hex_media::VERIFIED_WAV_PAGE_BYTES,
+                )
                 .ok_or("reader reservation overflow")?,
         ]
         .into_iter()
