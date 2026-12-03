@@ -193,10 +193,22 @@ impl PreparedRevision {
             })
     }
 
+    /// A linear range render must also restore processors owned by shared
+    /// instrument sources before taking the first output sample.
+    pub fn arrangement_export_requires_preroll(&self) -> bool {
+        self.arrangement_seek_requires_preroll()
+            || self.arrangement.source_effects.iter().any(|stage| {
+                stage
+                    .instances
+                    .iter()
+                    .any(|device| device.definition.is_some())
+            })
+    }
+
     /// A private finite renderer must replay the note history of foreign
     /// instruments before a nonzero bounce start.
     pub fn arrangement_bounce_requires_preroll(&self) -> bool {
-        self.arrangement_seek_requires_preroll()
+        self.arrangement_export_requires_preroll()
             || self.arrangement.tracks().iter().any(|track| {
                 track
                     .foreign_instrument
