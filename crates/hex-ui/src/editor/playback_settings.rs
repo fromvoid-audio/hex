@@ -68,7 +68,7 @@ impl State {
         }
     }
 
-    fn policy(&self) -> NoteChase {
+    pub(in crate::editor) fn policy(&self) -> NoteChase {
         if self.preferences.note_chase {
             NoteChase::On
         } else {
