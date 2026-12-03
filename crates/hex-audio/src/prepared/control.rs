@@ -93,6 +93,13 @@ pub struct PublicationControl {
     pub(super) output_transport_reaper: Option<crate::plugin_worker::Reaper>,
     pub(super) publications: Producer<QueuedPublication>,
     pub(super) retired: Option<Consumer<ReturnedPublication>>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(super) native_endpoint_loans: Producer<crate::candidate_custody::NativeEndpointEnvelope>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(super) native_endpoint_returns:
+        Option<Consumer<crate::candidate_custody::NativeEndpointEnvelope>>,
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    pub(super) held_native_return: Option<crate::candidate_custody::NativeEndpointEnvelope>,
     pub(super) candidate_root: crate::candidate_custody::CandidateRoot,
     pub(super) native_custody: bool,
     pub(super) held_control_return: Option<ReturnedPublication>,
@@ -145,6 +152,11 @@ impl Drop for PublicationControl {
         if !self.native_custody {
             return;
         }
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        self.candidate_root.abandon_native_endpoint_returns(
+            self.native_endpoint_returns.take(),
+            self.held_native_return.take(),
+        );
         self.candidate_root
             .abandon_control(self.retired.take(), self.held_control_return.take());
         #[cfg(all(test, feature = "allocation-probe"))]
@@ -162,5 +174,22 @@ mod tests {
         assert!(worker_publication_queue_storage_quote().is_some());
         let (control, _callback) = channel(48_000).unwrap();
         assert!(control.output_identity().is_some());
+        assert_eq!(control.publications.buffer().capacity(), 1);
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        {
+            assert_eq!(
+                control.native_endpoint_loans.buffer().capacity(),
+                NATIVE_ENDPOINT_QUEUE_CAPACITY
+            );
+            assert_eq!(
+                control
+                    .native_endpoint_returns
+                    .as_ref()
+                    .unwrap()
+                    .buffer()
+                    .capacity(),
+                NATIVE_ENDPOINT_QUEUE_CAPACITY
+            );
+        }
     }
 }

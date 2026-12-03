@@ -289,8 +289,16 @@ pub(crate) fn worker_boundary_storage_quote() -> Option<usize> {
 
 pub(crate) fn worker_publication_queue_storage_quote() -> Option<usize> {
     use crate::native_callback_owner::ChannelStorage;
+    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+    let native_endpoint_queue_bytes = ChannelStorage::ring_bytes::<
+        crate::candidate_custody::NativeEndpointEnvelope,
+    >(NATIVE_ENDPOINT_QUEUE_CAPACITY)?
+    .checked_mul(2)?;
+    #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+    let native_endpoint_queue_bytes = 0;
     ChannelStorage::ring_bytes::<QueuedPublication>(1)?
         .checked_add(ChannelStorage::ring_bytes::<ReturnedPublication>(RETIRED)?)?
+        .checked_add(native_endpoint_queue_bytes)?
         .checked_add(ChannelStorage::ring_bytes::<QueuedCommand>(COMMANDS)?)?
         .checked_add(ChannelStorage::ring_bytes::<AudioDiagnosticEvent>(
             audio_diagnostics::TRACE_CAPACITY,

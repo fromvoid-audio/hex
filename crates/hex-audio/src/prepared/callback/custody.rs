@@ -213,10 +213,6 @@ impl Callback {
                     .or_else(|| match self.publications.pop().ok()? {
                         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
                         QueuedPublication::NativeEpoch { .. } => None,
-                        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                        QueuedPublication::Native(endpoint) => {
-                            Some(ReturnedPublication::Native(endpoint))
-                        }
                         QueuedPublication::Domain(pages) => {
                             Some(ReturnedPublication::Domain(pages))
                         }
@@ -245,12 +241,6 @@ impl Callback {
                 self.terminal_disposal_pending = false;
             } else if let Some(value) = self.held_retirement.take() {
                 let refused = match value {
-                    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-                    ReturnedPublication::Native(endpoint) => self
-                        .candidate_root
-                        .ingest_native_endpoint(endpoint)
-                        .err()
-                        .map(ReturnedPublication::Native),
                     ReturnedPublication::Domain(pages) => {
                         if let Some(index) = pages.index_for(self.candidate_root.root_id())
                             && self.domain_pages[index].is_none()
@@ -280,7 +270,28 @@ impl Callback {
                 }
             }
         }
-        self.held_retirement.is_none() && self.publications.is_empty()
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        {
+            for _ in 0..=NATIVE_ENDPOINT_QUEUE_CAPACITY {
+                let endpoint = self
+                    .held_native_return
+                    .take()
+                    .or_else(|| self.native_endpoint_loans.pop().ok());
+                let Some(endpoint) = endpoint else {
+                    break;
+                };
+                if let Err(endpoint) = self.candidate_root.ingest_native_endpoint(endpoint) {
+                    self.held_native_return = Some(endpoint);
+                    return false;
+                }
+            }
+        }
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        let native_endpoints_drained =
+            self.held_native_return.is_none() && self.native_endpoint_loans.is_empty();
+        #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+        let native_endpoints_drained = true;
+        self.held_retirement.is_none() && self.publications.is_empty() && native_endpoints_drained
     }
 
     pub(in crate::prepared) fn return_graph(&mut self, publication: Publication) {

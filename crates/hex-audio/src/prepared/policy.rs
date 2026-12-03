@@ -166,16 +166,12 @@ pub(super) enum QueuedPublication {
         target: native_sources::NativeEpochRuntimeTarget,
         fence: StoppedEditFence,
     },
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    Native(crate::candidate_custody::NativeEndpointEnvelope),
     Domain(crate::candidate_custody::DomainEnvelope),
     Eligible(crate::candidate_custody::QueuedEligibleCandidate),
     Legacy(Publication),
     Candidate(crate::candidate_custody::QueuedCandidate),
 }
 pub(crate) enum ReturnedPublication {
-    #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
-    Native(crate::candidate_custody::NativeEndpointEnvelope),
     Domain(crate::candidate_custody::DomainEnvelope),
     Eligible(crate::candidate_custody::ReturnedEligibleCandidate),
     Legacy(Publication),
