@@ -97,7 +97,8 @@ impl ResponseGraph {
     }
 
     /// Allow blank plot presses to create one owner-defined point. Creation
-    /// uses the first press by default or the second with plain blank marquee.
+    /// uses the first press by default. See [`Self::set_blank_marquee_enabled`]
+    /// for the gestures available with blank-space selection.
     pub fn set_creation_enabled(&mut self, enabled: bool) {
         self.creation_enabled = enabled;
         if !enabled {
@@ -136,7 +137,8 @@ impl ResponseGraph {
 
     /// Use blank drags for marquee selection and stationary blank clicks to
     /// clear it. With creation enabled, a blank double-click starts creation
-    /// on its second press and can continue directly into a creation drag.
+    /// on its second press. With creation dragging enabled, Command alone also
+    /// starts creation on the first press. Either press can continue into a drag.
     /// Shift+Cmd still toggles the marquee hits against the prior selection.
     pub fn set_blank_marquee_enabled(&mut self, enabled: bool, cx: &mut Context<Self>) {
         self.set_marquee_start(

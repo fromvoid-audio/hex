@@ -338,3 +338,35 @@ fn plain_marquee_mode_reserves_creation_for_the_second_blank_press(cx: &mut Test
         ]
     );
 }
+
+#[gpui::test]
+fn command_drag_creates_from_blank_but_targets_an_existing_node(cx: &mut TestAppContext) {
+    let mut fixture = fixture(cx, true, &[]);
+    fixture.graph.update(&mut fixture.visual, |graph, cx| {
+        graph.set_blank_marquee_enabled(true, cx);
+    });
+    let command = Modifiers::command();
+    drag(&mut fixture, [0.5, 0.5], [0.6, 0.4], command);
+    assert_eq!(
+        fixture.seen.take(),
+        vec![
+            Seen::Node(ResponseGraphPhase::Create, 0),
+            Seen::Node(ResponseGraphPhase::Begin, 0),
+            Seen::Node(ResponseGraphPhase::Change, 0),
+            Seen::Node(ResponseGraphPhase::Commit, 0),
+            Seen::Node(ResponseGraphPhase::Release, 0),
+        ]
+    );
+    drag(&mut fixture, NODES[0].1, [0.5, 0.5], command);
+    assert_eq!(
+        fixture.seen.take(),
+        vec![
+            Seen::Node(ResponseGraphPhase::Select, 1),
+            Seen::Node(ResponseGraphPhase::Press, 1),
+            Seen::Node(ResponseGraphPhase::Begin, 1),
+            Seen::Node(ResponseGraphPhase::Change, 1),
+            Seen::Node(ResponseGraphPhase::Commit, 1),
+            Seen::Node(ResponseGraphPhase::Release, 1),
+        ]
+    );
+}

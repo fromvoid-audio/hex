@@ -1110,9 +1110,10 @@ in the eq graph, double-click empty space to create a band. the left and right
 edges create low-cut and high-cut bands; the bottom interior creates a notch;
 other empty space creates a bell. at the bottom corners, the edge cut takes
 priority. a small curve beside the crosshair shows the shape before pressing.
-hold the second click and drag to position the new band and hear its effect
-during playback. release to keep the band as one
-undoable edit. vertical movement changes q for a cut or notch, or the gain of a
+to add and position a band in one gesture, hold **command**, press in empty
+space, and drag. you can also hold the second click of a double-click and drag.
+during playback you can hear the change as you drag. release to keep the band
+as one undoable edit. vertical movement changes q for a cut or notch, or the gain of a
 bell. existing nodes keep their own selection and drag targets. press
 **escape** to cancel.
 

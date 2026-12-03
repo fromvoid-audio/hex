@@ -1,4 +1,4 @@
-//! EQ graph auditioning, marquee/node deletion, double-click node creation, and graph event dispatch.
+//! EQ graph auditioning, marquee/node deletion, node creation, and graph event dispatch.
 
 use super::*;
 
