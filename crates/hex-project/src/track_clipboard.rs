@@ -45,6 +45,7 @@ impl Project {
             let mut copy = track.clone();
             if without_clips {
                 copy.content = Default::default();
+                copy.frozen = None;
                 copy.group_output_mutes = Default::default();
                 copy.focal_ranges = Default::default();
             }
@@ -63,6 +64,9 @@ impl Project {
         };
         let mut asset_ids = std::collections::BTreeSet::new();
         for track in &tracks {
+            if let Some(freeze) = track.frozen() {
+                asset_ids.insert(freeze.asset);
+            }
             asset_ids.extend(
                 track
                     .clips()
