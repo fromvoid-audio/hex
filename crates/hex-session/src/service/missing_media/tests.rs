@@ -240,6 +240,16 @@ fn proposed_candidate_lists_resolve_exact_ambiguous_mismatched_and_none() {
     let capped = check_candidate_lists(&missing[1..2], &lists, 1, &cancel);
     assert_eq!(capped.candidates[&missing[1].asset].len(), 1);
     cancel.store(true, Ordering::Relaxed);
+    let unrelated = BTreeMap::from([(missing[0].asset, vec![PathBuf::from("other.wav")])]);
+    for proposals in [&unrelated, &BTreeMap::new()] {
+        let abandoned = check_candidate_lists(&missing, proposals, 8, &cancel);
+        assert_eq!(
+            abandoned.stopped,
+            Some(SearchStop::Cancelled),
+            "cancelled lookup reported completion"
+        );
+        assert_eq!(abandoned.scanned, 0);
+    }
     let stopped = check_candidate_lists(&missing, &lists, 8, &cancel);
     assert_eq!(stopped.stopped, Some(SearchStop::Cancelled));
     assert!(stopped.candidates.is_empty());

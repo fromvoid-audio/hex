@@ -527,6 +527,10 @@ pub fn check_candidate_lists(
 ) -> SearchOutcome {
     let mut outcome = SearchOutcome::default();
     for item in missing {
+        if cancel.load(Ordering::Relaxed) {
+            outcome.stopped = Some(SearchStop::Cancelled);
+            return outcome;
+        }
         let Some(paths) = lists.get(&item.asset) else {
             continue;
         };
@@ -534,13 +538,16 @@ pub fn check_candidate_lists(
             continue;
         };
         let mut checked = Vec::new();
-        for path in paths.iter().filter(|path| {
-            path.file_name()
-                .is_some_and(|name| name.eq_ignore_ascii_case(wanted))
-        }) {
+        for path in paths {
             if cancel.load(Ordering::Relaxed) {
                 outcome.stopped = Some(SearchStop::Cancelled);
                 return outcome;
+            }
+            if !path
+                .file_name()
+                .is_some_and(|name| name.eq_ignore_ascii_case(wanted))
+            {
+                continue;
             }
             if checked.len() == max_candidates {
                 outcome.truncated_candidates.insert(item.asset);
