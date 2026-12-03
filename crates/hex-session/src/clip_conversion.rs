@@ -240,6 +240,7 @@ fn isolated_source(
         audio_clips: Vec::new(),
         midi_clips: vec![source],
     };
+    track.parent_group = None;
     track.devices.clear();
     if let Some(instrument) = &mut track.instrument {
         instrument.state = instrument.state.clone().without_host_gains();
@@ -284,7 +285,21 @@ fn isolated_source(
         .map(|reference| reference.asset.value())
         .collect::<std::collections::BTreeSet<_>>();
     snapshot.assets.retain(|asset| required.contains(&asset.id));
+    // This pass renders only the selected clip through its MIDI processor
+    // and instrument. The live track still supplies its mixer and routing.
+    snapshot
+        .track_midi_processors
+        .retain(|entry| entry.track == track_id.value());
     snapshot.session = Default::default();
+    snapshot.retain_clip_aliases_after_projection();
+    snapshot.scene_follow_actions.clear();
+    snapshot.track_focal_ranges.clear();
+    snapshot.retained_source_paths.clear();
+    snapshot.frozen_tracks.clear();
+    snapshot.mixer_automation.clear();
+    snapshot.track_io.clear();
+    snapshot.sidechains.clear();
+    snapshot.device_output_routes.clear();
     snapshot.return_tracks.clear();
     // The converted clip still passes through the canonical Main chain.
     // Exclude it only from this disposable instrument-source render.
