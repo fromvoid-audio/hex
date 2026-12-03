@@ -177,7 +177,7 @@ impl SessionPlayback {
             } else {
                 track.mix()
             };
-            let mix = if track.has_gain_automation() || recording_override.is_some() {
+            let mix = if live_gain.is_some() {
                 self.track_fader_scratch[index].follow(mix.channel_gain());
                 if self.track_fader_scratch[index].mute_active() {
                     let scale = self.track_fader_scratch[index].next_mute_scale();
@@ -186,6 +186,9 @@ impl SessionPlayback {
                 } else {
                     mix
                 }
+            } else if track.has_gain_automation() || recording_override.is_some() {
+                let gain = self.track_fader_scratch[index].next_automated(mix.channel_gain());
+                mix.with_channel_gain(gain)
             } else if options.smoothing {
                 mix.with_channel_gain(self.track_fader_scratch[index].next())
             } else {

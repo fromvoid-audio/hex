@@ -3,7 +3,7 @@ use crate::Invalid;
 use hex_project::{GainLane, TempoMap};
 use std::ops::Range;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 struct Span {
     start: u64,
     end: u64,
@@ -12,7 +12,7 @@ struct Span {
     release_target: f32,
     release_end: u64,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 struct Step {
     frame: u64,
     gain: f32,
@@ -30,7 +30,7 @@ impl Step {
             as f32
     }
 }
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct PreparedTouch {
     spans: Vec<Span>,
     steps: Vec<Step>,

@@ -686,6 +686,16 @@ impl SessionPlayback {
                     } else {
                         self.track_faders[index].retarget(gain, rate);
                     }
+                } else if previous.playing
+                    && self
+                        .revision
+                        .gain_recording_track()
+                        .is_none_or(|recording| track.canonical_track_id() != Some(recording))
+                    && (!old_track.has_gain_automation()
+                        || old_track.gain_envelope != track.gain_envelope
+                        || old_track.mix().channel_gain() != track.mix().channel_gain())
+                {
+                    self.track_faders[index].begin_automation_handoff(rate);
                 }
             }
         }

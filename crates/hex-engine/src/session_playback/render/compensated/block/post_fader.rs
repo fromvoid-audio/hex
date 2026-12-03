@@ -108,7 +108,7 @@ impl SessionPlayback {
                         mix.muted = true;
                     }
                 }
-                let mix = if automated {
+                let mix = if live_gain.is_some() {
                     fader.follow(mix.channel_gain());
                     if fader.mute_active() {
                         let scale = fader.next_mute_scale();
@@ -117,6 +117,8 @@ impl SessionPlayback {
                     } else {
                         mix
                     }
+                } else if automated {
+                    mix.with_channel_gain(fader.next_automated(mix.channel_gain()))
                 } else {
                     mix.with_channel_gain(fader.next())
                 };
@@ -259,7 +261,7 @@ impl SessionPlayback {
                         mix.muted = true;
                     }
                 }
-                let mix = if automated {
+                let mix = if live_gain.is_some() {
                     fader.follow(mix.channel_gain());
                     if fader.mute_active() {
                         let scale = fader.next_mute_scale();
@@ -268,6 +270,8 @@ impl SessionPlayback {
                     } else {
                         mix
                     }
+                } else if automated {
+                    mix.with_channel_gain(fader.next_automated(mix.channel_gain()))
                 } else {
                     mix.with_channel_gain(fader.next())
                 };

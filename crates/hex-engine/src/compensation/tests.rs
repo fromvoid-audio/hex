@@ -1305,3 +1305,95 @@ fn latency_plan_forward_dense_fast_path_matches_general_fallback_and_rejects_err
         Err(CompensationError::Cycle)
     );
 }
+
+#[test]
+fn ring_pair_and_delay_pair_copy_history_preserve_wrapped_partial_full_and_silent_state() {
+    let limits = CompensationLimits::default();
+    // 1. RingPair::copy_history_from_bank across partial, wrapped-full, direct_commit, and larger target.
+    for (src_cap, dst_cap, writes) in [
+        (8_usize, 8_usize, 0_usize),
+        (8, 8, 3),
+        (8, 8, 8),
+        (8, 8, 13),
+        (8, 16, 11),
+        (16, 8, 19),
+    ] {
+        let mut src = delay::RingPair::<u32>::new(src_cap).unwrap();
+        let mut history = Vec::new();
+        src.begin();
+        for i in 1..=(writes as u32) {
+            src.push(i * 10);
+            history.push(i * 10);
+        }
+        src.commit();
+        let mut dst = delay::RingPair::<u32>::new(dst_cap).unwrap();
+        // Pre-dirty dst so tail zeroing is verified.
+        dst.begin();
+        for _ in 0..dst_cap {
+            dst.push(999_999);
+        }
+        dst.commit();
+        dst.copy_history_from_bank(&src, false);
+        let expected_valid = writes.min(src_cap).min(dst_cap);
+        assert_eq!(dst.valid_len(), expected_valid);
+        for delay in 0..expected_valid {
+            let expected = history[history.len() - 1 - delay];
+            assert_eq!(
+                dst.at_delay(delay),
+                Some(expected),
+                "src={src_cap} dst={dst_cap} writes={writes} delay={delay}"
+            );
+        }
+        assert_eq!(dst.at_delay(expected_valid), None);
+    }
+
+    // 2. DelayPair silent zero-skip fast path vs non-silent copy.
+    for cap in [1_u32, 7, 16] {
+        let mut silent_src = DelayPair::new(cap, limits).unwrap();
+        silent_src.begin_transaction().unwrap();
+        let mut zeros = vec![[0.0_f32; 2]; cap as usize + 3];
+        silent_src.process_in_place(&mut zeros).unwrap();
+        silent_src.commit_transaction().unwrap();
+        assert!(silent_src.history_ready());
+        assert!(silent_src.history_is_silent());
+
+        let mut silent_dst = DelayPair::new(cap, limits).unwrap();
+        silent_dst.copy_history_from(&silent_src);
+        assert!(silent_dst.history_ready());
+        assert!(silent_dst.history_is_silent());
+        let mut probe = vec![[1.0_f32, -1.0]; cap as usize];
+        silent_dst.begin_transaction().unwrap();
+        silent_dst.process_in_place(&mut probe).unwrap();
+        silent_dst.commit_transaction().unwrap();
+        assert!(probe.iter().all(|&f| f == [0.0; 2]));
+
+        // Non-silent wrapped copy (including -0.0 bit preservation).
+        let mut live_src = DelayPair::new(cap, limits).unwrap();
+        let mut fifo = VecDeque::from(vec![[0.0_f32; 2]; cap as usize]);
+        let frames: Vec<Frame> = (0..(cap as usize + 5))
+            .map(|i| {
+                if i == 0 {
+                    [-0.0_f32, 0.0]
+                } else {
+                    [i as f32 * 0.25, -(i as f32) * 0.125]
+                }
+            })
+            .collect();
+        let mut scratch = frames.clone();
+        live_src.begin_transaction().unwrap();
+        live_src.process_in_place(&mut scratch).unwrap();
+        live_src.commit_transaction().unwrap();
+        for &f in &frames {
+            fifo.push_back(f);
+            fifo.pop_front();
+        }
+        let mut live_dst = DelayPair::new(cap, limits).unwrap();
+        live_dst.copy_history_from(&live_src);
+        let mut drain = vec![[0.0_f32; 2]; cap as usize];
+        live_dst.begin_transaction().unwrap();
+        live_dst.process_in_place(&mut drain).unwrap();
+        live_dst.commit_transaction().unwrap();
+        let expected: Vec<Frame> = fifo.into_iter().collect();
+        assert_eq!(drain, expected, "wrapped DelayPair copy cap={cap}");
+    }
+}

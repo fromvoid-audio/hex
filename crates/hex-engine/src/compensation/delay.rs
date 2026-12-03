@@ -190,28 +190,51 @@ impl<T: Copy + Default> RingPair<T> {
     pub(super) fn copy_history_from(&mut self, source: &Self) {
         self.copy_history_from_bank(source, false);
     }
-    pub(super) fn copy_history_from_bank(&mut self, source: &Self, from_scratch: bool) {
-        self.committed.fill(T::default());
-        self.scratch.fill(T::default());
-        let src_bank = if from_scratch {
-            &source.scratch
-        } else {
-            &source.committed
-        };
+    pub(super) fn copy_zero_cursor_from(&mut self, source: &Self) {
         let valid = source.committed_cursor.valid.min(self.committed.len());
-        for index in 0..valid {
-            let delay = valid - 1 - index;
-            let source_index =
-                (source.committed_cursor.next + src_bank.len() - 1 - delay) % src_bank.len();
-            self.committed[index] = src_bank[source_index];
-            self.scratch[index] = src_bank[source_index];
-        }
         let cursor = Cursor {
             next: if self.committed.is_empty() {
                 0
             } else {
                 valid % self.committed.len()
             },
+            valid,
+        };
+        self.committed_cursor = cursor;
+        self.scratch_cursor = cursor;
+        self.dirty_start = 0;
+        self.dirty_len = 0;
+    }
+    pub(super) fn copy_history_from_bank(&mut self, source: &Self, from_scratch: bool) {
+        let src_bank = if from_scratch {
+            &source.scratch
+        } else {
+            &source.committed
+        };
+        let dst_len = self.committed.len();
+        let src_len = src_bank.len();
+        let valid = source.committed_cursor.valid.min(dst_len);
+        if valid > 0 {
+            let src_next = source.committed_cursor.next;
+            let oldest = if src_next >= valid {
+                src_next - valid
+            } else {
+                src_len - (valid - src_next)
+            };
+            let first = valid.min(src_len - oldest);
+            self.committed[..first].copy_from_slice(&src_bank[oldest..oldest + first]);
+            let second = valid - first;
+            if second > 0 {
+                self.committed[first..valid].copy_from_slice(&src_bank[..second]);
+            }
+            self.scratch[..valid].copy_from_slice(&self.committed[..valid]);
+        }
+        if valid < dst_len {
+            self.committed[valid..].fill(T::default());
+            self.scratch[valid..].fill(T::default());
+        }
+        let cursor = Cursor {
+            next: if dst_len == 0 { 0 } else { valid % dst_len },
             valid,
         };
         self.committed_cursor = cursor;
@@ -882,8 +905,17 @@ impl DelayPair {
             && self.ring.capacity() == source.ring.capacity()
     }
     pub(super) fn copy_history_from(&mut self, source: &Self) {
-        self.ring
-            .copy_history_from_bank(&source.ring, source.direct_commit);
+        if source.committed_any_bits == 0
+            && self.committed_any_bits == 0
+            && self.scratch_any_bits == 0
+        {
+            // Both banks of both pairs contain only +0.0 bits; preserve exact
+            // ring validity cursor without touching the delay buffers.
+            self.ring.copy_zero_cursor_from(&source.ring);
+        } else {
+            self.ring
+                .copy_history_from_bank(&source.ring, source.direct_commit);
+        }
         // The transfer preflight requires equal ring lengths.
         self.committed_nonzero = source.committed_nonzero;
         self.scratch_nonzero = self.committed_nonzero;
