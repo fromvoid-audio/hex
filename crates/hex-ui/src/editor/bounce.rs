@@ -1,6 +1,7 @@
 //! Thin Arrangement bounce routing; rendering/adoption belong to the worker.
-//! Plain `b` bounces the selection to new tracks; `cmd-b` also deactivates the
-//! bounced sources in the same adoption edit, matching contextual `c`/`0`.
+//! Plain `b` bounces the selection to new tracks and deactivates the bounced
+//! sources in the same adoption edit, matching contextual `c`/`0`; `cmd-b`
+//! bounces to new tracks while retaining the originals unmuted.
 //! Shift selects one mixed bounce for a time range with either shortcut.
 //! `b` held at the release of an Arrangement clip drag drops a bounce of the
 //! dragged clips at the drop position instead of moving them.
@@ -355,7 +356,7 @@ mod tests {
             let range =
                 editor.read_with(&visual, |view, _| view.normalized_time_selection().unwrap());
             assert_eq!(range.tracks(), tracks);
-            visual.simulate_keystrokes(if mute { "cmd-shift-b" } else { "shift-b" });
+            visual.simulate_keystrokes(if mute { "shift-b" } else { "cmd-shift-b" });
             pump(&editor, &mut visual);
             let after = editor.read_with(&visual, |view, _| {
                 assert!(view.error.is_none(), "{:?}", view.error);
@@ -400,12 +401,14 @@ mod tests {
     }
 
     #[gpui::test]
-    fn rendered_b_bounces_a_group_range_without_touching_the_source_rows(cx: &mut TestAppContext) {
+    fn rendered_cmd_b_bounces_a_group_range_without_touching_the_source_rows(
+        cx: &mut TestAppContext,
+    ) {
         check_rendered_group_range(cx, false);
     }
 
     #[gpui::test]
-    fn rendered_cmd_b_commits_the_group_gate_and_bounce_in_one_undo(cx: &mut TestAppContext) {
+    fn rendered_b_commits_the_group_gate_and_bounce_in_one_undo(cx: &mut TestAppContext) {
         check_rendered_group_range(cx, true);
     }
 
@@ -459,7 +462,7 @@ mod tests {
         let range = editor.read_with(&visual, |v, _| v.normalized_time_selection().unwrap());
         assert_eq!(range.tracks(), &[group]);
         assert!(range.start() < 48_000 && range.end() > 48_000);
-        visual.simulate_keystrokes(if mute { "cmd-b" } else { "b" });
+        visual.simulate_keystrokes(if mute { "b" } else { "cmd-b" });
         pump(&editor, &mut visual);
         editor.read_with(&visual, |v, _| {
             assert!(v.error.is_none(), "{:?}", v.error);
@@ -496,14 +499,14 @@ mod tests {
         }
     }
     #[gpui::test]
-    fn rendered_b_bounces_and_cmd_b_also_mutes_sources_with_one_undo(cx: &mut TestAppContext) {
+    fn rendered_b_mutes_sources_and_cmd_b_keeps_originals_with_one_undo(cx: &mut TestAppContext) {
         let (handle, editor, audio, _, files) = fixture_with_bounce_media(cx, true);
         let mut visual = VisualTestContext::from_window(handle, cx);
         visual.run_until_parked();
         click(&mut visual, audio, false);
         let original =
             editor.read_with(&visual, |v, _| v.state.as_ref().unwrap().project.snapshot());
-        visual.simulate_keystrokes("b");
+        visual.simulate_keystrokes("cmd-b");
         pump(&editor, &mut visual);
         editor.read_with(&visual, |v, _| {
             assert!(v.error.is_none(), "{:?}", v.error);
@@ -523,7 +526,7 @@ mod tests {
         visual.simulate_keystrokes("cmd-z");
         pump(&editor, &mut visual);
         click(&mut visual, audio, false);
-        visual.simulate_keystrokes("cmd-b");
+        visual.simulate_keystrokes("b");
         pump(&editor, &mut visual);
         let muted = editor.read_with(&visual, |v, _| {
             assert!(v.error.is_none(), "{:?}", v.error);
@@ -768,7 +771,7 @@ mod tests {
                 end_frame: 12_013,
             });
         });
-        visual.simulate_keystrokes("cmd-b");
+        visual.simulate_keystrokes("b");
         pump(&editor, &mut visual);
         editor.read_with(&visual, |v, _| {
             assert!(v.error.is_none(), "{:?}", v.error);
@@ -805,7 +808,7 @@ mod tests {
                 end_frame: 36_007,
             });
         });
-        visual.simulate_keystrokes("b");
+        visual.simulate_keystrokes("cmd-b");
         pump(&editor, &mut visual);
         editor.read_with(&visual, |v, _| {
             assert!(v.error.is_none(), "{:?}", v.error);

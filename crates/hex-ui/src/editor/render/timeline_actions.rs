@@ -424,15 +424,15 @@ impl EditorView {
         }))
         .on_action(
             cx.trace(|view, _: &super::super::BounceToNewTracks, window, cx| {
-                if !view.arm_drag_bounce() {
-                    view.bounce_arrangement_selection(window, false, false);
-                }
+                view.bounce_arrangement_selection(window, false, false);
                 cx.notify();
             }),
         )
         .on_action(
             cx.trace(|view, _: &super::super::BounceAndMuteSources, window, cx| {
-                view.bounce_arrangement_selection(window, true, false);
+                if !view.arm_drag_bounce() {
+                    view.bounce_arrangement_selection(window, true, false);
+                }
                 cx.notify();
             }),
         )
