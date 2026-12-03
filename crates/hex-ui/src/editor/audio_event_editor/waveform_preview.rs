@@ -19,7 +19,7 @@ fn bin_boundaries(frames: u64, count: usize) -> impl Fn(usize) -> u64 {
 pub(super) struct Source {
     waveform: Arc<CachedWaveform>,
     root: AudioClipEdit,
-    tempo: TempoMap,
+    project_tempo: Arc<TempoMap>,
     first: u64,
     frame_origin: u64,
 }
@@ -82,7 +82,7 @@ impl Source {
         Some(Self {
             waveform: Arc::new(CachedWaveform::from_peaks(frame_count, bins).ok()?),
             root: root.clone(),
-            tempo: root.processing_tempo(tempo).clone(),
+            project_tempo: state.project.shared_tempo_map(),
             first,
             frame_origin,
         })
@@ -99,11 +99,14 @@ impl Source {
         if self.root.domain.clock != root.domain.clock {
             return None;
         }
-        if matches!(root.domain.clock, hex_project::AudioDomainClock::Beats(_))
-            && (self.tempo != *root.processing_tempo(tempo)
-                || self.root.processing_origin().ok()? != root.processing_origin().ok()?)
-        {
-            return None;
+        if matches!(root.domain.clock, hex_project::AudioDomainClock::Beats(_)) {
+            let captured = self.root.processing_tempo(&self.project_tempo);
+            let destination = root.processing_tempo(tempo);
+            if (!std::ptr::eq(captured, destination) && captured != destination)
+                || self.root.processing_origin().ok()? != root.processing_origin().ok()?
+            {
+                return None;
+            }
         }
         let end = start.checked_add(length)?;
         let first = root.root_frame_at(start, tempo).ok()?;
@@ -136,7 +139,7 @@ impl Source {
                     .checked_add(position.saturating_sub(start).min(length))?;
                 usize::try_from(
                     self.root
-                        .root_frame_at(source, &self.tempo)
+                        .root_frame_at(source, &self.project_tempo)
                         .ok()?
                         .saturating_sub(self.frame_origin),
                 )
@@ -188,7 +191,7 @@ fn clipboard_frame_translation_preserves_uneven_peak_bins() {
         .collect();
     let source = Source {
         root: root.clone(),
-        tempo: tempo.clone(),
+        project_tempo: editor.project().shared_tempo_map(),
         first: 0,
         frame_origin: 0,
         waveform: Arc::new(CachedWaveform::from_peaks(frames as usize, bins).unwrap()),
