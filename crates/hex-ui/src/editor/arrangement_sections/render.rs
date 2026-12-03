@@ -397,7 +397,7 @@ impl EditorView {
 
 // Canonical sections are ordered and disjoint. Include markers touching either
 // viewport edge so a seam there still has both of its adjacent sections.
-fn visible_markers(
+pub(super) fn visible_markers(
     sections: &[ArrangementSection],
     tempo: &TempoMap,
     start: u64,
