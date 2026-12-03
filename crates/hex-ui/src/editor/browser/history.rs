@@ -321,7 +321,7 @@ impl EditorView {
         }
         plugins
             .get(index.checked_sub(rows.plugins.start)?)
-            .map(|row| BrowserItemKey::Plugin(row.module.clone(), row.cid))
+            .map(|row| BrowserItemKey::Plugin(row.module.clone(), row.class.clone()))
     }
 
     pub(super) fn browser_history_index(&self, key: &BrowserItemKey, cx: &App) -> Option<usize> {
@@ -357,7 +357,7 @@ impl EditorView {
                 .map(|i| rows.devices.start + i),
             BrowserItemKey::Plugin(path, id) => plugins
                 .iter()
-                .position(|row| &row.module == path && row.cid == *id)
+                .position(|row| &row.module == path && row.class == *id)
                 .map(|i| rows.plugins.start + i),
         }
     }

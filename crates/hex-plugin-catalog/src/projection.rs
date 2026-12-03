@@ -1,10 +1,27 @@
 //! Read-only browser row projection and explicit plugin selection queries.
 use super::*;
 
+/// Stable identity within one module, including discovery-only rows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RowClass {
+    Module,
+    Vst3([u8; 16]),
+    Clap(Arc<str>),
+}
+
+impl RowClass {
+    pub fn vst3_cid(&self) -> Option<[u8; 16]> {
+        match self {
+            Self::Vst3(cid) => Some(*cid),
+            Self::Module | Self::Clap(_) => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub module: PathBuf,
-    pub cid: Option<[u8; 16]>,
+    pub class: RowClass,
     pub name: String,
     pub vendor: String,
     pub status: String,
@@ -196,7 +213,7 @@ impl Catalog {
         let mut rows = self.vst3_rows(query);
         if !self.clap_entries.is_empty() {
             rows.extend(self.clap_rows(query));
-            rows.sort_by(|a, b| (&a.module, a.cid).cmp(&(&b.module, b.cid)));
+            rows.sort_by(|a, b| a.module.cmp(&b.module));
         }
         rows
     }
@@ -223,7 +240,7 @@ impl Catalog {
                 {
                     rows.push(Row {
                         module: entry.path.clone(),
-                        cid: None,
+                        class: RowClass::Module,
                         selection: None,
                         name,
                         vendor: String::new(),
@@ -253,7 +270,7 @@ impl Catalog {
                 {
                     rows.push(Row {
                         module: entry.path.clone(),
-                        cid: None,
+                        class: RowClass::Module,
                         selection: None,
                         name: identity.bundle_name.clone(),
                         vendor,
@@ -287,7 +304,7 @@ impl Catalog {
                     }
                     rows.push(Row {
                         module: entry.path.clone(),
-                        cid: None,
+                        class: RowClass::Clap(Arc::from(descriptor.id.as_str())),
                         selection: None,
                         name: descriptor.name.clone(),
                         vendor: descriptor.vendor.clone(),
@@ -312,7 +329,7 @@ impl Catalog {
                 if query.is_empty() || name.to_lowercase().contains(&query) {
                     rows.push(Row {
                         module: entry.path.clone(),
-                        cid: None,
+                        class: RowClass::Module,
                         selection: None,
                         name,
                         vendor: String::new(),
@@ -349,7 +366,7 @@ impl Catalog {
                         .map(Arc::new);
                     rows.push(Row {
                         module: entry.path.clone(),
-                        cid: Some(class.cid),
+                        class: RowClass::Vst3(class.cid),
                         name: class.name.clone(),
                         vendor: vendor.into(),
                         status: {
@@ -378,7 +395,7 @@ impl Catalog {
                 }
             }
         }
-        rows.sort_by(|a, b| (&a.module, a.cid).cmp(&(&b.module, b.cid)));
+        rows.sort_by(|a, b| (&a.module, a.class.vst3_cid()).cmp(&(&b.module, b.class.vst3_cid())));
         rows
     }
 }

@@ -197,7 +197,7 @@ impl EditorView {
             cx.notify();
             return;
         }
-        if let Some(BrowserItemKey::Plugin(module, cid)) = self.browser_selected_item(cx) {
+        if let Some(BrowserItemKey::Plugin(module, class)) = self.browser_selected_item(cx) {
             if !self
                 .browser
                 .search
@@ -205,7 +205,7 @@ impl EditorView {
                 .focus_handle()
                 .is_focused(window)
             {
-                self.activate_browser_plugin(&module, cid, cx);
+                self.activate_browser_plugin(&module, class.vst3_cid(), cx);
             }
             cx.notify();
             return;

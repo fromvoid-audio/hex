@@ -15,7 +15,7 @@ impl EditorView {
             Some(BrowserItemKey::Plugin(path, id)) => self
                 .browser_visible_plugins(cx)
                 .iter()
-                .find(|row| row.module == path && row.cid == id)
+                .find(|row| row.module == path && row.class == id)
                 .map_or_else(|| "no item selected".into(), |row| row.name.clone()),
             Some(BrowserItemKey::File(path)) => path.file_name().map_or_else(
                 || "no item selected".into(),

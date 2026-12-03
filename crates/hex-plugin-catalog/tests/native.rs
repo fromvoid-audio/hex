@@ -170,10 +170,11 @@ fn selected_packaged_thin_and_universal_scan_persist_actual_uids_and_restart_wit
     let restored = Catalog::load(&fixture.catalog()).unwrap();
     let rows = restored.rows("factory processor");
     assert_eq!(rows.len(), 2);
-    assert!(
-        rows.iter()
-            .all(|row| row.cid.is_some_and(|id| id[..4] == *b"HEXF" && id[15] == 1))
-    );
+    assert!(rows.iter().all(|row| {
+        row.class
+            .vst3_cid()
+            .is_some_and(|id| id[..4] == *b"HEXF" && id[15] == 1)
+    }));
     assert!(restored.entries.iter().all(|entry| {
         entry
             .last_good
@@ -373,7 +374,7 @@ fn actual_optional_factory_types_persist_and_search_without_foreign_restart_work
         let row = rows.iter().find(|r| r.module == module(name)).unwrap();
         let action = if kind != "processor · type unknown" {
             let expected = restored
-                .select_plugin(&row.module, row.cid.unwrap())
+                .select_plugin(&row.module, row.class.vst3_cid().unwrap())
                 .unwrap();
             assert_eq!(row.selection.as_deref(), Some(&expected));
             "drag or enter to insert"
@@ -457,7 +458,7 @@ fn folder_batch_publishes_known_failures_and_actual_types_then_preserves_restart
     assert_eq!(saved.entries.len(), 3);
     assert_eq!(saved.rows("instrument").len(), 1);
     assert_eq!(saved.rows("effect").len(), 1);
-    assert!(saved.rows("").iter().any(|r| r.cid.is_none()));
+    assert!(saved.rows("").iter().any(|r| r.class.vst3_cid().is_none()));
     assert_eq!(fs::read(f.catalog()).unwrap(), bytes);
     assert_eq!(
         serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["version"],

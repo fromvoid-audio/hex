@@ -346,7 +346,8 @@ impl EditorView {
                     rows.iter()
                         .filter(|row| {
                             item.plugins.iter().any(|saved| {
-                                saved.module == row.module && row.cid == Some(saved.cid)
+                                saved.module == row.module
+                                    && row.class.vst3_cid() == Some(saved.cid)
                             })
                         })
                         .cloned()
@@ -768,7 +769,7 @@ impl EditorView {
         row: Row,
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
-        let key = BrowserItemKey::Plugin(row.module.clone(), row.cid);
+        let key = BrowserItemKey::Plugin(row.module.clone(), row.class.clone());
         let payload = self
             .state
             .as_ref()
