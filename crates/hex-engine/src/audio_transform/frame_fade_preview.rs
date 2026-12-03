@@ -318,25 +318,26 @@ impl<'a> FrameFadePreview<'a> {
         } else {
             None
         };
-        let events = overrides.events.or_else(|| {
-            clip.audio_edit()
-                .and_then(|edit| edit.domain.events.as_deref())
-        });
+        let canonical = clip
+            .audio_edit()
+            .and_then(|edit| edit.domain.events.as_deref());
+        let events = overrides.events.or(canonical);
         if let Some(events) = events {
-            let canonical = clip
-                .audio_edit()
-                .and_then(|edit| edit.domain.events.as_deref());
-            if grouped == events.sources.is_empty()
-                || (grouped && canonical.is_none_or(|old| old.sources != events.sources))
-            {
+            if grouped == events.sources.is_empty() {
                 return Ok(None);
             }
-            events
-                .validate(
-                    clip.audio_edit()
-                        .map_or(clip.duration(), |edit| edit.domain.clock.length()),
-                )
-                .map_err(|error| Invalid(error.0))?;
+            // The clip edit above already validated this exact canonical table.
+            if canonical.is_none_or(|old| !std::ptr::eq(old, events)) {
+                if grouped && canonical.is_none_or(|old| old.sources != events.sources) {
+                    return Ok(None);
+                }
+                events
+                    .validate(
+                        clip.audio_edit()
+                            .map_or(clip.duration(), |edit| edit.domain.clock.length()),
+                    )
+                    .map_err(|error| Invalid(error.0))?;
+            }
         }
         let mut event_gains = [1.0; MAX_AUDIO_EVENTS];
         if let Some(events) = events {

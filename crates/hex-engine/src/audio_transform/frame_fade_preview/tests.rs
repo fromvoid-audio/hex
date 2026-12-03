@@ -844,6 +844,31 @@ fn ordered_gains_preserve_the_full_scale_boundary() {
 }
 
 #[test]
+fn independently_supplied_event_geometry_is_still_validated() {
+    let (mut editor, id, _) = fixture(128, false);
+    editor
+        .execute(Command::EditAudioEvents {
+            clip: id,
+            operation: AudioEventEdit::Split { at: 64 },
+        })
+        .unwrap();
+    let project = editor.project();
+    let clip = project.clip(id).unwrap();
+    let mut changed = clip.audio_events();
+    changed.events[1].id = changed.events[0].id;
+    let query = FrameFadePreview::with_preview(
+        clip,
+        project.tempo_map(),
+        project.asset(clip.asset()).unwrap(),
+        FrameFadeOverrides {
+            events: Some(&changed),
+            ..Default::default()
+        },
+    );
+    assert!(query.is_err());
+}
+
+#[test]
 fn borrowed_fade_events_and_gain_match_first_fade_and_repeated_view_ack() {
     for repeated in [false, true] {
         let (mut editor, clip, media) = fixture(8_000, false);
