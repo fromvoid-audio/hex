@@ -477,19 +477,24 @@ impl Inputs<'_> {
             return Ok(None);
         }
         let pitches = media.required_verified_pitches(project)?;
-        let (repitch_count, granular_count) = project
-            .tracks()
-            .iter()
-            .flat_map(|track| track.clips())
-            .filter(|clip| file_refs.iter().any(|(asset, _)| *asset == clip.asset()))
-            .fold((0usize, 0usize), |(repitch, granular), clip| {
-                let edit = clip.audio_edit();
-                (
-                    repitch + usize::from(edit.is_some_and(|edit| edit.is_streamed_repitch_root())),
-                    granular
-                        + usize::from(edit.is_some_and(|edit| edit.is_streamed_granular_root())),
-                )
-            });
+        // Required bindings are ordered by asset ID. Plain clips have no derived handles.
+        let file_for = |asset| {
+            let index = file_refs.binary_search_by_key(&asset, |(id, _)| *id).ok()?;
+            Some(file_refs[index].1)
+        };
+        let mut repitch_count = 0usize;
+        let mut granular_count = 0usize;
+        for clip in project.tracks().iter().flat_map(|track| track.clips()) {
+            let Some(edit) = clip.audio_edit() else {
+                continue;
+            };
+            let repitch = edit.is_streamed_repitch_root();
+            let granular = edit.is_streamed_granular_root();
+            if (repitch || granular) && file_for(clip.asset()).is_some() {
+                repitch_count += usize::from(repitch);
+                granular_count += usize::from(granular);
+            }
+        }
         let count = repitch_count
             .checked_add(granular_count)
             .ok_or(SessionError::Invalid("derived source count overflow"))?;
@@ -549,7 +554,7 @@ impl Inputs<'_> {
             else {
                 continue;
             };
-            let Some((_, file)) = file_refs.iter().find(|(asset, _)| *asset == clip.asset()) else {
+            let Some(file) = file_for(clip.asset()) else {
                 continue;
             };
             let raw = file.source_metadata(clip.asset(), media.epoch)?;
