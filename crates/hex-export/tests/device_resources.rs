@@ -527,7 +527,7 @@ fn resource_scope_cancel_range_and_preroll_refusals_leave_no_output() {
                 (0, 1, &foreign.resources, ExportControl::default(), false),
                 (u64::MAX, 2, &f.resources, ExportControl::default(), false),
                 (
-                    hex_engine::MAX_ARRANGEMENT_PREROLL_FRAMES + 1,
+                    hex_export::max_export_preroll_frames(RATE) + 1,
                     1,
                     &f.resources,
                     ExportControl::default(),
