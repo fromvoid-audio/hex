@@ -274,13 +274,11 @@ impl StreamedSourceMetadata {
         Ok(derived)
     }
 
-    /// Match a Re-Pitch value to its original source facts; this grants no page lease.
-    pub fn is_repitch_of(&self, raw: &Self) -> bool {
+    /// Source facts needed to rebind an immutable transform to another catalog.
+    /// The new catalog generation must still participate in its derived digest.
+    pub(crate) fn matches_raw_file(&self, raw: &Self) -> bool {
         raw.key.is_raw()
-            && self
-                .key
-                .repitch_identity()
-                .is_some_and(|identity| identity.raw_key() == raw.key)
+            && self.key.asset() == raw.key.asset()
             && self.source_rate == raw.source_rate
             && self.project_rate == raw.project_rate
             && self.source_frames == raw.source_frames
@@ -289,21 +287,22 @@ impl StreamedSourceMetadata {
             && self.fingerprint == raw.fingerprint
     }
 
+    /// Match a Re-Pitch value to its original source facts; this grants no page lease.
+    pub fn is_repitch_of(&self, raw: &Self) -> bool {
+        self.key
+            .repitch_identity()
+            .is_some_and(|identity| identity.raw_key() == raw.key)
+            && self.matches_raw_file(raw)
+    }
+
     /// Match granular metadata to its original source facts. The canonical
     /// Project root must still validate the complete rendering identity, and
     /// actual worker/page custody remains separate.
     pub fn is_granular_of(&self, raw: &Self) -> bool {
-        raw.key.is_raw()
-            && self
-                .key
-                .granular_identity()
-                .is_some_and(|identity| identity.raw_key() == raw.key)
-            && self.source_rate == raw.source_rate
-            && self.project_rate == raw.project_rate
-            && self.source_frames == raw.source_frames
-            && self.source_playback_frames == raw.playback_frames
-            && self.conversion_version == raw.conversion_version
-            && self.fingerprint == raw.fingerprint
+        self.key
+            .granular_identity()
+            .is_some_and(|identity| identity.raw_key() == raw.key)
+            && self.matches_raw_file(raw)
     }
     /// Declare full-source plain pitch derived from these verified source facts.
     /// A catalog lease still has to establish that its worker can produce it.
