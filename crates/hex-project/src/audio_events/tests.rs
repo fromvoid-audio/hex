@@ -482,6 +482,19 @@ fn split_marker_move_keeps_both_sources_in_the_live_beat_clock() {
     for source in [edited.source, sibling.source] {
         assert_eq!(root.event_source_clock(source).unwrap(), clock);
     }
+    for rate in [24_000, 44_100] {
+        let converted = after.at_sample_rate(rate).unwrap();
+        let content = converted.clip(clip).unwrap().audio_events();
+        let markers = &content.warp_source(edited.source).unwrap().markers;
+        assert_eq!(markers[1].beat, BeatTime::from_raw(beat));
+        assert_eq!(markers[1].source_frame, u64::from(rate) / 2);
+        assert_eq!(markers.last().unwrap().source_frame, u64::from(rate) * 2);
+        assert_eq!(content.events, changed.events);
+        assert_eq!(
+            Project::from_snapshot(converted.snapshot()).unwrap(),
+            converted
+        );
+    }
     let old_end = root
         .event_source_frame_at(edited.source, clock.length(), after.tempo_map())
         .unwrap();
