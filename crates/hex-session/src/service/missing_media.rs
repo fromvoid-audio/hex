@@ -49,6 +49,13 @@ pub struct MissingMedia {
 }
 
 impl MissingMedia {
+    fn record_usage(&mut self, usage: impl FnOnce() -> MediaUsage) {
+        self.usage_count = self.usage_count.saturating_add(1);
+        if self.usages.len() < MAX_USAGES {
+            self.usages.push(usage());
+        }
+    }
+
     /// File name as last saved, for display and name matching.
     pub fn file_name(&self) -> String {
         self.expected_path
@@ -191,10 +198,7 @@ fn with_usages(project: &Project, mut missing: Vec<MissingMedia>) -> Vec<Missing
         .collect();
     let mut record = |asset: u64, usage: MediaUsage| {
         if let Some(item) = index.get(&asset).and_then(|i| missing.get_mut(*i)) {
-            item.usage_count = item.usage_count.saturating_add(1);
-            if item.usages.len() < MAX_USAGES {
-                item.usages.push(usage);
-            }
+            item.record_usage(|| usage);
         }
     };
     let device_uses =
@@ -271,24 +275,22 @@ fn with_usages(project: &Project, mut missing: Vec<MissingMedia>) -> Vec<Missing
     }
     for cell in project.session_cells() {
         if let hex_project::SessionCellContent::Audio(clip) = cell.content() {
-            let track = project
-                .tracks()
-                .iter()
-                .find(|track| track.id() == cell.track())
-                .map_or("", |track| track.name());
-            let scene = project
-                .scenes()
-                .iter()
-                .find(|scene| scene.id() == cell.scene())
-                .map_or("", |scene| scene.name());
-            record(
-                clip.asset().value(),
+            let Some(&row) = index.get(&clip.asset().value()) else {
+                continue;
+            };
+            missing[row].record_usage(|| {
+                let track = project.track(cell.track()).map_or("", |track| track.name());
+                let scene = project
+                    .scenes()
+                    .iter()
+                    .find(|scene| scene.id() == cell.scene())
+                    .map_or("", |scene| scene.name());
                 MediaUsage::SessionClip {
                     track: track.to_owned(),
                     scene: scene.to_owned(),
                     clip: clip.name().to_owned(),
-                },
-            );
+                }
+            });
         }
     }
     missing
