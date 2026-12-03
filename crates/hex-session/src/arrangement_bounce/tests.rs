@@ -2171,7 +2171,29 @@ fn console_pcm(session: &Session, clip: ClipId, frames: usize) -> Vec<hex_engine
 fn whole_track_bounce_replaces_every_console_source_keeps_loops_cells_and_atomic_history() {
     for (arrangement, shared) in [(false, false), (true, false), (false, true), (true, true)] {
         let folder = Folder::new();
-        let (mut session, track, cells) = console_fixture(&folder, arrangement);
+        let (mut session, track, mut cells) = console_fixture(&folder, arrangement);
+        if arrangement && shared {
+            let scene = session.project().scenes()[2].id();
+            let Created::SessionClip(linked) = session
+                .command(Command::DuplicateSessionCell {
+                    track,
+                    scene,
+                    alias: true,
+                })
+                .unwrap()
+            else {
+                panic!("linked cell")
+            };
+            assert!(
+                session
+                    .project()
+                    .session_audio_clip(linked)
+                    .unwrap()
+                    .loop_range()
+                    .is_some()
+            );
+            cells.push(linked);
+        }
         let source = session.project().track(track).unwrap().source_id().unwrap();
         let contributor = shared.then(|| {
             let Created::Track(id) = session
@@ -2195,7 +2217,7 @@ fn whole_track_bounce_replaces_every_console_source_keeps_loops_cells_and_atomic
         let plan = original
             .plan_arrangement_bounce(&BounceTarget::Track(track), true)
             .unwrap();
-        assert_eq!(plan.len(), 3 + usize::from(arrangement));
+        assert_eq!(plan.len(), cells.len() + usize::from(arrangement));
         let expected:Vec<_>=cells.iter().map(|id| {
             let item=plan.iter().find(|item|matches!(item.source,hex_project::BounceSource::Console{clip,..} if clip==*id)).unwrap();
             (*id,item.end as usize,console_pcm(&session,*id,item.end as usize))
