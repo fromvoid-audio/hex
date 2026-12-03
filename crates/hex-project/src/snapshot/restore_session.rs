@@ -4,7 +4,7 @@ use super::restore::RestoreCtx;
 use super::*;
 use crate::edit::name_valid;
 use crate::{AssetId, ClipId, Invalid, MAX_CLIPS, MidiNote, NoteId, Track, TrackId};
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
 pub(super) fn restore_session(
     session: SessionSnapshot,
@@ -20,11 +20,11 @@ pub(super) fn restore_session(
     let project = ctx.project;
 
     let mut scenes = Vec::with_capacity(session.scenes.len());
-    let mut scene_ids = BTreeSet::new();
+    let mut scene_indices = BTreeMap::new();
     for scene in session.scenes {
         insert_id(scene.id, ids, max_id)?;
         name_valid(&scene.name)?;
-        scene_ids.insert(scene.id);
+        scene_indices.insert(scene.id, scenes.len());
         scenes.push(crate::Scene {
             id: crate::SceneId(scene.id),
             name: scene.name,
@@ -47,38 +47,48 @@ pub(super) fn restore_session(
             after_bars: entry.after_bars,
         };
         action.validate()?;
-        let Some(scene) = scenes.iter_mut().find(|s| s.id.value() == entry.scene) else {
+        let Some(&index) = scene_indices.get(&entry.scene) else {
             return Err(Invalid("scene follow action references unknown scene"));
         };
-        scene.follow_action = action;
+        scenes[index].follow_action = action;
     }
     for section in &project.arrangement_sections {
         if let Some(scene_id) = section.linked_scene
-            && !scene_ids.contains(&scene_id.value())
+            && !scene_indices.contains_key(&scene_id.value())
         {
             return Err(Invalid("arrangement section references missing scene"));
         }
     }
-    let mut cell_keys = BTreeSet::new();
+    // Restore has already bounded the scene count. Use its dense ordinal
+    // for one occupancy bit per scene, independent of sparse global IDs.
+    const WORDS: usize = crate::MAX_SCENES.div_ceil(64);
+    let mut occupied = BTreeMap::new();
+    if !session.cells.is_empty() {
+        occupied.extend(
+            tracks
+                .iter()
+                .map(|track| (track.id.value(), [0_u64; WORDS])),
+        );
+    }
     let mut cells = Vec::with_capacity(session.cells.len());
     for cell in session.cells {
-        if !cell_keys.insert((cell.track, cell.scene)) {
+        let row = occupied
+            .get_mut(&cell.track)
+            .ok_or(Invalid("session cell track is missing"))?;
+        let &column = scene_indices
+            .get(&cell.scene)
+            .ok_or(Invalid("session cell scene is missing"))?;
+        let word = &mut row[column / 64];
+        let mask = 1_u64 << (column % 64);
+        if *word & mask != 0 {
             return Err(Invalid("session cell keys must be unique"));
         }
-        if !tracks.iter().any(|track| track.id.value() == cell.track) {
-            return Err(Invalid("session cell track is missing"));
-        }
-        if !scene_ids.contains(&cell.scene) {
-            return Err(Invalid("session cell scene is missing"));
-        }
+        *word |= mask;
         let content = match cell.content {
             SessionCellContentSnapshot::Stop => crate::SessionCellContent::Stop,
             SessionCellContentSnapshot::Midi(clip) => {
                 if clip.playback_offset_raw == u64::MAX {
                     return Err(Invalid("session midi playback window exhausted"));
-                }
-                if !tracks.iter().any(|track| track.id.value() == cell.track) {
-                    return Err(Invalid("session cell track is missing"));
                 }
                 insert_id(clip.id, ids, max_id)?;
                 name_valid(&clip.name)?;
@@ -174,9 +184,6 @@ pub(super) fn restore_session(
                 })
             }
             SessionCellContentSnapshot::Audio(clip) => {
-                if !tracks.iter().any(|track| track.id.value() == cell.track) {
-                    return Err(Invalid("session cell track is missing"));
-                }
                 let media = assets
                     .get(&AssetId(clip.asset))
                     .ok_or(Invalid("session audio media reference is missing"))?;
@@ -216,4 +223,43 @@ pub(super) fn restore_session(
     }
 
     Ok(crate::SessionGrid { scenes, cells })
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{
+        Command, Editor, Project, SceneSnapshot, SessionCellContentSnapshot, SessionCellSnapshot,
+    };
+
+    #[test]
+    fn sparse_scene_ids_across_word_boundaries_have_independent_cells() {
+        let mut editor = Editor::new(Project::new(48_000).unwrap(), 8).unwrap();
+        editor
+            .execute(Command::AddTrack {
+                name: "track".into(),
+            })
+            .unwrap();
+        let mut snapshot = editor.project().snapshot();
+        for _ in 0..crate::MAX_SCENES {
+            let id = snapshot.next_id;
+            snapshot.next_id += 17;
+            snapshot.session.scenes.push(SceneSnapshot {
+                id,
+                name: "scene".into(),
+            });
+            snapshot.session.cells.push(SessionCellSnapshot {
+                track: snapshot.tracks[0].id,
+                scene: id,
+                content: SessionCellContentSnapshot::Stop,
+            });
+        }
+        snapshot.session.cells.reverse();
+        let restored = Project::from_snapshot(snapshot.clone()).unwrap();
+        assert_eq!(restored.snapshot().session, snapshot.session);
+        snapshot
+            .session
+            .cells
+            .push(snapshot.session.cells[0].clone());
+        assert!(Project::from_snapshot(snapshot).is_err());
+    }
 }
