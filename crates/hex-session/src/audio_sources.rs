@@ -517,6 +517,9 @@ impl MediaBank {
         &self,
         project: &Project,
     ) -> Result<(), hex_engine::Invalid> {
+        if self.device_only.is_empty() {
+            return Ok(());
+        }
         for track in project.tracks() {
             if track.clips().iter().any(|clip| {
                 clip.referenced_assets()
