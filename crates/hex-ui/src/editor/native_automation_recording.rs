@@ -1145,24 +1145,59 @@ mod unit_tests;
 #[cfg(all(test, feature = "ui-test-support"))]
 mod tests {
     use super::*;
+    use gpui::{AnyWindowHandle, AppContext, Empty};
+    use hex_session::service::{DeviceAutomationTakeCompletion, Service};
+
+    fn service_and_event() -> (Service, Event) {
+        let service = Service::new(48_000, 32, 8_000_000).unwrap();
+        let deadline = crate::test_wait::hang_deadline();
+        loop {
+            if let Ok(event) = service.try_event() {
+                return (service, event);
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+    }
+
+    #[gpui::test]
+    fn retained_plugin_editor_take_displays_the_exact_recovery_path(cx: &mut gpui::TestAppContext) {
+        let (service, mut event) = service_and_event();
+        let path = std::path::PathBuf::from("/Sessions/Kit A/Lead.Take");
+        let device = touch().audio.input.device();
+        let window = cx.add_window(|_, _| Empty);
+        cx.update_window(*window, |_, window, cx| {
+            let editor = window.replace_root(cx, |window, cx| {
+                EditorView::new(window, cx, service, Err("offline fixture".into()))
+            });
+            editor.update(cx, |view, _| {
+                for progress in [
+                    Progress::Retained(path.clone()),
+                    Progress::CommittedWithRetainedCustody(path.clone()),
+                ] {
+                    view.error = None;
+                    view.native_automation_recorder.set_test_busy(device, true);
+                    event.device_automation_take_complete = Some(DeviceAutomationTakeCompletion {
+                        request_id: 1,
+                        progress,
+                    });
+                    view.native_automation_take_completion(&event);
+                    assert_eq!(
+                        view.error.as_ref().unwrap().display_text().as_ref(),
+                        "automation take retained at /Sessions/Kit A/Lead.Take"
+                    );
+                }
+            });
+            window.remove_window();
+        })
+        .unwrap();
+    }
 
     #[gpui::test]
     fn refused_and_lost_submissions_keep_delivered_receipts_until_recovery(
         cx: &mut gpui::TestAppContext,
     ) {
-        use gpui::{AnyWindowHandle, AppContext, Empty};
-        use hex_session::service::{DeviceAutomationTakeCompletion, Service};
-        use std::time::Instant;
-
-        let service = Service::new(48_000, 32, 8_000_000).unwrap();
-        let deadline = crate::test_wait::hang_deadline();
-        let mut event = loop {
-            if let Ok(event) = service.try_event() {
-                break event;
-            }
-            assert!(Instant::now() < deadline);
-            std::thread::yield_now();
-        };
+        let (service, mut event) = service_and_event();
         event.device_automation_take_complete = Some(DeviceAutomationTakeCompletion {
             request_id: 2,
             progress: Progress::Refused,
